@@ -571,6 +571,8 @@ export interface GenerateApiConfiguration {
     sortRoutes: boolean;
     /** generate `never` instead of `any` for `not: {}` and `not: true` */
     emptyNotAsNever: boolean;
+    /** generate a union when `not` makes object properties mutually exclusive */
+    exclusivePropertiesFromNot: boolean;
     /** ability to send HttpClient instance to Api constructor */
     singleHttpClient: boolean;
     /** prefix string value for type names */

@@ -1,0 +1,212 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`not-exclusive-properties > generates a union when exclusivePropertiesFromNot is on 1`] = `
+"/* eslint-disable */
+/* tslint:disable */
+// @ts-nocheck
+/*
+ * ---------------------------------------------------------------
+ * ## THIS FILE WAS GENERATED VIA SWAGGER-TYPESCRIPT-API        ##
+ * ##                                                           ##
+ * ## AUTHOR: acacode                                           ##
+ * ## SOURCE: https://github.com/acacode/swagger-typescript-api ##
+ * ---------------------------------------------------------------
+ */
+
+/** At most one of \`kyc\`, \`kyb\` may be set. */
+export type ComplianceRequest = (
+  | {
+      /** Know your customer. */
+      kyc: string;
+      kyb?: never;
+    }
+  | {
+      kyc?: never;
+      /** Know your business. */
+      kyb: string;
+    }
+  | {
+      kyc?: never;
+      kyb?: never;
+    }
+) & {
+  reference?: string;
+};
+
+/** Exactly one of \`kyc\`, \`kyb\` must be set. */
+export type RequiredComplianceRequest = (
+  | {
+      kyc: string;
+      kyb?: never;
+    }
+  | {
+      kyc?: never;
+      kyb: string;
+    }
+) & {
+  reference?: string;
+};
+
+export type ScreeningRequest = ((
+  | {
+      kyc: string;
+      kyb?: never;
+    }
+  | {
+      kyc?: never;
+      kyb: string;
+    }
+  | {
+      kyc?: never;
+      kyb?: never;
+    }
+) &
+  (
+    | {
+        region: string;
+        global?: never;
+      }
+    | {
+        region?: never;
+        global: boolean;
+      }
+    | {
+        region?: never;
+        global?: never;
+      }
+  )) & {
+  reference?: string;
+};
+
+export type ContactRequest =
+  | {
+      email: string;
+      phone?: never;
+      post?: never;
+    }
+  | {
+      email?: never;
+      phone: string;
+      post?: never;
+    }
+  | {
+      email?: never;
+      phone?: never;
+      post: string;
+    }
+  | {
+      email?: never;
+      phone?: never;
+      post?: never;
+    };
+
+export type DeliveryRequest =
+  | {
+      courier: string;
+      drone?: never;
+      mail?: never;
+      pickup?: never;
+      locker?: never;
+    }
+  | {
+      courier?: never;
+      drone: string;
+      mail?: never;
+      pickup?: never;
+      locker?: never;
+    }
+  | {
+      courier?: never;
+      drone?: never;
+      mail: string;
+      pickup?: never;
+      locker?: never;
+    }
+  | {
+      courier?: never;
+      drone?: never;
+      mail?: never;
+      pickup: string;
+      locker?: never;
+    }
+  | {
+      courier?: never;
+      drone?: never;
+      mail?: never;
+      pickup?: never;
+      locker: string;
+    }
+  | {
+      courier?: never;
+      drone?: never;
+      mail?: never;
+      pickup?: never;
+      locker?: never;
+    };
+
+export type RequiredDeliveryRequest = (
+  | {
+      courier: string;
+      drone?: never;
+      mail?: never;
+      pickup?: never;
+      locker?: never;
+    }
+  | {
+      courier?: never;
+      drone: string;
+      mail?: never;
+      pickup?: never;
+      locker?: never;
+    }
+  | {
+      courier?: never;
+      drone?: never;
+      mail: string;
+      pickup?: never;
+      locker?: never;
+    }
+  | {
+      courier?: never;
+      drone?: never;
+      mail?: never;
+      pickup: string;
+      locker?: never;
+    }
+  | {
+      courier?: never;
+      drone?: never;
+      mail?: never;
+      pickup?: never;
+      locker: string;
+    }
+) & {
+  note?: string;
+};
+
+/** Exactly one of \`token\` must be set. */
+export type TokenRequest = {
+  token: string;
+} & {
+  reference?: string;
+};
+
+/** \`a\` and \`c\` may be set together, so no member of the chain is exclusive with all others. */
+export type OverlappingPairs = {
+  a?: string;
+  b?: string;
+  c?: string;
+};
+
+/** Any two may be set together, only all three are forbidden. */
+export type NotAllThree = {
+  a?: string;
+  b?: string;
+  c?: string;
+};
+
+export type UndeclaredMember = {
+  a?: string;
+};
+"
+`;
