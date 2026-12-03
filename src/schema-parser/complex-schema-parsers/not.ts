@@ -6,7 +6,13 @@ import { getExclusivePropertyGroups } from "../util/exclusive-properties.js";
 export class NotSchemaParser extends MonoSchemaParser {
   override parse() {
     const exclusivePropertyGroups = this.config.exclusivePropertiesFromNot
-      ? getExclusivePropertyGroups(this.schema)
+      ? getExclusivePropertyGroups(this.schema, (name) =>
+          this.schemaUtils.isPropertyRequired(
+            name,
+            this.schema.properties[name],
+            this.schema,
+          ),
+        )
       : [];
     if (exclusivePropertyGroups.length > 0) {
       return this.config.Ts.IntersectionType(

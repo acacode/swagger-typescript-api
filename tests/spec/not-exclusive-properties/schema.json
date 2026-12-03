@@ -358,6 +358,23 @@
         "not": {
           "required": ["a", "b"]
         }
+      },
+      "OmitEmptyMember": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string",
+            "x-omitempty": false
+          },
+          "b": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "required": ["a", "b"]
+        },
+        "description": "`a` is required, so the pair is left as it is."
       }
     }
   }

@@ -12,12 +12,18 @@ export class ComplexSchemaParser extends MonoSchemaParser {
       ? this.schema[complexType]
       : [];
     // NotSchemaParser generates these, in union branches that keep them apart.
+    // A custom `complexNot` parser does not, so the object keeps them.
     const exclusiveProperties =
       complexType === SCHEMA_TYPES.COMPLEX_NOT &&
-      this.config.exclusivePropertiesFromNot
-        ? getExclusivePropertyGroups(this.schema).flatMap(
-            (group) => group.properties,
-          )
+      this.config.exclusivePropertiesFromNot &&
+      !this.config.schemaParsers.complexNot
+        ? getExclusivePropertyGroups(this.schema, (name) =>
+            this.schemaUtils.isPropertyRequired(
+              name,
+              this.schema.properties[name],
+              this.schema,
+            ),
+          ).flatMap((group) => group.properties)
         : [];
     const simpleSchema = omit(
       exclusiveProperties.length > 0

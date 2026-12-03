@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { generateApi } from "../../../src/index.js";
+import { MonoSchemaParser } from "../../../src/schema-parser/mono-schema-parser.js";
 import { typecheckGeneratedOutput } from "../../typecheck-generated-output.js";
 
 const usage = `
@@ -33,6 +34,7 @@ const noDelivery: RequiredDeliveryRequest = { note: "n" };
 const noToken: TokenRequest = { reference: "r" };
 
 const overlapping: OverlappingPairs = { a: "a", b: "b", c: "c" };
+const omitEmpty: OmitEmptyMember = { a: "a", b: "b" };
 const notAllThree: NotAllThree = { a: "a", b: "b", c: "c" };
 `;
 
@@ -47,7 +49,10 @@ describe("not-exclusive-properties", async () => {
     await fs.rm(tmpdir, { recursive: true });
   });
 
-  const generate = async (exclusivePropertiesFromNot?: boolean) => {
+  const generate = async (
+    exclusivePropertiesFromNot?: boolean,
+    schemaParsers?: Parameters<typeof generateApi>[0]["schemaParsers"],
+  ) => {
     await generateApi({
       fileName: "schema",
       input: path.resolve(import.meta.dirname, "schema.json"),
@@ -55,6 +60,7 @@ describe("not-exclusive-properties", async () => {
       silent: true,
       generateClient: false,
       exclusivePropertiesFromNot,
+      ...(schemaParsers && { schemaParsers }),
     });
 
     return fs.readFile(path.join(tmpdir, "schema.ts"), { encoding: "utf8" });
@@ -67,6 +73,21 @@ describe("not-exclusive-properties", async () => {
     await expect(
       typecheckGeneratedOutput(content + usage, { tmpRoot: tmpdir }),
     ).resolves.toBeUndefined();
+  });
+
+  test("keeps the properties for a custom not parser", async () => {
+    class AnyNotSchemaParser extends MonoSchemaParser {
+      override parse() {
+        return this.config.Ts.Keyword.Any;
+      }
+    }
+    // `schemaParsers` is typed with instances, but generateApi constructs the classes it gets.
+    const content = await generate(true, {
+      complexNot: AnyNotSchemaParser as unknown as MonoSchemaParser,
+    });
+
+    expect(content).not.toContain("never");
+    expect(content).toContain("kyb?: string;");
   });
 
   test("keeps generating optional properties by default", async () => {

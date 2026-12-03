@@ -78,14 +78,14 @@ const getNoneSetNames = (violation: unknown): string[] | null =>
  */
 export const getExclusivePropertyGroups = (
   schema: Schema,
+  isPropertyRequired: (name: string) => boolean,
 ): ExclusivePropertyGroup[] => {
   const { properties, not } = schema;
   if (!isSchema(properties) || !isSchema(not)) return [];
 
-  const required = Array.isArray(schema.required) ? schema.required : [];
   const areOptionalProperties = (names: string[] | null): names is string[] =>
     !!names?.every(
-      (name) => Object.hasOwn(properties, name) && !required.includes(name),
+      (name) => Object.hasOwn(properties, name) && !isPropertyRequired(name),
     );
 
   const violations =

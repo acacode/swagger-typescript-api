@@ -208,5 +208,11 @@ export type NotAllThree = {
 export type UndeclaredMember = {
   a?: string;
 };
+
+/** \`a\` is required, so the pair is left as it is. */
+export type OmitEmptyMember = {
+  a: string;
+  b?: string;
+};
 "
 `;
