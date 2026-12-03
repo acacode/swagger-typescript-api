@@ -1,0 +1,381 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "not schemas that make properties mutually exclusive",
+    "version": "1.0.0"
+  },
+  "paths": {},
+  "components": {
+    "schemas": {
+      "ComplianceRequest": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "kyc": {
+            "type": "string",
+            "description": "Know your customer."
+          },
+          "kyb": {
+            "type": "string",
+            "description": "Know your business."
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "required": ["kyc", "kyb"]
+        },
+        "description": "At most one of `kyc`, `kyb` may be set."
+      },
+      "RequiredComplianceRequest": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "kyc": {
+            "type": "string"
+          },
+          "kyb": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "anyOf": [
+            {
+              "required": ["kyc", "kyb"]
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["kyc"]
+                  },
+                  {
+                    "required": ["kyb"]
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "description": "Exactly one of `kyc`, `kyb` must be set."
+      },
+      "ScreeningRequest": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "kyc": {
+            "type": "string"
+          },
+          "kyb": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "global": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "anyOf": [
+            {
+              "required": ["kyc", "kyb"]
+            },
+            {
+              "required": ["region", "global"]
+            }
+          ]
+        }
+      },
+      "ContactRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "post": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "anyOf": [
+            {
+              "required": ["email", "phone"]
+            },
+            {
+              "required": ["email", "post"]
+            },
+            {
+              "required": ["phone", "post"]
+            }
+          ]
+        }
+      },
+      "DeliveryRequest": {
+        "type": "object",
+        "properties": {
+          "courier": {
+            "type": "string"
+          },
+          "drone": {
+            "type": "string"
+          },
+          "mail": {
+            "type": "string"
+          },
+          "pickup": {
+            "type": "string"
+          },
+          "locker": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "allOf": [
+            {
+              "anyOf": [
+                {
+                  "required": ["courier"]
+                },
+                {
+                  "required": ["drone"]
+                },
+                {
+                  "required": ["mail"]
+                },
+                {
+                  "required": ["pickup"]
+                },
+                {
+                  "required": ["locker"]
+                }
+              ]
+            },
+            {
+              "not": {
+                "oneOf": [
+                  {
+                    "required": ["courier"]
+                  },
+                  {
+                    "required": ["drone"]
+                  },
+                  {
+                    "required": ["mail"]
+                  },
+                  {
+                    "required": ["pickup"]
+                  },
+                  {
+                    "required": ["locker"]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "RequiredDeliveryRequest": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "courier": {
+            "type": "string"
+          },
+          "drone": {
+            "type": "string"
+          },
+          "mail": {
+            "type": "string"
+          },
+          "pickup": {
+            "type": "string"
+          },
+          "locker": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "anyOf": [
+                    {
+                      "required": ["courier"]
+                    },
+                    {
+                      "required": ["drone"]
+                    },
+                    {
+                      "required": ["mail"]
+                    },
+                    {
+                      "required": ["pickup"]
+                    },
+                    {
+                      "required": ["locker"]
+                    }
+                  ]
+                },
+                {
+                  "not": {
+                    "oneOf": [
+                      {
+                        "required": ["courier"]
+                      },
+                      {
+                        "required": ["drone"]
+                      },
+                      {
+                        "required": ["mail"]
+                      },
+                      {
+                        "required": ["pickup"]
+                      },
+                      {
+                        "required": ["locker"]
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": ["courier"]
+                  },
+                  {
+                    "required": ["drone"]
+                  },
+                  {
+                    "required": ["mail"]
+                  },
+                  {
+                    "required": ["pickup"]
+                  },
+                  {
+                    "required": ["locker"]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "TokenRequest": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "not": {
+            "anyOf": [
+              {
+                "required": ["token"]
+              }
+            ]
+          }
+        },
+        "description": "Exactly one of `token` must be set."
+      },
+      "OverlappingPairs": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          },
+          "b": {
+            "type": "string"
+          },
+          "c": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "anyOf": [
+            {
+              "required": ["a", "b"]
+            },
+            {
+              "required": ["b", "c"]
+            }
+          ]
+        },
+        "description": "`a` and `c` may be set together, so no member of the chain is exclusive with all others."
+      },
+      "NotAllThree": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          },
+          "b": {
+            "type": "string"
+          },
+          "c": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "required": ["a", "b", "c"]
+        },
+        "description": "Any two may be set together, only all three are forbidden."
+      },
+      "UndeclaredMember": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "required": ["a", "b"]
+        }
+      },
+      "OmitEmptyMember": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string",
+            "x-omitempty": false
+          },
+          "b": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "not": {
+          "required": ["a", "b"]
+        },
+        "description": "`a` is required, so the pair is left as it is."
+      }
+    }
+  }
+}
