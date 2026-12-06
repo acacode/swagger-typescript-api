@@ -42,6 +42,23 @@ await generateApi({ input: path.resolve(process.cwd(), "./swagger.json") });
 
 For more detailed configuration options, please consult the documentation.
 
+### Customizing primitive formats
+
+The default mapping generates `Blob` for strings with `format: byte`. If your API uses `byte` for base64-encoded JSON strings, override it with `primitiveTypeConstructs`:
+
+```typescript
+await generateApi({
+  input: "./swagger.json",
+  primitiveTypeConstructs: () => ({
+    string: {
+      byte: "string",
+    },
+  }),
+});
+```
+
+Use `format: binary` for raw binary payloads. The override applies to every `byte`-formatted string in the generated client.
+
 ## Mass media
 
 - [5 Lessons learned about swagger-typescript-api](https://christo8989.medium.com/5-lessons-learned-about-swagger-typescript-api-511240b34c1)
