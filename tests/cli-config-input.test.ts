@@ -1,9 +1,13 @@
-import { execFile } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { promisify } from "node:util";
-import { expect, test } from "vitest";
+import { runCommand, runMain } from "citty";
+import { assert, expect, test, vi } from "vitest";
+
+vi.mock(import("citty"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  runMain: vi.fn(),
+}));
 
 test("generate uses the configured schema when --path is omitted", async () => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "sta-config-"));
@@ -12,16 +16,20 @@ test("generate uses the configured schema when --path is omitted", async () => {
       import.meta.dirname,
       "spec/moduleNameIndex/schema.json",
     );
-    const cli = path.resolve(import.meta.dirname, "../dist/cli.mjs");
-    await fs.writeFile(
-      path.join(cwd, "swagger-typescript-api.config.json"),
-      JSON.stringify({ input }),
-    );
-    await promisify(execFile)(
-      process.execPath,
-      [cli, "generate", "--output", "out"],
-      { cwd },
-    );
+    const config = path.join(cwd, "swagger-typescript-api.config.json");
+    await fs.writeFile(config, JSON.stringify({ input }));
+    await import("../index.js");
+    const command = vi.mocked(runMain).mock.calls[0]?.[0];
+    assert.isDefined(command);
+    await runCommand(command, {
+      rawArgs: [
+        "generate",
+        "--custom-config",
+        config,
+        "--output",
+        path.join(cwd, "out"),
+      ],
+    });
     const client = await fs.readFile(path.join(cwd, "out", "Api.ts"), "utf8");
     expect(client).toContain("export class Api");
   } finally {
