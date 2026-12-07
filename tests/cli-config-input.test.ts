@@ -11,6 +11,7 @@ vi.mock(import("citty"), async (importOriginal) => ({
 
 test("generate uses the configured schema when --path is omitted", async () => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), "sta-config-"));
+  const originalCwd = process.cwd();
   try {
     const input = path.resolve(
       import.meta.dirname,
@@ -21,18 +22,12 @@ test("generate uses the configured schema when --path is omitted", async () => {
     await import("../index.js");
     const command = vi.mocked(runMain).mock.calls[0]?.[0];
     assert.isDefined(command);
-    await runCommand(command, {
-      rawArgs: [
-        "generate",
-        "--custom-config",
-        config,
-        "--output",
-        path.join(cwd, "out"),
-      ],
-    });
-    const client = await fs.readFile(path.join(cwd, "out", "Api.ts"), "utf8");
+    process.chdir(cwd);
+    await runCommand(command, { rawArgs: ["generate"] });
+    const client = await fs.readFile(path.join(cwd, "Api.ts"), "utf8");
     expect(client).toContain("export class Api");
   } finally {
+    process.chdir(originalCwd);
     await fs.rm(cwd, { recursive: true, force: true });
   }
 });
