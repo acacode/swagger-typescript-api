@@ -1,10 +1,11 @@
 import type { resolve } from "@apidevtools/swagger-parser";
 import { consola } from "consola";
-import { compact, merge } from "es-toolkit";
+import { compact, groupBy, merge } from "es-toolkit";
 import { camelCase } from "es-toolkit/compat";
 import * as typescript from "typescript";
 import type {
   GenerateApiConfiguration,
+  ParsedRoute,
   SchemaComponent,
 } from "../types/index.js";
 import { CodeFormatter } from "./code-formatter.js";
@@ -458,21 +459,24 @@ export class CodeGenProcess {
         }
 
         if (generateClient) {
-          const apiModuleContent = this.templatesWorker.renderTemplate(
-            templatesToRender.api,
-            {
-              ...configuration,
-              route,
-            },
+          const clients = groupBy(
+            route.routes,
+            (operation: ParsedRoute) =>
+              operation.clientFileName ?? pascalCase(route.moduleName),
           );
-
-          modularApiFileInfos.push(
-            ...(await this.createOutputFileInfo(
-              configuration,
-              pascalCase(route.moduleName),
-              apiModuleContent,
-            )),
-          );
+          for (const [fileName, operations] of Object.entries(clients)) {
+            const apiModuleContent = this.templatesWorker.renderTemplate(
+              templatesToRender.api,
+              { ...configuration, route: { ...route, routes: operations } },
+            );
+            modularApiFileInfos.push(
+              ...(await this.createOutputFileInfo(
+                configuration,
+                fileName,
+                apiModuleContent,
+              )),
+            );
+          }
         }
       }
     }
