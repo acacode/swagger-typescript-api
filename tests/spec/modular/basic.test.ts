@@ -39,4 +39,34 @@ describe("basic", async () => {
     expect(api).toMatchSnapshot("api");
     expect(dataContracts).toMatchSnapshot("dataContracts");
   });
+
+  test("keeps the root endpoint alongside named modules", async () => {
+    const operation = (operationId: string) => ({
+      get: { operationId, responses: { "200": { description: "OK" } } },
+    });
+    await generateApi({
+      spec: {
+        openapi: "3.0.0",
+        info: { title: "Example", version: "1" },
+        paths: {
+          "/": operation("getRoot"),
+          "/common/status": operation("getStatus"),
+        },
+      },
+      output: tmpdir,
+      modular: true,
+      generateRouteTypes: true,
+      silent: true,
+    });
+
+    const client = await fs.readFile(path.join(tmpdir, "Common.ts"), "utf8");
+    const routes = await fs.readFile(
+      path.join(tmpdir, "CommonRoute.ts"),
+      "utf8",
+    );
+    expect(client).toContain("getRoot =");
+    expect(client).toContain("getStatus =");
+    expect(routes).toContain("namespace GetRoot");
+    expect(routes).toContain("namespace GetStatus");
+  });
 });
