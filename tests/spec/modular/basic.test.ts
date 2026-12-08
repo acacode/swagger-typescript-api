@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { CodeGenConfig } from "../../../src/configuration.js";
 import { generateApi } from "../../../src/index.js";
 
 describe("basic", async () => {
@@ -40,7 +41,10 @@ describe("basic", async () => {
     expect(dataContracts).toMatchSnapshot("dataContracts");
   });
 
-  test("keeps the root endpoint alongside named modules", async () => {
+  test.each([
+    "Common",
+    "common-api",
+  ])("keeps the root endpoint in %s", async (fallbackName) => {
     const operation = (operationId: string) => ({
       get: { operationId, responses: { "200": { description: "OK" } } },
     });
@@ -50,22 +54,38 @@ describe("basic", async () => {
         info: { title: "Example", version: "1" },
         paths: {
           "/": operation("getRoot"),
-          "/common/status": operation("getStatus"),
+          [`/${fallbackName.toLowerCase()}/status`]: operation("getStatus"),
         },
       },
-      output: tmpdir,
+      output: path.join(tmpdir, fallbackName),
+      ...(fallbackName !== "Common" && {
+        fileNames: {
+          ...new CodeGenConfig({}).fileNames,
+          outOfModuleApi: fallbackName,
+        },
+      }),
       modular: true,
       generateRouteTypes: true,
       silent: true,
     });
 
-    const client = await fs.readFile(path.join(tmpdir, "Common.ts"), "utf8");
-    const routes = await fs.readFile(
-      path.join(tmpdir, "CommonRoute.ts"),
+    const output = path.join(tmpdir, fallbackName);
+    const moduleName = fallbackName === "Common" ? "Common" : "CommonApi";
+    const client = await fs.readFile(
+      path.join(output, `${fallbackName}.ts`),
       "utf8",
     );
+    const sibling = await fs.readFile(
+      path.join(output, `${moduleName}.ts`),
+      "utf8",
+    );
+    const routes = await fs.readFile(
+      path.join(output, `${moduleName}Route.ts`),
+      "utf8",
+    );
+    expect(client).toContain(`export class ${moduleName}<`);
     expect(client).toContain("getRoot =");
-    expect(client).toContain("getStatus =");
+    expect(sibling).toContain("getStatus =");
     expect(routes).toContain("namespace GetRoot");
     expect(routes).toContain("namespace GetStatus");
   });
