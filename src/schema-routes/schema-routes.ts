@@ -1326,6 +1326,10 @@ export class SchemaRoutes {
 
     return {
       id: routeId,
+      ...(this.config.modular &&
+        !routeModuleName && {
+          clientFileName: this.config.fileNames.outOfModuleApi,
+        }),
       namespace: moduleName.replace(/^(\d)/, "v$1"),
       routeName,
       routeParams,
