@@ -1141,11 +1141,16 @@ export class SchemaRoutes {
 
     const routeId = generateId();
     const firstTag = tags && tags.length > 0 ? tags[0] : null;
-    const moduleName =
+    const routeModuleName =
       moduleNameFirstTag && firstTag
         ? camelCase(firstTag)
         : // @ts-expect-error TS(2345) FIXME: Argument of type 'unknown' is not assignable to pa... Remove this comment to see the full error message
           camelCase(compact(route.split("/"))[moduleNameIndex] || "");
+    const moduleName =
+      routeModuleName ||
+      (this.config.modular
+        ? camelCase(this.config.fileNames.outOfModuleApi)
+        : "");
     let hasSecurity = !!globalSecurity?.length;
     if (security) {
       hasSecurity = security.length > 0;
