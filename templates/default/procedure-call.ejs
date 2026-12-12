@@ -76,7 +76,10 @@ const responseContentKind = {
 const bodyTmpl = _.get(payload, "name") || null;
 const queryTmpl = (query != null && queryName) || null;
 const bodyContentKindTmpl = requestContentKind[requestBodyInfo.contentKind] || null;
-const responseFormatTmpl = responseContentKind[responseBodyInfo.success && responseBodyInfo.success.schema && responseBodyInfo.success.schema.contentKind] || null;
+const success = responseBodyInfo.success;
+const responseFormatTmpl = success?.isBinary
+    ? '"blob"'
+    : responseContentKind[success?.schema?.contentKind] || null;
 const securityTmpl = security ? 'true' : null;
 
 const describeReturnType = () => {
