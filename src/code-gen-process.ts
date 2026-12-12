@@ -289,7 +289,9 @@ export class CodeGenProcess {
     ]);
 
     const getSchemaComponentsCount = () =>
-      this.schemaComponentsMap.filter(...modelTypeComponents).length;
+      components.filter((component) =>
+        modelTypeComponents.includes(component.componentName),
+      ).length;
 
     let schemaComponentsCount = getSchemaComponentsCount();
     let processedCount = 0;
