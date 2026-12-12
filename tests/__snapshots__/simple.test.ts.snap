@@ -299,14 +299,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -2658,14 +2662,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -2947,14 +2955,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -3245,14 +3257,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -3680,14 +3696,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -4458,14 +4478,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -4807,14 +4831,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -5112,14 +5140,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -5463,14 +5495,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -5820,14 +5856,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -6482,14 +6522,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -6804,14 +6848,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -7117,14 +7165,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -7477,14 +7529,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -7799,14 +7855,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -8135,14 +8195,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -8469,14 +8533,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -17443,14 +17511,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -38589,14 +38661,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -39172,14 +39248,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -39854,14 +39934,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -40155,14 +40239,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -40565,14 +40653,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -40860,14 +40952,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -41162,14 +41258,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -41665,14 +41765,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -42168,14 +42272,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -42531,14 +42639,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -42913,14 +43025,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -43309,14 +43425,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -43679,14 +43799,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -44010,14 +44134,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -44433,14 +44561,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -45132,14 +45264,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -45495,14 +45631,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -45822,14 +45962,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -46106,14 +46250,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -46415,14 +46563,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -46847,14 +46999,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -47505,14 +47661,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -48699,14 +48859,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -49499,14 +49663,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -49871,14 +50039,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
@@ -50180,14 +50352,18 @@ export class HttpClient<SecurityDataType = unknown> {
 
       return Object.keys(input || {}).reduce((formData, key) => {
         const property = input[key];
-        formData.append(
-          key,
-          property instanceof Blob
-            ? property
-            : typeof property === "object" && property !== null
-              ? JSON.stringify(property)
-              : \`\${property}\`,
-        );
+        const propertyContent = Array.isArray(property) ? property : [property];
+
+        for (const formItem of propertyContent) {
+          formData.append(
+            key,
+            formItem instanceof Blob
+              ? formItem
+              : typeof formItem === "object" && formItem !== null
+                ? JSON.stringify(formItem)
+                : \`\${formItem}\`,
+          );
+        }
         return formData;
       }, new FormData());
     },
