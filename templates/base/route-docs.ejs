@@ -8,7 +8,7 @@ const jsDocDescription = raw.description ?
     fmtToJSDocLine('No description', { eol: false });
 const jsDocLines = _.compact([
     _.size(raw.tags) && ` * @tags ${raw.tags.map((tag) => formatDescription(tag, true)).join(", ")}`,
-    ` * @name ${escapeJSDocContent(pascalCase(routeName.usage))}`,
+    ` * @name ${escapeJSDocContent(routeName.typeNamespace || pascalCase(routeName.usage))}`,
     raw.summary && ` * @summary ${formatDescription(raw.summary, true)}`,
     ` * @request ${escapeJSDocContent(_.upperCase(request.method))}:${escapeJSDocContent(raw.route)}`,
     raw.deprecated && ` * @deprecated`,

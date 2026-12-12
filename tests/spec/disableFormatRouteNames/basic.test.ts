@@ -94,6 +94,81 @@ describe("basic", async () => {
     expect(content).not.toContain('"référence_getInfo"');
   });
 
+  test("preserved operationIds that PascalCase-collide get unique route-type namespaces", async () => {
+    const response = (queryName: string) => ({
+      description: "ok",
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            properties: { [queryName]: { type: "string" } },
+          },
+        },
+      },
+    });
+    await generateApi({
+      fileName: "schema-collision",
+      spec: {
+        openapi: "3.0.0",
+        info: { title: "disableFormatRouteNames", version: "1.0.0" },
+        paths: {
+          "/sample/a": {
+            get: {
+              operationId: "sample_getInfo",
+              parameters: [
+                {
+                  name: "id",
+                  in: "path",
+                  required: true,
+                  schema: { type: "string" },
+                },
+              ],
+              responses: { "200": response("a") },
+            },
+          },
+          "/sample/b": {
+            get: {
+              operationId: "sampleGetInfo",
+              parameters: [
+                {
+                  name: "id",
+                  in: "path",
+                  required: true,
+                  schema: { type: "string" },
+                },
+              ],
+              responses: { "200": response("b") },
+            },
+          },
+        },
+      },
+      output: tmpdir,
+      silent: true,
+      disableFormatRouteNames: true,
+      generateRouteTypes: true,
+    });
+
+    const content = await fs.readFile(
+      path.join(tmpdir, "schema-collision.ts"),
+      { encoding: "utf8" },
+    );
+
+    // Method names stay preserved/distinct ...
+    expect(content).toContain("sample_getInfo:");
+    expect(content).toContain("sampleGetInfo:");
+    // ... but the generated type namespaces must not both be SampleGetInfo,
+    // otherwise the merged namespaces redeclare RequestParams etc.
+    const namespaces = [...content.matchAll(/export namespace (\w+)/g)].map(
+      (m) => m[1],
+    );
+    const routeNamespaces = namespaces.filter((n) =>
+      n.startsWith("SampleGetInfo"),
+    );
+    expect(new Set(routeNamespaces).size).toBe(routeNamespaces.length);
+    expect(routeNamespaces).toContain("SampleGetInfo");
+    expect(routeNamespaces).toContain("SampleGetInfo2");
+  });
+
   test("default behavior camelCases operationId", async () => {
     await generateApi({
       fileName: "schema-default",

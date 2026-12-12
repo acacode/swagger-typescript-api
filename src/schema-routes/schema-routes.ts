@@ -30,6 +30,7 @@ import type { TemplatesWorker } from "../templates-worker.js";
 import type { TypeNameFormatter } from "../type-name-formatter.js";
 import { escapeJsTemplateLiteralStatic } from "../util/escape-js-template-literal-with-path-params.js";
 import { generateId } from "../util/id.js";
+import { pascalCase } from "../util/pascal-case.js";
 import { SpecificArgNameResolver } from "./util/specific-arg-name-resolver.js";
 
 const CONTENT_KIND = {
@@ -92,6 +93,11 @@ export class SchemaRoutes {
   FORM_DATA_TYPES: string[] = [];
 
   routes: ParsedRoute[] = [];
+  // Counts per `${pascalCase(moduleName)}|${pascalCase(routeName)}` so
+  // preserved operationIds that PascalCase-collide (e.g. `sample_getInfo`
+  // and `sampleGetInfo`) still get unique route-type namespaces.
+  routeTypeNamespaceDuplicatesMap = new Map<string, number>();
+  usedRouteTypeNamespaces = new Set<string>();
   hasSecurityRoutes = false;
   hasQueryRoutes = false;
   hasFormDataRoutes = false;
@@ -1144,10 +1150,41 @@ export class SchemaRoutes {
 
     const duplicates = routeNameDuplicatesMap.get(duplicateIdentifier);
 
+    // The route-type namespace is PascalCase(routeName.usage), but distinct
+    // usages can collapse to the same PascalCase name (preserved
+    // `sample_getInfo` vs `sampleGetInfo`). Dedupe the namespace itself,
+    // keyed like the route name, so colliding namespaces get a suffix
+    // (`SampleGetInfo2`) without renaming the distinct route methods.
+    const typeNamespaceBase = pascalCase(routeName);
+    // Route-type namespaces sit inside the PascalCase module namespace,
+    // so uniqueness is scoped by that (not the raw module name).
+    const typeNamespaceScope = pascalCase(moduleName || "");
+    const typeNamespaceIdentifier = `${typeNamespaceScope}|${typeNamespaceBase}`;
+    const typeNamespaceDuplicates =
+      (this.routeTypeNamespaceDuplicatesMap.get(typeNamespaceIdentifier) ?? 0) +
+      1;
+    this.routeTypeNamespaceDuplicatesMap.set(
+      typeNamespaceIdentifier,
+      typeNamespaceDuplicates,
+    );
+    let typeNamespaceSuffix = typeNamespaceDuplicates;
+    let typeNamespace =
+      typeNamespaceBase + (typeNamespaceSuffix > 1 ? typeNamespaceSuffix : "");
+    // A suffixed name can still collide with a route whose natural
+    // PascalCase name ends in that digit (e.g. `sample_getInfo2`).
+    while (
+      this.usedRouteTypeNamespaces.has(`${typeNamespaceScope}|${typeNamespace}`)
+    ) {
+      typeNamespaceSuffix += 1;
+      typeNamespace = `${typeNamespaceBase}${typeNamespaceSuffix}`;
+    }
+    this.usedRouteTypeNamespaces.add(`${typeNamespaceScope}|${typeNamespace}`);
+
     const routeNameInfo = {
       usage: routeName + (duplicates > 1 ? duplicates : ""),
       original: routeName,
       duplicate: duplicates > 1,
+      typeNamespace,
     };
 
     return (
@@ -1419,6 +1456,8 @@ export class SchemaRoutes {
     >[],
   ) => {
     this.config.routeNameDuplicatesMap.clear();
+    this.routeTypeNamespaceDuplicatesMap.clear();
+    this.usedRouteTypeNamespaces.clear();
 
     const pathsEntries = Object.entries(
       resolvedSwaggerSchema.usageSchema.paths || {},

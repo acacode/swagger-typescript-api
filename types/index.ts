@@ -200,6 +200,14 @@ export type RouteNameInfo = {
   usage: string;
   original: string;
   duplicate: boolean;
+  /**
+   * Unique PascalCase namespace for this route's generated types
+   * (`route-type.ejs`). Distinct usages can PascalCase-collide
+   * (e.g. preserved `sample_getInfo` and `sampleGetInfo` both become
+   * `SampleGetInfo`), so colliding namespaces get a numeric suffix
+   * without renaming the route method itself.
+   */
+  typeNamespace?: string;
 };
 
 export type SchemaTypePrimitiveContent = {
