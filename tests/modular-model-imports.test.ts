@@ -12,6 +12,15 @@ const model = {
   properties: { id: { type: "string" } },
 };
 
+const importedModuleNames = [
+  "HttpClient",
+  "RequestParams",
+  "ContentType",
+  "HttpResponse",
+  "AxiosRequestConfig",
+  "AxiosResponse",
+];
+
 function operation(name: string) {
   const schema = { $ref: `#/components/schemas/${name}` };
   return {
@@ -64,11 +73,18 @@ describe("modular model imports", () => {
             openapi: "3.0.3",
             info: { title: "Model and module names", version: "1.0.0" },
             paths: {
+              ...Object.fromEntries(
+                importedModuleNames.map((name) => [
+                  `/${name}`,
+                  operation("Pet"),
+                ]),
+              ),
               "/pet": operation("Pet"),
               "/pet/api": operation("PetApi"),
               "/pet/api-api": operation("PetApiApi"),
               "/user": operation("User"),
               "/store": operation("Pet"),
+              "/HttpClient/api": operation("HttpClientApi"),
             },
             components: {
               schemas: {
@@ -76,6 +92,7 @@ describe("modular model imports", () => {
                 PetApi: model,
                 PetApiApi: model,
                 User: model,
+                HttpClientApi: model,
               },
             },
           },
@@ -98,6 +115,11 @@ describe("modular model imports", () => {
           import type { Pet as PetRoutes } from "./PetRoute";
           import type { User as UserRoutes } from "./UserRoute";
           import { HttpClient } from "./http-client";
+          ${importedModuleNames
+            .map(
+              (name) => `import { ${name} as ${name}Module } from "./${name}";`,
+            )
+            .join("\n")}
 
           const pet = new Pet(${options.singleHttpClient ? "new HttpClient()" : ""});
           const user = new User(${options.singleHttpClient ? "new HttpClient()" : ""});
@@ -109,6 +131,13 @@ describe("modular model imports", () => {
           const userRouteResponse: Promise<UserRoutes.SaveUser.ResponseBody> = userResponse;
           pet.savePetApi({ id: "fallback" });
           pet.savePetApiApi({ id: "second fallback" });
+          ${importedModuleNames
+            .map(
+              (name) => `
+                const ${name}Response: Promise<PetModel> = new ${name}Module(${options.singleHttpClient ? "new HttpClient()" : ""}).savePet({ id: "import collision" });
+              `,
+            )
+            .join("\n")}
         `,
         );
         const program = ts.createProgram([consumer], {
