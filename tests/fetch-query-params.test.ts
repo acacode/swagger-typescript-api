@@ -8,7 +8,7 @@ test.each([
   {
     name: "only empty arrays",
     query: { first: [], last: [] },
-    expectedUrl: "/search",
+    encoded: "",
   },
   {
     name: "empty arrays mixed with other query values",
@@ -22,11 +22,11 @@ test.each([
       last: [],
       omitted: undefined,
     },
-    expectedUrl: "/search?count=0&enabled=false&search=&tags=a%20b&tags=x%26y",
+    encoded: "count=0&enabled=false&search=&tags=a%20b&tags=x%26y",
   },
 ])(
   "Fetch client serialises $name without empty query fragments",
-  async ({ query, expectedUrl }) => {
+  async ({ query, encoded }) => {
     const output = await fs.mkdtemp(
       path.join(process.cwd(), ".fetch-query-params-"),
     );
@@ -48,7 +48,7 @@ test.each([
           },
         },
       });
-      const { Api } = await import(
+      const { Api, ContentType } = await import(
         pathToFileURL(path.join(output, "Api.js")).href
       );
       const customFetch = vi.fn(
@@ -58,7 +58,22 @@ test.each([
 
       await api.request({ path: "/search", method: "GET", query });
 
-      expect(customFetch).toHaveBeenCalledWith(expectedUrl, expect.any(Object));
+      expect(customFetch).toHaveBeenCalledWith(
+        encoded ? `/search?${encoded}` : "/search",
+        expect.any(Object),
+      );
+
+      await api.request({
+        path: "/search",
+        method: "POST",
+        type: ContentType.UrlEncoded,
+        body: query,
+      });
+
+      expect(customFetch).toHaveBeenLastCalledWith(
+        "/search",
+        expect.objectContaining({ body: encoded }),
+      );
     } finally {
       await fs.rm(output, { recursive: true, force: true });
     }
