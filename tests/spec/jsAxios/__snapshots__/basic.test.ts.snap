@@ -46,11 +46,14 @@ export class HttpClient {
   addQueryParam(query, key) {
     return this.encodeQueryParam(key, query[key]);
   }
-  addArrayQueryParam(query, key) {
+  addArrayQueryParam(query, key, commaSeparated = false) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v) => this.encodeQueryParam(key, v)).join("&");
   }
-  toQueryString(rawQuery) {
+  toQueryString(rawQuery, commaSeparatedQueryParams = []) {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -58,7 +61,11 @@ export class HttpClient {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -140,6 +147,7 @@ export class HttpClient {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -151,7 +159,8 @@ export class HttpClient {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,

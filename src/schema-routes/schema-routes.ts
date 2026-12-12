@@ -1380,6 +1380,15 @@ export class SchemaRoutes {
 
         payload: specificArgs.body,
         query: specificArgs.query,
+        commaSeparatedQueryParams: Object.keys(
+          queryObjectSchema.properties,
+        ).filter((name) => {
+          const parameter = queryObjectSchema.properties[name];
+          return (
+            parameter.explode === false &&
+            (parameter.style ?? "form") === "form"
+          );
+        }),
         pathParams: specificArgs.pathParams,
         headers: specificArgs.headers,
       },
