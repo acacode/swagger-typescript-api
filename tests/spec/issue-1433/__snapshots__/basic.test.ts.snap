@@ -130,6 +130,7 @@ export class HttpClient<SecurityDataType = unknown> {
           ? this.addArrayQueryParam(query, key)
           : this.addQueryParam(query, key),
       )
+      .filter(Boolean)
       .join("&");
   }
 
@@ -461,6 +462,7 @@ export class HttpClient<SecurityDataType = unknown> {
           ? this.addArrayQueryParam(query, key)
           : this.addQueryParam(query, key),
       )
+      .filter(Boolean)
       .join("&");
   }
 
@@ -810,6 +812,7 @@ export class HttpClient<SecurityDataType = unknown> {
           ? this.addArrayQueryParam(query, key)
           : this.addQueryParam(query, key),
       )
+      .filter(Boolean)
       .join("&");
   }
 
@@ -1148,6 +1151,7 @@ export class HttpClient<SecurityDataType = unknown> {
           ? this.addArrayQueryParam(query, key)
           : this.addQueryParam(query, key),
       )
+      .filter(Boolean)
       .join("&");
   }
 
