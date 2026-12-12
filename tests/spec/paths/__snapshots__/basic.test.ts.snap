@@ -13,7 +13,11 @@ exports[`basic > paths(simplest-1-path) 1`] = `
  * ---------------------------------------------------------------
  */
 
-type UtilRequiredKeys<T, K extends keyof T> = Omit<T, K> & Required<Pick<T, K>>;
+type UtilRequiredKeys<T, K extends keyof NonNullable<T>> = Omit<
+  NonNullable<T>,
+  K
+> &
+  Required<Pick<NonNullable<T>, K>>;
 
 export type ObjectTypesTest1 = Test1;
 
