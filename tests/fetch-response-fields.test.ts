@@ -4,7 +4,16 @@ import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
 import { generateApi } from "../src/index.js";
 
-test("Fetch responses can inherit a getter-only data property", async () => {
+test.each<{
+  name: string;
+  inheritedData?: boolean;
+  ownField?: "data" | "error";
+}>([
+  { name: "standard responses" },
+  { name: "inherited getter-only data", inheritedData: true },
+  { name: "own non-configurable data", ownField: "data" },
+  { name: "own non-configurable error", ownField: "error" },
+])("Fetch handles $name", async ({ inheritedData, ownField }) => {
   const output = await fs.mkdtemp(path.join(process.cwd(), ".fetch-response-"));
   try {
     await generateApi({
@@ -41,10 +50,19 @@ test("Fetch responses can inherit a getter-only data property", async () => {
     }
 
     for (const status of [200, 400]) {
-      const response = new GetterResponse('"items"', {
+      const ResponseClass = inheritedData ? GetterResponse : Response;
+      const response = new ResponseClass('"items"', {
         status,
         headers: { "x-response": "preserved" },
       });
+      if (ownField) {
+        Object.defineProperty(response, ownField, {
+          value: "previous value",
+          writable: true,
+          enumerable: true,
+          configurable: false,
+        });
+      }
       const api = new Api({ customFetch: async () => response });
       const request = api.items.list();
       if (response.ok) {
@@ -63,6 +81,15 @@ test("Fetch responses can inherit a getter-only data property", async () => {
       expect(Object.keys(result)).toEqual(
         expect.arrayContaining(["data", "error"]),
       );
+      if (ownField) {
+        expect(Object.getOwnPropertyDescriptor(result, ownField)).toMatchObject(
+          {
+            writable: true,
+            enumerable: true,
+            configurable: false,
+          },
+        );
+      }
       expect(response.status).toBe(status);
       expect(response.headers.get("x-response")).toBe("preserved");
       await expect(response.clone().text()).resolves.toBe('"items"');

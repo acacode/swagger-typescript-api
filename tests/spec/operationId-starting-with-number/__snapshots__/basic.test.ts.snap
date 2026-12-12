@@ -263,9 +263,14 @@ export class HttpClient<SecurityDataType = unknown> {
         }
         ).then(async (response) => {
             const r = response as HttpResponse<T, E>;
-            Object.defineProperties(r, {
-                data: { value: null, writable: true, enumerable: true, configurable: true },
-                error: { value: null, writable: true, enumerable: true, configurable: true },
+            (["data", "error"] as const).forEach((field) => {
+                if (Object.prototype.hasOwnProperty.call(r, field)) {
+                    Object.assign(r, { [field]: null });
+                } else {
+                    Object.defineProperty(r, field, {
+                        value: null, writable: true, enumerable: true, configurable: true,
+                    });
+                }
             });
 
             const requestedFormat = format || requestParams.format;

@@ -174,19 +174,17 @@ export class HttpClient {
       },
     ).then(async (response) => {
       const r = response;
-      Object.defineProperties(r, {
-        data: {
-          value: null,
-          writable: true,
-          enumerable: true,
-          configurable: true,
-        },
-        error: {
-          value: null,
-          writable: true,
-          enumerable: true,
-          configurable: true,
-        },
+      ["data", "error"].forEach((field) => {
+        if (Object.prototype.hasOwnProperty.call(r, field)) {
+          Object.assign(r, { [field]: null });
+        } else {
+          Object.defineProperty(r, field, {
+            value: null,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        }
       });
       const requestedFormat = format || requestParams.format;
       const responseFormat =
