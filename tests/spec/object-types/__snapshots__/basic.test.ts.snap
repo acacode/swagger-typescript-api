@@ -13,11 +13,9 @@ exports[`basic > object-types 1`] = `
  * ---------------------------------------------------------------
  */
 
-type UtilRequiredKeys<T, K extends keyof NonNullable<T>> = Omit<
-  NonNullable<T>,
-  K
-> &
-  Required<Pick<NonNullable<T>, K>>;
+type UtilRequiredKeys<T, K extends keyof NonNullable<T>> =
+  | (Omit<NonNullable<T>, K> & Required<Pick<NonNullable<T>, K>>)
+  | Extract<T, null>;
 
 /**
  * title
