@@ -738,8 +738,29 @@ export class ResolvedSwaggerSchema {
 
     for (const resolver of this.resolvers) {
       try {
-        const resolvedAsIs = resolver.get(ref);
-        return resolvedAsIs;
+        if (ref.startsWith("#") || this.isHttpUrl(ref)) {
+          return resolver.get(ref);
+        }
+
+        // Following an alias here would bind its target's local pointers to the alias file.
+        const schema = resolver.get(ref, { resolve: { external: false } });
+        if (
+          schema &&
+          typeof schema === "object" &&
+          "$ref" in schema &&
+          typeof schema.$ref === "string" &&
+          !schema.$ref.startsWith("#") &&
+          !path.isAbsolute(schema.$ref) &&
+          !this.isHttpUrl(schema.$ref)
+        ) {
+          const file = this.stripHash(schema.$ref);
+          const target = path.posix.join(
+            path.posix.dirname(this.stripHash(ref)),
+            file,
+          );
+          return { ...schema, $ref: target + schema.$ref.slice(file.length) };
+        }
+        return schema;
       } catch (e) {
         consola.debug(e);
       }

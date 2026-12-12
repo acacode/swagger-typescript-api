@@ -73,10 +73,10 @@ Templates receive `it.config`, `it.modelTypes`, `it.routes`, `it.utils` as conte
 - **Package manager:** Bun
 - **Module system:** ESM (`"type": "module"`)
 - **Build:** tsdown (esbuild-based, outputs ESM + CJS with `.d.ts`)
-- **Node requirement:** >=20
+- **Node requirement:** `^22.19.0 || ^24.0.0 || >=26.0.0`
 - **Linting/Formatting:** Biome (not ESLint/Prettier)
 - **Config file support:** `swagger-typescript-api.config.{ts,js,json}` via c12
-- **CI:** Tests across Node 20, 22, 24, 25; format check → build → test
+- **CI:** Tests across Node 22, 24 and 26. Run the format check, build and tests in that order.
 
 ## Style Guide
 

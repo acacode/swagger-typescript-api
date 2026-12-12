@@ -424,9 +424,7 @@ export enum SCHEMA_TYPES {
 }
 
 type MAIN_SCHEMA_TYPES =
-  | SCHEMA_TYPES.PRIMITIVE
-  | SCHEMA_TYPES.OBJECT
-  | SCHEMA_TYPES.ENUM;
+  SCHEMA_TYPES.PRIMITIVE | SCHEMA_TYPES.OBJECT | SCHEMA_TYPES.ENUM;
 
 export type ExtractingOptions = {
   requestBodySuffix: string[];
