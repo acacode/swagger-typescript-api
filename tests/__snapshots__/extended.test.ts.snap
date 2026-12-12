@@ -5608,7 +5608,7 @@ export class Api<
      * @request PATCH:/pets
      */
     petsPartialUpdate: (
-      data: PetsPartialUpdatePayload,
+      data?: PetsPartialUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<PetsPartialUpdateData, any>({
@@ -6823,7 +6823,7 @@ export class Api<
      */
     updatePetWithForm: (
       { petId }: UpdatePetWithFormParams,
-      data: UpdatePetWithFormPayload,
+      data?: UpdatePetWithFormPayload,
       params: RequestParams = {},
     ) =>
       this.request<any, void>({
@@ -6846,7 +6846,7 @@ export class Api<
      */
     uploadFile: (
       { petId }: UploadFileParams,
-      data: UploadFilePayload,
+      data?: UploadFilePayload,
       params: RequestParams = {},
     ) =>
       this.request<UploadFileData, any>({
@@ -7815,7 +7815,7 @@ export class Api<
      * @request PATCH:/pets
      */
     petsPartialUpdate: (
-      data: PetsPartialUpdatePayload,
+      data?: PetsPartialUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<PetsPartialUpdateData, any>({
@@ -8207,7 +8207,7 @@ export class Api<
      * @summary consumes contains charset
      * @request POST:/with-charset/
      */
-    withCharset: (someParm: WithCharsetPayload, params: RequestParams = {}) =>
+    withCharset: (someParm?: WithCharsetPayload, params: RequestParams = {}) =>
       this.request<any, void>({
         path: \`/with-charset/\`,
         method: "POST",
@@ -8225,7 +8225,7 @@ export class Api<
      * @request POST:/consumes-plain-text/
      */
     consumesPlainText: (
-      someParm: ConsumesPlainTextPayload,
+      someParm?: ConsumesPlainTextPayload,
       params: RequestParams = {},
     ) =>
       this.request<any, void>({
@@ -12126,7 +12126,7 @@ export class Api<
      * @summary Upload file
      * @request POST:/upload-file
      */
-    uploadFile: (data: UploadFilePayload, params: RequestParams = {}) =>
+    uploadFile: (data?: UploadFilePayload, params: RequestParams = {}) =>
       this.request<UploadFileData, any>({
         path: \`/upload-file\`,
         method: "POST",
@@ -50570,7 +50570,7 @@ export class Api<
      */
     appsCreateInstallationAccessToken: (
       { installationId }: AppsCreateInstallationAccessTokenParams,
-      data: AppsCreateInstallationAccessTokenPayload,
+      data?: AppsCreateInstallationAccessTokenPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -50731,7 +50731,7 @@ export class Api<
      * @request PATCH:/app/hook/config
      */
     appsUpdateWebhookConfigForApp: (
-      data: AppsUpdateWebhookConfigForAppPayload,
+      data?: AppsUpdateWebhookConfigForAppPayload,
       params: RequestParams = {},
     ) =>
       this.request<AppsUpdateWebhookConfigForAppData, any>({
@@ -50797,7 +50797,7 @@ export class Api<
      */
     appsCheckToken: (
       { clientId }: AppsCheckTokenParams,
-      data: AppsCheckTokenPayload,
+      data?: AppsCheckTokenPayload,
       params: RequestParams = {},
     ) =>
       this.request<AppsCheckTokenData, BasicError | ValidationError>({
@@ -50819,7 +50819,7 @@ export class Api<
      */
     appsDeleteAuthorization: (
       { clientId }: AppsDeleteAuthorizationParams,
-      data: AppsDeleteAuthorizationPayload,
+      data?: AppsDeleteAuthorizationPayload,
       params: RequestParams = {},
     ) =>
       this.request<AppsDeleteAuthorizationData, ValidationError>({
@@ -50840,7 +50840,7 @@ export class Api<
      */
     appsDeleteToken: (
       { clientId }: AppsDeleteTokenParams,
-      data: AppsDeleteTokenPayload,
+      data?: AppsDeleteTokenPayload,
       params: RequestParams = {},
     ) =>
       this.request<AppsDeleteTokenData, ValidationError>({
@@ -50881,7 +50881,7 @@ export class Api<
      */
     appsResetToken: (
       { clientId }: AppsResetTokenParams,
-      data: AppsResetTokenPayload,
+      data?: AppsResetTokenPayload,
       params: RequestParams = {},
     ) =>
       this.request<AppsResetTokenData, ValidationError>({
@@ -50941,7 +50941,7 @@ export class Api<
      */
     appsScopeToken: (
       { clientId }: AppsScopeTokenParams,
-      data: AppsScopeTokenPayload,
+      data?: AppsScopeTokenPayload,
       params: RequestParams = {},
     ) =>
       this.request<AppsScopeTokenData, BasicError | ValidationError>({
@@ -51051,7 +51051,7 @@ export class Api<
      * @deprecated
      */
     oauthAuthorizationsCreateAuthorization: (
-      data: OauthAuthorizationsCreateAuthorizationPayload,
+      data?: OauthAuthorizationsCreateAuthorizationPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -51116,7 +51116,7 @@ export class Api<
      */
     oauthAuthorizationsGetOrCreateAuthorizationForApp: (
       { clientId }: OauthAuthorizationsGetOrCreateAuthorizationForAppParams,
-      data: OauthAuthorizationsGetOrCreateAuthorizationForAppPayload,
+      data?: OauthAuthorizationsGetOrCreateAuthorizationForAppPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -51145,7 +51145,7 @@ export class Api<
         clientId,
         fingerprint,
       }: OauthAuthorizationsGetOrCreateAuthorizationForAppAndFingerprintParams,
-      data: OauthAuthorizationsGetOrCreateAuthorizationForAppAndFingerprintPayload,
+      data?: OauthAuthorizationsGetOrCreateAuthorizationForAppAndFingerprintPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -51192,7 +51192,7 @@ export class Api<
      */
     oauthAuthorizationsUpdateAuthorization: (
       { authorizationId }: OauthAuthorizationsUpdateAuthorizationParams,
-      data: OauthAuthorizationsUpdateAuthorizationPayload,
+      data?: OauthAuthorizationsUpdateAuthorizationPayload,
       params: RequestParams = {},
     ) =>
       this.request<OauthAuthorizationsUpdateAuthorizationData, ValidationError>(
@@ -51266,7 +51266,7 @@ export class Api<
      */
     appsCreateContentAttachment: (
       { contentReferenceId }: AppsCreateContentAttachmentParams,
-      data: AppsCreateContentAttachmentPayload,
+      data?: AppsCreateContentAttachmentPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -51484,7 +51484,7 @@ export class Api<
       {
         enterprise,
       }: EnterpriseAdminCreateSelfHostedRunnerGroupForEnterpriseParams,
-      data: EnterpriseAdminCreateSelfHostedRunnerGroupForEnterprisePayload,
+      data?: EnterpriseAdminCreateSelfHostedRunnerGroupForEnterprisePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -51895,7 +51895,7 @@ export class Api<
      */
     enterpriseAdminSetAllowedActionsEnterprise: (
       { enterprise }: EnterpriseAdminSetAllowedActionsEnterpriseParams,
-      data: SelectedActions,
+      data?: SelectedActions,
       params: RequestParams = {},
     ) =>
       this.request<EnterpriseAdminSetAllowedActionsEnterpriseData, any>({
@@ -51918,7 +51918,7 @@ export class Api<
       {
         enterprise,
       }: EnterpriseAdminSetGithubActionsPermissionsEnterpriseParams,
-      data: EnterpriseAdminSetGithubActionsPermissionsEnterprisePayload,
+      data?: EnterpriseAdminSetGithubActionsPermissionsEnterprisePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -51945,7 +51945,7 @@ export class Api<
         enterprise,
         runnerGroupId,
       }: EnterpriseAdminSetOrgAccessToSelfHostedRunnerGroupInEnterpriseParams,
-      data: EnterpriseAdminSetOrgAccessToSelfHostedRunnerGroupInEnterprisePayload,
+      data?: EnterpriseAdminSetOrgAccessToSelfHostedRunnerGroupInEnterprisePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -51971,7 +51971,7 @@ export class Api<
       {
         enterprise,
       }: EnterpriseAdminSetSelectedOrganizationsEnabledGithubActionsEnterpriseParams,
-      data: EnterpriseAdminSetSelectedOrganizationsEnabledGithubActionsEnterprisePayload,
+      data?: EnterpriseAdminSetSelectedOrganizationsEnabledGithubActionsEnterprisePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -51998,7 +51998,7 @@ export class Api<
         enterprise,
         runnerGroupId,
       }: EnterpriseAdminSetSelfHostedRunnersInGroupForEnterpriseParams,
-      data: EnterpriseAdminSetSelfHostedRunnersInGroupForEnterprisePayload,
+      data?: EnterpriseAdminSetSelfHostedRunnersInGroupForEnterprisePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -52025,7 +52025,7 @@ export class Api<
         enterprise,
         runnerGroupId,
       }: EnterpriseAdminUpdateSelfHostedRunnerGroupForEnterpriseParams,
-      data: EnterpriseAdminUpdateSelfHostedRunnerGroupForEnterprisePayload,
+      data?: EnterpriseAdminUpdateSelfHostedRunnerGroupForEnterprisePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -52113,7 +52113,7 @@ export class Api<
      * @summary Create a gist
      * @request POST:/gists
      */
-    gistsCreate: (data: GistsCreatePayload, params: RequestParams = {}) =>
+    gistsCreate: (data?: GistsCreatePayload, params: RequestParams = {}) =>
       this.request<GistsCreateData, BasicError | ValidationError>({
         path: \`/gists\`,
         method: "POST",
@@ -52133,7 +52133,7 @@ export class Api<
      */
     gistsCreateComment: (
       { gistId }: GistsCreateCommentParams,
-      data: GistsCreateCommentPayload,
+      data?: GistsCreateCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<GistsCreateCommentData, BasicError>({
@@ -52429,7 +52429,7 @@ export class Api<
      */
     gistsUpdate: (
       { gistId }: GistsUpdateParams,
-      data: GistsUpdatePayload,
+      data?: GistsUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<GistsUpdateData, BasicError | ValidationError>({
@@ -52451,7 +52451,7 @@ export class Api<
      */
     gistsUpdateComment: (
       { gistId, commentId }: GistsUpdateCommentParams,
-      data: GistsUpdateCommentPayload,
+      data?: GistsUpdateCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<GistsUpdateCommentData, BasicError>({
@@ -52599,7 +52599,10 @@ export class Api<
      * @summary Render a Markdown document
      * @request POST:/markdown
      */
-    markdownRender: (data: MarkdownRenderPayload, params: RequestParams = {}) =>
+    markdownRender: (
+      data?: MarkdownRenderPayload,
+      params: RequestParams = {},
+    ) =>
       this.request<MarkdownRenderData, any>({
         path: \`/markdown\`,
         method: "POST",
@@ -52617,7 +52620,7 @@ export class Api<
      * @request POST:/markdown/raw
      */
     markdownRenderRaw: (
-      data: MarkdownRenderRawPayload,
+      data?: MarkdownRenderRawPayload,
       params: RequestParams = {},
     ) =>
       this.request<MarkdownRenderRawData, any>({
@@ -52883,7 +52886,7 @@ export class Api<
      * @request PUT:/notifications
      */
     activityMarkNotificationsAsRead: (
-      data: ActivityMarkNotificationsAsReadPayload,
+      data?: ActivityMarkNotificationsAsReadPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActivityMarkNotificationsAsReadData, BasicError>({
@@ -52923,7 +52926,7 @@ export class Api<
      */
     activitySetThreadSubscription: (
       { threadId }: ActivitySetThreadSubscriptionParams,
-      data: ActivitySetThreadSubscriptionPayload,
+      data?: ActivitySetThreadSubscriptionPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActivitySetThreadSubscriptionData, BasicError>({
@@ -53050,7 +53053,7 @@ export class Api<
      */
     actionsCreateOrUpdateOrgSecret: (
       { org, secretName }: ActionsCreateOrUpdateOrgSecretParams,
-      data: ActionsCreateOrUpdateOrgSecretPayload,
+      data?: ActionsCreateOrUpdateOrgSecretPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsCreateOrUpdateOrgSecretData, any>({
@@ -53109,7 +53112,7 @@ export class Api<
      */
     actionsCreateSelfHostedRunnerGroupForOrg: (
       { org }: ActionsCreateSelfHostedRunnerGroupForOrgParams,
-      data: ActionsCreateSelfHostedRunnerGroupForOrgPayload,
+      data?: ActionsCreateSelfHostedRunnerGroupForOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsCreateSelfHostedRunnerGroupForOrgData, any>({
@@ -53586,7 +53589,7 @@ export class Api<
      */
     actionsSetAllowedActionsOrganization: (
       { org }: ActionsSetAllowedActionsOrganizationParams,
-      data: SelectedActions,
+      data?: SelectedActions,
       params: RequestParams = {},
     ) =>
       this.request<ActionsSetAllowedActionsOrganizationData, any>({
@@ -53607,7 +53610,7 @@ export class Api<
      */
     actionsSetGithubActionsPermissionsOrganization: (
       { org }: ActionsSetGithubActionsPermissionsOrganizationParams,
-      data: ActionsSetGithubActionsPermissionsOrganizationPayload,
+      data?: ActionsSetGithubActionsPermissionsOrganizationPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsSetGithubActionsPermissionsOrganizationData, any>({
@@ -53631,7 +53634,7 @@ export class Api<
         org,
         runnerGroupId,
       }: ActionsSetRepoAccessToSelfHostedRunnerGroupInOrgParams,
-      data: ActionsSetRepoAccessToSelfHostedRunnerGroupInOrgPayload,
+      data?: ActionsSetRepoAccessToSelfHostedRunnerGroupInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsSetRepoAccessToSelfHostedRunnerGroupInOrgData, any>({
@@ -53652,7 +53655,7 @@ export class Api<
      */
     actionsSetSelectedReposForOrgSecret: (
       { org, secretName }: ActionsSetSelectedReposForOrgSecretParams,
-      data: ActionsSetSelectedReposForOrgSecretPayload,
+      data?: ActionsSetSelectedReposForOrgSecretPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsSetSelectedReposForOrgSecretData, any>({
@@ -53675,7 +53678,7 @@ export class Api<
       {
         org,
       }: ActionsSetSelectedRepositoriesEnabledGithubActionsOrganizationParams,
-      data: ActionsSetSelectedRepositoriesEnabledGithubActionsOrganizationPayload,
+      data?: ActionsSetSelectedRepositoriesEnabledGithubActionsOrganizationPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -53699,7 +53702,7 @@ export class Api<
      */
     actionsSetSelfHostedRunnersInGroupForOrg: (
       { org, runnerGroupId }: ActionsSetSelfHostedRunnersInGroupForOrgParams,
-      data: ActionsSetSelfHostedRunnersInGroupForOrgPayload,
+      data?: ActionsSetSelfHostedRunnersInGroupForOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsSetSelfHostedRunnersInGroupForOrgData, any>({
@@ -53720,7 +53723,7 @@ export class Api<
      */
     actionsUpdateSelfHostedRunnerGroupForOrg: (
       { org, runnerGroupId }: ActionsUpdateSelfHostedRunnerGroupForOrgParams,
-      data: ActionsUpdateSelfHostedRunnerGroupForOrgPayload,
+      data?: ActionsUpdateSelfHostedRunnerGroupForOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsUpdateSelfHostedRunnerGroupForOrgData, any>({
@@ -53875,7 +53878,7 @@ export class Api<
      */
     interactionsSetRestrictionsForOrg: (
       { org }: InteractionsSetRestrictionsForOrgParams,
-      data: InteractionLimit,
+      data?: InteractionLimit,
       params: RequestParams = {},
     ) =>
       this.request<InteractionsSetRestrictionsForOrgData, ValidationError>({
@@ -54012,7 +54015,7 @@ export class Api<
      */
     migrationsStartForOrg: (
       { org }: MigrationsStartForOrgParams,
-      data: MigrationsStartForOrgPayload,
+      data?: MigrationsStartForOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<MigrationsStartForOrgData, BasicError | ValidationError>({
@@ -54163,7 +54166,7 @@ export class Api<
      */
     orgsCreateInvitation: (
       { org }: OrgsCreateInvitationParams,
-      data: OrgsCreateInvitationPayload,
+      data?: OrgsCreateInvitationPayload,
       params: RequestParams = {},
     ) =>
       this.request<OrgsCreateInvitationData, BasicError | ValidationError>({
@@ -54185,7 +54188,7 @@ export class Api<
      */
     orgsCreateWebhook: (
       { org }: OrgsCreateWebhookParams,
-      data: OrgsCreateWebhookPayload,
+      data?: OrgsCreateWebhookPayload,
       params: RequestParams = {},
     ) =>
       this.request<OrgsCreateWebhookData, BasicError | ValidationError>({
@@ -54633,7 +54636,7 @@ export class Api<
      */
     orgsSetMembershipForUser: (
       { org, username }: OrgsSetMembershipForUserParams,
-      data: OrgsSetMembershipForUserPayload,
+      data?: OrgsSetMembershipForUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<OrgsSetMembershipForUserData, BasicError | ValidationError>({
@@ -54693,7 +54696,7 @@ export class Api<
      */
     orgsUpdate: (
       { org }: OrgsUpdateParams,
-      data: OrgsUpdatePayload,
+      data?: OrgsUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<OrgsUpdateData, OrgsUpdateError>({
@@ -54715,7 +54718,7 @@ export class Api<
      */
     orgsUpdateWebhook: (
       { org, hookId }: OrgsUpdateWebhookParams,
-      data: OrgsUpdateWebhookPayload,
+      data?: OrgsUpdateWebhookPayload,
       params: RequestParams = {},
     ) =>
       this.request<OrgsUpdateWebhookData, BasicError | ValidationError>({
@@ -54737,7 +54740,7 @@ export class Api<
      */
     orgsUpdateWebhookConfigForOrg: (
       { org, hookId }: OrgsUpdateWebhookConfigForOrgParams,
-      data: OrgsUpdateWebhookConfigForOrgPayload,
+      data?: OrgsUpdateWebhookConfigForOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<OrgsUpdateWebhookConfigForOrgData, any>({
@@ -54759,7 +54762,7 @@ export class Api<
      */
     projectsCreateForOrg: (
       { org }: ProjectsCreateForOrgParams,
-      data: ProjectsCreateForOrgPayload,
+      data?: ProjectsCreateForOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -54809,7 +54812,7 @@ export class Api<
         discussionNumber,
         commentNumber,
       }: ReactionsCreateForTeamDiscussionCommentInOrgParams,
-      data: ReactionsCreateForTeamDiscussionCommentInOrgPayload,
+      data?: ReactionsCreateForTeamDiscussionCommentInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReactionsCreateForTeamDiscussionCommentInOrgData, any>({
@@ -54835,7 +54838,7 @@ export class Api<
         teamSlug,
         discussionNumber,
       }: ReactionsCreateForTeamDiscussionInOrgParams,
-      data: ReactionsCreateForTeamDiscussionInOrgPayload,
+      data?: ReactionsCreateForTeamDiscussionInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReactionsCreateForTeamDiscussionInOrgData, any>({
@@ -54955,7 +54958,7 @@ export class Api<
      */
     reposCreateInOrg: (
       { org }: ReposCreateInOrgParams,
-      data: ReposCreateInOrgPayload,
+      data?: ReposCreateInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateInOrgData, BasicError | ValidationError>({
@@ -54997,7 +55000,7 @@ export class Api<
      */
     teamsAddOrUpdateMembershipForUserInOrg: (
       { org, teamSlug, username }: TeamsAddOrUpdateMembershipForUserInOrgParams,
-      data: TeamsAddOrUpdateMembershipForUserInOrgPayload,
+      data?: TeamsAddOrUpdateMembershipForUserInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -55026,7 +55029,7 @@ export class Api<
         teamSlug,
         projectId,
       }: TeamsAddOrUpdateProjectPermissionsInOrgParams,
-      data: TeamsAddOrUpdateProjectPermissionsInOrgPayload,
+      data?: TeamsAddOrUpdateProjectPermissionsInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -55055,7 +55058,7 @@ export class Api<
         owner,
         repo,
       }: TeamsAddOrUpdateRepoPermissionsInOrgParams,
-      data: TeamsAddOrUpdateRepoPermissionsInOrgPayload,
+      data?: TeamsAddOrUpdateRepoPermissionsInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsAddOrUpdateRepoPermissionsInOrgData, any>({
@@ -55114,7 +55117,7 @@ export class Api<
      */
     teamsCreate: (
       { org }: TeamsCreateParams,
-      data: TeamsCreatePayload,
+      data?: TeamsCreatePayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsCreateData, BasicError | ValidationError>({
@@ -55140,7 +55143,7 @@ export class Api<
         teamSlug,
         discussionNumber,
       }: TeamsCreateDiscussionCommentInOrgParams,
-      data: TeamsCreateDiscussionCommentInOrgPayload,
+      data?: TeamsCreateDiscussionCommentInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsCreateDiscussionCommentInOrgData, any>({
@@ -55162,7 +55165,7 @@ export class Api<
      */
     teamsCreateDiscussionInOrg: (
       { org, teamSlug }: TeamsCreateDiscussionInOrgParams,
-      data: TeamsCreateDiscussionInOrgPayload,
+      data?: TeamsCreateDiscussionInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsCreateDiscussionInOrgData, any>({
@@ -55184,7 +55187,7 @@ export class Api<
      */
     teamsCreateOrUpdateIdpGroupConnectionsInOrg: (
       { org, teamSlug }: TeamsCreateOrUpdateIdpGroupConnectionsInOrgParams,
-      data: TeamsCreateOrUpdateIdpGroupConnectionsInOrgPayload,
+      data?: TeamsCreateOrUpdateIdpGroupConnectionsInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsCreateOrUpdateIdpGroupConnectionsInOrgData, any>({
@@ -55609,7 +55612,7 @@ export class Api<
         discussionNumber,
         commentNumber,
       }: TeamsUpdateDiscussionCommentInOrgParams,
-      data: TeamsUpdateDiscussionCommentInOrgPayload,
+      data?: TeamsUpdateDiscussionCommentInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsUpdateDiscussionCommentInOrgData, any>({
@@ -55631,7 +55634,7 @@ export class Api<
      */
     teamsUpdateDiscussionInOrg: (
       { org, teamSlug, discussionNumber }: TeamsUpdateDiscussionInOrgParams,
-      data: TeamsUpdateDiscussionInOrgPayload,
+      data?: TeamsUpdateDiscussionInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsUpdateDiscussionInOrgData, any>({
@@ -55653,7 +55656,7 @@ export class Api<
      */
     teamsUpdateInOrg: (
       { org, teamSlug }: TeamsUpdateInOrgParams,
-      data: TeamsUpdateInOrgPayload,
+      data?: TeamsUpdateInOrgPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsUpdateInOrgData, any>({
@@ -55676,7 +55679,7 @@ export class Api<
      */
     projectsAddCollaborator: (
       { projectId, username }: ProjectsAddCollaboratorParams,
-      data: ProjectsAddCollaboratorPayload,
+      data?: ProjectsAddCollaboratorPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -55705,7 +55708,7 @@ export class Api<
      */
     projectsCreateCard: (
       { columnId }: ProjectsCreateCardParams,
-      data: ProjectsCreateCardPayload,
+      data?: ProjectsCreateCardPayload,
       params: RequestParams = {},
     ) =>
       this.request<ProjectsCreateCardData, ProjectsCreateCardError>({
@@ -55727,7 +55730,7 @@ export class Api<
      */
     projectsCreateColumn: (
       { projectId }: ProjectsCreateColumnParams,
-      data: ProjectsCreateColumnPayload,
+      data?: ProjectsCreateColumnPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -55958,7 +55961,7 @@ export class Api<
      */
     projectsMoveCard: (
       { cardId }: ProjectsMoveCardParams,
-      data: ProjectsMoveCardPayload,
+      data?: ProjectsMoveCardPayload,
       params: RequestParams = {},
     ) =>
       this.request<ProjectsMoveCardData, ProjectsMoveCardError>({
@@ -55980,7 +55983,7 @@ export class Api<
      */
     projectsMoveColumn: (
       { columnId }: ProjectsMoveColumnParams,
-      data: ProjectsMoveColumnPayload,
+      data?: ProjectsMoveColumnPayload,
       params: RequestParams = {},
     ) =>
       this.request<ProjectsMoveColumnData, BasicError | ValidationErrorSimple>({
@@ -56028,7 +56031,7 @@ export class Api<
      */
     projectsUpdate: (
       { projectId }: ProjectsUpdateParams,
-      data: ProjectsUpdatePayload,
+      data?: ProjectsUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<ProjectsUpdateData, ProjectsUpdateError>({
@@ -56050,7 +56053,7 @@ export class Api<
      */
     projectsUpdateCard: (
       { cardId }: ProjectsUpdateCardParams,
-      data: ProjectsUpdateCardPayload,
+      data?: ProjectsUpdateCardPayload,
       params: RequestParams = {},
     ) =>
       this.request<ProjectsUpdateCardData, BasicError | ValidationErrorSimple>({
@@ -56072,7 +56075,7 @@ export class Api<
      */
     projectsUpdateColumn: (
       { columnId }: ProjectsUpdateColumnParams,
-      data: ProjectsUpdateColumnPayload,
+      data?: ProjectsUpdateColumnPayload,
       params: RequestParams = {},
     ) =>
       this.request<ProjectsUpdateColumnData, BasicError>({
@@ -56157,7 +56160,7 @@ export class Api<
      */
     actionsCreateOrUpdateRepoSecret: (
       { owner, repo, secretName }: ActionsCreateOrUpdateRepoSecretParams,
-      data: ActionsCreateOrUpdateRepoSecretPayload,
+      data?: ActionsCreateOrUpdateRepoSecretPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsCreateOrUpdateRepoSecretData, any>({
@@ -56216,7 +56219,7 @@ export class Api<
      */
     actionsCreateWorkflowDispatch: (
       { owner, repo, workflowId }: ActionsCreateWorkflowDispatchParams,
-      data: ActionsCreateWorkflowDispatchPayload,
+      data?: ActionsCreateWorkflowDispatchPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsCreateWorkflowDispatchData, any>({
@@ -56823,7 +56826,7 @@ export class Api<
      */
     actionsSetAllowedActionsRepository: (
       { owner, repo }: ActionsSetAllowedActionsRepositoryParams,
-      data: SelectedActions,
+      data?: SelectedActions,
       params: RequestParams = {},
     ) =>
       this.request<ActionsSetAllowedActionsRepositoryData, any>({
@@ -56844,7 +56847,7 @@ export class Api<
      */
     actionsSetGithubActionsPermissionsRepository: (
       { owner, repo }: ActionsSetGithubActionsPermissionsRepositoryParams,
-      data: ActionsSetGithubActionsPermissionsRepositoryPayload,
+      data?: ActionsSetGithubActionsPermissionsRepositoryPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActionsSetGithubActionsPermissionsRepositoryData, any>({
@@ -56986,7 +56989,7 @@ export class Api<
      */
     activityMarkRepoNotificationsAsRead: (
       { owner, repo }: ActivityMarkRepoNotificationsAsReadParams,
-      data: ActivityMarkRepoNotificationsAsReadPayload,
+      data?: ActivityMarkRepoNotificationsAsReadPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActivityMarkRepoNotificationsAsReadData, any>({
@@ -57007,7 +57010,7 @@ export class Api<
      */
     activitySetRepoSubscription: (
       { owner, repo }: ActivitySetRepoSubscriptionParams,
-      data: ActivitySetRepoSubscriptionPayload,
+      data?: ActivitySetRepoSubscriptionPayload,
       params: RequestParams = {},
     ) =>
       this.request<ActivitySetRepoSubscriptionData, any>({
@@ -57048,7 +57051,7 @@ export class Api<
      */
     checksCreate: (
       { owner, repo }: ChecksCreateParams,
-      data: ChecksCreatePayload,
+      data?: ChecksCreatePayload,
       params: RequestParams = {},
     ) =>
       this.request<ChecksCreateData, any>({
@@ -57070,7 +57073,7 @@ export class Api<
      */
     checksCreateSuite: (
       { owner, repo }: ChecksCreateSuiteParams,
-      data: ChecksCreateSuitePayload,
+      data?: ChecksCreateSuitePayload,
       params: RequestParams = {},
     ) =>
       this.request<ChecksCreateSuiteData, any>({
@@ -57228,7 +57231,7 @@ export class Api<
      */
     checksSetSuitesPreferences: (
       { owner, repo }: ChecksSetSuitesPreferencesParams,
-      data: ChecksSetSuitesPreferencesPayload,
+      data?: ChecksSetSuitesPreferencesPayload,
       params: RequestParams = {},
     ) =>
       this.request<ChecksSetSuitesPreferencesData, any>({
@@ -57250,7 +57253,7 @@ export class Api<
      */
     checksUpdate: (
       { owner, repo, checkRunId }: ChecksUpdateParams,
-      data: ChecksUpdatePayload,
+      data?: ChecksUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<ChecksUpdateData, any>({
@@ -57347,7 +57350,7 @@ export class Api<
      */
     codeScanningUpdateAlert: (
       { owner, repo, alertNumber }: CodeScanningUpdateAlertParams,
-      data: CodeScanningUpdateAlertPayload,
+      data?: CodeScanningUpdateAlertPayload,
       params: RequestParams = {},
     ) =>
       this.request<CodeScanningUpdateAlertData, void>({
@@ -57369,7 +57372,7 @@ export class Api<
      */
     codeScanningUploadSarif: (
       { owner, repo }: CodeScanningUploadSarifParams,
-      data: CodeScanningUploadSarifPayload,
+      data?: CodeScanningUploadSarifPayload,
       params: RequestParams = {},
     ) =>
       this.request<CodeScanningUploadSarifData, void>({
@@ -57409,7 +57412,7 @@ export class Api<
      */
     gitCreateBlob: (
       { owner, repo }: GitCreateBlobParams,
-      data: GitCreateBlobPayload,
+      data?: GitCreateBlobPayload,
       params: RequestParams = {},
     ) =>
       this.request<GitCreateBlobData, BasicError | ValidationError>({
@@ -57431,7 +57434,7 @@ export class Api<
      */
     gitCreateCommit: (
       { owner, repo }: GitCreateCommitParams,
-      data: GitCreateCommitPayload,
+      data?: GitCreateCommitPayload,
       params: RequestParams = {},
     ) =>
       this.request<GitCreateCommitData, BasicError | ValidationError>({
@@ -57453,7 +57456,7 @@ export class Api<
      */
     gitCreateRef: (
       { owner, repo }: GitCreateRefParams,
-      data: GitCreateRefPayload,
+      data?: GitCreateRefPayload,
       params: RequestParams = {},
     ) =>
       this.request<GitCreateRefData, ValidationError>({
@@ -57475,7 +57478,7 @@ export class Api<
      */
     gitCreateTag: (
       { owner, repo }: GitCreateTagParams,
-      data: GitCreateTagPayload,
+      data?: GitCreateTagPayload,
       params: RequestParams = {},
     ) =>
       this.request<GitCreateTagData, ValidationError>({
@@ -57497,7 +57500,7 @@ export class Api<
      */
     gitCreateTree: (
       { owner, repo }: GitCreateTreeParams,
-      data: GitCreateTreePayload,
+      data?: GitCreateTreePayload,
       params: RequestParams = {},
     ) =>
       this.request<GitCreateTreeData, BasicError | ValidationError>({
@@ -57653,7 +57656,7 @@ export class Api<
      */
     gitUpdateRef: (
       { owner, repo, ref }: GitUpdateRefParams,
-      data: GitUpdateRefPayload,
+      data?: GitUpdateRefPayload,
       params: RequestParams = {},
     ) =>
       this.request<GitUpdateRefData, ValidationError>({
@@ -57712,7 +57715,7 @@ export class Api<
      */
     interactionsSetRestrictionsForRepo: (
       { owner, repo }: InteractionsSetRestrictionsForRepoParams,
-      data: InteractionLimit,
+      data?: InteractionLimit,
       params: RequestParams = {},
     ) =>
       this.request<InteractionsSetRestrictionsForRepoData, void>({
@@ -57734,7 +57737,7 @@ export class Api<
      */
     issuesAddAssignees: (
       { owner, repo, issueNumber }: IssuesAddAssigneesParams,
-      data: IssuesAddAssigneesPayload,
+      data?: IssuesAddAssigneesPayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesAddAssigneesData, any>({
@@ -57756,7 +57759,7 @@ export class Api<
      */
     issuesAddLabels: (
       { owner, repo, issueNumber }: IssuesAddLabelsParams,
-      data: IssuesAddLabelsPayload,
+      data?: IssuesAddLabelsPayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesAddLabelsData, BasicError | ValidationError>({
@@ -57799,7 +57802,7 @@ export class Api<
      */
     issuesCreate: (
       { owner, repo }: IssuesCreateParams,
-      data: IssuesCreatePayload,
+      data?: IssuesCreatePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -57830,7 +57833,7 @@ export class Api<
      */
     issuesCreateComment: (
       { owner, repo, issueNumber }: IssuesCreateCommentParams,
-      data: IssuesCreateCommentPayload,
+      data?: IssuesCreateCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesCreateCommentData, BasicError | ValidationError>({
@@ -57852,7 +57855,7 @@ export class Api<
      */
     issuesCreateLabel: (
       { owner, repo }: IssuesCreateLabelParams,
-      data: IssuesCreateLabelPayload,
+      data?: IssuesCreateLabelPayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesCreateLabelData, BasicError | ValidationError>({
@@ -57874,7 +57877,7 @@ export class Api<
      */
     issuesCreateMilestone: (
       { owner, repo }: IssuesCreateMilestoneParams,
-      data: IssuesCreateMilestonePayload,
+      data?: IssuesCreateMilestonePayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesCreateMilestoneData, BasicError | ValidationError>({
@@ -58279,7 +58282,7 @@ export class Api<
      */
     issuesLock: (
       { owner, repo, issueNumber }: IssuesLockParams,
-      data: IssuesLockPayload,
+      data?: IssuesLockPayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesLockData, BasicError | ValidationError>({
@@ -58318,7 +58321,7 @@ export class Api<
      */
     issuesRemoveAssignees: (
       { owner, repo, issueNumber }: IssuesRemoveAssigneesParams,
-      data: IssuesRemoveAssigneesPayload,
+      data?: IssuesRemoveAssigneesPayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesRemoveAssigneesData, any>({
@@ -58359,7 +58362,7 @@ export class Api<
      */
     issuesSetLabels: (
       { owner, repo, issueNumber }: IssuesSetLabelsParams,
-      data: IssuesSetLabelsPayload,
+      data?: IssuesSetLabelsPayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesSetLabelsData, BasicError | ValidationError>({
@@ -58399,7 +58402,7 @@ export class Api<
      */
     issuesUpdate: (
       { owner, repo, issueNumber }: IssuesUpdateParams,
-      data: IssuesUpdatePayload,
+      data?: IssuesUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -58430,7 +58433,7 @@ export class Api<
      */
     issuesUpdateComment: (
       { owner, repo, commentId }: IssuesUpdateCommentParams,
-      data: IssuesUpdateCommentPayload,
+      data?: IssuesUpdateCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesUpdateCommentData, ValidationError>({
@@ -58452,7 +58455,7 @@ export class Api<
      */
     issuesUpdateLabel: (
       { owner, repo, name }: IssuesUpdateLabelParams,
-      data: IssuesUpdateLabelPayload,
+      data?: IssuesUpdateLabelPayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesUpdateLabelData, any>({
@@ -58474,7 +58477,7 @@ export class Api<
      */
     issuesUpdateMilestone: (
       { owner, repo, milestoneNumber }: IssuesUpdateMilestoneParams,
-      data: IssuesUpdateMilestonePayload,
+      data?: IssuesUpdateMilestonePayload,
       params: RequestParams = {},
     ) =>
       this.request<IssuesUpdateMilestoneData, any>({
@@ -58591,7 +58594,7 @@ export class Api<
      */
     migrationsMapCommitAuthor: (
       { owner, repo, authorId }: MigrationsMapCommitAuthorParams,
-      data: MigrationsMapCommitAuthorPayload,
+      data?: MigrationsMapCommitAuthorPayload,
       params: RequestParams = {},
     ) =>
       this.request<MigrationsMapCommitAuthorData, BasicError | ValidationError>(
@@ -58615,7 +58618,7 @@ export class Api<
      */
     migrationsSetLfsPreference: (
       { owner, repo }: MigrationsSetLfsPreferenceParams,
-      data: MigrationsSetLfsPreferencePayload,
+      data?: MigrationsSetLfsPreferencePayload,
       params: RequestParams = {},
     ) =>
       this.request<MigrationsSetLfsPreferenceData, ValidationError>({
@@ -58637,7 +58640,7 @@ export class Api<
      */
     migrationsStartImport: (
       { owner, repo }: MigrationsStartImportParams,
-      data: MigrationsStartImportPayload,
+      data?: MigrationsStartImportPayload,
       params: RequestParams = {},
     ) =>
       this.request<MigrationsStartImportData, BasicError | ValidationError>({
@@ -58659,7 +58662,7 @@ export class Api<
      */
     migrationsUpdateImport: (
       { owner, repo }: MigrationsUpdateImportParams,
-      data: MigrationsUpdateImportPayload,
+      data?: MigrationsUpdateImportPayload,
       params: RequestParams = {},
     ) =>
       this.request<MigrationsUpdateImportData, any>({
@@ -58681,7 +58684,7 @@ export class Api<
      */
     projectsCreateForRepo: (
       { owner, repo }: ProjectsCreateForRepoParams,
-      data: ProjectsCreateForRepoPayload,
+      data?: ProjectsCreateForRepoPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -58746,7 +58749,7 @@ export class Api<
      */
     pullsCreate: (
       { owner, repo }: PullsCreateParams,
-      data: PullsCreatePayload,
+      data?: PullsCreatePayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsCreateData, BasicError | ValidationError>({
@@ -58773,7 +58776,7 @@ export class Api<
         pullNumber,
         commentId,
       }: PullsCreateReplyForReviewCommentParams,
-      data: PullsCreateReplyForReviewCommentPayload,
+      data?: PullsCreateReplyForReviewCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsCreateReplyForReviewCommentData, BasicError>({
@@ -58795,7 +58798,7 @@ export class Api<
      */
     pullsCreateReview: (
       { owner, repo, pullNumber }: PullsCreateReviewParams,
-      data: PullsCreateReviewPayload,
+      data?: PullsCreateReviewPayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsCreateReviewData, BasicError | ValidationErrorSimple>({
@@ -58817,7 +58820,7 @@ export class Api<
      */
     pullsCreateReviewComment: (
       { owner, repo, pullNumber }: PullsCreateReviewCommentParams,
-      data: PullsCreateReviewCommentPayload,
+      data?: PullsCreateReviewCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsCreateReviewCommentData, BasicError | ValidationError>({
@@ -58879,7 +58882,7 @@ export class Api<
      */
     pullsDismissReview: (
       { owner, repo, pullNumber, reviewId }: PullsDismissReviewParams,
-      data: PullsDismissReviewPayload,
+      data?: PullsDismissReviewPayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsDismissReviewData, BasicError | ValidationErrorSimple>({
@@ -59124,7 +59127,7 @@ export class Api<
      */
     pullsMerge: (
       { owner, repo, pullNumber }: PullsMergeParams,
-      data: PullsMergePayload,
+      data?: PullsMergePayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsMergeData, PullsMergeError>({
@@ -59146,7 +59149,7 @@ export class Api<
      */
     pullsRemoveRequestedReviewers: (
       { owner, repo, pullNumber }: PullsRemoveRequestedReviewersParams,
-      data: PullsRemoveRequestedReviewersPayload,
+      data?: PullsRemoveRequestedReviewersPayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsRemoveRequestedReviewersData, ValidationError>({
@@ -59167,7 +59170,7 @@ export class Api<
      */
     pullsRequestReviewers: (
       { owner, repo, pullNumber }: PullsRequestReviewersParams,
-      data: PullsRequestReviewersPayload,
+      data?: PullsRequestReviewersPayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsRequestReviewersData, BasicError | void>({
@@ -59189,7 +59192,7 @@ export class Api<
      */
     pullsSubmitReview: (
       { owner, repo, pullNumber, reviewId }: PullsSubmitReviewParams,
-      data: PullsSubmitReviewPayload,
+      data?: PullsSubmitReviewPayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsSubmitReviewData, BasicError | ValidationErrorSimple>({
@@ -59211,7 +59214,7 @@ export class Api<
      */
     pullsUpdate: (
       { owner, repo, pullNumber }: PullsUpdateParams,
-      data: PullsUpdatePayload,
+      data?: PullsUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsUpdateData, BasicError | ValidationError>({
@@ -59233,7 +59236,7 @@ export class Api<
      */
     pullsUpdateBranch: (
       { owner, repo, pullNumber }: PullsUpdateBranchParams,
-      data: PullsUpdateBranchPayload,
+      data?: PullsUpdateBranchPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -59263,7 +59266,7 @@ export class Api<
      */
     pullsUpdateReview: (
       { owner, repo, pullNumber, reviewId }: PullsUpdateReviewParams,
-      data: PullsUpdateReviewPayload,
+      data?: PullsUpdateReviewPayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsUpdateReviewData, ValidationErrorSimple>({
@@ -59285,7 +59288,7 @@ export class Api<
      */
     pullsUpdateReviewComment: (
       { owner, repo, commentId }: PullsUpdateReviewCommentParams,
-      data: PullsUpdateReviewCommentPayload,
+      data?: PullsUpdateReviewCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<PullsUpdateReviewCommentData, any>({
@@ -59307,7 +59310,7 @@ export class Api<
      */
     reactionsCreateForCommitComment: (
       { owner, repo, commentId }: ReactionsCreateForCommitCommentParams,
-      data: ReactionsCreateForCommitCommentPayload,
+      data?: ReactionsCreateForCommitCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -59336,7 +59339,7 @@ export class Api<
      */
     reactionsCreateForIssue: (
       { owner, repo, issueNumber }: ReactionsCreateForIssueParams,
-      data: ReactionsCreateForIssuePayload,
+      data?: ReactionsCreateForIssuePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -59365,7 +59368,7 @@ export class Api<
      */
     reactionsCreateForIssueComment: (
       { owner, repo, commentId }: ReactionsCreateForIssueCommentParams,
-      data: ReactionsCreateForIssueCommentPayload,
+      data?: ReactionsCreateForIssueCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -59398,7 +59401,7 @@ export class Api<
         repo,
         commentId,
       }: ReactionsCreateForPullRequestReviewCommentParams,
-      data: ReactionsCreateForPullRequestReviewCommentPayload,
+      data?: ReactionsCreateForPullRequestReviewCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -59627,7 +59630,7 @@ export class Api<
      */
     reposAddAppAccessRestrictions: (
       { owner, repo, branch }: ReposAddAppAccessRestrictionsParams,
-      data: ReposAddAppAccessRestrictionsPayload,
+      data?: ReposAddAppAccessRestrictionsPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposAddAppAccessRestrictionsData, ValidationError>({
@@ -59649,7 +59652,7 @@ export class Api<
      */
     reposAddCollaborator: (
       { owner, repo, username }: ReposAddCollaboratorParams,
-      data: ReposAddCollaboratorPayload,
+      data?: ReposAddCollaboratorPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposAddCollaboratorData, BasicError | ValidationError>({
@@ -59671,7 +59674,7 @@ export class Api<
      */
     reposAddStatusCheckContexts: (
       { owner, repo, branch }: ReposAddStatusCheckContextsParams,
-      data: ReposAddStatusCheckContextsPayload,
+      data?: ReposAddStatusCheckContextsPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -59696,7 +59699,7 @@ export class Api<
      */
     reposAddTeamAccessRestrictions: (
       { owner, repo, branch }: ReposAddTeamAccessRestrictionsParams,
-      data: ReposAddTeamAccessRestrictionsPayload,
+      data?: ReposAddTeamAccessRestrictionsPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposAddTeamAccessRestrictionsData, ValidationError>({
@@ -59718,7 +59721,7 @@ export class Api<
      */
     reposAddUserAccessRestrictions: (
       { owner, repo, branch }: ReposAddUserAccessRestrictionsParams,
-      data: ReposAddUserAccessRestrictionsPayload,
+      data?: ReposAddUserAccessRestrictionsPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposAddUserAccessRestrictionsData, ValidationError>({
@@ -59795,7 +59798,7 @@ export class Api<
      */
     reposCreateCommitComment: (
       { owner, repo, commitSha }: ReposCreateCommitCommentParams,
-      data: ReposCreateCommitCommentPayload,
+      data?: ReposCreateCommitCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateCommitCommentData, BasicError | ValidationError>({
@@ -59836,7 +59839,7 @@ export class Api<
      */
     reposCreateCommitStatus: (
       { owner, repo, sha }: ReposCreateCommitStatusParams,
-      data: ReposCreateCommitStatusPayload,
+      data?: ReposCreateCommitStatusPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateCommitStatusData, any>({
@@ -59858,7 +59861,7 @@ export class Api<
      */
     reposCreateDeployKey: (
       { owner, repo }: ReposCreateDeployKeyParams,
-      data: ReposCreateDeployKeyPayload,
+      data?: ReposCreateDeployKeyPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateDeployKeyData, ValidationError>({
@@ -59880,7 +59883,7 @@ export class Api<
      */
     reposCreateDeployment: (
       { owner, repo }: ReposCreateDeploymentParams,
-      data: ReposCreateDeploymentPayload,
+      data?: ReposCreateDeploymentPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateDeploymentData, ReposCreateDeploymentError>({
@@ -59902,7 +59905,7 @@ export class Api<
      */
     reposCreateDeploymentStatus: (
       { owner, repo, deploymentId }: ReposCreateDeploymentStatusParams,
-      data: ReposCreateDeploymentStatusPayload,
+      data?: ReposCreateDeploymentStatusPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateDeploymentStatusData, ValidationError>({
@@ -59924,7 +59927,7 @@ export class Api<
      */
     reposCreateDispatchEvent: (
       { owner, repo }: ReposCreateDispatchEventParams,
-      data: ReposCreateDispatchEventPayload,
+      data?: ReposCreateDispatchEventPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateDispatchEventData, ValidationError>({
@@ -59945,7 +59948,7 @@ export class Api<
      */
     reposCreateFork: (
       { owner, repo }: ReposCreateForkParams,
-      data: ReposCreateForkPayload,
+      data?: ReposCreateForkPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateForkData, BasicError | ValidationError>({
@@ -59967,7 +59970,7 @@ export class Api<
      */
     reposCreateOrUpdateFileContents: (
       { owner, repo, path }: ReposCreateOrUpdateFileContentsParams,
-      data: ReposCreateOrUpdateFileContentsPayload,
+      data?: ReposCreateOrUpdateFileContentsPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -59992,7 +59995,7 @@ export class Api<
      */
     reposCreatePagesSite: (
       { owner, repo }: ReposCreatePagesSiteParams,
-      data: ReposCreatePagesSitePayload,
+      data?: ReposCreatePagesSitePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -60022,7 +60025,7 @@ export class Api<
      */
     reposCreateRelease: (
       { owner, repo }: ReposCreateReleaseParams,
-      data: ReposCreateReleasePayload,
+      data?: ReposCreateReleasePayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateReleaseData, ValidationError>({
@@ -60044,7 +60047,7 @@ export class Api<
      */
     reposCreateUsingTemplate: (
       { templateOwner, templateRepo }: ReposCreateUsingTemplateParams,
-      data: ReposCreateUsingTemplatePayload,
+      data?: ReposCreateUsingTemplatePayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateUsingTemplateData, any>({
@@ -60066,7 +60069,7 @@ export class Api<
      */
     reposCreateWebhook: (
       { owner, repo }: ReposCreateWebhookParams,
-      data: ReposCreateWebhookPayload,
+      data?: ReposCreateWebhookPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposCreateWebhookData, BasicError | ValidationError>({
@@ -60235,7 +60238,7 @@ export class Api<
      */
     reposDeleteFile: (
       { owner, repo, path }: ReposDeleteFileParams,
-      data: ReposDeleteFilePayload,
+      data?: ReposDeleteFilePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -61739,7 +61742,7 @@ export class Api<
      */
     reposMerge: (
       { owner, repo }: ReposMergeParams,
-      data: ReposMergePayload,
+      data?: ReposMergePayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposMergeData, ReposMergeError>({
@@ -61779,7 +61782,7 @@ export class Api<
      */
     reposRemoveAppAccessRestrictions: (
       { owner, repo, branch }: ReposRemoveAppAccessRestrictionsParams,
-      data: ReposRemoveAppAccessRestrictionsPayload,
+      data?: ReposRemoveAppAccessRestrictionsPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposRemoveAppAccessRestrictionsData, ValidationError>({
@@ -61819,7 +61822,7 @@ export class Api<
      */
     reposRemoveStatusCheckContexts: (
       { owner, repo, branch }: ReposRemoveStatusCheckContextsParams,
-      data: ReposRemoveStatusCheckContextsPayload,
+      data?: ReposRemoveStatusCheckContextsPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -61862,7 +61865,7 @@ export class Api<
      */
     reposRemoveTeamAccessRestrictions: (
       { owner, repo, branch }: ReposRemoveTeamAccessRestrictionsParams,
-      data: ReposRemoveTeamAccessRestrictionsPayload,
+      data?: ReposRemoveTeamAccessRestrictionsPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposRemoveTeamAccessRestrictionsData, ValidationError>({
@@ -61884,7 +61887,7 @@ export class Api<
      */
     reposRemoveUserAccessRestrictions: (
       { owner, repo, branch }: ReposRemoveUserAccessRestrictionsParams,
-      data: ReposRemoveUserAccessRestrictionsPayload,
+      data?: ReposRemoveUserAccessRestrictionsPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposRemoveUserAccessRestrictionsData, ValidationError>({
@@ -61906,7 +61909,7 @@ export class Api<
      */
     reposRenameBranch: (
       { owner, repo, branch }: ReposRenameBranchParams,
-      data: ReposRenameBranchPayload,
+      data?: ReposRenameBranchPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposRenameBranchData, BasicError | ValidationError>({
@@ -61928,7 +61931,7 @@ export class Api<
      */
     reposReplaceAllTopics: (
       { owner, repo }: ReposReplaceAllTopicsParams,
-      data: ReposReplaceAllTopicsPayload,
+      data?: ReposReplaceAllTopicsPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -61996,7 +61999,7 @@ export class Api<
      */
     reposSetAppAccessRestrictions: (
       { owner, repo, branch }: ReposSetAppAccessRestrictionsParams,
-      data: ReposSetAppAccessRestrictionsPayload,
+      data?: ReposSetAppAccessRestrictionsPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposSetAppAccessRestrictionsData, ValidationError>({
@@ -62018,7 +62021,7 @@ export class Api<
      */
     reposSetStatusCheckContexts: (
       { owner, repo, branch }: ReposSetStatusCheckContextsParams,
-      data: ReposSetStatusCheckContextsPayload,
+      data?: ReposSetStatusCheckContextsPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -62043,7 +62046,7 @@ export class Api<
      */
     reposSetTeamAccessRestrictions: (
       { owner, repo, branch }: ReposSetTeamAccessRestrictionsParams,
-      data: ReposSetTeamAccessRestrictionsPayload,
+      data?: ReposSetTeamAccessRestrictionsPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposSetTeamAccessRestrictionsData, ValidationError>({
@@ -62065,7 +62068,7 @@ export class Api<
      */
     reposSetUserAccessRestrictions: (
       { owner, repo, branch }: ReposSetUserAccessRestrictionsParams,
-      data: ReposSetUserAccessRestrictionsPayload,
+      data?: ReposSetUserAccessRestrictionsPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposSetUserAccessRestrictionsData, ValidationError>({
@@ -62105,7 +62108,7 @@ export class Api<
      */
     reposTransfer: (
       { owner, repo }: ReposTransferParams,
-      data: ReposTransferPayload,
+      data?: ReposTransferPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposTransferData, any>({
@@ -62127,7 +62130,7 @@ export class Api<
      */
     reposUpdate: (
       { owner, repo }: ReposUpdateParams,
-      data: ReposUpdatePayload,
+      data?: ReposUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposUpdateData, BasicError | ValidationError>({
@@ -62149,7 +62152,7 @@ export class Api<
      */
     reposUpdateBranchProtection: (
       { owner, repo, branch }: ReposUpdateBranchProtectionParams,
-      data: ReposUpdateBranchProtectionPayload,
+      data?: ReposUpdateBranchProtectionPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -62179,7 +62182,7 @@ export class Api<
      */
     reposUpdateCommitComment: (
       { owner, repo, commentId }: ReposUpdateCommitCommentParams,
-      data: ReposUpdateCommitCommentPayload,
+      data?: ReposUpdateCommitCommentPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposUpdateCommitCommentData, BasicError>({
@@ -62201,7 +62204,7 @@ export class Api<
      */
     reposUpdateInformationAboutPagesSite: (
       { owner, repo }: ReposUpdateInformationAboutPagesSiteParams,
-      data: ReposUpdateInformationAboutPagesSitePayload,
+      data?: ReposUpdateInformationAboutPagesSitePayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -62225,7 +62228,7 @@ export class Api<
      */
     reposUpdateInvitation: (
       { owner, repo, invitationId }: ReposUpdateInvitationParams,
-      data: ReposUpdateInvitationPayload,
+      data?: ReposUpdateInvitationPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposUpdateInvitationData, any>({
@@ -62247,7 +62250,7 @@ export class Api<
      */
     reposUpdatePullRequestReviewProtection: (
       { owner, repo, branch }: ReposUpdatePullRequestReviewProtectionParams,
-      data: ReposUpdatePullRequestReviewProtectionPayload,
+      data?: ReposUpdatePullRequestReviewProtectionPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposUpdatePullRequestReviewProtectionData, ValidationError>(
@@ -62271,7 +62274,7 @@ export class Api<
      */
     reposUpdateRelease: (
       { owner, repo, releaseId }: ReposUpdateReleaseParams,
-      data: ReposUpdateReleasePayload,
+      data?: ReposUpdateReleasePayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposUpdateReleaseData, any>({
@@ -62293,7 +62296,7 @@ export class Api<
      */
     reposUpdateReleaseAsset: (
       { owner, repo, assetId }: ReposUpdateReleaseAssetParams,
-      data: ReposUpdateReleaseAssetPayload,
+      data?: ReposUpdateReleaseAssetPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposUpdateReleaseAssetData, any>({
@@ -62315,7 +62318,7 @@ export class Api<
      */
     reposUpdateStatusCheckProtection: (
       { owner, repo, branch }: ReposUpdateStatusCheckProtectionParams,
-      data: ReposUpdateStatusCheckProtectionPayload,
+      data?: ReposUpdateStatusCheckProtectionPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -62340,7 +62343,7 @@ export class Api<
      */
     reposUpdateWebhook: (
       { owner, repo, hookId }: ReposUpdateWebhookParams,
-      data: ReposUpdateWebhookPayload,
+      data?: ReposUpdateWebhookPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposUpdateWebhookData, BasicError | ValidationError>({
@@ -62362,7 +62365,7 @@ export class Api<
      */
     reposUpdateWebhookConfigForRepo: (
       { owner, repo, hookId }: ReposUpdateWebhookConfigForRepoParams,
-      data: ReposUpdateWebhookConfigForRepoPayload,
+      data?: ReposUpdateWebhookConfigForRepoPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposUpdateWebhookConfigForRepoData, any>({
@@ -62384,7 +62387,7 @@ export class Api<
      */
     reposUploadReleaseAsset: (
       { owner, repo, releaseId, ...query }: ReposUploadReleaseAssetParams,
-      data: ReposUploadReleaseAssetPayload,
+      data?: ReposUploadReleaseAssetPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReposUploadReleaseAssetData, any>({
@@ -62459,7 +62462,7 @@ export class Api<
      */
     secretScanningUpdateAlert: (
       { owner, repo, alertNumber }: SecretScanningUpdateAlertParams,
-      data: SecretScanningUpdateAlertPayload,
+      data?: SecretScanningUpdateAlertPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -62647,7 +62650,7 @@ export class Api<
      */
     enterpriseAdminProvisionAndInviteEnterpriseGroup: (
       { enterprise }: EnterpriseAdminProvisionAndInviteEnterpriseGroupParams,
-      data: EnterpriseAdminProvisionAndInviteEnterpriseGroupPayload,
+      data?: EnterpriseAdminProvisionAndInviteEnterpriseGroupPayload,
       params: RequestParams = {},
     ) =>
       this.request<EnterpriseAdminProvisionAndInviteEnterpriseGroupData, any>({
@@ -62669,7 +62672,7 @@ export class Api<
      */
     enterpriseAdminProvisionAndInviteEnterpriseUser: (
       { enterprise }: EnterpriseAdminProvisionAndInviteEnterpriseUserParams,
-      data: EnterpriseAdminProvisionAndInviteEnterpriseUserPayload,
+      data?: EnterpriseAdminProvisionAndInviteEnterpriseUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<EnterpriseAdminProvisionAndInviteEnterpriseUserData, any>({
@@ -62694,7 +62697,7 @@ export class Api<
         enterprise,
         scimGroupId,
       }: EnterpriseAdminSetInformationForProvisionedEnterpriseGroupParams,
-      data: EnterpriseAdminSetInformationForProvisionedEnterpriseGroupPayload,
+      data?: EnterpriseAdminSetInformationForProvisionedEnterpriseGroupPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -62722,7 +62725,7 @@ export class Api<
         enterprise,
         scimUserId,
       }: EnterpriseAdminSetInformationForProvisionedEnterpriseUserParams,
-      data: EnterpriseAdminSetInformationForProvisionedEnterpriseUserPayload,
+      data?: EnterpriseAdminSetInformationForProvisionedEnterpriseUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -62750,7 +62753,7 @@ export class Api<
         enterprise,
         scimGroupId,
       }: EnterpriseAdminUpdateAttributeForEnterpriseGroupParams,
-      data: EnterpriseAdminUpdateAttributeForEnterpriseGroupPayload,
+      data?: EnterpriseAdminUpdateAttributeForEnterpriseGroupPayload,
       params: RequestParams = {},
     ) =>
       this.request<EnterpriseAdminUpdateAttributeForEnterpriseGroupData, any>({
@@ -62775,7 +62778,7 @@ export class Api<
         enterprise,
         scimUserId,
       }: EnterpriseAdminUpdateAttributeForEnterpriseUserParams,
-      data: EnterpriseAdminUpdateAttributeForEnterpriseUserPayload,
+      data?: EnterpriseAdminUpdateAttributeForEnterpriseUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<EnterpriseAdminUpdateAttributeForEnterpriseUserData, any>({
@@ -62854,7 +62857,7 @@ export class Api<
      */
     scimProvisionAndInviteUser: (
       { org }: ScimProvisionAndInviteUserParams,
-      data: ScimProvisionAndInviteUserPayload,
+      data?: ScimProvisionAndInviteUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<ScimProvisionAndInviteUserData, ScimError>({
@@ -62876,7 +62879,7 @@ export class Api<
      */
     scimSetInformationForProvisionedUser: (
       { org, scimUserId }: ScimSetInformationForProvisionedUserParams,
-      data: ScimSetInformationForProvisionedUserPayload,
+      data?: ScimSetInformationForProvisionedUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<ScimSetInformationForProvisionedUserData, ScimError>({
@@ -62898,7 +62901,7 @@ export class Api<
      */
     scimUpdateAttributeForUser: (
       { org, scimUserId }: ScimUpdateAttributeForUserParams,
-      data: ScimUpdateAttributeForUserPayload,
+      data?: ScimUpdateAttributeForUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -63098,7 +63101,7 @@ export class Api<
         discussionNumber,
         commentNumber,
       }: ReactionsCreateForTeamDiscussionCommentLegacyParams,
-      data: ReactionsCreateForTeamDiscussionCommentLegacyPayload,
+      data?: ReactionsCreateForTeamDiscussionCommentLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReactionsCreateForTeamDiscussionCommentLegacyData, any>({
@@ -63124,7 +63127,7 @@ export class Api<
         teamId,
         discussionNumber,
       }: ReactionsCreateForTeamDiscussionLegacyParams,
-      data: ReactionsCreateForTeamDiscussionLegacyPayload,
+      data?: ReactionsCreateForTeamDiscussionLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<ReactionsCreateForTeamDiscussionLegacyData, any>({
@@ -63217,7 +63220,7 @@ export class Api<
      */
     teamsAddOrUpdateMembershipForUserLegacy: (
       { teamId, username }: TeamsAddOrUpdateMembershipForUserLegacyParams,
-      data: TeamsAddOrUpdateMembershipForUserLegacyPayload,
+      data?: TeamsAddOrUpdateMembershipForUserLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -63243,7 +63246,7 @@ export class Api<
      */
     teamsAddOrUpdateProjectPermissionsLegacy: (
       { teamId, projectId }: TeamsAddOrUpdateProjectPermissionsLegacyParams,
-      data: TeamsAddOrUpdateProjectPermissionsLegacyPayload,
+      data?: TeamsAddOrUpdateProjectPermissionsLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -63268,7 +63271,7 @@ export class Api<
      */
     teamsAddOrUpdateRepoPermissionsLegacy: (
       { teamId, owner, repo }: TeamsAddOrUpdateRepoPermissionsLegacyParams,
-      data: TeamsAddOrUpdateRepoPermissionsLegacyPayload,
+      data?: TeamsAddOrUpdateRepoPermissionsLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -63339,7 +63342,7 @@ export class Api<
      */
     teamsCreateDiscussionCommentLegacy: (
       { teamId, discussionNumber }: TeamsCreateDiscussionCommentLegacyParams,
-      data: TeamsCreateDiscussionCommentLegacyPayload,
+      data?: TeamsCreateDiscussionCommentLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsCreateDiscussionCommentLegacyData, any>({
@@ -63362,7 +63365,7 @@ export class Api<
      */
     teamsCreateDiscussionLegacy: (
       { teamId }: TeamsCreateDiscussionLegacyParams,
-      data: TeamsCreateDiscussionLegacyPayload,
+      data?: TeamsCreateDiscussionLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsCreateDiscussionLegacyData, any>({
@@ -63385,7 +63388,7 @@ export class Api<
      */
     teamsCreateOrUpdateIdpGroupConnectionsLegacy: (
       { teamId }: TeamsCreateOrUpdateIdpGroupConnectionsLegacyParams,
-      data: TeamsCreateOrUpdateIdpGroupConnectionsLegacyPayload,
+      data?: TeamsCreateOrUpdateIdpGroupConnectionsLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -63841,7 +63844,7 @@ export class Api<
         discussionNumber,
         commentNumber,
       }: TeamsUpdateDiscussionCommentLegacyParams,
-      data: TeamsUpdateDiscussionCommentLegacyPayload,
+      data?: TeamsUpdateDiscussionCommentLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsUpdateDiscussionCommentLegacyData, any>({
@@ -63864,7 +63867,7 @@ export class Api<
      */
     teamsUpdateDiscussionLegacy: (
       { teamId, discussionNumber }: TeamsUpdateDiscussionLegacyParams,
-      data: TeamsUpdateDiscussionLegacyPayload,
+      data?: TeamsUpdateDiscussionLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsUpdateDiscussionLegacyData, any>({
@@ -63887,7 +63890,7 @@ export class Api<
      */
     teamsUpdateLegacy: (
       { teamId }: TeamsUpdateLegacyParams,
-      data: TeamsUpdateLegacyPayload,
+      data?: TeamsUpdateLegacyPayload,
       params: RequestParams = {},
     ) =>
       this.request<TeamsUpdateLegacyData, BasicError | ValidationError>({
@@ -64180,7 +64183,7 @@ export class Api<
      * @request PUT:/user/interaction-limits
      */
     interactionsSetRestrictionsForAuthenticatedUser: (
-      data: InteractionLimit,
+      data?: InteractionLimit,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -64322,7 +64325,7 @@ export class Api<
      * @request POST:/user/migrations
      */
     migrationsStartForAuthenticatedUser: (
-      data: MigrationsStartForAuthenticatedUserPayload,
+      data?: MigrationsStartForAuthenticatedUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -64427,7 +64430,7 @@ export class Api<
      */
     orgsUpdateMembershipForAuthenticatedUser: (
       { org }: OrgsUpdateMembershipForAuthenticatedUserParams,
-      data: OrgsUpdateMembershipForAuthenticatedUserPayload,
+      data?: OrgsUpdateMembershipForAuthenticatedUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -64451,7 +64454,7 @@ export class Api<
      * @request POST:/user/projects
      */
     projectsCreateForAuthenticatedUser: (
-      data: ProjectsCreateForAuthenticatedUserPayload,
+      data?: ProjectsCreateForAuthenticatedUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -64498,7 +64501,7 @@ export class Api<
      * @request POST:/user/repos
      */
     reposCreateForAuthenticatedUser: (
-      data: ReposCreateForAuthenticatedUserPayload,
+      data?: ReposCreateForAuthenticatedUserPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -64603,7 +64606,7 @@ export class Api<
      * @request POST:/user/emails
      */
     usersAddEmailForAuthenticated: (
-      data: UsersAddEmailForAuthenticatedPayload,
+      data?: UsersAddEmailForAuthenticatedPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -64681,7 +64684,7 @@ export class Api<
      * @request POST:/user/gpg_keys
      */
     usersCreateGpgKeyForAuthenticated: (
-      data: UsersCreateGpgKeyForAuthenticatedPayload,
+      data?: UsersCreateGpgKeyForAuthenticatedPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -64705,7 +64708,7 @@ export class Api<
      * @request POST:/user/keys
      */
     usersCreatePublicSshKeyForAuthenticated: (
-      data: UsersCreatePublicSshKeyForAuthenticatedPayload,
+      data?: UsersCreatePublicSshKeyForAuthenticatedPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -64729,7 +64732,7 @@ export class Api<
      * @request DELETE:/user/emails
      */
     usersDeleteEmailForAuthenticated: (
-      data: UsersDeleteEmailForAuthenticatedPayload,
+      data?: UsersDeleteEmailForAuthenticatedPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -65006,7 +65009,7 @@ export class Api<
      * @request PATCH:/user/email/visibility
      */
     usersSetPrimaryEmailVisibilityForAuthenticated: (
-      data: UsersSetPrimaryEmailVisibilityForAuthenticatedPayload,
+      data?: UsersSetPrimaryEmailVisibilityForAuthenticatedPayload,
       params: RequestParams = {},
     ) =>
       this.request<
@@ -65066,7 +65069,7 @@ export class Api<
      * @request PATCH:/user
      */
     usersUpdateAuthenticated: (
-      data: UsersUpdateAuthenticatedPayload,
+      data?: UsersUpdateAuthenticatedPayload,
       params: RequestParams = {},
     ) =>
       this.request<UsersUpdateAuthenticatedData, BasicError | ValidationError>({
@@ -68713,7 +68716,7 @@ export class Api<
      * @request PATCH:/pets
      */
     petsPartialUpdate: (
-      data: PetsPartialUpdatePayload,
+      data?: PetsPartialUpdatePayload,
       params: RequestParams = {},
     ) =>
       this.request<PetsPartialUpdateData, any>({
@@ -73725,7 +73728,7 @@ export class Api<
      */
     updatePetWithForm: (
       { petId }: UpdatePetWithFormParams,
-      data: UpdatePetWithFormPayload,
+      data?: UpdatePetWithFormPayload,
       params: RequestParams = {},
     ) =>
       this.request<any, void>({
@@ -73748,7 +73751,7 @@ export class Api<
      */
     uploadFile: (
       { petId }: UploadFileParams,
-      data: UploadFilePayload,
+      data?: UploadFilePayload,
       params: RequestParams = {},
     ) =>
       this.request<UploadFileData, any>({
@@ -79406,7 +79409,7 @@ export class Api<
      */
     relationshipsTagsCreate: (
       { transactionId }: RelationshipsTagsCreateParams,
-      data: UpdateTransactionTagsRequest,
+      data?: UpdateTransactionTagsRequest,
       params: RequestParams = {},
     ) =>
       this.request<RelationshipsTagsCreateData, any>({
@@ -79429,7 +79432,7 @@ export class Api<
      */
     relationshipsTagsDelete: (
       { transactionId }: RelationshipsTagsDeleteParams,
-      data: UpdateTransactionTagsRequest,
+      data?: UpdateTransactionTagsRequest,
       params: RequestParams = {},
     ) =>
       this.request<RelationshipsTagsDeleteData, any>({
@@ -79534,7 +79537,7 @@ export class Api<
      * @request POST:/webhooks
      * @secure
      */
-    webhooksCreate: (data: CreateWebhookRequest, params: RequestParams = {}) =>
+    webhooksCreate: (data?: CreateWebhookRequest, params: RequestParams = {}) =>
       this.request<WebhooksCreateData, any>({
         path: \`/webhooks\`,
         method: "POST",
@@ -80082,7 +80085,7 @@ export class Api<
      */
     performSearch: (
       { version, dataset }: PerformSearchParams,
-      data: PerformSearchPayload,
+      data?: PerformSearchPayload,
       params: RequestParams = {},
     ) =>
       this.request<PerformSearchData, void>({

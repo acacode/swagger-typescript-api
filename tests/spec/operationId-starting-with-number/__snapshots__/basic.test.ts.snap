@@ -331,7 +331,7 @@ export class Api<SecurityDataType extends unknown> extends HttpClient<SecurityDa
  * @summary Create post
  * @request POST:/posts
  */
-"456CreatePost": (data: {
+"456CreatePost": (data?: {
     title?: string,
     content?: string,
 
