@@ -167,6 +167,16 @@ test.each([
     expected: '"red"',
   },
   {
+    name: "legacy nullable flag with a non-null enum",
+    schema: { type: ["string", "null"], enum: ["red"], nullable: true },
+    expected: '"red"',
+  },
+  {
+    name: "legacy x-nullable flag with a non-null type",
+    schema: { type: "string", enum: ["red", null], "x-nullable": true },
+    expected: '"red"',
+  },
+  {
     name: "nullable array values",
     schema: { type: ["array", "null"], enum: [["red"], null, ["green"]] },
     expected: '["red"] | ["green"] | null',

@@ -153,14 +153,23 @@ export class SchemaUtils {
     const { nullable, type, enum: enumValues } = schema || {};
     const nullKeyword = this.config.Ts.Keyword.Null;
 
-    return !!(
-      nullable ||
-      get(schema, "x-nullable") ||
-      type === nullKeyword ||
-      (Array.isArray(enumValues) &&
-        enumValues.includes(null) &&
-        (!type || (Array.isArray(type) && type.includes(nullKeyword))))
-    );
+    if (Array.isArray(enumValues) && !schema?.$parsedSchema) {
+      const document = this.config.resolvedSwaggerSchema?.usageSchema;
+      if (
+        document &&
+        "openapi" in document &&
+        !document.openapi.startsWith("3.0.")
+      ) {
+        return (
+          enumValues.includes(null) &&
+          (!type ||
+            type === nullKeyword ||
+            (Array.isArray(type) && type.includes(nullKeyword)))
+        );
+      }
+    }
+
+    return !!(nullable || get(schema, "x-nullable") || type === nullKeyword);
   };
 
   isNullMissingInType = (schema, type) => {
