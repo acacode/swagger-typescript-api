@@ -8,10 +8,5 @@ export default defineConfig({
   dts: true,
   format: ["esm", "cjs"],
   sourcemap: true,
-  exports: {
-    bin: {
-      sta: "./index.ts",
-      "swagger-typescript-api": "./index.ts",
-    },
-  },
+  exports: { bin: false },
 });
