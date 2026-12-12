@@ -15,6 +15,7 @@ function parameterSpec(inheritedRef = false, operationRef = false) {
       required: true,
       schema: { type: "string" },
     },
+    inheritedAlias: { $ref: "#/components/parameters/inheritedGid" },
     inheritedGid: {
       name: "gid",
       in: "path",
@@ -144,14 +145,21 @@ describe.each(["fetch", "axios"] as const)(
   },
 );
 
-test("compiles and calls the overridden Fetch operation", async () => {
+test("compiles and calls an operation overriding a chained parameter reference", async () => {
   const output = await fs.mkdtemp(
     path.join(os.tmpdir(), "swagger-typescript-api-parameter-overrides-"),
   );
   try {
     const spec = parameterSpec(true, true);
+    spec.paths["/items/{tenant}/{gid}"].parameters[1] = {
+      $ref: "#/components/parameters/inheritedAlias",
+    };
     const { files } = await generateApi({ silent: true, spec });
-    await typecheckGeneratedOutput(files[0]?.fileContent ?? "", {
+    const content = files[0]?.fileContent ?? "";
+    expect(content).toMatch(
+      /getItem:\s*\(\s*tenant: string,\s*gid: number,\s*query:/,
+    );
+    await typecheckGeneratedOutput(content, {
       tmpRoot: output,
     });
     await generateApi({ silent: true, spec, toJS: true, output });
