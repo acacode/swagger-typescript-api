@@ -174,8 +174,20 @@ export class HttpClient {
       },
     ).then(async (response) => {
       const r = response;
-      r.data = null;
-      r.error = null;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
       const requestedFormat = format || requestParams.format;
       const responseFormat =
         !response.ok &&

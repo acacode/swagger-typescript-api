@@ -399,8 +399,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -2762,8 +2774,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -3055,8 +3079,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -3357,8 +3393,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -3796,8 +3844,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -4578,8 +4638,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -4931,8 +5003,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -5240,8 +5324,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -5595,8 +5691,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -5956,8 +6064,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -6622,8 +6742,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -6948,8 +7080,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -7265,8 +7409,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -7629,8 +7785,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -7955,8 +8123,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -8295,8 +8475,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -8633,8 +8825,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -17611,8 +17815,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -38761,8 +38977,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -39348,8 +39576,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -40034,8 +40274,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -40339,8 +40591,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -40753,8 +41017,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -41052,8 +41328,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -41358,8 +41646,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -41865,8 +42165,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -42372,8 +42684,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -42739,8 +43063,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -43125,8 +43461,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -43525,8 +43873,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -43899,8 +44259,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -44234,8 +44606,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -44661,8 +45045,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -45364,8 +45760,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -45731,8 +46139,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -46062,8 +46482,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -46350,8 +46782,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -46663,8 +47107,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -47099,8 +47555,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -47761,8 +48229,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -48959,8 +49439,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -49763,8 +50255,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -50139,8 +50643,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -50452,8 +50968,20 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      Object.defineProperties(r, {
+        data: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+        error: {
+          value: null,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
