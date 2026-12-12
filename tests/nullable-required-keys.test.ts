@@ -6,14 +6,20 @@ import { expect, test } from "vitest";
 import { generateApi } from "../src/index.js";
 import { prepareGeneratedOutputForTypecheck } from "./typecheck-generated-output.js";
 
-test.each(["allOf", "oneOf", "anyOf"] as const)(
-  "%s required keys preserve reference nullability and respect the parent type",
-  async (keyword) => {
+test.each([
+  ["3.0.3", "allOf"],
+  ["3.0.3", "oneOf"],
+  ["3.0.3", "anyOf"],
+  ["3.1.0", "allOf"],
+])(
+  "OpenAPI %s %s required keys respect the parent type",
+  async (openapi, keyword) => {
+    const useTypeArray = openapi === "3.1.0";
     const { files } = await generateApi({
       silent: true,
       generateClient: false,
       spec: {
-        openapi: "3.0.3",
+        openapi,
         info: { title: "Nullable references", version: "1" },
         paths: {},
         components: {
@@ -27,7 +33,7 @@ test.each(["allOf", "oneOf", "anyOf"] as const)(
               },
             },
             Result: {
-              type: "object",
+              type: useTypeArray ? ["object"] : "object",
               required: ["name"],
               [keyword]: [{ $ref: "#/components/schemas/Item" }],
             },
@@ -36,8 +42,9 @@ test.each(["allOf", "oneOf", "anyOf"] as const)(
               [keyword]: [{ $ref: "#/components/schemas/Item" }],
             },
             ExplicitlyNullableResult: {
-              type: "object",
-              nullable: true,
+              ...(useTypeArray
+                ? { type: ["object", "null"] }
+                : { type: "object", nullable: true }),
               required: ["name"],
               [keyword]: [{ $ref: "#/components/schemas/Item" }],
             },

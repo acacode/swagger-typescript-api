@@ -258,11 +258,15 @@ export class SchemaUtils {
 
       if (!existedRequiredKeys.length) return childSchema;
 
+      const parentTypes = Array.isArray(parentSchema.type)
+        ? parentSchema.type
+        : [parentSchema.type];
       return {
         ...childSchema,
         $$requiredKeys: existedRequiredKeys,
         $$requiredKeysNonNullable:
-          parentSchema.type === this.config.Ts.Keyword.Object &&
+          parentTypes.includes(this.config.Ts.Keyword.Object) &&
+          !parentTypes.includes(this.config.Ts.Keyword.Null) &&
           !this.isNullable(parentSchema),
       };
     }
