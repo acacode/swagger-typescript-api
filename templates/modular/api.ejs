@@ -4,6 +4,10 @@ const { _, pascalCase, require } = utils;
 const apiClassName = pascalCase(route.moduleName);
 const routes = route.routes;
 const dataContracts = _.map(modelTypes, "name");
+let internalClassName = apiClassName;
+while (dataContracts.includes(internalClassName)) {
+  internalClassName += "Api";
+}
 const importExt = config.importFileExtension;
 const typeModifier = config.typeOnlyImports ? "type " : "";
 // ContentType is a pure type only for the "union" style; otherwise it is a runtime value.
@@ -18,7 +22,7 @@ import { <%~ httpClientSpecifiers %> } from "./<%~ config.fileNames.httpClient %
 import <%~ typeModifier %>{ <%~ dataContracts.join(", ") %> } from "./<%~ config.fileNames.dataContracts %><%~ importExt %>"
 <% } %>
 
-export class <%= apiClassName %><SecurityDataType = unknown><% if (!config.singleHttpClient) { %> extends HttpClient<SecurityDataType> <% } %> {
+<% if (internalClassName === apiClassName) { %>export <% } %>class <%= internalClassName %><SecurityDataType = unknown><% if (!config.singleHttpClient) { %> extends HttpClient<SecurityDataType> <% } %> {
 <% if(config.singleHttpClient) { %>
   http: HttpClient<SecurityDataType>;
 
@@ -31,3 +35,6 @@ export class <%= apiClassName %><SecurityDataType = unknown><% if (!config.singl
         <%~ includeFile('./procedure-call.ejs', { ...it, route }) %>
     <% } %>
 }
+<% if (internalClassName !== apiClassName) { %>
+export { <%= internalClassName %> as <%= apiClassName %> };
+<% } %>
