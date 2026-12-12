@@ -52,14 +52,23 @@ function hasFileField(content: string, fileTypes: string[]) {
   );
 
   const hasFileType = (node: ts.Node): boolean => {
-    if (ts.isTypeNode(node)) {
-      const text = node.getText(source);
-      if (fileTypes.includes(text)) return true;
-      if (
-        ts.isUnionTypeNode(node) &&
-        fileTypes.some((type) => text.startsWith(`${type} | `))
-      )
-        return true;
+    if (ts.isTypeNode(node) && fileTypes.includes(node.getText(source))) {
+      return true;
+    }
+    if (ts.isUnionTypeNode(node)) {
+      const ends = new Set(node.types.map((member) => member.end));
+      for (const member of node.types) {
+        const start = member.getStart(source);
+        if (
+          fileTypes.some(
+            (type) =>
+              ends.has(start + type.length) &&
+              source.text.startsWith(type, start),
+          )
+        ) {
+          return true;
+        }
+      }
     }
     return !!ts.forEachChild(node, hasFileType);
   };

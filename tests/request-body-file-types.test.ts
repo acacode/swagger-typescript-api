@@ -99,17 +99,30 @@ describe("request body file types", () => {
     expect(result.contentType).toBe("FormData");
   });
 
-  test("recognises a nullable field with a custom binary union", async () => {
-    const result = await generateRequest(
-      { type: "string", format: "binary", nullable: true },
-      { primitiveTypeConstructs: { string: { binary: "Blob | Uint8Array" } } },
-    );
+  test.each([
+    { type: "string", format: "binary", nullable: true },
+    { oneOf: [{ type: "string" }, { type: "string", format: "binary" }] },
+    {
+      oneOf: [
+        { type: "string" },
+        { type: "string", format: "binary" },
+        { type: "number" },
+      ],
+    },
+  ])("recognises a custom binary union in %j", async (property) => {
+    const result = await generateRequest(property, {
+      primitiveTypeConstructs: { string: { binary: "Blob | Uint8Array" } },
+    });
 
     expect(result.contentType).toBe("FormData");
   });
 
   test.each([
     { fileType: "$Upload", otherType: "$UploadInfo" },
+    {
+      fileType: "Blob | Uint8Array",
+      otherType: "string | Blob | Uint8ArrayInfo",
+    },
     { fileType: "Upload.File", otherType: "UploadXFile" },
     { fileType: "Upload.File", otherType: "Upload.FileInfo" },
   ])(
