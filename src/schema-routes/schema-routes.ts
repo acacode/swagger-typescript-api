@@ -251,6 +251,21 @@ export class SchemaRoutes {
     return this.config.hooks.onBuildRoutePath(result) || result;
   };
 
+  private resolveParameter(parameter: AnyObject): AnyObject {
+    if (typeof parameter.$ref !== "string") return parameter;
+
+    const visited = new Set<string>();
+    let current = parameter;
+    while (typeof current.$ref === "string") {
+      if (visited.has(current.$ref)) return parameter;
+      visited.add(current.$ref);
+      const target = this.schemaComponentsMap.get(current.$ref)?.rawTypeData;
+      if (!target) return parameter;
+      current = target;
+    }
+    return current.in ? current : parameter;
+  }
+
   getRouteParams = (
     routeInfo,
     pathParamsFromRouteName,
@@ -268,40 +283,14 @@ export class SchemaRoutes {
     };
 
     for (const parameter of parameters || []) {
-      const refTypeInfo =
-        this.schemaParserFabric.schemaUtils.getSchemaRefType(parameter);
+      const resolved = this.resolveParameter(parameter);
+      if (!resolved.in) continue;
 
-      let routeParam = null;
-
-      if (
-        !!refTypeInfo?.rawTypeData &&
-        typeof refTypeInfo === "object" &&
-        refTypeInfo?.rawTypeData.in
-      ) {
-        if (!routeParams[refTypeInfo.rawTypeData.in]) {
-          routeParams[refTypeInfo.rawTypeData.in] = [];
-        }
-
-        routeParam = {
-          ...refTypeInfo.rawTypeData,
-          ...(refTypeInfo.rawTypeData.schema || {}),
-        };
-
-        if (parameter?.required && !routeParam.required) {
-          routeParam.required = parameter.required;
-        }
-      } else {
-        if (!parameter.in) continue;
-
-        if (!routeParams[parameter.in]) {
-          routeParams[parameter.in] = [];
-        }
-
-        routeParam = {
-          ...parameter,
-          ...(parameter.schema || {}),
-        };
+      const routeParam = { ...resolved, ...resolved.schema };
+      if (parameter.required && !routeParam.required) {
+        routeParam.required = parameter.required;
       }
+      routeParams[routeParam.in] ??= [];
 
       if (routeParam.in === "path") {
         if (!routeParam.name) continue;
