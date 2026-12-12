@@ -133,6 +133,37 @@ test("distinguishes numeric string keys without changing their values", async ()
   expect(files[0]?.fileContent).toContain('Value1 = "1",');
 });
 
+test.each([
+  [-1.5, -15, 1.5, 15],
+  [15, 1.5, -15, -1.5],
+])("preserves decimal points in keys starting with %s", async (...values) => {
+  const { files } = await generateApi({
+    spec: enumSpec({ type: "number", enum: values }),
+    silent: true,
+    generateClient: false,
+  });
+
+  expect(files[0]?.fileContent).toContain("ValueNegative1Point5 = -1.5,");
+  expect(files[0]?.fileContent).toContain("ValueNegative15 = -15,");
+  expect(files[0]?.fileContent).toContain("Value1Point5 = 1.5,");
+  expect(files[0]?.fileContent).toContain("Value15 = 15,");
+});
+
+test("keeps minus signs in padded and exponential numeric strings", async () => {
+  const { files } = await generateApi({
+    spec: enumSpec({ type: "string", enum: [" -1 ", "1", "-1e-7", "-1e7"] }),
+    silent: true,
+    generateClient: false,
+  });
+
+  expect(files[0]?.fileContent).toContain('ValueNegative1 = " -1 ",');
+  expect(files[0]?.fileContent).toContain('Value1 = "1",');
+  expect(files[0]?.fileContent).toContain(
+    'ValueNegative1ENegative7 = "-1e-7",',
+  );
+  expect(files[0]?.fileContent).toContain('ValueNegative1E7 = "-1e7",');
+});
+
 test("preserves hyphenated string keys and numeric type names", async () => {
   const spec = enumSpec({
     type: "string",

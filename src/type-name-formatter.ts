@@ -140,10 +140,8 @@ export class TypeNameFormatter {
             ? this.config.fixInvalidEnumKeyPrefix
             : this.config.fixInvalidTypeNamePrefix;
         const fixedName =
-          options.type === "enum-key" &&
-          name.startsWith("-") &&
-          Number.isFinite(Number(name))
-            ? `Negative${name.slice(1)}`
+          options.type === "enum-key" && Number.isFinite(Number(name))
+            ? name.trim().replaceAll("-", "Negative").replace(".", "Point")
             : name;
         return `${fixPrefix} ${fixedName}`;
       }

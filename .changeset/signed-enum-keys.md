@@ -2,6 +2,8 @@
 "swagger-typescript-api": patch
 ---
 
-Preserve the sign when generating numeric enum keys. Negative values now use names such as `ValueNegative1`, so positive values retain names such as `Value1` regardless of their order. Apply the same naming to numeric string keys while preserving enum values, custom names and formatting options.
+Preserve minus signs and decimal points in generated enum keys. For example, `-1`, `1`, `-1.5` and `-15` now produce `ValueNegative1`, `Value1`, `ValueNegative1Point5` and `ValueNegative15` in either order. Numeric strings follow the same naming rules. Enum values on the wire are unchanged.
 
-Keep enum-key formatting separate from cached schema names so matching names do not override enum keys or bypass their formatting hook.
+After regenerating, update references to renamed members. For example, replace `Value1` with `ValueNegative1` where it previously represented `-1`, and use `Value1Point5` for `1.5`.
+
+Keep enum keys separate from cached schema names so matching names do not override enum keys or bypass their formatting hook.
