@@ -1,6 +1,7 @@
 import { consola } from "consola";
 import { compact, flattenDeep, isEqual, mapValues, uniq } from "es-toolkit";
 import { camelCase, get, reduce } from "es-toolkit/compat";
+import * as ts from "typescript";
 import { callFunction } from "yummies/common";
 import { typeGuard } from "yummies/type-guard";
 import type { AnyObject } from "yummies/types";
@@ -40,6 +41,45 @@ const CONTENT_KIND = {
   OTHER: "OTHER",
   TEXT: "TEXT",
 };
+
+function hasFileField(content: string, fileTypes: string[]) {
+  if (!fileTypes.some((type) => content.includes(type))) return false;
+
+  const source = ts.createSourceFile(
+    "body.ts",
+    `type Body = ${content}`,
+    ts.ScriptTarget.Latest,
+  );
+
+  const hasFileType = (node: ts.Node): boolean => {
+    if (ts.isTypeNode(node) && fileTypes.includes(node.getText(source))) {
+      return true;
+    }
+    if (ts.isUnionTypeNode(node)) {
+      const ends = new Set(node.types.map((member) => member.end));
+      for (const member of node.types) {
+        const start = member.getStart(source);
+        if (
+          fileTypes.some(
+            (type) =>
+              ends.has(start + type.length) &&
+              source.text.startsWith(type, start),
+          )
+        ) {
+          return true;
+        }
+      }
+    }
+    return !!ts.forEachChild(node, hasFileType);
+  };
+
+  const visit = (node: ts.Node): boolean =>
+    ts.isPropertySignature(node) && node.type
+      ? hasFileType(node.type)
+      : !!ts.forEachChild(node, visit);
+
+  return visit(source);
+}
 
 /**
  * When a colliding extract name is repeatedly resolved, cap iterations so a resolver
@@ -777,14 +817,7 @@ export class SchemaRoutes {
         }),
       );
 
-      // TODO: Refactor that.
-      // It needed for cases when swagger schema is not declared request body type as form data
-      // but request body data type contains form data types like File
-      if (
-        this.FORM_DATA_TYPES.some((dataType) =>
-          content.includes(`: ${dataType}`),
-        )
-      ) {
+      if (hasFileField(content, this.FORM_DATA_TYPES)) {
         contentKind = CONTENT_KIND.FORM_DATA;
       }
     }
