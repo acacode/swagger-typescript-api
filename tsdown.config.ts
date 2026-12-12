@@ -8,5 +8,5 @@ export default defineConfig({
   dts: true,
   format: ["esm", "cjs"],
   sourcemap: true,
-  exports: true,
+  exports: { bin: false },
 });
