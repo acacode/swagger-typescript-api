@@ -33,45 +33,45 @@ describe("http-client baseUrl injection (GHSA-38c3-wv3c-v3xj)", () => {
     }
   });
 
-  test.each([
-    "axios",
-    "fetch",
-  ] as const)("%s client escapes malicious servers[0].url in generated output", async (httpClientType) => {
-    tmpRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "sta-base-url-injection-"),
-    );
+  test.each(["axios", "fetch"] as const)(
+    "%s client escapes malicious servers[0].url in generated output",
+    async (httpClientType) => {
+      tmpRoot = await fs.mkdtemp(
+        path.join(os.tmpdir(), "sta-base-url-injection-"),
+      );
 
-    const specPath = path.join(tmpRoot, "payload-spec.json");
-    await fs.writeFile(
-      specPath,
-      JSON.stringify(createPayloadSpec(MALICIOUS_SERVER_URL)),
-    );
+      const specPath = path.join(tmpRoot, "payload-spec.json");
+      await fs.writeFile(
+        specPath,
+        JSON.stringify(createPayloadSpec(MALICIOUS_SERVER_URL)),
+      );
 
-    await generateApi({
-      name: "Api.ts",
-      output: tmpRoot,
-      input: specPath,
-      httpClientType,
-      silent: true,
-    });
+      await generateApi({
+        name: "Api.ts",
+        output: tmpRoot,
+        input: specPath,
+        httpClientType,
+        silent: true,
+      });
 
-    const content = await fs.readFile(path.join(tmpRoot, "Api.ts"), "utf8");
+      const content = await fs.readFile(path.join(tmpRoot, "Api.ts"), "utf8");
 
-    // Vulnerable output breaks out of the string literal into a computed key.
-    expect(content).not.toMatch(
-      /baseURL: axiosConfig\.baseURL \|\| "[^\\"]*", \[\(/,
-    );
-    expect(content).not.toMatch(/public baseUrl: string = "[^\\"]*", \[\(/);
-    expect(content).not.toMatch(
-      /\|\|\s*\n?\s*"https:\/\/api\.example\.com", \[\(/,
-    );
+      // Vulnerable output breaks out of the string literal into a computed key.
+      expect(content).not.toMatch(
+        /baseURL: axiosConfig\.baseURL \|\| "[^\\"]*", \[\(/,
+      );
+      expect(content).not.toMatch(/public baseUrl: string = "[^\\"]*", \[\(/);
+      expect(content).not.toMatch(
+        /\|\|\s*\n?\s*"https:\/\/api\.example\.com", \[\(/,
+      );
 
-    // Payload must remain a plain string literal value, not executable syntax.
-    const escapedUrl = JSON.stringify(MALICIOUS_SERVER_URL).slice(1, -1);
-    expect(
-      content.includes(MALICIOUS_SERVER_URL) || content.includes(escapedUrl),
-    ).toBe(true);
-  });
+      // Payload must remain a plain string literal value, not executable syntax.
+      const escapedUrl = JSON.stringify(MALICIOUS_SERVER_URL).slice(1, -1);
+      expect(
+        content.includes(MALICIOUS_SERVER_URL) || content.includes(escapedUrl),
+      ).toBe(true);
+    },
+  );
 
   test("axios client preserves benign server URLs", async () => {
     tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sta-base-url-control-"));

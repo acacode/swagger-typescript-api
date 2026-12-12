@@ -11,6 +11,8 @@ All examples you can find here: <https://github.com/acacode/swagger-typescript-a
 
 ## Usage
 
+The generator requires Node.js 22.19 or later in the 22.x series, 24.x, or 26 and later.
+
 You can use this package in two ways:
 
 ### CLI

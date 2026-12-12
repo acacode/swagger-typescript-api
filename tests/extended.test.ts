@@ -18,7 +18,7 @@ describe("extended", async () => {
 
   const schemas = await collectAllSchemas();
 
-  test.each(schemas)("$name", async (schema) => {
+  test.each(schemas)("'$name'", async (schema) => {
     await generateApi({
       fileName: schema.name,
       input: schema.filePath,

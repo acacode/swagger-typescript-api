@@ -9526,10 +9526,7 @@ export type CodeScanningAlertDismissedAt = string | null;
 
 /** **Required when the state is dismissed.** The reason for dismissing or closing the alert. Can be one of: \`false positive\`, \`won't fix\`, and \`used in tests\`. */
 export type CodeScanningAlertDismissedReason =
-  | "false positive"
-  | "won't fix"
-  | "used in tests"
-  | null;
+  "false positive" | "won't fix" | "used in tests" | null;
 
 /** Identifies the variable values associated with the environment in which the analysis that generated this alert instance was performed, such as the language that was analyzed. */
 export type CodeScanningAlertEnvironment = string;
@@ -15876,11 +15873,7 @@ export interface SecretScanningAlert {
 
 /** **Required when the \`state\` is \`resolved\`.** The reason for resolving the alert. Can be one of \`false_positive\`, \`wont_fix\`, \`revoked\`, or \`used_in_tests\`. */
 export type SecretScanningAlertResolution =
-  | "false_positive"
-  | "wont_fix"
-  | "revoked"
-  | "used_in_tests"
-  | null;
+  "false_positive" | "wont_fix" | "revoked" | "used_in_tests" | null;
 
 /** Sets the state of the secret scanning alert. Can be either \`open\` or \`resolved\`. You must provide \`resolution\` when you set the state to \`resolved\`. */
 export enum SecretScanningAlertState {

@@ -33,33 +33,33 @@ describe("route path injection (GHSA-w284-33mx-6g9v)", () => {
     }
   });
 
-  test.each([
-    "axios",
-    "fetch",
-  ] as const)("%s client escapes malicious path interpolation in generated output", async (httpClientType) => {
-    tmpRoot = await fs.mkdtemp(
-      path.join(os.tmpdir(), "sta-route-path-injection-"),
-    );
+  test.each(["axios", "fetch"] as const)(
+    "%s client escapes malicious path interpolation in generated output",
+    async (httpClientType) => {
+      tmpRoot = await fs.mkdtemp(
+        path.join(os.tmpdir(), "sta-route-path-injection-"),
+      );
 
-    const specPath = path.join(tmpRoot, "payload-spec.json");
-    await fs.writeFile(
-      specPath,
-      JSON.stringify(createPayloadSpec(MALICIOUS_PATH)),
-    );
+      const specPath = path.join(tmpRoot, "payload-spec.json");
+      await fs.writeFile(
+        specPath,
+        JSON.stringify(createPayloadSpec(MALICIOUS_PATH)),
+      );
 
-    await generateApi({
-      name: "Api.ts",
-      output: tmpRoot,
-      input: specPath,
-      httpClientType,
-      silent: true,
-    });
+      await generateApi({
+        name: "Api.ts",
+        output: tmpRoot,
+        input: specPath,
+        httpClientType,
+        silent: true,
+      });
 
-    const content = await fs.readFile(path.join(tmpRoot, "Api.ts"), "utf8");
+      const content = await fs.readFile(path.join(tmpRoot, "Api.ts"), "utf8");
 
-    expect(content).not.toMatch(/path: `\/api\/\$\{\(async \(\) => \{/);
-    expect(content).toMatch(/path: `\/api\/\\\$\{\(async\(\)=>/);
-  });
+      expect(content).not.toMatch(/path: `\/api\/\$\{\(async \(\) => \{/);
+      expect(content).toMatch(/path: `\/api\/\\\$\{\(async\(\)=>/);
+    },
+  );
 
   test("preserves benign path-param template interpolation", async () => {
     tmpRoot = await fs.mkdtemp(

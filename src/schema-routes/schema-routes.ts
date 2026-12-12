@@ -251,6 +251,35 @@ export class SchemaRoutes {
     return this.config.hooks.onBuildRoutePath(result) || result;
   };
 
+  private resolveRouteObject(
+    value: AnyObject,
+    lookup: (ref: string) => unknown = (ref) =>
+      this.schemaComponentsMap.get(ref)?.rawTypeData,
+  ): AnyObject {
+    if (typeof value?.$ref !== "string") return value;
+
+    // Route metadata needs the concrete object. Leave the schemas inside it as references.
+    const visited = new Set<string>();
+    let current = value;
+    while (typeof current.$ref === "string") {
+      if (visited.has(current.$ref)) return value;
+      visited.add(current.$ref);
+      const target = lookup(current.$ref);
+      if (!typeGuard.isObject(target)) return value;
+      current = target;
+    }
+    return current;
+  }
+
+  private resolveBodyAlias(value: AnyObject): AnyObject {
+    const target = this.schemaUtils.getSchemaRefType(value)?.rawTypeData;
+    // Direct references already have their own naming and extraction rules.
+    if (!target || !this.schemaUtils.isRefSchema(target)) return value;
+
+    const body = this.resolveRouteObject(target);
+    return body.content ? body : value;
+  }
+
   getRouteParams = (
     routeInfo,
     pathParamsFromRouteName,
@@ -268,40 +297,14 @@ export class SchemaRoutes {
     };
 
     for (const parameter of parameters || []) {
-      const refTypeInfo =
-        this.schemaParserFabric.schemaUtils.getSchemaRefType(parameter);
+      const resolved = this.resolveRouteObject(parameter);
+      if (!resolved.in) continue;
 
-      let routeParam = null;
-
-      if (
-        !!refTypeInfo?.rawTypeData &&
-        typeof refTypeInfo === "object" &&
-        refTypeInfo?.rawTypeData.in
-      ) {
-        if (!routeParams[refTypeInfo.rawTypeData.in]) {
-          routeParams[refTypeInfo.rawTypeData.in] = [];
-        }
-
-        routeParam = {
-          ...refTypeInfo.rawTypeData,
-          ...(refTypeInfo.rawTypeData.schema || {}),
-        };
-
-        if (parameter?.required && !routeParam.required) {
-          routeParam.required = parameter.required;
-        }
-      } else {
-        if (!parameter.in) continue;
-
-        if (!routeParams[parameter.in]) {
-          routeParams[parameter.in] = [];
-        }
-
-        routeParam = {
-          ...parameter,
-          ...(parameter.schema || {}),
-        };
+      const routeParam = { ...resolved, ...resolved.schema };
+      if (parameter.required && !routeParam.required) {
+        routeParam.required = parameter.required;
       }
+      routeParams[routeParam.in] ??= [];
 
       if (routeParam.in === "path") {
         if (!routeParam.name) continue;
@@ -545,14 +548,9 @@ export class SchemaRoutes {
           return acc;
         }
 
-        let normalizedLinkInfo = linkInfo;
-
-        if (typeof linkInfo.$ref === "string") {
-          const refData = resolvedSwaggerSchema.getRef(linkInfo.$ref);
-          if (typeGuard.isObject(refData)) {
-            normalizedLinkInfo = refData;
-          }
-        }
+        const normalizedLinkInfo = this.resolveRouteObject(linkInfo, (ref) =>
+          resolvedSwaggerSchema.getRef(ref),
+        );
 
         const operationId =
           typeof normalizedLinkInfo.operationId === "string"
@@ -594,7 +592,10 @@ export class SchemaRoutes {
     pathName?: string,
     method?: string,
   ) => {
-    const { produces, operationId, responses } = routeInfo;
+    const { produces, operationId } = routeInfo;
+    const responses = mapValues(routeInfo.responses ?? {}, (response) =>
+      this.resolveBodyAlias(response),
+    );
 
     const contentTypes = this.getContentTypes(responses, [
       ...(produces || []),
@@ -728,7 +729,8 @@ export class SchemaRoutes {
   };
 
   getRequestBodyInfo = (routeInfo, routeParams, parsedSchemas, routeName) => {
-    const { requestBody, consumes, requestBodyName, operationId } = routeInfo;
+    const { consumes, requestBodyName, operationId } = routeInfo;
+    const requestBody = this.resolveBodyAlias(routeInfo.requestBody);
     let schema = null;
     let content = null;
 

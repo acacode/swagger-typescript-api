@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
+    "includes": ["**", "!tests/spec/issue-1433/contract*.yaml"],
     "maxSize": 10000000
   },
   "vcs": {
@@ -15,7 +16,7 @@
       "project": "recommended"
     },
     "rules": {
-      "recommended": true
+      "preset": "recommended"
     }
   },
   "formatter": {
@@ -25,7 +26,13 @@
   "assist": {
     "enabled": true,
     "actions": {
-      "recommended": true
+      "preset": "recommended"
     }
+  },
+  "markdown": {
+    "formatter": { "enabled": false }
+  },
+  "yaml": {
+    "formatter": { "enabled": false }
   }
 }

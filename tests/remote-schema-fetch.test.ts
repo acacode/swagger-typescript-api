@@ -21,24 +21,21 @@ describe("remote-schema-fetch private IP detection", () => {
     expect(isPrivateIp(ip)).toBe(true);
   });
 
-  test.each([
-    "8.8.8.8",
-    "1.1.1.1",
-    "93.184.216.34",
-  ])("allows public IPv4 %s", (ip) => {
-    expect(isPrivateIpv4(ip)).toBe(false);
-    expect(isPrivateIp(ip)).toBe(false);
-  });
+  test.each(["8.8.8.8", "1.1.1.1", "93.184.216.34"])(
+    "allows public IPv4 %s",
+    (ip) => {
+      expect(isPrivateIpv4(ip)).toBe(false);
+      expect(isPrivateIp(ip)).toBe(false);
+    },
+  );
 
-  test.each([
-    "::1",
-    "fe80::1",
-    "fc00::1",
-    "::ffff:127.0.0.1",
-  ])("detects private IPv6 %s", (ip) => {
-    expect(isPrivateIpv6(ip)).toBe(true);
-    expect(isPrivateIp(ip)).toBe(true);
-  });
+  test.each(["::1", "fe80::1", "fc00::1", "::ffff:127.0.0.1"])(
+    "detects private IPv6 %s",
+    (ip) => {
+      expect(isPrivateIpv6(ip)).toBe(true);
+      expect(isPrivateIp(ip)).toBe(true);
+    },
+  );
 });
 
 describe("remote-schema-fetch origin policy", () => {

@@ -420,13 +420,7 @@ export type PetStatus = "available" | "pending" | "sold";
 
 /** Fixture field. */
 export type SchBustlingTypeface38 =
-  | "ev0"
-  | "ev1"
-  | "ev2"
-  | "ev3"
-  | "ev4"
-  | "ev5"
-  | "ev6";
+  "ev0" | "ev1" | "ev2" | "ev3" | "ev4" | "ev5" | "ev6";
 
 export interface Pet {
   id?: number;
