@@ -208,11 +208,7 @@ export interface CyclicRef {
   cyclics?: ThirdCyclicRef;
 }
 
-export interface ExternalRepositoryAlias {
-  slug?: string;
-  owner?: any;
-  weather?: ReproWeather;
-}
+export type ExternalRepositoryAlias = Thirdrepository;
 
 export type ExternalUserAlias = Thirduser;
 
@@ -263,33 +259,17 @@ export interface MultiFileEnvelope {
 
 export type ThirdBridgeAlias = ThirdCrossBridge;
 
-/** ReproBundleTitle */
-export interface ThirdBundleAlias {
-  graph?: ReproExternalGraphNode;
-  chain?: ReproNestedExternalContainer[];
-  cyclic?: ReproCyclicRef;
-}
+export type ThirdBundleAlias = ThirdReproBundle;
 
-/** ExternalUnionBridgeTitle */
-export type UnionFromThird =
-  | ReproExternalGraphNode
-  | ReproNestedExternalContainer;
+export type UnionFromThird = ThirdExternalUnionBridge;
 
 export type AllOfFromThird = ThirdExternalAllOfRepository;
 
-/** ExternalAnyOfBridgeTitle */
-export type AnyOfFromThird = ReproThirdBridgeAlias | ReproThirdBundleAlias;
+export type AnyOfFromThird = ThirdExternalAnyOfBridge;
 
-export interface ThirdRootPathUserAlias {
-  username?: string;
-  uuid?: string;
-}
+export type ThirdRootPathUserAlias = ExternalRootUser;
 
-export interface ThirdRootPathRepositoryAlias {
-  slug?: string;
-  owner?: any;
-  weather?: ReproWeather;
-}
+export type ThirdRootPathRepositoryAlias = ExternalRootRepository;
 
 export type ThirdRootPathBridgeAlias = ExternalRootBridge;
 
@@ -302,15 +282,11 @@ export type ReproCrossComplex = MultiFileEnvelope & {
 
 /** ReproCrossUnionTitle */
 export type ReproCrossUnion =
-  | ReproCrossComplex
-  | ThirdReproBundle
-  | ThirdCrossBridge;
+  ReproCrossComplex | ThirdReproBundle | ThirdCrossBridge;
 
 /** ExternalUnionBridgeTitle */
 export type ExternalUnionBridge =
-  | ReproExternalGraphNode
-  | ReproNestedExternalContainer
-  | Thirduser;
+  ReproExternalGraphNode | ReproNestedExternalContainer | Thirduser;
 
 /** ExternalAllOfRepositoryTitle */
 export type ExternalAllOfRepository = Thirdrepository & {
@@ -320,9 +296,7 @@ export type ExternalAllOfRepository = Thirdrepository & {
 
 /** ExternalAnyOfBridgeTitle */
 export type ExternalAnyOfBridge =
-  | ReproThirdBridgeAlias
-  | ReproThirdBundleAlias
-  | ThirdCrossBridge;
+  ReproThirdBridgeAlias | ReproThirdBundleAlias | ThirdCrossBridge;
 
 export interface Thirduser {
   username?: string;
@@ -401,29 +375,32 @@ export interface ThirdReproBundle {
   cyclic?: ReproCyclicRef;
 }
 
+/** ExternalUnionBridgeTitle */
+export type ThirdExternalUnionBridge =
+  ReproExternalGraphNode | ReproNestedExternalContainer | Thirduser;
+
 /** ExternalAllOfRepositoryTitle */
 export type ThirdExternalAllOfRepository = Thirdrepository & {
   envelope?: ReproMultiFileEnvelope;
   reportAlias?: ReproReportSchema;
 };
 
-export type ReproThirdBridgeAlias = ThirdCrossBridge;
-
-export type ReproThirdBundleAlias = ThirdReproBundle;
-
-export type ExternalRootBridge = ThirdCrossBridge;
-
-/** ExternalUnionBridgeTitle */
-export type ThirdExternalUnionBridge =
-  | ReproExternalGraphNode
-  | ReproNestedExternalContainer
-  | Thirduser;
-
 /** ExternalAnyOfBridgeTitle */
 export type ThirdExternalAnyOfBridge =
-  | ReproThirdBridgeAlias
-  | ReproThirdBundleAlias
-  | CrossBridge;
+  ReproThirdBridgeAlias | ReproThirdBundleAlias | ThirdCrossBridge;
+
+export interface ExternalRootUser {
+  username?: string;
+  uuid?: string;
+}
+
+export interface ExternalRootRepository {
+  slug?: string;
+  owner?: Thirduser;
+  weather?: ReproWeather;
+}
+
+export type ExternalRootBridge = ThirdCrossBridge;
 
 /** MultiFileEnvelopeTitle */
 export interface ReproMultiFileEnvelope {
@@ -432,6 +409,10 @@ export interface ReproMultiFileEnvelope {
   bridgeAlias?: ThirdCrossBridge;
   bundleAlias?: ThirdReproBundle;
 }
+
+export type ReproThirdBridgeAlias = ThirdCrossBridge;
+
+export type ReproThirdBundleAlias = ThirdReproBundle;
 
 export type QueryParamsType = Record<string | number, any>;
 export type ResponseFormat = keyof Omit<Body, "body" | "bodyUsed">;
