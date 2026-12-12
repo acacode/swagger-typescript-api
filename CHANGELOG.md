@@ -1,5 +1,11 @@
 # swagger-typescript-api
 
+## 13.15.1
+
+### Patch Changes
+
+- [#1856](https://github.com/acacode/swagger-typescript-api/pull/1856) [`fda9682`](https://github.com/acacode/swagger-typescript-api/commit/fda9682de3153227c815497dbc339a915d40c446) Thanks [@Sujeeth-Pasham](https://github.com/Sujeeth-Pasham)! - Use the configured schema when `--path` is omitted.
+
 ## 13.15.0
 
 ### Minor Changes
