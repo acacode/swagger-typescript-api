@@ -340,7 +340,7 @@ export class ResolvedSwaggerSchema {
 
   private resolveAbsoluteUrl(pathOrUrl: string, baseUrl: string): string {
     try {
-      if (this.isHttpUrl(pathOrUrl)) {
+      if (URL.canParse(pathOrUrl)) {
         return this.stripHash(pathOrUrl);
       }
 
@@ -477,7 +477,7 @@ export class ResolvedSwaggerSchema {
   }
 
   private collectRemoteAbsoluteRefCandidates(ref: string): string[] {
-    if (!ref || this.isHttpUrl(ref) || ref.startsWith("#")) {
+    if (!ref || URL.canParse(ref) || ref.startsWith("#")) {
       return [];
     }
 
@@ -535,35 +535,6 @@ export class ResolvedSwaggerSchema {
     }
 
     return [...results];
-  }
-
-  private resolveFromRemoteSchemaCache(
-    absoluteRef: string,
-  ): Maybe<AnyObject | Primitive> {
-    const normalizedRef = this.normalizeRef(absoluteRef);
-    const [externalPath = "", rawPointer = ""] = normalizedRef.split("#");
-
-    if (!externalPath || !this.isHttpUrl(externalPath)) {
-      return null;
-    }
-
-    const schema = this.externalSchemaCache.get(this.stripHash(externalPath));
-    if (!schema) {
-      return null;
-    }
-
-    const pointer = rawPointer
-      ? rawPointer.startsWith("/")
-        ? rawPointer
-        : `/${rawPointer}`
-      : "/";
-
-    const resolved = this.resolveJsonPointer(schema, pointer);
-    if (resolved == null) {
-      return null;
-    }
-
-    return this.absolutizeLocalRefs(resolved, this.stripHash(externalPath));
   }
 
   private originalProducesByRoute: Record<string, Record<string, string[]>> =
@@ -686,12 +657,6 @@ export class ResolvedSwaggerSchema {
     const remoteAbsoluteCandidates =
       this.collectRemoteAbsoluteRefCandidates(ref);
     for (const remoteAbsoluteRef of remoteAbsoluteCandidates) {
-      const resolvedFromRemoteCache =
-        this.resolveFromRemoteSchemaCache(remoteAbsoluteRef);
-      if (resolvedFromRemoteCache) {
-        return resolvedFromRemoteCache;
-      }
-
       const resolvedByRemoteAbsoluteRef =
         this.tryToResolveRef(remoteAbsoluteRef);
       if (resolvedByRemoteAbsoluteRef) {
@@ -736,31 +701,21 @@ export class ResolvedSwaggerSchema {
       return null;
     }
 
+    if (this.isHttpUrl(ref)) {
+      const [url = "", pointer = ""] = this.normalizeRef(ref).split("#");
+      const cached = this.resolveJsonPointer(
+        this.externalSchemaCache.get(url),
+        pointer,
+      );
+      if (cached != null) return cached;
+    }
+
     for (const resolver of this.resolvers) {
       try {
-        if (ref.startsWith("#") || this.isHttpUrl(ref)) {
-          return resolver.get(ref);
-        }
-
         // Following an alias here would bind its target's local pointers to the alias file.
-        const schema = resolver.get(ref, { resolve: { external: false } });
-        if (
-          schema &&
-          typeof schema === "object" &&
-          "$ref" in schema &&
-          typeof schema.$ref === "string" &&
-          !schema.$ref.startsWith("#") &&
-          !path.isAbsolute(schema.$ref) &&
-          !this.isHttpUrl(schema.$ref)
-        ) {
-          const file = this.stripHash(schema.$ref);
-          const target = path.posix.join(
-            path.posix.dirname(this.stripHash(ref)),
-            file,
-          );
-          return { ...schema, $ref: target + schema.$ref.slice(file.length) };
-        }
-        return schema;
+        return ref.startsWith("#")
+          ? resolver.get(ref)
+          : resolver.get(ref, { resolve: { external: false } });
       } catch (e) {
         consola.debug(e);
       }
@@ -822,7 +777,21 @@ export class ResolvedSwaggerSchema {
     return (current as Maybe<AnyObject | Primitive>) ?? null;
   }
 
-  private absolutizeLocalRefs(
+  private rebaseRef(ref: string, externalPath: string): string {
+    if (ref === "") return externalPath;
+    if (ref.startsWith("#")) return externalPath + this.normalizeRef(ref);
+    if (URL.canParse(ref)) return ref;
+
+    const file = this.stripHash(ref);
+    const fragment = ref.slice(file.length);
+    if (URL.canParse(externalPath)) {
+      return this.resolveAbsoluteUrl(file, externalPath) + fragment;
+    }
+    if (path.isAbsolute(file)) return ref;
+    return path.posix.join(path.posix.dirname(externalPath), file) + fragment;
+  }
+
+  private rebaseExternalRefs(
     value: Maybe<AnyObject | Primitive>,
     externalPath: string,
   ): Maybe<AnyObject | Primitive> {
@@ -845,11 +814,8 @@ export class ResolvedSwaggerSchema {
 
       const recordNode = node as Record<string, unknown>;
 
-      if (
-        typeof recordNode.$ref === "string" &&
-        recordNode.$ref.startsWith("#")
-      ) {
-        recordNode.$ref = `${externalPath}${this.normalizeRef(recordNode.$ref)}`;
+      if (typeof recordNode.$ref === "string") {
+        recordNode.$ref = this.rebaseRef(recordNode.$ref, externalPath);
       }
 
       for (const nested of Object.values(recordNode)) {
@@ -876,7 +842,7 @@ export class ResolvedSwaggerSchema {
       return resolved;
     }
 
-    return this.absolutizeLocalRefs(resolved, externalPath);
+    return this.rebaseExternalRefs(resolved, externalPath);
   }
 
   private collectExternalRefCandidates(externalPath: string): string[] {
@@ -947,7 +913,7 @@ export class ResolvedSwaggerSchema {
       const schema = this.readExternalSchema(candidate);
       const resolved = this.resolveJsonPointer(schema, pointer);
       if (resolved != null) {
-        return this.absolutizeLocalRefs(resolved, externalPath);
+        return this.rebaseExternalRefs(resolved, externalPath);
       }
     }
 

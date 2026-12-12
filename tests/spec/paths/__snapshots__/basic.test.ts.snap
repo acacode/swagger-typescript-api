@@ -387,7 +387,7 @@ export type ThirdExternalAllOfRepository = Thirdrepository & {
 
 /** ExternalAnyOfBridgeTitle */
 export type ThirdExternalAnyOfBridge =
-  ReproThirdBridgeAlias | ReproThirdBundleAlias | ThirdCrossBridge;
+  ReproThirdBridgeAlias | ReproThirdBundleAlias | CrossBridge;
 
 export interface ExternalRootUser {
   username?: string;
