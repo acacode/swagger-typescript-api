@@ -108,6 +108,21 @@ describe.each([
   });
 });
 
+test("resolves escaped identifiers by their decoded names", async () => {
+  const { files } = await generateApi({
+    silent: true,
+    spec: bodySpec(
+      ["\\u0061", "\\u0065val", "cl\\u0061ss", "\\u0069d", "\\u0070arams"],
+      ["id"],
+    ),
+  });
+  const content = files[0]?.fileContent ?? "";
+  expect(content).toContain("body: \\u0061,");
+  expect(content.match(/body: data,/g)).toHaveLength(3);
+  expect(content).toContain("body: \\u0070arams,");
+  expect(content).toContain("requestParams: RequestParams = {}");
+});
+
 test.each([false, true])(
   "avoids path and query collisions with extraction=%s",
   async (extractRequestParams) => {

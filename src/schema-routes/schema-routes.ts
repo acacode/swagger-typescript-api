@@ -42,7 +42,10 @@ const CONTENT_KIND = {
   TEXT: "TEXT",
 };
 
-function isValidBodyArgumentName(name: string) {
+function resolveBodyArgumentName(
+  resolver: SpecificArgNameResolver,
+  name: string,
+) {
   const scanner = ts.createScanner(
     ts.ScriptTarget.Latest,
     false,
@@ -50,16 +53,20 @@ function isValidBodyArgumentName(name: string) {
     name,
   );
   const token = scanner.scan();
-  return (
-    scanner.getTokenValue() === name &&
+  const identifier = scanner.getTokenValue();
+  if (
     scanner.getTextPos() === name.length &&
     (token === ts.SyntaxKind.Identifier ||
       (token > ts.SyntaxKind.LastFutureReservedWord &&
         token <= ts.SyntaxKind.LastKeyword)) &&
     token !== ts.SyntaxKind.AwaitKeyword &&
-    name !== "eval" &&
-    name !== "arguments"
-  );
+    identifier !== "eval" &&
+    identifier !== "arguments"
+  ) {
+    const resolved = resolver.resolve([identifier, ...RESERVED_BODY_ARG_NAMES]);
+    return resolved === identifier ? name : resolved;
+  }
+  return resolver.resolve(RESERVED_BODY_ARG_NAMES);
 }
 
 function hasFileField(content: string, fileTypes: string[]) {
@@ -1332,10 +1339,9 @@ export class SchemaRoutes {
       body: requestBodyInfo.type
         ? {
             ...requestBodyInfo,
-            name: nameResolver.resolve(
-              [requestBodyInfo.paramName, ...RESERVED_BODY_ARG_NAMES].filter(
-                isValidBodyArgumentName,
-              ),
+            name: resolveBodyArgumentName(
+              nameResolver,
+              requestBodyInfo.paramName,
             ),
             optional: !requestBodyInfo.required,
             type: requestBodyInfo.type,
