@@ -353,6 +353,8 @@ export interface ParsedRouteResponse {
 }
 
 export interface ParsedRoute {
+  /** Explicit filename for a modular client with no route-derived module name. */
+  clientFileName?: string;
   id: string;
   namespace: string;
   // biome-ignore lint/suspicious/noExplicitAny: TODO
