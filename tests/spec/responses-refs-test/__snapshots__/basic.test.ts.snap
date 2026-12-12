@@ -7489,6 +7489,7 @@ export class Api<
         path: \`/fixture/r0094\`,
         method: "GET",
         secure: true,
+        format: "blob",
         ...params,
       }),
 

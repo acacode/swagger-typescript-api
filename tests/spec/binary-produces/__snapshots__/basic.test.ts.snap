@@ -314,6 +314,7 @@ export class Api<
         path: \`/v1/reports/export\`,
         method: "GET",
         query: query,
+        format: "blob",
         ...params,
       }),
 
@@ -328,6 +329,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/pdf\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -342,6 +344,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/octet\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -371,6 +374,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/zip\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -385,6 +389,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/ms-excel\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -399,6 +404,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/odt\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -413,6 +419,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/ppt\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -427,6 +434,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/rar\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -441,6 +449,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/gzip\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -455,6 +464,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/tar\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -469,6 +479,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/jar\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -483,6 +494,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/epub\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -497,6 +509,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/doc\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -511,6 +524,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/rtf\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -525,6 +539,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/x-zip\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -539,6 +554,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/x-gzip\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -553,6 +569,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/x-bzip\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -567,6 +584,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/x-bzip2\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -581,6 +599,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/x-7z\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -595,6 +614,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/x-rar\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -609,6 +629,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/x-binary\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -623,6 +644,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/x-abiword\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -637,6 +659,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/x-freearc\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -651,6 +674,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/vnd-docx\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -665,6 +689,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/vnd-ods\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -679,6 +704,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/vnd-font\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
 
@@ -693,6 +719,7 @@ export class Api<
       this.request<Blob, ErrorResponse>({
         path: \`/v1/export/vnd-visio\`,
         method: "GET",
+        format: "blob",
         ...params,
       }),
   };
