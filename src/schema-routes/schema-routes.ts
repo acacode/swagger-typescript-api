@@ -1196,9 +1196,10 @@ export class SchemaRoutes {
       typeNamespace = `${typeNamespaceBase}${typeNamespaceSuffix}`;
     }
     this.usedRouteTypeNamespaces.add(`${typeNamespaceScope}|${typeNamespace}`);
-    createdRouteName.typeNamespace = typeNamespace;
 
-    return createdRouteName;
+    // onCreateRouteName may return a frozen object, so return a copy
+    // instead of mutating the hook's result.
+    return { ...createdRouteName, typeNamespace };
   };
 
   parseRouteInfo = (

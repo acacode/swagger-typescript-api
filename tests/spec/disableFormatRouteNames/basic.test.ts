@@ -292,6 +292,52 @@ describe("basic", async () => {
     expect(content.match(/@name AlphaGetInfo(?!\d)/g)).toHaveLength(3);
   });
 
+  test("onCreateRouteName returning a frozen object does not abort generation", async () => {
+    await generateApi({
+      fileName: "schema-hook-frozen",
+      spec: {
+        openapi: "3.0.0",
+        info: { title: "disableFormatRouteNames", version: "1.0.0" },
+        paths: {
+          "/sample": {
+            get: {
+              operationId: "sample_getInfo",
+              responses: {
+                "200": {
+                  description: "ok",
+                  content: {
+                    "application/json": {
+                      schema: {
+                        type: "object",
+                        properties: { name: { type: "string" } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      output: tmpdir,
+      silent: true,
+      disableFormatRouteNames: true,
+      generateRouteTypes: true,
+      hooks: {
+        onCreateRouteName: (routeNameInfo) =>
+          Object.freeze({ ...routeNameInfo }),
+      },
+    });
+
+    const content = await fs.readFile(
+      path.join(tmpdir, "schema-hook-frozen.ts"),
+      { encoding: "utf8" },
+    );
+
+    expect(content).toContain("sample_getInfo:");
+    expect(content).toContain("export namespace SampleGetInfo");
+  });
+
   test("default behavior camelCases operationId", async () => {
     await generateApi({
       fileName: "schema-default",
