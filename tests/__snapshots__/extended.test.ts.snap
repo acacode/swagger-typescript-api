@@ -2956,29 +2956,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -4961,29 +4965,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -5254,29 +5262,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -5582,29 +5594,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -6613,29 +6629,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -7430,29 +7450,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -7801,29 +7825,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -8166,29 +8194,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -8544,29 +8576,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -9388,29 +9424,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -10012,29 +10052,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -10340,29 +10384,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -10674,29 +10722,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -11038,29 +11090,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -11403,29 +11459,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -11793,29 +11853,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -12151,29 +12215,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -50574,29 +50642,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -66011,29 +66083,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -67058,29 +67134,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -67570,29 +67650,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -68034,29 +68118,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -68445,29 +68533,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -68770,29 +68862,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -69143,29 +69239,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -69868,29 +69968,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -70456,29 +70560,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -70895,29 +71003,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -71415,29 +71527,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -71919,29 +72035,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -72299,29 +72419,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -72750,29 +72874,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -73692,29 +73820,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -74500,29 +74632,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -74900,29 +75036,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -75224,29 +75364,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -75531,29 +75675,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -75876,29 +76024,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -76630,29 +76782,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -77534,29 +77690,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -79371,29 +79531,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -80169,29 +80333,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -80531,29 +80699,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -81003,29 +81175,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
