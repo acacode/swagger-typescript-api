@@ -11,6 +11,8 @@ test.each([
   ["3.0.3", "oneOf"],
   ["3.0.3", "anyOf"],
   ["3.1.0", "allOf"],
+  ["3.1.0", "oneOf"],
+  ["3.1.0", "anyOf"],
 ])(
   "OpenAPI %s %s required keys respect the parent type",
   async (openapi, keyword) => {
