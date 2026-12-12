@@ -5378,7 +5378,7 @@ export class Api<
      * @request POST:/fixture/r0011
      * @secure
      */
-    op0011: (data: Op0011Payload, params: RequestParams = {}) =>
+    op0011: (data?: Op0011Payload, params: RequestParams = {}) =>
       this.request<Op0011Data, Sch0028>({
         path: \`/fixture/r0011\`,
         method: "POST",
@@ -5397,7 +5397,7 @@ export class Api<
      * @request POST:/fixture/r0012
      * @secure
      */
-    op0012: (data: Op0012Payload, params: RequestParams = {}) =>
+    op0012: (data?: Op0012Payload, params: RequestParams = {}) =>
       this.request<Op0012Data, Sch0028>({
         path: \`/fixture/r0012\`,
         method: "POST",

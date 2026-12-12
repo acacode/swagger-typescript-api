@@ -641,7 +641,7 @@ export class Api<
      */
     updatePetWithForm: (
       petId: number,
-      data: UpdatePetWithFormPayloadTTT,
+      data?: UpdatePetWithFormPayloadTTT,
       params: RequestParams = {},
     ) =>
       this.request<any, void>({
@@ -681,7 +681,7 @@ export class Api<
      */
     uploadFile: (
       petId: number,
-      data: UploadFilePayloadTTT,
+      data?: UploadFilePayloadTTT,
       params: RequestParams = {},
     ) =>
       this.request<ApiResponseTTT, any>({

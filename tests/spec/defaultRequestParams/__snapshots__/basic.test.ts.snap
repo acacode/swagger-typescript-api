@@ -533,7 +533,7 @@ export class Api<
      */
     updatePetWithForm: (
       petId: number,
-      data: {
+      data?: {
         /** Updated name of the pet */
         name?: string;
         /** Updated status of the pet */
@@ -578,7 +578,7 @@ export class Api<
      */
     uploadFile: (
       petId: number,
-      data: {
+      data?: {
         /** Additional data to pass to server */
         additionalMetadata?: string;
         /** file to upload */
@@ -1009,7 +1009,7 @@ export class Api<
    */
   updatePetWithForm = (
     petId: number,
-    data: {
+    data?: {
       /** Updated name of the pet */
       name?: string;
       /** Updated status of the pet */
@@ -1052,7 +1052,7 @@ export class Api<
    */
   uploadFile = (
     petId: number,
-    data: {
+    data?: {
       /** Additional data to pass to server */
       additionalMetadata?: string;
       /** file to upload */
@@ -2282,13 +2282,13 @@ export class Api<
      */
     updatePetWithForm: (
       petId: number,
-      data: {
+      params: RequestParams,
+      data?: {
         /** Updated name of the pet */
         name?: string;
         /** Updated status of the pet */
         status?: string;
       },
-      params: RequestParams,
     ) =>
       this.request<any, void>({
         path: \`api/v1/pet/\${petId}\`,
@@ -2327,13 +2327,13 @@ export class Api<
      */
     uploadFile: (
       petId: number,
-      data: {
+      params: RequestParams,
+      data?: {
         /** Additional data to pass to server */
         additionalMetadata?: string;
         /** file to upload */
         file?: File;
       },
-      params: RequestParams,
     ) =>
       this.request<ApiResponse, any>({
         path: \`api/v1/pet/\${petId}/uploadImage\`,
@@ -3142,13 +3142,13 @@ export class Api<
      */
     updatePetWithForm: (
       petId: number,
-      data: {
+      params: RequestParams,
+      data?: {
         /** Updated name of the pet */
         name?: string;
         /** Updated status of the pet */
         status?: string;
       },
-      params: RequestParams,
     ) =>
       this.request<any, void>({
         path: \`api/v1/pet/\${petId}\`,
@@ -3187,13 +3187,13 @@ export class Api<
      */
     uploadFile: (
       petId: number,
-      data: {
+      params: RequestParams,
+      data?: {
         /** Additional data to pass to server */
         additionalMetadata?: string;
         /** file to upload */
         file?: File;
       },
-      params: RequestParams,
     ) =>
       this.request<ApiResponse, any>({
         path: \`api/v1/pet/\${petId}/uploadImage\`,

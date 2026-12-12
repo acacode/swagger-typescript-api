@@ -3392,7 +3392,7 @@ export class Api<
      * @name PetsPartialUpdate
      * @request PATCH:/pets
      */
-    petsPartialUpdate: (data: Cat | Dog, params: RequestParams = {}) =>
+    petsPartialUpdate: (data?: Cat | Dog, params: RequestParams = {}) =>
       this.request<void, any>({
         path: \`/pets\`,
         method: "PATCH",
@@ -4020,7 +4020,7 @@ export class Api<
      */
     updatePetWithForm: (
       petId: number,
-      data: {
+      data?: {
         /** Updated name of the pet */
         name?: string;
         /** Updated status of the pet */
@@ -4065,7 +4065,7 @@ export class Api<
      */
     uploadFile: (
       petId: number,
-      data: {
+      data?: {
         /** Additional data to pass to server */
         additionalMetadata?: string;
         /** file to upload */
@@ -4955,7 +4955,7 @@ export class Api<
      * @request PATCH:/pets
      */
     petsPartialUpdate: (
-      data: PetByAge | PetByType,
+      data?: PetByAge | PetByType,
       params: RequestParams = {},
     ) =>
       this.request<void, any>({
@@ -5291,7 +5291,7 @@ export class Api<
      * @summary consumes contains charset
      * @request POST:/with-charset/
      */
-    withCharset: (someParm: string, params: RequestParams = {}) =>
+    withCharset: (someParm?: string, params: RequestParams = {}) =>
       this.request<any, void>({
         path: \`/with-charset/\`,
         method: "POST",
@@ -5308,7 +5308,7 @@ export class Api<
      * @summary consumes plain text
      * @request POST:/consumes-plain-text/
      */
-    consumesPlainText: (someParm: string, params: RequestParams = {}) =>
+    consumesPlainText: (someParm?: string, params: RequestParams = {}) =>
       this.request<any, void>({
         path: \`/consumes-plain-text/\`,
         method: "POST",
@@ -8619,7 +8619,7 @@ export class Api<
      * @request POST:/upload-file
      */
     uploadFile: (
-      data: {
+      data?: {
         /**
          * File description
          * @format binary
@@ -17718,7 +17718,7 @@ export class Api<
      * @request PATCH:/app/hook/config
      */
     appsUpdateWebhookConfigForApp: (
-      data: {
+      data?: {
         /** The media type used to serialize the payloads. Supported values include \`json\` and \`form\`. The default is \`form\`. */
         content_type?: WebhookConfigContentType;
         /** Determines whether the SSL certificate of the host for \`url\` will be verified when delivering payloads. Supported values include \`0\` (verification is performed) and \`1\` (verification is not performed). The default is \`0\`. **We strongly recommend not setting this to \`1\` as you are subject to man-in-the-middle and other attacks.** */
@@ -17824,7 +17824,7 @@ export class Api<
      */
     appsCreateInstallationAccessToken: (
       installationId: number,
-      data: {
+      data?: {
         /** The permissions granted to the user-to-server access token. */
         permissions?: AppPermissions;
         /** List of repository names that the token should have access to */
@@ -17998,7 +17998,7 @@ export class Api<
      */
     appsDeleteAuthorization: (
       clientId: string,
-      data: {
+      data?: {
         /** The OAuth access token used to authenticate to the GitHub API. */
         access_token?: string;
       },
@@ -18042,7 +18042,7 @@ export class Api<
      */
     appsCheckToken: (
       clientId: string,
-      data: {
+      data?: {
         /** The access_token of the OAuth application. */
         access_token: string;
       },
@@ -18067,7 +18067,7 @@ export class Api<
      */
     appsResetToken: (
       clientId: string,
-      data: {
+      data?: {
         /** The access_token of the OAuth application. */
         access_token: string;
       },
@@ -18092,7 +18092,7 @@ export class Api<
      */
     appsDeleteToken: (
       clientId: string,
-      data: {
+      data?: {
         /** The OAuth access token used to authenticate to the GitHub API. */
         access_token?: string;
       },
@@ -18116,7 +18116,7 @@ export class Api<
      */
     appsScopeToken: (
       clientId: string,
-      data: {
+      data?: {
         /**
          * **Required.** The OAuth access token used to authenticate to the GitHub API.
          * @example "e72e16c7e42f292c6912e7710c838347ae178b4a"
@@ -18282,7 +18282,7 @@ export class Api<
      * @deprecated
      */
     oauthAuthorizationsCreateAuthorization: (
-      data: {
+      data?: {
         /**
          * The OAuth app client key for which to create the token.
          * @maxLength 20
@@ -18330,7 +18330,7 @@ export class Api<
      */
     oauthAuthorizationsGetOrCreateAuthorizationForApp: (
       clientId: string,
-      data: {
+      data?: {
         /**
          * The OAuth app client secret for which to create the token.
          * @maxLength 40
@@ -18374,7 +18374,7 @@ export class Api<
     oauthAuthorizationsGetOrCreateAuthorizationForAppAndFingerprint: (
       clientId: string,
       fingerprint: string,
-      data: {
+      data?: {
         /**
          * The OAuth app client secret for which to create the token.
          * @maxLength 40
@@ -18435,7 +18435,7 @@ export class Api<
      */
     oauthAuthorizationsUpdateAuthorization: (
       authorizationId: number,
-      data: {
+      data?: {
         /** A list of scopes to add to this authorization. */
         add_scopes?: string[];
         /** A unique string to distinguish an authorization from others created for the same client ID and user. */
@@ -18542,7 +18542,7 @@ export class Api<
      */
     appsCreateContentAttachment: (
       contentReferenceId: number,
-      data: {
+      data?: {
         /**
          * The body of the attachment
          * @maxLength 262144
@@ -18622,7 +18622,7 @@ export class Api<
      */
     enterpriseAdminSetGithubActionsPermissionsEnterprise: (
       enterprise: string,
-      data: {
+      data?: {
         /** The permissions policy that controls the actions that are allowed to run. Can be one of: \`all\`, \`local_only\`, or \`selected\`. */
         allowed_actions?: AllowedActions;
         /** The policy that controls the organizations in the enterprise that are allowed to run GitHub Actions. Can be one of: \`all\`, \`none\`, or \`selected\`. */
@@ -18686,7 +18686,7 @@ export class Api<
      */
     enterpriseAdminSetSelectedOrganizationsEnabledGithubActionsEnterprise: (
       enterprise: string,
-      data: {
+      data?: {
         /** List of organization IDs to enable for GitHub Actions. */
         selected_organization_ids: number[];
       },
@@ -18767,7 +18767,7 @@ export class Api<
      */
     enterpriseAdminSetAllowedActionsEnterprise: (
       enterprise: string,
-      data: SelectedActions,
+      data?: SelectedActions,
       params: RequestParams = {},
     ) =>
       this.request<void, any>({
@@ -18826,7 +18826,7 @@ export class Api<
      */
     enterpriseAdminCreateSelfHostedRunnerGroupForEnterprise: (
       enterprise: string,
-      data: {
+      data?: {
         /** Name of the runner group. */
         name: string;
         /** List of runner IDs to add to the runner group. */
@@ -18878,7 +18878,7 @@ export class Api<
     enterpriseAdminUpdateSelfHostedRunnerGroupForEnterprise: (
       enterprise: string,
       runnerGroupId: number,
-      data: {
+      data?: {
         /** Name of the runner group. */
         name?: string;
         /**
@@ -18967,7 +18967,7 @@ export class Api<
     enterpriseAdminSetOrgAccessToSelfHostedRunnerGroupInEnterprise: (
       enterprise: string,
       runnerGroupId: number,
-      data: {
+      data?: {
         /** List of organization IDs that can access the runner group. */
         selected_organization_ids: number[];
       },
@@ -19071,7 +19071,7 @@ export class Api<
     enterpriseAdminSetSelfHostedRunnersInGroupForEnterprise: (
       enterprise: string,
       runnerGroupId: number,
-      data: {
+      data?: {
         /** List of runner IDs to add to the runner group. */
         runners: number[];
       },
@@ -19465,7 +19465,7 @@ export class Api<
      * @request POST:/gists
      */
     gistsCreate: (
-      data: {
+      data?: {
         /**
          * Description of the gist
          * @example "Example Ruby script"
@@ -19600,7 +19600,7 @@ export class Api<
      */
     gistsUpdate: (
       gistId: string,
-      data: null &
+      data?: null &
         ({
           /**
            * Description of the gist
@@ -19690,7 +19690,7 @@ export class Api<
      */
     gistsCreateComment: (
       gistId: string,
-      data: {
+      data?: {
         /**
          * The comment text.
          * @maxLength 65535
@@ -19752,7 +19752,7 @@ export class Api<
     gistsUpdateComment: (
       gistId: string,
       commentId: number,
-      data: {
+      data?: {
         /**
          * The comment text.
          * @maxLength 65535
@@ -20142,7 +20142,7 @@ export class Api<
      * @request POST:/markdown
      */
     markdownRender: (
-      data: {
+      data?: {
         /** The repository context to use when creating references in \`gfm\` mode. */
         context?: string;
         /**
@@ -20172,7 +20172,7 @@ export class Api<
      * @summary Render a Markdown document in raw mode
      * @request POST:/markdown/raw
      */
-    markdownRenderRaw: (data: WebhookConfigUrl, params: RequestParams = {}) =>
+    markdownRenderRaw: (data?: WebhookConfigUrl, params: RequestParams = {}) =>
       this.request<WebhookConfigUrl, any>({
         path: \`/markdown/raw\`,
         method: "POST",
@@ -20466,7 +20466,7 @@ export class Api<
      * @request PUT:/notifications
      */
     activityMarkNotificationsAsRead: (
-      data: {
+      data?: {
         /**
          * Describes the last point that notifications were checked.
          * @format date-time
@@ -20551,7 +20551,7 @@ export class Api<
      */
     activitySetThreadSubscription: (
       threadId: number,
-      data: {
+      data?: {
         /**
          * Whether to block all notifications from a thread.
          * @default false
@@ -20666,7 +20666,7 @@ export class Api<
      */
     orgsUpdate: (
       org: string,
-      data: {
+      data?: {
         /** Billing email address. This address is not publicized. */
         billing_email?: string;
         /** @example ""http://github.blog"" */
@@ -20804,7 +20804,7 @@ export class Api<
      */
     actionsSetGithubActionsPermissionsOrganization: (
       org: string,
-      data: {
+      data?: {
         /** The permissions policy that controls the actions that are allowed to run. Can be one of: \`all\`, \`local_only\`, or \`selected\`. */
         allowed_actions?: AllowedActions;
         /** The policy that controls the repositories in the organization that are allowed to run GitHub Actions. Can be one of: \`all\`, \`none\`, or \`selected\`. */
@@ -20868,7 +20868,7 @@ export class Api<
      */
     actionsSetSelectedRepositoriesEnabledGithubActionsOrganization: (
       org: string,
-      data: {
+      data?: {
         /** List of repository IDs to enable for GitHub Actions. */
         selected_repository_ids: number[];
       },
@@ -20949,7 +20949,7 @@ export class Api<
      */
     actionsSetAllowedActionsOrganization: (
       org: string,
-      data: SelectedActions,
+      data?: SelectedActions,
       params: RequestParams = {},
     ) =>
       this.request<void, any>({
@@ -21008,7 +21008,7 @@ export class Api<
      */
     actionsCreateSelfHostedRunnerGroupForOrg: (
       org: string,
-      data: {
+      data?: {
         /** Name of the runner group. */
         name: string;
         /** List of runner IDs to add to the runner group. */
@@ -21063,7 +21063,7 @@ export class Api<
     actionsUpdateSelfHostedRunnerGroupForOrg: (
       org: string,
       runnerGroupId: number,
-      data: {
+      data?: {
         /** Name of the runner group. */
         name?: string;
         /** Visibility of a runner group. You can select all repositories, select individual repositories, or all private repositories. Can be one of: \`all\`, \`selected\`, or \`private\`. */
@@ -21136,7 +21136,7 @@ export class Api<
     actionsSetRepoAccessToSelfHostedRunnerGroupInOrg: (
       org: string,
       runnerGroupId: number,
-      data: {
+      data?: {
         /** List of repository IDs that can access the runner group. */
         selected_repository_ids: number[];
       },
@@ -21240,7 +21240,7 @@ export class Api<
     actionsSetSelfHostedRunnersInGroupForOrg: (
       org: string,
       runnerGroupId: number,
-      data: {
+      data?: {
         /** List of runner IDs to add to the runner group. */
         runners: number[];
       },
@@ -21510,7 +21510,7 @@ export class Api<
     actionsCreateOrUpdateOrgSecret: (
       org: string,
       secretName: string,
-      data: {
+      data?: {
         /** Value for your secret, encrypted with [LibSodium](https://libsodium.gitbook.io/doc/bindings_for_other_languages) using the public key retrieved from the [Get an organization public key](https://docs.github.com/rest/reference/actions#get-an-organization-public-key) endpoint. */
         encrypted_value?: string;
         /** ID of the key you used to encrypt the secret. */
@@ -21591,7 +21591,7 @@ export class Api<
     actionsSetSelectedReposForOrgSecret: (
       org: string,
       secretName: string,
-      data: {
+      data?: {
         /** An array of repository ids that can access the organization secret. You can only provide a list of repository ids when the \`visibility\` is set to \`selected\`. You can add and remove individual repositories using the [Set selected repositories for an organization secret](https://docs.github.com/rest/reference/actions#set-selected-repositories-for-an-organization-secret) and [Remove selected repository from an organization secret](https://docs.github.com/rest/reference/actions#remove-selected-repository-from-an-organization-secret) endpoints. */
         selected_repository_ids?: number[];
       },
@@ -21914,7 +21914,7 @@ export class Api<
      */
     orgsCreateWebhook: (
       org: string,
-      data: {
+      data?: {
         /**
          * Determines if notifications are sent when the webhook is triggered. Set to \`true\` to send notifications.
          * @default true
@@ -21981,7 +21981,7 @@ export class Api<
     orgsUpdateWebhook: (
       org: string,
       hookId: number,
-      data: {
+      data?: {
         /**
          * Determines if notifications are sent when the webhook is triggered. Set to \`true\` to send notifications.
          * @default true
@@ -22067,7 +22067,7 @@ export class Api<
     orgsUpdateWebhookConfigForOrg: (
       org: string,
       hookId: number,
-      data: {
+      data?: {
         /** The media type used to serialize the payloads. Supported values include \`json\` and \`form\`. The default is \`form\`. */
         content_type?: WebhookConfigContentType;
         /** Determines whether the SSL certificate of the host for \`url\` will be verified when delivering payloads. Supported values include \`0\` (verification is performed) and \`1\` (verification is not performed). The default is \`0\`. **We strongly recommend not setting this to \`1\` as you are subject to man-in-the-middle and other attacks.** */
@@ -22190,7 +22190,7 @@ export class Api<
      */
     interactionsSetRestrictionsForOrg: (
       org: string,
-      data: InteractionLimit,
+      data?: InteractionLimit,
       params: RequestParams = {},
     ) =>
       this.request<InteractionLimitResponse, ValidationError>({
@@ -22262,7 +22262,7 @@ export class Api<
      */
     orgsCreateInvitation: (
       org: string,
-      data: {
+      data?: {
         /** **Required unless you provide \`invitee_id\`**. Email address of the person you are inviting, which can be an existing GitHub user. */
         email?: string;
         /** **Required unless you provide \`email\`**. GitHub user ID for the person you are inviting. */
@@ -22518,7 +22518,7 @@ export class Api<
     orgsSetMembershipForUser: (
       org: string,
       username: string,
-      data: {
+      data?: {
         /**
          * The role to give the user in the organization. Can be one of:
          * \\* \`admin\` - The user will become an owner of the organization.
@@ -22599,7 +22599,7 @@ export class Api<
      */
     migrationsStartForOrg: (
       org: string,
-      data: {
+      data?: {
         exclude?: string[];
         /**
          * Indicates whether attachments should be excluded from the migration (to reduce migration archive file size).
@@ -22873,7 +22873,7 @@ export class Api<
      */
     projectsCreateForOrg: (
       org: string,
-      data: {
+      data?: {
         /** The description of the project. */
         body?: string;
         /** The name of the project. */
@@ -23037,7 +23037,7 @@ export class Api<
      */
     reposCreateInOrg: (
       org: string,
-      data: {
+      data?: {
         /**
          * Either \`true\` to allow merging pull requests with a merge commit, or \`false\` to prevent merging pull requests with merge commits.
          * @default true
@@ -23248,7 +23248,7 @@ export class Api<
      */
     teamsCreate: (
       org: string,
-      data: {
+      data?: {
         /** The description of the team. */
         description?: string;
         /** List GitHub IDs for organization members who will become team maintainers. */
@@ -23321,7 +23321,7 @@ export class Api<
     teamsUpdateInOrg: (
       org: string,
       teamSlug: string,
-      data: {
+      data?: {
         /** The description of the team. */
         description?: string;
         /** The name of the team. */
@@ -23425,7 +23425,7 @@ export class Api<
     teamsCreateDiscussionInOrg: (
       org: string,
       teamSlug: string,
-      data: {
+      data?: {
         /** The discussion post's body text. */
         body: string;
         /**
@@ -23480,7 +23480,7 @@ export class Api<
       org: string,
       teamSlug: string,
       discussionNumber: number,
-      data: {
+      data?: {
         /** The discussion post's body text. */
         body?: string;
         /** The discussion post's title. */
@@ -23568,7 +23568,7 @@ export class Api<
       org: string,
       teamSlug: string,
       discussionNumber: number,
-      data: {
+      data?: {
         /** The discussion comment's body text. */
         body: string;
       },
@@ -23618,7 +23618,7 @@ export class Api<
       teamSlug: string,
       discussionNumber: number,
       commentNumber: number,
-      data: {
+      data?: {
         /** The discussion comment's body text. */
         body: string;
       },
@@ -23712,7 +23712,7 @@ export class Api<
       teamSlug: string,
       discussionNumber: number,
       commentNumber: number,
-      data: {
+      data?: {
         /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the team discussion comment. */
         content:
           | "+1"
@@ -23813,7 +23813,7 @@ export class Api<
       org: string,
       teamSlug: string,
       discussionNumber: number,
-      data: {
+      data?: {
         /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the team discussion. */
         content:
           | "+1"
@@ -23964,7 +23964,7 @@ export class Api<
       org: string,
       teamSlug: string,
       username: string,
-      data: {
+      data?: {
         /**
          * The role that this user should have in the team. Can be one of:
          * \\* \`member\` - a normal member of the team.
@@ -24080,7 +24080,7 @@ export class Api<
       org: string,
       teamSlug: string,
       projectId: number,
-      data: {
+      data?: {
         /**
          * The permission to grant to the team for this project. Can be one of:
          * \\* \`read\` - team members can read, but not write to or administer this project.
@@ -24194,7 +24194,7 @@ export class Api<
       teamSlug: string,
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /**
          * The permission to grant the team on this repository. Can be one of:
          * \\* \`pull\` - team members can pull, but not push to or administer this repository.
@@ -24269,7 +24269,7 @@ export class Api<
     teamsCreateOrUpdateIdpGroupConnectionsInOrg: (
       org: string,
       teamSlug: string,
-      data: {
+      data?: {
         /** The IdP groups you want to connect to a GitHub team. When updating, the new \`groups\` object will replace the original one. You must include any existing groups that you don't want to remove. */
         groups: {
           /** Description of the IdP group. */
@@ -24351,7 +24351,7 @@ export class Api<
      */
     projectsUpdateCard: (
       cardId: number,
-      data: {
+      data?: {
         /**
          * Whether or not the card is archived
          * @example false
@@ -24407,7 +24407,7 @@ export class Api<
      */
     projectsMoveCard: (
       cardId: number,
-      data: {
+      data?: {
         /**
          * The unique identifier of the column the card should be moved to
          * @example 42
@@ -24480,7 +24480,7 @@ export class Api<
      */
     projectsUpdateColumn: (
       columnId: number,
-      data: {
+      data?: {
         /**
          * Name of the project column
          * @example "Remaining tasks"
@@ -24560,7 +24560,7 @@ export class Api<
      */
     projectsCreateCard: (
       columnId: number,
-      data:
+      data?:
         | {
             /**
              * The project card's note
@@ -24614,7 +24614,7 @@ export class Api<
      */
     projectsMoveColumn: (
       columnId: number,
-      data: {
+      data?: {
         /**
          * The position of the column in a project
          * @pattern ^(?:first|last|after:\\d+)$
@@ -24659,7 +24659,7 @@ export class Api<
      */
     projectsUpdate: (
       projectId: number,
-      data: {
+      data?: {
         /**
          * Body of the project
          * @example "This project represents the sprint of the first week in January"
@@ -24783,7 +24783,7 @@ export class Api<
     projectsAddCollaborator: (
       projectId: number,
       username: string,
-      data: {
+      data?: {
         /**
          * The permission to grant the collaborator.
          * @default "write"
@@ -24906,7 +24906,7 @@ export class Api<
      */
     projectsCreateColumn: (
       projectId: number,
-      data: {
+      data?: {
         /**
          * Name of the project column
          * @example "Remaining tasks"
@@ -24993,7 +24993,7 @@ export class Api<
     reposUpdate: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /**
          * Either \`true\` to allow merging pull requests with a merge commit, or \`false\` to prevent merging pull requests with merge commits.
          * @default true
@@ -25262,7 +25262,7 @@ export class Api<
     actionsSetGithubActionsPermissionsRepository: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The permissions policy that controls the actions that are allowed to run. Can be one of: \`all\`, \`local_only\`, or \`selected\`. */
         allowed_actions?: AllowedActions;
         /** Whether GitHub Actions is enabled on the repository. */
@@ -25309,7 +25309,7 @@ export class Api<
     actionsSetAllowedActionsRepository: (
       owner: string,
       repo: string,
-      data: SelectedActions,
+      data?: SelectedActions,
       params: RequestParams = {},
     ) =>
       this.request<void, any>({
@@ -25828,7 +25828,7 @@ export class Api<
       owner: string,
       repo: string,
       secretName: string,
-      data: {
+      data?: {
         /** Value for your secret, encrypted with [LibSodium](https://libsodium.gitbook.io/doc/bindings_for_other_languages) using the public key retrieved from the [Get a repository public key](https://docs.github.com/rest/reference/actions#get-a-repository-public-key) endpoint. */
         encrypted_value?: string;
         /** ID of the key you used to encrypt the secret. */
@@ -25956,7 +25956,7 @@ export class Api<
       owner: string,
       repo: string,
       workflowId: number | string,
-      data: {
+      data?: {
         /** Input keys and values configured in the workflow file. The maximum number of properties is 10. Any default properties configured in the workflow file will be used when \`inputs\` are omitted. */
         inputs?: Record<string, string>;
         /** The git reference for the workflow. The reference can be a branch or tag name. */
@@ -26248,7 +26248,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** Allows deletion of the protected branch by anyone with write access to the repository. Set to \`false\` to prevent deletion of the protected branch. Default: \`false\`. For more information, see "[Enabling force pushes to a protected branch](https://help.github.com/en/github/administering-a-repository/enabling-force-pushes-to-a-protected-branch)" in the GitHub Help documentation. */
         allow_deletions?: boolean;
         /** Permits force pushes to the protected branch by anyone with write access to the repository. Set to \`true\` to allow force pushes. Set to \`false\` or \`null\` to block force pushes. Default: \`false\`. For more information, see "[Enabling force pushes to a protected branch](https://help.github.com/en/github/administering-a-repository/enabling-force-pushes-to-a-protected-branch)" in the GitHub Help documentation." */
@@ -26424,7 +26424,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** Set to \`true\` if you want to automatically dismiss approving reviews when someone pushes a new commit. */
         dismiss_stale_reviews?: boolean;
         /** Specify which users and teams can dismiss pull request reviews. Pass an empty \`dismissal_restrictions\` object to disable. User and team \`dismissal_restrictions\` are only available for organization-owned repositories. Omit this parameter for personal repositories. */
@@ -26565,7 +26565,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** The list of status checks to require in order to merge into this branch */
         contexts?: string[];
         /** Require branches to be up to date before merging. */
@@ -26635,7 +26635,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** contexts parameter */
         contexts: string[];
       },
@@ -26662,7 +26662,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** contexts parameter */
         contexts: string[];
       },
@@ -26689,7 +26689,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** contexts parameter */
         contexts: string[];
       },
@@ -26778,7 +26778,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** apps parameter */
         apps: string[];
       },
@@ -26805,7 +26805,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** apps parameter */
         apps: string[];
       },
@@ -26832,7 +26832,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** apps parameter */
         apps: string[];
       },
@@ -26880,7 +26880,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** teams parameter */
         teams: string[];
       },
@@ -26907,7 +26907,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** teams parameter */
         teams: string[];
       },
@@ -26934,7 +26934,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** teams parameter */
         teams: string[];
       },
@@ -26982,7 +26982,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** users parameter */
         users: string[];
       },
@@ -27009,7 +27009,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** users parameter */
         users: string[];
       },
@@ -27036,7 +27036,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** users parameter */
         users: string[];
       },
@@ -27063,7 +27063,7 @@ export class Api<
       owner: string,
       repo: string,
       branch: string,
-      data: {
+      data?: {
         /** The new name of the branch. */
         new_name: string;
       },
@@ -27089,7 +27089,7 @@ export class Api<
     checksCreate: (
       owner: string,
       repo: string,
-      data: (
+      data?: (
         | {
             status?: "completed";
             [key: string]: any;
@@ -27242,7 +27242,7 @@ export class Api<
       owner: string,
       repo: string,
       checkRunId: number,
-      data: (
+      data?: (
         | {
             status?: "completed";
             [key: string]: any;
@@ -27402,7 +27402,7 @@ export class Api<
     checksCreateSuite: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The sha of the head commit. */
         head_sha: string;
       },
@@ -27428,7 +27428,7 @@ export class Api<
     checksSetSuitesPreferences: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** Enables or disables automatic creation of CheckSuite events upon pushes to the repository. Enabled by default. See the [\`auto_trigger_checks\` object](https://docs.github.com/rest/reference/checks#auto_trigger_checks-object) description for details. */
         auto_trigger_checks?: {
           /** The \`id\` of the GitHub App. */
@@ -27617,7 +27617,7 @@ export class Api<
       owner: string,
       repo: string,
       alertNumber: AlertNumber,
-      data: {
+      data?: {
         /** **Required when the state is dismissed.** The reason for dismissing or closing the alert. Can be one of: \`false positive\`, \`won't fix\`, and \`used in tests\`. */
         dismissed_reason?: CodeScanningAlertDismissedReason;
         /** Sets the state of the code scanning alert. Can be one of \`open\` or \`dismissed\`. You must provide \`dismissed_reason\` when you set the state to \`dismissed\`. */
@@ -27672,7 +27672,7 @@ export class Api<
     codeScanningUploadSarif: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /**
          * The base directory used in the analysis, as it appears in the SARIF file.
          * This property is used to convert file paths from absolute to relative, so that alerts can be mapped to their correct location in the repository.
@@ -27777,7 +27777,7 @@ export class Api<
       owner: string,
       repo: string,
       username: string,
-      data: {
+      data?: {
         /**
          * The permission to grant the collaborator. **Only valid on organization-owned repositories.** Can be one of:
          * \\* \`pull\` - can pull, but not push to or administer this repository.
@@ -27909,7 +27909,7 @@ export class Api<
       owner: string,
       repo: string,
       commentId: number,
-      data: {
+      data?: {
         /** The contents of the comment */
         body: string;
       },
@@ -28007,7 +28007,7 @@ export class Api<
       owner: string,
       repo: string,
       commentId: number,
-      data: {
+      data?: {
         /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the commit comment. */
         content:
           | "+1"
@@ -28175,7 +28175,7 @@ export class Api<
       owner: string,
       repo: string,
       commitSha: string,
-      data: {
+      data?: {
         /** The contents of the comment. */
         body: string;
         /** **Deprecated**. Use **position** parameter instead. Line number in the file to comment on. */
@@ -28508,7 +28508,7 @@ export class Api<
       owner: string,
       repo: string,
       path: string,
-      data: {
+      data?: {
         /** The author of the file. Default: The \`committer\` or the authenticated user if you omit \`committer\`. */
         author?: {
           /** @example ""2013-01-15T17:13:22+05:00"" */
@@ -28559,7 +28559,7 @@ export class Api<
       owner: string,
       repo: string,
       path: string,
-      data: {
+      data?: {
         /** object containing information about the author. */
         author?: {
           /** The email of the author (or committer) of the commit */
@@ -28700,7 +28700,7 @@ export class Api<
     reposCreateDeployment: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /**
          * Attempts to automatically merge the default branch into the requested ref, if it's behind the default branch.
          * @default true
@@ -28847,7 +28847,7 @@ export class Api<
       owner: string,
       repo: string,
       deploymentId: number,
-      data: {
+      data?: {
         /**
          * Adds a new \`inactive\` status to all prior non-transient, non-production environment deployments with the same repository and \`environment\` name as the created status's deployment. An \`inactive\` status is only added to deployments that had a \`success\` state. Default: \`true\`
          * **Note:** To add an \`inactive\` status to \`production\` environments, you must use the [\`application/vnd.github.flash-preview+json\`](https://docs.github.com/rest/overview/api-previews#deployment-statuses) custom media type.
@@ -28939,7 +28939,7 @@ export class Api<
     reposCreateDispatchEvent: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** JSON payload with extra information about the webhook event that your action or worklow may use. */
         client_payload?: Record<string, any>;
         /** A custom webhook event name. */
@@ -29037,7 +29037,7 @@ export class Api<
     reposCreateFork: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** Optional parameter to specify the organization name if forking into an organization. */
         organization?: string;
       },
@@ -29063,7 +29063,7 @@ export class Api<
     gitCreateBlob: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The new blob's content. */
         content: string;
         /**
@@ -29115,7 +29115,7 @@ export class Api<
     gitCreateCommit: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** Information about the author of the commit. By default, the \`author\` will be the authenticated user and the current date. See the \`author\` and \`committer\` object below for details. */
         author?: {
           /** Indicates when this commit was authored (or committed). This is a timestamp in [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601) format: \`YYYY-MM-DDTHH:MM:SSZ\`. */
@@ -29241,7 +29241,7 @@ export class Api<
     gitCreateRef: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** @example ""refs/heads/newbranch"" */
         key?: string;
         /** The name of the fully qualified reference (ie: \`refs/heads/master\`). If it doesn't start with 'refs' and have at least two slashes, it will be rejected. */
@@ -29272,7 +29272,7 @@ export class Api<
       owner: string,
       repo: string,
       ref: string,
-      data: {
+      data?: {
         /**
          * Indicates whether to force the update or to make sure the update is a fast-forward update. Leaving this out or setting it to \`false\` will make sure you're not overwriting work.
          * @default false
@@ -29323,7 +29323,7 @@ export class Api<
     gitCreateTag: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The tag message. */
         message: string;
         /** The SHA of the git object this is tagging. */
@@ -29385,7 +29385,7 @@ export class Api<
     gitCreateTree: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /**
          * The SHA1 of an existing Git tree object which will be used as the base for the new tree. If provided, a new Git tree object will be created from entries in the Git tree object pointed to by \`base_tree\` and entries defined in the \`tree\` parameter. Entries defined in the \`tree\` parameter will overwrite items from \`base_tree\` with the same \`path\`. If you're creating new changes on a branch, then normally you'd set \`base_tree\` to the SHA1 of the Git tree object of the current latest commit on the branch you're working on.
          * If not provided, GitHub will create a new Git tree object from only the entries defined in the \`tree\` parameter. If you create a new commit pointing to such a tree, then all files which were a part of the parent commit's tree and were not defined in the \`tree\` parameter will be listed as deleted by the new commit.
@@ -29494,7 +29494,7 @@ export class Api<
     reposCreateWebhook: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /**
          * Determines if notifications are sent when the webhook is triggered. Set to \`true\` to send notifications.
          * @default true
@@ -29567,7 +29567,7 @@ export class Api<
       owner: string,
       repo: string,
       hookId: number,
-      data: {
+      data?: {
         /**
          * Determines if notifications are sent when the webhook is triggered. Set to \`true\` to send notifications.
          * @default true
@@ -29662,7 +29662,7 @@ export class Api<
       owner: string,
       repo: string,
       hookId: number,
-      data: {
+      data?: {
         /** The media type used to serialize the payloads. Supported values include \`json\` and \`form\`. The default is \`form\`. */
         content_type?: WebhookConfigContentType;
         /** Determines whether the SSL certificate of the host for \`url\` will be verified when delivering payloads. Supported values include \`0\` (verification is performed) and \`1\` (verification is not performed). The default is \`0\`. **We strongly recommend not setting this to \`1\` as you are subject to man-in-the-middle and other attacks.** */
@@ -29754,7 +29754,7 @@ export class Api<
     migrationsStartImport: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** For a tfvc import, the name of the project that is being imported. */
         tfvc_project?: string;
         /** The originating VCS type. Can be one of \`subversion\`, \`git\`, \`mercurial\`, or \`tfvc\`. Please be aware that without this parameter, the import job will take additional time to detect the VCS type before beginning the import. This detection step will be reflected in the response. */
@@ -29788,7 +29788,7 @@ export class Api<
     migrationsUpdateImport: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** @example ""project1"" */
         tfvc_project?: string;
         /** @example ""git"" */
@@ -29865,7 +29865,7 @@ export class Api<
       owner: string,
       repo: string,
       authorId: number,
-      data: {
+      data?: {
         /** The new Git author email. */
         email?: string;
         /** The new Git author name. */
@@ -29915,7 +29915,7 @@ export class Api<
     migrationsSetLfsPreference: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** Can be one of \`opt_in\` (large files will be stored using Git LFS) or \`opt_out\` (large files will be removed during the import). */
         use_lfs: "opt_in" | "opt_out";
       },
@@ -29981,7 +29981,7 @@ export class Api<
     interactionsSetRestrictionsForRepo: (
       owner: string,
       repo: string,
-      data: InteractionLimit,
+      data?: InteractionLimit,
       params: RequestParams = {},
     ) =>
       this.request<InteractionLimitResponse, void>({
@@ -30057,7 +30057,7 @@ export class Api<
       owner: string,
       repo: string,
       invitationId: number,
-      data: {
+      data?: {
         /** The permissions that the associated user will have on the repository. Valid values are \`read\`, \`write\`, \`maintain\`, \`triage\`, and \`admin\`. */
         permissions?: "read" | "write" | "maintain" | "triage" | "admin";
       },
@@ -30163,7 +30163,7 @@ export class Api<
     issuesCreate: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** Login for the user that this issue should be assigned to. _NOTE: Only users with push access can set the assignee for new issues. The assignee is silently dropped otherwise. **This field is deprecated.**_ */
         assignee?: string | null;
         /** Logins for Users to assign to this issue. _NOTE: Only users with push access can set assignees for new issues. Assignees are silently dropped otherwise._ */
@@ -30280,7 +30280,7 @@ export class Api<
       owner: string,
       repo: string,
       commentId: number,
-      data: {
+      data?: {
         /** The contents of the comment. */
         body: string;
       },
@@ -30378,7 +30378,7 @@ export class Api<
       owner: string,
       repo: string,
       commentId: number,
-      data: {
+      data?: {
         /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the issue comment. */
         content:
           | "+1"
@@ -30516,7 +30516,7 @@ export class Api<
       owner: string,
       repo: string,
       issueNumber: number,
-      data: {
+      data?: {
         /** Login for the user that this issue should be assigned to. **This field is deprecated.** */
         assignee?: string | null;
         /** Logins for Users to assign to this issue. Pass one or more user logins to _replace_ the set of assignees on this Issue. Send an empty array (\`[]\`) to clear all assignees from the Issue. _NOTE: Only users with push access can set assignees for new issues. Assignees are silently dropped otherwise._ */
@@ -30572,7 +30572,7 @@ export class Api<
       owner: string,
       repo: string,
       issueNumber: number,
-      data: {
+      data?: {
         /** Usernames of people to assign this issue to. _NOTE: Only users with push access can add assignees to an issue. Assignees are silently ignored otherwise._ */
         assignees?: string[];
       },
@@ -30599,7 +30599,7 @@ export class Api<
       owner: string,
       repo: string,
       issueNumber: number,
-      data: {
+      data?: {
         /** Usernames of assignees to remove from an issue. _NOTE: Only users with push access can remove assignees from an issue. Assignees are silently ignored otherwise._ */
         assignees?: string[];
       },
@@ -30662,7 +30662,7 @@ export class Api<
       owner: string,
       repo: string,
       issueNumber: number,
-      data: {
+      data?: {
         /** The contents of the comment. */
         body: string;
       },
@@ -30757,7 +30757,7 @@ export class Api<
       owner: string,
       repo: string,
       issueNumber: number,
-      data: {
+      data?: {
         /** The name of the label to add to the issue. Must contain at least one label. **Note:** Alternatively, you can pass a single label as a \`string\` or an \`array\` of labels directly, but GitHub recommends passing an object with the \`labels\` key. */
         labels: string[];
       },
@@ -30784,7 +30784,7 @@ export class Api<
       owner: string,
       repo: string,
       issueNumber: number,
-      data: {
+      data?: {
         /** The names of the labels to add to the issue. You can pass an empty array to remove all labels. **Note:** Alternatively, you can pass a single label as a \`string\` or an \`array\` of labels directly, but GitHub recommends passing an object with the \`labels\` key. */
         labels?: string[];
       },
@@ -30853,7 +30853,7 @@ export class Api<
       owner: string,
       repo: string,
       issueNumber: number,
-      data: {
+      data?: {
         /**
          * The reason for locking the issue or pull request conversation. Lock will fail if you don't use one of these reasons:
          * \\* \`off-topic\`
@@ -30956,7 +30956,7 @@ export class Api<
       owner: string,
       repo: string,
       issueNumber: number,
-      data: {
+      data?: {
         /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the issue. */
         content:
           | "+1"
@@ -31092,7 +31092,7 @@ export class Api<
     reposCreateDeployKey: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The contents of the key. */
         key: string;
         /**
@@ -31200,7 +31200,7 @@ export class Api<
     issuesCreateLabel: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The [hexadecimal color code](http://www.color-hex.com/) for the label, without the leading \`#\`. */
         color?: string;
         /** A short description of the label. */
@@ -31252,7 +31252,7 @@ export class Api<
       owner: string,
       repo: string,
       name: string,
-      data: {
+      data?: {
         /** The [hexadecimal color code](http://www.color-hex.com/) for the label, without the leading \`#\`. */
         color?: string;
         /** A short description of the label. */
@@ -31342,7 +31342,7 @@ export class Api<
     reposMerge: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The name of the base branch that the head will be merged into. */
         base: string;
         /** Commit message to use for the merge commit. If omitted, a default message will be used. */
@@ -31429,7 +31429,7 @@ export class Api<
     issuesCreateMilestone: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** A description of the milestone. */
         description?: string;
         /** The milestone due date. This is a timestamp in [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601) format: \`YYYY-MM-DDTHH:MM:SSZ\`. */
@@ -31486,7 +31486,7 @@ export class Api<
       owner: string,
       repo: string,
       milestoneNumber: number,
-      data: {
+      data?: {
         /** A description of the milestone. */
         description?: string;
         /** The milestone due date. This is a timestamp in [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601) format: \`YYYY-MM-DDTHH:MM:SSZ\`. */
@@ -31622,7 +31622,7 @@ export class Api<
     activityMarkRepoNotificationsAsRead: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** Describes the last point that notifications were checked. Anything updated since this time will not be marked as read. If you omit this parameter, all notifications are marked as read. This is a timestamp in [ISO 8601](https://en.wikipedia.org/wiki/ISO_8601) format: \`YYYY-MM-DDTHH:MM:SSZ\`. Default: The current timestamp. */
         last_read_at?: string;
       },
@@ -31663,7 +31663,7 @@ export class Api<
     reposCreatePagesSite: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The source branch and directory used to publish your Pages site. */
         source: {
           /** The repository branch used to publish your site's source files. */
@@ -31705,7 +31705,7 @@ export class Api<
     reposUpdateInformationAboutPagesSite: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** Specify a custom domain for the repository. Sending a \`null\` value will remove the custom domain. For more about custom domains, see "[Using a custom domain with GitHub Pages](https://help.github.com/articles/using-a-custom-domain-with-github-pages/)." */
         cname?: string | null;
         /** Configures access controls for the GitHub Pages site. If public is set to \`true\`, the site is accessible to anyone on the internet. If set to \`false\`, the site will only be accessible to users who have at least \`read\` access to the repository that published the site. This includes anyone in your Enterprise if the repository is set to \`internal\` visibility. This feature is only available to repositories in an organization on an Enterprise plan. */
@@ -31902,7 +31902,7 @@ export class Api<
     projectsCreateForRepo: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The description of the project. */
         body?: string;
         /** The name of the project. */
@@ -31979,7 +31979,7 @@ export class Api<
     pullsCreate: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The name of the branch you want the changes pulled into. This should be an existing branch on the current repository. You cannot submit a pull request to one repository that requests a merge to a base of another repository. */
         base: string;
         /** The contents of the pull request. */
@@ -32081,7 +32081,7 @@ export class Api<
       owner: string,
       repo: string,
       commentId: number,
-      data: {
+      data?: {
         /** The text of the reply to the review comment. */
         body: string;
       },
@@ -32179,7 +32179,7 @@ export class Api<
       owner: string,
       repo: string,
       commentId: number,
-      data: {
+      data?: {
         /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the pull request review comment. */
         content:
           | "+1"
@@ -32263,7 +32263,7 @@ export class Api<
       owner: string,
       repo: string,
       pullNumber: number,
-      data: {
+      data?: {
         /** The name of the branch you want your changes pulled into. This should be an existing branch on the current repository. You cannot update the base branch on a pull request to point to another repository. */
         base?: string;
         /** The contents of the pull request. */
@@ -32341,7 +32341,7 @@ export class Api<
       owner: string,
       repo: string,
       pullNumber: number,
-      data: {
+      data?: {
         /** The text of the review comment. */
         body: string;
         /** The SHA of the commit needing a comment. Not using the latest commit SHA may render your comment outdated if a subsequent commit modifies the line you specify as the \`position\`. */
@@ -32385,7 +32385,7 @@ export class Api<
       repo: string,
       pullNumber: number,
       commentId: number,
-      data: {
+      data?: {
         /** The text of the review comment. */
         body: string;
       },
@@ -32500,7 +32500,7 @@ export class Api<
       owner: string,
       repo: string,
       pullNumber: number,
-      data: {
+      data?: {
         /** Extra detail to append to automatic commit message. */
         commit_message?: string;
         /** Title for the automatic commit message. */
@@ -32575,7 +32575,7 @@ export class Api<
       owner: string,
       repo: string,
       pullNumber: number,
-      data: {
+      data?: {
         /** An array of user \`login\`s that will be requested. */
         reviewers?: string[];
         /** An array of team \`slug\`s that will be requested. */
@@ -32604,7 +32604,7 @@ export class Api<
       owner: string,
       repo: string,
       pullNumber: number,
-      data: {
+      data?: {
         /** An array of user \`login\`s that will be removed. */
         reviewers?: string[];
         /** An array of team \`slug\`s that will be removed. */
@@ -32666,7 +32666,7 @@ export class Api<
       owner: string,
       repo: string,
       pullNumber: number,
-      data: {
+      data?: {
         /** **Required** when using \`REQUEST_CHANGES\` or \`COMMENT\` for the \`event\` parameter. The body text of the pull request review. */
         body?: string;
         /** Use the following table to specify the location, destination, and contents of the draft review comment. */
@@ -32737,7 +32737,7 @@ export class Api<
       repo: string,
       pullNumber: number,
       reviewId: number,
-      data: {
+      data?: {
         /** The body text of the pull request review. */
         body: string;
       },
@@ -32822,7 +32822,7 @@ export class Api<
       repo: string,
       pullNumber: number,
       reviewId: number,
-      data: {
+      data?: {
         /** @example ""APPROVE"" */
         event?: string;
         /** The message for the pull request review dismissal */
@@ -32852,7 +32852,7 @@ export class Api<
       repo: string,
       pullNumber: number,
       reviewId: number,
-      data: {
+      data?: {
         /** The body text of the pull request review */
         body?: string;
         /** The review action you want to perform. The review actions include: \`APPROVE\`, \`REQUEST_CHANGES\`, or \`COMMENT\`. When you leave this blank, the API returns _HTTP 422 (Unrecognizable entity)_ and sets the review action state to \`PENDING\`, which means you will need to re-submit the pull request review using a review action. */
@@ -32881,7 +32881,7 @@ export class Api<
       owner: string,
       repo: string,
       pullNumber: number,
-      data: {
+      data?: {
         /** The expected SHA of the pull request's HEAD ref. This is the most recent commit on the pull request's branch. If the expected SHA does not match the pull request's HEAD, you will receive a \`422 Unprocessable Entity\` status. You can use the "[List commits](https://docs.github.com/rest/reference/repos#list-commits)" endpoint to find the most recent commit SHA. Default: SHA of the pull request's current HEAD ref. */
         expected_head_sha?: string;
       } | null,
@@ -32976,7 +32976,7 @@ export class Api<
     reposCreateRelease: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** Text describing the contents of the tag. */
         body?: string;
         /**
@@ -33047,7 +33047,7 @@ export class Api<
       owner: string,
       repo: string,
       assetId: number,
-      data: {
+      data?: {
         /** An alternate short description of the asset. Used in place of the filename. */
         label?: string;
         /** The file name of the asset. */
@@ -33160,7 +33160,7 @@ export class Api<
       owner: string,
       repo: string,
       releaseId: number,
-      data: {
+      data?: {
         /** Text describing the contents of the tag. */
         body?: string;
         /** \`true\` makes the release a draft, and \`false\` publishes the release. */
@@ -33251,11 +33251,11 @@ export class Api<
       owner: string,
       repo: string,
       releaseId: number,
-      data: WebhookConfigUrl,
       query?: {
         label?: string;
         name?: string;
       },
+      data?: WebhookConfigUrl,
       params: RequestParams = {},
     ) =>
       this.request<ReleaseAsset, any>({
@@ -33349,7 +33349,7 @@ export class Api<
       owner: string,
       repo: string,
       alertNumber: AlertNumber,
-      data: {
+      data?: {
         /** **Required when the \`state\` is \`resolved\`.** The reason for resolving the alert. Can be one of \`false_positive\`, \`wont_fix\`, \`revoked\`, or \`used_in_tests\`. */
         resolution?: SecretScanningAlertResolution;
         /** Sets the state of the secret scanning alert. Can be either \`open\` or \`resolved\`. You must provide \`resolution\` when you set the state to \`resolved\`. */
@@ -33518,7 +33518,7 @@ export class Api<
       owner: string,
       repo: string,
       sha: string,
-      data: {
+      data?: {
         /**
          * A string label to differentiate this status from the status of other systems. This field is case-insensitive.
          * @default "default"
@@ -33610,7 +33610,7 @@ export class Api<
     activitySetRepoSubscription: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** Determines if all notifications should be blocked from this repository. */
         ignored?: boolean;
         /** Determines if notifications should be received from this repository. */
@@ -33770,7 +33770,7 @@ export class Api<
     reposReplaceAllTopics: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** An array of topics to add to the repository. Pass one or more topics to _replace_ the set of existing topics. Send an empty array (\`[]\`) to clear all topics from the repository. **Note:** Topic \`names\` cannot contain uppercase letters. */
         names: string[];
       },
@@ -33900,7 +33900,7 @@ export class Api<
     reposTransfer: (
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /** The username or organization name the repository will be transferred to. */
         new_owner: string;
         /** ID of the team or teams to add to the repository. Teams can only be added to organization-owned repositories. */
@@ -34005,7 +34005,7 @@ export class Api<
     reposCreateUsingTemplate: (
       templateOwner: string,
       templateRepo: string,
-      data: {
+      data?: {
         /** A short description of the new repository. */
         description?: string;
         /**
@@ -34095,7 +34095,7 @@ export class Api<
      */
     enterpriseAdminProvisionAndInviteEnterpriseGroup: (
       enterprise: string,
-      data: {
+      data?: {
         /** The name of the SCIM group. This must match the GitHub organization that the group maps to. */
         displayName: string;
         members?: {
@@ -34147,7 +34147,7 @@ export class Api<
     enterpriseAdminSetInformationForProvisionedEnterpriseGroup: (
       enterprise: string,
       scimGroupId: string,
-      data: {
+      data?: {
         /** The name of the SCIM group. This must match the GitHub organization that the group maps to. */
         displayName: string;
         members?: {
@@ -34179,7 +34179,7 @@ export class Api<
     enterpriseAdminUpdateAttributeForEnterpriseGroup: (
       enterprise: string,
       scimGroupId: string,
-      data: {
+      data?: {
         /** Array of [SCIM operations](https://tools.ietf.org/html/rfc7644#section-3.5.2). */
         Operations: object[];
         /** The SCIM schema URIs. */
@@ -34251,7 +34251,7 @@ export class Api<
      */
     enterpriseAdminProvisionAndInviteEnterpriseUser: (
       enterprise: string,
-      data: {
+      data?: {
         /** List of user emails. */
         emails: {
           /** Whether this email address is the primary address. */
@@ -34318,7 +34318,7 @@ export class Api<
     enterpriseAdminSetInformationForProvisionedEnterpriseUser: (
       enterprise: string,
       scimUserId: string,
-      data: {
+      data?: {
         /** List of user emails. */
         emails: {
           /** Whether this email address is the primary address. */
@@ -34365,7 +34365,7 @@ export class Api<
     enterpriseAdminUpdateAttributeForEnterpriseUser: (
       enterprise: string,
       scimUserId: string,
-      data: {
+      data?: {
         /** Array of [SCIM operations](https://tools.ietf.org/html/rfc7644#section-3.5.2). */
         Operations: object[];
         /** The SCIM schema URIs. */
@@ -34447,7 +34447,7 @@ export class Api<
      */
     scimProvisionAndInviteUser: (
       org: string,
-      data: {
+      data?: {
         active?: boolean;
         /**
          * The name of the user, suitable for display to end-users
@@ -34521,7 +34521,7 @@ export class Api<
     scimSetInformationForProvisionedUser: (
       org: string,
       scimUserId: string,
-      data: {
+      data?: {
         active?: boolean;
         /**
          * The name of the user, suitable for display to end-users
@@ -34575,7 +34575,7 @@ export class Api<
     scimUpdateAttributeForUser: (
       org: string,
       scimUserId: string,
-      data: {
+      data?: {
         /**
          * Set of operations to be performed
          * @minItems 1
@@ -35003,7 +35003,7 @@ export class Api<
      */
     teamsUpdateLegacy: (
       teamId: number,
-      data: {
+      data?: {
         /** The description of the team. */
         description?: string;
         /** The name of the team. */
@@ -35104,7 +35104,7 @@ export class Api<
      */
     teamsCreateDiscussionLegacy: (
       teamId: number,
-      data: {
+      data?: {
         /** The discussion post's body text. */
         body: string;
         /**
@@ -35159,7 +35159,7 @@ export class Api<
     teamsUpdateDiscussionLegacy: (
       teamId: number,
       discussionNumber: number,
-      data: {
+      data?: {
         /** The discussion post's body text. */
         body?: string;
         /** The discussion post's title. */
@@ -35247,7 +35247,7 @@ export class Api<
     teamsCreateDiscussionCommentLegacy: (
       teamId: number,
       discussionNumber: number,
-      data: {
+      data?: {
         /** The discussion comment's body text. */
         body: string;
       },
@@ -35297,7 +35297,7 @@ export class Api<
       teamId: number,
       discussionNumber: number,
       commentNumber: number,
-      data: {
+      data?: {
         /** The discussion comment's body text. */
         body: string;
       },
@@ -35391,7 +35391,7 @@ export class Api<
       teamId: number,
       discussionNumber: number,
       commentNumber: number,
-      data: {
+      data?: {
         /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the team discussion comment. */
         content:
           | "+1"
@@ -35470,7 +35470,7 @@ export class Api<
     reactionsCreateForTeamDiscussionLegacy: (
       teamId: number,
       discussionNumber: number,
-      data: {
+      data?: {
         /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the team discussion. */
         content:
           | "+1"
@@ -35674,7 +35674,7 @@ export class Api<
     teamsAddOrUpdateMembershipForUserLegacy: (
       teamId: number,
       username: string,
-      data: {
+      data?: {
         /**
          * The role that this user should have in the team. Can be one of:
          * \\* \`member\` - a normal member of the team.
@@ -35807,7 +35807,7 @@ export class Api<
     teamsAddOrUpdateProjectPermissionsLegacy: (
       teamId: number,
       projectId: number,
-      data: {
+      data?: {
         /**
          * The permission to grant to the team for this project. Can be one of:
          * \\* \`read\` - team members can read, but not write to or administer this project.
@@ -35935,7 +35935,7 @@ export class Api<
       teamId: number,
       owner: string,
       repo: string,
-      data: {
+      data?: {
         /**
          * The permission to grant the team on this repository. Can be one of:
          * \\* \`pull\` - team members can pull, but not push to or administer this repository.
@@ -36005,7 +36005,7 @@ export class Api<
      */
     teamsCreateOrUpdateIdpGroupConnectionsLegacy: (
       teamId: number,
-      data: {
+      data?: {
         /** The IdP groups you want to connect to a GitHub team. When updating, the new \`groups\` object will replace the original one. You must include any existing groups that you don't want to remove. */
         groups: {
           /** @example ""moar cheese pleese"" */
@@ -36094,7 +36094,7 @@ export class Api<
      * @request PATCH:/user
      */
     usersUpdateAuthenticated: (
-      data: {
+      data?: {
         /** The new short biography of the user. */
         bio?: string;
         /**
@@ -36218,7 +36218,7 @@ export class Api<
      * @request PATCH:/user/email/visibility
      */
     usersSetPrimaryEmailVisibilityForAuthenticated: (
-      data: {
+      data?: {
         /**
          * An email address associated with the GitHub user account to manage.
          * @example "org@example.com"
@@ -36278,7 +36278,7 @@ export class Api<
      * @request POST:/user/emails
      */
     usersAddEmailForAuthenticated: (
-      data:
+      data?:
         | {
             /**
              * Adds one or more email addresses to your GitHub account. Must contain at least one email address. **Note:** Alternatively, you can pass a single email address or an \`array\` of emails addresses directly, but we recommend that you pass an object using the \`emails\` key.
@@ -36308,7 +36308,7 @@ export class Api<
      * @request DELETE:/user/emails
      */
     usersDeleteEmailForAuthenticated: (
-      data:
+      data?:
         | {
             /** Email addresses associated with the GitHub user account. */
             emails: string[];
@@ -36475,7 +36475,7 @@ export class Api<
      * @request POST:/user/gpg_keys
      */
     usersCreateGpgKeyForAuthenticated: (
-      data: {
+      data?: {
         /** A GPG key in ASCII-armored format. */
         armored_public_key: string;
       },
@@ -36672,7 +36672,7 @@ export class Api<
      * @request PUT:/user/interaction-limits
      */
     interactionsSetRestrictionsForAuthenticatedUser: (
-      data: InteractionLimit,
+      data?: InteractionLimit,
       params: RequestParams = {},
     ) =>
       this.request<InteractionLimitResponse, ValidationError>({
@@ -36801,7 +36801,7 @@ export class Api<
      * @request POST:/user/keys
      */
     usersCreatePublicSshKeyForAuthenticated: (
-      data: {
+      data?: {
         /**
          * The public SSH key to add to your GitHub account.
          * @pattern ^ssh-(rsa|dss|ed25519) |^ecdsa-sha2-nistp(256|384|521)
@@ -36985,7 +36985,7 @@ export class Api<
      */
     orgsUpdateMembershipForAuthenticatedUser: (
       org: string,
-      data: {
+      data?: {
         /** The state that the membership should be in. Only \`"active"\` will be accepted. */
         state: "active";
       },
@@ -37040,7 +37040,7 @@ export class Api<
      * @request POST:/user/migrations
      */
     migrationsStartForAuthenticatedUser: (
-      data: {
+      data?: {
         /**
          * Exclude attributes from the API response to improve performance
          * @example ["repositories"]
@@ -37219,7 +37219,7 @@ export class Api<
      * @request POST:/user/projects
      */
     projectsCreateForAuthenticatedUser: (
-      data: {
+      data?: {
         /**
          * Body of the project
          * @example "This project represents the sprint of the first week in January"
@@ -37352,7 +37352,7 @@ export class Api<
      * @request POST:/user/repos
      */
     reposCreateForAuthenticatedUser: (
-      data: {
+      data?: {
         /**
          * Whether to allow merge commits for pull requests.
          * @default true
@@ -41007,7 +41007,7 @@ export class Api<
      * @name PetsPartialUpdate
      * @request PATCH:/pets
      */
-    petsPartialUpdate: (data: Cat | Dog, params: RequestParams = {}) =>
+    petsPartialUpdate: (data?: Cat | Dog, params: RequestParams = {}) =>
       this.request<void, any>({
         path: \`/pets\`,
         method: "PATCH",
@@ -44610,7 +44610,7 @@ export class Api<
      */
     updatePetWithForm: (
       petId: number,
-      data: {
+      data?: {
         /** Updated name of the pet */
         name?: string;
         /** Updated status of the pet */
@@ -44655,7 +44655,7 @@ export class Api<
      */
     uploadFile: (
       petId: number,
-      data: {
+      data?: {
         /** Additional data to pass to server */
         additionalMetadata?: string;
         /** file to upload */
@@ -49069,7 +49069,7 @@ export class Api<
      */
     relationshipsTagsCreate: (
       transactionId: string,
-      data: UpdateTransactionTagsRequest,
+      data?: UpdateTransactionTagsRequest,
       params: RequestParams = {},
     ) =>
       this.request<void, any>({
@@ -49092,7 +49092,7 @@ export class Api<
      */
     relationshipsTagsDelete: (
       transactionId: string,
-      data: UpdateTransactionTagsRequest,
+      data?: UpdateTransactionTagsRequest,
       params: RequestParams = {},
     ) =>
       this.request<void, any>({
@@ -49228,7 +49228,7 @@ export class Api<
      * @request POST:/webhooks
      * @secure
      */
-    webhooksCreate: (data: CreateWebhookRequest, params: RequestParams = {}) =>
+    webhooksCreate: (data?: CreateWebhookRequest, params: RequestParams = {}) =>
       this.request<CreateWebhookResponse, any>({
         path: \`/webhooks\`,
         method: "POST",
@@ -49691,7 +49691,7 @@ export class Api<
     performSearch: (
       version: string,
       dataset: string,
-      data: {
+      data?: {
         /**
          * Uses Lucene Query Syntax in the format of propertyName:value, propertyName:[num1 TO num2] and date range format: propertyName:[yyyyMMdd TO yyyyMMdd]. In the response please see the 'docs' element which has the list of record objects. Each record structure would consist of all the fields and their corresponding values.
          * @default "*:*"
