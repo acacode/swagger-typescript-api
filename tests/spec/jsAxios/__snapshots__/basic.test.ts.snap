@@ -149,7 +149,6 @@ export class HttpClient {
     const requestParams = this.mergeRequestParams(params, secureParams);
     const queryString = query && this.toQueryString(query);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
-    const responseFormat = format || requestParams.format;
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
       {
@@ -173,6 +172,13 @@ export class HttpClient {
       const r = response;
       r.data = null;
       r.error = null;
+      const requestedFormat = format || requestParams.format;
+      const responseFormat =
+        !response.ok &&
+        requestedFormat === "blob" &&
+        /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
+          ? "json"
+          : requestedFormat;
       const responseToParse = responseFormat ? response.clone() : response;
       const data = !responseFormat
         ? r

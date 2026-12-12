@@ -232,7 +232,6 @@ export class HttpClient<SecurityDataType = unknown> {
     const requestParams = this.mergeRequestParams(params, secureParams);
     const queryString = query && this.toQueryString(query);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
-    const responseFormat = format || requestParams.format;
 
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
@@ -258,6 +257,13 @@ export class HttpClient<SecurityDataType = unknown> {
       r.data = null as unknown as T;
       r.error = null as unknown as E;
 
+      const requestedFormat = format || requestParams.format;
+      const responseFormat =
+        !response.ok &&
+        requestedFormat === "blob" &&
+        /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
+          ? "json"
+          : requestedFormat;
       const responseToParse = responseFormat ? response.clone() : response;
       const data = !responseFormat
         ? r
@@ -557,7 +563,6 @@ export class HttpClient<SecurityDataType = unknown> {
     const requestParams = this.mergeRequestParams(params, secureParams);
     const queryString = query && this.toQueryString(query);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
-    const responseFormat = format || requestParams.format;
 
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
@@ -583,6 +588,13 @@ export class HttpClient<SecurityDataType = unknown> {
       r.data = null as unknown as T;
       r.error = null as unknown as E;
 
+      const requestedFormat = format || requestParams.format;
+      const responseFormat =
+        !response.ok &&
+        requestedFormat === "blob" &&
+        /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
+          ? "json"
+          : requestedFormat;
       const responseToParse = responseFormat ? response.clone() : response;
       const data = !responseFormat
         ? r
@@ -900,7 +912,6 @@ export class HttpClient<SecurityDataType = unknown> {
     const requestParams = this.mergeRequestParams(params, secureParams);
     const queryString = query && this.toQueryString(query);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
-    const responseFormat = format || requestParams.format;
 
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
@@ -926,6 +937,13 @@ export class HttpClient<SecurityDataType = unknown> {
       r.data = null as unknown as T;
       r.error = null as unknown as E;
 
+      const requestedFormat = format || requestParams.format;
+      const responseFormat =
+        !response.ok &&
+        requestedFormat === "blob" &&
+        /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
+          ? "json"
+          : requestedFormat;
       const responseToParse = responseFormat ? response.clone() : response;
       const data = !responseFormat
         ? r
@@ -1232,7 +1250,6 @@ export class HttpClient<SecurityDataType = unknown> {
     const requestParams = this.mergeRequestParams(params, secureParams);
     const queryString = query && this.toQueryString(query);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
-    const responseFormat = format || requestParams.format;
 
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
@@ -1258,6 +1275,13 @@ export class HttpClient<SecurityDataType = unknown> {
       r.data = null as unknown as T;
       r.error = null as unknown as E;
 
+      const requestedFormat = format || requestParams.format;
+      const responseFormat =
+        !response.ok &&
+        requestedFormat === "blob" &&
+        /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
+          ? "json"
+          : requestedFormat;
       const responseToParse = responseFormat ? response.clone() : response;
       const data = !responseFormat
         ? r

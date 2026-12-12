@@ -139,6 +139,26 @@ export class HttpClient<SecurityDataType = unknown> {
     }, new FormData());
   }
 
+  private async parseBlobError(response?: AxiosResponse) {
+    if (!response || (response.status >= 200 && response.status < 300)) return;
+    const contentType = response.headers?.["content-type"];
+    if (
+      typeof contentType !== "string" ||
+      !/[\\/+]json\\s*(?:;|$)/i.test(contentType)
+    )
+      return;
+
+    const { data } = response;
+    if (typeof data !== "string" && !(data instanceof Blob)) return;
+    try {
+      response.data = JSON.parse(
+        typeof data === "string" ? data : await data.text(),
+      );
+    } catch {
+      return;
+    }
+  }
+
   public request = async <T = any, _E = any>({
     secure,
     path,
@@ -174,17 +194,26 @@ export class HttpClient<SecurityDataType = unknown> {
       body = JSON.stringify(body);
     }
 
-    return this.instance.request({
-      ...requestParams,
-      headers: {
-        ...(requestParams.headers || {}),
-        ...(type ? { "Content-Type": type } : {}),
-      },
-      params: query,
-      responseType: responseFormat,
-      data: body,
-      url: path,
-    });
+    const response = await this.instance
+      .request({
+        ...requestParams,
+        headers: {
+          ...(requestParams.headers || {}),
+          ...(type ? { "Content-Type": type } : {}),
+        },
+        params: query,
+        responseType: responseFormat,
+        data: body,
+        url: path,
+      })
+      .catch(async (error) => {
+        if (responseFormat === "blob")
+          await this.parseBlobError(error?.response);
+        throw error;
+      });
+
+    if (responseFormat === "blob") await this.parseBlobError(response);
+    return response;
   };
 }
 
