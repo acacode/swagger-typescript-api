@@ -16507,7 +16507,7 @@ export type ContentDirectory = {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a team discussion comment. */
 export enum ContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -16519,7 +16519,7 @@ export enum ContentEnum {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a team discussion. */
 export enum ContentEnum1 {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -16531,7 +16531,7 @@ export enum ContentEnum1 {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a commit comment. */
 export enum ContentEnum2 {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -16543,7 +16543,7 @@ export enum ContentEnum2 {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to an issue comment. */
 export enum ContentEnum3 {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -16555,7 +16555,7 @@ export enum ContentEnum3 {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to an issue. */
 export enum ContentEnum4 {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -16567,7 +16567,7 @@ export enum ContentEnum4 {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a pull request review comment. */
 export enum ContentEnum5 {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -16579,7 +16579,7 @@ export enum ContentEnum5 {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a team discussion comment. */
 export enum ContentEnum6 {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -16591,7 +16591,7 @@ export enum ContentEnum6 {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a team discussion. */
 export enum ContentEnum7 {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26426,7 +26426,7 @@ export interface Reaction {
  */
 export enum ReactionContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26453,7 +26453,7 @@ export interface ReactionRollup {
 /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the commit comment. */
 export enum ReactionsCreateForCommitCommentContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26479,7 +26479,7 @@ export interface ReactionsCreateForCommitCommentPayload {
 /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the issue comment. */
 export enum ReactionsCreateForIssueCommentContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26505,7 +26505,7 @@ export interface ReactionsCreateForIssueCommentPayload {
 /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the issue. */
 export enum ReactionsCreateForIssueContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26531,7 +26531,7 @@ export interface ReactionsCreateForIssuePayload {
 /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the pull request review comment. */
 export enum ReactionsCreateForPullRequestReviewCommentContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26557,7 +26557,7 @@ export interface ReactionsCreateForPullRequestReviewCommentPayload {
 /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the team discussion comment. */
 export enum ReactionsCreateForTeamDiscussionCommentInOrgContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26584,7 +26584,7 @@ export interface ReactionsCreateForTeamDiscussionCommentInOrgPayload {
 /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the team discussion comment. */
 export enum ReactionsCreateForTeamDiscussionCommentLegacyContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26609,7 +26609,7 @@ export interface ReactionsCreateForTeamDiscussionCommentLegacyPayload {
 /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the team discussion. */
 export enum ReactionsCreateForTeamDiscussionInOrgContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26635,7 +26635,7 @@ export interface ReactionsCreateForTeamDiscussionInOrgPayload {
 /** The [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types) to add to the team discussion. */
 export enum ReactionsCreateForTeamDiscussionLegacyContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26747,7 +26747,7 @@ export interface ReactionsListForCommitCommentParams {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a commit comment. */
 export enum ReactionsListForCommitCommentParams1ContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26780,7 +26780,7 @@ export interface ReactionsListForIssueCommentParams {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to an issue comment. */
 export enum ReactionsListForIssueCommentParams1ContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26813,7 +26813,7 @@ export interface ReactionsListForIssueParams {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to an issue. */
 export enum ReactionsListForIssueParams1ContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26846,7 +26846,7 @@ export interface ReactionsListForPullRequestReviewCommentParams {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a pull request review comment. */
 export enum ReactionsListForPullRequestReviewCommentParams1ContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26880,7 +26880,7 @@ export interface ReactionsListForTeamDiscussionCommentInOrgParams {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a team discussion comment. */
 export enum ReactionsListForTeamDiscussionCommentInOrgParams1ContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26912,7 +26912,7 @@ export interface ReactionsListForTeamDiscussionCommentLegacyParams {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a team discussion comment. */
 export enum ReactionsListForTeamDiscussionCommentLegacyParams1ContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26945,7 +26945,7 @@ export interface ReactionsListForTeamDiscussionInOrgParams {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a team discussion. */
 export enum ReactionsListForTeamDiscussionInOrgParams1ContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",
@@ -26976,7 +26976,7 @@ export interface ReactionsListForTeamDiscussionLegacyParams {
 /** Returns a single [reaction type](https://docs.github.com/rest/reference/reactions#reaction-types). Omit this parameter to list all reactions to a team discussion. */
 export enum ReactionsListForTeamDiscussionLegacyParams1ContentEnum {
   Value1 = "+1",
-  Value11 = "-1",
+  ValueNegative1 = "-1",
   Laugh = "laugh",
   Confused = "confused",
   Heart = "heart",

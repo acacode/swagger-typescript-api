@@ -7,6 +7,7 @@ type FormattingSchemaType = "enum-key" | "type-name";
 
 export class TypeNameFormatter {
   formattedModelNamesMap = new Map<string, string>();
+  private formattedEnumKeysMap = new Map<string, string>();
   // Tracks formatted output → raw name for top-level type names. Populated
   // by `precommit` during the resolution pass so `format()` can stay a pure
   // lookup. Enum keys are NOT tracked here — they live inside enum blocks
@@ -32,8 +33,12 @@ export class TypeNameFormatter {
     const schemaType = options.type ?? "type-name";
     const { typePrefix, typeSuffix } = this.getAffixes(schemaType);
     const hashKey = `${typePrefix}_${name}_${typeSuffix}`;
+    const cache =
+      schemaType === "enum-key"
+        ? this.formattedEnumKeysMap
+        : this.formattedModelNamesMap;
 
-    const cached = this.formattedModelNamesMap.get(hashKey);
+    const cached = cache.get(hashKey);
     if (cached !== undefined) return cached;
 
     if (typeof name !== "string") {
@@ -48,7 +53,7 @@ export class TypeNameFormatter {
       typePrefix,
       typeSuffix,
     );
-    this.formattedModelNamesMap.set(hashKey, result);
+    cache.set(hashKey, result);
     return result;
   };
 
@@ -134,7 +139,11 @@ export class TypeNameFormatter {
           options.type === "enum-key"
             ? this.config.fixInvalidEnumKeyPrefix
             : this.config.fixInvalidTypeNamePrefix;
-        return `${fixPrefix} ${name}`;
+        const fixedName =
+          options.type === "enum-key" && Number.isFinite(Number(name))
+            ? name.trim().replaceAll("-", "Negative").replace(".", "Point")
+            : name;
+        return `${fixPrefix} ${fixedName}`;
       }
 
       // specific replaces for TSOA 3.x
