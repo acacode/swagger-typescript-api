@@ -38,16 +38,16 @@ export class EnumSchemaParser extends MonoSchemaParser {
 
     const refType = this.schemaUtils.getSchemaRefType(this.schema);
     const $ref = refType?.$ref || null;
+    const nullable = this.schemaUtils.isNullable(this.schema);
+    const enumValues = Array.isArray(this.schema.enum)
+      ? this.schema.enum.filter((value: unknown) => value != null)
+      : [];
 
-    // fix schema when enum has length 1+ but value is []
-    if (Array.isArray(this.schema.enum)) {
-      this.schema.enum = this.schema.enum.filter((key) => key != null);
-    }
-
-    if (Array.isArray(this.schema.enum) && Array.isArray(this.schema.enum[0])) {
+    if (Array.isArray(enumValues[0])) {
       return this.schemaParserFabric.parseSchema(
         {
-          oneOf: this.schema.enum.map((enumNames) => ({
+          nullable,
+          oneOf: enumValues.map((enumNames) => ({
             type: "array",
             items: enumNames.map((enumName) => ({
               type: "string",
@@ -61,16 +61,20 @@ export class EnumSchemaParser extends MonoSchemaParser {
     }
 
     const keyType = this.schemaUtils.getSchemaType(this.schema);
-    const enumNames = this.schemaUtils.getEnumNames(this.schema);
-    const enumDescriptions = this.schemaUtils.getEnumDescriptions(this.schema);
+    const filterEnumMetadata = (metadata: string[] | undefined) =>
+      Array.isArray(metadata) && metadata.length === this.schema.enum?.length
+        ? metadata.filter((_, index) => this.schema.enum[index] != null)
+        : metadata;
+    const enumNames = filterEnumMetadata(
+      this.schemaUtils.getEnumNames(this.schema),
+    );
+    const enumDescriptions = filterEnumMetadata(
+      this.schemaUtils.getEnumDescriptions(this.schema),
+    );
 
     let content = null;
 
     const formatValue = (value) => {
-      if (value === null) {
-        return this.config.Ts.NullValue(value);
-      }
-
       if (
         keyType.includes(this.schemaUtils.getSchemaType({ type: "number" }))
       ) {
@@ -103,7 +107,7 @@ export class EnumSchemaParser extends MonoSchemaParser {
 
     if (Array.isArray(enumNames) && enumNames.length > 0) {
       content = enumNames.map((enumName, index) => {
-        const enumValue = get(this.schema.enum, index);
+        const enumValue = get(enumValues, index);
         const formattedKey = this.formatEnumKey({
           key: enumName,
           value: enumValue,
@@ -126,7 +130,7 @@ export class EnumSchemaParser extends MonoSchemaParser {
         };
       });
     } else {
-      content = this.schema.enum.map((value, index) => {
+      content = enumValues.map((value, index) => {
         return {
           key: this.formatEnumKey({ value }),
           type: keyType,
@@ -138,6 +142,8 @@ export class EnumSchemaParser extends MonoSchemaParser {
 
     return {
       ...(typeof this.schema === "object" ? this.schema : {}),
+      enum: enumValues,
+      nullable,
       $ref: $ref,
       typeName: this.typeName || ($ref && refType.typeName) || null,
       $parsedSchema: true,

@@ -149,16 +149,22 @@ export class SchemaUtils {
     return isRequired;
   };
 
+  isNullable = (schema: Record<string, unknown> | null | undefined) => {
+    const { nullable, type, enum: enumValues } = schema || {};
+    const nullKeyword = this.config.Ts.Keyword.Null;
+
+    return !!(
+      nullable ||
+      get(schema, "x-nullable") ||
+      type === nullKeyword ||
+      (Array.isArray(enumValues) &&
+        enumValues.includes(null) &&
+        (!type || (Array.isArray(type) && type.includes(nullKeyword))))
+    );
+  };
+
   isNullMissingInType = (schema, type) => {
-    const { nullable, type: schemaType } = schema || {};
-    if (
-      !(
-        nullable ||
-        !!get(schema, "x-nullable") ||
-        schemaType === this.config.Ts.Keyword.Null
-      ) ||
-      typeof type !== "string"
-    ) {
+    if (!this.isNullable(schema) || typeof type !== "string") {
       return false;
     }
 
@@ -333,12 +339,16 @@ export class SchemaUtils {
     const refTypeInfo = this.getSchemaRefType(schema);
 
     if (refTypeInfo) {
+      const typeName = this.typeNameFormatter.format(refTypeInfo.typeName);
+      const refType =
+        this.config.enumStyle !== "union" &&
+        Array.isArray(get(refTypeInfo.rawTypeData, "enum"))
+          ? this.safeAddNullToType(refTypeInfo.rawTypeData, typeName)
+          : typeName;
+
       return this.checkAndAddRequiredKeys(
         schema,
-        this.safeAddNullToType(
-          schema,
-          this.typeNameFormatter.format(refTypeInfo.typeName),
-        ),
+        this.safeAddNullToType(schema, refType),
       );
     }
 
