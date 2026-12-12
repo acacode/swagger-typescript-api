@@ -225,7 +225,9 @@ export class SchemaUtils {
       return this.config.Ts.TypeWithGeneric(
         this.config.Ts.CodeGenKeyword.UtilRequiredKeys,
         [
-          resultType,
+          schema.$$requiredKeysNonNullable
+            ? this.config.Ts.TypeWithGeneric("NonNullable", [resultType])
+            : resultType,
           this.config.Ts.UnionType(
             schema.$$requiredKeys.map(this.config.Ts.StringValue),
           ),
@@ -256,9 +258,16 @@ export class SchemaUtils {
 
       if (!existedRequiredKeys.length) return childSchema;
 
+      const parentTypes = Array.isArray(parentSchema.type)
+        ? parentSchema.type
+        : [parentSchema.type];
       return {
         ...childSchema,
         $$requiredKeys: existedRequiredKeys,
+        $$requiredKeysNonNullable:
+          parentTypes.includes(this.config.Ts.Keyword.Object) &&
+          !parentTypes.includes(this.config.Ts.Keyword.Null) &&
+          !this.isNullable(parentSchema),
       };
     }
 
