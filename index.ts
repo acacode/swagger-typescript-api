@@ -152,7 +152,7 @@ const generateCommand = defineCommand({
     "allow-special-character": {
       type: "boolean",
       description:
-        "alias for --disable-format-route-names: allow special characters such as underscores in operationId route names",
+        "alias for --disable-format-route-names: keep valid-identifier operationIds such as sample_getInfo verbatim",
       default: codeGenBaseConfig.allowSpecialCharacter,
     },
     "allow-special-characters": {

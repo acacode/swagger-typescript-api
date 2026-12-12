@@ -54,6 +54,46 @@ describe("basic", async () => {
     expect(content).not.toContain("sampleGetInfo:");
   });
 
+  test("preserves Unicode valid-identifier operationId", async () => {
+    await generateApi({
+      fileName: "schema-unicode",
+      spec: {
+        openapi: "3.0.0",
+        info: { title: "disableFormatRouteNames", version: "1.0.0" },
+        paths: {
+          "/reference": {
+            get: {
+              operationId: "référence_getInfo",
+              responses: {
+                "200": {
+                  description: "ok",
+                  content: {
+                    "application/json": {
+                      schema: {
+                        type: "object",
+                        properties: { name: { type: "string" } },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      output: tmpdir,
+      silent: true,
+      disableFormatRouteNames: true,
+    });
+
+    const content = await fs.readFile(path.join(tmpdir, "schema-unicode.ts"), {
+      encoding: "utf8",
+    });
+
+    expect(content).toContain("référence_getInfo:");
+    expect(content).not.toContain('"référence_getInfo"');
+  });
+
   test("default behavior camelCases operationId", async () => {
     await generateApi({
       fileName: "schema-default",

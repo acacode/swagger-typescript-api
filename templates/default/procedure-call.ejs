@@ -95,7 +95,7 @@ const describeReturnType = () => {
     }
 }
 
-const isValidIdentifier = (name) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name);
+const isValidIdentifier = (name) => /^[$_\p{ID_Start}](?:[$_\p{ID_Continue}]|\u200C|\u200D)*$/u.test(name);
 
 %>
 /**

@@ -1112,7 +1112,9 @@ export class SchemaRoutes {
     const routeNameTemplateResult =
       preserveRouteName &&
       typeof operationId === "string" &&
-      /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(operationId)
+      /^[$_\p{ID_Start}](?:[$_\p{ID_Continue}]|\u200C|\u200D)*$/u.test(
+        operationId,
+      )
         ? operationId
         : routeNameFromTemplate;
 
