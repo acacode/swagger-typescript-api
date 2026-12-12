@@ -39,8 +39,11 @@ test("Fetch clients preserve every HeadersInit shape and header precedence", asy
     const customFetch = vi.fn(async (_url: string, _init: RequestInit) => {
       return new Response(null, { status: 204 });
     });
-    const sentHeaders = () =>
-      Object.fromEntries(new Headers(customFetch.mock.lastCall?.[1].headers));
+    const sentHeaders = () => {
+      const headers = customFetch.mock.lastCall?.[1].headers;
+      expect(headers).toBeInstanceOf(Headers);
+      return Object.fromEntries(new Headers(headers));
+    };
 
     const reportedApi = new Api({
       customFetch,
