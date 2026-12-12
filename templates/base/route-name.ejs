@@ -1,5 +1,5 @@
 <%
-const { routeInfo, utils } = it;
+const { routeInfo, utils, config } = it;
 const {
   operationId,
   method,
@@ -34,8 +34,18 @@ const createCustomOperationId = (method, route, moduleName) => {
     : _.camelCase(_.lowerCase(method) + "_" + [moduleName].join("_")) || "index";
 };
 
-if (operationId)
+if (operationId) {
+  const preserveRouteName =
+    config?.disableFormatRouteNames ||
+    config?.allowSpecialCharacter ||
+    config?.allowSpecialCharacters;
+  if (
+    preserveRouteName &&
+    /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(operationId)
+  )
+    return operationId;
   return _.camelCase(operationId);
+}
 if (route === "/")
   return _.camelCase(`${_.lowerCase(method)}Root`);
 

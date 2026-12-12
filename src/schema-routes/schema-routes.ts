@@ -1101,11 +1101,26 @@ export class SchemaRoutes {
       },
     );
 
+    // Copied/custom route-name templates may predate this option, so preserve
+    // valid-identifier operationIds here as well. The onFormatRouteName hook
+    // below can still override the result.
+    const preserveRouteName =
+      this.config.disableFormatRouteNames ||
+      this.config.allowSpecialCharacter ||
+      this.config.allowSpecialCharacters;
+    const operationId = rawRouteInfo.operationId;
+    const routeNameTemplateResult =
+      preserveRouteName &&
+      typeof operationId === "string" &&
+      /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(operationId)
+        ? operationId
+        : routeNameFromTemplate;
+
     const routeName =
       this.config.hooks.onFormatRouteName?.(
         rawRouteInfo,
-        routeNameFromTemplate,
-      ) || routeNameFromTemplate;
+        routeNameTemplateResult,
+      ) || routeNameTemplateResult;
 
     const duplicateIdentifier = `${moduleName}|${routeName}`;
 

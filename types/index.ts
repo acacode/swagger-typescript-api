@@ -644,6 +644,19 @@ export interface GenerateApiConfiguration {
     /** disable formatting and normalization of generated type names */
     disableFormatTypeNames: boolean;
     /**
+     * preserve a valid-identifier `operationId` verbatim as the route method
+     * name instead of camelCasing it (e.g. `sample_getInfo` stays
+     * `sample_getInfo` instead of becoming `sampleGetInfo`).
+     * OperationIds that are not valid identifiers (starting with a digit or
+     * containing `-`, `/`, `.`, spaces, etc.) still fall back to camelCase.
+     * @default false
+     */
+    disableFormatRouteNames: boolean;
+    /** alias for `disableFormatRouteNames` */
+    allowSpecialCharacter?: boolean;
+    /** alias for `disableFormatRouteNames` */
+    allowSpecialCharacters?: boolean;
+    /**
      * Do not resolve and generate schemas referenced from external OpenAPI files.
      * External `$ref`s are generated as `any`.
      * @default false
