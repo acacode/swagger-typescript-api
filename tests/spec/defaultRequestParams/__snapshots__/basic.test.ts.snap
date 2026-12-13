@@ -289,15 +289,18 @@ export class HttpClient<SecurityDataType = unknown> {
     params1: RequestParams,
     params2?: RequestParams,
   ): RequestParams {
+    const headers = new Headers(this.baseApiParams.headers);
+    for (const params of [params1, params2]) {
+      new Headers(params?.headers).forEach((value, key) => {
+        headers.set(key, value);
+      });
+    }
+
     return {
       ...this.baseApiParams,
       ...params1,
       ...(params2 || {}),
-      headers: {
-        ...(this.baseApiParams.headers || {}),
-        ...(params1.headers || {}),
-        ...((params2 && params2.headers) || {}),
-      },
+      headers,
     };
   }
 
@@ -345,17 +348,16 @@ export class HttpClient<SecurityDataType = unknown> {
     const requestParams = this.mergeRequestParams(params, secureParams);
     const queryString = query && this.toQueryString(query);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
+    const headers = new Headers(requestParams.headers);
+    if (type && type !== ContentType.FormData) {
+      headers.set("Content-Type", type);
+    }
 
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
       {
         ...requestParams,
-        headers: {
-          ...(requestParams.headers || {}),
-          ...(type && type !== ContentType.FormData
-            ? { "Content-Type": type }
-            : {}),
-        },
+        headers,
         signal:
           (cancelToken
             ? this.createAbortSignal(cancelToken)
@@ -1640,15 +1642,18 @@ export class HttpClient<SecurityDataType = unknown> {
     params1: RequestParams,
     params2?: RequestParams,
   ): RequestParams {
+    const headers = new Headers(this.baseApiParams.headers);
+    for (const params of [params1, params2]) {
+      new Headers(params?.headers).forEach((value, key) => {
+        headers.set(key, value);
+      });
+    }
+
     return {
       ...this.baseApiParams,
       ...params1,
       ...(params2 || {}),
-      headers: {
-        ...(this.baseApiParams.headers || {}),
-        ...(params1.headers || {}),
-        ...((params2 && params2.headers) || {}),
-      },
+      headers,
     };
   }
 
@@ -1696,17 +1701,16 @@ export class HttpClient<SecurityDataType = unknown> {
     const requestParams = this.mergeRequestParams(params, secureParams);
     const queryString = query && this.toQueryString(query);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
+    const headers = new Headers(requestParams.headers);
+    if (type && type !== ContentType.FormData) {
+      headers.set("Content-Type", type);
+    }
 
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
       {
         ...requestParams,
-        headers: {
-          ...(requestParams.headers || {}),
-          ...(type && type !== ContentType.FormData
-            ? { "Content-Type": type }
-            : {}),
-        },
+        headers,
         signal:
           (cancelToken
             ? this.createAbortSignal(cancelToken)
@@ -2046,15 +2050,18 @@ export class HttpClient<SecurityDataType = unknown> {
     params1: RequestParams,
     params2?: RequestParams,
   ): RequestParams {
+    const headers = new Headers(this.baseApiParams.headers);
+    for (const params of [params1, params2]) {
+      new Headers(params?.headers).forEach((value, key) => {
+        headers.set(key, value);
+      });
+    }
+
     return {
       ...this.baseApiParams,
       ...params1,
       ...(params2 || {}),
-      headers: {
-        ...(this.baseApiParams.headers || {}),
-        ...(params1.headers || {}),
-        ...((params2 && params2.headers) || {}),
-      },
+      headers,
     };
   }
 
@@ -2102,17 +2109,16 @@ export class HttpClient<SecurityDataType = unknown> {
     const requestParams = this.mergeRequestParams(params, secureParams);
     const queryString = query && this.toQueryString(query);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
+    const headers = new Headers(requestParams.headers);
+    if (type && type !== ContentType.FormData) {
+      headers.set("Content-Type", type);
+    }
 
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
       {
         ...requestParams,
-        headers: {
-          ...(requestParams.headers || {}),
-          ...(type && type !== ContentType.FormData
-            ? { "Content-Type": type }
-            : {}),
-        },
+        headers,
         signal:
           (cancelToken
             ? this.createAbortSignal(cancelToken)
@@ -2910,15 +2916,18 @@ export class HttpClient<SecurityDataType = unknown> {
     params1: RequestParams,
     params2?: RequestParams,
   ): RequestParams {
+    const headers = new Headers(this.baseApiParams.headers);
+    for (const params of [params1, params2]) {
+      new Headers(params?.headers).forEach((value, key) => {
+        headers.set(key, value);
+      });
+    }
+
     return {
       ...this.baseApiParams,
       ...params1,
       ...(params2 || {}),
-      headers: {
-        ...(this.baseApiParams.headers || {}),
-        ...(params1.headers || {}),
-        ...((params2 && params2.headers) || {}),
-      },
+      headers,
     };
   }
 
@@ -2966,17 +2975,16 @@ export class HttpClient<SecurityDataType = unknown> {
     const requestParams = this.mergeRequestParams(params, secureParams);
     const queryString = query && this.toQueryString(query);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
+    const headers = new Headers(requestParams.headers);
+    if (type && type !== ContentType.FormData) {
+      headers.set("Content-Type", type);
+    }
 
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
       {
         ...requestParams,
-        headers: {
-          ...(requestParams.headers || {}),
-          ...(type && type !== ContentType.FormData
-            ? { "Content-Type": type }
-            : {}),
-        },
+        headers,
         signal:
           (cancelToken
             ? this.createAbortSignal(cancelToken)
