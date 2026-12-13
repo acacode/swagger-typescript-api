@@ -42,6 +42,33 @@ const CONTENT_KIND = {
   TEXT: "TEXT",
 };
 
+function resolveBodyArgumentName(
+  resolver: SpecificArgNameResolver,
+  name: string,
+) {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    name,
+  );
+  const token = scanner.scan();
+  const identifier = scanner.getTokenValue();
+  if (
+    scanner.getTextPos() === name.length &&
+    (token === ts.SyntaxKind.Identifier ||
+      (token > ts.SyntaxKind.LastFutureReservedWord &&
+        token <= ts.SyntaxKind.LastKeyword)) &&
+    token !== ts.SyntaxKind.AwaitKeyword &&
+    identifier !== "eval" &&
+    identifier !== "arguments"
+  ) {
+    const resolved = resolver.resolve([identifier, ...RESERVED_BODY_ARG_NAMES]);
+    return resolved === identifier ? name : resolved;
+  }
+  return resolver.resolve(RESERVED_BODY_ARG_NAMES);
+}
+
 function hasFileField(content: string, fileTypes: string[]) {
   if (!fileTypes.some((type) => content.includes(type))) return false;
 
@@ -1312,10 +1339,10 @@ export class SchemaRoutes {
       body: requestBodyInfo.type
         ? {
             ...requestBodyInfo,
-            name: nameResolver.resolve([
+            name: resolveBodyArgumentName(
+              nameResolver,
               requestBodyInfo.paramName,
-              ...RESERVED_BODY_ARG_NAMES,
-            ]),
+            ),
             optional: !requestBodyInfo.required,
             type: requestBodyInfo.type,
           }
