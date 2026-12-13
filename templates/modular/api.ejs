@@ -8,17 +8,27 @@ const importExt = config.importFileExtension;
 const typeModifier = config.typeOnlyImports ? "type " : "";
 // ContentType is a pure type only for the "union" style; otherwise it is a runtime value.
 const contentTypeSpecifier = config.enumStyle === "union" ? "type ContentType" : "ContentType";
-const httpClientSpecifiers = ["HttpClient", `${typeModifier}RequestParams`, contentTypeSpecifier, `${typeModifier}HttpResponse`].join(", ");
+const httpClientSpecifiers = ["HttpClient", `${typeModifier}RequestParams`, contentTypeSpecifier, `${typeModifier}HttpResponse`];
+const axiosImports = config.httpClientType === config.constants.HTTP_CLIENT.AXIOS ? ["AxiosRequestConfig", "AxiosResponse"] : [];
+const importedNames = new Set([
+  ...dataContracts,
+  ...httpClientSpecifiers.map((specifier) => specifier.replace(/^type /, "")),
+  ...axiosImports,
+]);
+let internalClassName = apiClassName;
+while (importedNames.has(internalClassName)) {
+  internalClassName += "Api";
+}
 %>
 
-<% if (config.httpClientType === config.constants.HTTP_CLIENT.AXIOS) { %> import type { AxiosRequestConfig, AxiosResponse } from "axios"; <% } %>
+<% if (axiosImports.length) { %> import type { <%~ axiosImports.join(", ") %> } from "axios"; <% } %>
 
-import { <%~ httpClientSpecifiers %> } from "./<%~ config.fileNames.httpClient %><%~ importExt %>";
+import { <%~ httpClientSpecifiers.join(", ") %> } from "./<%~ config.fileNames.httpClient %><%~ importExt %>";
 <% if (dataContracts.length) { %>
 import <%~ typeModifier %>{ <%~ dataContracts.join(", ") %> } from "./<%~ config.fileNames.dataContracts %><%~ importExt %>"
 <% } %>
 
-export class <%= apiClassName %><SecurityDataType = unknown><% if (!config.singleHttpClient) { %> extends HttpClient<SecurityDataType> <% } %> {
+<% if (internalClassName === apiClassName) { %>export <% } %>class <%= internalClassName %><SecurityDataType = unknown><% if (!config.singleHttpClient) { %> extends HttpClient<SecurityDataType> <% } %> {
 <% if(config.singleHttpClient) { %>
   http: HttpClient<SecurityDataType>;
 
@@ -31,3 +41,6 @@ export class <%= apiClassName %><SecurityDataType = unknown><% if (!config.singl
         <%~ includeFile('./procedure-call.ejs', { ...it, route }) %>
     <% } %>
 }
+<% if (internalClassName !== apiClassName) { %>
+export { <%= internalClassName %> as <%= apiClassName %> };
+<% } %>
