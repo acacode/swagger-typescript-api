@@ -1,5 +1,57 @@
 # swagger-typescript-api
 
+## 14.0.0
+
+### Major Changes
+
+- [#1877](https://github.com/acacode/swagger-typescript-api/pull/1877) [`257b271`](https://github.com/acacode/swagger-typescript-api/commit/257b2718a6893052eadeae595e08ea0c44cf5d98) Thanks [@smorimoto](https://github.com/smorimoto)! - Reject Fetch requests when a successful HTTP response cannot be decoded or its body stream fails. The rejection preserves the existing `HttpResponse` shape, with the parsing failure in `error`, without consuming the original response body. This also applies when `unwrapResponseData` is enabled. Generate with `disableThrowOnError` to retain the previous behaviour of resolving these responses.
+  
+  Skip response parsing for HTTP 204, HTTP 205 and HEAD requests. For other responses that declare a JSON body, an empty or whitespace-only body is a decoding failure. A valid JSON `null` still resolves successfully.
+
+- [#1860](https://github.com/acacode/swagger-typescript-api/pull/1860) [`258bb83`](https://github.com/acacode/swagger-typescript-api/commit/258bb8344572f5231bca236aed1c2e92019572a1) Thanks [@smorimoto](https://github.com/smorimoto)! - The generator now requires Node.js 22.19 or later in the 22.x series, 24.x, or 26 and later. This requirement applies to the CLI and library that generate the client.
+  
+  Regenerate clients and check imports that use names containing ordinal numbers or non-Latin characters. For example, `foo1stName` now generates `Foo1stName` instead of `Foo1StName`. Cross-file schema aliases can now reference the target type directly, and short union types may appear on one line.
+
+### Patch Changes
+
+- [#1861](https://github.com/acacode/swagger-typescript-api/pull/1861) [`5076d03`](https://github.com/acacode/swagger-typescript-api/commit/5076d0348cfad0086388687b7d6502ce31c64070) Thanks [@smorimoto](https://github.com/smorimoto)! - Set the response format to `blob` for binary downloads in generated Fetch and Axios clients.
+
+- [#1871](https://github.com/acacode/swagger-typescript-api/pull/1871) [`e84d7e0`](https://github.com/acacode/swagger-typescript-api/commit/e84d7e095b3877a06aa6ac3cc48790d44375a9d2) Thanks [@smorimoto](https://github.com/smorimoto)! - Use valid, collision-free argument names for request bodies whose names contain punctuation, start with numbers, or are reserved words. Preserve valid argument names and the original request body fields.
+
+- [#1856](https://github.com/acacode/swagger-typescript-api/pull/1856) [`fda9682`](https://github.com/acacode/swagger-typescript-api/commit/fda9682de3153227c815497dbc339a915d40c446) Thanks [@Sujeeth-Pasham](https://github.com/Sujeeth-Pasham)! - Use the configured schema when `--path` is omitted.
+
+- [#1875](https://github.com/acacode/swagger-typescript-api/pull/1875) [`816d7c2`](https://github.com/acacode/swagger-typescript-api/commit/816d7c275e196314e76ae53d25643174321970ca) Thanks [@smorimoto](https://github.com/smorimoto)! - Serialise Fetch query arrays with `style: form` and `explode: false` as a single comma-separated parameter. Encode each array item separately and retain repeated parameters for the default form style.
+
+- [#1863](https://github.com/acacode/swagger-typescript-api/pull/1863) [`a6086b8`](https://github.com/acacode/swagger-typescript-api/commit/a6086b833e6a231e1dde69de00d06d54fcfdd994) Thanks [@smorimoto](https://github.com/smorimoto)! - Omit empty query arrays from generated Fetch client URLs without adding extra ampersands.
+
+- [#1873](https://github.com/acacode/swagger-typescript-api/pull/1873) [`8e51d49`](https://github.com/acacode/swagger-typescript-api/commit/8e51d4902a5e1f0f0723d52815b695b90b3adc80) Thanks [@smorimoto](https://github.com/smorimoto)! - Use extracted error type names in response documentation when the type matches the response. Preserve status-specific types when an extracted error combines different responses.
+
+- [#1876](https://github.com/acacode/swagger-typescript-api/pull/1876) [`f5c7fad`](https://github.com/acacode/swagger-typescript-api/commit/f5c7fad8f2f406e8a1e1542803c0f805232cf6ee) Thanks [@smorimoto](https://github.com/smorimoto)! - Fix Fetch clients losing headers supplied as `Headers` instances or tuple arrays. Normalise all `HeadersInit` inputs and merge header names case-insensitively, preserving request, security worker, and content type precedence without mutating caller inputs.
+
+- [#1874](https://github.com/acacode/swagger-typescript-api/pull/1874) [`af24ea3`](https://github.com/acacode/swagger-typescript-api/commit/af24ea38f442ee97127ca6de4c6a2daa4e104897) Thanks [@smorimoto](https://github.com/smorimoto)! - Initialise writable `data` and `error` fields on Fetch responses to support node-fetch responses with an inherited getter-only `data` property.
+
+- [#1869](https://github.com/acacode/swagger-typescript-api/pull/1869) [`976a36f`](https://github.com/acacode/swagger-typescript-api/commit/976a36f08f4afee589ef934b34ea7ce1562d361f) Thanks [@smorimoto](https://github.com/smorimoto)! - Avoid import conflicts when a modular client class shares a name with a data contract or HTTP client import. Use a distinct local class name while preserving the exported class and model names. For affected classes, the runtime `constructor.name` includes one or more `Api` suffixes to avoid the conflicting names.
+
+- [#1868](https://github.com/acacode/swagger-typescript-api/pull/1868) [`99f7957`](https://github.com/acacode/swagger-typescript-api/commit/99f79576dd4c00995bc1595b67f5e2dd0b7f6c5e) Thanks [@smorimoto](https://github.com/smorimoto)! - Serialise multipart array fields as repeated entries in generated Fetch clients, preserving uploaded files and matching the Axios client.
+
+- [#1864](https://github.com/acacode/swagger-typescript-api/pull/1864) [`7aba5d1`](https://github.com/acacode/swagger-typescript-api/commit/7aba5d11577f3aa369900de1ac651ff0bf4d50b0) Thanks [@smorimoto](https://github.com/smorimoto)! - Preserve null in OpenAPI 3.1 enum types and nullable enum references, including extracted enums and array items. Keep enum names and descriptions aligned when null appears between values.
+
+- [#1872](https://github.com/acacode/swagger-typescript-api/pull/1872) [`3b06b22`](https://github.com/acacode/swagger-typescript-api/commit/3b06b2268fc5994a7fbbd6e513ffe554454540a1) Thanks [@smorimoto](https://github.com/smorimoto)! - Fix required properties of nullable schema references so generated types compile with strict null checks and preserve the remaining properties.
+
+- [#1870](https://github.com/acacode/swagger-typescript-api/pull/1870) [`bfd05c5`](https://github.com/acacode/swagger-typescript-api/commit/bfd05c5415c99d118904079dd61ef75e130aec75) Thanks [@smorimoto](https://github.com/smorimoto)! - Apply operation-level parameter overrides by name and location, including referenced parameters, to prevent duplicate arguments in generated clients. Preserve inherited parameter order and parameters with the same name in different locations.
+
+- [#1867](https://github.com/acacode/swagger-typescript-api/pull/1867) [`63475d1`](https://github.com/acacode/swagger-typescript-api/commit/63475d1a744cd46bfdc2293570bfe489f494f99a) Thanks [@smorimoto](https://github.com/smorimoto)! - Make request body parameters optional when `required` is omitted. Respect `required` on referenced request bodies while preserving required properties within optional bodies.
+  
+  After regenerating a client, check the argument order at call sites. An optional query or mandatory request options can now precede the optional body.
+
+- [#1865](https://github.com/acacode/swagger-typescript-api/pull/1865) [`6fab847`](https://github.com/acacode/swagger-typescript-api/commit/6fab8477ae6dc51581a60e37b530fd4903bc84f0) Thanks [@smorimoto](https://github.com/smorimoto)! - Keep JSON request bodies with types such as `FileInfo` as JSON. Match complete configured file types when inferring multipart requests, including parenthesised file arrays and unions.
+
+- [#1866](https://github.com/acacode/swagger-typescript-api/pull/1866) [`1d66929`](https://github.com/acacode/swagger-typescript-api/commit/1d66929a659e84ebd664458021dd92a126c6ac1f) Thanks [@smorimoto](https://github.com/smorimoto)! - Preserve minus signs and decimal points in generated enum keys. For example, `-1`, `1`, `-1.5` and `-15` now produce `ValueNegative1`, `Value1`, `ValueNegative1Point5` and `ValueNegative15` in either order. Numeric strings follow the same naming rules. Enum values on the wire are unchanged.
+  
+  After regenerating, update references to renamed members. For example, replace `Value1` with `ValueNegative1` where it previously represented `-1`, and use `Value1Point5` for `1.5`.
+  
+  Keep enum keys separate from cached schema names so matching names do not override enum keys or bypass their formatting hook.
+
 ## 13.15.0
 
 ### Minor Changes
