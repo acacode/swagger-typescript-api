@@ -182,6 +182,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -194,7 +196,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -254,12 +256,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -267,7 +279,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -367,6 +383,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -378,7 +395,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -2547,6 +2565,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -2559,7 +2579,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -2619,12 +2639,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -2632,7 +2662,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -2732,6 +2766,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -2743,7 +2778,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -2842,6 +2878,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -2854,7 +2892,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -2914,12 +2952,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -2927,7 +2975,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -3027,6 +3079,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -3038,7 +3091,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -3146,6 +3200,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -3158,7 +3214,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -3218,12 +3274,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -3231,7 +3297,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -3331,6 +3401,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -3342,7 +3413,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -3587,6 +3659,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -3599,7 +3673,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -3659,12 +3733,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -3672,7 +3756,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -3772,6 +3860,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -3783,7 +3872,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -3916,6 +4006,7 @@ export class Api<
         path: \`/pet/findByStatus\`,
         method: "GET",
         query: query,
+        commaSeparatedQueryParams: ["status"],
         secure: true,
         format: "json",
         ...params,
@@ -4016,6 +4107,7 @@ export class Api<
         path: \`/pet/findByTags\`,
         method: "GET",
         query: query,
+        commaSeparatedQueryParams: ["tags"],
         secure: true,
         format: "json",
         ...params,
@@ -4371,6 +4463,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -4383,7 +4477,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -4443,12 +4537,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -4456,7 +4560,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -4556,6 +4664,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -4567,7 +4676,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -4726,6 +4836,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -4738,7 +4850,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -4798,12 +4910,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -4811,7 +4933,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -4911,6 +5037,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -4922,7 +5049,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -5037,6 +5165,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -5049,7 +5179,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -5109,12 +5239,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -5122,7 +5262,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -5222,6 +5366,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -5233,7 +5378,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -5394,6 +5540,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -5406,7 +5554,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -5466,12 +5614,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -5479,7 +5637,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -5579,6 +5741,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -5590,7 +5753,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -5757,6 +5921,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -5769,7 +5935,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -5829,12 +5995,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -5842,7 +6018,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -5942,6 +6122,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -5953,7 +6134,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -6425,6 +6607,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -6437,7 +6621,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -6497,12 +6681,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -6510,7 +6704,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -6610,6 +6808,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -6621,7 +6820,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -6753,6 +6953,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -6765,7 +6967,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -6825,12 +7027,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -6838,7 +7050,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -6938,6 +7154,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -6949,7 +7166,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -7072,6 +7290,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -7084,7 +7304,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -7144,12 +7364,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -7157,7 +7387,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -7257,6 +7491,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -7268,7 +7503,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -7438,6 +7674,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -7450,7 +7688,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -7510,12 +7748,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -7523,7 +7771,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -7623,6 +7875,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -7634,7 +7887,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -7766,6 +8020,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -7778,7 +8034,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -7838,12 +8094,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -7851,7 +8117,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -7951,6 +8221,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -7962,7 +8233,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -8108,6 +8380,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -8120,7 +8394,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -8180,12 +8454,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -8193,7 +8477,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -8293,6 +8581,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -8304,7 +8593,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -8448,6 +8738,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -8460,7 +8752,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -8520,12 +8812,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -8533,7 +8835,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -8633,6 +8939,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -8644,7 +8951,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -17428,6 +17736,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -17440,7 +17750,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -17500,12 +17810,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -17513,7 +17833,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -17613,6 +17937,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -17624,7 +17949,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -38580,6 +38906,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -38592,7 +38920,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -38652,12 +38980,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -38665,7 +39003,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -38765,6 +39107,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -38776,7 +39119,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -39169,6 +39513,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -39181,7 +39527,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -39241,12 +39587,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -39254,7 +39610,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -39354,6 +39714,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -39365,7 +39726,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -39857,6 +40219,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -39869,7 +40233,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -39929,12 +40293,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -39942,7 +40316,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -40042,6 +40420,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -40053,7 +40432,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -40164,6 +40544,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -40176,7 +40558,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -40236,12 +40618,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -40249,7 +40641,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -40349,6 +40745,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -40360,7 +40757,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -40580,6 +40978,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -40592,7 +40992,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -40652,12 +41052,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -40665,7 +41075,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -40765,6 +41179,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -40776,7 +41191,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -40881,6 +41297,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -40893,7 +41311,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -40953,12 +41371,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -40966,7 +41394,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -41066,6 +41498,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -41077,7 +41510,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -41189,6 +41623,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -41201,7 +41637,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -41261,12 +41697,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -41274,7 +41720,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -41374,6 +41824,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -41385,7 +41836,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -41698,6 +42150,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -41710,7 +42164,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -41770,12 +42224,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -41783,7 +42247,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -41883,6 +42351,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -41894,7 +42363,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -42207,6 +42677,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -42219,7 +42691,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -42279,12 +42751,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -42292,7 +42774,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -42392,6 +42878,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -42403,7 +42890,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -42576,6 +43064,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -42588,7 +43078,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -42648,12 +43138,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -42661,7 +43161,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -42761,6 +43265,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -42772,7 +43277,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -42964,6 +43470,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -42976,7 +43484,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -43036,12 +43544,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -43049,7 +43567,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -43149,6 +43671,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -43160,7 +43683,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -43274,6 +43798,7 @@ export class Api<
         path: \`/pets\`,
         method: "GET",
         query: query,
+        commaSeparatedQueryParams: ["tags"],
         format: "json",
         ...params,
       }),
@@ -43366,6 +43891,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -43378,7 +43905,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -43438,12 +43965,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -43451,7 +43988,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -43551,6 +44092,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -43562,7 +44104,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -43742,6 +44285,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -43754,7 +44299,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -43814,12 +44359,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -43827,7 +44382,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -43927,6 +44486,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -43938,7 +44498,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -44079,6 +44640,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -44091,7 +44654,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -44151,12 +44714,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -44164,7 +44737,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -44264,6 +44841,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -44275,7 +44853,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -44371,6 +44950,7 @@ export class Api<
         path: \`/pets\`,
         method: "GET",
         query: query,
+        commaSeparatedQueryParams: ["tags"],
         format: "json",
         ...params,
       }),
@@ -44508,6 +45088,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -44520,7 +45102,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -44580,12 +45162,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -44593,7 +45185,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -44693,6 +45289,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -44704,7 +45301,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -45213,6 +45811,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -45225,7 +45825,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -45285,12 +45885,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -45298,7 +45908,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -45398,6 +46012,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -45409,7 +46024,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -45506,6 +46122,7 @@ export class Api<
         path: \`/pets\`,
         method: "GET",
         query: query,
+        commaSeparatedQueryParams: ["tags"],
         format: "json",
         ...params,
       }),
@@ -45582,6 +46199,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -45594,7 +46213,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -45654,12 +46273,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -45667,7 +46296,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -45767,6 +46400,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -45778,7 +46412,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -45915,6 +46550,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -45927,7 +46564,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -45987,12 +46624,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -46000,7 +46647,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -46100,6 +46751,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -46111,7 +46763,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -46205,6 +46858,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -46217,7 +46872,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -46277,12 +46932,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -46290,7 +46955,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -46390,6 +47059,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -46401,7 +47071,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -46519,6 +47190,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -46531,7 +47204,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -46592,12 +47265,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -46605,7 +47288,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -46705,6 +47392,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -46716,7 +47404,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -46958,6 +47647,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -46970,7 +47661,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -47030,12 +47721,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -47043,7 +47744,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -47143,6 +47848,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -47154,7 +47860,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -47622,6 +48329,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -47634,7 +48343,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -47694,12 +48403,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -47707,7 +48426,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -47807,6 +48530,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -47818,7 +48542,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -48822,6 +49547,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -48834,7 +49561,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -48894,12 +49621,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -48907,7 +49644,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -49007,6 +49748,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -49018,7 +49760,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -49628,6 +50371,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -49640,7 +50385,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -49700,12 +50445,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -49713,7 +50468,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -49813,6 +50572,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -49824,7 +50584,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -50006,6 +50767,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -50018,7 +50781,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -50078,12 +50841,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -50091,7 +50864,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -50191,6 +50968,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -50202,7 +50980,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {
@@ -50321,6 +51100,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -50333,7 +51114,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -50393,12 +51174,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -50406,7 +51197,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -50506,6 +51301,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -50517,7 +51313,8 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
     const headers = new Headers(requestParams.headers);
     if (type && type !== ContentType.FormData) {

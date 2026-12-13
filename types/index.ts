@@ -340,6 +340,7 @@ export interface ParsedRouteRequest {
   pathParams?: Record<string, unknown>;
   payload?: { name: string | null; optional?: boolean; type: string };
   query?: Record<string, unknown>;
+  commaSeparatedQueryParams?: string[];
   requestParams?: Record<string, unknown> | null;
   requestParamsOptional?: boolean;
   security?: boolean;
