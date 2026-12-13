@@ -202,12 +202,24 @@ export class SchemaRoutes {
         continue;
       }
 
+      const mergedParameters = new Map<string | AnyObject, AnyObject>();
+      for (const parameter of compact([
+        ...(parameters || []),
+        ...((requestInfo as any).parameters || []),
+      ])) {
+        const resolved = this.resolveRouteObject(parameter, (ref) =>
+          resolvedSwaggerSchema.getRef(ref),
+        );
+        const key =
+          resolved.in && typeof resolved.name === "string"
+            ? JSON.stringify([resolved.in, resolved.name])
+            : parameter;
+        mergedParameters.set(key, parameter);
+      }
+
       result[method] = {
         ...(requestInfo as object),
-        parameters: compact([
-          ...(parameters || []),
-          ...((requestInfo as any).parameters || []),
-        ]),
+        parameters: [...mergedParameters.values()],
       };
     }
 
