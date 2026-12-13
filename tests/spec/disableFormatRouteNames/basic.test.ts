@@ -159,7 +159,7 @@ describe("basic", async () => {
     // ... but the generated type namespaces must not both be SampleGetInfo,
     // otherwise the merged namespaces redeclare RequestParams etc.
     const namespaces = [...content.matchAll(/export namespace (\w+)/g)].map(
-      (m) => m[1],
+      (m) => m[1] ?? "",
     );
     const routeNamespaces = namespaces.filter((n) =>
       n.startsWith("SampleGetInfo"),
@@ -278,7 +278,7 @@ describe("basic", async () => {
     // The hook-renamed usage PascalCase-collides with the first route, so
     // namespaces are deduplicated after the hook (not taken from `secondOp`).
     const namespaces = [...content.matchAll(/export namespace (\w+)/g)].map(
-      (m) => m[1],
+      (m) => m[1] ?? "",
     );
     const routeNamespaces = namespaces.filter((n) =>
       n.startsWith("AlphaGetInfo"),
