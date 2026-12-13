@@ -9,6 +9,7 @@ import type {
   GenerateApiConfiguration,
   ParsedRoute,
   ParsedSchema,
+  RequestResponseInfo,
   RouteLinkInfo,
   SchemaTypeEnumContent,
   SchemaTypeObjectContent,
@@ -1097,9 +1098,14 @@ export class SchemaRoutes {
         },
       );
 
-      const errorSchemas = compact(
-        responseBodyInfo.error.schemas.map(this.getSchemaFromRequestType),
-      );
+      const errorResponses: RequestResponseInfo[] = [];
+      const errorSchemas = [];
+      for (const response of responseBodyInfo.error.schemas) {
+        const errorSchema = this.getSchemaFromRequestType(response);
+        if (!errorSchema) continue;
+        errorResponses.push(response);
+        errorSchemas.push(errorSchema);
+      }
 
       if (!errorSchemas.length) return;
 
@@ -1118,13 +1124,18 @@ export class SchemaRoutes {
         this.schemaComponentsMap.createRef(["components", "schemas", typeName]),
         schema,
       );
-      responseBodyInfo.error.schemas = [component];
       if (component.typeData) {
         component.typeData.isExtractedResponseError = true;
       }
       responseBodyInfo.error.type = this.typeNameFormatter.format(
         component.typeName,
       );
+      if (new Set(errorResponses.map((response) => response.type)).size === 1) {
+        for (const response of errorResponses) {
+          response.type = responseBodyInfo.error.type;
+        }
+      }
+      responseBodyInfo.error.schemas = [component];
     }
   };
 
