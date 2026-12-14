@@ -1734,40 +1734,27 @@ function appendFile(
   value: Blob,
   types?: readonly string[]
 ) {
-  const actual = value.type
-    ? mediaParameters(value.type, "request")
-    : undefined;
+  const fallback = types?.length === 1 ? types[0] : undefined;
+  const type = value.type || (fallback ?? "");
+  const filename = value instanceof File ? value.name : "blob";
+  const file = new File([value], filename, { type });
+  const actual = type ? mediaParameters(file.type, "request") : undefined;
 
   if (
-    !types ||
-    (actual &&
-      matchMedia(
-        types.map((type) => ({ type })),
-        value.type,
+    types &&
+    (!actual ||
+      !matchMedia(
+        types.map((item) => ({ type: item })),
+        file.type,
         actual
       ))
   ) {
-    form.append(name, value);
-
-    return;
-  }
-
-  const [type] = types;
-
-  if (value.type || type === undefined || types.length !== 1) {
     throw new TypeError(
       `Expected a file of type ${types.join(", ")} for ${name}`
     );
   }
 
-  mediaParameters(type, "request");
-  const blob = value.slice(0, value.size, type);
-
-  if (value instanceof File) {
-    form.append(name, blob, value.name);
-  } else {
-    form.append(name, blob);
-  }
+  form.append(name, file);
 }
 
 function formField(
@@ -1866,7 +1853,7 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
 
 function appendStyled(
   form: FormData,
-  names: Set<string>,
+  reserve: (key: string) => void,
   part: Part,
   field: WireField
 ) {
@@ -1878,11 +1865,11 @@ function appendStyled(
 
   const result = formField(field, "formData", part);
 
-  for (const [key, item] of result.pairs) {
-    if (key !== name && (names.has(key) || form.has(key))) {
-      throw new TypeError(`Conflicting multipart field ${key}`);
-    }
+  for (const key of new Set(result.pairs.map(([fieldName]) => fieldName))) {
+    reserve(key);
+  }
 
+  for (const [key, item] of result.pairs) {
     form.append(key, item);
   }
 
@@ -1892,7 +1879,22 @@ function appendStyled(
 function multipartBody(plan: MultipartPlan, fields: WireField[]) {
   const form = new FormData();
   const projected: WireField[] = [];
-  const names = new Set(fields.map(([name]) => name));
+  const names = new Set<string>();
+
+  // Compare the names Fetch writes in Content-Disposition without changing
+  // the original names passed to FormData.
+  const reserve = (key: string) => {
+    const escaped = key
+      .replaceAll(/\p{Surrogate}/gu, "\uFFFD")
+      .replaceAll(/\r\n?|\n/gu, "%0D%0A")
+      .replaceAll('"', "%22");
+
+    if (names.has(escaped)) {
+      throw new TypeError(`Conflicting multipart field ${key}`);
+    }
+
+    names.add(escaped);
+  };
 
   for (const field of fields) {
     const [name, value] = field;
@@ -1904,7 +1906,7 @@ function multipartBody(plan: MultipartPlan, fields: WireField[]) {
     const part = partFor(plan, name);
 
     if (part?.style !== undefined) {
-      const result = appendStyled(form, names, part, field);
+      const result = appendStyled(form, reserve, part, field);
 
       if (result.pairs.length) {
         projected.push([name, result.value]);
@@ -1916,11 +1918,13 @@ function multipartBody(plan: MultipartPlan, fields: WireField[]) {
         );
       }
 
+      reserve(name);
       projected.push([
         name,
         Array.from(value, (item) => appendValue(form, [name, item], part)),
       ]);
     } else {
+      reserve(name);
       projected.push([name, appendValue(form, field, part)]);
     }
   }
