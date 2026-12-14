@@ -25,6 +25,7 @@ export type FormEncodings = Readonly<
 
 type Part = Readonly<{
   kind: "string" | "number" | "boolean" | "json" | "binary";
+  deferred?: boolean;
   repeated?: boolean;
   contentTypes?: readonly string[];
   style?: string;
@@ -1811,26 +1812,46 @@ export function matchesPart(selector: PartSelector, name: string) {
 }
 
 function commonPart(name: string, part: Part | undefined, other: Part) {
-  if (part && (part.kind !== other.kind || part.repeated !== other.repeated)) {
+  if (!part || part.deferred === true) {
+    return other;
+  }
+
+  if (other.deferred === true) {
+    return part;
+  }
+
+  if (part.kind !== other.kind || part.repeated !== other.repeated) {
     throw new TypeError(`Conflicting multipart representations for ${name}`);
   }
 
   return other;
 }
 
-function partFor(plan: MultipartFields, name: string) {
-  if (Object.hasOwn(plan.fields, name)) {
-    return plan.fields[name];
+export function* matchingParts(plan: MultipartFields, name: string) {
+  const named = ownValue(plan.fields, name);
+
+  if (named) {
+    yield named;
+
+    return;
   }
 
-  let part = plan.additional;
+  if (plan.additional) {
+    yield plan.additional;
+  }
 
   for (const rule of plan.rules ?? []) {
-    if (!matchesPart(rule, name)) {
-      continue;
+    if (matchesPart(rule, name)) {
+      yield rule;
     }
+  }
+}
 
-    part = commonPart(name, part, rule);
+function partFor(plan: MultipartFields, name: string) {
+  let part: Part | undefined;
+
+  for (const other of matchingParts(plan, name)) {
+    part = commonPart(name, part, other);
   }
 
   return part;
@@ -1838,10 +1859,13 @@ function partFor(plan: MultipartFields, name: string) {
 
 function appendFile(
   form: FormData,
-  name: string,
-  value: Blob,
+  [name, value]: WireField,
   types?: readonly string[]
 ) {
+  if (!(value instanceof Blob)) {
+    throw new TypeError(`Expected a file for ${name}`);
+  }
+
   const fallback = types?.length === 1 ? types[0] : undefined;
   const type = value.type || (fallback ?? "");
   const filename = value instanceof File ? value.name : "blob";
@@ -1973,8 +1997,8 @@ function requestPart(
 }
 
 function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
-  if (value instanceof Blob && (!part || part.kind === "binary")) {
-    appendFile(form, name, value, part?.contentTypes);
+  if (part?.kind === "binary" || (!part && value instanceof Blob)) {
+    appendFile(form, [name, value], part?.contentTypes);
 
     return value;
   }

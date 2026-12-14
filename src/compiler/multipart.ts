@@ -11,7 +11,12 @@ import { fields, schemaLayers } from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
 import { isRecord } from "../input/values.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
-import { isJsonMediaType, matchesPart, mediaType } from "../runtime/fetch.ts";
+import {
+  isJsonMediaType,
+  matchesPart,
+  matchingParts,
+  mediaType,
+} from "../runtime/fetch.ts";
 import type { MultipartPlan } from "../runtime/fetch.ts";
 import { propertyPatterns } from "./composition.ts";
 import { fallbackKeyword } from "./containers.ts";
@@ -383,6 +388,21 @@ function fallback(graph: Graph, layer: Layer) {
   return { child: graph.child(node, "unevaluatedProperties"), scope };
 }
 
+const hasConstraint = (node: NodeRef) => !acceptsAll(node.value);
+
+const typedPart = ({ kind, repeated }: Part) =>
+  kind !== "binary" || repeated === true;
+
+function inheritedPart(
+  type: ReturnType<typeof fieldType>,
+  repeated: boolean,
+  enclosing?: Part
+) {
+  return type === undefined && (!repeated || enclosing?.repeated === true)
+    ? enclosing
+    : undefined;
+}
+
 function dynamicFields(
   graph: Graph,
   declarations: Layer[],
@@ -542,7 +562,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
       }
     }
 
-    function field(roots: NodeRef[], entry?: NodeRef): Part {
+    function field(roots: NodeRef[], entry?: NodeRef, inherited?: Part): Part {
       const fieldsOfValue = fieldLayers(graph, roots);
 
       const { values, items, repeated } = partValues(
@@ -562,6 +582,12 @@ export function multipartModels({ graph, operations }: ApiModel) {
       const source = items[0]?.node ?? root;
       const kind = representation(graph, items, type, source);
       const part: Part = { kind, ...(repeated && { repeated }) };
+
+      const context = inheritedPart(type, repeated, inherited);
+
+      if (context) {
+        return encoded(options, context);
+      }
 
       if (kind !== "binary") {
         requireTyped(values);
@@ -600,7 +626,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
     const remaining: NodeRef[] | undefined =
       request && graph.dialect === "3.1" ? [] : undefined;
 
-    function scope(layers: Layer[]): MultipartPlan {
+    function scope(layers: Layer[], enclosing?: MultipartPlan): MultipartPlan {
       const properties = new Map<string, NodeRef[]>();
 
       for (const { node } of layers) {
@@ -613,18 +639,34 @@ export function multipartModels({ graph, operations }: ApiModel) {
         }
       }
 
+      // An untyped limit can apply to several differently typed names.
+      // Decide whether a raw file is needed once the matching rules are known.
+      const dictionary = (nodes: NodeRef[]) => {
+        const defer = remaining !== undefined && nodes.some(hasConstraint);
+
+        return field(
+          nodes,
+          undefined,
+          defer ? { kind: "binary", deferred: true } : undefined
+        );
+      };
+
       const dynamic = dynamicFields(
         graph,
         layers,
         properties,
-        field,
+        dictionary,
         remaining
       );
 
-      const declared = [...properties].map(
-        ([name, roots]) =>
-          [name, field(roots, encoding && graph.child(encoding, name))] as const
-      );
+      const declared = [...properties].map(([name, roots]) => {
+        const entry = encoding && graph.child(encoding, name);
+
+        const context =
+          enclosing && [...matchingParts(enclosing, name)].find(typedPart);
+
+        return [name, field(roots, entry, context)] as const;
+      });
 
       return { fields: Object.fromEntries(declared), ...dynamic };
     }
@@ -636,7 +678,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
     const base = scope(fixed?.layers ?? declarations);
 
     const variants = choices.map(({ node, layers }) =>
-      mark(node, scope(layers))
+      mark(node, scope(layers, base))
     );
 
     for (const child of remaining ?? []) {
