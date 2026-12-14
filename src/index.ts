@@ -38,6 +38,19 @@ export async function generateApi(
     }
 
     model.operations = transformOperations(model.operations, config.plugins);
+
+    if (config.client) {
+      const trace = model.operations.find((op) => op.method === "trace");
+
+      if (trace) {
+        throw new GenerationError(
+          "INPUT_OPERATION",
+          "Fetch forbids TRACE requests. Filter this operation or use --no-client to generate contracts only.",
+          trace.source
+        );
+      }
+    }
+
     model.operations.sort((a, b) => {
       if (a.path === b.path) {
         return a.method.localeCompare(b.method);
