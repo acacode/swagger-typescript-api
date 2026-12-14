@@ -69,6 +69,8 @@ For a media range such as `image/*`, supply a concrete `contentType` such as `"i
 
 For `application/x-www-form-urlencoded`, each key in `encoding` must name a property in the form schema. With `encoding.ids` set to `{ style: form, explode: false }`, `["a,b", "c"]` becomes `ids=a%2Cb,c`. The comma between items remains visible.
 
+By default, the client uses [form encoding](https://url.spec.whatwg.org/#concept-urlencoded-serializer) for each name and value. For example, `q: "a b+c"` becomes `q=a+b%2Bc`. Setting `style`, `explode` or `allowReserved` explicitly selects [query expansion](https://spec.openapis.org/oas/v3.1.2.html#url-percent-encoding) for that field, so the same value becomes `q=a%20b%2Bc`.
+
 Swagger 2.0 arrays use `collectionFormat`. For a URL-encoded form, the default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. For nested arrays, set the inner delimiter on `items`. Only query and form parameters can use `multi` at the outer level.
 
 To send a URL-encoded field as JSON, set its `contentType` to `application/json`. Explicit `style`, `explode` or `allowReserved` settings take precedence. A URL-encoded field has no media type header, so every choice in a list must use the same encoding. For example, `image/png, image/jpeg` accepts an already encoded string. Supply the Base64 or Base64url text specified by your API. Mixing JSON and plain text in the list is ambiguous.
