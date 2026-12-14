@@ -26,6 +26,39 @@ const parameter = {
 };
 
 describe("Swagger 2.0 Items Objects", () => {
+  it("uses collection formats only for arrays", async () => {
+    const scalar = { name: "v", type: "string", required: true };
+    const locations = ["query", "path", "header", "formData"];
+
+    const send = await transport(
+      "2.0",
+      ["ssv", "pipes"].map((collectionFormat) => ({
+        suffix: "/{v}",
+        parameters: locations.map((location) => ({
+          ...scalar,
+          in: location,
+          collectionFormat,
+        })),
+      }))
+    );
+
+    for (const index of [0, 1]) {
+      const field = { v: "a b" };
+
+      const { request } = await send(index, {
+        query: field,
+        path: field,
+        headers: field,
+        body: field,
+      });
+
+      assert.isDefined(request);
+      expect(request.url).toBe(`https://wire.test/op${index}/a%20b?v=a%20b`);
+      expect(request.headers.get("v")).toBe("a b");
+      await expect(request.text()).resolves.toBe("v=a%20b");
+    }
+  });
+
   it("joins each dimension before repeating the outer query and form values", async () => {
     const parameters = ["query", "formData"].map((location) => ({
       ...parameter,
@@ -112,9 +145,11 @@ describe("Swagger 2.0 Items Objects", () => {
     ],
     ["query", "", unknown, undefined],
     ["formData", "", unknown, urlEncoded],
+    ["formData", "", { type: "string", ...unknown }, urlEncoded],
+    ["formData", "", { type: "string", ...unknown }, multipart],
     ["formData", "/items", { items: { ...matrix, ...unknown } }, multipart],
   ])(
-    "rejects invalid %s formats at %s/collectionFormat for %j",
+    "rejects invalid %s formats at %s/collectionFormat for %j (%s)",
     async (location, path, format, media) => {
       const name = location === "path" ? "/{id}" : "/items";
       const parameters = [{ $ref: "#/parameters/id" }];

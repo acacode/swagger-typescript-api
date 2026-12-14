@@ -10,6 +10,82 @@ const object = { type: "object", additionalProperties: text };
 const changed = () => vi.fn<() => number>(() => 0).mockReturnValueOnce(1);
 
 describe("generated parameter boundaries", () => {
+  it("rejects missing members of expanded arrays before authorisation", async () => {
+    const schema = { type: "array", minItems: 2, items: {} };
+
+    const form = (encoding: JsonValue) => ({
+      requestBody: {
+        content: {
+          "application/x-www-form-urlencoded": {
+            schema: { type: "object", properties: { v: schema } },
+            encoding,
+          },
+        },
+      },
+    });
+
+    const send = await transport("3.1.2", [
+      {
+        suffix: "/{v}",
+        parameters: [{ in: "path", name: "v", schema, required: true }],
+      },
+      { parameters: [{ in: "query", name: "v", schema }] },
+      { parameters: [{ in: "header", name: "v", schema }] },
+      { parameters: [{ in: "cookie", name: "v", schema }] },
+      form({}),
+      form({ v: { style: "form" } }),
+    ]);
+
+    const keys = ["path", "query", "headers", "cookies", "body", "body"];
+    const sparse: string[] = [];
+    sparse[1] = "ok";
+
+    for (const [index, key] of keys.entries()) {
+      const disappearing = Object.defineProperty(["a", "ok"], 0, {
+        get: vi.fn<() => string | undefined>().mockReturnValueOnce("a"),
+      });
+
+      for (const v of [[undefined, "ok"], sparse, disappearing]) {
+        await expect(send(index, { [key]: { v } })).resolves.toStrictEqual({
+          hooks: "",
+        });
+      }
+
+      const present = ["", "ok"];
+
+      for (const v of key === "path" ? [present] : [present, undefined]) {
+        const { request } = await send(index, { [key]: { v } });
+        expect(request).toBeDefined();
+      }
+    }
+  });
+
+  it("keeps non-JSON content as a single text value", async () => {
+    const send = await transport(
+      "3.1.2",
+      ["text/plain; charset=UtF-8", "application/xml"].map((type) => ({
+        parameters: [
+          { in: "query", name: "v", content: { [type]: { schema: {} } } },
+        ],
+      }))
+    );
+
+    for (const index of [0, 1]) {
+      for (const v of [{ a: "b" }, ["one", "two"]]) {
+        await expect(send(index, { query: { v } })).resolves.toStrictEqual({
+          hooks: "",
+        });
+      }
+
+      for (const v of ["<a/>", 0, false]) {
+        const { request } = await send(index, { query: { v } });
+        expect(request?.url).toBe(
+          `https://wire.test/op${index}?v=${encodeURIComponent(String(v))}`
+        );
+      }
+    }
+  });
+
   it("validates the members captured for the wire before authorisation", async () => {
     const id = { type: "integer", minimum: 1 };
     const record = { type: "object", properties: { id }, required: ["id"] };

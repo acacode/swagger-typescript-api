@@ -41,6 +41,14 @@ describe.each(["3.0.4", "3.1.2"])("OpenAPI %s serialisation", (openapi) => {
     [{ content: { "text/*": {} } }, "/content/text~1*"],
     [{ content: { invalid: {} } }, "/content/invalid"],
     [{ content: { "a/b;x=1;X=2": {} } }, "/content/a~1b;x=1;X=2"],
+    [
+      { content: { "text/plain;charset=iso-8859-1": {} } },
+      "/content/text~1plain;charset=iso-8859-1",
+    ],
+    [
+      { content: { "application/json;CHARSET=utf-16": {} } },
+      "/content/application~1json;CHARSET=utf-16",
+    ],
   ] satisfies [Raw, string][])(
     "reports the offending declaration for %j",
     async (parameter, suffix) => {
