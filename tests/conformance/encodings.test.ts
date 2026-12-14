@@ -19,6 +19,8 @@ const text = { type: "string" };
 const list = { type: "array", items: text };
 const record = { type: "object", properties: { key: text } };
 const nested = { type: "array", items: list };
+const choice = { oneOf: [text, record] };
+const mixed = { type: "array", items: { oneOf: [text, { type: "integer" }] } };
 const base64 = { ...text, contentEncoding: "base64" };
 const json = { contentType: "application/json" };
 const choices = { contentType: "text/plain, application/json" };
@@ -69,7 +71,21 @@ function samples(modern: boolean, multipart: boolean): Raw {
     Utf8: field(text, { contentType: "text/plain; charset=UTF-8" }),
     Latin1: field(text, { contentType: "text/plain; charset=iso-8859-1" }),
     Byte: field({ ...text, format: "byte" }),
-    ...(modern && { Base64: field(base64) }),
+    ...(modern && {
+      Base64: field(base64),
+      Conditional: {
+        schema: {
+          type: "object",
+          if: { required: ["tag"] },
+          else: schema(list),
+        },
+        encoding: { v: { style: "form" } },
+      },
+      ConditionOnly: {
+        schema: { type: "object", if: schema(text), else: {} },
+        encoding: { v: json },
+      },
+    }),
     ...(multipart && {
       FileList: field(file, { contentType: "image/jpeg, image/png" }),
       FileRange: field(file, { contentType: "image/*" }),
@@ -77,6 +93,19 @@ function samples(modern: boolean, multipart: boolean): Raw {
       ObjectXml: field(record, { contentType: "application/xml" }),
       Nested: field(nested),
       NestedJson: field(nested, json),
+      DefaultChoice: field(choice),
+      JsonChoice: field(choice, json),
+      DefaultItems: field(mixed),
+      JsonItems: field(mixed, json),
+      JsonCardinality: field({ oneOf: [text, list] }, json),
+      JsonStyled: field(choice, { ...json, allowReserved: false }),
+      JsonTransfer: field(
+        {
+          oneOf: [record, modern ? base64 : { ...text, format: "byte" }],
+        },
+        json
+      ),
+      ...(!modern && { JsonBinary: field({ oneOf: [record, file] }, json) }),
       ...(modern && {
         Base64Json: field(base64, json),
         NullOnly: field({ type: "null" }),
@@ -100,9 +129,16 @@ const pointers = new Map([
   ["/encoding/v/allowReserved", "Reserved"],
   ["/schema/properties/v", "Property"],
   ["/schema/properties/v/items", "Items"],
+  ["/schema/properties/v/oneOf/1", "Alternative"],
+  ["/schema/properties/v/items/oneOf/1", "ItemAlternative"],
 ]);
 
-async function observe(openapi: string, media: string, entry: JsonValue) {
+async function observe(
+  openapi: string,
+  media: string,
+  entry: JsonValue,
+  sample: string
+) {
   const post = {
     operationId: "submit",
     requestBody: { required: true, content: { [media]: entry } },
@@ -118,7 +154,15 @@ async function observe(openapi: string, media: string, entry: JsonValue) {
 
   const result = await generateApi({ source });
 
-  expect(result.diagnostics).toHaveLength(result.ok ? 0 : 1);
+  const approximate = ["Conditional", "JsonChoice", "JsonItems", "JsonStyled"];
+
+  const warnings = approximate.includes(sample)
+    ? [{ code: "SCHEMA_APPROXIMATION", severity: "warning" }]
+    : [];
+
+  expect(result.diagnostics).toMatchObject(
+    result.ok ? warnings : [{ severity: "error" }]
+  );
 
   if (result.ok) {
     return "Generated";
@@ -126,7 +170,6 @@ async function observe(openapi: string, media: string, entry: JsonValue) {
 
   const [error] = result.diagnostics;
   assert.isDefined(error);
-  expect(error.severity).toBe("error");
   const path = error.source?.pointer;
   const root = `/paths/~1files/post/requestBody/content/${media.replace("/", "~1")}`;
   assert.isDefined(path);
@@ -170,7 +213,7 @@ describe("OpenAPI request Encoding Objects", () => {
 
         for (const [sample, entry] of Object.entries(cases)) {
           const input = { dialect, form, sample };
-          const outcome = await observe(openapi, media, entry);
+          const outcome = await observe(openapi, media, entry, sample);
           const state = { input: { Some: input }, outcome };
 
           trace.push(
@@ -181,7 +224,7 @@ describe("OpenAPI request Encoding Objects", () => {
       }
     }
 
-    expect(trace).toHaveLength(267);
-    await expect(checkAllTransitions("encodings", trace)).resolves.toBe(266);
+    expect(trace).toHaveLength(305);
+    await expect(checkAllTransitions("encodings", trace)).resolves.toBe(304);
   });
 });
