@@ -132,6 +132,8 @@ In OpenAPI 3.1 a `string` stays text even when it has a `contentMediaType`. Set 
 
 Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. An empty array cannot produce any repeated parts. Omit the field or send a non-empty array. Give distinct fields names that stay distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
 
+Fetch converts lone CR and LF characters in string parts to CRLF. With `maxLength: 3`, the client rejects `"a\nb"` before authorisation because `"a\r\nb"` has four characters. Both the original and the transmitted value must satisfy the schema. File contents and the strings inside JSON parts keep their line breaks.
+
 For a field that accepts either a string or an integer, set `contentType: application/json` to preserve the choice. An array of these values sends one JSON part per item. In OpenAPI 3.1, `const` and `enum` can constrain the value even when `type` is absent. For example, a field with `const: "draft"` takes the string `"draft"`.
 
 In OpenAPI 3.1, separate branches of the form schema can declare the same name differently. For example, if the selected branch declares `x` as an array of integers, `[1, 2]` sends two parts named `x`. If another branch declares `x` as an object, it sends one JSON part. An explicit JSON `contentType` applies to each part. A rule in `unevaluatedProperties` applies only to names left over after the successful branches have evaluated their fields.
