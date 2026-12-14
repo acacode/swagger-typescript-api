@@ -83,14 +83,14 @@ const cases: ConstraintCase[] = [
     schema: {
       ...string,
       maxLength: 1,
-      not: { anyOf: [{ allOf: [ref("Broken")] }] },
+      not: { anyOf: [{ allOf: [ref("Shared/$defs/Broken")] }] },
     },
-    models: { Broken: { pattern: "[" } },
+    models: { Shared: { $defs: { Broken: { pattern: "[" } } } },
     valid: "x",
     invalid: "xx",
   },
   {
-    name: "a recursive exclusion with an invalid pattern in example data",
+    name: "a recursive exclusion with invalid patterns in examples and unused definitions",
     schema: {
       ...string,
       not: { anyOf: [{ pattern: "^z" }, ref("Node")] },
@@ -100,6 +100,7 @@ const cases: ConstraintCase[] = [
         type: "object",
         properties: { next: ref("Node") },
         examples: [{ pattern: "[" }],
+        $defs: { Unused: { pattern: "[" } },
       },
     },
     valid: "abc",
