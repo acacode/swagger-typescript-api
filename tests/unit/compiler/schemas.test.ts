@@ -858,6 +858,31 @@ components:
     expect(issues).toStrictEqual([]);
   });
 
+  it("prevents arrays from bypassing item constraints through an object alternative", async () => {
+    const integer = { type: "integer" };
+    const sized = { properties: { length: integer }, required: ["length"] };
+
+    const result = await contracts({
+      Items: { items: integer },
+      Sized: { ...ref("Items"), type: ["object", "array"], ...sized },
+      Reversed: { allOf: [ref("Items")], type: ["array", "object"], ...sized },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const object: api.Sized = { length: 2 };
+      const array: api.Reversed = [2];
+      // @ts-expect-error A numeric length does not make a string array valid.
+      const wrong: api.Sized = ["bad"];
+      // @ts-expect-error The same item constraint applies through allOf.
+      const reversed: api.Reversed = ["bad"];
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("keeps large allOf intersections of untyped constraints usable", async () => {
     const fields = Array.from({ length: 10 }, (_, index) => `key${index}`);
 
