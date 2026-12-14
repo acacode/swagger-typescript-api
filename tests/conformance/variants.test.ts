@@ -1,6 +1,7 @@
 import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
+import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -74,6 +75,32 @@ function samples(repeated: boolean) {
     Bytes: { x: repeated ? [first, second] : first },
     Omitted: {},
   };
+}
+
+function inspect(
+  flag: string,
+  value: string,
+  rawThen: boolean,
+  repeated: boolean
+) {
+  const issues = flag === "Missing" ? [invalidType("boolean", "flag")] : [];
+
+  // The guard uses properties without required, so a missing flag matches.
+  const raw = flag === "Off" ? !rawThen : rawThen;
+
+  if (value === "Omitted") {
+    issues.push(invalidType("nonoptional", "x"));
+  } else if (raw !== (value === "Bytes")) {
+    const expected = raw ? "Blob" : "string";
+
+    const fields = repeated
+      ? [invalidType(expected, "x", 0), invalidType(expected, "x", 1)]
+      : [invalidType(expected, "x")];
+
+    issues.push(objectUnion(...fields));
+  }
+
+  return bodyIssues(...issues);
 }
 
 const mediaTypes = new Map([
@@ -159,7 +186,8 @@ describe("OpenAPI 3.1.2 multipart encodings across conditional declarations", ()
             const { request, hooks } = await send(
               index,
               { body },
-              "Invalid request body"
+              "Invalid request body",
+              inspect(flag, value, rawThen, repeated)
             );
 
             expect(hooks).toBe(request ? "authorize,fetch" : "");
