@@ -58,6 +58,20 @@ export const parameterStyle = ({ style, explode, allowReserved }: Raw) => ({
   ...(isBoolean(allowReserved) && { allowReserved }),
 });
 
+function isConcreteContentType(value: string) {
+  const unquoted = value.replaceAll(/"(?:[^"\\]|\\.)*"/gu, "");
+
+  if (/[",]/u.test(unquoted) || /[^\u0020-\u007E]/u.test(value)) {
+    return false;
+  }
+
+  try {
+    return !new MIMEType(value).essence.includes("*");
+  } catch {
+    return false;
+  }
+}
+
 export function formEncodings(graph: Graph, node: NodeRef): FormEncodings {
   if (!isRecord(node.value)) {
     throw new GenerationError(
@@ -77,6 +91,14 @@ export function formEncodings(graph: Graph, node: NodeRef): FormEncodings {
     if (Object.keys(style).length) {
       entries.push([name, style]);
     } else if (isString(contentType)) {
+      if (!isConcreteContentType(contentType)) {
+        throw new GenerationError(
+          "INPUT_BODY",
+          "A URL-encoded field needs one concrete content type.",
+          graph.child(node, name, "contentType").location
+        );
+      }
+
       entries.push([name, isJsonMediaType(contentType) ? "json" : "text"]);
     }
   }
