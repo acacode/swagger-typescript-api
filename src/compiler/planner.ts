@@ -545,7 +545,7 @@ export class Planner {
           childWire(wire, node, child),
           undefined,
           inherited === true ? node : undefined,
-          inherited === true ? rules : undefined
+          inherited === true ? rules : rules?.children.get(child.id)
         ),
     };
 
