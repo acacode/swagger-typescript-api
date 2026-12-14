@@ -1122,7 +1122,11 @@ const parameterFields = ([name, value]: WireField, omitUndefined: boolean) => {
   const isObject = isRecord(value);
   const fields = isObject ? Object.entries(value) : expandField([name, value]);
 
-  return { name, isObject, fields: textFields(fields, omitUndefined) };
+  return {
+    name,
+    isObject,
+    fields: textFields(fields, isObject || omitUndefined),
+  };
 };
 
 const delimiter = (style = "simple", header = false) => {
@@ -1147,10 +1151,8 @@ const delimiter = (style = "simple", header = false) => {
 
 const simpleParameter = (
   { in: location, style, explode = false }: ParameterPlan,
-  field: WireField
+  { name, isObject, fields }: ReturnType<typeof parameterFields>
 ) => {
-  const { name, isObject, fields } = parameterFields(field, false);
-
   const encode = (text: string) =>
     location === "path" ? encodeValue(text) : text;
 
@@ -1191,10 +1193,8 @@ const namedParameters = (
   }: ParameterStyle & {
     in: ParameterPlan["in"] | "formData";
   },
-  field: WireField
+  { name, isObject, fields }: ReturnType<typeof parameterFields>
 ): [string, string][] => {
-  const { name, isObject, fields } = parameterFields(field, true);
-
   const encode = (item: string) =>
     location === "cookie" || location === "formData"
       ? item
@@ -1221,11 +1221,11 @@ const namedParameters = (
 
   const items = fields.map(([, item]) => encode(item));
 
-  if (location === "cookie" && explode && items.length) {
+  if (location === "cookie" && explode) {
     return [[name, items.join(`&${name}=`)]];
   }
 
-  if (explode || !items.length) {
+  if (explode) {
     return items.map((item) => [name, item]);
   }
 
@@ -1283,17 +1283,23 @@ function requestParameter(
     validator,
   }: RequestPlan["parameters"][number],
   value: WireField[1]
-): WireField | undefined {
+): ReturnType<typeof parameterFields> | undefined {
   if (value !== undefined) {
     const label = `${location} parameter ${name}`;
     validateInput(validator?.safeParse(value, jsonErrors), label);
 
-    if (encoding === "json") {
-      return [name, requestJson(value, validator, label)];
-    }
+    const item =
+      encoding === "json" ? requestJson(value, validator, label) : value;
 
-    if (value !== null) {
-      return [name, value];
+    if (item !== null) {
+      const expanded = parameterFields(
+        [name, item],
+        location === "query" || location === "cookie"
+      );
+
+      if (expanded.fields.length) {
+        return expanded;
+      }
     }
   }
 
@@ -1340,13 +1346,7 @@ const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
     } else if (location === "header") {
       headers.set(name, simpleParameter(parameter, field));
     } else {
-      const pairs = namedParameters(parameter, field);
-
-      if (parameter.required && !pairs.length) {
-        throw new TypeError(`Missing ${location} parameter ${name}`);
-      }
-
-      for (const [key, text] of pairs) {
+      for (const [key, text] of namedParameters(parameter, field)) {
         if (location === "cookie") {
           cookies.set(key, text);
         } else {
@@ -1659,9 +1659,13 @@ function formField(field: WireField, encoding?: FormEncodings[string] | Part) {
   };
 
   return {
-    pairs: styled
-      ? namedParameters({ ...encoding, in: "formData" }, [name, rebuild(pairs)])
-      : pairs,
+    pairs:
+      styled && pairs.length
+        ? namedParameters(
+            { ...encoding, in: "formData" },
+            { name, isObject, fields: pairs }
+          )
+        : pairs,
     value: rebuild(projected),
   };
 }
