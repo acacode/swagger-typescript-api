@@ -69,6 +69,40 @@ const siblings =
 const end = "--A:b--\r\n";
 const contentType = `${media}; boundary="A:b"`;
 
+// Repeat each MIME parameter and type syntax on every decoding path.
+// A comma inside a quoted parameter is distinct from a second header.
+function* partTypes(wire: string) {
+  const parts = {
+    Text: "text/plain; charset=iso-8859-1",
+    Json: "application/vnd.test+json",
+    File: "application/octet-stream",
+  };
+
+  for (const [part, type] of Object.entries(parts)) {
+    const headers = {
+      Token: `${type.toUpperCase()}; profile={v}`,
+      Quoted: `${type}; profile="a,b;c"`,
+      DuplicateParameter: `${type}; profile=a; PROFILE=b`,
+      DuplicateHeader: `${type}\r\nContent-Type: ${type}`,
+      Unclosed: `${type}; profile="a`,
+      BareParameter: `${type}; profile`,
+      EmptySubtype: type.replace(/\/[^;]+/u, "/"),
+      Wildcard: type.replace(/\/[^;]+/u, "/*"),
+      Space: type.replace("/", "/no "),
+    };
+
+    for (const [syntax, header] of Object.entries(headers)) {
+      yield {
+        first: "Missing",
+        last: "Latin",
+        variant: { ContentType: [part, syntax] },
+        type: contentType,
+        wire: wire.replace(type, header),
+      };
+    }
+  }
+}
+
 // RFC 2046 §5.1.1 permits a colon inside a quoted boundary. A matching
 // delimiter in the body alone cannot make the header valid.
 function* messages() {
@@ -85,6 +119,8 @@ function* messages() {
   }
 
   const wire = siblings + values.Latin + end;
+  yield* partTypes(wire);
+
   const name = 'form-data; name="v"';
   const latin = "iso-8859-1";
 
@@ -159,19 +195,25 @@ function token(value: string) {
   return result;
 }
 
+const fileTypes = new Map([
+  ["application/octet-stream", "Octets"],
+  ["application/octet-stream; profile={v}", "WithToken"],
+  ['application/octet-stream; profile="a,b;c"', "WithQuote"],
+]);
+
 async function observe(body: Reply["body"], bytes: Buffer) {
   if (body.kind === "invalid") {
     assert.isDefined(body.cause);
     assert.notProperty(body, "data");
 
-    return "Invalid";
+    return { body: "Invalid", file: "NoFile" };
   }
 
   if (body.kind === "untyped") {
     assert.instanceOf(body.data, Blob);
     assert.deepEqual(Buffer.from(await body.data.bytes()), bytes);
 
-    return "Untyped";
+    return { body: "Untyped", file: "NoFile" };
   }
 
   assert.strictEqual(body.contentType, media);
@@ -179,21 +221,24 @@ async function observe(body: Reply["body"], bytes: Buffer) {
   expect(meta).toStrictEqual({ id: 7 });
   assert.instanceOf(file, File);
   assert.strictEqual(file.name, "a;b.bin");
-  assert.strictEqual(file.type, "application/octet-stream");
+  const type = fileTypes.get(file.type);
+  assert.isDefined(type, file.type);
   expect([...(await file.bytes())]).toStrictEqual([0, 255]);
 
   if (!Object.hasOwn(rest, "v")) {
     assert.deepEqual(rest, {});
 
-    return "Omitted";
+    return { body: "Omitted", file: type };
   }
 
   expect(Object.keys(rest)).toStrictEqual(["v"]);
   assert.isDefined(rest.v);
 
-  return Array.isArray(rest.v)
+  const value = Array.isArray(rest.v)
     ? { Array: rest.v.map(token) }
     : { Scalar: token(rest.v) };
+
+  return { body: value, file: type };
 }
 
 const initial = {
@@ -202,6 +247,7 @@ const initial = {
   ok: false,
   branch: "Idle",
   body: "Pending",
+  file: "NoFile",
 };
 
 describe("typed multipart replies", () => {
@@ -247,7 +293,7 @@ describe("typed multipart replies", () => {
             status: reply.status,
             ok: reply.ok,
             branch: `Status${reply.match}`,
-            body: await observe(reply.body, bytes),
+            ...(await observe(reply.body, bytes)),
           };
 
           trace.push(
@@ -257,8 +303,8 @@ describe("typed multipart replies", () => {
         }
       }
 
-      expect(trace).toHaveLength(1 + 2 * 112);
-      await expect(checkAllTransitions("replies", trace)).resolves.toBe(224);
+      expect(trace).toHaveLength(1 + 2 * 220);
+      await expect(checkAllTransitions("replies", trace)).resolves.toBe(440);
     }
   );
 });
