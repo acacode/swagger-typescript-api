@@ -10,6 +10,7 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/fetch.ts";
+import { bodyIssues } from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
@@ -181,7 +182,12 @@ describe("OpenAPI file annotations", () => {
       assert.isDefined(request);
       await expect(request.text()).resolves.toBe("x=a");
       await expect(
-        send(index, { body: { x: "a", y: "b" } }, "Invalid request body")
+        send(
+          index,
+          { body: { x: "a", y: "b" } },
+          "Invalid request body",
+          bodyIssues({ code: "custom", path: [] })
+        )
       ).resolves.toStrictEqual({ hooks: "" });
     }
   });
