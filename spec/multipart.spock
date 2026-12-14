@@ -1,0 +1,333 @@
+// OAS Encoding Object and Encoding multipart Media Types. Each sample
+// describes one required property, except for the omitted optional field.
+type Dialect =
+    | Oas30
+    | Oas31
+
+type Sample =
+    | Text
+    | Blank
+    | Decimal
+    | Integer
+    | Boolean
+    | Object
+    | EmptyObject
+    | Strings
+    | Decimals
+    | Integers
+    | Booleans
+    | Objects
+    | EmptyArray
+    | ChangedItem
+    | Binary
+    | EmptyBinary
+    | Binaries
+    | Images
+    | Document
+    | NullValue
+    | Missing
+    | Optional
+
+type Content =
+    | Default
+    | Plain
+    | Markdown
+    | Json
+    | Vendor
+    | Png
+    | ImageRange
+    | ImageList
+    | AnyFile
+    | Versioned
+    | HeaderOnly
+
+type Style =
+    | Absent
+    | Form
+    | Explode
+    | Compact
+    | Allow
+    | Forbid
+    | Pipe
+    | Space
+    | Deep
+
+type Result =
+    | Idle
+    | Sent
+    | Rejected
+
+// Each payload represents the part name, optional filename and exact bytes.
+// The second tuple member is the MIME header, including its absence.
+type Payload =
+    | A
+    | B
+    | Empty
+    | Fraction
+    | Zero
+    | Negative
+    | FalseText
+    | TrueText
+    | QuotedA
+    | QuotedB
+    | JsonObject
+    | OtherObject
+    | Braces
+    | JsonNull
+    | FirstKey
+    | SecondKey
+    | DeepFirst
+    | DeepSecond
+    | CommaList
+    | SpaceList
+    | PipeList
+    | CommaMap
+    | SpaceMap
+    | PipeMap
+    | EmptyFile
+    | FirstFile
+    | SecondFile
+    | RawBlob
+
+type Header =
+    | NoHeader
+    | TextMarkdown
+    | ApplicationJson
+    | VendorJson
+    | Octets
+    | VersionedOctets
+    | ImagePng
+    | ImageJpeg
+    | Pdf
+
+fn by_content(sample: Sample, content: Content) -> Seq<(Payload, Header)> {
+    let json = content == Json || content == Vendor;
+    let structured = if content == Vendor { VendorJson } else { ApplicationJson };
+    let scalar = if json {
+        structured
+    } else if content == Markdown {
+        TextMarkdown
+    } else {
+        NoHeader
+    };
+    let binary = match content {
+        Png => ImagePng,
+        Versioned => VersionedOctets,
+        _ => Octets,
+    };
+    match sample {
+        Text => [(if json { QuotedA } else { A }, scalar)],
+        Blank => [(Empty, NoHeader)],
+        Decimal => [(Fraction, scalar)],
+        Integer => [(Zero, scalar)],
+        Boolean => [(FalseText, scalar)],
+        Object => [(JsonObject, structured)],
+        EmptyObject => [(Braces, structured)],
+        Strings => if json {
+            [(QuotedA, structured), (QuotedB, structured)]
+        } else {
+            [(A, scalar), (B, scalar)]
+        },
+        Decimals => [(Fraction, scalar), (Zero, scalar)],
+        Integers => [(Zero, scalar), (Negative, scalar)],
+        Booleans => [(FalseText, scalar), (TrueText, scalar)],
+        Objects => [(JsonObject, structured), (OtherObject, structured)],
+        Binary => if content in {Default, Png, Versioned} { [(FirstFile, binary)] } else { [] },
+        EmptyBinary => [(EmptyFile, binary)],
+        Binaries => [(FirstFile, binary), (RawBlob, binary)],
+        Images => if content == Png {
+            []
+        } else {
+            [(FirstFile, ImagePng), (SecondFile, ImageJpeg)]
+        },
+        Document => if content == AnyFile { [(SecondFile, Pdf)] } else { [] },
+        NullValue => if json { [(JsonNull, structured)] } else { [] },
+        _ => [],
+    }
+}
+
+// OAS 3.1 Appendix C uses the query names and values without URI escaping.
+fn by_style(sample: Sample, style: Style) -> Seq<(Payload, Header)> {
+    match sample {
+        Text => [(A, NoHeader)],
+        Strings => match style {
+            Compact => [(CommaList, NoHeader)],
+            Space => [(SpaceList, NoHeader)],
+            Pipe => [(PipeList, NoHeader)],
+            _ => [(A, NoHeader), (B, NoHeader)],
+        },
+        Object => match style {
+            Compact => [(CommaMap, NoHeader)],
+            Space => [(SpaceMap, NoHeader)],
+            Pipe => [(PipeMap, NoHeader)],
+            Deep => [(DeepFirst, NoHeader), (DeepSecond, NoHeader)],
+            _ => [(FirstKey, NoHeader), (SecondKey, NoHeader)],
+        },
+        _ => [],
+    }
+}
+
+struct State {
+    dialect: Dialect,
+    sample: Sample,
+    content: Content,
+    style: Style,
+    result: Result,
+    auth: Bool,
+    parts: Seq<(Payload, Header)>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State {
+            dialect: Oas30,
+            sample: Text,
+            content: Default,
+            style: Absent,
+            result: Idle,
+            auth: false,
+            parts: [],
+        }
+    }
+
+    action run(self, dialect: Dialect, sample: Sample, content: Content, style: Style) -> State {
+        require self.result == Idle;
+        let parts = if dialect == Oas31 && style != Absent {
+            by_style(sample, style)
+        } else {
+            by_content(sample, content)
+        };
+        // The client rejects fields lost in serialisation before authorisation.
+        let auth = sample == Optional || parts.len() > 0;
+        let result = if auth { Sent } else { Rejected };
+        State { dialect, sample, content, style, result, auth, parts }
+    }
+
+    action reset(self) -> State {
+        require self.result != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.result == Idle;
+                any d: Dialect {
+                    any s: Sample {
+                        require !(s in {Images, Document});
+                        self.run(d, s, Default, Absent)
+                    },
+                    self.run(d, Text, Plain, Absent),
+                    self.run(d, Object, HeaderOnly, Absent),
+                    self.run(d, Binary, Versioned, Absent),
+                    any s in {Text, Strings, Decimal} {
+                        self.run(d, s, Markdown, Absent)
+                    },
+                    any s in {
+                        Text,
+                        Integer,
+                        Boolean,
+                        Object,
+                        Strings,
+                        Objects,
+                        NullValue,
+                        ChangedItem,
+                    } {
+                        self.run(d, s, Json, Absent)
+                    },
+                    any s in {Text, Object, Objects} {
+                        self.run(d, s, Vendor, Absent)
+                    },
+                    any s in {Binary, Binaries, Images, Document} {
+                        self.run(d, s, Png, Absent)
+                    },
+                    any s in {Binary, Images, Document},
+                    c in {ImageRange, ImageList, AnyFile} {
+                        self.run(d, s, c, Absent)
+                    },
+                    any c in {Default, Vendor},
+                    st: Style {
+                        require st != Absent;
+                        self.run(d, Object, c, st)
+                    },
+                    any c in {Default, Json},
+                    st: Style {
+                        require st != Absent && st != Deep;
+                        self.run(d, Strings, c, st)
+                    },
+                    any st in {Form, Explode, Compact, Allow, Forbid} {
+                        self.run(d, Text, Json, st)
+                    },
+                    any s in {EmptyObject, EmptyArray},
+                    st in {Form, Compact} {
+                        self.run(d, s, Default, st)
+                    },
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn validation(self) -> Bool {
+        let invalid = match self.sample {
+            EmptyObject => self.dialect == Oas31 && self.style != Absent,
+            NullValue => self.content == Default,
+            Binary => self.content in {ImageRange, ImageList, AnyFile},
+            Images => self.content == Png,
+            Document => self.content != AnyFile,
+            _ => self.sample in {Missing, EmptyArray, ChangedItem},
+        };
+        (self.auth == (self.result == Sent))
+        && (self.result == Rejected ==> self.parts == [])
+        && (self.result == Sent ==> (self.sample == Optional) == (self.parts.len() == 0))
+        && (invalid == (self.result == Rejected))
+    }
+
+    fn multiplicity(self) -> Bool {
+        let styled = self.dialect == Oas31 && self.style != Absent;
+        let joined = styled && self.style in {Compact, Space, Pipe};
+        let repeated = self.sample in {
+            Strings,
+            Decimals,
+            Integers,
+            Booleans,
+            Objects,
+            Binaries,
+            Images,
+        };
+        let two = !joined && (repeated || (styled && self.sample == Object));
+        self.result == Sent
+        && self.sample != Optional
+        ==> self.parts.len() == (if two { 2 } else { 1 })
+    }
+
+    fn style_precedence(self) -> Bool {
+        let styled = self.dialect == Oas31 && self.style != Absent;
+        let object = self.sample in {Object, Objects, EmptyObject};
+        let vendor = self.content == Vendor;
+        all i in 0..self.parts.len() {
+            let header = self.parts[i].1;
+            (styled ==> header == NoHeader)
+            && (!styled && vendor ==> header == VendorJson)
+            && (
+                !styled && !vendor && (object || self.content == Json)
+                ==> header == ApplicationJson
+            )
+        }
+    }
+}
+
+model multipart {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::validation,
+        State::multiplicity,
+        State::style_precedence,
+    ];
+    deadlock = false;
+}
