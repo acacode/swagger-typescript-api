@@ -36,4 +36,9 @@ Use `git submodule update --init`, `mise install` and `bun install --frozen-lock
 2. For schema rules, check the applicable Draft 2020-12 examples in `tests/conformance/json-schema.test.ts`. Include a small failing request and response in `tests/e2e/constraints.test.ts` and generalise the rule in `tests/property/object-keys.test.ts` where useful. For reference changes also run `bun run test tests/unit/input/schema-resources.test.ts`.
 3. For an intended contract change, update the bound, actions and safety properties first. Keep expected behaviour independent of production helpers. Update the observer and run the relevant checks on the old and changed behaviour. Check every new action is exercised. Reconcile changed state counts with the new domain.
 4. Test detection on an isolated copy. For example, omitting `owned.delete(alias)` in `readManifest` once let a retry prune a replacement. Publish Schema, interrupt Client at Install, replace Schema with New, then publish Client without a fault. The trace must diverge. Restore the code and replay the same history successfully.
-5. Run `bun run typecheck` and `bun run test`. Update the coverage record, both commit references and `tests/README.md` only after confirming that the models describe the new committed code and the checks detect a break. Use `/maintain-formal-verification-skill` to reconcile intervening changes.
+
+## Refresh the coverage record
+
+1. Use the diff at the top of this file to identify affected models, observers and tests. For each changed behaviour, update the coverage table or document what remains outside the model.
+2. Run the checks above, `bun run typecheck` and `bun run test`. Confirm that the checks reject a known break and pass after restoring the implementation.
+3. Commit the verified changes. Run `git rev-parse HEAD` and use the result in both the opening paragraph and the `git diff` command. Update `tests/README.md` if the bounds or commands changed. Commit the record separately.
