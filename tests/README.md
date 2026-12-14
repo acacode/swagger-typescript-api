@@ -32,10 +32,21 @@ After [setting up the project](../README.md#development), run `mise run conforma
 | [Object keys](../spec/objects.spock) | [Six generated schemas](conformance/objects.ts) check overlapping patterns and keys evaluated by successful branches. | All 405 states for four keys and three policies for additional properties. Run each state with frozen inputs, a reused object and an object with hidden or inherited keys. |
 | [HTTP exchange](../spec/exchange.spock) | [Generated clients](conformance/exchange.test.ts) validate an `int64`, obtain credentials, apply cookies, send a request and interpret the reply. | All 85 states and 201 transitions for three integers, two header values and statuses 200, 201 and 404. Repeat every transition for each of the five request representations below. |
 | [File publication](../spec/publication.spock) | [A single writer](conformance/publication.test.ts) encounters an interrupted rename or removal, a replacement file and a retry. | Spock explores 639 states for two paths. In CI, Vitest and Tear sample histories on disk. |
+| [Parameter declarations](../spec/styles.spock) | [The input reader](conformance/styles.test.ts) accepts a defined expansion or reports `INPUT_PARAMETER` at its source. | 288 combinations per OpenAPI version. Cross four locations, seven styles plus omission, three settings for `explode` and three value shapes. |
+| [Parameter values](../spec/parameters.spock) | [Generated clients](conformance/parameters.test.ts) expose the URL, headers, cookie arguments and order of hooks. | 237 cases per version, including omitted values and single JSON or text representations. |
+| [Swagger collections](../spec/collections.spock) | [Parameter and Items Objects](conformance/collections.test.ts) control each delimiter and the number of fields. | 219 cases across paths, headers, queries and both form types. [Deeper arrays and invalid declarations](conformance/collection-items.test.ts) have separate regression tests. |
+| [Encoding declarations](../spec/encodings.spock) | [Generation](conformance/encodings.test.ts) succeeds or reports a diagnostic with its JSON Pointer. | 152 cases across both OpenAPI versions and both form types, including [conditional fields and JSON alternatives](conformance/multipart-content.test.ts), unsupported codecs and undefined styles. |
+| [URL-encoded forms](../spec/urlencoded.spock) | [Raw request bodies](conformance/urlencoded.test.ts) distinguish field delimiters from escaped data. | 102 cases per version covering styles, content types and omitted fields. |
+| [Multipart forms](../spec/multipart.spock) | [Parsed request parts](conformance/multipart.test.ts) retain names, filenames, media types, order and bytes. | 89 cases per version. OpenAPI 3.0 ignores style options here. OpenAPI 3.1 gives explicit options precedence over `contentType`. |
+| [Repeated submissions](../spec/projection.spock) | [One input object](conformance/projection.ts) changes between calls and during serialisation. | 12 first calls and all 144 ordered pairs across query, URL-encoded and multipart requests. |
+
+The OpenAPI versions are [3.0.4](https://spec.openapis.org/oas/v3.0.4.html#parameter-object) and [3.1.2](https://spec.openapis.org/oas/v3.1.2.html#parameter-object). The declaration tests distinguish invalid inputs from combinations with undefined behaviour. The client rejects both. For a schema that admits several shapes, check the [actual value before authorisation](conformance/parameter-boundaries.test.ts).
+
+Each declaration or wire example takes one step to run and one to reset its observer. [The trace helper](conformance/trace.ts) counts both transitions. A reset is not another request. Keep the expected values independent of the generator and the client. In particular, decoding a form before inspecting it can hide a missing part header or an escaped separator.
 
 The HTTP observer reads the request that reaches Fetch. It checks a JSON `bigint`, an object with `toJSON()`, a concrete `+json` type selected from `application/*` and JSON fields in both multipart and URL-encoded forms. An overflow introduced during serialisation must stop the call before authorisation.
 
-`bun run test:tear` uses `tear-spock` to check 24 histories of up to eight steps. On failure, run the printed replay command with `bun run` before `tear` and add `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 42`.
+`bun run test:tear` uses `tear-spock` to check 24 file histories of up to eight steps and 16 request histories of up to twelve steps. On failure, prefix the printed replay command with `bun run` and append `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/projection.tear.ts' --runs 16 --seed 42`.
 
 Run `bun run test:exhaustive` after changing object evaluation, file ownership or the trace helper. This takes several minutes and runs separately from CI.
 
@@ -53,7 +64,8 @@ Run `bun run test tests/property`. The tests use local copies of the [OpenAPI sc
 - [Array bounds](property/array-bounds.test.ts) checks generated clients on both sides of the declared length limits. An invalid request must stop before Fetch and an invalid response must keep its status.
 - [Constraints](property/constraints.test.ts) compares the enum values exported by a generated module with the values allowed by the chosen bounds and exclusions.
 - [Object keys](property/object-keys.test.ts) combines named fields, overlapping patterns and fallbacks, including keys such as `__proto__`.
-- [Multipart](property/multipart.test.ts) sends text, numbers, booleans, JSON and arbitrary file bytes through Fetch and decodes the original bytes with the generated client.
+- [Multipart](property/multipart.test.ts) checks names that collide after Fetch escapes them. It also sends text, numbers, booleans, JSON and arbitrary file bytes through Fetch and decodes the original bytes with the generated client.
+- [URL-encoded forms](property/form-encoding.test.ts) checks raw field names, separators and escaped values with repeated names, reserved characters and non-ASCII text.
 - [Operations](property/operations.test.ts) checks the actual Fetch request for Swagger collection formats and OpenAPI parameter locations. It also checks status matching and response validation.
 
 ## Check generated clients

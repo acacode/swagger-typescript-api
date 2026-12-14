@@ -34,13 +34,19 @@ Pass declared inputs in the first argument and a cancellation signal in the seco
 
 Pass raw path values so the client can encode them once. The client rejects a path segment that expands to `.` or `..` because URL normalisation would change the destination. Names such as `report.pdf` work as usual.
 
-The client sends `0`, `false` and the empty string. An empty array or an object with no defined fields produces no value when expanded using a parameter style. The client omits optional parameters in that case and rejects missing required parameters before authorisation.
+In OpenAPI 3, [parameter styles](https://spec.openapis.org/oas/v3.1.2.html#style-examples) depend on the location. The defaults are `simple` for paths and headers and `form` for queries and cookies. Only `form` defaults to `explode: true`. For a query object such as `filter: { colour: "blue" }`, use `style: deepObject` with `explode: true` to send `filter%5Bcolour%5D=blue`. Use `pipeDelimited` or `spaceDelimited` with `explode: false` for flat arrays or objects.
 
-For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes such as `%2F`. A lone `%` still becomes `%25`.
+OpenAPI 3 ignores header parameters named `Accept`, `Content-Type` or `Authorization`. Choose the [request media type](#send-a-body) with `contentType` and supply credentials through [`authorize`](#authenticate-requests).
+
+The client sends `0`, `false` and the empty string. An empty array or an object with no defined fields produces no value when expanded using a parameter style. The client omits optional parameters in that case and rejects missing required parameters before authorisation. Supply a value at every array index. Use JSON to preserve `null` inside a collection.
+
+For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes such as `%2F`. A lone `%` still becomes `%25`. With reserved expansion, escape delimiters in the data yourself. For example, use `%2C` for a literal comma in a comma-separated list.
 
 For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. Required fields reject it before sending the request. An explicit JSON encoding preserves `null` in either case.
 
 An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends a single JSON value. For example, `{ query: { q: [1, 2] } }` becomes `?q=%5B1%2C2%5D`, and an empty array becomes `?q=%5B%5D`. A regular array parameter with the default OpenAPI 3 form encoding sends `?q=1&q=2`. A [plugin](/plugins#encode-one-query-parameter-as-json) can override the encoding for a specific operation.
+
+For other parameter media types, supply a single text value. For example, pass serialised XML for `application/xml`. If you specify a charset, use UTF-8.
 
 ## Send a body
 
@@ -57,7 +63,9 @@ If the body is optional, omit both fields to send no body. JSON `null` is a valu
 
 For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. If the range is the only choice, the client can infer the type from `Blob.type`. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects a wildcard `contentType` such as `"image/*"` or a repeated media type parameter such as two `charset` values before authorisation.
 
-For `application/x-www-form-urlencoded`, Swagger 2.0 arrays use `collectionFormat`. The default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. In OpenAPI 3, use `encoding.ids` to choose the field's style. For example, `{ style: form, explode: false }` sends one comma-separated value.
+For `application/x-www-form-urlencoded`, each key in `encoding` must name a property in the form schema. With `encoding.ids` set to `{ style: form, explode: false }`, `["a,b", "c"]` becomes `ids=a%2Cb,c`. The comma between items remains visible.
+
+Swagger 2.0 arrays use `collectionFormat`. For a URL-encoded form, the default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. For nested arrays, set the inner delimiter on `items`. Only query and form parameters can use `multi` at the outer level.
 
 To send a form field as JSON, set its `contentType` to `application/json`. Use a single media type. Explicit `style`, `explode` or `allowReserved` settings take precedence over `contentType`.
 
@@ -108,9 +116,11 @@ Both files use the name `images`. The `metadata` part has type `application/json
 | [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.4.html#encoding-object) | `type: string` with `format: binary` | One part per item under the same name |
 | [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#encoding-object) | Omit `type`, as in `items: {}` above | Repeated names by default. Explicit `style`, `explode` or `allowReserved` selects query-style serialisation without percent-encoding. |
 
-In OpenAPI 3.1 a `string` stays text even when it has a `contentMediaType`. Set `encoding.<field>.contentType` to specify a part's media type. For a range such as `image/*`, supply a matching `Blob.type`.
+In OpenAPI 3.1 a `string` stays text even when it has a `contentMediaType`. Set `encoding.<field>.contentType` to specify a part's media type. For a range such as `image/*` or a list such as `image/png, image/jpeg`, supply a matching `Blob.type`. Use UTF-8 for text and JSON. Fetch sets each part's headers. Custom part headers and transfer encodings are unsupported.
 
-Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. An empty array cannot produce any repeated parts. Omit the field or send a non-empty array. Unsupported encodings produce [a diagnostic](/troubleshooting#the-cli-reports-a-warning-or-error).
+Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. An empty array cannot produce any repeated parts. Omit the field or send a non-empty array. Give distinct fields names that stay distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
+
+For a field that accepts either a string or an integer, set `contentType: application/json` to preserve the choice. A field that accepts an array of these values sends one JSON part per item. The alternatives must agree on whether to repeat the part. Unsupported encodings produce [a diagnostic](/troubleshooting#the-cli-reports-a-warning-or-error).
 
 ## Send large integers and dates
 
@@ -149,7 +159,7 @@ export function signedClient(token: string) {
 
 The client uses the first alternative with credentials for every scheme in it. An empty requirement (`{}`) permits anonymous access if no alternative is complete. Otherwise, missing credentials reject the call. An operation with `security: []` skips `authorize`.
 
-If parameters or credentials set cookies, provide `applyCookies(url, cookies, headers)` to apply them in your environment. Without a handler, the call rejects before Fetch.
+If parameters or credentials set cookies, provide `applyCookies(url, cookies, headers)` to apply them in your environment. A name with one value maps to a string. Repeated names map to an ordered array of strings. For example, an exploded `colour` array gives the handler `{ colour: ["blue", "black"] }`. A credential replaces any parameter values with the same name. Without a handler, the call rejects before Fetch.
 
 If your API needs a common header on every call, supply a Fetch wrapper. Preserve the incoming request and its signal when forwarding it.
 
