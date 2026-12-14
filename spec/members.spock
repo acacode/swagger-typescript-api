@@ -42,15 +42,6 @@ struct Input {
     b: Value,
 }
 
-// Count one key, its delimiter if present, and a non-empty value if present.
-fn width(value: Value, bare: Bool) -> Int {
-    match value {
-        Text => 3,
-        Blank => if bare { 1 } else { 2 },
-        _ => 0,
-    }
-}
-
 impl Input {
     fn member(self, value: Value, key: Token, data: Token) -> Seq<Token> {
         if value == Missing {
@@ -158,54 +149,56 @@ impl State {
         }
     }
 
-    fn separator(self) -> Bool {
-        match self.input {
-            None => true,
-            Some(i) => {
-                let bare = i.explode && !(i.target in {Query, Cookie});
-                let b = width(i.b, bare);
-                self.wire != []
-                && i.a != Missing
-                && b > 0
-                ==> {
-                    let token = self.wire[self.wire.len() - b - 1];
-                    match i.target {
-                        Simple | Header => token == Comma,
-                        Label => token == (if i.explode { Dot } else { Comma }),
-                        Matrix => token == (if i.explode { Semicolon } else { Comma }),
-                        Query => token == (if i.explode { QueryField } else { Comma }),
-                        Cookie => token == (if i.explode { CookieField } else { Comma }),
-                    }
-                }
-            },
-        }
-    }
-
+    // Compare the complete token sequence with the style table. A missing
+    // member contributes neither its tokens nor a separator.
     fn members(self) -> Bool {
         match self.input {
             None => true,
             Some(i) => {
-                let form = i.target in {Query, Cookie};
-                let bare = i.explode && !form;
-                let prefix = match i.target {
-                    Simple | Header => 1,
-                    Label => 2,
-                    Matrix => if i.explode { 2 } else { 4 },
-                    Query | Cookie => if i.explode { 1 } else { 3 },
+                let (prefix, separator) = match i.target {
+                    Simple => ([PathValue], Comma),
+                    Header => ([HeaderValue], Comma),
+                    Label => ([PathValue, Dot], if i.explode { Dot } else { Comma }),
+                    Matrix => if i.explode {
+                        ([PathValue, Semicolon], Semicolon)
+                    } else {
+                        ([PathValue, Semicolon, Variable, Equals], Comma)
+                    },
+                    Query => if i.explode {
+                        ([QueryField], QueryField)
+                    } else {
+                        ([QueryField, Variable, Equals], Comma)
+                    },
+                    Cookie => if i.explode {
+                        ([CookieField], CookieField)
+                    } else {
+                        ([CookieField, Variable, Equals], Comma)
+                    },
                 };
                 let delimiter = if i.explode { Equals } else { Comma };
-                let a = width(i.a, bare);
-                let b = width(i.b, bare);
-                let last = self.wire.len();
-                let between = if a > 0 && b > 0 { 1 } else { 0 };
-                self.wire != []
-                ==> last == prefix + a + between + b
-                && (a > 0 ==> self.wire[prefix] == KeyA)
-                && (b > 0 ==> self.wire[last - b] == KeyB)
-                && (a > 1 ==> self.wire[prefix + 1] == delimiter)
-                && (b > 1 ==> self.wire[last - b + 1] == delimiter)
-                && (i.a == Text ==> self.wire[prefix + 2] == TextA)
-                && (i.b == Text ==> self.wire[last - 1] == TextB)
+                let blank = if i.explode && !(i.target in {Query, Cookie}) {
+                    []
+                } else {
+                    [delimiter]
+                };
+                let a = match i.a {
+                    Text => [KeyA, delimiter, TextA],
+                    Blank => [KeyA] ++ blank,
+                    _ => [],
+                };
+                let b = match i.b {
+                    Text => [KeyB, delimiter, TextB],
+                    Blank => [KeyB] ++ blank,
+                    _ => [],
+                };
+                let body = if i.a == Missing {
+                    b
+                } else if i.b == Missing {
+                    a
+                } else {
+                    a ++ [separator] ++ b
+                };
+                self.wire != [] ==> self.wire == prefix ++ body
             },
         }
     }
@@ -217,7 +210,6 @@ model members {
     invariants = [
         State::effects,
         State::members,
-        State::separator,
     ];
     deadlock = false;
 }
