@@ -10,6 +10,7 @@ import type { Enumeration, Expr } from "./types.ts";
 import {
   alternatives,
   annotation,
+  anyObject,
   intersect,
   isEnumeration,
   tupleLength,
@@ -134,12 +135,24 @@ function projectContainers(members: Expr[]): Expr[] {
       continue;
     }
 
+    const constrainedArray =
+      constraints.array !== "unknown" &&
+      choices.some((choice) => !isString(choice) && choice.kind === "array");
+
     const projected = choices.map((choice) => {
       if (!isContainer(choice)) {
         return choice;
       }
 
       const constraint = constraints[choice.kind];
+
+      if (
+        choice.kind === "object" &&
+        choice.index === undefined &&
+        constrainedArray
+      ) {
+        return intersect([constraint, choice, anyObject]);
+      }
 
       // Intersecting a typed array with unknown[] adds an unrestricted push overload.
       if (
