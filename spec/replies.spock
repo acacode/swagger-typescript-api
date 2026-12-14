@@ -1,0 +1,178 @@
+// OAS 3.0.4 / 3.1.2 Media Type Object: encoding applies to requests only.
+// Reflect repeated names (RFC 7578 §§4.2–4.4, 5.2) as arrays in wire order.
+// Rejecting duplicate scalars, unsupported encodings and malformed messages
+// is client policy. Transfer encoding is deprecated, not forbidden (§4.7).
+type Value =
+    | Missing
+    | Plain
+    | Latin
+
+type Variant =
+    | Original
+    | UpperCase
+    | UpperFilename
+    | NoName
+    | WrongDisposition
+    | BrokenQuote
+    | DuplicateName
+    | EmptyBoundary
+    | DuplicateBoundary
+    | BadBoundary
+    | UnquotedBoundary
+    | MissingBoundary
+    | Truncated
+    | Transfer
+    | BadText
+    | UnknownCharset
+    | WrongMedia
+    | BrokenJson
+    | WrongSchema
+    | OtherMedia
+
+type Branch =
+    | Idle
+    | Status200
+    | Status2XX
+    | Status422
+    | Statusdefault
+
+type Body =
+    | Pending
+    | Invalid
+    | Untyped
+    | Omitted
+    | Scalar(Value)
+    | Array(Seq<Value>)
+
+struct Input {
+    status: Int,
+    first: Value,
+    last: Value,
+    variant: Variant,
+}
+
+impl Input {
+    fn body(self, branch: Branch) -> Body {
+        let left = if self.first == Missing { [] } else { [self.first] };
+        let right = if self.last == Missing { [] } else { [self.last] };
+        let values = left ++ right;
+        if self.variant == OtherMedia {
+            Untyped
+        } else if !(self.variant in {Original, UpperCase, UpperFilename}) {
+            Invalid
+        } else if values == [] {
+            if branch in {Status200, Status422} { Invalid } else { Omitted }
+        } else if branch in {Status422, Status2XX} {
+            Array(values)
+        } else if values.len() == 1 {
+            Scalar(values[0])
+        } else {
+            Invalid
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    status: Int,
+    ok: Bool,
+    branch: Branch,
+    body: Body,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, status: 0, ok: false, branch: Idle, body: Pending }
+    }
+
+    action receive(self, input: Input) -> State {
+        require self.input == None;
+        // Vary one header or payload at a time on a valid singleton.
+        require input.variant == Original || (input.first == Missing && input.last == Latin);
+        let status = input.status;
+        let ok = status >= 200 && status < 300;
+        let branch = if status == 200 {
+            Status200
+        } else if status == 422 {
+            Status422
+        } else if ok {
+            Status2XX
+        } else {
+            Statusdefault
+        };
+        State { input: Some(input), status, ok, branch, body: input.body(branch) }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.input == None;
+                any status in {200, 201, 422, 503},
+                first: Value,
+                last: Value,
+                variant: Variant {
+                    self.receive(Input { status, first, last, variant })
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn http(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => self.status == i.status
+            && self.ok == (i.status / 100 == 2)
+            && (self.branch == Status200) == (i.status == 200)
+            && (self.branch == Status2XX) == (i.status == 201)
+            && (self.branch == Status422) == (i.status == 422)
+            && (self.branch == Statusdefault) == (i.status == 503),
+        }
+    }
+
+    fn cardinality(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let pair = i.first != Missing && i.last != Missing;
+                let absent = i.first == Missing && i.last == Missing;
+                let first = if i.first == Missing { i.last } else { i.first };
+                let repeated = i.status in {201, 422};
+                let valid = i.variant in {Original, UpperCase, UpperFilename};
+                match self.body {
+                    Pending => false,
+                    Untyped => i.variant == OtherMedia,
+                    Invalid => i.variant != OtherMedia
+                    && (!valid || (pair && !repeated) || (absent && i.status in {200, 422})),
+                    Omitted => valid && absent && i.status in {201, 503},
+                    Scalar(v) => valid && !repeated && !pair && !absent && v == first,
+                    Array(v) => valid
+                    && repeated
+                    && !absent
+                    && v.len() == (if pair { 2 } else { 1 })
+                    && v[0] == first
+                    && (pair ==> v[1] == i.last),
+                }
+            },
+        }
+    }
+}
+
+model replies {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::http,
+        State::cardinality,
+    ];
+    deadlock = false;
+}
