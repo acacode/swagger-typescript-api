@@ -63,6 +63,7 @@ Ask questions in [Discussions](https://github.com/acacode/swagger-typescript-api
 Use the Bun version in [mise.toml](mise.toml).
 
 ```sh
+git submodule update --init
 bun install --frozen-lockfile
 bun run lint
 bun run knip
