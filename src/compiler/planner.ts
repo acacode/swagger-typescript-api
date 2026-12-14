@@ -327,6 +327,21 @@ export class Planner {
     }
   }
 
+  private declareDiscriminatorTargets(node: NodeRef, schema: Raw) {
+    const { discriminator } = schema;
+
+    if (!isRecord(discriminator) || !isRecord(discriminator["mapping"])) {
+      return;
+    }
+
+    for (const ref of Object.values(discriminator["mapping"])) {
+      if (isString(ref)) {
+        const target = this.model.graph.resolve(node, ref, "discriminator");
+        this.declare(target, sourceName(target));
+      }
+    }
+  }
+
   private inheritsDiscriminatorBase(parent: NodeRef, target: NodeRef) {
     const branches =
       this.branches.get(target.id) ??
@@ -554,6 +569,8 @@ export class Planner {
     if (reference !== undefined && graph.dialect !== "3.1") {
       return reference;
     }
+
+    this.declareDiscriminatorTargets(node, schema);
 
     if (acceptsAll(schema["not"])) {
       return "never";
