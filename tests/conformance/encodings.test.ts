@@ -1,0 +1,187 @@
+import { assert, describe, expect, it } from "vitest";
+
+import { generateApi } from "../../src/index.ts";
+import type { JsonValue, Raw } from "../../src/ir.ts";
+import v30 from "../../vendor/openapi/3.0.json" with { type: "json" };
+import v31 from "../../vendor/openapi/3.1.json" with { type: "json" };
+import { doc } from "../support.ts";
+import { checkAllTransitions } from "./trace.ts";
+import type { Observation } from "./trace.ts";
+
+const dialects = { V30: "3.0.4", V31: "3.1.2" };
+
+const forms = {
+  Multipart: "multipart/form-data",
+  UrlEncoded: "application/x-www-form-urlencoded",
+};
+
+const text = { type: "string" };
+const list = { type: "array", items: text };
+const record = { type: "object", properties: { key: text } };
+const nested = { type: "array", items: list };
+const base64 = { ...text, contentEncoding: "base64" };
+const json = { contentType: "application/json" };
+const choices = { contentType: "text/plain, application/json" };
+const deep = { style: "deepObject" };
+
+const schema = (v: Raw) => ({ type: "object", properties: { v } });
+
+function field(value: Raw, encoding?: JsonValue) {
+  return {
+    schema: schema(value),
+    ...(encoding !== undefined && { encoding: { v: encoding } }),
+  };
+}
+
+function samples(modern: boolean, multipart: boolean): Raw {
+  const file = modern ? {} : { ...text, format: "binary" };
+
+  return {
+    ArrayMap: { schema: schema(text), encoding: [] },
+    ArrayEntry: field(text, []),
+    ExtraKey: field(text, { extra: true }),
+    Extension: field(text, { "x-extra": true }),
+    Undeclared: { schema: schema(text), encoding: { unknown: json } },
+    EscapedName: { schema: schema(text), encoding: { "x/y~z": json } },
+    NumericType: field(text, { contentType: 1 }),
+    UnsafeType: field(file, { contentType: "text/plain\r\nInjected: yes" }),
+    ArrayHeaders: field(text, { headers: [] }),
+    SimpleStyle: field(text, { style: "simple" }),
+    StringExplode: field(text, { explode: "true" }),
+    StringReserved: field(text, { allowReserved: "false" }),
+    TypeHeader: field(text, { headers: { "CoNtEnT-TyPe": { schema: text } } }),
+    PartHeader: field(text, { headers: { "X-Field": { schema: text } } }),
+    DeepDefault: field(record, deep),
+    DeepFalse: field(record, { ...deep, explode: false }),
+    DeepArray: field(list, { ...deep, explode: true }),
+    DeepReference: {
+      schema: { allOf: [{ $ref: "#/components/schemas/Fields" }] },
+      encoding: { v: { ...deep, explode: true } },
+    },
+    PipeScalar: field(text, { style: "pipeDelimited" }),
+    PipeExploded: field(list, { style: "pipeDelimited", explode: true }),
+    SpaceExploded: field(record, { style: "spaceDelimited", explode: true }),
+    MediaList: field(text, choices),
+    Range: field(text, { contentType: "text/*" }),
+    ListForm: field(text, { ...choices, style: "form" }),
+    ListCompact: field(list, { ...choices, explode: false }),
+    ListForbid: field(text, { ...choices, allowReserved: false }),
+    Utf8: field(text, { contentType: "text/plain; charset=UTF-8" }),
+    Latin1: field(text, { contentType: "text/plain; charset=iso-8859-1" }),
+    Byte: field({ ...text, format: "byte" }),
+    ...(modern && { Base64: field(base64) }),
+    ...(multipart && {
+      FileList: field(file, { contentType: "image/jpeg, image/png" }),
+      FileRange: field(file, { contentType: "image/*" }),
+      StyledFile: field(file, { style: "form" }),
+      ObjectXml: field(record, { contentType: "application/xml" }),
+      Nested: field(nested),
+      NestedJson: field(nested, json),
+      ...(modern && {
+        Base64Json: field(base64, json),
+        NullOnly: field({ type: "null" }),
+        NullJson: field({ type: "null" }, json),
+      }),
+    }),
+  };
+}
+
+const pointers = new Map([
+  ["/encoding", "MapField"],
+  ["/encoding/v", "Entry"],
+  ["/encoding/v/extra", "Unknown"],
+  ["/encoding/unknown", "Missing"],
+  ["/encoding/x~1y~0z", "Escaped"],
+  ["/encoding/v/contentType", "ContentType"],
+  ["/encoding/v/headers", "Headers"],
+  ["/encoding/v/headers/X-Field", "Custom"],
+  ["/encoding/v/style", "Style"],
+  ["/encoding/v/explode", "Explode"],
+  ["/encoding/v/allowReserved", "Reserved"],
+  ["/schema/properties/v", "Property"],
+  ["/schema/properties/v/items", "Items"],
+]);
+
+async function observe(openapi: string, media: string, entry: JsonValue) {
+  const post = {
+    operationId: "submit",
+    requestBody: { required: true, content: { [media]: entry } },
+    responses: { 204: { description: "Sent" } },
+  };
+
+  const source = doc({
+    openapi,
+    info: { title: "Forms", version: "1" },
+    paths: { "/files": { post } },
+    components: { schemas: { Fields: schema(record) } },
+  });
+
+  const result = await generateApi({ source });
+
+  expect(result.diagnostics).toHaveLength(result.ok ? 0 : 1);
+
+  if (result.ok) {
+    return "Generated";
+  }
+
+  const [error] = result.diagnostics;
+  assert.isDefined(error);
+  expect(error.severity).toBe("error");
+  const path = error.source?.pointer;
+  const root = `/paths/~1files/post/requestBody/content/${media.replace("/", "~1")}`;
+  assert.isDefined(path);
+  assert.isTrue(path.startsWith(root), path);
+  const point = pointers.get(path.slice(root.length));
+  assert.isDefined(point, path);
+
+  return { [error.code]: point };
+}
+
+const initial = { input: "None", outcome: "Idle" };
+
+describe("OpenAPI request Encoding Objects", () => {
+  it("covers the fixed fields and query styles in both dialects", () => {
+    for (const { properties } of [
+      v30.definitions.Encoding,
+      v31.$defs.encoding,
+    ]) {
+      expect(Object.keys(properties).toSorted()).toStrictEqual([
+        "allowReserved",
+        "contentType",
+        "explode",
+        "headers",
+        "style",
+      ]);
+      expect(properties.style.enum.toSorted()).toStrictEqual([
+        "deepObject",
+        "form",
+        "pipeDelimited",
+        "spaceDelimited",
+      ]);
+    }
+  });
+
+  it("checks generation and exact diagnostic locations for both forms", async () => {
+    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+
+    for (const [dialect, openapi] of Object.entries(dialects)) {
+      for (const [form, media] of Object.entries(forms)) {
+        const cases = samples(dialect === "V31", form === "Multipart");
+
+        for (const [sample, entry] of Object.entries(cases)) {
+          const input = { dialect, form, sample };
+          const outcome = await observe(openapi, media, entry);
+          const state = { input: { Some: input }, outcome };
+
+          trace.push(
+            { action: "run", args: [input], state },
+            { action: "reset", args: [], state: initial }
+          );
+        }
+      }
+    }
+
+    expect(trace).toHaveLength(267);
+    await expect(checkAllTransitions("encodings", trace)).resolves.toBe(266);
+  });
+});
