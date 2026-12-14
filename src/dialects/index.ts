@@ -20,30 +20,42 @@ import { fields, methods, supportsMethod } from "./positions.ts";
 
 const securityRequirements = z.array(entriesOf(z.array(z.string())));
 
-function copyExtension(value: JsonValue): ExtensionValue {
-  if (Array.isArray(value)) {
-    return Object.freeze(value.map(copyExtension));
+function extensionReader() {
+  const copies = new WeakMap<object, ExtensionValue>();
+
+  function copy(value: JsonValue): ExtensionValue {
+    if (!Array.isArray(value) && !isRecord(value)) {
+      return value;
+    }
+
+    const cached = copies.get(value);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const result = Object.freeze(
+      Array.isArray(value)
+        ? value.map(copy)
+        : Object.fromEntries(
+            Object.entries(value).map(([key, item]) => [key, copy(item)])
+          )
+    );
+
+    copies.set(value, result);
+
+    return result;
   }
 
-  if (isRecord(value)) {
-    return Object.freeze(
+  return (operation: Raw) =>
+    Object.freeze(
       Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [key, copyExtension(item)])
+        Object.entries(operation)
+          .filter(([key]) => key.startsWith("x-"))
+          .map(([key, value]) => [key, copy(value)])
       )
     );
-  }
-
-  return value;
 }
-
-const extensions = (operation: Raw) =>
-  Object.freeze(
-    Object.fromEntries(
-      Object.entries(operation)
-        .filter(([key]) => key.startsWith("x-"))
-        .map(([key, value]) => [key, copyExtension(value)])
-    )
-  );
 
 const securityFor = (
   graph: Graph,
@@ -206,6 +218,7 @@ const operationsFor = (
   graph: Graph,
   path: string,
   entry: NodeRef,
+  extensions: ReturnType<typeof extensionReader>,
   report: Report
 ): Operation[] => {
   const result: Operation[] = [];
@@ -279,6 +292,7 @@ export const normalise = (graph: Graph, report: Report): ApiModel => {
   );
 
   const paths = graph.child(root, "paths");
+  const extensions = extensionReader();
   const operations: Operation[] = [];
 
   for (const key of Object.keys(fields(paths))) {
@@ -298,7 +312,7 @@ export const normalise = (graph: Graph, report: Report): ApiModel => {
       });
     }
 
-    operations.push(...operationsFor(graph, path, entry, report));
+    operations.push(...operationsFor(graph, path, entry, extensions, report));
   }
 
   return { graph, schemas, operations };
