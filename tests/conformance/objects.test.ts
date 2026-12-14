@@ -29,7 +29,10 @@ async function validators(policy: (typeof policies)[keyof typeof policies]) {
       ...policy,
     },
     Named: {
-      properties: { tag: { const: "ok" }, x: { type: "string" } },
+      properties: {
+        tag: { anyOf: [{ const: "ok" }, { minimum: 2 }] },
+        x: { type: "string" },
+      },
       required: ["tag"],
     },
     Both: { allOf: [patterns, named], unevaluatedProperties: false },
