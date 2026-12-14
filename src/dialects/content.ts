@@ -80,7 +80,7 @@ const declaresJson = (schema: Raw) => {
 function matchesSchema(
   graph: Graph,
   schema: NodeRef,
-  matches: (keywords: Raw) => boolean
+  matches: (keywords: Raw, node: NodeRef) => boolean
 ) {
   const queue = [schema];
   const seen = new Set<string>();
@@ -100,7 +100,7 @@ function matchesSchema(
 
     const keywords = graph.dialect === "3.1" || !isString(ref) ? data : {};
 
-    if (matches(keywords)) {
+    if (matches(keywords, node)) {
       return true;
     }
 
@@ -114,14 +114,31 @@ function matchesSchema(
   return false;
 }
 
-export const media = (graph: Graph, type: string, schema?: NodeRef): Media => {
-  const binary =
-    schema !== undefined &&
-    (graph.dialect === "3.1"
-      ? !isJsonMediaType(type) && matchesSchema(graph, schema, hasBinaryFormat)
-      : hasBinaryFormat(fields(follow(graph, schema, "schemas").node)));
+export const isOpaqueBinary = (graph: Graph, schema: NodeRef) =>
+  !matchesSchema(
+    graph,
+    schema,
+    (data, node) =>
+      node.value === false ||
+      hasBinaryFormat(data) ||
+      ["not", "allOf", "anyOf", "oneOf"].some((key) => data[key] !== undefined)
+  );
 
-  return { type, ...(schema && { schema }), ...(binary && { binary }) };
+export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
+  if (graph.dialect !== "3.1" && isBinaryMediaType(type)) {
+    return { type, schema, binary: true };
+  }
+
+  if (schema.value === undefined) {
+    return { type };
+  }
+
+  const binary =
+    graph.dialect === "3.1"
+      ? !isJsonMediaType(type) && matchesSchema(graph, schema, hasBinaryFormat)
+      : hasBinaryFormat(fields(follow(graph, schema, "schemas").node));
+
+  return { type, schema, ...(binary && { binary }) };
 };
 
 const responseMedia = (graph: Graph, item: Media): Media => {
@@ -165,11 +182,7 @@ const contentOf = (graph: Graph, node: NodeRef, request = false) => {
       return { type, schema, encoding: graph.child(entry, "encoding") };
     }
 
-    const item = media(
-      graph,
-      type,
-      schema.value === undefined ? undefined : schema
-    );
+    const item = media(graph, type, schema);
 
     if (
       request &&
