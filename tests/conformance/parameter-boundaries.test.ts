@@ -60,6 +60,42 @@ describe("generated parameter boundaries", () => {
     }
   });
 
+  it("requires own array indices even without schema constraints", async () => {
+    const send = await transport("3.1.2", [
+      {
+        suffix: "/{v}",
+        parameters: [
+          { in: "path", name: "v", required: true, schema: {} },
+          { in: "header", name: "v", schema: true },
+          { in: "cookie", name: "v", schema: {} },
+        ],
+      },
+    ]);
+
+    const present = { v: ["", "ok"] };
+    const input = { path: present, headers: present, cookies: present };
+    const { request, cookies } = await send(0, input);
+    expect(request?.url).toBe("https://wire.test/op0/,ok");
+    expect(request?.headers.get("v")).toBe(",ok");
+    expect(cookies).toStrictEqual({ v: ["", "ok"] });
+
+    const sparse: string[] = [];
+    sparse[1] = "ok";
+    const inherited: string[] = [];
+    inherited[1] = "ok";
+    const get = vi.fn<() => string>(() => "secret");
+    Object.setPrototypeOf(inherited, Object.defineProperty([], 0, { get }));
+
+    for (const key of Object.keys(input)) {
+      for (const v of [inherited, sparse, [undefined, "ok"]]) {
+        const result = await send(0, { ...input, [key]: { v } });
+        expect(result).toStrictEqual({ hooks: "" });
+      }
+    }
+
+    expect(get).not.toHaveBeenCalled();
+  });
+
   it("keeps non-JSON content as a single text value", async () => {
     const send = await transport(
       "3.1.2",
