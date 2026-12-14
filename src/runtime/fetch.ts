@@ -104,7 +104,7 @@ export interface ClientOptions {
   authorize?: (context: SecurityContext) => Credentials | Promise<Credentials>;
   applyCookies?: (
     url: URL,
-    cookies: Readonly<Record<string, string>>,
+    cookies: Readonly<Record<string, string | readonly string[]>>,
     headers: Headers
   ) => void;
 }
@@ -1129,18 +1129,18 @@ const parameterFields = ([name, value]: WireField, omitUndefined: boolean) => {
   };
 };
 
-const delimiter = (style = "simple", header = false) => {
+const delimiter = (style = "simple", raw = false) => {
   switch (style) {
     case "pipeDelimited": {
-      return "|";
+      return raw ? "|" : "%7C";
     }
 
     case "spaceDelimited": {
-      return " ";
+      return raw ? " " : "%20";
     }
 
     case "tabDelimited": {
-      return header ? "\t" : "%09";
+      return raw ? "\t" : "%09";
     }
 
     default: {
@@ -1148,6 +1148,9 @@ const delimiter = (style = "simple", header = false) => {
     }
   }
 };
+
+const matrixField = (name: string, text: string) =>
+  text === "" ? `;${name}` : `;${name}=${text}`;
 
 const simpleParameter = (
   { in: location, style, explode = false }: ParameterPlan,
@@ -1161,7 +1164,7 @@ const simpleParameter = (
 
   if (matrix && explode) {
     return fields
-      .map(([key, item]) => `;${encode(key)}=${encode(item)}`)
+      .map(([key, item]) => matrixField(encode(key), encode(item)))
       .join("");
   }
 
@@ -1178,7 +1181,7 @@ const simpleParameter = (
   );
 
   if (matrix) {
-    return `;${encode(name)}=${text}`;
+    return matrixField(encode(name), text);
   }
 
   return label ? `.${text}` : text;
@@ -1195,10 +1198,10 @@ const namedParameters = (
   },
   { name, isObject, fields }: ReturnType<typeof parameterFields>
 ): [string, string][] => {
+  const raw = location === "cookie" || location === "formData";
+
   const encode = (item: string) =>
-    location === "cookie" || location === "formData"
-      ? item
-      : encodeParameter(item, allowReserved);
+    raw ? item : encodeParameter(item, allowReserved);
 
   if (isObject) {
     if (style === "deepObject") {
@@ -1214,22 +1217,18 @@ const namedParameters = (
         name,
         fields
           .flatMap(([key, item]) => [encode(key), encode(item)])
-          .join(delimiter(style, location === "formData")),
+          .join(delimiter(style, raw)),
       ],
     ];
   }
 
   const items = fields.map(([, item]) => encode(item));
 
-  if (location === "cookie" && explode) {
-    return [[name, items.join(`&${name}=`)]];
-  }
-
   if (explode) {
     return items.map((item) => [name, item]);
   }
 
-  return [[name, items.join(delimiter(style, location === "formData"))]];
+  return [[name, items.join(delimiter(style, raw))]];
 };
 
 const appendPath = (url: URL, path: string) => {
@@ -1310,6 +1309,20 @@ function requestParameter(
   return undefined;
 }
 
+type CookieMap = Map<string, string | string[]>;
+
+function appendCookie(cookies: CookieMap, key: string, value: string) {
+  const previous = cookies.get(key);
+
+  if (previous === undefined) {
+    cookies.set(key, value);
+  } else if (isString(previous)) {
+    cookies.set(key, [previous, value]);
+  } else {
+    previous.push(value);
+  }
+}
+
 const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
   if (!/^https?:\/\//iu.test(base)) {
     throw new TypeError(
@@ -1319,7 +1332,7 @@ const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
 
   const url = new URL(base);
   const headers = new Headers();
-  const cookies = new Map<string, string>();
+  const cookies: CookieMap = new Map();
   const query: string[] = [];
 
   const fields = {
@@ -1348,7 +1361,7 @@ const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
     } else {
       for (const [key, text] of namedParameters(parameter, field)) {
         if (location === "cookie") {
-          cookies.set(key, text);
+          appendCookie(cookies, key, text);
         } else {
           query.push(`${encodeValue(key)}=${text}`);
         }
@@ -1401,7 +1414,7 @@ const authorizeRequest = async (
   config: ClientOptions,
   context: SecurityContext,
   headers: Headers,
-  cookies: Map<string, string>,
+  cookies: CookieMap,
   signal?: AbortSignal
 ) => {
   const alternatives = context.security.map((requirement) =>

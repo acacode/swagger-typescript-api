@@ -808,7 +808,7 @@ describe("Fetch client", () => {
           headers.set(
             "Cookie",
             Object.entries(cookies)
-              .map(([k, v]) => `${k}=${v}`)
+              .map(([k, v]) => `${k}=${z.string().parse(v)}`)
               .join("; ")
           );
         },
