@@ -78,6 +78,41 @@ function field(target: Target, text: string, sibling: string) {
   return target === "Last" ? [sibling, text] : text;
 }
 
+function* submissions(target: Target, bound: string) {
+  const sibling = bound === "AtLeast4" ? samples.Long : samples.Short;
+
+  for (const [supplied, text] of Object.entries(samples)) {
+    const original = field(target, text, sibling);
+    const input = { target, bound, supplied, captured: supplied };
+    yield { input, body: { x: original } };
+
+    if (!Array.isArray(original)) {
+      continue;
+    }
+
+    const index = target === "First" ? 0 : 1;
+
+    for (const [captured, next] of Object.entries(samples)) {
+      if (supplied === captured) {
+        continue;
+      }
+
+      let reads = 0;
+
+      const x = Object.defineProperty([...original], index, {
+        get() {
+          reads += 1;
+          assert.isAtMost(reads, 2);
+
+          return reads === 1 ? text : next;
+        },
+      });
+
+      yield { input: { ...input, captured }, body: { x } };
+    }
+  }
+}
+
 // Invert the exact bytes. Never apply line-ending conversion in the observer.
 const values = new Map(
   Object.entries(samples).map(([key, text]) => [text, key])
@@ -135,7 +170,7 @@ describe("Form field line breaks", () => {
     ["3.1.2", false],
     ["3.1.2", true],
   ] as const)(
-    "validates supplied and transmitted values in %s (styled = %s)",
+    "validates supplied, captured and transmitted values in %s (styled = %s)",
     async (version, styled) => {
       const cases = operations(version, styled);
       const send = await transport(version, cases);
@@ -145,12 +180,7 @@ describe("Form field line breaks", () => {
       ];
 
       for (const [index, { target, bound }] of cases.entries()) {
-        const sibling = bound === "AtLeast4" ? samples.Long : samples.Short;
-
-        for (const [value, text] of Object.entries(samples)) {
-          const input = { target, bound, value };
-          const body = { x: field(target, text, sibling) };
-
+        for (const { input, body } of submissions(target, bound)) {
           const { request, hooks } = await send(
             index,
             { body },
@@ -172,7 +202,7 @@ describe("Form field line breaks", () => {
         }
       }
 
-      await expect(checkAllTransitions("linebreaks", trace)).resolves.toBe(170);
+      await expect(checkAllTransitions("linebreaks", trace)).resolves.toBe(410);
     }
   );
 });
