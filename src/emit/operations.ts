@@ -88,6 +88,40 @@ function payload(
   return unknownType;
 }
 
+function requestContentType(type: string) {
+  const mime = mediaType(type);
+
+  if (!/^(?:[a-z\d!#$&^_.+-]+|\*)\/\*$/u.test(mime)) {
+    return literal(type);
+  }
+
+  const string = () => f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
+  const flags = ts.TokenFlags.None;
+  const head = mime === "*/*" ? "" : mime.slice(0, -1);
+  const spans = [];
+
+  if (!head) {
+    spans.push(
+      f.createTemplateLiteralTypeSpan(
+        string(),
+        f.createTemplateMiddle("/", "/", flags)
+      )
+    );
+  }
+
+  spans.push(
+    f.createTemplateLiteralTypeSpan(
+      string(),
+      f.createTemplateTail("", "", flags)
+    )
+  );
+
+  return f.createTemplateLiteralTypeNode(
+    f.createTemplateHead(head, head, flags),
+    spans
+  );
+}
+
 function requestType(
   compiler: SchemaCompiler,
   op: Operation,
@@ -132,14 +166,35 @@ function requestType(
 
     const [single] = variants;
 
-    if (variants.length > 1) {
+    const infer =
+      variants.length === 1 &&
+      single !== undefined &&
+      mediaType(single.type).endsWith("/*");
+
+    if (variants.length > 1 || infer) {
       return () => {
         const branches = variants.map((v) =>
           object(
-            prop("contentType", true, literal(v.type)),
+            prop("contentType", true, requestContentType(v.type)),
             describe(prop("body", true, v.build()), body.description)
           )
         );
+
+        if (infer) {
+          branches.push(
+            object(
+              prop("contentType", false, never()),
+              prop(
+                "body",
+                true,
+                f.createIntersectionTypeNode([
+                  single.build(),
+                  f.createTypeReferenceNode("Blob"),
+                ])
+              )
+            )
+          );
+        }
 
         if (!body.required) {
           branches.push(
