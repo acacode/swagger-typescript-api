@@ -18,10 +18,13 @@ const {
 
 const styles = new Map(parameterStyles);
 
-// Accept the modern locations and ranges in legacy documents as well.
 export const isParameterLocation = (
+  graph: Graph,
   value: JsonValue | undefined
-): value is Parameter["in"] => isString(value) && styles.has(value);
+): value is Parameter["in"] =>
+  isString(value) &&
+  styles.has(value) &&
+  !(graph.dialect === "2.0" && value === "cookie");
 
 export const isParameterStyle = (location: Parameter["in"], value: JsonValue) =>
   isString(value) && styles.get(location)?.includes(value) === true;
@@ -37,9 +40,11 @@ export const methods = [...new Set(Object.values(dialectMethods).flat())];
 export const supportsMethod = (graph: Graph, method: string) =>
   dialectMethods[graph.dialect].includes(method);
 
-// A Swagger form groups independent parameter nodes, each with its own source URI.
 export interface VirtualNode extends NodeRef {
+  // A Swagger form groups independent parameter nodes, each with its own source URI.
   readonly children?: ReadonlyMap<string, VirtualNode>;
+  // Keep authored constraints distinct from implicit parameter validation.
+  readonly declaredSchema?: Raw;
 }
 
 export interface Position {

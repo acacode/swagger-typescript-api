@@ -1,4 +1,4 @@
-import { isBoolean, isString } from "../input/values.ts";
+import { isBoolean, isRecord, isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Operation, Parameter, Report } from "../ir.ts";
 import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
@@ -81,7 +81,7 @@ export function swaggerStyle(graph: Graph, node: NodeRef) {
   return { style, explode: collectionFormat === "multi", itemStyles };
 }
 
-const schemaFor = (graph: Graph, node: NodeRef) => {
+const schemaFor = (graph: Graph, node: NodeRef): VirtualNode => {
   const data = fields(node);
 
   if (data["schema"] !== undefined) {
@@ -92,8 +92,75 @@ const schemaFor = (graph: Graph, node: NodeRef) => {
     return { ...node, value: { ...data, type: "string", format: "binary" } };
   }
 
+  // Swagger 2.0 permits empty query and form values only by explicit opt-in.
+  const named = data["in"] === "query" || data["in"] === "formData";
+  const unbounded = data["minLength"] === undefined || data["minLength"] === 0;
+
+  if (
+    data["type"] === "string" &&
+    named &&
+    data["allowEmptyValue"] !== true &&
+    unbounded
+  ) {
+    return { ...node, declaredSchema: data, value: { ...data, minLength: 1 } };
+  }
+
   return node;
 };
+
+function checkDeclaration(graph: Graph, node: NodeRef, report: Report) {
+  const data = fields(node);
+  const { in: location, required, allowEmptyValue } = data;
+
+  for (const key of ["required", "allowEmptyValue"]) {
+    if (data[key] !== undefined && !isBoolean(data[key])) {
+      throw new GenerationError(
+        "INPUT_PARAMETER",
+        `Expected a boolean for ${key}.`,
+        graph.child(node, key).location
+      );
+    }
+  }
+
+  const swagger = graph.dialect === "2.0";
+
+  if (
+    allowEmptyValue !== undefined &&
+    location !== "query" &&
+    !(swagger && location === "formData")
+  ) {
+    throw new GenerationError(
+      "INPUT_PARAMETER",
+      `allowEmptyValue is only valid on ${swagger ? "query and formData" : "query"} parameters.`,
+      graph.child(node, "allowEmptyValue").location
+    );
+  }
+
+  if (location === "path" && required !== true) {
+    report({
+      code: "INPUT_PARAMETER",
+      severity: "warning",
+      message: "Treating this path parameter as required.",
+      source: graph.child(node, "required").location,
+    });
+  }
+
+  if (swagger && location !== "body") {
+    let parent = node;
+
+    while (fields(parent)["type"] === "array") {
+      parent = graph.child(parent, "items");
+
+      if (!isRecord(parent.value)) {
+        throw new GenerationError(
+          "INPUT_PARAMETER",
+          "Expected an Items Object for a Swagger array.",
+          parent.location
+        );
+      }
+    }
+  }
+}
 
 function checkParameterFields(
   graph: Graph,
@@ -102,7 +169,7 @@ function checkParameterFields(
 ) {
   const data = fields(node);
 
-  for (const key of ["style", "explode", "allowReserved", "allowEmptyValue"]) {
+  for (const key of ["style", "explode", "allowReserved"]) {
     const value = data[key];
 
     if (value === undefined) {
@@ -117,14 +184,11 @@ function checkParameterFields(
       );
     };
 
-    if (data["content"] !== undefined && key !== "allowEmptyValue") {
+    if (data["content"] !== undefined) {
       invalid(`Cannot use ${key} with parameter content.`);
     }
 
-    if (
-      (key === "allowReserved" || key === "allowEmptyValue") &&
-      location !== "query"
-    ) {
+    if (key === "allowReserved" && location !== "query") {
       invalid(`${key} is only valid on query parameters.`);
     }
 
@@ -329,7 +393,12 @@ const swaggerBody = (
 
 const ignoredHeaders = new Set(["accept", "authorization", "content-type"]);
 
-const merged = (graph: Graph, path: NodeRef, operation: NodeRef) => {
+const merged = (
+  graph: Graph,
+  path: NodeRef,
+  operation: NodeRef,
+  report: Report
+) => {
   const result = new Map<string, ReturnType<typeof follow>>();
 
   for (const origin of [path, operation]) {
@@ -339,8 +408,11 @@ const merged = (graph: Graph, path: NodeRef, operation: NodeRef) => {
       continue;
     }
 
+    const seen = new Set<string>();
+
     for (const key of Object.keys(group.value)) {
-      const parameter = follow(graph, graph.child(group, key), "parameters");
+      const entry = graph.child(group, key);
+      const parameter = follow(graph, entry, "parameters");
       const { in: location, name } = fields(parameter.node);
 
       let normalised = name;
@@ -353,7 +425,19 @@ const merged = (graph: Graph, path: NodeRef, operation: NodeRef) => {
         }
       }
 
-      result.set(JSON.stringify([location, normalised]), parameter);
+      const identity = JSON.stringify([location, normalised]);
+
+      if (seen.has(identity)) {
+        throw new GenerationError(
+          "INPUT_PARAMETER",
+          "Duplicate parameter name and location in the same list.",
+          entry.location
+        );
+      }
+
+      checkDeclaration(graph, parameter.node, report);
+      seen.add(identity);
+      result.set(identity, parameter);
     }
   }
 
@@ -371,7 +455,7 @@ export const inputs = (
   const form = new Map<string, NodeRef>();
   const swagger = graph.dialect === "2.0";
 
-  for (const { node, ...docs } of merged(graph, path, operation)) {
+  for (const { node, ...docs } of merged(graph, path, operation, report)) {
     const data = fields(node);
     const { name, in: location } = data;
 
@@ -391,7 +475,7 @@ export const inputs = (
       }
 
       form.set(name, node);
-    } else if (isParameterLocation(location)) {
+    } else if (isParameterLocation(graph, location)) {
       parameters.push({
         name,
         in: location,
@@ -403,7 +487,7 @@ export const inputs = (
       throw new GenerationError(
         "INPUT_PARAMETER",
         "Unknown parameter location.",
-        node.location
+        graph.child(node, "in").location
       );
     }
   }

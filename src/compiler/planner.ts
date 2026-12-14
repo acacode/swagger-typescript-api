@@ -1,3 +1,4 @@
+import type { VirtualNode } from "../dialects/positions.ts";
 import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import type {
   ApiModel,
@@ -600,6 +601,18 @@ export class Planner {
     };
   }
 
+  private warnConstraints(node: VirtualNode, schema: Raw) {
+    const declared = node.declaredSchema ?? schema;
+
+    const unsupported = constraints.filter(
+      (key) => declared[key] !== undefined && declared[key] !== false
+    );
+
+    if (unsupported.length > 0) {
+      this.warn(node, `TypeScript cannot enforce ${unsupported.join(", ")}.`);
+    }
+  }
+
   lower(
     node: NodeRef,
     direction: Direction,
@@ -683,13 +696,7 @@ export class Planner {
       return "never";
     }
 
-    const unsupported = constraints.filter(
-      (key) => schema[key] !== undefined && schema[key] !== false
-    );
-
-    if (unsupported.length > 0) {
-      this.warn(node, `TypeScript cannot enforce ${unsupported.join(", ")}.`);
-    }
+    this.warnConstraints(node, schema);
 
     if (
       role === undefined &&
