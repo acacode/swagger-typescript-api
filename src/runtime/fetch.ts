@@ -1289,8 +1289,9 @@ function parameterFields(
   };
 }
 
-const matrixField = (name: string, text: string) =>
-  text === "" ? `;${name}` : `;${name}=${text}`;
+// RFC 6570 §3.2.1 omits the equals sign for empty pairs outside form expansion.
+const nonFormPair = (name: string, text: string) =>
+  text === "" ? name : `${name}=${text}`;
 
 const simpleParameter = (
   { in: location, style, explode = false }: ParameterPlan,
@@ -1304,14 +1305,14 @@ const simpleParameter = (
 
   if (matrix && explode) {
     return fields
-      .map(([key, item]) => matrixField(encode(key), encode(item)))
+      .map(([key, item]) => `;${nonFormPair(encode(key), encode(item))}`)
       .join("");
   }
 
   const parts = isObject
     ? fields.flatMap(([key, item]) =>
         explode
-          ? [`${encode(key)}=${encode(item)}`]
+          ? [nonFormPair(encode(key), encode(item))]
           : [encode(key), encode(item)]
       )
     : fields.map(([, item]) => encode(item));
@@ -1321,7 +1322,7 @@ const simpleParameter = (
   );
 
   if (matrix) {
-    return matrixField(encode(name), text);
+    return `;${nonFormPair(encode(name), text)}`;
   }
 
   return label ? `.${text}` : text;
