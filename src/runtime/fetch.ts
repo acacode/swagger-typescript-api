@@ -2068,11 +2068,20 @@ function requestPart(
   return undefined;
 }
 
-function wireKind(part: Part | undefined, value: WireField[1]) {
-  if (part?.style !== undefined) {
-    return "style";
+function partStyle(part: Part | undefined, value: WireField[1]) {
+  if (part?.style !== "form") {
+    return part?.style;
   }
 
+  // Scalars and exploded arrays already use ordinary form entries.
+  if (part.explode === false) {
+    return isContainer(value) ? "form" : undefined;
+  }
+
+  return isRecord(value) ? "members" : undefined;
+}
+
+function wireKind(part: Part | undefined, value: WireField[1]) {
   if ((!part || part.unrestricted === true) && value instanceof Blob) {
     return "binary";
   }
@@ -2262,10 +2271,8 @@ function multipartBody(
   ) => {
     // An exploded form object emits only its members. Deep object names
     // include the parent as well as the member.
-    const hidden =
-      part?.style === "form" && part.explode !== false && isRecord(value);
-
-    const key = hidden ? name : multipartText(name);
+    const key =
+      partStyle(part, value) === "members" ? name : multipartText(name);
 
     if (logical.has(key)) {
       throw new TypeError(`Conflicting multipart field ${name}`);
@@ -2556,13 +2563,18 @@ function partChanged(
   after: Part | undefined,
   value: WireField[1]
 ) {
+  const style = partStyle(before, value);
+
   if (
     (before?.repeated === true) !== (after?.repeated === true) ||
-    before?.style !== after?.style ||
-    before?.explode !== after?.explode ||
+    style !== partStyle(after, value) ||
     before?.itemStyles?.join(",") !== after?.itemStyles?.join(",")
   ) {
     return true;
+  }
+
+  if (style !== undefined) {
+    return false;
   }
 
   const changed = (item: WireField[1]) => {
@@ -2573,7 +2585,15 @@ function partChanged(
     }
 
     if (kind === "binary" && item instanceof Blob) {
-      return !matchesFile(item.type, after?.contentTypes);
+      const types = after?.contentTypes;
+
+      // Fetch defaults an untyped file to application/octet-stream.
+      // Ranges and choices still require a concrete type from the caller.
+      if (!item.type && types) {
+        return types.length !== 1 || types[0] !== "application/octet-stream";
+      }
+
+      return !matchesFile(item.type, types);
     }
 
     const fallback = kind === "json" ? "application/json" : plainText;
