@@ -7,6 +7,7 @@ import {
 import type { Position } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef } from "../ir.ts";
+import { dynamicGraph } from "./dynamic-graph.ts";
 import { resourceUri } from "./resources.ts";
 import { isString } from "./values.ts";
 
@@ -182,5 +183,14 @@ export function schemaResources(graph: Graph) {
   const scopeId = (node: NodeRef, section: string) =>
     scopes.get(`${section}:${node.id}`)?.root.id;
 
-  return { indexSchemaPositions, documentScope, scopeId, destination };
+  const bindDynamic = () =>
+    dynamicGraph(graph, (node) => scopes.get(`schemas:${node.id}`)?.anchors);
+
+  return {
+    indexSchemaPositions,
+    documentScope,
+    scopeId,
+    destination,
+    bindDynamic,
+  };
 }
