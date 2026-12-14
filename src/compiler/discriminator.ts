@@ -46,7 +46,10 @@ const tagValue = (
   property: string
 ): string | undefined => {
   for (const { node } of conjuncts(graph, source)) {
-    const values = finite(graph, graph.child(node, "properties", property));
+    const values = finite(
+      graph,
+      graph.child(node, "properties", property)
+    )?.filter(({ value }) => value !== null);
 
     if (values?.length === 1 && isString(values[0]?.value)) {
       return values[0].value;
