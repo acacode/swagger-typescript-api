@@ -21,16 +21,15 @@ interface ValidationField {
   validator: string;
 }
 
+const fieldValidator = ({ required, validator }: ValidationField) =>
+  required ? `z.nonoptional(${validator})` : `z.optional(${validator})`;
+
 function objectSchema(fields: ValidationField[], additional?: string | false) {
-  const properties = fields.map(({ name, required, validator }) => {
-    if (name === "__proto__") {
-      return '["__proto__"]: z.unknown()';
-    }
-
-    const value = required ? validator : `z.optional(${validator})`;
-
-    return `[${JSON.stringify(name)}]: ${value}`;
-  });
+  const properties = fields.map((field) =>
+    field.name === "__proto__"
+      ? '["__proto__"]: z.unknown()'
+      : `[${JSON.stringify(field.name)}]: ${fieldValidator(field)}`
+  );
 
   const method = additional === false ? "strictObject" : "object";
   let object = `z.${method}({${properties.join(",")}})`;
@@ -41,7 +40,7 @@ function objectSchema(fields: ValidationField[], additional?: string | false) {
 
   // Zod skips __proto__ in both declared fields and catchall validation.
   const proto = fields.find(({ name }) => name === "__proto__");
-  const rule = proto?.validator ?? additional;
+  const rule = proto ? fieldValidator(proto) : additional;
 
   const inherited = fields.some(({ name }) =>
     Object.hasOwn(Object.prototype, name)
