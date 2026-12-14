@@ -97,15 +97,12 @@ const binaryWire = (wire: Wire) =>
   wire === "binary" || wire === "opaque" || wire === "file";
 
 function binaryMaxLength({ wire, graph, schema }: WireContext) {
-  // OAS 3.0 can share an untyped length constraint between a binary
-  // allOf member and a JSON string through the same reference.
-  const legacy =
-    graph.dialect === "3.0" &&
-    (schema["type"] === undefined || schema["format"] === "binary");
+  // A form predicate and a JSON string can share an untyped constraint.
+  // The octet check only runs when the actual value is a Blob.
+  const legacy = graph.dialect === "3.0" && schema["format"] === "binary";
+  const applies = schema["type"] === undefined || legacy || binaryWire(wire);
 
-  return graph.dialect !== "2.0" && (legacy || binaryWire(wire))
-    ? schema["maxLength"]
-    : undefined;
+  return graph.dialect !== "2.0" && applies ? schema["maxLength"] : undefined;
 }
 
 const shouldDeclareDictionary = ({ value }: NodeRef) =>
