@@ -54,6 +54,55 @@ async function download(
   return reply.body;
 }
 
+const binary = { type: "string", format: "binary" };
+const object = { type: "object" };
+
+const inherited = {
+  type: "object",
+  properties: { toString: { type: "string" } },
+};
+
+async function rawExchange(schema: JsonValue) {
+  const type = "application/octet-stream";
+  const content = { [type]: { schema } };
+
+  const source = doc({
+    openapi: "3.1.0",
+    paths: {
+      "/reports": {
+        post: {
+          operationId: "exchange",
+          requestBody: { content },
+          responses: { "200": { description: "Echo", content } },
+        },
+      },
+    },
+  });
+
+  const directory = await temporaryClientDirectory();
+  await writeFiles(await pets({ source }), { directory });
+
+  const { createClient } = await vi.importActual<{
+    createClient: (options: ClientOptions) => {
+      reports: { exchange: (input: { body?: Blob }) => Promise<Reply> };
+    };
+  }>(pathToFileURL(join(directory, "index.ts")).href);
+
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async (input, init) =>
+      new Response(await new Request(input, init).arrayBuffer(), {
+        headers: { "Content-Type": type },
+      })
+  );
+
+  const { exchange } = createClient({
+    baseUrl: "https://reports.example",
+    fetch,
+  }).reports;
+
+  return { fetch, exchange };
+}
+
 const textField = (name: string) => ({
   schema: {
     type: "object",
@@ -163,50 +212,37 @@ describe("Response representations", () => {
     );
   });
 
-  it.each([{ not: {} }, { allOf: [false] }])(
-    "checks raw requests and responses against %j",
-    async (constraint) => {
-      const schema = { type: "string", format: "binary", ...constraint };
-      const content = { "application/octet-stream": { schema } };
+  it.each([
+    { ...binary, not: {} },
+    { ...binary, allOf: [false] },
+    object,
+    inherited,
+  ])("rejects raw requests and responses for %j", async (schema) => {
+    const { exchange, fetch } = await rawExchange(schema);
 
-      const source = doc({
-        openapi: "3.1.0",
-        paths: {
-          "/reports": {
-            post: {
-              operationId: "exchange",
-              requestBody: { content },
-              responses: { "200": { description: "Blocked", content } },
-            },
-          },
-        },
-      });
+    await expect(exchange({ body: new Blob() })).rejects.toThrow(
+      "Invalid request body"
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    const { body } = await exchange({});
+    expect(body.kind).toBe("invalid");
+  });
 
-      const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source }), { directory });
+  it.each([
+    { oneOf: [binary, object] },
+    { oneOf: [binary, inherited] },
+    { ...binary, not: object },
+  ])("keeps a file distinct from an object for %j", async (schema) => {
+    const { exchange } = await rawExchange(schema);
+    const bytes = Uint8Array.of(0, 255, 26);
+    const { body } = await exchange({ body: new Blob([bytes]) });
 
-      const { stdout } = await runExample(
-        directory,
-        `
-          import assert from "node:assert/strict";
-          import {createClient} from "./index.ts";
-          let sent = 0;
-          const {exchange} = createClient({
-            baseUrl: "https://example.test",
-            async fetch() {
-              sent++;
-              return new Response("bytes", {headers: {"Content-Type": "application/octet-stream"}});
-            },
-          }).reports;
-          await assert.rejects(exchange({body: new Blob()}), /Invalid request body/);
-          assert.equal(sent, 0);
-          console.log((await exchange({})).body.kind);
-        `
-      );
-
-      expect(stdout.trim()).toBe("invalid");
+    if (body.kind !== "decoded" || !(body.data instanceof Blob)) {
+      throw new Error("Expected file bytes");
     }
-  );
+
+    await expect(body.data.arrayBuffer()).resolves.toStrictEqual(bytes.buffer);
+  });
 
   it.each([
     ["image/*", "image/png"],
