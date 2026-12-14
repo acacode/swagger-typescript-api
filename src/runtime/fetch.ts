@@ -191,12 +191,41 @@ function parseValue<T>(
 
 const validation = { int64: false, collectProperties: false };
 
+// Only unconditional validators can establish an int64 for a sibling schema.
+const probing = new WeakSet<object>();
+
+const isProbe = (value: DecodedBody["data"]) =>
+  (Array.isArray(value) || isRecord(value)) && probing.has(value);
+
 // Keep the token until validation determines whether this field is an int64.
 class JsonNumber {
   // Exclusions and exclusive unions compare candidates against the same JSON token.
-  static token(value: RequestInput["body"]): RequestInput["body"] {
-    if (isBigInt(value)) {
+  static token(
+    value: RequestInput["body"],
+    probe = false
+  ): RequestInput["body"] {
+    const token = JsonNumber.copy(value, probe);
+
+    if (probe && token !== value && (Array.isArray(token) || isRecord(token))) {
+      probing.add(token);
+    }
+
+    return token;
+  }
+
+  private static copy(
+    value: RequestInput["body"],
+    probe: boolean
+  ): RequestInput["body"] {
+    if (
+      isBigInt(value) ||
+      (probe && isNumber(value) && Number.isSafeInteger(value))
+    ) {
       return new JsonNumber(Number(value), String(value));
+    }
+
+    if (probe && value instanceof JsonNumber && value.shared === undefined) {
+      return new JsonNumber(value.value, value.source);
     }
 
     if (!validation.int64 || !(Array.isArray(value) || isRecord(value))) {
@@ -214,7 +243,7 @@ class JsonNumber {
     let copy: object | undefined;
 
     for (const [key, item] of Object.entries(value)) {
-      const token = JsonNumber.token(item);
+      const token = JsonNumber.token(item, probe);
 
       if (!Object.is(token, item)) {
         copy ??= items ? [...items] : { ...value };
@@ -236,6 +265,10 @@ class JsonNumber {
     );
 
     return z.transform((value, context) => {
+      if (isProbe(value)) {
+        return value;
+      }
+
       const token = JsonNumber.token(value);
       const match = parseValue(choices, token, context);
 
@@ -253,9 +286,21 @@ class JsonNumber {
     return value instanceof JsonNumber ? value.value : value;
   }
 
+  static numeric(ordinary: z.ZodMiniType, exact?: z.ZodMiniType) {
+    return z.transform((value, context) => {
+      if (value instanceof JsonNumber && value.shared !== undefined) {
+        return exact ? parseValue(exact, value.shared, context) : value.shared;
+      }
+
+      const number = JsonNumber.number(value);
+
+      return isProbe(value) ? number : parseValue(ordinary, number, context);
+    });
+  }
+
   static int64(value: RequestInput["body"]) {
     if (value instanceof JsonNumber) {
-      return value.integer();
+      return value.shared ?? value.integer();
     }
 
     return isNumber(value) && Number.isSafeInteger(value)
@@ -265,10 +310,12 @@ class JsonNumber {
 
   readonly value: number;
   readonly source: string;
+  readonly shared: bigint | undefined;
 
-  constructor(value: number, source: string) {
+  constructor(value: number, source: string, shared?: bigint) {
     this.value = value;
     this.source = source;
+    this.shared = shared;
   }
 
   integer() {
@@ -475,7 +522,7 @@ export function propertyNames(schema: z.ZodMiniType) {
 /** @public */
 export function dependentSchema(name: string, schema: z.ZodMiniType) {
   return z.transform((value, context) =>
-    isJsonObject(value) && Object.hasOwn(value, name)
+    isJsonObject(value) && !isProbe(value) && Object.hasOwn(value, name)
       ? parseValue(schema, value, context)
       : value
   );
@@ -489,7 +536,7 @@ export function unevaluatedProperties(
   return z.transform((value, context) => {
     const result = parseValue(schema, value, context);
 
-    if (context.issues.length || !isJsonObject(value)) {
+    if (context.issues.length || !isJsonObject(value) || isProbe(value)) {
       return result;
     }
 
@@ -516,7 +563,7 @@ export function unevaluatedProperties(
 function decodedData(
   data: DecodedBody["data"],
   projections: DecodedBody["data"][],
-  conflicts?: Set<number>
+  conflicts?: Set<number> | "share"
 ): DecodedBody["data"] {
   if (!validation.int64 || data instanceof Blob) {
     return data;
@@ -525,7 +572,11 @@ function decodedData(
   const integer = projections.find(isBigInt);
 
   if (integer !== undefined) {
-    if (conflicts) {
+    if (conflicts === "share") {
+      return new JsonNumber(Number(integer), String(integer), integer);
+    }
+
+    if (conflicts && !(data instanceof JsonNumber && data.shared === integer)) {
       for (const [index, projection] of projections.entries()) {
         if (isNumber(projection)) {
           conflicts.add(index);
@@ -537,7 +588,7 @@ function decodedData(
   }
 
   if (data instanceof JsonNumber) {
-    return data.value;
+    return conflicts === "share" ? data : data.value;
   }
 
   if (Array.isArray(data)) {
@@ -578,6 +629,35 @@ function decodedData(
   return data;
 }
 
+// Discover which positions are converted by a mandatory int64 schema,
+// then check every overlapping rule against the exact integer at that position.
+function dynamicIntersection(schema: z.ZodMiniType) {
+  if (!validation.int64) {
+    return schema;
+  }
+
+  return z.pipe(
+    z.transform((value) => {
+      if (isProbe(value)) {
+        return value;
+      }
+
+      const probe = JsonNumber.token(value, true);
+
+      if (probe === value) {
+        return value;
+      }
+
+      const result = schema.safeParse(probe);
+
+      return result.success
+        ? decodedData(value, [result.data], "share")
+        : value;
+    }),
+    schema
+  );
+}
+
 /** @public */
 export function conditionalSchema(
   condition: z.ZodMiniType,
@@ -585,6 +665,10 @@ export function conditionalSchema(
   otherwise: z.ZodMiniType
 ) {
   return z.transform((value, context) => {
+    if (isProbe(value)) {
+      return value;
+    }
+
     const match = condition.safeParse(JsonNumber.token(value));
 
     if (!match.success) {
@@ -643,6 +727,10 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
   );
 
   return z.transform((value, context) => {
+    if (isProbe(value)) {
+      return value;
+    }
+
     const match = parseValue(choices, value, context);
 
     if (context.issues.length) {
@@ -770,7 +858,9 @@ export function allOfSchema(...schemas: z.ZodMiniType[]) {
     }
 
     const conflicts =
-      schemas.length > 1 && validation.int64 ? new Set<number>() : undefined;
+      schemas.length > 1 && validation.int64 && !isProbe(value)
+        ? new Set<number>()
+        : undefined;
 
     let merged = decodedData(value, projections, conflicts);
 
@@ -871,7 +961,7 @@ export function objectSchema(schema: z.ZodMiniType, inherited = false) {
 /** @public */
 export function patternProperties(
   declared: z.ZodMiniType,
-  patterns: [RegExp, z.ZodMiniType, (true | z.ZodMiniType)?][],
+  patterns: [RegExp, z.ZodMiniType][],
   additional?: z.ZodMiniType
 ) {
   return z.transform((value, context) => {
@@ -886,16 +976,13 @@ export function patternProperties(
         continue;
       }
 
-      const matched = patterns.filter(([pattern]) => pattern.test(key));
-      const wide = matched.some((entry) => entry[2] === true);
-
-      const matches = matched.map(([, schema, int64]) =>
-        wide && int64 !== true && int64 !== undefined ? int64 : schema
+      const matches = patterns.flatMap(([pattern, schema]) =>
+        pattern.test(key) ? [schema] : []
       );
 
       const check =
         matches.length > 1
-          ? allOfSchema(...matches)
+          ? dynamicIntersection(allOfSchema(...matches))
           : (matches[0] ?? additional);
 
       if (check) {

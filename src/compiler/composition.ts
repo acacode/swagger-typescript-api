@@ -84,18 +84,21 @@ export function containerHint(schema: Raw) {
 }
 
 export const remainingItems = Symbol("items");
+export const matchingProperties = Symbol("patternProperties");
 export const otherProperties = Symbol("additionalProperties");
 
 type Position =
   | string
   | number
   | typeof remainingItems
+  | typeof matchingProperties
   | typeof otherProperties;
 
 export interface Composition {
   key: string;
   sharedTargets: Set<string>;
   int64: boolean;
+  dynamicRoot?: string;
   projectKeys: boolean;
   container: "array" | "object" | "mixed" | undefined;
   declared: Set<string>;
@@ -202,14 +205,14 @@ function sharedTargets(graph: Graph, layers: Layer[]) {
   return shared;
 }
 
-function* childGroups(
+function* propertyGroups(
   graph: Graph,
   layers: Layer[],
-  properties: Map<string, NodeRef[]>,
-  prefix: NodeRef[][]
+  properties: Map<string, NodeRef[]>
 ): Generator<[Position, NodeRef[]]> {
   const extras: NodeRef[] = [];
-  const items: NodeRef[] = [];
+  const dynamic: NodeRef[] = [];
+  let dictionaries = 0;
 
   for (const { node, schema } of layers) {
     const patterns = propertyPatterns(graph, node);
@@ -218,11 +221,15 @@ function* childGroups(
       ? graph.child(node, "additionalProperties")
       : undefined;
 
+    dynamic.push(...patterns.map(({ child }) => child));
+
     if (extra) {
-      extras.push(extra);
+      const group = patterns.length ? dynamic : extras;
+      group.push(extra);
     }
 
     if (extra || patterns.length > 0) {
+      dictionaries += 1;
       const local = fields(graph.child(node, "properties"));
 
       for (const [name, group] of properties) {
@@ -237,7 +244,29 @@ function* childGroups(
         group.push(...matches);
       }
     }
+  }
 
+  yield* properties;
+
+  // Only catchalls without patterns are shared unconditionally. Other
+  // overlaps depend on the key and must be resolved during validation.
+  if (dynamic.length && dictionaries > 1) {
+    yield [matchingProperties, [...dynamic, ...extras]];
+  }
+
+  yield [otherProperties, extras];
+}
+
+function* childGroups(
+  graph: Graph,
+  layers: Layer[],
+  properties: Map<string, NodeRef[]>,
+  prefix: NodeRef[][]
+): Generator<[Position, NodeRef[]]> {
+  yield* propertyGroups(graph, layers, properties);
+  const items: NodeRef[] = [];
+
+  for (const { node, schema } of layers) {
     if (isRecord(schema["items"])) {
       const item = graph.child(node, "items");
       items.push(item);
@@ -248,9 +277,7 @@ function* childGroups(
     }
   }
 
-  yield* properties;
   yield* prefix.entries();
-  yield [otherProperties, extras];
   yield [remainingItems, items];
 }
 
@@ -304,13 +331,21 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
     required.delete(name);
   }
 
+  const declared = new Set(properties.keys());
+
+  for (const name of required) {
+    if (!properties.has(name)) {
+      properties.set(name, []);
+    }
+  }
+
   return {
     rules: {
       sharedTargets: sharedTargets(graph, layers),
       int64: int64Type(layers),
       projectKeys,
       container: containerScope(graph, layers),
-      declared: new Set(properties.keys()),
+      declared,
       prefixLength: prefix.length,
       required,
       hidden: excluded,
@@ -319,26 +354,11 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
   };
 }
 
-export function composition(
+export function sharedScope(
   graph: Graph,
-  root: NodeRef,
-  schema: Raw,
-  direction: Direction,
-  companion?: NodeRef
-): Composition | undefined {
-  const overlap =
-    schema["properties"] !== undefined &&
-    schema["patternProperties"] !== undefined;
-
-  if (
-    !companion &&
-    !overlap &&
-    !hasSiblings(graph, schema) &&
-    !Array.isArray(schema["allOf"])
-  ) {
-    return undefined;
-  }
-
+  roots: NodeRef[],
+  direction: Direction
+) {
   const scopes = new Map<string, Composition>();
 
   const parents = new Map<
@@ -405,15 +425,51 @@ export function composition(
     return result;
   }
 
-  const initial = project(companion ? [root, companion] : [root]);
+  const initial = project(roots);
+  const numeric = new Set([...needed].filter((scope) => scope.int64));
+
+  for (const scope of numeric) {
+    for (const { parent } of parents.get(scope) ?? []) {
+      numeric.add(parent);
+    }
+  }
 
   // Walk back from shared fields so recursive paths are retained only when needed.
   for (const child of needed) {
     for (const { parent, position } of parents.get(child) ?? []) {
+      if (position === matchingProperties) {
+        if (!numeric.has(child) || !roots[0]) {
+          continue;
+        }
+
+        initial.dynamicRoot = roots[0].id;
+      }
+
       parent.children.set(position, child);
       needed.add(parent);
     }
   }
 
   return needed.has(initial) ? initial : undefined;
+}
+
+export function composition(
+  graph: Graph,
+  root: NodeRef,
+  schema: Raw,
+  direction: Direction
+): Composition | undefined {
+  const overlap =
+    schema["patternProperties"] !== undefined &&
+    (schema["properties"] !== undefined || schema["required"] !== undefined);
+
+  if (
+    !overlap &&
+    !hasSiblings(graph, schema) &&
+    !Array.isArray(schema["allOf"])
+  ) {
+    return undefined;
+  }
+
+  return sharedScope(graph, [root], direction);
 }
