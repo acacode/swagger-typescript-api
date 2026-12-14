@@ -320,7 +320,7 @@ describe("Request representations", () => {
         },
       });
       expect(sent[0]?.split("&")).toStrictEqual([
-        "ids=x%2By%2Ca%20%26%20b",
+        "ids=x%2By,a%20%26%20b",
         "pipes=x%2By%7Ca%20%26%20b",
         "repeated=x%2By",
         "repeated=a%20%26%20b",
