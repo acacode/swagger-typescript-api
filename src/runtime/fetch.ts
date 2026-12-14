@@ -1397,6 +1397,33 @@ function multipartResponse(
   return new Response(body, { headers });
 }
 
+function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
+  const { validator, type: contentType } = media;
+  const parsed = validator?.safeParse(text);
+
+  if (!validator || !parsed || parsed.success) {
+    return { kind: "decoded", contentType, data: text };
+  }
+
+  if (!/^\s*(?:true|false|-?\d)/u.test(text)) {
+    return { kind: "invalid", cause: parsed.error };
+  }
+
+  let scalar: unknown;
+
+  try {
+    scalar = parseJson(text);
+  } catch (error) {
+    return { kind: "invalid", cause: error };
+  }
+
+  const result = validator.safeParse(scalar);
+
+  return result.success
+    ? { kind: "decoded", contentType, data: result.data }
+    : { kind: "invalid", cause: result.error };
+}
+
 async function decodeBody(
   response: Response,
   media: ResponseMedia,
@@ -1448,7 +1475,7 @@ async function decodeBody(
       return { kind: "invalid", cause: error };
     }
   } else {
-    data = await response.text();
+    return decodeText(await response.text(), media);
   }
 
   const parsed = media.validator?.safeParse(data);
