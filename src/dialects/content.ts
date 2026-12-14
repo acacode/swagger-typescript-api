@@ -15,7 +15,7 @@ import {
   mediaType,
 } from "../runtime/fetch.ts";
 import { formEncodings } from "./encoding.ts";
-import { fields, isResponseKey } from "./positions.ts";
+import { fields, isResponseKey, schemaLayers } from "./positions.ts";
 
 export const description = ({ description: text }: Raw) =>
   isString(text) ? { description: text } : {};
@@ -159,6 +159,69 @@ export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
   return { type, schema, ...(binary && { binary }) };
 };
 
+function* eventBranches(graph: Graph, node: NodeRef, schema: Raw) {
+  for (const key of ["anyOf", "oneOf"]) {
+    for (const index of list(schema[key]).keys()) {
+      yield graph.child(node, key, index);
+    }
+  }
+
+  if (schema["if"] === undefined) {
+    return;
+  }
+
+  let condition = graph.child(node, "if");
+  let predicate = fields(condition);
+
+  while (isString(predicate["$ref"]) && Object.keys(predicate).length === 1) {
+    condition = graph.resolve(condition, predicate["$ref"]);
+    predicate = fields(condition);
+  }
+
+  if (condition.value !== false && schema["then"] !== undefined) {
+    yield graph.child(node, "then");
+  }
+
+  if (
+    schema["else"] !== undefined &&
+    (condition.value === false || Object.keys(predicate).length)
+  ) {
+    yield graph.child(node, "else");
+  }
+}
+
+function jsonEvents(graph: Graph, root: NodeRef) {
+  if (graph.dialect !== "3.1") {
+    return matchesSchema(graph, root, declaresJson);
+  }
+
+  const queue = new Map([[root.id, root]]);
+
+  for (const entry of queue.values()) {
+    const layers = [...schemaLayers(graph, entry, "allOf")];
+
+    if (
+      layers.some(
+        ({ schema }) => schema["type"] !== undefined && !declaresJson(schema)
+      )
+    ) {
+      continue;
+    }
+
+    for (const { node, schema } of layers) {
+      if (declaresJson(schema)) {
+        return true;
+      }
+
+      for (const branch of eventBranches(graph, node, schema)) {
+        queue.set(branch.id, branch);
+      }
+    }
+  }
+
+  return false;
+}
+
 const responseMedia = (graph: Graph, item: Media): Media => {
   if (mediaType(item.type) !== "text/event-stream") {
     return isBinaryMediaType(item.type) ? { ...item, binary: true } : item;
@@ -177,7 +240,7 @@ const responseMedia = (graph: Graph, item: Media): Media => {
   return {
     type,
     schema,
-    events: matchesSchema(graph, schema, declaresJson) ? "json" : "text",
+    events: jsonEvents(graph, schema) ? "json" : "text",
   };
 };
 
