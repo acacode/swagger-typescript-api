@@ -896,11 +896,13 @@ function responseMedia(media: readonly ResponseMedia[], header: string) {
   }
 
   const actual = mediaParameters(header);
+  const implicitUtf8 = isJsonMediaType(type) && !actual.has("charset");
   const patterns = [type, `${type.split("/", 1)[0]}/*`, "*/*"];
 
   for (const pattern of patterns) {
     let best;
     let count = -1;
+    let usedDefault = false;
 
     for (const item of media) {
       if (mediaType(item.type) !== pattern) {
@@ -908,13 +910,21 @@ function responseMedia(media: readonly ResponseMedia[], header: string) {
       }
 
       const required = mediaParameters(item.type);
+      const useDefault = implicitUtf8 && required.get("charset") === "utf-8";
+
+      if (useDefault) {
+        required.delete("charset");
+      }
+
+      const exactTie = required.size === count && usedDefault && !useDefault;
 
       if (
-        required.size > count &&
+        (required.size > count || exactTie) &&
         [...required].every(([key, value]) => actual.get(key) === value)
       ) {
         best = item;
         count = required.size;
+        usedDefault = useDefault;
       }
     }
 
