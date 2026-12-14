@@ -1,0 +1,135 @@
+// JSON Schema Core §§10.2 and 11.3. Only successful branches evaluate
+// a property. A fallback applies to the remaining keys in that instance.
+// OAS 3.1.2 Encoding Object and multipart Media Types determine each part.
+type Guard =
+    | Flag
+    | Presence
+
+type Fallback =
+    | Omitted
+    | ObjectValue
+    | Raw
+
+type Value =
+    | Pair
+    | Record
+    | File
+    | Text
+    | Nil
+
+type Part =
+    | Enabled
+    | Disabled
+    | First
+    | Second
+    | Json
+    | Bytes
+    | Plain
+
+struct Input {
+    guard: Guard,
+    active: Bool,
+    fallback: Fallback,
+    value: Value,
+}
+
+impl Input {
+    fn parts(self) -> Seq<Part> {
+        if self.active {
+            if self.value == Pair { [Enabled, First, Second] } else { [] }
+        } else {
+            // The client's undeclared fields can carry a string or a Blob.
+            let field = match self.value {
+                File => if self.fallback != ObjectValue { [Bytes] } else { [] },
+                Text => if self.fallback == Omitted { [Plain] } else { [] },
+                Record => if self.fallback == ObjectValue { [Json] } else { [] },
+                _ => [],
+            };
+            if self.guard == Flag && field != [] { [field[0], Disabled] } else { field }
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    auth: Bool,
+    sent: Bool,
+    parts: Seq<Part>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, auth: false, sent: false, parts: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.input == None;
+        let parts = input.parts();
+        State { input: Some(input), auth: parts != [], sent: parts != [], parts }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.input == None;
+                any input: Input {
+                    self.run(input)
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn authorisation(self) -> Bool {
+        self.auth == self.sent
+        && match self.input {
+            None => !self.auth,
+            Some(i) => {
+                let fallback = match i.fallback {
+                    Raw => i.value == File,
+                    ObjectValue => i.value == Record,
+                    Omitted => i.value in {Text, File},
+                };
+                self.auth == (if i.active { i.value == Pair } else { fallback })
+            },
+        }
+    }
+
+    fn representation(self) -> Bool {
+        (!self.sent ==> self.parts == [])
+        && match self.input {
+            None => true,
+            Some(i) => self.sent
+            ==> (
+                if i.value == Pair {
+                    self.parts == [Enabled, First, Second]
+                } else {
+                    self.parts.len() == (if i.guard == Presence { 1 } else { 2 })
+                    && (self.parts[0] == Json) == (i.value == Record)
+                    && (self.parts[0] == Bytes) == (i.value == File)
+                    && (self.parts[0] == Plain) == (i.value == Text)
+                    && (i.guard == Flag ==> self.parts[1] == Disabled)
+                }
+            ),
+        }
+    }
+}
+
+model branches {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::authorisation,
+        State::representation,
+    ];
+    deadlock = false;
+}
