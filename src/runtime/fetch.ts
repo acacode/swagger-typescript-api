@@ -1722,7 +1722,11 @@ function formJson(value: WireField[1]) {
   return { text, value: parseJson(text) };
 }
 
-function formField(field: WireField, encoding?: FormEncodings[string] | Part) {
+function formField(
+  field: WireField,
+  target: "query" | "formData",
+  encoding?: FormEncodings[string] | Part
+) {
   const [name, value] = field;
   const pairs: [string, string][] = [];
 
@@ -1774,7 +1778,7 @@ function formField(field: WireField, encoding?: FormEncodings[string] | Part) {
     pairs:
       styled && pairs.length
         ? namedParameters(
-            { ...encoding, in: "formData" },
+            { ...encoding, in: target },
             { name, isObject, fields: pairs }
           )
         : pairs,
@@ -1794,17 +1798,19 @@ function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
       continue;
     }
 
-    const result = formField(field, encoding);
+    // OpenAPI styles escape components before joining. Swagger collections
+    // and content-based fields are encoded as a whole.
+    const target =
+      isRecord(encoding) && !encoding.itemStyles ? "query" : "formData";
+
+    const result = formField(field, target, encoding);
 
     if (result.pairs.length) {
       projected.push([name, result.value]);
     }
 
     for (const [key, text] of result.pairs) {
-      const item = encodeParameter(
-        text,
-        isRecord(encoding) && encoding.allowReserved
-      );
+      const item = target === "query" ? text : encodeValue(text);
 
       encoded.push(`${encodeValue(key)}=${item}`);
     }
@@ -1863,7 +1869,7 @@ function appendStyled(
     throw new TypeError(`Expected flat multipart values for ${name}`);
   }
 
-  const result = formField(field, part);
+  const result = formField(field, "formData", part);
 
   for (const [key, item] of result.pairs) {
     if (key !== name && (names.has(key) || form.has(key))) {
