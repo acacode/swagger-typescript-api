@@ -327,7 +327,7 @@ describe("Fetch client", () => {
     );
 
     expect(message.url).toBe(
-      "https://example.test/api/pets;ids=1;ids=a%2Fb/.name=x%2Cy.count=0?colour=red,0,blue,1&filter%5Bactive%5D=true&tags=1|2&size=3%204&tuple=5%096&link=https://a.test/1"
+      "https://example.test/api/pets;ids=1;ids=a%2Fb/.name=x%2Cy.count=0?colour=red,0,blue,1&filter%5Bactive%5D=true&tags=1%7C2&size=3%204&tuple=5%096&link=https://a.test/1"
     );
     expect(message.headers.get("X-Filter")).toBe("low=1,high=3");
   });
@@ -780,10 +780,11 @@ describe("Fetch client", () => {
         security,
         parameters: [
           { in: "cookie", name: "locale", required: true },
+          { in: "cookie", name: "id", required: true },
           { in: "query", name: "q", required: true },
         ],
       },
-      { cookies: { locale: "ja" }, query: { q: "a b" } },
+      { cookies: { locale: "ja", id: ["a", "b"] }, query: { q: "a b" } },
       {
         authorize(context) {
           expect(context).toMatchObject({
