@@ -493,6 +493,55 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     }
   );
 
+  it.each(["anyOf", "oneOf"])(
+    "isolates the %s file choice from its typed sibling",
+    async (keyword) => {
+      const text = { properties: { x: { type: "string" } } };
+      const limit = { $anchor: "Bound", properties: { x: { maxLength: 3 } } };
+      const ref = { $ref: "#Bound" };
+      const wrapper = { $anchor: "Indirect", allOf: [ref] };
+      const joined = { ...text, allOf: [ref] };
+
+      const plans = [ref, { $ref: "#Indirect" }].flatMap((alias) =>
+        [true, false].map((first) => {
+          const choice = { [keyword]: first ? [alias, text] : [text, alias] };
+
+          return operation({
+            ...form,
+            required: ["flag", "x"],
+            if: { properties: { flag: { const: true } } },
+            ...branch("then", first ? choice : joined),
+            else: first ? joined : choice,
+          });
+        })
+      );
+
+      const definitions = operation({ ...form, $defs: { limit, wrapper } });
+      const send = await transport("3.1.2", [...plans, definitions]);
+
+      for (const index of plans.keys()) {
+        for (const active of [true, false]) {
+          const enabled = index % 2 === 0 ? active : !active;
+
+          const submit = async (x: string | Blob) =>
+            await send(index, { body: { flag: enabled, x } });
+
+          const { request } = await submit("hi");
+          assert.isDefined(request);
+          const fields = await parts(request);
+          const marker = enabled ? "Enabled" : "Disabled";
+          expect(fields.map(observe)).toStrictEqual([marker, "Plain"]);
+
+          const upload = await submit(file);
+          const result = upload.request ? await parts(upload.request) : [];
+          expect(result.map(observe)).toStrictEqual(
+            active ? [marker, "Bytes"] : []
+          );
+        }
+      }
+    }
+  );
+
   it("keeps the raw default for other keys matched by a shared limit", async () => {
     const schema = {
       type: "object",
