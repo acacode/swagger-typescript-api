@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from "vitest";
+import * as z from "zod/mini";
 
 import { generateApi, writeFiles } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
@@ -348,20 +349,36 @@ describe("Form request validation", () => {
 
   it("checks the captured bytes against a limit on the normalised name", async () => {
     const name = "a\nb";
+    const target = "a\r\nb";
 
     const schema = {
       type: "object",
-      properties: { "a\r\nb": { maxLength: 1 } },
+      properties: { [target]: { maxLength: 1 } },
     };
 
     const send = await transport("3.1.2", [requestBody({ schema })]);
 
-    const file = Object.defineProperty(new Blob(["é"]), "size", { value: 1 });
-    const body = { [name]: file };
+    const input = (value: string) => ({
+      body: {
+        [name]: Object.defineProperty(new Blob([value]), "size", { value: 1 }),
+      },
+    });
 
     await expect(
-      send(0, { body }, "Invalid request body")
+      send(0, input("é"), "Invalid request body", (error) => {
+        assert.instanceOf(error.cause, z.core.$ZodError);
+        expect(error.cause.issues).toMatchObject([
+          { code: "custom", path: [target] },
+        ]);
+      })
     ).resolves.toStrictEqual({ hooks: "" });
+
+    const { request } = await send(0, input("x"));
+    assert.isDefined(request);
+    const fields = await parts(request);
+    expect(fields.map((part) => [part.name, [...part.bytes]])).toStrictEqual([
+      ["a%0D%0Ab", [120]],
+    ]);
   });
 
   it("checks packed object keys before joining them into a multipart value", async () => {

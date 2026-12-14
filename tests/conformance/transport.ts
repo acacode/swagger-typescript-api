@@ -60,45 +60,22 @@ interface Capture {
 
 type Input = Parameters<typeof request>[2];
 
-// Only the request diagnostics exercised by the conformance cases count as
-// pre-authorisation rejections. A TypeError from a getter must still fail.
-const encodingErrors = [
-  /^Missing (?:path|header|query|cookie) parameter \w+$/u,
-  /^Missing array item for \w+$/u,
-  /^Expected text for query parameter \w+$/u,
-  /^Expected flat (?:deepObject|pipeDelimited|spaceDelimited) values for \w+$/u,
-  /^Cannot encode null in [\w+]+ without JSON$/u,
-  /^Expected at least one multipart value for [\w+]+$/u,
-  /^Expected a file for [\w+]+$/u,
-  /^Expected a file of type \w+\/[\w*.+/;,="\\ -]+ for [\w+]+$/u,
-  /^No multipart representation for [\w+]+$/u,
-  /^Multipart representation changed for \w+$/u,
-  /^Unsupported multipart encoding for \w+$/u,
-  /^Conflicting multipart representations for \w+$/u,
-  /^Expected a concrete request content type$/u,
-  /^Duplicate content type parameter \w+$/u,
-  /^Unsupported request charset for \w+\/[\w.+-]+; [\w;=" -]+$/u,
-];
-
 function isRejection(error: TypeError, allowed?: string) {
-  const { message, cause } = error;
-
-  if (allowed !== undefined && allowed !== message) {
+  if (allowed === undefined || error.message !== allowed) {
     return false;
   }
 
   if (
-    /^Invalid (?:request body|(?:path|header|query|cookie) parameter \w+)$/u.test(
-      message
+    /^Invalid (?:request body|(?:path|header|query|cookie) parameter .*)$/su.test(
+      allowed
     )
   ) {
+    const { cause } = error;
+
     return cause instanceof z.core.$ZodError && cause.issues.length > 0;
   }
 
-  return (
-    allowed !== undefined ||
-    encodingErrors.some((pattern) => pattern.test(message))
-  );
+  return true;
 }
 
 type CreateClient = (options: ClientOptions) => {
