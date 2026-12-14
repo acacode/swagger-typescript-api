@@ -1,9 +1,23 @@
 import { describe, expect, it } from "vitest";
 
 import { objectCases, observe } from "./objects.ts";
-import { checkAllStates } from "./trace.ts";
+import { checkAllStates, checkTypes } from "./trace.ts";
 
 describe("Object evaluation", () => {
+  it("rejects a partial parse argument even with a complete state", async () => {
+    const [sample] = await objectCases();
+
+    if (!sample) {
+      throw new Error("Missing initial input");
+    }
+
+    const event = observe(sample, "parse");
+
+    await expect(
+      checkTypes("objects", [{ ...event, args: [{ x: sample.input.x }] }])
+    ).rejects.toThrow(/missing.*xid/u);
+  });
+
   it.each([
     { name: "fresh frozen inputs" },
     { name: "one mutable object", reused: {} },
