@@ -6,7 +6,11 @@ import type {
   GenerateOptions,
   OperationView,
 } from "./api/contracts.ts";
-import type { ParameterPlan, SecurityRequirement } from "./runtime/fetch.ts";
+import type {
+  FormEncodings,
+  ParameterPlan,
+  SecurityRequirement,
+} from "./runtime/fetch.ts";
 
 export type JsonValue = JSONType;
 
@@ -52,6 +56,7 @@ export interface Media {
   type: string;
   schema?: NodeRef;
   encoding?: NodeRef;
+  urlEncoded?: FormEncodings;
   binary?: boolean;
   events?: "text" | "json";
 }

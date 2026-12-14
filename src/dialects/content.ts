@@ -10,6 +10,7 @@ import type {
   ResponseInfo,
 } from "../ir.ts";
 import { isBinaryMediaType, mediaType } from "../runtime/fetch.ts";
+import { formEncodings } from "./encoding.ts";
 import { fields, isResponseKey } from "./positions.ts";
 
 export const description = ({ description: text }: Raw) =>
@@ -149,7 +150,21 @@ const contentOf = (graph: Graph, node: NodeRef, request = false) => {
       return { type, schema, encoding: graph.child(entry, "encoding") };
     }
 
-    return media(graph, type, schema.value === undefined ? undefined : schema);
+    const item = media(
+      graph,
+      type,
+      schema.value === undefined ? undefined : schema
+    );
+
+    if (
+      request &&
+      mediaType(type) === "application/x-www-form-urlencoded" &&
+      fields(entry)["encoding"] !== undefined
+    ) {
+      item.urlEncoded = formEncodings(graph, graph.child(entry, "encoding"));
+    }
+
+    return item;
   });
 };
 
