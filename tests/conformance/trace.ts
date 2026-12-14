@@ -27,10 +27,10 @@ export interface Observation {
   readonly state: object;
 }
 
-export async function checkTrace(name: string, events: readonly Observation[]) {
+export async function checkTrace(name: string, ...traces: Observation[][]) {
   const directory = await temporaryDirectory();
   const spec = `spec/${name}.spock`;
-  const lines = events.map((event) => JSON.stringify(event));
+  const lines = traces.flat().map((event) => JSON.stringify(event));
 
   // Spock treats null as a wildcard. Its field coverage is per trace.
   const { stdout } = await execute("spock", ["types", spec]);
@@ -56,14 +56,13 @@ ${lines.join(",\n")}
     consumer,
   ]);
 
-  await expect(events).toConformTo(spec, coverage);
+  for (const events of traces) {
+    await expect(events).toConformTo(spec, coverage);
+  }
 }
 
-export async function checkAllStates(
-  name: string,
-  events: readonly Observation[]
-) {
-  await checkTrace(name, events);
+export async function checkAllStates(name: string, ...traces: Observation[][]) {
+  await checkTrace(name, ...traces);
 
   const { stdout } = await execute("spock", [
     "check",
@@ -76,10 +75,19 @@ export async function checkAllStates(
   ]);
 
   const report = z
-    .object({ distinct: z.int().positive() })
+    .object({
+      outcome: z.object({ kind: z.literal("ok") }),
+      unchecked: z.tuple([]),
+      distinct: z.int().positive(),
+      generated: z.int().positive(),
+    })
     .parse(JSON.parse(stdout));
 
-  const observed = new Set(events.map(({ state }) => JSON.stringify(state)));
+  const observed = new Set(
+    traces.flat().map(({ state }) => JSON.stringify(state))
+  );
 
   expect(observed.size).toBe(report.distinct);
+
+  return report;
 }

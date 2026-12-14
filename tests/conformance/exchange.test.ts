@@ -93,14 +93,11 @@ function* replies() {
   }
 }
 
-async function exchange(
-  createClient: CreateClient,
-  events: Observation[],
-  body: bigint,
-  present: boolean,
-  { status, revision, value }: ServerReply
-) {
+async function exchanges(createClient: CreateClient, nextBody: bigint) {
+  const events: Observation[] = [{ action: "init", args: [], state: initial }];
   let state: State = initial;
+  let server: ServerReply;
+  let present: boolean;
 
   function step(action: string, fields: Partial<State>, ...args: JsonValue[]) {
     state = { ...state, ...fields };
@@ -119,11 +116,16 @@ async function exchange(
       headers.set("Cookie", `sid=${cookies["sid"]}`);
     },
     async fetch(message) {
+      const { status, revision, value } = server;
       const request = new Request(message);
+      const text = await request.text();
+      const sent = BigInt(text);
 
       const wire = {
-        sent: amount(BigInt(await request.text())),
-        json: request.headers.get("Content-Type") === "application/json",
+        sent: amount(sent),
+        json:
+          request.headers.get("Content-Type") === "application/json" &&
+          text === String(sent),
         authenticated: request.headers.get("Cookie") === "sid=test",
         status,
         revision,
@@ -139,35 +141,53 @@ async function exchange(
     },
   });
 
-  const input = amount(body);
-  step("submit", { input: { Some: input } }, input);
+  async function submit(
+    body: bigint,
+    credentials: boolean,
+    response: ServerReply
+  ) {
+    state = initial;
+    present = credentials;
+    server = response;
+    const input = amount(body);
+    step("submit", { input: { Some: input } }, input);
 
-  try {
-    const reply = await client.totals.save({ body });
+    try {
+      const reply = await client.totals.save({ body });
 
-    const result = {
-      status: reply.status,
-      ok: reply.ok,
-      branch: `Status${reply.match}`,
-      revision: reply.headers.get("X-Revision"),
-      body:
-        reply.body.kind === "decoded"
-          ? { decoded: amount(reply.body.data) }
-          : reply.body.kind,
-    };
+      const result = {
+        status: reply.status,
+        ok: reply.ok,
+        branch: `Status${reply.match}`,
+        revision: reply.headers.get("X-Revision"),
+        body:
+          reply.body.kind === "decoded"
+            ? { decoded: amount(reply.body.data) }
+            : reply.body.kind,
+      };
 
-    step("resolve", { outcome: { Reply: result } });
-  } catch (error) {
-    if (!(error instanceof TypeError)) {
-      throw error;
+      step("resolve", { outcome: { Reply: result } });
+    } catch (error) {
+      if (!(error instanceof TypeError)) {
+        throw error;
+      }
+
+      step("reject", { outcome: error.name });
     }
-
-    step("reject", { outcome: error.name });
   }
+
+  for (const reply of replies()) {
+    for (const body of amounts.keys()) {
+      await submit(nextBody, false, reply);
+      await submit(body, true, reply);
+    }
+  }
+
+  return events;
 }
 
 describe("generated client conformance", () => {
-  it("checks int64 exchanges against the Spock model", async () => {
+  it("covers every int64 exchange transition on a reused client", async () => {
     const directory = await temporaryClientDirectory();
     await writeFiles(await pets({ source }), { directory });
 
@@ -175,21 +195,22 @@ describe("generated client conformance", () => {
       createClient: CreateClient;
     }>(pathToFileURL(join(directory, "index.ts")).href);
 
-    const events: Observation[] = [
-      { action: "init", args: [], state: initial },
-    ];
-
-    for (const body of amounts.keys()) {
-      for (const present of [true, false]) {
-        for (const reply of replies()) {
-          await exchange(createClient, events, body, present, reply);
-        }
-      }
-    }
-
-    expect(events.filter(({ action }) => action === "submit")).toHaveLength(
-      108
+    const traces = await Promise.all(
+      [...amounts.keys()].map(
+        async (nextBody) => await exchanges(createClient, nextBody)
+      )
     );
-    await checkAllStates("exchange", events);
+
+    const { generated } = await checkAllStates("exchange", ...traces);
+
+    const steps = new Set(
+      traces.flatMap((trace) =>
+        trace.map((step, index) =>
+          JSON.stringify([trace[index - 1]?.state, step])
+        )
+      )
+    );
+
+    expect(steps.size).toBe(generated);
   });
 });
