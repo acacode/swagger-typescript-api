@@ -1509,7 +1509,10 @@ const mediaParameters = (header: string) => {
 
 type ResponseMedia = RequestPlan["responses"][number]["media"][number];
 
-function responseMedia(media: readonly ResponseMedia[], header: string) {
+function matchMedia<T extends { type: string }>(
+  media: readonly T[],
+  header: string
+) {
   const type = mediaType(header);
 
   if (!type) {
@@ -1569,7 +1572,7 @@ function appendFile(
   if (
     !types ||
     (value.type &&
-      responseMedia(
+      matchMedia(
         types.map((type) => ({ type })),
         value.type
       ))
@@ -1866,20 +1869,51 @@ async function readMultipart(
   return Object.fromEntries(fields);
 }
 
+const mediaName = /[\dA-Za-z][\dA-Za-z!#$&^_.+-]*/u.source;
+const parameterToken = /[\dA-Za-z!#$%&'*+.^_\u0060|~-]+/u.source;
+
+const quotedValue = /"(?:[\t !#-[\]-~\u0080-\u00FF]|\\[\t -~\u0080-\u00FF])*"/u
+  .source;
+
+const concreteMedia = new RegExp(
+  `^${mediaName}/${mediaName}(?:[ \\t]*;[ \\t]*${parameterToken}=(?:${parameterToken}|${quotedValue}))*$`,
+  "u"
+);
+
 const selectMedia = (
   plan: NonNullable<RequestPlan["body"]>,
-  contentType: string | undefined
+  contentType: string | undefined,
+  body: RequestInput["body"]
 ) => {
-  const selected =
-    plan.media.length === 1
-      ? plan.media[0]
-      : plan.media.find((item) => item.type === contentType);
+  const single = plan.media.length === 1 ? plan.media[0] : undefined;
 
-  if (!selected) {
-    throw new TypeError("Choose a declared request contentType");
+  if (!plan.media.some(({ type }) => mediaType(type).includes("*"))) {
+    const fixed =
+      single ?? plan.media.find((item) => item.type === contentType);
+
+    if (!fixed) {
+      throw new TypeError("Choose a declared request contentType");
+    }
+
+    return fixed;
   }
 
-  return selected;
+  const type =
+    contentType === undefined && single && body instanceof Blob
+      ? body.type
+      : contentType;
+
+  if (isString(type) && concreteMedia.test(type)) {
+    const selected = matchMedia(plan.media, type);
+
+    if (selected) {
+      return { ...selected.media, type };
+    }
+  }
+
+  throw new TypeError(
+    "Choose a concrete request contentType matching a declared media type"
+  );
 };
 
 const requestBody = (
@@ -1894,7 +1928,12 @@ const requestBody = (
     return null;
   }
 
-  const { type, validator, form, urlEncoded } = selectMedia(plan, contentType);
+  const { type, validator, form, urlEncoded } = selectMedia(
+    plan,
+    contentType,
+    body
+  );
+
   const media = mediaType(type);
   const label = "request body";
   validateInput(validator?.safeParse(body, jsonErrors), label);
@@ -2245,7 +2284,7 @@ async function decodeResponse(
   }
 
   const match =
-    branch && responseMedia(branch.media, headers.get("content-type") ?? "");
+    branch && matchMedia(branch.media, headers.get("content-type") ?? "");
 
   return {
     ...result,
