@@ -31,7 +31,8 @@ type Hooks =
 struct Input {
     target: Target,
     bound: Bound,
-    value: Value,
+    supplied: Value,
+    captured: Value,
 }
 
 // JSON Schema Validation 2020-12 §§6.3.1–2. In these ASCII samples each
@@ -63,10 +64,14 @@ impl State {
     action submit(self, input: Input) -> State {
         require self.hooks == Idle;
         require input.target != File || input.bound != AtLeast4;
+        // An array getter can change between validation and item expansion.
+        require input.supplied == input.captured || input.target in {First, Last};
         let text = input.target in {Scalar, First, Last};
-        let projected = if text && input.value in {Cr, Lf} { CrLf } else { input.value };
-        // Client policy checks both values before consulting credentials.
-        let valid = accepts(input.bound, input.value) && accepts(input.bound, projected);
+        let projected = if text && input.captured in {Cr, Lf} { CrLf } else { input.captured };
+        // Line break conversion must not rescue an invalid captured item.
+        let valid = accepts(input.bound, input.supplied)
+        && accepts(input.bound, input.captured)
+        && accepts(input.bound, projected);
         let sibling = if input.bound == AtLeast4 { Long } else { Short };
         let values = if !valid {
             []
@@ -104,8 +109,9 @@ impl State {
                 let preserved = i.target in {Json, UrlEncoded, File};
                 let allowed = match i.bound {
                     Open => true,
-                    AtMost3 => i.value == Short || (preserved && i.value in {Cr, Lf}),
-                    AtLeast4 => i.value in {Long, CrLf},
+                    AtMost3 => i.supplied in {Short, Cr, Lf}
+                    && (i.captured == Short || (preserved && i.captured in {Cr, Lf})),
+                    AtLeast4 => i.supplied in {Long, CrLf} && i.captured in {Long, CrLf},
                 };
                 self.hooks == (if allowed { Sent } else { Rejected })
                 && (self.values != []) == allowed
@@ -126,9 +132,9 @@ impl State {
                     ==> self.values[1 - index] == (if i.bound == AtLeast4 { Long } else { Short })
                 )
                 && match i.target {
-                    Json | UrlEncoded | File => self.values[index] == i.value,
-                    _ => match i.value {
-                        Short | Long => self.values[index] == i.value,
+                    Json | UrlEncoded | File => self.values[index] == i.captured,
+                    _ => match i.captured {
+                        Short | Long => self.values[index] == i.captured,
                         _ => self.values[index] == CrLf,
                     },
                 }
