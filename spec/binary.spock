@@ -1,0 +1,155 @@
+// OAS 3.0.4 and 3.1.2 §4.4.2 Working with Binary Data. A declared
+// maxLength counts octets of each raw value, excluding MIME framing.
+// Rejecting before authorisation and reporting invalid replies are client policy.
+type Bound =
+    | Unbounded
+    | Zero
+    | Two
+
+type Place =
+    | Body
+    | Part
+    | First
+    | Last
+
+type Sample =
+    | Empty
+    | Byte
+    | Double
+    | Triple
+
+struct Input {
+    bound: Bound,
+    place: Place,
+    upload: Sample,
+    download: Sample,
+}
+
+impl Input {
+    fn values(self, sample: Sample) -> Seq<Sample> {
+        let other = if self.bound == Zero { Empty } else { Byte };
+        match self.place {
+            First => [sample, other],
+            Last => [other, sample],
+            _ => [sample],
+        }
+    }
+
+    fn permits(self, values: Seq<Sample>) -> Bool {
+        all i in 0..values.len() {
+            let octets = match values[i] {
+                Empty => 0,
+                Byte => 1,
+                Double => 2,
+                Triple => 3,
+            };
+            self.bound == Unbounded || octets <= (if self.bound == Zero { 0 } else { 2 })
+        }
+    }
+
+    fn over(self, sample: Sample) -> Bool {
+        (self.bound == Zero && sample != Empty) || (self.bound == Two && sample == Triple)
+    }
+
+    fn preserved(self, sample: Sample, values: Seq<Sample>) -> Bool {
+        let repeated = self.place in {First, Last};
+        let index = if self.place == Last { 1 } else { 0 };
+        values.len() == (if repeated { 2 } else { 1 })
+        && values[index] == sample
+        && (repeated ==> values[1 - index] == (if self.bound == Zero { Empty } else { Byte }))
+    }
+}
+
+type Result =
+    | Idle
+    | Rejected
+    | Invalid
+    | Decoded(Seq<Sample>)
+
+struct State {
+    input: Option<Input>,
+    auth: Bool,
+    sent: Seq<Sample>,
+    result: Result,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, auth: false, sent: [], result: Idle }
+    }
+
+    action exchange(self, input: Input) -> State {
+        require self.input == None;
+        let request = input.values(input.upload);
+        let response = input.values(input.download);
+        let auth = input.permits(request);
+        let result = if !auth {
+            Rejected
+        } else if input.permits(response) {
+            Decoded(response)
+        } else {
+            Invalid
+        };
+        State { input: Some(input), auth, sent: if auth { request } else { [] }, result }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.input == None;
+                any bound: Bound,
+                place: Place,
+                upload: Sample,
+                download: Sample {
+                    self.exchange(Input { bound, place, upload, download })
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn before_auth(self) -> Bool {
+        match self.input {
+            None => !self.auth && self.sent == [] && self.result == Idle,
+            Some(i) => {
+                let reject = i.over(i.upload);
+                (self.auth == !reject)
+                && ((self.result == Rejected) == reject)
+                && (if reject { self.sent == [] } else { i.preserved(i.upload, self.sent) })
+            },
+        }
+    }
+
+    fn decode(self) -> Bool {
+        match self.input {
+            None => self.result == Idle,
+            Some(i) => match self.result {
+                Idle => false,
+                Rejected => !self.auth,
+                Invalid => self.auth && i.over(i.download),
+                Decoded(values) => self.auth
+                && !i.over(i.download)
+                && i.preserved(i.download, values),
+            },
+        }
+    }
+}
+
+model binary {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::before_auth,
+        State::decode,
+    ];
+    deadlock = false;
+}
