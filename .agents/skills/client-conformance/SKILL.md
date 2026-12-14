@@ -1,6 +1,6 @@
 ---
 name: client-conformance
-description: Check changes to JSON Schema object evaluation, generated Fetch exchanges or file publication against the Spock models and the TypeScript implementation.
+description: Checks the TypeScript implementation against the Spock models when JSON Schema object evaluation, generated Fetch exchanges or file publication change. Covers Vitest trace failures and replaying Tear counterexamples.
 ---
 
 # Client conformance
@@ -24,12 +24,12 @@ The object model uses valid patterns. For changes to `propertyGroups` in `src/co
 
 ## Run the checks
 
-Use `git submodule update --init`, `mise install` and `bun install --frozen-lockfile` in a new checkout. Run `mise run conformance`. The task installs Z3. Tool versions are pinned in `mise.toml` and `package.json`.
+In a new checkout, run `git submodule update --init`, `mise install` and `bun install --frozen-lockfile`. Run `mise run conformance` to install Z3 and run the models, Tear and the Vitest conformance suite. Tool versions are pinned in `mise.toml` and `package.json`.
 
 - `bun run test:models` with Z3 on `PATH` checks formatting, explores the three finite state spaces and proves safety by induction. Inspect the summaries for all three models and any unchecked or unknown obligations.
 - `bun run test tests/conformance` checks concrete observations against `spock types` and `spock trace` through Vitest. Preserve full states and explicit option tags in `tests/conformance/trace.ts`. A null observation is a wildcard. Run all 405 object states with both frozen inputs and a reused object. The 85 HTTP states and 201 transitions cover the two signed 64-bit limits, one overflow, cookie credentials, two header values and three statuses.
 - `bun run test:tear` generates file histories. On failure, prefix the printed replay command with `bun run` and append `--twice`. Add the reduced steps to `tests/conformance/publication.test.ts`.
-- Run `bun run test:exhaustive` after changing object evaluation, file publication or either observer. The object test in `tests/exhaustive/objects.test.ts` reuses the input across 164,025 ordered pairs. Check for stale keys when a property changes from valid to invalid.
+- Run `bun run test:exhaustive` separately after changing object evaluation, file publication or either observer. The object test in `tests/exhaustive/objects.test.ts` reuses the input across 164,025 ordered pairs. Check for stale keys when a property changes from valid to invalid.
 - The test in `tests/exhaustive/publication.test.ts` checks all 10,224 transitions from 639 observed states, using one shortest history per state. A publish action observes one call with a possible failure before a manifest rename, file installation or stale-file removal. The model assumes one writer, two paths and fresh replacement identities. It excludes concurrent edits, aliases, identity reuse and failures inside an individual filesystem operation.
 
 ## Investigate a counterexample
