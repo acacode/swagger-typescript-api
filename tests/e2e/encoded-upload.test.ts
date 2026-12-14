@@ -254,12 +254,20 @@ describe("Encoded uploads", () => {
       openapi: "3.1.2",
       paths: {
         "/image": upload("image", { "image/png": { schema: value } }),
+        "/empty": upload("empty", { "image/png": { schema: {} } }),
+        "/raw": upload("raw", { "application/octet-stream": {} }),
+        "/any": upload("anyFile", { "application/pdf": { schema: true } }),
+        "/named": upload("named", {
+          "image/png": { schema: { $ref: "#/components/schemas/File" } },
+        }),
         "/text": upload("text", {
           "image/png": { schema: { ...value, type: "string" } },
         }),
         "/data": upload("data", { "application/json": { schema: value } }),
       },
-      components: { schemas: { Value: { maxLength: 2 } } },
+      components: {
+        schemas: { Value: { maxLength: 2 }, File: { description: "Image" } },
+      },
     });
 
     await expect(
@@ -267,6 +275,13 @@ describe("Encoded uploads", () => {
         await pets({ source }),
         `
           type Raw = Assert<Equal<api.ImageInput["body"], Blob>>;
+          type Empty = Assert<Equal<api.EmptyInput["body"], Blob>>;
+          type Omitted = Assert<Equal<api.RawInput["body"], Blob>>;
+          type AnyFile = Assert<Equal<api.AnyFileInput["body"], Blob>>;
+          type Named = Assert<Equal<api.NamedInput["body"], Blob>>;
+          const file: api.EmptyInput = { body: new Blob() };
+          // @ts-expect-error Raw bytes require a Blob even without a size limit.
+          const invalid: api.EmptyInput = { body: "text" };
           type Text = Assert<Equal<api.TextInput["body"], string>>;
           const data: api.DataInput = { body: 123 };
         `
