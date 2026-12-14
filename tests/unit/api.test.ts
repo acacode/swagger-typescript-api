@@ -412,14 +412,27 @@ describe("Public API", () => {
       writeFiles(files("link/a.ts"), { directory })
     ).rejects.toBeInstanceOf(WriteError);
 
+    const outputs = ["a.ts", "b.ts", "c.ts"];
+
     const reports = await Promise.all(
-      ["a.ts", "b.ts", "c.ts"].map(
+      outputs.map(
         async (path) =>
           await writeFiles(files(path), { directory, clean: true })
       )
     );
 
-    expect(reports.flatMap((r) => r.removed)).toHaveLength(2);
+    const removed = reports.flatMap((report) => report.removed);
+    expect(removed).toHaveLength(2);
+
+    const names = await readdir(directory);
+    const remaining = names.filter((path) => path.endsWith(".ts"));
+    expect(remaining).toHaveLength(1);
+    expect(remaining).toStrictEqual(
+      outputs.filter((path) => !removed.includes(path))
+    );
+
+    const final = await writeFiles(files(), { directory, clean: true });
+    expect(final.removed).toStrictEqual(remaining);
   });
 
   it("malformed document sections fail before any files can be written", async () => {
