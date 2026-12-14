@@ -1,12 +1,11 @@
 import { encoded, invalidMultipart as invalid } from "../dialects/encoding.ts";
 import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
-import { fields } from "../dialects/positions.ts";
-import { isRecord, list } from "../input/values.ts";
+import { fields, schemaLayers } from "../dialects/positions.ts";
+import { isRecord } from "../input/values.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import { mediaType } from "../runtime/fetch.ts";
 import type { MultipartPlan } from "../runtime/fetch.ts";
-import { conjuncts } from "./composition.ts";
 import { inferredType } from "./literals.ts";
 
 export type Wire = "form" | "part" | "json" | "binary" | "opaque";
@@ -37,30 +36,9 @@ interface Layer {
   schema: Raw;
 }
 
-function layers(graph: Graph, roots: NodeRef[]) {
-  const queue = [...roots];
-  const result = new Map<string, Layer>();
-
-  for (const root of queue) {
-    for (const layer of conjuncts(graph, root)) {
-      const { node, schema } = layer;
-
-      if (result.has(node.id)) {
-        continue;
-      }
-
-      result.set(node.id, layer);
-
-      for (const key of ["oneOf", "anyOf"]) {
-        for (const index of list(schema[key]).keys()) {
-          queue.push(graph.child(node, key, index));
-        }
-      }
-    }
-  }
-
-  return [...result.values()];
-}
+const layers = (graph: Graph, roots: NodeRef[]) => [
+  ...schemaLayers(graph, roots, "alternatives"),
+];
 
 function fieldType(entries: Layer[]) {
   let type: string | undefined;

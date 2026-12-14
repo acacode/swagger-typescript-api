@@ -11,15 +11,20 @@ const {
   methods: dialectMethods,
   traversedSections,
   positions,
-  locations,
+  parameterStyles,
   statusPattern,
   anchorPattern,
 } = dialectTables();
 
+const styles = new Map(parameterStyles);
+
 // Accept the modern locations and ranges in legacy documents as well.
 export const isParameterLocation = (
   value: JsonValue | undefined
-): value is Parameter["in"] => isString(value) && locations.includes(value);
+): value is Parameter["in"] => isString(value) && styles.has(value);
+
+export const isParameterStyle = (location: Parameter["in"], value: JsonValue) =>
+  isString(value) && styles.get(location)?.includes(value) === true;
 
 const responseCode = new RegExp(statusPattern, "u");
 export const schemaAnchor = new RegExp(anchorPattern, "u");
@@ -183,8 +188,19 @@ function children(
   }
 }
 
+const alternatives = positions.schemas.filter(([key]) =>
+  ["allOf", "anyOf", "oneOf"].includes(key)
+);
+
 const schemaPositions = {
   allOf: positions.schemas.filter(([key]) => key === "allOf"),
+  alternatives,
+  declarations: [
+    ...alternatives,
+    ...positions.schemas.filter(([key]) =>
+      ["then", "else", "dependentSchemas"].includes(key)
+    ),
+  ],
   validation: positions.schemas.filter(
     ([key]) => key !== "$defs" && key !== "definitions"
   ),
@@ -217,10 +233,10 @@ export function enclosingSchema(graph: Graph, root: NodeRef, path: string[]) {
 
 export function* schemaLayers(
   graph: Graph,
-  root: NodeRef,
+  root: NodeRef | NodeRef[],
   mode: keyof typeof schemaPositions
 ) {
-  const queue = [root];
+  const queue = Array.isArray(root) ? [...root] : [root];
   const seen = new Set<string>();
 
   for (const node of queue) {

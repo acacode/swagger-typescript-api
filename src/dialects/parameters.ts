@@ -1,4 +1,4 @@
-import { isString } from "../input/values.ts";
+import { isBoolean, isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Operation, Parameter, Report } from "../ir.ts";
 import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
@@ -9,8 +9,12 @@ import {
   mediaTypes,
   requestBody,
 } from "./content.ts";
-import { parameterStyle } from "./encoding.ts";
-import { fields, isParameterLocation } from "./positions.ts";
+import {
+  concreteParameters,
+  parameterStyle,
+  supportsQueryStyle,
+} from "./encoding.ts";
+import { fields, isParameterLocation, isParameterStyle } from "./positions.ts";
 import type { VirtualNode } from "./positions.ts";
 
 const collectionStyles = new Map([
@@ -92,16 +96,74 @@ const schemaFor = (graph: Graph, node: NodeRef) => {
   return node;
 };
 
-const parameterValue = (graph: Graph, node: NodeRef) => {
+function checkParameterFields(
+  graph: Graph,
+  node: NodeRef,
+  location: Parameter["in"]
+) {
   const data = fields(node);
 
-  if (data["content"] === undefined || graph.dialect === "2.0") {
-    return {
-      schema: schemaFor(graph, node),
-      ...(graph.dialect === "2.0"
-        ? swaggerStyle(graph, node)
-        : parameterStyle(data)),
+  for (const key of ["style", "explode", "allowReserved", "allowEmptyValue"]) {
+    const value = data[key];
+
+    if (value === undefined) {
+      continue;
+    }
+
+    const invalid = (message: string) => {
+      throw new GenerationError(
+        "INPUT_PARAMETER",
+        message,
+        graph.child(node, key).location
+      );
     };
+
+    if (data["content"] !== undefined && key !== "allowEmptyValue") {
+      invalid(`Cannot use ${key} with parameter content.`);
+    }
+
+    if (
+      (key === "allowReserved" || key === "allowEmptyValue") &&
+      location !== "query"
+    ) {
+      invalid(`${key} is only valid on query parameters.`);
+    }
+
+    if (key === "style") {
+      if (!isParameterStyle(location, value)) {
+        invalid(`Invalid style for a ${location} parameter.`);
+      }
+    } else if (!isBoolean(value)) {
+      invalid(`Expected a boolean for ${key}.`);
+    }
+  }
+}
+
+const parameterValue = (
+  graph: Graph,
+  node: NodeRef,
+  location: Parameter["in"]
+) => {
+  if (graph.dialect === "2.0") {
+    return { schema: schemaFor(graph, node), ...swaggerStyle(graph, node) };
+  }
+
+  const data = fields(node);
+
+  if (data["schema"] !== undefined && data["content"] === undefined) {
+    checkParameterFields(graph, node, location);
+    const schema = graph.child(node, "schema");
+    const style = parameterStyle(data);
+
+    if (location === "query" && !supportsQueryStyle(graph, schema, style)) {
+      throw new GenerationError(
+        "INPUT_PARAMETER",
+        `The ${style.style} style has no defined representation for this schema and explode setting.`,
+        graph.child(node, "style").location
+      );
+    }
+
+    return { schema, ...style };
   }
 
   const content = graph.child(node, "content");
@@ -119,6 +181,9 @@ const parameterValue = (graph: Graph, node: NodeRef) => {
       node.location
     );
   }
+
+  checkParameterFields(graph, node, location);
+  concreteParameters(graph.child(content, type), type, "parameter");
 
   return {
     schema: graph.child(content, type, "schema"),
@@ -318,7 +383,7 @@ export const inputs = (
         name,
         in: location,
         required: location === "path" || data["required"] === true,
-        ...parameterValue(graph, node),
+        ...parameterValue(graph, node, location),
         ...docs,
       });
     } else {
