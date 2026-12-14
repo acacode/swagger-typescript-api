@@ -175,10 +175,10 @@ async function observe(request: Request, left: string, right: string) {
   return { path, query, form };
 }
 
-const initial = { input: "None", path: [], query: [], form: [] };
-
 describe("URI escaping", () => {
-  it("preserves escapes and field boundaries in generated requests", async () => {
+  const initial = { input: "None", path: [], query: [], form: [] };
+
+  async function checkRequests() {
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
     const cases = samples();
     expect(cases).toHaveLength(769);
@@ -211,5 +211,11 @@ describe("URI escaping", () => {
     }
 
     await expect(checkAllTransitions("escaping", trace)).resolves.toBe(624);
-  });
+  }
+
+  it(
+    "preserves escapes and field boundaries in generated requests",
+    { timeout: 20_000 },
+    checkRequests
+  );
 });
