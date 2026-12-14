@@ -341,6 +341,28 @@ describe("Public API", () => {
     }
   );
 
+  it("tracks the new spelling after a case-only rename during clean", async () => {
+    const directory = await temporaryDirectory();
+    const options = { directory, clean: true };
+    await writeFiles(files("Pet.ts"), options);
+
+    await expect(writeFiles(files("pet.ts"), options)).resolves.toStrictEqual({
+      written: ["pet.ts"],
+      removed: ["Pet.ts"],
+    });
+
+    const names = await readdir(directory);
+    expect(names).toContain("pet.ts");
+    expect(names).not.toContain("Pet.ts");
+    await expect(readFile(join(directory, "pet.ts"), "utf-8")).resolves.toBe(
+      "pet.ts"
+    );
+    await expect(writeFiles(files("dog.ts"), options)).resolves.toStrictEqual({
+      written: ["dog.ts"],
+      removed: ["pet.ts"],
+    });
+  });
+
   it("preserves a manually written destination in a case-only rename", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
