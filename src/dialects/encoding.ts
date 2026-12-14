@@ -73,7 +73,9 @@ export function concreteParameters(
   } catch {
     throw new GenerationError(
       kind === "parameter" ? "INPUT_PARAMETER" : "INPUT_BODY",
-      `A ${kind} needs one concrete content type.`,
+      kind === "parameter"
+        ? "A parameter needs one concrete content type."
+        : "Each URL-encoded field choice must be a concrete content type.",
       source.location
     );
   }
@@ -155,6 +157,51 @@ export function supportsQueryStyle(
   return result !== false;
 }
 
+function* mediaChoices(value: string) {
+  let start = 0;
+
+  for (const match of value.matchAll(/"(?:[^"\\]|\\.)*"|,|$/gu)) {
+    if (match[0].startsWith('"')) {
+      continue;
+    }
+
+    // Only HTTP optional whitespace may surround a list separator.
+    yield value
+      .slice(start, match.index)
+      .replaceAll(/^[ \t]+|(?<![ \t])[ \t]+$/gu, "");
+    start = match.index + 1;
+  }
+}
+
+function formContentType(node: NodeRef, value: string) {
+  // URL-encoded fields carry no part header. All choices must use one codec.
+  const codecs = new Set<string>();
+
+  for (const type of mediaChoices(value)) {
+    const parameters = concreteParameters(node, type, "URL-encoded field");
+
+    if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
+      throw new GenerationError(
+        "INPUT_BODY",
+        "The client supports only UTF-8 for URL-encoded fields.",
+        node.location
+      );
+    }
+
+    codecs.add(isJsonMediaType(type) ? "json" : "text");
+  }
+
+  if (codecs.size > 1) {
+    throw new GenerationError(
+      "INPUT_BODY",
+      "A URL-encoded field cannot mix JSON and non-JSON content types.",
+      node.location
+    );
+  }
+
+  return codecs.has("json") ? "json" : "text";
+}
+
 export function formEncodings(
   graph: Graph,
   node: NodeRef,
@@ -208,22 +255,7 @@ export function formEncodings(
       entries.push([name, style]);
     } else if (isString(contentType)) {
       const type = graph.child(source, "contentType");
-
-      const parameters = concreteParameters(
-        type,
-        contentType,
-        "URL-encoded field"
-      );
-
-      if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
-        throw new GenerationError(
-          "INPUT_BODY",
-          "The client supports only UTF-8 for URL-encoded fields.",
-          type.location
-        );
-      }
-
-      entries.push([name, isJsonMediaType(contentType) ? "json" : "text"]);
+      entries.push([name, formContentType(type, contentType)]);
     }
   }
 
@@ -238,15 +270,8 @@ function contentTypes(node: NodeRef, value: string) {
 
   const choices = [];
   let representable = false;
-  let start = 0;
 
-  for (const match of value.matchAll(/"(?:[^"\\]|\\.)*"|,|$/gu)) {
-    if (match[0].startsWith('"')) {
-      continue;
-    }
-
-    const type = value.slice(start, match.index).trim();
-
+  for (const type of mediaChoices(value)) {
     try {
       const parameters = mediaParameters(type, "range");
 
@@ -258,8 +283,6 @@ function contentTypes(node: NodeRef, value: string) {
     } catch {
       invalidMultipart(node, "Invalid multipart content type.");
     }
-
-    start = match.index + 1;
   }
 
   if (!representable) {
