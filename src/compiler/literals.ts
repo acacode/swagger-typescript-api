@@ -115,12 +115,59 @@ export const acceptsAll = (constraint: JsonValue | undefined): boolean =>
   constraint === true ||
   (isRecord(constraint) && Object.keys(constraint).length === 0);
 
-export function literals(schema: Raw) {
-  if (Array.isArray(schema["enum"])) {
-    return enumMembers(schema);
+function equalJson(
+  left: JsonValue,
+  right: JsonValue | undefined,
+  seen = new Map<object, Set<object>>()
+): boolean {
+  if (left === right) {
+    return true;
   }
 
+  if (
+    !(Array.isArray(left) || isRecord(left)) ||
+    !(Array.isArray(right) || isRecord(right))
+  ) {
+    return false;
+  }
+
+  // Shared subtrees can occur on both sides of a document supplied in memory.
+  const matches = seen.get(left) ?? new Set<object>();
+
+  if (matches.has(right)) {
+    return true;
+  }
+
+  seen.set(left, matches.add(right));
+
+  if (Array.isArray(left)) {
+    return (
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((item, index) => equalJson(item, right[index], seen))
+    );
+  }
+
+  return (
+    !Array.isArray(right) &&
+    Object.keys(left).length === Object.keys(right).length &&
+    Object.entries(left).every(
+      ([key, item]) =>
+        Object.hasOwn(right, key) && equalJson(item, right[key], seen)
+    )
+  );
+}
+
+export function literals(schema: Raw) {
   const constant = schema["const"];
+
+  if (Array.isArray(schema["enum"])) {
+    const members = enumMembers(schema);
+
+    return constant === undefined
+      ? members
+      : members.filter(({ value }) => equalJson(value, constant));
+  }
 
   return constant === undefined ? undefined : [memberOf(constant)];
 }
