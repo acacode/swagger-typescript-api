@@ -126,7 +126,9 @@ Omit optional fields with `undefined`. The empty string sends an empty text part
 
 For a field that accepts either a string or an integer, set `contentType: application/json` to preserve the choice. An array of these values sends one JSON part per item. In OpenAPI 3.1, `const` and `enum` can constrain the value even when `type` is absent. For example, a field with `const: "draft"` takes the string `"draft"`.
 
-Declare the same representation for each possible value of a field. Alternatives must agree on whether to repeat the part. For dynamic names, check every matching `patternProperties` rule. A field cannot be both a file and a number. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
+In OpenAPI 3.1, separate branches of the form schema can declare the same name differently. For example, if the selected branch declares `x` as an array of integers, `[1, 2]` sends two parts named `x`. If another branch declares `x` as an object, it sends one JSON part. An explicit JSON `contentType` applies to each part. A rule in `unevaluatedProperties` applies only to names left over after the successful branches have evaluated their fields.
+
+Within a single field schema, alternatives must agree on whether to repeat the part. For dynamic names, check every matching `patternProperties` rule. A field cannot be both a file and a number. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
 
 ## Send large integers and dates
 
