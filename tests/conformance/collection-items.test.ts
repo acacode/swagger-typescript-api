@@ -55,7 +55,7 @@ describe("Swagger 2.0 Items Objects", () => {
       assert.isDefined(request);
       expect(request.url).toBe(`https://wire.test/op${index}/a%20b?v=a%20b`);
       expect(request.headers.get("v")).toBe("a b");
-      await expect(request.text()).resolves.toBe("v=a%20b");
+      await expect(request.text()).resolves.toBe("v=a+b");
     }
   });
 

@@ -20,7 +20,7 @@ function samples(legacy: boolean) {
   const strings = { type: "array", items: text };
 
   return {
-    Text: [text, "/?%2b%26%zz+&=水#[] "],
+    Text: [text, "/?%2b%26%zz+&=水#[] *~"],
     Blank: [text, ""],
     Decimal: [{ type: "number" }, -1.25],
     Integer: [{ type: "integer" }, 0],
@@ -145,9 +145,13 @@ function operation(
 
 // Literal fields preserve escaped data commas, bare form delimiters and percent triples.
 const fields = new Map([
-  ["c%2B=%2F%3F%252b%2526%25zz%2B%26%3D%E6%B0%B4%23%5B%5D%20", "Escaped"],
-  ["c%2B=/?%2b%26%25zz%2B%26%3D%E6%B0%B4%23%5B%5D%20", "Expanded"],
-  ["c%2B=%22%2F%3F%252b%2526%25zz%2B%26%3D%E6%B0%B4%23%5B%5D%20%22", "Quoted"],
+  ["c%2B=%2F%3F%252b%2526%25zz%2B%26%3D%E6%B0%B4%23%5B%5D+*%7E", "ContentText"],
+  ["c%2B=%2F%3F%252b%2526%25zz%2B%26%3D%E6%B0%B4%23%5B%5D%20%2A~", "Escaped"],
+  ["c%2B=/?%2b%26%25zz%2B%26%3D%E6%B0%B4%23%5B%5D%20*~", "Expanded"],
+  [
+    "c%2B=%22%2F%3F%252b%2526%25zz%2B%26%3D%E6%B0%B4%23%5B%5D+*%7E%22",
+    "Quoted",
+  ],
   ["c%2B=", "BlankText"],
   ["c%2B=%22%22", "QuotedBlank"],
   ["c%2B=-1.25", "Fraction"],

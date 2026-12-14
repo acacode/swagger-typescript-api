@@ -10,6 +10,7 @@ const list = { type: "array", items: text };
 const properties = {
   ids: list,
   "tag+&": list,
+  "tag *~+": list,
   filter: { type: "object", additionalProperties: text },
   link: text,
 };
@@ -43,6 +44,7 @@ describe("Generated URL-encoded forms", () => {
         const body = {
           ids,
           "tag+&": ids,
+          "tag *~+": ids,
           filter: { [key]: value },
           link: `/?%2b%zz${suffix}`,
         };
@@ -55,6 +57,9 @@ describe("Generated URL-encoded forms", () => {
           [
             `ids=${items.join(",")}`,
             ...items.map((item) => `tag%2B%26=${item}`),
+            ...items.map(
+              (item) => `tag+*%7E%2B=${item.replaceAll("%20", "+")}`
+            ),
             `filter=${encodeURIComponent(key)},${encodeURIComponent(value)}`,
             `link=/?%2b%25zz${encodeURIComponent(suffix)}`,
           ].join("&")

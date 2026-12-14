@@ -314,7 +314,7 @@ describe("Request representations", () => {
           pipes: pair,
           repeated: pair,
           filter: { tag: "level+1" },
-          metadata: { tag: "nested" },
+          metadata: { tag: "123 Example Dr. + 1234" },
           link: "https://a.test/%20%/?q=x+y&b=2",
           json: "name",
         },
@@ -325,7 +325,7 @@ describe("Request representations", () => {
         "repeated=x%2By",
         "repeated=a%20%26%20b",
         "filter%5Btag%5D=level%2B1",
-        "metadata=%7B%22tag%22%3A%22nested%22%7D",
+        "metadata=%7B%22tag%22%3A%22123+Example+Dr.+%2B+1234%22%7D",
         "link=https://a.test/%20%25/?q%3Dx%2By%26b%3D2",
         "json=%22name%22",
       ]);

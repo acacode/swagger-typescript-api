@@ -116,6 +116,7 @@ const separators = {
   Pipe: "|",
   EncodedComma: "%2C",
   EncodedSpace: "%20",
+  FormSpace: "+",
   EncodedTab: "%09",
   EncodedPipe: "%7C",
 };
