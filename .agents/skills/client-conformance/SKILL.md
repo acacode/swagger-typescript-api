@@ -9,7 +9,7 @@ Last checked against `a172a89121c0cb91150ac472c8a4b341ea12420a`. Start at the re
 
 ```sh
 git status --short
-git diff a172a89121c0cb91150ac472c8a4b341ea12420a -- src spec tests/conformance tests/exhaustive package.json bun.lock mise.toml .gitmodules vendor/json-schema-test-suite
+git diff a172a89121c0cb91150ac472c8a4b341ea12420a -- src spec tests package.json bun.lock tsconfig.json mise.toml .github/workflows/main.yml .gitmodules vendor/json-schema-test-suite
 ```
 
 ## Coverage
