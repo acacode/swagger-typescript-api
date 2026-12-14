@@ -771,10 +771,27 @@ describe("Schema types", () => {
       ])
     );
 
+    const parts = Object.values(schemas);
+
+    const checked = Object.fromEntries(
+      Object.entries(schemas).map(([name, part]) => [
+        `Checked${name}`,
+        { ...part, not: { type: "number" } },
+      ])
+    );
+
     const result = await contracts({
       ...schemas,
-      Inline: { allOf: Object.values(schemas) },
+      ...checked,
+      Inline: { allOf: parts },
       Linked: { allOf: fields.map(ref) },
+      Checked: { allOf: Object.values(checked) },
+      CheckedRefs: { allOf: Object.keys(checked).map(ref) },
+      Nested: {
+        allOf: parts.map((part) => ({ ...part, allOf: [{ minLength: 2 }] })),
+      },
+      Root: { properties: { id: { type: "integer" } } },
+      Siblings: { allOf: parts.map((part) => ({ ...ref("Root"), ...part })) },
     });
 
     const issues = await consumerDiagnostics(
@@ -782,8 +799,16 @@ describe("Schema types", () => {
       `
       const inline: api.Inline = false;
       const linked: api.Linked = null;
+      const checked: api.Checked = [];
+      const referenced: api.CheckedRefs = true;
+      const nested: api.Nested = "Ok";
+      const siblings: api.Siblings = false;
       // @ts-expect-error Objects must satisfy all ten constraints.
       const sparse: api.Linked = {key0: "cat"};
+      // @ts-expect-error The not constraint does not remove the required fields.
+      const missing: api.CheckedRefs = {};
+      // @ts-expect-error Siblings must constrain objects alongside the target.
+      const partial: api.Siblings = {id: 1};
     `
     );
 
