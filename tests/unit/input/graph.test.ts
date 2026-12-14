@@ -206,6 +206,38 @@ components:
     });
   });
 
+  it("hides whether a file outside the permitted roots exists", async () => {
+    const dir = await temporaryDirectory();
+    const spec = path.join(dir, "spec");
+    await mkdir(spec);
+    await writeFile(path.join(dir, "present.yaml"), "type: string");
+    await symlink(dir, path.join(spec, "parent"), "dir");
+    await symlink(path.join(dir, "missing.yaml"), path.join(spec, "broken"));
+    const baseUri = pathToFileURL(path.join(spec, "api.yaml")).href;
+
+    const load = async (ref: string) =>
+      await read({
+        source: { kind: "document", baseUri, value: withReference(ref) },
+      });
+
+    for (const ref of [
+      "../present.yaml",
+      "../missing.yaml",
+      "./parent/present.yaml",
+      "./parent/missing.yaml",
+      "./broken",
+    ]) {
+      await expect(load(ref)).rejects.toMatchObject({
+        code: "REF_DENIED",
+        source: { uri: baseUri, pointer: "/components/schemas/Record/$ref" },
+      });
+    }
+
+    await expect(load("./missing/model.yaml")).rejects.toMatchObject({
+      code: "INPUT_READ",
+    });
+  });
+
   it("enforces real roots for parent paths and symlink targets, including virtual entries", async () => {
     const dir = await temporaryDirectory();
     const outside = path.join(dir, "outside.yaml");
