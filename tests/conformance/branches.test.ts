@@ -311,6 +311,48 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     });
   });
 
+  it("applies named and pattern limits to the type declared by the enclosing form", async () => {
+    const text = { type: "string" };
+    const second = { properties: { x: { ...text, minLength: 1 } } };
+    const limit = { maxLength: 2 };
+
+    const declared = [
+      { properties: { x: text } },
+      { patternProperties: { "^x$": text } },
+    ];
+
+    const plans = declared.flatMap((outer) =>
+      [
+        { properties: { x: limit } },
+        { patternProperties: { "^x$": limit } },
+      ].map((first) =>
+        operation({
+          type: "object",
+          required: ["x"],
+          allOf: [outer],
+          oneOf: [first, second],
+        })
+      )
+    );
+
+    const send = await transport("3.1.2", plans);
+
+    for (const index of plans.keys()) {
+      await expect(send(index, { body: { x: "a" } })).resolves.toStrictEqual({
+        hooks: "",
+      });
+
+      for (const x of ["", "abc"]) {
+        const { request } = await send(index, { body: { x } });
+        assert.isDefined(request);
+        const fields = await parts(request);
+        expect(
+          fields.map(({ name, text: value }) => [name, value])
+        ).toStrictEqual([["x", x]]);
+      }
+    }
+  });
+
   it("encodes the same top-level values that selected the branch", async () => {
     const schema = {
       ...form,
