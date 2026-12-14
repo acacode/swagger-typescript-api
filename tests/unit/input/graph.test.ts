@@ -85,6 +85,30 @@ describe("document references", () => {
     expect(model.operations[0]?.security).toStrictEqual(security);
   });
 
+  it("follows long chains of references in event stream conditions", async () => {
+    const schemas: Raw = { Always: true };
+    let condition = { $ref: "#/components/schemas/Always" };
+
+    for (let index = 0; index < 5000; index += 1) {
+      schemas[`Guard${index}`] = { allOf: [condition] };
+      condition = { $ref: `#/components/schemas/Guard${index}` };
+    }
+
+    const schema = { if: condition, else: { type: "integer" } };
+    const content = { "text/event-stream": { schema } };
+    const get = { responses: { 200: { description: "OK", content } } };
+
+    const model = await read(
+      document({
+        openapi: "3.1.0",
+        components: { schemas },
+        paths: { "/events": { get } },
+      })
+    );
+
+    expect(model.operations[0]?.responses[0]?.content[0]?.events).toBe("text");
+  });
+
   it("checks each shared container once per document and rechecks later inputs", async () => {
     let reads = 0;
     let value = 1;
