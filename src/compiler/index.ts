@@ -1,5 +1,6 @@
 import type * as ts from "typescript/ast";
 
+import { isOpaqueBinary } from "../dialects/content.ts";
 import type {
   ApiModel,
   Direction,
@@ -57,7 +58,10 @@ export const createCompiler = (
         wire = "form";
       }
 
-      const expr = planner.lower(node, direction, hint, wire);
+      const expr =
+        wire === "binary" && isOpaqueBinary(model.graph, node)
+          ? "Blob"
+          : planner.lower(node, direction, hint, wire);
 
       if (options.client && expr !== "unknown") {
         roots.push({ site: media ?? node, direction, expr });
