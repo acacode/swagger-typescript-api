@@ -1297,6 +1297,33 @@ function checkStyleValues(
   }
 }
 
+function normaliseMultipartMembers(
+  name: string,
+  members: (CollectionItem & { key: string })[],
+  packed: boolean
+) {
+  // Packed objects include keys inside the text. Check for collisions
+  // before Object.fromEntries can discard a member.
+  const keys = packed ? new Set<string>() : undefined;
+
+  for (const member of members) {
+    if (isString(member.value)) {
+      member.text = multipartText(member.value);
+      member.value = member.text;
+    }
+
+    if (keys && member.value !== undefined) {
+      member.key = multipartText(member.key);
+
+      if (keys.has(member.key)) {
+        throw new TypeError(`Conflicting multipart field ${name}`);
+      }
+
+      keys.add(member.key);
+    }
+  }
+}
+
 function parameterFields(
   field: WireField,
   encoding: ParameterStyle | Part | "text" | undefined,
@@ -1328,14 +1355,16 @@ function parameterFields(
         ? textField(entry, textOnly)
         : collectionItem(entry, itemStyles, multipartPart ? "multipart" : mode);
 
-    if (multipartPart && isString(item.value)) {
-      const text = multipartText(item.value);
-
-      return { key: entry[0], text, value: text };
-    }
-
     return { key: entry[0], ...item };
   });
+
+  if (multipartPart) {
+    normaliseMultipartMembers(
+      name,
+      members,
+      isObject && encoding.explode === false
+    );
+  }
 
   const present = omit
     ? members.filter((item) => item.value !== undefined)
