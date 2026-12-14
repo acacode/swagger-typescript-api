@@ -6,7 +6,12 @@ import { describe, expect, it } from "vitest";
 import type { Operation } from "../conformance/publication.ts";
 import { history, init, operations, run } from "../conformance/publication.ts";
 import type { Observation } from "../conformance/trace.ts";
-import { checkTypes, modelReport, traceKey } from "../conformance/trace.ts";
+import {
+  checkTypes,
+  modelReport,
+  traceKey,
+  transitionKey,
+} from "../conformance/trace.ts";
 import { temporaryDirectory } from "../temporary.ts";
 
 describe("publication state space", () => {
@@ -30,7 +35,8 @@ describe("publication state space", () => {
           const events = await history(directory, steps);
           await rm(directory, { recursive: true, force: true });
 
-          expect(traceKey(events.at(-2)?.state)).toBe(before);
+          const previous = events.at(-2)?.state;
+          expect(traceKey(previous)).toBe(before);
           await expect(events).toConformTo("spec/publication.spock", {
             requireAllActions: false,
             requireAllFields: true,
@@ -44,7 +50,7 @@ describe("publication state space", () => {
           }
 
           observations.push(last);
-          transitions.add(traceKey([before, last]));
+          transitions.add(transitionKey(previous, last));
           const after = traceKey(last.state);
 
           if (!histories.has(after)) {

@@ -111,6 +111,13 @@ export async function checkAllStates(name: string, ...traces: Observation[][]) {
   return report;
 }
 
+export function transitionKey(
+  before: Observation["state"] | undefined,
+  { action, args, state }: Observation
+) {
+  return traceKey([before, action.replace(/^State::/u, ""), args, state]);
+}
+
 export async function checkAllTransitions(
   name: string,
   ...traces: Observation[][]
@@ -120,7 +127,7 @@ export async function checkAllTransitions(
 
   for (const trace of traces) {
     for (const [index, step] of trace.entries()) {
-      steps.add(traceKey([trace[index - 1]?.state, step]));
+      steps.add(transitionKey(trace[index - 1]?.state, step));
     }
   }
 
