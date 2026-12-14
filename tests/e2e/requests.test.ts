@@ -38,20 +38,116 @@ async function generate(post: Raw, version = "3.1.2") {
   }>(pathToFileURL(join(directory, "index.ts")).href);
 
   const sent: string[] = [];
+  const urls: string[] = [];
+  const applyCookies = vi.fn<NonNullable<ClientOptions["applyCookies"]>>();
 
   const { submit } = createClient({
     baseUrl: "https://example.test",
+    applyCookies,
     async fetch(request) {
-      sent.push(await new Request(request).text());
+      const message = new Request(request);
+      urls.push(message.url);
+      sent.push(await message.text());
 
       return new Response(null, { status: 204 });
     },
   }).items;
 
-  return { submit, sent };
+  return { submit, sent, urls, applyCookies };
 }
 
 describe("Request representations", () => {
+  it("omits optional nulls and preserves explicit JSON nulls and empty values", async () => {
+    const nullable = { type: ["string", "null"] };
+    const list = { type: "array", items: nullable };
+    const json = { "application/json": { schema: nullable } };
+
+    const parameters = ["query", "cookie"].flatMap((location) => [
+      { in: location, name: "omit", schema: nullable },
+      { in: location, name: "keep", content: json },
+    ]);
+
+    const properties = {
+      omit: nullable,
+      keep: nullable,
+      empty: nullable,
+      values: list,
+      data: list,
+    };
+
+    const schema = { type: "object", properties };
+
+    const encoding = {
+      keep: { contentType: "application/json" },
+      data: { contentType: "application/json" },
+    };
+
+    const content = { [form]: { schema, encoding } };
+
+    const { submit, sent, urls, applyCookies } = await generate({
+      parameters,
+      requestBody: { content },
+    });
+
+    const params = { omit: null, keep: null };
+    await submit({
+      query: params,
+      cookies: params,
+      body: { ...params, empty: "", values: [], data: [] },
+    });
+    await submit({ cookies: { omit: null }, body: { data: [null] } });
+    expect(urls).toStrictEqual([
+      "https://example.test/items?keep=null",
+      "https://example.test/items",
+    ]);
+    expect(applyCookies).toHaveBeenCalledOnce();
+    expect(applyCookies.mock.calls[0]?.[1]).toStrictEqual({ keep: "null" });
+    expect(sent).toStrictEqual([
+      "keep=null&empty=&data=%5B%5D",
+      "data=%5Bnull%5D",
+    ]);
+  });
+
+  it("rejects nulls in required fields and style-encoded collections before Fetch", async () => {
+    const nullable = { type: ["string", "null"] };
+    const list = { type: "array", items: nullable };
+    const filter = { type: "object", properties: { term: nullable } };
+
+    const schema = {
+      type: "object",
+      properties: { id: nullable, list, filter },
+      allOf: [{ required: ["id"] }],
+    };
+
+    const encoding = { filter: { style: "deepObject", explode: true } };
+    const content = { [form]: { schema, encoding } };
+
+    const { submit, sent } = await generate({
+      parameters: [
+        { in: "query", name: "q", schema: nullable, required: true },
+        { in: "cookie", name: "c", schema: nullable, required: true },
+        { in: "query", name: "values", schema: list },
+      ],
+      requestBody: { content },
+    });
+
+    const params = { query: { q: "" }, cookies: { c: "" } };
+
+    for (const change of [
+      { query: { q: null } },
+      { cookies: { c: null } },
+      { query: { q: "", values: [null] } },
+      { body: { id: null } },
+      { body: { id: "", list: ["a", null] } },
+      { body: { id: "", filter: { term: null } } },
+    ]) {
+      await expect(submit({ ...params, ...change })).rejects.toThrow(TypeError);
+    }
+
+    await submit({ ...params, body: { id: "" } });
+    expect(sent).toStrictEqual(["id="]);
+  });
+
   it("sends one comma-separated form field by default in Swagger", async () => {
     const { submit, sent } = await generate(
       {
