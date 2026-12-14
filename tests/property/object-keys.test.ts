@@ -17,6 +17,62 @@ const text = { type: "string" };
 const flag = { type: "boolean" };
 
 describe("Generated object key validation", () => {
+  it("checks required and dependent fields against the keys sent in JSON", async () => {
+    const schemas = {
+      Model: {
+        type: "object",
+        required: ["id"],
+        properties: { id: integer },
+        dependentSchemas: { trigger: false },
+      },
+    };
+
+    const source = doc({ openapi: "3.1.0", components: { schemas } });
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source }), { directory });
+
+    const { ModelSchema } = await vi.importActual<{
+      ModelSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const location = gs.sampledFrom(["own", "hidden", "inherited", "absent"]);
+
+    await new Hegel((tc) => {
+      const prototype = {};
+      const extra = vi.fn<() => number>(() => 2);
+
+      const input = {
+        __proto__: prototype,
+        get extra() {
+          return extra();
+        },
+      };
+
+      for (const name of ["id", "trigger"]) {
+        const kind = tc.draw(location);
+
+        if (kind !== "absent") {
+          Object.defineProperty(
+            kind === "inherited" ? prototype : input,
+            name,
+            {
+              enumerable: kind !== "hidden",
+              value: 1,
+            }
+          );
+        }
+      }
+
+      const keys = Object.keys(input);
+      expect(ModelSchema.safeParse(input).success).toBe(
+        keys.includes("id") && !keys.includes("trigger")
+      );
+      expect(extra).not.toHaveBeenCalled();
+    })
+      .databaseKey("sta.object-key-presence")
+      .run();
+  });
+
   it("keeps required pattern keys and widens dictionary types for other keys", async () => {
     const schemas = {
       Data: {
