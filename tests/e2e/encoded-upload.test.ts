@@ -33,6 +33,8 @@ describe("Encoded uploads", () => {
         security: [{ key: [] }],
         paths: {
           "/raw": upload("raw", { "*/*": {} }),
+          "/json": upload("jsonBody", { "application/json": {} }),
+          "/mixed": upload("mixed", { "*/*": {}, "application/json": {} }),
           "/versioned": upload("versioned", {
             "multipart/form-data;v=2": form,
           }),
@@ -56,7 +58,7 @@ describe("Encoded uploads", () => {
           import { createClient } from "./index.ts";
           const sent = [];
           let authorised = 0;
-          const { raw, typed, versioned } = createClient({
+          const { raw, typed, versioned, jsonBody, mixed } = createClient({
             baseUrl: "https://files.example",
             authorize() {
               authorised++;
@@ -97,6 +99,9 @@ describe("Encoded uploads", () => {
             }
           }
           await assert.rejects(raw({ body: { file: new Blob() }, contentType: json }), TypeError);
+          const encoded = new Blob(["invalid"], { type: json });
+          await assert.rejects(jsonBody({ body: encoded }), TypeError);
+          await assert.rejects(mixed({ body: encoded, contentType: json }), TypeError);
           await assert.rejects(raw({ body: new FormData(), contentType: url }), TypeError);
           await assert.rejects(typed({ body, contentType: multi + "; Boundary=wrong" }), TypeError);
           console.log(authorised);
