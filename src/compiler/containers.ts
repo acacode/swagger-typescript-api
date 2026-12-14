@@ -8,14 +8,23 @@ import {
 import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import {
+  composition,
+  conjuncts,
   hidden,
   otherProperties,
   propertyPatterns,
   remainingItems,
+  usesInt64,
 } from "./composition.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
-import type { ArrayBounds, ArrayExpr, Expr, Field } from "./types.ts";
+import type {
+  ArrayBounds,
+  ArrayExpr,
+  Expr,
+  Field,
+  PropertyPattern,
+} from "./types.ts";
 import { annotation, intersect, tupleLength, union } from "./types.ts";
 
 export interface Context {
@@ -171,7 +180,14 @@ const objectIndex = (
   return union([...types.values()]);
 };
 
-function compilePatterns({ graph, node, rules, lower, warn }: Context) {
+function compilePatterns({
+  graph,
+  node,
+  rules,
+  lower,
+  warn,
+  direction,
+}: Context) {
   const expressions = propertyPatterns(graph, node).flatMap(
     ({ key, pattern, child }, index) => {
       if (pattern === null) {
@@ -190,10 +206,41 @@ function compilePatterns({ graph, node, rules, lower, warn }: Context) {
     }
   );
 
-  const patterns = expressions.map(({ pattern, type }) => ({
-    source: pattern.source,
-    type,
-  }));
+  const wide = expressions.find(({ child }) => usesInt64(graph, child));
+
+  const patterns = expressions.map(
+    ({ child, pattern, type, suffix }): PropertyPattern => {
+      const entry = { source: pattern.source, type };
+
+      if (!wide || expressions.length < 2 || !isRecord(child.value)) {
+        return entry;
+      }
+
+      if (usesInt64(graph, child)) {
+        return { ...entry, int64: true };
+      }
+
+      const numeric = [...conjuncts(graph, child)].some(
+        ({ schema }) =>
+          schema["type"] === "integer" || schema["type"] === "number"
+      );
+
+      if (!numeric) {
+        return entry;
+      }
+
+      // Only the instance key determines whether this pattern shares an int64.
+      const scope = composition(
+        graph,
+        child,
+        child.value,
+        direction,
+        wide.child
+      );
+
+      return { ...entry, int64: lower(child, suffix, scope) };
+    }
+  );
 
   const matches = (name: string) =>
     expressions.some(({ pattern }) => pattern.test(name));
@@ -201,12 +248,20 @@ function compilePatterns({ graph, node, rules, lower, warn }: Context) {
   const types = (name: string) => {
     const scope = rules?.children.get(name);
 
-    return expressions.flatMap(({ pattern, child, type, suffix }) => {
-      if (!pattern.test(name)) {
-        return [];
+    const matched = expressions.flatMap((entry, index) =>
+      entry.pattern.test(name)
+        ? [{ ...entry, int64: patterns[index]?.int64 }]
+        : []
+    );
+
+    const bigint = matched.some(({ int64 }) => int64 === true);
+
+    return matched.map(({ child, type, suffix, int64 }) => {
+      if (scope) {
+        return lower(child, suffix, scope);
       }
 
-      return [scope ? lower(child, suffix, scope) : type];
+      return bigint && int64 !== undefined && int64 !== true ? int64 : type;
     });
   };
 

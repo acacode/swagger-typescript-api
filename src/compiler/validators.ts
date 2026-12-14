@@ -161,10 +161,18 @@ function objectValidator(
   }));
 
   if (expr.patterns) {
-    const patterns = expr.patterns.map(
-      ({ source, type }) =>
-        `[new RegExp(${JSON.stringify(source)}, "u"), ${reference(type)}]`
-    );
+    const patterns = expr.patterns.map(({ source, type, int64 }) => {
+      const tuple = [
+        `new RegExp(${JSON.stringify(source)}, "u")`,
+        reference(type),
+      ];
+
+      if (int64 !== undefined) {
+        tuple.push(int64 === true ? "true" : reference(int64));
+      }
+
+      return `[${tuple.join(",")}]`;
+    });
 
     const fallback =
       expr.additional === undefined ? "" : `,${reference(expr.additional)}`;

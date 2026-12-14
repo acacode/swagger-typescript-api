@@ -9,9 +9,10 @@ export interface Field {
   evaluated?: false;
 }
 
-interface PropertyPattern {
+export interface PropertyPattern {
   source: string;
   type: Expr;
+  int64?: true | Expr;
 }
 
 export interface Member {
@@ -236,7 +237,9 @@ function nestedTypes(
         : [
             ...fields,
             expr.additional ?? "never",
-            ...(expr.patterns ?? []).map((pattern) => pattern.type),
+            ...(expr.patterns ?? []).flatMap(({ type, int64 }) =>
+              int64 === undefined || int64 === true ? [type] : [type, int64]
+            ),
           ];
     }
 

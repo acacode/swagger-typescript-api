@@ -323,13 +323,15 @@ export function composition(
   graph: Graph,
   root: NodeRef,
   schema: Raw,
-  direction: Direction
+  direction: Direction,
+  companion?: NodeRef
 ): Composition | undefined {
   const overlap =
     schema["properties"] !== undefined &&
     schema["patternProperties"] !== undefined;
 
   if (
+    !companion &&
     !overlap &&
     !hasSiblings(graph, schema) &&
     !Array.isArray(schema["allOf"])
@@ -403,7 +405,7 @@ export function composition(
     return result;
   }
 
-  const initial = project([root]);
+  const initial = project(companion ? [root, companion] : [root]);
 
   // Walk back from shared fields so recursive paths are retained only when needed.
   for (const child of needed) {
