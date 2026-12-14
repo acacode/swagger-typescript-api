@@ -1,6 +1,6 @@
 # Testing
 
-Run `bun run test` to start Vitest on Node.js. The tests use local files and loopback HTTP servers. They work before the first build. Pass a directory or file to narrow the run, for example `bun run test tests/property`.
+Run `git submodule update --init` to fetch the pinned JSON Schema tests. Run `bun run test` to start Vitest on Node.js. The tests use local files and loopback HTTP servers. They work before the first build. Pass a directory or file to narrow the run, for example `bun run test tests/property`.
 
 Run `bun run typecheck` to check the source, tests, and tool configuration together. The TypeScript projects created during tests live in temporary directories. They model consumers of the generated code.
 
@@ -18,6 +18,22 @@ Run `bun run typecheck` to check the source, tests, and tool configuration toget
 
 Avoid snapshots of entire generated files. A change to whitespace or declaration order should leave a type test green. Compare output text when the text itself matters, such as a documentation comment or deterministic generation.
 
+## Check conformance
+
+After [setting up the project](../README.md#development), run `mise run conformance`. This runs `mise run models` and `bun run test tests/conformance`. CI runs the models once and includes the Vitest tests on every supported Node.js version.
+
+[Spock](https://github.com/leostera/spock) explores the reachable states of each model and uses Z3 to prove its safety properties by induction. Mise installs Z3 for the task. A proof applies to the model. To check the implementation, Vitest records calls to real generated clients and to `writeFiles`. [The trace helper](conformance/trace.ts) type-checks every observation against `spock types` and uses `vitest-spock` to replay the trace. Missing fields, missing actions and extra steps fail the check.
+
+| Model | Observations | Coverage |
+| --- | --- | --- |
+| [Object keys](../spec/objects.spock) | [Six generated schemas](conformance/objects.test.ts) check the same object, including overlapping patterns and keys evaluated by successful branches. | All 405 states for four keys and three policies for additional properties |
+| [HTTP exchange](../spec/exchange.spock) | [A generated client](conformance/exchange.test.ts) validates an `int64`, obtains credentials, applies cookies, sends JSON and interprets the reply. | All 85 states for three integers, two header values and statuses 200, 201 and 404 |
+| [File publication](../spec/publication.spock) | [A single writer](conformance/publication.test.ts) encounters an interrupted rename or removal, a replacement file and a retry. | Spock explores 639 states for two paths. Vitest and Tear sample histories on disk. Concurrent writers and crashes inside filesystem operations are outside the model. |
+
+`bun run test:tear` uses `tear-spock` to check 24 histories of up to eight steps. On failure, run the printed replay command with `bun run` before `tear` and add `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 42`.
+
+The [JSON Schema tests](conformance/json-schema.test.ts) run 977 Draft 2020-12 examples from 34 files in the [upstream suite](../vendor/json-schema-test-suite) through generated validators. References resolve from each test's supplied documents. When updating the submodule, review the draft selectors and example counts before changing the expected totals.
+
 ## Test changes to the specification tables
 
 Run `bun run test tests/property`. The tests use local copies of the [OpenAPI schemas](../vendor/openapi/README.md). Hegel records failing examples under each property's database key.
@@ -26,6 +42,7 @@ Run `bun run test tests/property`. The tests use local copies of the [OpenAPI sc
 - [Operation descriptions](property/operation-docs.test.ts) checks which description wins along an OpenAPI 3.1 reference chain and where the schema comes from.
 - [Array bounds](property/array-bounds.test.ts) checks generated clients on both sides of the declared length limits. An invalid request must stop before Fetch and an invalid response must keep its status.
 - [Constraints](property/constraints.test.ts) compares the enum values exported by a generated module with the values allowed by the chosen bounds and exclusions.
+- [Object keys](property/object-keys.test.ts) combines named fields, overlapping patterns and fallbacks, including keys such as `__proto__`.
 - [Multipart](property/multipart.test.ts) sends text, numbers, booleans, JSON and arbitrary file bytes through Fetch and decodes the original bytes with the generated client.
 - [Operations](property/operations.test.ts) checks the actual Fetch request for Swagger collection formats and OpenAPI parameter locations. It also checks status matching and response validation.
 
