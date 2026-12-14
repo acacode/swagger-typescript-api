@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import type { Operation } from "../conformance/publication.ts";
 import { history, init, operations, run } from "../conformance/publication.ts";
 import type { Observation } from "../conformance/trace.ts";
-import { checkTypes, modelReport } from "../conformance/trace.ts";
+import { checkTypes, modelReport, traceKey } from "../conformance/trace.ts";
 import { temporaryDirectory } from "../temporary.ts";
 
 describe("publication state space", () => {
@@ -18,9 +18,7 @@ describe("publication state space", () => {
       const root = await temporaryDirectory();
       const start = await run(root, init);
 
-      const histories = new Map<string, Operation[]>([
-        [JSON.stringify(start), []],
-      ]);
+      const histories = new Map<string, Operation[]>([[traceKey(start), []]]);
 
       const observations: Observation[] = [{ ...init, state: start }];
       const transitions = new Set<string>();
@@ -32,7 +30,7 @@ describe("publication state space", () => {
           const events = await history(directory, steps);
           await rm(directory, { recursive: true, force: true });
 
-          expect(JSON.stringify(events.at(-2)?.state)).toBe(before);
+          expect(traceKey(events.at(-2)?.state)).toBe(before);
           await expect(events).toConformTo("spec/publication.spock", {
             requireAllActions: false,
             requireAllFields: true,
@@ -46,8 +44,8 @@ describe("publication state space", () => {
           }
 
           observations.push(last);
-          transitions.add(JSON.stringify([before, last]));
-          const after = JSON.stringify(last.state);
+          transitions.add(traceKey([before, last]));
+          const after = traceKey(last.state);
 
           if (!histories.has(after)) {
             histories.set(after, steps);
