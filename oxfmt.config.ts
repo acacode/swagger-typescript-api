@@ -8,5 +8,6 @@ export default {
     "tests/fixtures/**",
     "tests/spec/**",
     "vendor/**/*.json",
+    "vendor/json-schema-test-suite/**",
   ],
 };

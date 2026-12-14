@@ -9,7 +9,10 @@ const jsPlugins = selectJsPlugins(["github", "sonarjs"]);
 export default defineConfig({
   env: core.env,
   extends: [core, jsPlugins, antiSlop, vitest],
-  ignorePatterns: core.ignorePatterns,
+  ignorePatterns: [
+    ...(core.ignorePatterns ?? []),
+    "vendor/json-schema-test-suite/**",
+  ],
   jsPlugins: [...(jsPlugins.jsPlugins ?? []), ...(antiSlop.jsPlugins ?? [])],
   options: { typeAware: true },
   rules: {
