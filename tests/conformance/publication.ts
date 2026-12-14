@@ -7,8 +7,8 @@ import * as z from "zod";
 
 import { WriteError, writeFiles } from "../../src/api/writer.ts";
 
-export const paths = z.enum(["Client", "Schema"]);
-export const contents = z.enum(["Old", "New", "Mine"]);
+const paths = z.enum(["Client", "Schema"]);
+const contents = z.enum(["Old", "New", "Mine"]);
 
 const digest = z
   .string()
@@ -29,13 +29,7 @@ const ownership = z.strictObject({
 
 type Path = z.infer<typeof paths>;
 
-export const faults = [
-  "NoFault",
-  "Prepare",
-  "Install",
-  "Prune",
-  "Commit",
-] as const;
+const faults = ["NoFault", "Prepare", "Install", "Prune", "Commit"] as const;
 
 type Fault = (typeof faults)[number];
 
@@ -54,6 +48,11 @@ export const replace = (path: Path, bytes: z.infer<typeof contents>) =>
   }) as const;
 
 export type Operation = ReturnType<typeof publish | typeof replace>;
+
+export const operations = paths.options.flatMap((path) => [
+  ...faults.map((fault) => publish(path, fault)),
+  ...contents.options.map((bytes) => replace(path, bytes)),
+]);
 
 async function observe(directory: string) {
   const entries = await fs.readdir(directory);
@@ -177,4 +176,14 @@ export async function run(directory: string, step: Operation | typeof init) {
   const report = await write(directory, ...step.args);
 
   return { ...(await observe(directory)), report: { Some: report } };
+}
+
+export async function history(directory: string, steps: Operation[]) {
+  const events = [];
+
+  for (const step of [init, ...steps]) {
+    events.push({ ...step, state: await run(directory, step) });
+  }
+
+  return events;
 }

@@ -27,10 +27,10 @@ export interface Observation {
   readonly state: object;
 }
 
-export async function checkTrace(name: string, ...traces: Observation[][]) {
+export async function checkTypes(name: string, events: Observation[]) {
   const directory = await temporaryDirectory();
   const spec = `spec/${name}.spock`;
-  const lines = traces.flat().map((event) => JSON.stringify(event));
+  const lines = new Set(events.map((event) => JSON.stringify(event)));
 
   // Spock treats null as a wildcard. Its field coverage is per trace.
   const { stdout } = await execute("spock", ["types", spec]);
@@ -42,7 +42,7 @@ export async function checkTrace(name: string, ...traces: Observation[][]) {
 type Concrete<T> = T extends object ? { [K in keyof T]: Concrete<T[K]> } : NonNullable<T>;
 type Frame = { [K in ActionName]: { action: K; args: ActionArgs[K]; state: State } }[ActionName];
 [
-${lines.join(",\n")}
+${[...lines].join(",\n")}
 ] satisfies Concrete<Frame>[];
 `
   );
@@ -55,15 +55,17 @@ ${lines.join(",\n")}
     "esnext",
     consumer,
   ]);
+}
+
+export async function checkTrace(name: string, ...traces: Observation[][]) {
+  await checkTypes(name, traces.flat());
 
   for (const events of traces) {
-    await expect(events).toConformTo(spec, coverage);
+    await expect(events).toConformTo(`spec/${name}.spock`, coverage);
   }
 }
 
-export async function checkAllStates(name: string, ...traces: Observation[][]) {
-  await checkTrace(name, ...traces);
-
+export async function modelReport(name: string) {
   const { stdout } = await execute("spock", [
     "check",
     `spec/${name}.spock`,
@@ -74,7 +76,7 @@ export async function checkAllStates(name: string, ...traces: Observation[][]) {
     "--json",
   ]);
 
-  const report = z
+  return z
     .object({
       outcome: z.object({ kind: z.literal("ok") }),
       unchecked: z.tuple([]),
@@ -82,6 +84,11 @@ export async function checkAllStates(name: string, ...traces: Observation[][]) {
       generated: z.int().positive(),
     })
     .parse(JSON.parse(stdout));
+}
+
+export async function checkAllStates(name: string, ...traces: Observation[][]) {
+  await checkTrace(name, ...traces);
+  const report = await modelReport(name);
 
   const observed = new Set(
     traces.flat().map(({ state }) => JSON.stringify(state))

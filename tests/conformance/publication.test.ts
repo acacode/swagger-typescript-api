@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { temporaryDirectory } from "../temporary.ts";
-import { init, publish, replace, run } from "./publication.ts";
+import { history, publish, replace } from "./publication.ts";
 import { checkTrace } from "./trace.ts";
 
 describe("publication", () => {
@@ -19,8 +19,7 @@ describe("publication", () => {
     async (fault, path, bytes) => {
       const directory = await temporaryDirectory();
 
-      const steps = [
-        init,
+      const events = await history(directory, [
         publish("Client", fault),
         publish("Client", "Commit"),
         publish("Client", "NoFault"),
@@ -28,13 +27,7 @@ describe("publication", () => {
         replace(path, bytes),
         publish("Schema", "NoFault"),
         publish("Client", "NoFault"),
-      ];
-
-      const events = [];
-
-      for (const step of steps) {
-        events.push({ ...step, state: await run(directory, step) });
-      }
+      ]);
 
       await expect(checkTrace("publication", events)).resolves.toBeUndefined();
     }
