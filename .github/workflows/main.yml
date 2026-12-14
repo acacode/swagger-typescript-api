@@ -31,6 +31,8 @@ jobs:
         run: bun run knip
       - if: matrix.node-version == 26
         run: bun run typecheck
+      - if: matrix.node-version == 26
+        run: mise run models
       - run: bun run test
         env:
           CI: "true"

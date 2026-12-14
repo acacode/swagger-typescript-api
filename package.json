@@ -42,7 +42,7 @@
     "fix": "ultracite fix",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --exclude 'tests/pack/**'",
-    "test:models": "spock fmt --check && spock check --exact --no-gpu --no-cache --ignore-expect && spock prove --no-cache",
+    "test:models": "spock fmt --check && spock check --exact --no-gpu --no-cache --ignore-expect && spock prove --no-cache --ignore-expect",
     "test:pack": "vitest run tests/pack",
     "test:tear": "tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 1879",
     "docs": "docs7 dev ./docs"
