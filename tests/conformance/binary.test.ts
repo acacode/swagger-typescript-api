@@ -12,6 +12,7 @@ import type {
 } from "../../src/runtime/fetch.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -46,12 +47,18 @@ function sample(bytes: Uint8Array) {
 
 type Place = "Body" | "Part" | "First" | "Last";
 
+type Issue = Parameters<typeof bodyIssues>[number];
+
 interface Operation {
+  text: Issue[];
+  bytes: Issue;
   id: string;
   bound: string;
   place: Place;
   type: string;
 }
+
+type Checks = Partial<Pick<Operation, "type" | "text" | "bytes">>;
 
 const formSchema = (v: Raw) => ({
   type: "object",
@@ -67,16 +74,19 @@ function api(openapi: string) {
   const ref = { $ref: "#/components/schemas/Limited" };
   const paths: Raw = {};
   const operations: Operation[] = [];
+  const blob = invalidType("Blob");
+  const limit: Issue = { code: "custom", path: [] };
+  const never = invalidType("never");
 
   function operation(
     bound: string,
     place: Place,
     schema: Raw | boolean | undefined,
-    type = multipart
+    { type = multipart, text = [blob], bytes = limit }: Checks = {}
   ) {
     const id = `op${operations.length}`;
     const content = { [type]: schema === undefined ? {} : { schema } };
-    operations.push({ id, bound, place, type });
+    operations.push({ id, bound, place, type, text, bytes });
     paths[`/${id}`] = {
       post: {
         operationId: id,
@@ -87,70 +97,150 @@ function api(openapi: string) {
     };
   }
 
-  function add(bound: string, value: Raw, mime = octets) {
+  function add(
+    bound: string,
+    value: Raw,
+    { type = octets, text = [blob], bytes = limit }: Checks = {}
+  ) {
+    operation(bound, "Body", value, { type, text, bytes });
     const repeated = formSchema({ type: "array", items: value });
-    operation(bound, "Body", value, mime);
-    operation(bound, "Part", formSchema(value));
-    operation(bound, "First", repeated);
-    operation(bound, "Last", repeated);
+
+    for (const [place, schema, path] of [
+      ["Part", formSchema(value), ["v"]],
+      ["First", repeated, ["v", 0]],
+      ["Last", repeated, ["v", 1]],
+    ] satisfies [Place, Raw, Issue["path"]][]) {
+      // Union alternatives report paths relative to the rejected value.
+      const atField = (issue: Issue) => ({ ...issue, path });
+      operation(bound, place, schema, {
+        text: text.map(atField),
+        bytes: atField(bytes),
+      });
+    }
   }
 
+  // In 3.1 the raw media type requires a Blob independently of the schema.
+  // A 3.0 binary string with maxLength uses a single size check.
+  const bounded = { text: modern ? [blob] : [limit] };
+  const composed = { text: modern ? [blob, blob] : [blob] };
+  const zero = { text: modern ? [blob, limit] : [limit] };
+
   add("Unbounded", raw);
-  add("Zero", empty);
-  add("Two", limited);
-  add("Two", ref, image);
-  add("Two", { allOf: [raw, { maxLength: 2 }] });
-  add("Two", { allOf: [ref, { maxLength: 3 }] }, image);
-  add("Two", { allOf: [raw, { $ref: "#/components/schemas/Bound" }] });
-  add("Two", { allOf: [raw, { not: { not: ref } }] });
-  add("Nonempty", { allOf: [raw, { not: empty }] });
-  add("Nonempty", { oneOf: [raw, empty] });
+  add("Zero", empty, zero);
+  add("Two", limited, bounded);
+  add("Two", ref, { type: image, ...bounded });
+  add("Two", { allOf: [raw, { maxLength: 2 }] }, composed);
+  add("Two", { allOf: [ref, { maxLength: 3 }] }, { type: image, ...bounded });
+  add(
+    "Two",
+    { allOf: [raw, { $ref: "#/components/schemas/Bound" }] },
+    composed
+  );
+  add(
+    "Two",
+    { allOf: [raw, { not: { not: ref } }] },
+    modern ? composed : { text: [blob, limit] }
+  );
+  add("Nonempty", { allOf: [raw, { not: empty }] }, composed);
+
+  const neither: Issue = {
+    code: "invalid_union",
+    path: [],
+    errors: [[blob], [limit]],
+  };
+
+  add(
+    "Nonempty",
+    { oneOf: [raw, empty] },
+    {
+      text: modern ? [blob, neither] : [neither],
+      bytes: { code: "invalid_union", path: [], errors: [] },
+    }
+  );
 
   if (modern) {
-    operation("Unbounded", "Body", undefined, octets);
-    operation("Unbounded", "Body", true, image);
-    operation("Unbounded", "Body", { description: "File" }, octets);
-    operation("Unbounded", "Body", { $ref: "#/components/schemas/Raw" }, image);
-    add("Two", { $ref: "#/components/schemas/Raw", maxLength: 2 }, image);
-    add("Two", { if: { maxLength: 1 }, else: ref });
-    add("Zero", { if: false, ...branch("then", ref), else: empty });
-    add("Nonempty", { if: empty, ...branch("then", false) });
+    operation("Unbounded", "Body", undefined, { type: octets });
+    operation("Unbounded", "Body", true, { type: image });
+    operation("Unbounded", "Body", { description: "File" }, { type: octets });
+    const rawRef = { $ref: "#/components/schemas/Raw" };
+    operation("Unbounded", "Body", rawRef, { type: image, ...composed });
+    add("Two", { ...rawRef, maxLength: 2 }, { type: image, ...composed });
+    add("Two", { if: { maxLength: 1 }, else: ref }, composed);
+    add("Zero", { if: false, ...branch("then", ref), else: empty }, zero);
+    add(
+      "Nonempty",
+      { if: empty, ...branch("then", false) },
+      { ...composed, bytes: never }
+    );
 
     // OAS 3.1 raw data is outside the JSON type system.
     const text = { type: "string" };
-    add("Two", { allOf: [{ not: text }, ref] });
-    add("Two", { if: text, ...branch("then", false), else: ref }, image);
-    add("Two", { ...limited, minimum: 3, minItems: 3, pattern: "^x" });
+    add("Two", { allOf: [{ not: text }, ref] }, { text: [blob, limit] });
+    add(
+      "Two",
+      { if: text, ...branch("then", false), else: ref },
+      { type: image, text: [blob, never] }
+    );
+    add(
+      "Two",
+      { ...limited, minimum: 3, minItems: 3, pattern: "^x" },
+      { text: [blob, limit] }
+    );
     const compound = { ...limited, maxItems: 2 };
     add("Two", compound);
-    add("Two", {
-      if: { required: ["key"] },
-      ...branch("then", ref),
-      else: false,
-    });
+    add(
+      "Two",
+      {
+        if: { required: ["key"] },
+        ...branch("then", ref),
+        else: false,
+      },
+      { text: [blob, never] }
+    );
 
     // The form declares a file once. Predicates only constrain its size.
     const file = formSchema(raw);
     const blank = { properties: { v: empty } };
     const guard = { $ref: "#/components/schemas/Guard" };
+    const field = invalidType("Blob", "v");
+    const forbidden = { text: [field], bytes: never };
+
     // Collecting evaluated properties for this form must leave the Blob
     // intact for the shared validator's size check in every operation.
-    operation("Two", "Part", {
-      ...file,
-      if: { required: ["v"] },
-      ...branch("then", { properties: { v: compound } }),
-    });
-    operation("Nonempty", "Part", { ...file, not: blank });
-    operation("Nonempty", "Part", {
-      ...file,
-      if: blank,
-      ...branch("then", false),
-    });
-    operation("Two", "Part", {
-      ...file,
-      if: { properties: { v: guard } },
-      else: false,
-    });
+    operation(
+      "Two",
+      "Part",
+      {
+        ...file,
+        if: { required: ["v"] },
+        ...branch("then", { properties: { v: compound } }),
+      },
+      {
+        text: [field, objectUnion(field)],
+        bytes: objectUnion({ ...limit, path: ["v"] }),
+      }
+    );
+    operation("Nonempty", "Part", { ...file, not: blank }, { text: [field] });
+    operation(
+      "Nonempty",
+      "Part",
+      {
+        ...file,
+        if: blank,
+        ...branch("then", false),
+      },
+      forbidden
+    );
+    operation(
+      "Two",
+      "Part",
+      {
+        ...file,
+        if: { properties: { v: guard } },
+        else: false,
+      },
+      forbidden
+    );
   }
 
   const source = doc({
@@ -248,14 +338,14 @@ type CreateClient = (options: ClientOptions) => {
   >;
 };
 
-async function result({ type, place }: Operation, reply: Reply) {
+async function result({ type, place, bytes }: Operation, reply: Reply) {
   assert.strictEqual(reply.match, "200");
   assert.strictEqual(reply.status, 200);
   assert.isTrue(reply.ok);
   const { body } = reply;
 
   if (body.kind === "invalid") {
-    assert.nestedProperty(body, "cause.issues[0].code");
+    expect(body.cause).toMatchObject({ issues: [bytes] });
 
     return "Invalid";
   }
@@ -341,7 +431,8 @@ async function exchanges(
       } catch (error) {
         assert.instanceOf(error, TypeError);
         assert.strictEqual(error.message, "Invalid request body");
-        assert.nestedProperty(error, "cause.issues[0].code");
+        const issues = upload === "Text" ? operation.text : [operation.bytes];
+        bodyIssues(...issues)(error);
         assert.isEmpty(hooks);
       }
 
@@ -382,7 +473,12 @@ describe("OpenAPI raw binary maxLength", () => {
       { ...text, not: short },
     ]);
 
-    for (const [index, v] of ["é", "ab"].entries()) {
+    const cases = [
+      { v: "é", rejected: bodyIssues({ code: "custom", path: [] }) },
+      { v: "ab", rejected: bodyIssues(invalidType("never")) },
+    ];
+
+    for (const [index, { v, rejected }] of cases.entries()) {
       const { request } = await send(index, { body: { v } });
       assert.isDefined(request);
       const fields = await parts(request);
@@ -390,7 +486,7 @@ describe("OpenAPI raw binary maxLength", () => {
         ["v", v],
       ]);
       await expect(
-        send(1 - index, { body: { v } }, "Invalid request body")
+        send(1 - index, { body: { v } }, "Invalid request body", rejected)
       ).resolves.toStrictEqual({ hooks: "" });
     }
   });
@@ -398,22 +494,33 @@ describe("OpenAPI raw binary maxLength", () => {
   it("preserves declared text uploads through applicators", async () => {
     const text = { type: "string", maxLength: 1 };
 
-    const schemas = [
-      { if: true, ...branch("then", text) },
-      { if: false, else: text },
-      { allOf: [{ const: "é" }] },
-      { anyOf: [{ enum: ["é"] }] },
-    ];
+    const string = bodyIssues(invalidType("string"));
 
-    const send = await uploads(octets, schemas);
+    const literal = bodyIssues({
+      code: "invalid_value",
+      values: ["é"],
+      path: [],
+    });
 
-    for (const index of schemas.keys()) {
+    const cases = [
+      [{ if: true, ...branch("then", text) }, string],
+      [{ if: false, else: text }, string],
+      [{ allOf: [{ const: "é" }] }, literal],
+      [{ anyOf: [{ enum: ["é"] }] }, literal],
+    ] satisfies [Raw, typeof string][];
+
+    const send = await uploads(
+      octets,
+      cases.map(([schema]) => schema)
+    );
+
+    for (const [index, [, check]] of cases.entries()) {
       const { request } = await send(index, { body: "é" });
       assert.isDefined(request);
       expect(request.headers.get("Content-Type")).toBe(octets);
       await expect(request.bytes()).resolves.toStrictEqual(samples.Double);
       await expect(
-        send(index, { body: new Blob() }, "Invalid request body")
+        send(index, { body: new Blob() }, "Invalid request body", check)
       ).resolves.toStrictEqual({ hooks: "" });
     }
   });
