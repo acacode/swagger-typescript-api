@@ -223,7 +223,13 @@ describe("generated URL-encoded request bodies", () => {
       for (const [index, input] of rules.entries()) {
         const [, value] = cases[input.sample];
         const body = value === undefined ? {} : { [name]: value };
-        const { hooks, request } = await send(index, { body });
+
+        const { hooks, request } = await send(
+          index,
+          { body },
+          "Invalid request body"
+        );
+
         expect(hooks).toBe(request ? "authorize,fetch" : "");
         const raw = request ? await observe(index, request) : [];
         const tokens = raw.map((field) => fields.get(field));

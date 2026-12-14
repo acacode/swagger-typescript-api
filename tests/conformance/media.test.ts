@@ -21,6 +21,16 @@ const families = {
   Wildcard: "application/*",
 };
 
+function selectionRejection(family: string, version: string) {
+  if (family === "Wildcard") {
+    return "Expected a concrete request content type";
+  }
+
+  return version === "Duplicate"
+    ? "Duplicate content type parameter v"
+    : "Invalid request body";
+}
+
 function* challenges(reverse: boolean) {
   const versions = {
     Other: reverse ? ";v=3" : "",
@@ -187,7 +197,12 @@ describe("Request media selection", () => {
 
       for (const [index, { calls }] of operations.entries()) {
         for (const { input, contentType, call } of calls) {
-          const { hooks, request } = await send(index, call);
+          const reason =
+            "Select" in input
+              ? selectionRejection(input.Select.family, input.Select.version)
+              : `Unsupported request charset for ${contentType}`;
+
+          const { hooks, request } = await send(index, call, reason);
 
           const state = {
             input: { Some: input },

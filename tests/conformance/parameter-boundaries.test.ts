@@ -46,9 +46,9 @@ describe("generated parameter boundaries", () => {
       });
 
       for (const v of [[undefined, "ok"], sparse, disappearing]) {
-        await expect(send(index, { [key]: { v } })).resolves.toStrictEqual({
-          hooks: "",
-        });
+        await expect(
+          send(index, { [key]: { v } }, "Missing array item for v")
+        ).resolves.toStrictEqual({ hooks: "" });
       }
 
       const present = ["", "ok"];
@@ -88,7 +88,12 @@ describe("generated parameter boundaries", () => {
 
     for (const key of Object.keys(input)) {
       for (const v of [inherited, sparse, [undefined, "ok"]]) {
-        const result = await send(0, { ...input, [key]: { v } });
+        const result = await send(
+          0,
+          { ...input, [key]: { v } },
+          "Missing array item for v"
+        );
+
         expect(result).toStrictEqual({ hooks: "" });
       }
     }
@@ -108,9 +113,9 @@ describe("generated parameter boundaries", () => {
 
     for (const index of [0, 1]) {
       for (const v of [{ a: "b" }, ["one", "two"]]) {
-        await expect(send(index, { query: { v } })).resolves.toStrictEqual({
-          hooks: "",
-        });
+        await expect(
+          send(index, { query: { v } }, "Expected text for query parameter v")
+        ).resolves.toStrictEqual({ hooks: "" });
       }
 
       for (const v of ["<a/>", 0, false]) {
@@ -157,13 +162,15 @@ describe("generated parameter boundaries", () => {
     const hidden = Object.defineProperty({ extra: "ok" }, "id", { value: 1 });
 
     const inputs = [
-      { path: { v: array } },
-      { headers: { v: header } },
-      { cookies: { v: hidden } },
-    ];
+      ["path", { path: { v: array } }],
+      ["header", { headers: { v: header } }],
+      ["cookie", { cookies: { v: hidden } }],
+    ] as const;
 
-    for (const [index, input] of inputs.entries()) {
-      await expect(send(index, input)).resolves.toStrictEqual({ hooks: "" });
+    for (const [index, [location, input]] of inputs.entries()) {
+      await expect(
+        send(index, input, `Invalid ${location} parameter v`)
+      ).resolves.toStrictEqual({ hooks: "" });
     }
 
     const toJSON = vi
@@ -171,7 +178,9 @@ describe("generated parameter boundaries", () => {
       .mockReturnValueOnce({ id: 0 });
 
     const query = { v: [{ id: 1, toJSON }] };
-    await expect(send(3, { query })).resolves.toStrictEqual({ hooks: "" });
+    await expect(
+      send(3, { query }, "Invalid query parameter v")
+    ).resolves.toStrictEqual({ hooks: "" });
     expect(toJSON).toHaveBeenCalledOnce();
 
     const { request } = await send(3, { query });
@@ -201,19 +210,29 @@ describe("generated parameter boundaries", () => {
         form("multipart/form-data", { type: "object" }),
       ]);
 
-      async function check(v: JsonValue, hooks: string) {
-        const inputs = [{ query: { v } }, { body: { v } }];
+      const flat = `Expected flat ${style} values for v`;
+
+      async function check(v: JsonValue, hooks: string, multipart = flat) {
+        const inputs = [
+          { args: { query: { v } }, reason: flat },
+          { args: { body: { v } }, reason: flat },
+        ];
 
         if (!Array.isArray(v)) {
-          inputs.push({ body: { v } });
+          inputs.push({ args: { body: { v } }, reason: multipart });
         }
 
-        for (const [index, input] of inputs.entries()) {
-          await expect(send(index, input)).resolves.toMatchObject({ hooks });
+        for (const [index, { args, reason }] of inputs.entries()) {
+          await expect(send(index, args, reason)).resolves.toMatchObject({
+            hooks,
+          });
         }
       }
 
-      for (const v of ["x", { a: [1] }, { a: { b: 2 } }, [["a"]]]) {
+      // Only multipart has an object schema before style expansion.
+      await check("x", "", "Invalid request body");
+
+      for (const v of [{ a: [1] }, { a: { b: 2 } }, [["a"]]]) {
         await check(v, "");
       }
 

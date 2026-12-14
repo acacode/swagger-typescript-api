@@ -125,6 +125,18 @@ function samples(files: boolean, validated: boolean) {
   };
 }
 
+// A typed list rejects holes and undefined items at validation. Inherited
+// and disappearing values pass validation but fail the own-index check.
+function rejection(target: Target, sample: string, validated: boolean) {
+  if (validated && (sample === "Hole" || sample === "Undefined")) {
+    return target === "Query"
+      ? "Invalid query parameter v"
+      : "Invalid request body";
+  }
+
+  return "Missing array item for v";
+}
+
 // Invert complete wire fields, keeping the two file identities distinct.
 const fields = new Map([
   ["v=", "Blank"],
@@ -205,14 +217,16 @@ async function record(version: Version, trace: Observation[]) {
   );
 
   for (const [index, { target, layout, querySchema }] of cases.entries()) {
-    const arrays = samples(layout === "Files", querySchema === undefined);
+    const validated = querySchema === undefined;
+    const arrays = samples(layout === "Files", validated);
 
     for (const [sample, values] of Object.entries(arrays)) {
       const v = layout === "Rows" ? [values, ["c"]] : values;
 
       const { hooks, request } = await send(
         index,
-        target === "Query" ? { query: { v } } : { body: { v } }
+        target === "Query" ? { query: { v } } : { body: { v } },
+        rejection(target, sample, validated)
       );
 
       const input = { target, layout, sample };

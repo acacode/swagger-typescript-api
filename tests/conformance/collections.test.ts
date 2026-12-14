@@ -107,6 +107,16 @@ function argument({ at, input }: Example) {
   return { [at === "header" ? "headers" : at]: { id } };
 }
 
+function emptyRejection({ at, format }: Example) {
+  if (at === "Multipart" && format === "multi") {
+    return "Expected at least one multipart value for id";
+  }
+
+  return at === "Multipart" || at === "UrlEncoded"
+    ? "Invalid request body"
+    : `Missing ${at} parameter id`;
+}
+
 // Index all recognisable byte sequences without consulting the declaration.
 // In particular an implicit CSV and an explicit CSV have the same observation.
 const separators = {
@@ -256,7 +266,13 @@ describe("Swagger 2.0 collectionFormat", () => {
 
     for (const [index, example] of cases.entries()) {
       const { at } = example;
-      const { request, hooks } = await send(index, argument(example));
+
+      const { request, hooks } = await send(
+        index,
+        argument(example),
+        emptyRejection(example)
+      );
+
       expect(hooks).toBe(request ? "authorize,fetch" : "");
       const fields = request ? await observe(request, at, index) : [];
       const wire = dictionary.get(JSON.stringify(fields));
