@@ -1,13 +1,6 @@
 import { isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
-import type {
-  Graph,
-  NodeRef,
-  Operation,
-  Parameter,
-  Raw,
-  Report,
-} from "../ir.ts";
+import type { Graph, NodeRef, Operation, Parameter, Report } from "../ir.ts";
 import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
 import {
   description,
@@ -20,29 +13,54 @@ import { parameterStyle } from "./encoding.ts";
 import { fields, isParameterLocation } from "./positions.ts";
 import type { VirtualNode } from "./positions.ts";
 
-export const collectionStyles = new Map([
+const collectionStyles = new Map([
   ["ssv", "spaceDelimited"],
   ["tsv", "tabDelimited"],
   ["pipes", "pipeDelimited"],
 ]);
 
-const serialisation = (data: Raw, swagger: boolean) => {
-  if (swagger) {
-    const { collectionFormat, in: location } = data;
+function collectionStyle(graph: Graph, node: NodeRef, named = false) {
+  const { collectionFormat } = fields(node);
 
-    const format = isString(collectionFormat) ? collectionFormat : "csv";
-
-    const usual =
-      location === "query" || location === "formData" ? "form" : "simple";
-
-    return {
-      style: collectionStyles.get(format) ?? usual,
-      explode: format === "multi",
-    };
+  if (collectionFormat === "multi" && !named) {
+    throw new GenerationError(
+      "INPUT_PARAMETER",
+      'Swagger collectionFormat "multi" is only valid on query and formData parameters.',
+      graph.child(node, "collectionFormat").location
+    );
   }
 
-  return parameterStyle(data);
-};
+  const format = isString(collectionFormat) ? collectionFormat : "csv";
+
+  return collectionStyles.get(format) ?? (named ? "form" : "simple");
+}
+
+export function swaggerStyle(graph: Graph, node: NodeRef) {
+  const { in: location, collectionFormat, type } = fields(node);
+  const named = location === "query" || location === "formData";
+  const style = collectionStyle(graph, node, named);
+  const explode = collectionFormat === "multi";
+
+  if (type !== "array") {
+    return { style, explode };
+  }
+
+  const itemStyles: string[] = [];
+  let parent = node;
+
+  while (fields(parent)["type"] === "array") {
+    const item = graph.child(parent, "items");
+    const separator = collectionStyle(graph, item);
+
+    if (fields(item)["type"] === "array") {
+      itemStyles.push(separator);
+    }
+
+    parent = item;
+  }
+
+  return { style, explode, itemStyles };
+}
 
 const schemaFor = (graph: Graph, node: NodeRef) => {
   const data = fields(node);
@@ -64,7 +82,9 @@ const parameterValue = (graph: Graph, node: NodeRef) => {
   if (data["content"] === undefined || graph.dialect === "2.0") {
     return {
       schema: schemaFor(graph, node),
-      ...serialisation(data, graph.dialect === "2.0"),
+      ...(graph.dialect === "2.0"
+        ? swaggerStyle(graph, node)
+        : parameterStyle(data)),
     };
   }
 
@@ -152,10 +172,7 @@ const formBody = (
         mediaType(type) === "application/x-www-form-urlencoded"
       ) {
         item.urlEncoded = Object.fromEntries(
-          arrays.map(([name, node]) => [
-            name,
-            serialisation(fields(node), true),
-          ])
+          arrays.map(([name, node]) => [name, swaggerStyle(graph, node)])
         );
       }
 

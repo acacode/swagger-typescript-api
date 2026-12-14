@@ -1,8 +1,8 @@
 import { encoded, invalidMultipart as invalid } from "../dialects/encoding.ts";
 import type { Part } from "../dialects/encoding.ts";
-import { collectionStyles } from "../dialects/parameters.ts";
+import { swaggerStyle } from "../dialects/parameters.ts";
 import { fields } from "../dialects/positions.ts";
-import { isRecord, isString, list } from "../input/values.ts";
+import { isRecord, list } from "../input/values.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import { mediaType } from "../runtime/fetch.ts";
 import type { MultipartPlan } from "../runtime/fetch.ts";
@@ -163,14 +163,17 @@ function arrayItems(graph: Graph, entries: Layer[]) {
   });
 }
 
-function swaggerArray(part: Part, format: Raw[string] | undefined): Part {
-  if (format === "multi") {
-    return part;
+function swaggerArray(graph: Graph, node: NodeRef, part: Part): Part {
+  const encoding = swaggerStyle(graph, node);
+
+  if (encoding.explode) {
+    return {
+      ...part,
+      ...(encoding.itemStyles && { itemStyles: encoding.itemStyles }),
+    };
   }
 
-  const style = isString(format) ? collectionStyles.get(format) : undefined;
-
-  return { ...part, style: style ?? "form", explode: false };
+  return { ...part, ...encoding };
 }
 
 export function multipartModels({ graph, operations }: ApiModel) {
@@ -239,7 +242,9 @@ export function multipartModels({ graph, operations }: ApiModel) {
       }
 
       if (graph.dialect === "2.0" && repeated) {
-        return swaggerArray(part, fieldsOfValue[0]?.schema["collectionFormat"]);
+        return request
+          ? swaggerArray(graph, fieldsOfValue[0]?.node ?? root, part)
+          : part;
       }
 
       const result = entry ? encoded(graph, entry, part) : part;
