@@ -42,6 +42,7 @@
     "fix": "ultracite fix",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --exclude 'tests/pack/**'",
+    "test:models": "spock fmt --check && spock check --exact --no-gpu --no-cache --ignore-expect && spock prove --no-cache",
     "test:pack": "vitest run tests/pack",
     "docs": "docs7 dev ./docs"
   },
@@ -66,8 +67,10 @@
     "oxlint": "1.95.0",
     "oxlint-tsgolint": "7.0.2009",
     "publint": "0.3.25",
+    "spock-cli": "0.17.0",
     "ultracite": "8.3.2",
     "vitest": "5.1.2",
+    "vitest-spock": "0.17.0",
     "zod": "4.6.7"
   },
   "peerDependencies": {
