@@ -211,7 +211,7 @@ function checked(
         : guard;
 
     return `z.unknown().check(z.refine(input => {
-      const value = input instanceof JsonNumber ? input.integer() ?? input.value : input;
+      const value = JsonNumber.int64(input) ?? JsonNumber.number(input);
       return ${condition};
     }))`;
   }
