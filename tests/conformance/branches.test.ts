@@ -228,6 +228,42 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     }
   });
 
+  it("applies a typed fallback only to the keys it validated", async () => {
+    const schemas: Raw[] = [
+      { patternProperties: { "^x$": true } },
+      { additionalProperties: true },
+      { unevaluatedProperties: true },
+    ].map((layer) => ({
+      if: { properties: { flag: { const: true } } },
+      ...branch("then", layer),
+    }));
+
+    schemas.push({
+      if: { properties: { flag: { const: true }, x: { type: "string" } } },
+    });
+
+    const send = await transport(
+      "3.1.2",
+      schemas.map((rule) =>
+        operation({ ...form, ...rule, unevaluatedProperties: record })
+      )
+    );
+
+    for (const index of schemas.keys()) {
+      const active = { flag: true, x: "hi" };
+      const inactive = { flag: false, x: { id: 3 } };
+
+      for (const body of [active, inactive]) {
+        const { request } = await send(index, { body });
+        assert.isDefined(request);
+        const fields = await parts(request);
+        expect(fields.map(observe)).toStrictEqual(
+          body.flag ? ["Enabled", "Plain"] : ["Disabled", "Json"]
+        );
+      }
+    }
+  });
+
   it("uses the selected cardinality even with an explicit JSON media type", async () => {
     const contentType = "application/vnd.parts+json";
 
