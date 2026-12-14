@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -134,7 +135,7 @@ const samples: Record<Exclude<Target, "Choice">, Record<Size, Value>> = {
 };
 
 const cases = [
-  { value: "None", body: {} },
+  { value: "None" as const, body: {} },
   ...Object.entries(samples).flatMap(([kind, values]) =>
     Object.entries(values).map(([size, x]) => ({
       value: { Some: [kind, size] },
@@ -142,6 +143,82 @@ const cases = [
     }))
   ),
 ];
+
+const expectedTypes = { Raw: "Blob", Text: "string", List: "array" };
+const limitIssue = { code: "custom" as const, path: ["x"] };
+
+function inspect(
+  target: Target,
+  context: Context,
+  value: (typeof cases)[number]["value"]
+) {
+  const guarded =
+    context === "guarded by if" || context === "guarded by dependentSchemas";
+
+  const dependent = context === "dependentSchemas";
+
+  if (value === "None") {
+    const missing = invalidType("nonoptional", "x");
+
+    if (guarded || target === "Choice") {
+      return bodyIssues(missing);
+    }
+
+    const type = invalidType(expectedTypes[target], "x");
+
+    return target === "Raw" || dependent
+      ? bodyIssues(type)
+      : bodyIssues(missing, type);
+  }
+
+  const [kind, size] = value.Some;
+  const limits = size === "Three" ? [limitIssue] : [];
+  const raw = kind === "Raw" ? [] : [invalidType("Blob", "x")];
+
+  if (target === "Choice") {
+    const file = [objectUnion(...raw, ...limits)];
+    const text = [objectUnion(invalidType("string", "x"))];
+
+    const reverse =
+      context === "references first" || context === "guarded by if";
+
+    return bodyIssues({
+      code: "invalid_union",
+      path: [],
+      errors: reverse ? [text, file] : [file, text],
+    });
+  }
+
+  // The conditional declares the file type both on x and in its limit.
+  if (target === "Raw") {
+    const bound = [...raw, ...limits];
+
+    return guarded
+      ? bodyIssues(
+          objectUnion(...bound),
+          ...raw.map((issue) => objectUnion(issue))
+        )
+      : bodyIssues(...bound);
+  }
+
+  // allOf checks the shared limit before the local type. A dependency
+  // checks the type first and wraps only the dependent schema.
+  const mismatches =
+    kind === target ? [] : [invalidType(expectedTypes[target], "x")];
+
+  if (dependent) {
+    return bodyIssues(
+      ...mismatches,
+      ...limits.map((issue) => objectUnion(issue))
+    );
+  }
+
+  const issues = [...limits, ...mismatches];
+
+  return bodyIssues(
+    ...(guarded ? issues.map((issue) => objectUnion(issue)) : issues)
+  );
+}
 
 const payloads = new Map([
   ["ff", "Byte"],
@@ -179,12 +256,14 @@ const initial = { input: "None", alone: idle, together: idle };
 async function exchange(
   send: Awaited<ReturnType<typeof transport>>,
   index: number,
-  body: { x?: Value }
+  body: { x?: Value },
+  check: ReturnType<typeof bodyIssues>
 ) {
   const { hooks, request } = await send(
     index,
     { body },
-    "Invalid request body"
+    "Invalid request body",
+    check
   );
 
   if (request) {
@@ -225,10 +304,13 @@ describe("Multipart operation isolation in OpenAPI 3.1.2", () => {
             value,
           };
 
+          const check = (placement: Context) =>
+            inspect(target, placement, value);
+
           const state = {
             input: { Some: input },
-            alone: await exchange(alone, 0, body),
-            together: await exchange(together, index, body),
+            alone: await exchange(alone, 0, body, check("inline")),
+            together: await exchange(together, index, body, check(context)),
           };
 
           trace.push(
