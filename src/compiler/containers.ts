@@ -27,7 +27,7 @@ export interface Context {
   lower: (
     child: NodeRef,
     suffix: string,
-    scope?: Composition | "allOf"
+    scope?: Composition | "allOf" | "dictionary"
   ) => Expr;
   warn: (message: string) => void;
 }
@@ -184,7 +184,9 @@ function compilePatterns({ graph, node, rules, lower, warn }: Context) {
 
       const suffix = `Pattern${index}`;
 
-      return [{ pattern, child, type: lower(child, suffix), suffix }];
+      return [
+        { pattern, child, type: lower(child, suffix, "dictionary"), suffix },
+      ];
     }
   );
 
@@ -444,7 +446,9 @@ export const objectType = (context: Context): Expr => {
       : lower(
           graph.child(node, keys.fallback),
           "Value",
-          rules?.children.get(otherProperties)
+          keys.fallback === "unevaluatedProperties"
+            ? "dictionary"
+            : rules?.children.get(otherProperties)
         );
 
   const fields = propertyFields(context, keys, extra);
