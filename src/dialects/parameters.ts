@@ -22,17 +22,33 @@ const collectionStyles = new Map([
 function collectionStyle(graph: Graph, node: NodeRef, named = false) {
   const { collectionFormat } = fields(node);
 
-  if (collectionFormat === "multi" && !named) {
-    throw new GenerationError(
-      "INPUT_PARAMETER",
-      'Swagger collectionFormat "multi" is only valid on query and formData parameters.',
-      graph.child(node, "collectionFormat").location
-    );
+  if (
+    collectionFormat === undefined ||
+    collectionFormat === "csv" ||
+    (named && collectionFormat === "multi")
+  ) {
+    return named ? "form" : "simple";
   }
 
-  const format = isString(collectionFormat) ? collectionFormat : "csv";
+  const style = isString(collectionFormat)
+    ? collectionStyles.get(collectionFormat)
+    : undefined;
 
-  return collectionStyles.get(format) ?? (named ? "form" : "simple");
+  if (style !== undefined) {
+    return style;
+  }
+
+  const formats = named
+    ? "csv, ssv, tsv, pipes or multi"
+    : "csv, ssv, tsv or pipes";
+
+  throw new GenerationError(
+    "INPUT_PARAMETER",
+    collectionFormat === "multi"
+      ? 'Swagger collectionFormat "multi" is only valid on query and formData parameters.'
+      : `Expected a Swagger collectionFormat of ${formats}.`,
+    graph.child(node, "collectionFormat").location
+  );
 }
 
 export function swaggerStyle(graph: Graph, node: NodeRef) {
