@@ -1,6 +1,7 @@
 import { assert, describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
+import { bodyIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -127,14 +128,29 @@ function samples(files: boolean, validated: boolean) {
 
 // A typed list rejects holes and undefined items at validation. Inherited
 // and disappearing values pass validation but fail the own-index check.
-function rejection(target: Target, sample: string, validated: boolean) {
-  if (validated && (sample === "Hole" || sample === "Undefined")) {
-    return target === "Query"
-      ? "Invalid query parameter v"
-      : "Invalid request body";
+function rejection(
+  target: Target,
+  layout: Layout,
+  sample: string,
+  validated: boolean
+) {
+  const missing = sample === "Hole" || sample === "Undefined";
+
+  if (validated && missing) {
+    const query = target === "Query";
+    const indices = layout === "Rows" ? [0, 0] : [0];
+    const path = query ? indices : ["v", ...indices];
+    const type = layout === "Files" ? "Blob" : "string";
+
+    return {
+      reason: query ? "Invalid query parameter v" : "Invalid request body",
+      inspect: bodyIssues(invalidType(type, ...path)),
+    };
   }
 
-  return "Missing array item for v";
+  return missing || sample === "Inherited" || sample === "Lost"
+    ? { reason: "Missing array item for v" }
+    : {};
 }
 
 // Invert complete wire fields, keeping the two file identities distinct.
@@ -222,11 +238,13 @@ async function record(version: Version, trace: Observation[]) {
 
     for (const [sample, values] of Object.entries(arrays)) {
       const v = layout === "Rows" ? [values, ["c"]] : values;
+      const { reason, inspect } = rejection(target, layout, sample, validated);
 
       const { hooks, request } = await send(
         index,
         target === "Query" ? { query: { v } } : { body: { v } },
-        rejection(target, sample, validated)
+        reason,
+        inspect
       );
 
       const input = { target, layout, sample };
