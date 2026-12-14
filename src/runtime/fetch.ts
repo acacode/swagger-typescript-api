@@ -871,7 +871,7 @@ export function objectSchema(schema: z.ZodMiniType, inherited = false) {
 /** @public */
 export function patternProperties(
   declared: z.ZodMiniType,
-  patterns: [RegExp, z.ZodMiniType][],
+  patterns: [RegExp, z.ZodMiniType, (true | z.ZodMiniType)?][],
   additional?: z.ZodMiniType
 ) {
   return z.transform((value, context) => {
@@ -886,8 +886,11 @@ export function patternProperties(
         continue;
       }
 
-      const matches = patterns.flatMap(([pattern, schema]) =>
-        pattern.test(key) ? [schema] : []
+      const matched = patterns.filter(([pattern]) => pattern.test(key));
+      const wide = matched.some((entry) => entry[2] === true);
+
+      const matches = matched.map(([, schema, int64]) =>
+        wide && int64 !== true && int64 !== undefined ? int64 : schema
       );
 
       const check =
