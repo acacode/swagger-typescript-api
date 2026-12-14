@@ -1670,13 +1670,9 @@ function formField(field: WireField, encoding?: FormEncodings[string] | Part) {
     }
   }
 
-  const rebuild = (items: WireField[]) => {
-    if (isObject) {
-      return Object.fromEntries(items);
-    }
-
-    return Array.isArray(value) ? items.map(([, item]) => item) : items[0]?.[1];
-  };
+  const members = Array.isArray(value)
+    ? projected.map(([, item]) => item)
+    : projected[0]?.[1];
 
   return {
     pairs:
@@ -1686,7 +1682,7 @@ function formField(field: WireField, encoding?: FormEncodings[string] | Part) {
             { name, isObject, fields: pairs }
           )
         : pairs,
-    value: rebuild(projected),
+    value: isObject ? Object.fromEntries(projected) : members,
   };
 }
 
@@ -1908,9 +1904,11 @@ const selectMedia = (
       throw new TypeError("Choose a declared request contentType");
     }
 
-    mediaParameters(fixed.type, "request");
-
-    return fixed;
+    return {
+      media: fixed,
+      type: fixed.type,
+      parameters: mediaParameters(fixed.type, "request"),
+    };
   }
 
   const type =
@@ -1919,14 +1917,11 @@ const selectMedia = (
       : contentType;
 
   if (isString(type)) {
-    const selected = matchMedia(
-      plan.media,
-      type,
-      mediaParameters(type, "request")
-    );
+    const parameters = mediaParameters(type, "request");
+    const selected = matchMedia(plan.media, type, parameters);
 
     if (selected) {
-      return { ...selected.media, type };
+      return { media: selected.media, type, parameters };
     }
   }
 
@@ -1934,6 +1929,39 @@ const selectMedia = (
     "Choose a concrete request contentType matching a declared media type"
   );
 };
+
+function encodedBody(
+  body: RequestInput["body"],
+  { type, media: declared }: ReturnType<typeof selectMedia>
+) {
+  const { validator, form, urlEncoded } = declared;
+  const media = mediaType(type);
+  const isUrlForm = media === "application/x-www-form-urlencoded";
+  const untyped = !validator && !form && !urlEncoded;
+
+  if (body instanceof Blob) {
+    const rawRange = untyped && mediaType(declared.type).endsWith("/*");
+
+    const structured =
+      isUrlForm || media === multipart || isJsonMediaType(media);
+
+    if (structured && !rawRange) {
+      throw new TypeError(`Invalid request body for ${type}`);
+    }
+
+    return { type, body };
+  }
+
+  if (body instanceof URLSearchParams && untyped && isUrlForm) {
+    return { type, body: body.toString() };
+  }
+
+  if (body instanceof FormData || body instanceof URLSearchParams) {
+    throw new TypeError(`Invalid request body for ${type}`);
+  }
+
+  return null;
+}
 
 const requestBody = (
   plan: RequestPlan["body"],
@@ -1947,57 +1975,37 @@ const requestBody = (
     return null;
   }
 
-  const { type, validator, form, urlEncoded } = selectMedia(
-    plan,
-    contentType,
-    body
-  );
+  const selected = selectMedia(plan, contentType, body);
 
-  const media = mediaType(type);
+  const {
+    type,
+    parameters,
+    media: { validator, form, urlEncoded },
+  } = selected;
+
   const label = "request body";
   validateInput(validator?.safeParse(body, jsonErrors), label);
 
-  const isUrlForm = media === "application/x-www-form-urlencoded";
+  const encoded = encodedBody(body, selected);
 
-  const encodedBody = () => {
-    const untyped = !validator && !form && !urlEncoded;
-
-    if (body instanceof Blob) {
-      const structured =
-        isUrlForm || media === multipart || isJsonMediaType(media);
-
-      if (!structured || untyped) {
-        return body;
-      }
-    } else if (body instanceof URLSearchParams) {
-      if (untyped && isUrlForm) {
-        return body.toString();
-      }
-    } else if (!(body instanceof FormData)) {
-      return null;
-    }
-
-    throw new TypeError(`Invalid request body for ${type}`);
-  };
-
-  const rawBody = encodedBody();
-
-  if (rawBody !== null) {
-    return { type, body: rawBody };
+  if (encoded) {
+    return encoded;
   }
+
+  const media = mediaType(type);
 
   // Validate the whole form so omitted fields and JSON conversions affect
   // enclosing constraints as well as each field's own schema.
-  const checkedForm = (encoded: {
+  const checkedForm = (fieldSet: {
     body: string | FormData;
     projected: WireField[];
   }) => {
     validateInput(
-      validator?.safeParse(Object.fromEntries(encoded.projected), jsonErrors),
+      validator?.safeParse(Object.fromEntries(fieldSet.projected), jsonErrors),
       label
     );
 
-    return encoded.body;
+    return fieldSet.body;
   };
 
   if (media === multipart) {
@@ -2009,7 +2017,7 @@ const requestBody = (
 
     const separator = type.indexOf(";");
 
-    if (separator !== -1 && mediaParameters(type).has("boundary")) {
+    if (parameters.has("boundary")) {
       throw new TypeError("Fetch sets the multipart boundary");
     }
 
@@ -2024,7 +2032,7 @@ const requestBody = (
     return { type, body: requestJson(body, validator, label) };
   }
 
-  if (isUrlForm && isRecord(body)) {
+  if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
     return {
       type,
       body: checkedForm(urlEncodedBody(Object.entries(body), urlEncoded)),
