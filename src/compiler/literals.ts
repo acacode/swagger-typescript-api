@@ -1,5 +1,7 @@
 import * as z from "zod/mini";
 
+import { schemaPredicate } from "../dialects/predicate.ts";
+import type { Predicate } from "../dialects/predicate.ts";
 import {
   isNumber,
   isRecord,
@@ -250,9 +252,7 @@ function candidates(
   return undefined;
 }
 
-type Predicate = (value: JsonValue) => boolean | null;
-
-function localPredicate(graph: Graph, schema: Raw): Predicate {
+function localPredicate(graph: Graph, schema: Raw): Predicate<JsonValue> {
   const types = typesOf(schema);
   const check = scalarPredicate(schema);
   const nullable = legacyNullable(graph, schema);
@@ -277,98 +277,23 @@ function localPredicate(graph: Graph, schema: Raw): Predicate {
   };
 }
 
-function predicate(graph: Graph, node: NodeRef, seen: Set<string>): Predicate {
-  const schema = node.value;
-
-  if (!isRecord(schema) || seen.has(node.id)) {
-    return () => schema !== false;
+function predicate(
+  graph: Graph,
+  node: NodeRef,
+  seen: Set<string>
+): Predicate<JsonValue> {
+  if (seen.has(node.id)) {
+    return () => true;
   }
 
   const ancestors = new Set(seen).add(node.id);
-  const checks: Predicate[] = [];
-  const ref = schema["$ref"];
 
-  if (isString(ref)) {
-    const inherited = predicate(graph, graph.resolve(node, ref), ancestors);
-
-    if (graph.dialect !== "3.1") {
-      return inherited;
-    }
-
-    checks.push(inherited);
-  }
-
-  checks.push(localPredicate(graph, schema));
-
-  for (const key of ["allOf", "anyOf", "oneOf"]) {
-    if (!Array.isArray(schema[key])) {
-      continue;
-    }
-
-    const options = schema[key].map((_, index) =>
-      predicate(graph, graph.child(node, key, index), ancestors)
-    );
-
-    if (key === "allOf") {
-      checks.push(...options);
-    } else if (key === "anyOf") {
-      checks.push((value) => {
-        const results = new Set(options.map((match) => match(value)));
-
-        return results.has(true) || (results.has(null) ? null : false);
-      });
-    } else {
-      checks.push((value) => {
-        const results = options.map((match) => match(value));
-        const count = results.filter((result) => result === true).length;
-
-        return count <= 1 && results.includes(null) ? null : count === 1;
-      });
-    }
-  }
-
-  if (schema["if"] !== undefined) {
-    const condition = predicate(graph, graph.child(node, "if"), ancestors);
-    const then = predicate(graph, graph.child(node, "then"), ancestors);
-    const otherwise = predicate(graph, graph.child(node, "else"), ancestors);
-
-    checks.push((value) => {
-      const matches = condition(value);
-
-      if (matches === null) {
-        return null;
-      }
-
-      return matches ? then(value) : otherwise(value);
-    });
-  }
-
-  if (schema["not"] !== undefined) {
-    const excluded = predicate(graph, graph.child(node, "not"), ancestors);
-    checks.push((value) => {
-      const result = excluded(value);
-
-      return result === null ? null : !result;
-    });
-  }
-
-  return (value) => {
-    let accepted = true;
-
-    for (const check of checks) {
-      const result = check(value);
-
-      if (result === false) {
-        return false;
-      }
-
-      if (result === null) {
-        accepted = false;
-      }
-    }
-
-    return accepted ? true : null;
-  };
+  return schemaPredicate(
+    graph,
+    node,
+    (schema) => localPredicate(graph, schema),
+    (child) => predicate(graph, child, ancestors)
+  );
 }
 
 export const finite = (
