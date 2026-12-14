@@ -9,6 +9,7 @@ import type {
   Report,
 } from "../ir.ts";
 import { emitDeclarations, emitImports, emitType } from "./emit.ts";
+import type { Wire } from "./multipart.ts";
 import type { Bindings } from "./names.ts";
 import { bind } from "./names.ts";
 import { Planner } from "./planner.ts";
@@ -48,12 +49,15 @@ export const createCompiler = (
     forms: planner.media.plans,
     usesMultipartParser: planner.media.usesMultipartParser,
     type(node, direction, hint, media) {
-      const form = media !== undefined && planner.media.plans.has(media);
+      let wire: Wire = "json";
 
-      const expr =
-        media?.binary === true && model.graph.dialect === "3.1"
-          ? "Blob"
-          : planner.lower(node, direction, hint, form ? "form" : "json");
+      if (media?.binary === true) {
+        wire = "binary";
+      } else if (media && planner.media.plans.has(media)) {
+        wire = "form";
+      }
+
+      const expr = planner.lower(node, direction, hint, wire);
 
       if (options.client && expr !== "unknown") {
         roots.push({ node, direction, expr });

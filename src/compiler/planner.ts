@@ -25,6 +25,7 @@ import type { Wire } from "./multipart.ts";
 import { childWire, multipartModels } from "./multipart.ts";
 import { modelName } from "./names.ts";
 import { mapScalar } from "./scalars.ts";
+import type { WireContext } from "./scalars.ts";
 import type {
   Declaration,
   Enumeration,
@@ -225,10 +226,14 @@ export class Planner {
     wire: Wire = "json",
     projection?: string
   ): Expr {
-    const split = wire !== "json" && this.media.projected.has(node.id);
+    const split =
+      wire === "binary" ||
+      (wire !== "json" && this.media.projected.has(node.id));
+
     const suffix = split ? `:${wire}` : "";
     const id = projection ?? `${node.id}\0${role}${suffix}`;
-    const suggested = modelName(split ? `${name}Multipart` : name);
+    const label = wire === "binary" ? "Binary" : "Multipart";
+    const suggested = modelName(split ? `${name}${label}` : name);
 
     if (!this.pending.has(id)) {
       this.pending.set(id, {
@@ -262,7 +267,7 @@ export class Planner {
     }
   }
 
-  private scalar(context: Context, type: string): Expr {
+  private scalar(context: WireContext, type: string): Expr {
     const { warn, schema } = context;
 
     switch (type) {
@@ -426,7 +431,7 @@ export class Planner {
     return members;
   }
 
-  private body(context: Context, base: boolean, reference?: Expr): Expr {
+  private body(context: WireContext, base: boolean, reference?: Expr): Expr {
     const { node, schema, graph, warn } = context;
 
     const members = this.finiteMembers(context);
@@ -518,8 +523,10 @@ export class Planner {
       return "Blob";
     }
 
+    const unconstrained = wire === "binary" ? "Blob" : "unknown";
+
     if (!isRecord(schema)) {
-      return schema === false ? "never" : "unknown";
+      return schema === false ? "never" : unconstrained;
     }
 
     const { graph } = this.model;
@@ -555,7 +562,8 @@ export class Planner {
       return this.declare(node, `${hint}Enum`, "enum");
     }
 
-    const context: Context = {
+    const context: WireContext = {
+      wire,
       node,
       schema,
       graph,
@@ -576,7 +584,9 @@ export class Planner {
         ),
     };
 
-    return this.body(context, role === "base", reference);
+    const result = this.body(context, role === "base", reference);
+
+    return result === "unknown" ? unconstrained : result;
   }
 
   declarations(): Declaration[] {

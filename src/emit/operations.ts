@@ -70,7 +70,7 @@ function payload(
       ]);
   }
 
-  if (media.binary === true && direction === "output") {
+  if (!media.schema && media.binary === true && direction === "output") {
     return () => f.createTypeReferenceNode("Blob");
   }
 
@@ -270,19 +270,18 @@ function requestPlan(
         const { type, binary, schema, events } = media;
         const form = forms.get(media);
 
-        return binary === true
-          ? { type, binary }
-          : {
-              type,
-              ...(events && { events }),
-              ...validation(schema, "output"),
-              ...(form && {
-                form: {
-                  ...form,
-                  parse: new RuntimeRef("parseMultipartStream"),
-                },
-              }),
-            };
+        return {
+          type,
+          ...(binary === true && { binary }),
+          ...(events && { events }),
+          ...validation(schema, "output"),
+          ...(form && {
+            form: {
+              ...form,
+              parse: new RuntimeRef("parseMultipartStream"),
+            },
+          }),
+        };
       }),
     })),
   } satisfies RequestPlan<RuntimeRef, RuntimeRef>;
