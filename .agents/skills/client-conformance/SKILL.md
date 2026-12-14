@@ -5,11 +5,11 @@ description: Checks the TypeScript implementation against the Spock models when 
 
 # Client conformance
 
-Last checked against `691eb907ebb1258aa99080dc83e38205c3a97c7f`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
+Last checked against `795d830d6d6deffde130c0c9446b87097ba49d4c`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff 691eb907ebb1258aa99080dc83e38205c3a97c7f -- src spec tests package.json bun.lock tsconfig.json mise.toml .github/workflows/main.yml .gitmodules vendor/json-schema-test-suite
+git diff 795d830d6d6deffde130c0c9446b87097ba49d4c -- src spec tests package.json bun.lock tsconfig.json mise.toml .github/workflows/main.yml .gitmodules vendor/json-schema-test-suite
 ```
 
 ## Coverage
@@ -17,10 +17,10 @@ git diff 691eb907ebb1258aa99080dc83e38205c3a97c7f -- src spec tests package.json
 | Model and observation | Code to compare | Promise and consequence of a failure |
 | --- | --- | --- |
 | `spec/objects.spock` and `tests/conformance/objects.ts` | `Planner.lower` in `src/compiler/planner.ts`, `compilePatterns` and `remainingProperties` in `src/compiler/containers.ts`, `fieldValidator` and `objectValidator` in `src/compiler/validators.ts`, `objectSchema`, `dependentSchema`, `patternProperties`, `anyOfSchema` and `unevaluatedProperties` in `src/runtime/fetch.ts` | Required keys must be own enumerable properties, every matching rule applies and only successful branches in the current parse contribute evaluated keys. A failed branch or a previous parse could otherwise admit an unexpected property. |
-| `spec/exchange.spock` and `tests/conformance/exchange.test.ts` | `request`, `requestBody`, `requestJson`, `authorizeRequest` and `decodeResponse` in `src/runtime/fetch.ts` and the generated operation in `src/emit/operations.ts` | The client validates the supplied value and serialised JSON before authorisation, sends exact integers and matches a response by status before range or default. A violation could invoke credentials for an invalid call or misreport an error as valid data. |
+| `spec/exchange.spock` and `tests/conformance/exchange.test.ts` | `request`, `selectMedia`, `requestBody`, `formField`, `requestJson`, `authorizeRequest` and `decodeResponse` in `src/runtime/fetch.ts` and the generated operation in `src/emit/operations.ts` | The client validates the supplied value and serialised JSON before authorisation, sends exact integers and matches a response by status before range or default. A violation could invoke credentials for an invalid call or misreport an error as valid data. |
 | `spec/publication.spock` and `tests/conformance/publication.ts` | `fileId`, `readManifest`, `prepare`, `publish` and `writeFiles` in `src/api/writer.ts` | The manifest and the write report must agree with disk after an interruption. A retry must protect a replacement file, even one with identical bytes. A stale ownership claim can delete user work. |
 
-The object model uses valid patterns. For changes to `propertyGroups` in `src/compiler/composition.ts`, run `bun run test tests/property/object-keys.test.ts` to check diagnostics and generated types for invalid expressions. The HTTP model uses JSON requests and replies. For JSON body and parameter changes, run `bun run test tests/e2e/validation.test.ts tests/unit/runtime/fetch.test.ts`. For event decoding in `src/dialects/content.ts` and `src/dialects/predicate.ts`, run `bun run test tests/e2e/events.test.ts tests/unit/input/graph.test.ts`.
+The object model uses valid patterns. For changes to `propertyGroups` in `src/compiler/composition.ts`, run `bun run test tests/property/object-keys.test.ts` to check diagnostics and generated types for invalid expressions. The HTTP model covers JSON responses and the five request representations below. For JSON bodies, parameters and forms, run `bun run test tests/e2e/validation.test.ts tests/e2e/requests.test.ts tests/e2e/multipart.test.ts tests/unit/runtime/fetch.test.ts`. For media selection and encoded bytes, run `bun run test tests/e2e/request-media.test.ts tests/e2e/encoded-upload.test.ts`. For Swagger collection formats, run `bun run test tests/property/operations.test.ts`. For event decoding in `src/dialects/content.ts` and `src/dialects/predicate.ts`, run `bun run test tests/e2e/events.test.ts tests/unit/input/graph.test.ts`.
 
 ## Run the checks
 
@@ -28,7 +28,7 @@ In a new checkout, run `git submodule update --init`, `mise install` and `bun in
 
 - `bun run test:models` with Z3 on `PATH` checks formatting, explores the three finite state spaces and proves safety by induction. Inspect the summaries for all three models and any unchecked or unknown obligations.
 - `bun run test tests/conformance` checks concrete observations against `spock types` and `spock trace` through Vitest. Require complete action arguments, states and explicit option tags in `tests/conformance/trace.ts`. A null observation is a wildcard. For coverage changes, run `bun run test tests/conformance/trace.test.ts tests/conformance/objects.test.ts tests/conformance/exchange.test.ts`. Reordering object fields and qualifying action names must preserve the count. Preserve array and argument order.
-- Run all 405 object states with frozen inputs, a reused object and an object with hidden or inherited keys. The 85 HTTP states and 201 transitions cover the two signed 64-bit limits, one overflow, cookie credentials, two header values and three statuses. Exercise each transition with both a `bigint` and an object whose `toJSON()` returns that integer.
+- Run all 405 object states with frozen inputs, a reused object and an object with hidden or inherited keys. The 85 HTTP states and 201 transitions cover the two signed 64-bit limits, one overflow, cookie credentials, two header values and three statuses. Exercise each transition with a `bigint`, a `toJSON()` result, a concrete `+json` type selected from a media range, a multipart JSON field and a URL-encoded JSON field. Inspect the request that reaches Fetch and check that invalid values never reach authorisation.
 - `bun run test:tear` generates file histories. On failure, prefix the printed replay command with `bun run` and append `--twice`. Add the reduced steps to `tests/conformance/publication.test.ts`.
 - Run `bun run test:exhaustive` separately after changing object evaluation, file publication, either observer or the trace helper. The object test in `tests/exhaustive/objects.test.ts` reuses the input across 164,025 ordered pairs. Check for stale keys when a property changes from valid to invalid.
 - The test in `tests/exhaustive/publication.test.ts` checks all 10,224 transitions from 639 observed states, using one shortest history per state. A publish action observes one call with a possible failure before a manifest rename, file installation or stale-file removal. The model assumes one writer, two paths and fresh replacement identities. It excludes concurrent edits, aliases, identity reuse and failures inside an individual filesystem operation.
