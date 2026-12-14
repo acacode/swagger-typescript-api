@@ -208,17 +208,21 @@ describe("Form request validation", () => {
 
   it("rejects a normalised field that would overwrite an exploded parent", async () => {
     const hidden = "a\r\nb";
+    const name = "a\nb";
 
     const properties = {
       [hidden]: { type: "object", additionalProperties: text },
-      "a\nb": text,
+      [name]: text,
     };
 
     const encoding = { [hidden]: { style: "form", explode: true } };
     const schema = { type: "object", properties };
     const send = await transport("3.1.2", [requestBody({ schema, encoding })]);
-    const body = { [hidden]: { x: "one" }, "a\nb": "two" };
-    await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
+    const body = { [hidden]: { x: "one" }, [name]: "two" };
+
+    await expect(
+      send(0, { body }, `Conflicting multipart field ${name}`)
+    ).resolves.toStrictEqual({ hooks: "" });
   });
 
   it("checks the encoding selected by a normalised name, including undeclared input", async () => {
@@ -521,12 +525,16 @@ describe("Form request validation", () => {
       ]);
     }
 
-    for (const body of [
-      withOptional("two"),
-      { a: "two", v },
-      { v: { 'a"b': "one", "a%22b": "two" } },
-    ]) {
-      await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
+    const conflicts = [
+      [withOptional("two"), "a"],
+      [{ a: "two", v }, "a"],
+      [{ v: { 'a"b': "one", "a%22b": "two" } }, "a%22b"],
+    ] as const;
+
+    for (const [body, name] of conflicts) {
+      await expect(
+        send(0, { body }, `Conflicting multipart field ${name}`)
+      ).resolves.toStrictEqual({ hooks: "" });
     }
   });
 

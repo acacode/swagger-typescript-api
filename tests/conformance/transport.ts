@@ -80,7 +80,7 @@ const encodingErrors = [
   /^Unsupported request charset for \w+\/[\w.+-]+; [\w;=" -]+$/u,
 ];
 
-function isRejection(error: TypeError, input: Input, allowed?: string) {
+function isRejection(error: TypeError, allowed?: string) {
   const { message, cause } = error;
 
   if (allowed !== undefined && allowed !== message) {
@@ -95,30 +95,9 @@ function isRejection(error: TypeError, input: Input, allowed?: string) {
     return cause instanceof z.core.$ZodError && cause.issues.length > 0;
   }
 
-  if (
+  return (
     allowed !== undefined ||
     encodingErrors.some((pattern) => pattern.test(message))
-  ) {
-    return true;
-  }
-
-  // Multipart names can contain line breaks and arbitrary Unicode. Match
-  // the actual key, including exploded members, without re-reading getters.
-  const body: unknown = Object.getOwnPropertyDescriptor(input, "body")?.value;
-
-  if (!z.util.isPlainObject(body)) {
-    return false;
-  }
-
-  const matches = (name: string) =>
-    message === `Conflicting multipart field ${name}`;
-
-  return (
-    Object.keys(body).some(matches) ||
-    Object.values(Object.getOwnPropertyDescriptors(body)).some(
-      ({ value }) =>
-        z.util.isPlainObject(value) && Object.keys(value).some(matches)
-    )
   );
 }
 
@@ -179,7 +158,7 @@ export async function transport(
       if (
         !(error instanceof TypeError) ||
         hooks.length > 0 ||
-        !isRejection(error, input, allowedRejection)
+        !isRejection(error, allowedRejection)
       ) {
         throw error;
       }

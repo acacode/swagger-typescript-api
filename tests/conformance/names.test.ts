@@ -257,9 +257,16 @@ async function observe(request: Request, index: number, layout: Layout) {
   });
 }
 
-function rejection({ layout, a, b, rule }: Sample, order: string) {
+function rejection(
+  { layout, a, b, rule }: Sample,
+  order: string
+): string | undefined {
   if (rule !== "Open") {
     return "Invalid request body";
+  }
+
+  if (order !== "Forward" && order !== "Reverse") {
+    return undefined;
   }
 
   if (layout === "Packed") {
