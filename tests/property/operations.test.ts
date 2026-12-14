@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
+import * as z from "zod/mini";
 
 import type { Source } from "../../src/index.ts";
 import { writeFiles } from "../../src/index.ts";
@@ -171,7 +172,8 @@ describe("Generated OpenAPI operations", () => {
       const client = createClient({
         baseUrl: "https://api.example",
         applyCookies(_url, cookies, headers) {
-          headers.set("Cookie", `id=${cookies["id"]}`);
+          const id = z.string().parse(cookies["id"]);
+          headers.set("Cookie", `id=${id}`);
         },
         async fetch(message) {
           const request = new Request(message);

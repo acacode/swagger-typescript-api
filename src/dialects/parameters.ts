@@ -220,6 +220,8 @@ const swaggerBody = (
   return undefined;
 };
 
+const ignoredHeaders = new Set(["accept", "authorization", "content-type"]);
+
 const merged = (graph: Graph, path: NodeRef, operation: NodeRef) => {
   const result = new Map<string, ReturnType<typeof follow>>();
 
@@ -234,8 +236,15 @@ const merged = (graph: Graph, path: NodeRef, operation: NodeRef) => {
       const parameter = follow(graph, graph.child(group, key), "parameters");
       const { in: location, name } = fields(parameter.node);
 
-      const normalised =
-        location === "header" && isString(name) ? name.toLowerCase() : name;
+      let normalised = name;
+
+      if (location === "header" && isString(name)) {
+        normalised = name.toLowerCase();
+
+        if (graph.dialect !== "2.0" && ignoredHeaders.has(normalised)) {
+          continue;
+        }
+      }
 
       result.set(JSON.stringify([location, normalised]), parameter);
     }
