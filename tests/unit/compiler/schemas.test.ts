@@ -27,6 +27,10 @@ async function contracts(
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
+const pair = (name: string) => ({
+  properties: { left: ref(name), right: ref(name) },
+});
+
 describe("Schema types", () => {
   it("keeps recursive references bound when names collide with reserved names and suffixes", async () => {
     const result = await contracts({
@@ -145,6 +149,57 @@ describe("Schema types", () => {
       const items: api.Items = [item];
       const codes: api.Codes = {sku: 1n};
       const split: api.Split = item;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("emits a shared int64 projection once per model in a branching reference graph", async () => {
+    const result = await contracts({
+      Entity: { properties: { id: { type: "integer", format: "int64" } } },
+      Limits: { properties: { id: { type: "integer", minimum: 0 } } },
+      Entities: pair("Entity"),
+      Ranges: pair("Limits"),
+      Merged: { allOf: [pair("Entities"), pair("Ranges")] },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const merged: api.Merged = {left: {left: {id: 1n}}, right: {right: {id: 2n}}};
+      const separate: api.Ranges = {left: {id: 1}, right: {id: 2}};
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+    // The standalone model and at most one projected leaf per branch.
+    expect(
+      contents(result).match(/id\?: bigint/gu)?.length
+    ).toBeLessThanOrEqual(3);
+  });
+
+  it("keeps directional keys on shared references without numeric fields", async () => {
+    const result = await contracts({
+      Profile: {
+        properties: {
+          name: { type: "string" },
+          token: { type: "string", writeOnly: true },
+        },
+      },
+      Credentials: { properties: { token: { type: "string" } } },
+      Profiles: pair("Profile"),
+      Secrets: pair("Credentials"),
+      Merged: { allOf: [pair("Profiles"), pair("Secrets")] },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const input: api.MergedInput = {left: {right: {name: "Jo", token: "secret"}}};
+      // @ts-expect-error The credential is write-only in both branches of the output.
+      const output: api.Merged = {right: {left: {name: "Jo", token: "secret"}}};
+      const separate: api.Secrets = {left: {token: "secret"}};
       `
     );
 
