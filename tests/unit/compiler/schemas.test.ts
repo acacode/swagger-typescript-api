@@ -173,10 +173,8 @@ describe("Schema types", () => {
     );
 
     expect(issues).toStrictEqual([]);
-    // The standalone model and at most one projected leaf per branch.
-    expect(
-      contents(result).match(/id\?: bigint/gu)?.length
-    ).toBeLessThanOrEqual(3);
+    // Entity declares the field once, as do EntityProjected and LimitsProjected.
+    expect(contents(result).match(/id\?: bigint/gu) ?? []).toHaveLength(3);
   });
 
   it("shares an allOf ancestor across distinct parents and removes duplicate intersections", async () => {
@@ -202,7 +200,7 @@ describe("Schema types", () => {
     );
 
     expect(issues).toStrictEqual([]);
-    expect(contents(result).match(/label: string/gu)).toHaveLength(1);
+    expect(contents(result).match(/label: string/gu) ?? []).toHaveLength(1);
     expect(contents(result)).not.toContain("Leaf & Leaf");
   });
 
