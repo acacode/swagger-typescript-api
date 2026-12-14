@@ -189,14 +189,11 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.input == None;
-                any status in {200, 201, 299, 300, 422, 503},
-                first: Value,
-                last: Value,
-                variant: Variant {
-                    self.receive(Input { status, first, last, variant })
-                }
+            any status in {200, 201, 299, 300, 422, 503},
+            first: Value,
+            last: Value,
+            variant: Variant {
+                self.receive(Input { status, first, last, variant })
             },
             self.reset(),
         }

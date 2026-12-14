@@ -214,59 +214,56 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.result == Idle;
-                any d: Dialect {
-                    any s: Sample {
-                        require !(s in {Images, Document});
-                        self.run(d, s, Default, Absent)
-                    },
-                    self.run(d, Text, Plain, Absent),
-                    self.run(d, Object, HeaderOnly, Absent),
-                    self.run(d, Binary, Versioned, Absent),
-                    any s in {Text, Strings, Decimal} {
-                        self.run(d, s, Markdown, Absent)
-                    },
-                    any s in {
-                        Text,
-                        Integer,
-                        Boolean,
-                        Object,
-                        Strings,
-                        Objects,
-                        NullValue,
-                        ChangedItem,
-                    } {
-                        self.run(d, s, Json, Absent)
-                    },
-                    any s in {Text, Object, Objects} {
-                        self.run(d, s, Vendor, Absent)
-                    },
-                    any s in {Binary, Binaries, Images, Document} {
-                        self.run(d, s, Png, Absent)
-                    },
-                    any s in {Binary, Images, Document},
-                    c in {ImageRange, ImageList, AnyFile} {
-                        self.run(d, s, c, Absent)
-                    },
-                    any c in {Default, Vendor},
-                    st: Style {
-                        require st != Absent;
-                        self.run(d, Object, c, st)
-                    },
-                    any c in {Default, Json},
-                    st: Style {
-                        require st != Absent && st != Deep;
-                        self.run(d, Strings, c, st)
-                    },
-                    any st in {Form, Explode, Compact, Allow, Forbid} {
-                        self.run(d, Text, Json, st)
-                    },
-                    any s in {EmptyObject, EmptyArray},
-                    st in {Form, Compact} {
-                        self.run(d, s, Default, st)
-                    },
-                }
+            any d: Dialect {
+                any s: Sample {
+                    require !(s in {Images, Document});
+                    self.run(d, s, Default, Absent)
+                },
+                self.run(d, Text, Plain, Absent),
+                self.run(d, Object, HeaderOnly, Absent),
+                self.run(d, Binary, Versioned, Absent),
+                any s in {Text, Strings, Decimal} {
+                    self.run(d, s, Markdown, Absent)
+                },
+                any s in {
+                    Text,
+                    Integer,
+                    Boolean,
+                    Object,
+                    Strings,
+                    Objects,
+                    NullValue,
+                    ChangedItem,
+                } {
+                    self.run(d, s, Json, Absent)
+                },
+                any s in {Text, Object, Objects} {
+                    self.run(d, s, Vendor, Absent)
+                },
+                any s in {Binary, Binaries, Images, Document} {
+                    self.run(d, s, Png, Absent)
+                },
+                any s in {Binary, Images, Document},
+                c in {ImageRange, ImageList, AnyFile} {
+                    self.run(d, s, c, Absent)
+                },
+                any c in {Default, Vendor},
+                st: Style {
+                    require st != Absent;
+                    self.run(d, Object, c, st)
+                },
+                any c in {Default, Json},
+                st: Style {
+                    require st != Absent && st != Deep;
+                    self.run(d, Strings, c, st)
+                },
+                any st in {Form, Explode, Compact, Allow, Forbid} {
+                    self.run(d, Text, Json, st)
+                },
+                any s in {EmptyObject, EmptyArray},
+                st in {Form, Compact} {
+                    self.run(d, s, Default, st)
+                },
             },
             self.reset(),
         }

@@ -132,11 +132,8 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.input == None;
-                any input: Input {
-                    self.run(input)
-                }
+            any input: Input {
+                self.run(input)
             },
             self.reset(),
         }

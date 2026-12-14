@@ -168,64 +168,55 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.input == None;
-                any layout in {Files, Mixed, Members, Packed},
-                order: Order,
-                pair in {
-                    (Quote, PercentQuote),
-                    (Cr, PercentBreak),
-                    (Lf, PercentBreak),
-                    (CrLf, PercentBreak),
-                    (Lf, LowerBreak),
-                    (Space, PercentSpace),
-                    (Composed, Decomposed),
-                    (High, Replacement),
-                    (Low, Replacement),
-                    (Astral, Replacement),
-                    (Space, Space),
-                    (Cr, Lf),
-                    (Cr, CrLf),
-                    (Lf, CrLf),
-                } {
-                    let (a, b) = pair;
-                    require a != b || layout == Mixed;
-                    // This group supplies lone surrogates as runtime map keys.
-                    require !(a in {High, Low}) || layout in {Members, Packed};
-                    require !(b in {Lf, CrLf}) || layout == Packed;
-                    self.run(Input { layout, a, b, order, rule: Open })
-                }
+            any layout in {Files, Mixed, Members, Packed},
+            order: Order,
+            pair in {
+                (Quote, PercentQuote),
+                (Cr, PercentBreak),
+                (Lf, PercentBreak),
+                (CrLf, PercentBreak),
+                (Lf, LowerBreak),
+                (Space, PercentSpace),
+                (Composed, Decomposed),
+                (High, Replacement),
+                (Low, Replacement),
+                (Astral, Replacement),
+                (Space, Space),
+                (Cr, Lf),
+                (Cr, CrLf),
+                (Lf, CrLf),
+            } {
+                let (a, b) = pair;
+                require a != b || layout == Mixed;
+                // This group supplies lone surrogates as runtime map keys.
+                require !(a in {High, Low}) || layout in {Members, Packed};
+                require !(b in {Lf, CrLf}) || layout == Packed;
+                self.run(Input { layout, a, b, order, rule: Open })
             },
-            {
-                require self.input == None;
-                any layout in {Top, Deep, Members},
-                order: Order,
-                pair in {(Lf, CrLf), (High, Replacement), (Quote, PercentQuote)} {
-                    let (a, b) = pair;
-                    require layout != Members || a == Lf;
-                    self.run(Input { layout, a, b, order, rule: Open })
-                }
+            any layout in {Top, Deep, Members},
+            order: Order,
+            pair in {(Lf, CrLf), (High, Replacement), (Quote, PercentQuote)} {
+                let (a, b) = pair;
+                require layout != Members || a == Lf;
+                self.run(Input { layout, a, b, order, rule: Open })
             },
-            {
-                require self.input == None;
-                any layout in {Top, Deep, Members, Packed},
-                order in {Left, Right},
-                pair in {
-                    (AtMost3, Short, Astral),
-                    (AtMost3, Lf, Quote),
-                    (AtMost3, Cr, PercentQuote),
-                    (AtMost3, CrLf, Space),
-                    (AtMost4, Short, Astral),
-                    (AtMost4, Decomposed, PercentQuote),
-                    (AtMost4, Lf, PercentBreak),
-                    (AtLeast4, Astral, PercentQuote),
-                    (AtLeast4, Lf, CrLf),
-                    (NoReplacement, High, Replacement),
-                    (NoReplacement, Low, Astral),
-                } {
-                    let (rule, a, b) = pair;
-                    self.run(Input { layout, a, b, order, rule })
-                }
+            any layout in {Top, Deep, Members, Packed},
+            order: Order,
+            pair in {
+                (AtMost3, Short, Astral),
+                (AtMost3, Lf, Quote),
+                (AtMost3, Cr, PercentQuote),
+                (AtMost3, CrLf, Space),
+                (AtMost4, Short, Astral),
+                (AtMost4, Decomposed, PercentQuote),
+                (AtMost4, Lf, PercentBreak),
+                (AtLeast4, Astral, PercentQuote),
+                (AtLeast4, Lf, CrLf),
+                (NoReplacement, High, Replacement),
+                (NoReplacement, Low, Astral),
+            } {
+                let (rule, a, b) = pair;
+                self.run(Input { layout, a, b, order, rule })
             },
             self.reset(),
         }

@@ -167,39 +167,33 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.hooks == Idle;
-                any {
-                    any sample: Sample,
-                    content in {Default, Json, Vendor} {
-                        require content == Default
-                        || !(sample in {Decimal, Integer, Boolean, Missing});
-                        self.run(Input { sample, content, style: Absent, required: true })
-                    },
-                    any sample in {Text, Strings} {
-                        self.run(Input { sample, content: Plain, style: Absent, required: true })
-                    },
-                    any content in {Empty, Headers} {
-                        self.run(Input { sample: Object, content, style: Absent, required: true })
-                    },
-                    any sample in {Strings, Object},
-                    content in {Default, Json},
-                    style: Style {
-                        require style != Absent && (style != Deep || sample == Object);
-                        self.run(Input { sample, content, style, required: true })
-                    },
-                    any style in {Form, Allow, Forbid, Compact, Explode} {
-                        self.run(Input { sample: Text, content: Vendor, style, required: true })
-                    },
-                    any sample in {Blank, Missing, EmptyList, EmptyMap, NullValue} {
-                        self.run(Input { sample, content: Default, style: Absent, required: false })
-                    },
-                    any sample in {EmptyList, EmptyMap},
-                    style in {Form, Compact},
-                    required: Bool {
-                        self.run(Input { sample, content: Json, style, required })
-                    },
-                }
+            any sample: Sample,
+            content in {Default, Json, Vendor} {
+                require content == Default || !(sample in {Decimal, Integer, Boolean, Missing});
+                self.run(Input { sample, content, style: Absent, required: true })
+            },
+            any sample in {Text, Strings} {
+                self.run(Input { sample, content: Plain, style: Absent, required: true })
+            },
+            any content in {Empty, Headers} {
+                self.run(Input { sample: Object, content, style: Absent, required: true })
+            },
+            any sample in {Strings, Object},
+            content in {Default, Json},
+            style: Style {
+                require style != Absent && (style != Deep || sample == Object);
+                self.run(Input { sample, content, style, required: true })
+            },
+            any style in {Form, Allow, Forbid, Compact, Explode} {
+                self.run(Input { sample: Text, content: Vendor, style, required: true })
+            },
+            any sample in {Blank, Missing, EmptyList, EmptyMap, NullValue} {
+                self.run(Input { sample, content: Default, style: Absent, required: false })
+            },
+            any sample in {EmptyList, EmptyMap},
+            style in {Form, Compact},
+            required: Bool {
+                self.run(Input { sample, content: Json, style, required })
             },
             self.reset(),
         }

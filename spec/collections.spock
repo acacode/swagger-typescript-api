@@ -134,11 +134,8 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.hooks == Ready;
-                any example: Example {
-                    self.run(example)
-                }
+            any example: Example {
+                self.run(example)
             },
             self.reset(),
         }
