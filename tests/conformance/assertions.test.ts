@@ -220,6 +220,8 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
         { ...integers, oneOf: [{ const: ["x"] }, { const: [1] }] },
         { ...integers, oneOf: [array(text), { const: [1] }] },
         { ...integers, allOf: [{ items: { enum: ["x", 1] } }] },
+        { ...array({ enum: [1, "x"], not: constant }), ...choices },
+        { ...array({ anyOf: [integer, text] }), enum: [[1]] },
       ];
 
       const send = await transport(
