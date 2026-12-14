@@ -22,7 +22,9 @@ Avoid snapshots of entire generated files. A change to whitespace or declaration
 
 After [setting up the project](../README.md#development), run `mise run conformance`. This runs `mise run models` and `bun run test tests/conformance`. CI runs the models once and includes the Vitest tests on every supported Node.js version.
 
-[Spock](https://github.com/leostera/spock) explores the reachable states of each model and uses Z3 to prove its safety properties by induction. Mise installs Z3 for the task. A proof applies to the model. To check the implementation, Vitest records calls to real generated clients and to `writeFiles`. [The trace helper](conformance/trace.ts) type-checks every observation against `spock types` and uses `vitest-spock` to replay the trace. Missing fields, missing actions and extra steps fail the check.
+[Spock](https://github.com/leostera/spock) explores the reachable states of each model and uses Z3 to prove its safety properties by induction. Mise installs Z3 for the task. A proof applies to the model. To check the implementation, Vitest records calls to generated clients and to `writeFiles`.
+
+[The trace helper](conformance/trace.ts) checks complete states and action arguments against `spock types`. It uses `vitest-spock` to reject traces that skip an action or take a step the model forbids. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the coverage counts unchanged.
 
 | Model | Observations | Coverage |
 | --- | --- | --- |
@@ -32,7 +34,7 @@ After [setting up the project](../README.md#development), run `mise run conforma
 
 `bun run test:tear` uses `tear-spock` to check 24 histories of up to eight steps. On failure, run the printed replay command with `bun run` before `tear` and add `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 42`.
 
-Run `bun run test:exhaustive` after changing object evaluation or file ownership. This takes several minutes and runs separately from CI.
+Run `bun run test:exhaustive` after changing object evaluation, file ownership or the trace helper. This takes several minutes and runs separately from CI.
 
 - [Object evaluation](exhaustive/objects.test.ts) checks all 164,025 ordered pairs of inputs. Each trace reuses a mutable object so the next parse can expose stale annotations.
 - [File publication](exhaustive/publication.test.ts) replays a shortest history for each observed state in a fresh directory and tries all 16 operations from there. It checks 10,224 transitions. The model assumes each replacement has a fresh file identity. It excludes concurrent writers, identity reuse and crashes inside a filesystem operation.
