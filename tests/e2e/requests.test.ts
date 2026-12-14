@@ -148,6 +148,45 @@ describe("Request representations", () => {
     expect(sent).toStrictEqual(["id="]);
   });
 
+  it("requires a name-value pair for each required query and cookie parameter", async () => {
+    const integer = { type: "integer" };
+    const list = { type: "array", items: integer };
+    const filter = { type: "object", properties: { id: integer } };
+    const content = { "application/json": { schema: list } };
+
+    const parameters = ["query", "cookie"].flatMap((location) => [
+      { in: location, name: "ids", schema: list, required: true },
+      { in: location, name: "filter", schema: filter, required: true },
+      { in: location, name: "data", content, required: true },
+      { in: location, name: "optional", schema: list },
+    ]);
+
+    const { submit, urls, applyCookies } = await generate({ parameters });
+    const values = { ids: [0], filter: { id: 1 }, data: [], optional: [] };
+    const input = { query: values, cookies: values };
+
+    for (const key of ["query", "cookies"]) {
+      for (const change of [{ ids: [] }, { filter: {} }]) {
+        await expect(
+          submit({ ...input, [key]: { ...values, ...change } })
+        ).rejects.toThrow(TypeError);
+      }
+    }
+
+    expect(urls).toHaveLength(0);
+    expect(applyCookies).not.toHaveBeenCalled();
+
+    await submit(input);
+    expect(urls).toStrictEqual([
+      "https://example.test/items?ids=0&id=1&data=%5B%5D",
+    ]);
+    expect(applyCookies.mock.calls[0]?.[1]).toStrictEqual({
+      ids: "0",
+      id: "1",
+      data: "[]",
+    });
+  });
+
   it("preserves valid percent triplets only during reserved expansion", async () => {
     const text = { type: "string" };
     const schema = { type: "object", properties: { link: text, plain: text } };
