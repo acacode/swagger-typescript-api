@@ -1,9 +1,10 @@
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parse, YAMLParseError } from "yaml";
+import * as z from "zod";
 
 import type { Source, SourceAccess, SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
@@ -129,6 +130,29 @@ const isInside = (directory: string, file: string) => {
   );
 };
 
+const missing = z.object({ code: z.literal("ENOENT") });
+
+async function existingParent(file: string) {
+  let current = path.resolve(file);
+
+  for (;;) {
+    try {
+      await lstat(current);
+      break;
+    } catch (error) {
+      const parent = path.dirname(current);
+
+      if (parent === current || !missing.safeParse(error).success) {
+        return null;
+      }
+
+      current = parent;
+    }
+  }
+
+  return await realpath(current).catch(() => null);
+}
+
 const checkSignal = (signal?: AbortSignal) => {
   if (signal?.aborted === true) {
     throw new DOMException("Source loading was cancelled.", "AbortError");
@@ -212,10 +236,9 @@ export const openResources = async (
     return remember(url, parseResource(text, locationOf(url)));
   };
 
-  const readFile = async (url: URL, from: SourceLocation) => {
-    const file = await realpath(fileURLToPath(url));
-
+  const checkFile = (file: string | null, from: SourceLocation) => {
     if (
+      file === null ||
       !roots.some(
         (root) => root.status === "fulfilled" && isInside(root.value, file)
       )
@@ -226,7 +249,20 @@ export const openResources = async (
         from
       );
     }
+  };
 
+  const readFile = async (url: URL, from: SourceLocation) => {
+    const requested = fileURLToPath(url);
+    let file;
+
+    try {
+      file = await realpath(requested);
+    } catch (error) {
+      checkFile(await existingParent(requested), from);
+      throw error;
+    }
+
+    checkFile(file, from);
     const canonical = pathToFileURL(file);
     const cached = documents.get(canonical.href);
 
