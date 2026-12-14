@@ -1,0 +1,150 @@
+// JSON Schema Validation 2020-12 §§6.1.2–3 and Core §§10.2.1, 10.3.1.
+// Equivalent assertions share a rule. A missing type does not remove a
+// const, enum or negative assertion. Raw and Bounded are the client's
+// file convention from OAS 3.1.2 §4.4.2, including the octet bound.
+type Rule =
+    | Raw
+    | Bounded
+    | Impossible
+    | Constant
+    | Letters
+    | Mixed
+    | Number
+    | Flag
+    | Record
+    | NullOnly
+    | Ordered
+
+type Payload =
+    | X
+    | Y
+    | One
+    | Truth
+    | ObjectValue
+    | Nil
+    | Byte
+    | Double
+
+struct Input {
+    rule: Rule,
+    sample: Payload,
+    repeated: Bool,
+}
+
+fn permits(rule: Rule, value: Payload) -> Bool {
+    match rule {
+        Raw => value in {Byte, Double},
+        Bounded => value == Byte,
+        Impossible => false,
+        Constant => value == X,
+        Letters => value in {X, Y},
+        Mixed => value in {X, One, Truth},
+        Number => value == One,
+        Flag => value == Truth,
+        Record => value == ObjectValue,
+        NullOnly => value == Nil,
+        Ordered => value in {X, Y},
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    auth: Bool,
+    sent: Bool,
+    parts: Seq<Payload>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, auth: false, sent: false, parts: [] }
+    }
+
+    // OAS 3.1.2, Encoding multipart Media Types. The Encoding Object
+    // specifies application/json. Repeated names retain item order.
+    action send(self, input: Input) -> State {
+        require self.input == None;
+        let first = input.sample;
+        let second = if first == Y { X } else { first };
+        let values = if input.repeated { [first, second] } else { [first] };
+        let accepted = if input.rule == Ordered {
+            values == [Y, X]
+        } else {
+            all j in 0..values.len() {
+                permits(input.rule, values[j])
+            }
+        };
+        State {
+            input: Some(input),
+            auth: accepted,
+            sent: accepted,
+            parts: if accepted { values } else { [] },
+        }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.input == None;
+                any rule: Rule,
+                sample: Payload,
+                repeated: Bool {
+                    require rule != Ordered || repeated;
+                    self.send(Input { rule, sample, repeated })
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn credentials(self) -> Bool {
+        self.auth == self.sent
+        && match self.input {
+            None => !self.auth,
+            Some(i) => {
+                let allowed = match i.sample {
+                    X => i.rule in {Constant, Letters, Mixed},
+                    Y => i.rule in {Letters, Ordered},
+                    One => i.rule in {Mixed, Number},
+                    Truth => i.rule in {Mixed, Flag},
+                    ObjectValue => i.rule == Record,
+                    Nil => i.rule == NullOnly,
+                    Byte => i.rule in {Raw, Bounded},
+                    Double => i.rule == Raw,
+                };
+                self.auth == allowed
+            },
+        }
+    }
+
+    fn bytes(self) -> Bool {
+        if !self.sent {
+            self.parts == []
+        } else {
+            match self.input {
+                None => false,
+                Some(i) => self.parts.len() == (if i.repeated { 2 } else { 1 })
+                && self.parts[0] == i.sample
+                && (i.repeated ==> self.parts[1] == (if i.sample == Y { X } else { i.sample })),
+            }
+        }
+    }
+}
+
+model assertions {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::credentials,
+        State::bytes,
+    ];
+    deadlock = false;
+}
