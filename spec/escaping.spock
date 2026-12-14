@@ -62,11 +62,8 @@ impl Input {
     }
 
     fn fields(self, query: Bool) -> Seq<Token> {
-        let plain = if query {
-            [PlainName] ++ self.value(Ordinary)
-        } else {
-            [ContentName] ++ self.value(Content)
-        };
+        let name = if query { PlainName } else { ContentName };
+        let plain = [name] ++ self.value(if query { Ordinary } else { Content });
         let link = if self.legacy {
             []
         } else {
