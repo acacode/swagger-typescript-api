@@ -6,6 +6,7 @@ export interface Field {
   required: boolean;
   type: Expr;
   docs?: string;
+  evaluated?: false;
 }
 
 export interface PropertyPattern {
@@ -53,7 +54,8 @@ export type Constraint =
   | { kind: "string"; rules: StringRule[] }
   | { kind: "number"; rules: NumberRule[] }
   | ArrayBounds
-  | { kind: "not"; schema: Expr };
+  | { kind: "not"; schema: Expr }
+  | { kind: "unevaluatedProperties"; schema: Expr };
 
 export interface ArrayBounds {
   kind: "array";
@@ -246,6 +248,24 @@ function nestedTypes(
   }
 }
 
+function checkedReferences(
+  constraint: Constraint,
+  traversal: Traversal
+): Expr[] {
+  if (traversal === "types") {
+    return [];
+  }
+
+  if (
+    constraint.kind === "not" ||
+    (constraint.kind === "unevaluatedProperties" && traversal === "all")
+  ) {
+    return [constraint.schema];
+  }
+
+  return [];
+}
+
 export function references(
   expr: Expr | Enumeration,
   traversal: Traversal = "all"
@@ -263,13 +283,10 @@ export function references(
     }
 
     case "checked": {
-      const refs = visit(expr.type);
-
-      if (traversal !== "types" && "schema" in expr.constraint) {
-        refs.push(...visit(expr.constraint.schema));
-      }
-
-      return refs;
+      return [
+        expr.type,
+        ...checkedReferences(expr.constraint, traversal),
+      ].flatMap(visit);
     }
 
     case "anyOf": {

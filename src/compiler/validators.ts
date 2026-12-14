@@ -173,9 +173,7 @@ function objectValidator(
   }
 
   const additional =
-    expr.additional === undefined || expr.additional === "unknown"
-      ? undefined
-      : reference(expr.additional);
+    expr.additional === undefined ? undefined : reference(expr.additional);
 
   return objectSchema(fields, additional);
 }
@@ -186,6 +184,10 @@ function checked(
   reference: (expr: Expr) => string
 ) {
   const { constraint, type } = expr;
+
+  if (constraint.kind === "unevaluatedProperties") {
+    return `unevaluatedProperties(${emit(type)}, ${reference(constraint.schema)})`;
+  }
 
   if (constraint.kind === "array") {
     const { min, max } = constraint;
@@ -232,6 +234,7 @@ interface ValidatorContext {
   reference: (expr: Expr) => string;
   inclusive: (members: Expr[]) => Expr[];
   int64: Int64Validator;
+  collectProperties: () => void;
 }
 
 function scalar(expr: Extract<Expr, string>, int64: Int64Validator) {
@@ -265,6 +268,10 @@ function schema(expr: Expr, context: ValidatorContext): string {
 
   switch (expr.kind) {
     case "checked": {
+      if (expr.constraint.kind === "unevaluatedProperties") {
+        context.collectProperties();
+      }
+
       return checked(expr, emit, reference);
     }
 
@@ -287,7 +294,15 @@ function schema(expr: Expr, context: ValidatorContext): string {
     }
 
     case "object": {
-      return objectValidator(expr, emit, reference);
+      const object = objectValidator(expr, emit, reference);
+
+      const ignored = expr.fields
+        .filter((field) => field.evaluated === false)
+        .map((field) => field.name);
+
+      const skip = ignored.length ? `,${JSON.stringify(ignored)}` : "";
+
+      return `evaluatedProperties(${object}${skip})`;
     }
 
     case "untyped": {
@@ -313,7 +328,7 @@ function schema(expr: Expr, context: ValidatorContext): string {
     }
 
     case "intersection": {
-      return `modelSchema(${expr.members.map(emit).join(",")})`;
+      return `allOfSchema(${expr.members.map(emit).join(",")})`;
     }
 
     default: {
@@ -472,6 +487,11 @@ export function emitValidators(
   const exposed = new Set([...refs.input.values(), ...refs.output.values()]);
   const declarations: string[] = [];
   let preserveIntegers = false;
+  let collectProperties = false;
+
+  const collect = () => {
+    collectProperties = true;
+  };
 
   const int64: Int64Validator = (validator) => {
     preserveIntegers = true;
@@ -487,6 +507,7 @@ export function emitValidators(
     const context = {
       reference,
       int64,
+      collectProperties: collect,
       inclusive: (members: Expr[]) => inclusiveBranches(members, direction),
     };
 
@@ -519,7 +540,11 @@ export function emitValidators(
   }
 
   if (preserveIntegers) {
-    declarations.unshift("JsonNumber.options.int64 = true;");
+    declarations.unshift("validation.int64 = true;");
+  }
+
+  if (collectProperties) {
+    declarations.unshift("validation.collectProperties = true;");
   }
 
   return { lookup, named, imports, source: declarations.join("\n") };

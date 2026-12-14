@@ -49,6 +49,7 @@ export function containerHint(schema: Raw) {
     [
       "properties",
       "patternProperties",
+      "unevaluatedProperties",
       "additionalProperties",
       "propertyNames",
     ].some((key) => schema[key] !== undefined) ||
@@ -100,6 +101,7 @@ function hasSiblings(graph: Graph, schema: Raw) {
       "format",
       "properties",
       "patternProperties",
+      "unevaluatedProperties",
       "required",
       "prefixItems",
       "items",
