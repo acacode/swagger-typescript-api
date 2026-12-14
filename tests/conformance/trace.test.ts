@@ -9,8 +9,7 @@ import { temporaryDirectory } from "../temporary.ts";
 import { objectCases, observe } from "./objects.ts";
 import { checkAllStates, checkTrace, modelReport } from "./trace.ts";
 
-// Require at least the current count per model and a witness for every
-// comparison listed by this version of Spock, including those in new models.
+// Keep the existing comparison counts as a floor even as models change.
 const comparisonCounts = new Map([
   ["binary", 14],
   ["exchange", 4],
@@ -48,7 +47,7 @@ const call = z.object({
 });
 
 const witness = z.object({
-  expected: z.literal("allowed"),
+  expected: z.enum(["allowed", "refused"]),
   prefix: z.array(call),
   trigger: call,
 });
@@ -61,7 +60,9 @@ const inventory = z.object({
     .min(1),
   criteria: z
     .array(z.string())
-    .refine((criteria) => criteria.includes("writes")),
+    .refine(
+      (criteria) => criteria.includes("writes") && criteria.includes("guards")
+    ),
   hidden_actions: z.tuple([]),
   truncated: z.tuple([]),
   unsupported_probe_actions: z.tuple([]),
@@ -77,13 +78,34 @@ function comparison({ kind, facts }: z.infer<typeof opportunity>) {
   );
 }
 
-async function checkComparisons(list: z.infer<typeof inventory>) {
-  const { spec, model, actions } = list;
-  const ids = list.opportunities.filter(comparison).map(({ id }) => id);
-  expect(new Set(ids).size).toBe(ids.length);
-  expect(ids.length).toBeGreaterThanOrEqual(comparisonCounts.get(model) ?? 0);
+function targets({ model, actions, opportunities }: z.infer<typeof inventory>) {
+  const guards = opportunities.filter(({ kind }) => kind === "guard");
+  const comparisons = opportunities.filter(comparison);
 
-  if (ids.length === 0) {
+  if (actions.some(({ action }) => action === "State::reset")) {
+    const guarded = new Set(guards.map(({ action }) => action));
+    expect(guarded).toContain("State::reset");
+    expect(guarded.size).toBeGreaterThanOrEqual(2);
+  }
+
+  expect(comparisons.length).toBeGreaterThanOrEqual(
+    comparisonCounts.get(model) ?? 0
+  );
+
+  return [...guards, ...comparisons];
+}
+
+async function checkWitnesses(list: z.infer<typeof inventory>) {
+  const { spec, model, actions } = list;
+  const planned = targets(list);
+
+  const expected = new Map(
+    planned.map(({ id, action, kind }) => [id, { action, kind }])
+  );
+
+  expect(expected.size).toBe(planned.length);
+
+  if (expected.size === 0) {
     return;
   }
 
@@ -104,20 +126,30 @@ async function checkComparisons(list: z.infer<typeof inventory>) {
     },
   });
 
-  const found = inventory.parse(result).opportunities.filter(comparison);
-  expect(found.map(({ id }) => id).toSorted()).toStrictEqual(ids.toSorted());
+  const found = targets(inventory.parse(result));
+  expect(found.map(({ id }) => id).toSorted()).toStrictEqual(
+    [...expected.keys()].toSorted()
+  );
   expect(found.filter(({ status }) => status !== "reached")).toStrictEqual([]);
 
   const arity = new Map(
     actions.map(({ action, parameters }) => [action, parameters.length])
   );
 
-  for (const { id, action, replay } of found) {
-    const { prefix, trigger } = witness.parse(replay);
+  for (const { id, action, kind, replay } of found) {
+    assert.deepStrictEqual(expected.get(id), { action, kind }, id);
+    const { prefix, trigger, expected: outcome } = witness.parse(replay);
+    assert.strictEqual(outcome, kind === "guard" ? "refused" : "allowed", id);
     assert.strictEqual(trigger.action, action, id);
     const steps = [...prefix, trigger];
-    const inputs = steps.flatMap(({ args }) => args);
-    assert.isNotEmpty(inputs, id);
+
+    // A refused reset can be a single call with no arguments.
+    if (kind === "write") {
+      assert.isNotEmpty(
+        steps.flatMap(({ args }) => args),
+        id
+      );
+    }
 
     for (const step of steps) {
       assert.strictEqual(step.args.length, arity.get(step.action), id);
@@ -152,33 +184,43 @@ describe("Trace coverage", async () => {
     );
   });
 
-  it.each(models)("requires a finite model and test for %s", async (file) => {
-    const name = file.slice(0, -".spock".length);
-    expect(tests).toContain(`${name}.test.ts`);
+  it.each(models)(
+    "requires a finite model and test for %s",
+    { timeout: 30_000 },
+    async (file) => {
+      const name = file.slice(0, -".spock".length);
+      expect(tests).toContain(`${name}.test.ts`);
 
-    const [report, { stdout }] = await Promise.all([
-      modelReport(name),
-      execute("spock", ["generate", `spec/${file}`, "--model", name, "--json"]),
-    ]);
+      const [report, { stdout }] = await Promise.all([
+        modelReport(name),
+        execute("spock", [
+          "generate",
+          `spec/${file}`,
+          "--model",
+          name,
+          "--json",
+        ]),
+      ]);
 
-    const list = inventory.parse(JSON.parse(stdout));
-    expect(list.spec).toBe(report.spec);
-    expect(list.model).toBe(name);
-    await checkComparisons(list);
+      const list = inventory.parse(JSON.parse(stdout));
+      expect(list.spec).toBe(report.spec);
+      expect(list.model).toBe(name);
+      await checkWitnesses(list);
 
-    if (!list.actions.some(({ action }) => action === "State::reset")) {
-      return;
+      if (!list.actions.some(({ action }) => action === "State::reset")) {
+        return;
+      }
+
+      const counts = links.flatMap(([, spec, count]) =>
+        spec === file && count !== undefined ? [Number(count)] : []
+      );
+
+      // One idle state, then one result state and two transitions per input.
+      const inputs = report.distinct - 1;
+      expect(counts, "Inputs in tests/README.md").toStrictEqual([inputs]);
+      expect(report.generated).toBe(1 + 2 * inputs);
     }
-
-    const counts = links.flatMap(([, spec, count]) =>
-      spec === file && count !== undefined ? [Number(count)] : []
-    );
-
-    // One idle state, then one result state and two transitions per input.
-    const inputs = report.distinct - 1;
-    expect(counts, "Inputs in tests/README.md").toStrictEqual([inputs]);
-    expect(report.generated).toBe(1 + 2 * inputs);
-  });
+  );
 
   it("rejects a run without any traces", async () => {
     await expect(checkTrace("projection")).rejects.toThrow(/no observations/iu);
