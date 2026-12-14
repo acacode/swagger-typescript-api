@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as z from "zod/mini";
 
 import { transport } from "./transport.ts";
 
@@ -8,20 +9,24 @@ describe("Transport failures before authorisation", () => {
     const content = { "application/json": { schema } };
     const send = await transport("3.1.2", [{ requestBody: { content } }]);
 
-    for (const message of [
-      "Cannot read properties of undefined",
-      "Invalid request body",
-      "Conflicting multipart field x",
-    ]) {
-      const failure = new TypeError(message);
+    const invalid = "Invalid request body";
+    const header = "Invalid header parameter X-Token";
 
+    for (const [failure, allowed] of [
+      [new TypeError("Cannot read properties of undefined")],
+      [new TypeError("Conflicting multipart field x")],
+      [new TypeError("Expected a file for x")],
+      [new TypeError(header), header],
+      [new TypeError(invalid), invalid],
+      [new TypeError(invalid, { cause: new z.core.$ZodError([]) }), invalid],
+    ] as const) {
       const body = {
         get x(): string {
           throw failure;
         },
       };
 
-      await expect(send(0, { body })).rejects.toBe(failure);
+      await expect(send(0, { body }, allowed)).rejects.toBe(failure);
     }
   });
 
