@@ -197,6 +197,7 @@ describe("Schema types", () => {
     async ({ model, sibling, allOf, copies }) => {
       const link = (name: string) =>
         allOf ? { allOf: [ref(name)] } : ref(name);
+
       const child = (name: string) => ({
         ...model,
         properties: {

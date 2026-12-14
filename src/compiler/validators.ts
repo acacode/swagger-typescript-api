@@ -3,7 +3,7 @@ import type { Direction, JsonValue, NodeRef } from "../ir.ts";
 import type { Binding, Bindings } from "./names.ts";
 import { allocate, sortedEntries } from "./names.ts";
 import type { NumberRule, StringRule, Expr, Enumeration } from "./types.ts";
-import { isEnumeration } from "./types.ts";
+import { alternatives, isEnumeration, union } from "./types.ts";
 
 // Only these compiler-created references can become identifiers in request metadata.
 export class RuntimeRef {
@@ -276,6 +276,10 @@ function schema(expr: Expr, context: ValidatorContext): string {
 
     case "object": {
       return objectValidator(expr, emit, reference);
+    }
+
+    case "untyped": {
+      return emit(union(alternatives(expr)));
     }
 
     case "union":
