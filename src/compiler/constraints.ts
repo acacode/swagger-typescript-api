@@ -28,7 +28,7 @@ function numericChecks(schema: Raw): NumberRule[] {
   return checks;
 }
 
-function patternSource(pattern: string) {
+export function patternSource(pattern: string) {
   try {
     return new RegExp(pattern, "u").source;
   } catch {

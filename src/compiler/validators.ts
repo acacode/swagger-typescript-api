@@ -160,6 +160,18 @@ function objectValidator(
     validator: name === "__proto__" ? reference(type) : emit(type),
   }));
 
+  if (expr.patterns) {
+    const patterns = expr.patterns.map(
+      ({ source, type }) =>
+        `[new RegExp(${JSON.stringify(source)}, "u"), ${reference(type)}]`
+    );
+
+    const fallback =
+      expr.additional === undefined ? "" : `,${reference(expr.additional)}`;
+
+    return `patternProperties(${objectSchema(fields)}, [${patterns.join(",")}]${fallback})`;
+  }
+
   const additional =
     expr.additional === undefined || expr.additional === "unknown"
       ? undefined

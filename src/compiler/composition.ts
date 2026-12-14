@@ -46,9 +46,12 @@ export const usesInt64 = (graph: Graph, root: NodeRef) =>
 
 export function containerHint(schema: Raw) {
   if (
-    schema["properties"] !== undefined ||
-    schema["additionalProperties"] !== undefined ||
-    schema["propertyNames"] !== undefined ||
+    [
+      "properties",
+      "patternProperties",
+      "additionalProperties",
+      "propertyNames",
+    ].some((key) => schema[key] !== undefined) ||
     list(schema["required"]).length
   ) {
     return "object";
@@ -96,6 +99,7 @@ function hasSiblings(graph: Graph, schema: Raw) {
       "type",
       "format",
       "properties",
+      "patternProperties",
       "required",
       "prefixItems",
       "items",

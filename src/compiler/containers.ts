@@ -8,10 +8,17 @@ import {
 import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import { hidden, otherProperties, remainingItems } from "./composition.ts";
+import { patternSource } from "./constraints.ts";
 import { finite } from "./literals.ts";
-import { modelName } from "./names.ts";
-import type { ArrayBounds, ArrayExpr, Expr, Field } from "./types.ts";
-import { annotation, tupleLength, union } from "./types.ts";
+import { modelName, sortedEntries } from "./names.ts";
+import type {
+  ArrayBounds,
+  ArrayExpr,
+  Expr,
+  Field,
+  PropertyPattern,
+} from "./types.ts";
+import { annotation, intersect, tupleLength, union } from "./types.ts";
 
 export interface Context {
   node: NodeRef;
@@ -134,7 +141,9 @@ function indexKey(type: Expr) {
       return part["type"];
     }
 
-    return key === "docs" || key === "additional" ? undefined : part;
+    return key === "docs" || key === "additional" || key === "patterns"
+      ? undefined
+      : part;
   });
 }
 
@@ -164,8 +173,45 @@ const objectIndex = (
   return union([...types.values()]);
 };
 
-const objectKeys = ({ graph, node, schema, rules }: Context) => {
+function propertyPatterns({ graph, node, schema, lower, warn }: Context) {
+  const entries = schema["patternProperties"];
+  const patterns: PropertyPattern[] = [];
+
+  if (isRecord(entries)) {
+    for (const [name] of sortedEntries(entries)) {
+      const source = patternSource(name);
+
+      if (source === null) {
+        warn(
+          `The patternProperties key ${JSON.stringify(name)} is not a valid Unicode regular expression. Runtime validation skips it.`
+        );
+        continue;
+      }
+
+      const child = graph.child(node, "patternProperties", name);
+      patterns.push({
+        source,
+        type: lower(child, `Pattern${patterns.length}`),
+      });
+    }
+  }
+
+  return patterns;
+}
+
+const objectKeys = (context: Context) => {
+  const { graph, node, schema, rules } = context;
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
+  const patterns = propertyPatterns(context);
+  const expressions = patterns.map(({ source, type }) => ({
+    pattern: new RegExp(source, "u"),
+    type,
+  }));
+
+  const matches = (name: string) =>
+    expressions.flatMap(({ pattern, type }) =>
+      pattern.test(name) ? [type] : []
+    );
 
   const required = rules?.required ?? new Set(strings(schema["required"]));
 
@@ -184,12 +230,17 @@ const objectKeys = ({ graph, node, schema, rules }: Context) => {
     (name) => rules?.declared.has(name) !== true
   );
 
+  const closed = additional === false && !patterns.length;
+  const catchall =
+    patterns.length > 0 || (additional !== undefined && additional !== false);
+
   const projected = new Set<string>();
 
   if (rules && isRecord(additional)) {
     for (const name of rules.declared) {
       if (
         !Object.hasOwn(properties, name) &&
+        !matches(name).length &&
         (rules.children.has(name) || rules.children.has(otherProperties))
       ) {
         projected.add(name);
@@ -199,10 +250,15 @@ const objectKeys = ({ graph, node, schema, rules }: Context) => {
 
   return {
     properties,
+    patterns,
+    matches,
     required,
     allowed,
     additional,
-    missing,
+    closed,
+    catchall,
+    impossible:
+      additional === false && missing.some((name) => !matches(name).length),
     extraNames,
     projected,
   };
@@ -217,7 +273,9 @@ const propertyFields = (
   const { properties, required, allowed, additional, extraNames } = keys;
   const fields: Field[] = [];
 
-  const extras = extra === "never" ? [] : [...extraNames, ...(allowed ?? [])];
+  const extras = [...extraNames, ...(allowed ?? [])].filter(
+    (name) => extra !== "never" || keys.matches(name).length > 0
+  );
 
   const names = new Set([
     ...Object.keys(properties),
@@ -233,17 +291,20 @@ const propertyFields = (
     const excluded = rules?.hidden.has(name) ?? hidden(child, graph, direction);
 
     if (excluded || (allowed && !allowed.has(name))) {
-      if (additional !== undefined && additional !== false) {
+      if (keys.catchall) {
         fields.push({ name, type: "never", required: false });
       }
 
       continue;
     }
 
-    const type =
-      child.value === undefined
-        ? extra
-        : lower(child, modelName(name), rules?.children.get(name));
+    const matched = keys.matches(name);
+
+    if (child.value !== undefined) {
+      matched.unshift(lower(child, modelName(name), rules?.children.get(name)));
+    }
+
+    const type = matched.length ? intersect(matched) : extra;
 
     if (type === "never" && required.has(name)) {
       return undefined;
@@ -270,10 +331,10 @@ const propertyFields = (
 export const objectType = (context: Context): Expr => {
   const { graph, node, lower, warn, rules } = context;
   const keys = objectKeys(context);
-  const { properties, required, allowed, additional, missing } = keys;
+  const { properties, required, allowed, additional, patterns } = keys;
 
   if (
-    (additional === false && missing.length > 0) ||
+    keys.impossible ||
     (allowed && [...required].some((name) => !allowed.has(name)))
   ) {
     return "never";
@@ -294,13 +355,13 @@ export const objectType = (context: Context): Expr => {
     return "never";
   }
 
-  if (allowed || additional === false) {
+  if (allowed || keys.closed) {
     return fields.length
       ? { kind: "object", fields, additional: "never" }
       : { fields, kind: "object", index: "never", additional: "never" };
   }
 
-  if (additional === undefined && (rules || Object.keys(properties).length)) {
+  if (!keys.catchall && (rules || Object.keys(properties).length)) {
     if (fields.length) {
       return { kind: "object", fields };
     }
@@ -313,7 +374,12 @@ export const objectType = (context: Context): Expr => {
   return {
     fields,
     kind: "object",
-    index: objectIndex(fields, extra, warn),
-    additional: extra,
+    index: objectIndex(
+      fields,
+      union([extra, ...patterns.map((pattern) => pattern.type)]),
+      warn
+    ),
+    ...(patterns.length && { patterns }),
+    ...(additional !== undefined && { additional: extra }),
   };
 };

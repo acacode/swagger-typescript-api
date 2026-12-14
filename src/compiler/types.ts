@@ -8,6 +8,11 @@ export interface Field {
   docs?: string;
 }
 
+export interface PropertyPattern {
+  source: string;
+  type: Expr;
+}
+
 export interface Member {
   value: JsonValue;
   int64?: boolean;
@@ -87,7 +92,13 @@ export type Expr =
   | { kind: "mapped"; id?: string; wire: Scalar }
   | Untyped
   | ArrayExpr
-  | { kind: "object"; fields: Field[]; index?: Expr; additional?: Expr }
+  | {
+      kind: "object";
+      fields: Field[];
+      index?: Expr;
+      additional?: Expr;
+      patterns?: PropertyPattern[];
+    }
   | { kind: "union" | "intersection" | "anyOf" | "oneOf"; members: Expr[] };
 
 export const isEnumeration = (expr: Expr | Enumeration): expr is Enumeration =>
@@ -213,9 +224,15 @@ function nestedTypes(
 ) {
   switch (expr.kind) {
     case "object": {
-      const extra = traversal === "types" ? expr.index : expr.additional;
+      const fields = expr.fields.map((field) => field.type);
 
-      return [...expr.fields.map((field) => field.type), extra ?? "never"];
+      return traversal === "types"
+        ? [...fields, expr.index ?? "never"]
+        : [
+            ...fields,
+            expr.additional ?? "never",
+            ...(expr.patterns ?? []).map((pattern) => pattern.type),
+          ];
     }
 
     case "array": {
