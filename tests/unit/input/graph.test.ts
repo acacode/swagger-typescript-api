@@ -224,6 +224,7 @@ components:
     const dir = await temporaryDirectory();
     const spec = path.join(dir, "spec");
     await mkdir(spec);
+    await writeFile(path.join(spec, "local.yaml"), "type: string");
     await writeFile(path.join(dir, "present.yaml"), "type: string");
     await symlink(dir, path.join(spec, "parent"), "dir");
     await symlink(path.join(dir, "missing.yaml"), path.join(spec, "broken"));
@@ -236,6 +237,7 @@ components:
 
     for (const ref of [
       "../present.yaml",
+      "../present.yaml/model.yaml",
       "../missing.yaml",
       "./parent/present.yaml",
       "./parent/missing.yaml",
@@ -248,9 +250,9 @@ components:
       });
     }
 
-    await expect(load("./missing/model.yaml")).rejects.toMatchObject({
-      code: "INPUT_READ",
-    });
+    for (const ref of ["./missing/model.yaml", "./local.yaml/model.yaml"]) {
+      await expect(load(ref)).rejects.toMatchObject({ code: "INPUT_READ" });
+    }
   });
 
   it("enforces real roots for parent paths and symlink targets, including virtual entries", async () => {
