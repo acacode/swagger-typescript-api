@@ -370,6 +370,56 @@ describe("generated request and response constraints", () => {
     }
   );
 
+  it("validates repeated anyOf references once but counts duplicate oneOf matches", async () => {
+    const schemas: Raw = {
+      Base: {
+        type: "object",
+        properties: { id: { type: "integer", format: "int64" } },
+      },
+      Exclusive: { oneOf: [ref("Base"), ref("Base")] },
+    };
+
+    for (let index = 1; index <= 10; index += 1) {
+      const previous = ref(index === 1 ? "Base" : `Layer${index - 1}`);
+
+      schemas[`Layer${index}`] = {
+        anyOf: [previous, { ...previous, description: "Same value" }],
+      };
+    }
+
+    const directory = await temporaryClientDirectory();
+
+    const source = doc({
+      openapi: "3.1.1",
+      paths: {},
+      components: { schemas },
+    });
+
+    await writeFiles(await pets({ source }), { directory });
+
+    const { BaseSchema, Layer10Schema, ExclusiveSchema } =
+      await vi.importActual<{
+        BaseSchema: z.ZodMiniType;
+        Layer10Schema: z.ZodMiniType;
+        ExclusiveSchema: z.ZodMiniType;
+      }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const read = vi.fn<() => number>(() => 42);
+
+    const input = {
+      get id() {
+        return read();
+      },
+    };
+
+    expect(BaseSchema.parse(input)).toStrictEqual({ id: 42n });
+    const reads = read.mock.calls.length;
+    read.mockClear();
+    expect(Layer10Schema.parse(input)).toStrictEqual({ id: 42n });
+    expect(read).toHaveBeenCalledTimes(reads);
+    expect(ExclusiveSchema.safeParse(input).success).toBeFalsy();
+  });
+
   it("omits plugin types used only by validation", async () => {
     const result = await pets({
       client: false,
