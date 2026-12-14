@@ -591,6 +591,41 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     }
   });
 
+  it("preserves which field inherits each type under a shared Boolean schema", async () => {
+    const both = { properties: { x: true, y: true } };
+    const guard = { $anchor: "Both", dependentSchemas: { flag: both } };
+    const text = { type: "string" };
+    const first = { properties: { x: text, y: integer }, allOf: [guard] };
+
+    const second = {
+      properties: { x: integer, y: text },
+      allOf: [{ $ref: "#Both" }],
+    };
+
+    const schema = {
+      ...form,
+      if: { properties: { flag: { const: true } } },
+      ...branch("then", first),
+      else: second,
+    };
+
+    const send = await transport("3.1.2", [operation(schema)]);
+
+    for (const body of [
+      { flag: true, x: "hi", y: 1 },
+      { flag: false, x: 1, y: "hi" },
+    ]) {
+      const { request } = await send(0, { body });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(fields.map(({ text: value }) => value)).toStrictEqual([
+        String(body.flag),
+        String(body.x),
+        String(body.y),
+      ]);
+    }
+  });
+
   it("keeps the raw default for other keys matched by a shared limit", async () => {
     const schema = {
       type: "object",
