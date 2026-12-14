@@ -104,9 +104,7 @@ function fieldLayers(
   const modern = graph.dialect === "3.1";
 
   return roots.flatMap((root) => {
-    const entries = [
-      ...schemaLayers(graph, root, modern ? mode : "alternatives"),
-    ];
+    const entries = [...schemaLayers(graph, root, mode)];
 
     const bounded =
       modern &&
