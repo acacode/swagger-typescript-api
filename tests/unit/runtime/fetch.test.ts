@@ -154,6 +154,43 @@ describe("Fetch client", () => {
     expect(overridden.url).toBe("https://override.test/search");
   });
 
+  it.each([
+    ["/files/{name}", "."],
+    ["/files/{name}", ".."],
+    ["/files/.{name}/info", "."],
+    ["/files/%2e{name}/info", "."],
+  ])("rejects dot segments in %s for %s before Fetch", async (path, name) => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response(null, { status: 204 }));
+
+    const plan: RequestPlan = {
+      ...operation,
+      path,
+      parameters: [{ name: "name", in: "path", required: true }],
+    };
+
+    await expect(request({ fetch }, plan, { path: { name } })).rejects.toThrow(
+      TypeError
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("preserves dots inside a path segment and encodes literal percent signs once", async () => {
+    const message = await capture(
+      {
+        path: "/files/{name}.txt/{escaped}",
+        parameters: [
+          { name: "name", in: "path", required: true },
+          { name: "escaped", in: "path", required: true },
+        ],
+      },
+      { path: { name: "..", escaped: "%2E" } }
+    );
+
+    expect(message.url).toBe("https://example.test/api/files/...txt/%252E");
+  });
+
   it("query and form values omit undefined and empty arrays while preserving false, zero and empty strings", async () => {
     const fields = {
       first: [],
@@ -781,6 +818,34 @@ describe("Fetch client", () => {
     await expect(reply.body.data.text()).resolves.toBe("file bytes");
   });
 
+  it.each(["typed", "schema-free"])(
+    "propagates the original read failure for a %s multipart response",
+    async (mode) => {
+      const cause = new TypeError("Connection lost");
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("--b\r\n"));
+        },
+        pull(controller) {
+          controller.error(cause);
+        },
+      });
+
+      const response = new Response(stream, {
+        headers: { "content-type": "multipart/form-data; boundary=b" },
+      });
+
+      const type = "multipart/form-data";
+      const form = { parse: parseMultipartStream, fields: {} };
+      const media = mode === "typed" ? [{ type, form }] : [{ type }];
+
+      await expect(
+        download(response, { responses: [{ status: "200", media }] })
+      ).rejects.toBe(cause);
+    }
+  );
+
   it("cancels the remaining stream when a typed part cannot be decoded", async () => {
     const cancel = vi.fn<() => void>();
 
@@ -912,6 +977,16 @@ describe("Fetch client", () => {
       body: { kind: "untyped" },
     });
   });
+
+  it.each(["2xx", "DEFAULT"])(
+    "ignores incorrectly cased response key %s",
+    async (status) => {
+      const responses = [{ status, media: [] }];
+      await expect(
+        download(new Response("data"), { responses })
+      ).resolves.toMatchObject({ match: null, body: { kind: "untyped" } });
+    }
+  );
 
   it("matches exact media before subtype and full wildcards, keeping the declared key", async () => {
     const responses = [
