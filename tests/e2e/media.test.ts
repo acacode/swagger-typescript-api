@@ -10,8 +10,10 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/fetch.ts";
+import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { runExample } from "./process.ts";
 
 type Reply = HttpCase<string, number, Decoded<string, unknown>>;
 
@@ -56,6 +58,88 @@ const textField = (name: string) => ({
 });
 
 describe("Response representations", () => {
+  it("uses a shared binary string as JSON text and as a raw file in OpenAPI 3.1", async () => {
+    const value = { $ref: "#/components/schemas/BinaryText" };
+
+    const content = {
+      "application/json": { schema: value },
+      "application/report+json": {
+        schema: {
+          type: "object",
+          required: ["data"],
+          properties: { data: value },
+        },
+      },
+      "application/octet-stream": { schema: value },
+    };
+
+    const source = doc({
+      openapi: "3.1.0",
+      components: {
+        schemas: {
+          BinaryText: { type: "string", format: "binary", minLength: 3 },
+        },
+      },
+      paths: {
+        "/reports": {
+          post: {
+            operationId: "exchange",
+            requestBody: { required: true, content },
+            responses: { "200": { description: "Echo", content } },
+          },
+        },
+      },
+    });
+
+    const result = await pets({ source });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+          type Text = Assert<Equal<api.BinaryText, string>>;
+          const root: api.ExchangeInput = { contentType: "application/json", body: "data" };
+          const nested: api.ExchangeInput = { contentType: "application/report+json", body: { data: "data" } };
+          const bytes: api.ExchangeInput = { contentType: "application/octet-stream", body: new Blob() };
+          function decode({body}: api.ExchangeResult) {
+            if (body.kind !== "decoded") return;
+            if (body.contentType === "application/json") body.data satisfies string;
+            if (body.contentType === "application/report+json") body.data.data satisfies string;
+            if (body.contentType === "application/octet-stream") body.data satisfies Blob;
+          }
+        `
+      )
+    ).resolves.toStrictEqual([]);
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+    await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+        import {createClient} from "./index.ts";
+        let sent = 0;
+        const {exchange} = createClient({
+          baseUrl: "https://example.test",
+          async fetch(request) {
+            sent++;
+            return new Response(await request.arrayBuffer(), {headers: request.headers});
+          },
+        }).reports;
+        const json = body => exchange({contentType: "application/json", body});
+        await assert.rejects(json("x"), TypeError);
+        await assert.rejects(json(new Blob()), TypeError);
+        assert.equal(sent, 0);
+        assert.equal((await json("data")).body.data, "data");
+        const body = {data: "data"};
+        const nested = await exchange({contentType: "application/report+json", body});
+        assert.deepEqual(nested.body.data, body);
+        const file = new Blob([Uint8Array.of(0, 255)]);
+        const binary = await exchange({contentType: "application/octet-stream", body: file});
+        assert.deepEqual(await binary.body.data.arrayBuffer(), await file.arrayBuffer());
+      `
+    );
+  });
+
   it.each([
     ["image/*", "image/png"],
     ["*/*", "image/png"],
