@@ -1,10 +1,10 @@
 import { isRecord, isString } from "../input/values.ts";
-import type { Graph, NodeRef, Raw } from "../ir.ts";
+import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 
 // A null result leaves the match undecided.
 export type Predicate<T> = (value: T) => boolean | null;
 
-export function schemaPredicate<T>(
+export function schemaPredicate<T extends JsonValue | undefined>(
   graph: Graph,
   node: NodeRef,
   local: (schema: Raw) => Predicate<T>,
@@ -66,11 +66,18 @@ export function schemaPredicate<T>(
     checks.push((value) => {
       const matches = condition(value);
 
-      if (matches === null) {
+      if (matches !== null) {
+        return matches ? then(value) : otherwise(value);
+      }
+
+      // An undecidable literal check can signal an invalid pattern.
+      if (value !== undefined) {
         return null;
       }
 
-      return matches ? then(value) : otherwise(value);
+      const consequent = then(value);
+
+      return consequent === otherwise(value) ? consequent : null;
     });
   }
 
