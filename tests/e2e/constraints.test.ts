@@ -15,8 +15,8 @@ const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const string = { type: "string" };
 const cat = { kind: "Cat", meow: 1 };
 
-const conditional = (keyword: "then" | "else", key: string) => ({
-  [keyword]: { properties: { [key]: string } },
+const conditional = (keyword: "then" | "else", schema: Raw) => ({
+  [keyword]: schema,
 });
 
 const patterned = {
@@ -59,6 +59,22 @@ const cases: ConstraintCase[] = [
     schema: { ...ref("Closed"), properties: { prop1: string } },
     valid: {},
     invalid: { prop1: "match" },
+  },
+  {
+    name: "a condition on an enum inside a pattern",
+    schema: {
+      type: "object",
+      patternProperties: {
+        "^id": {
+          enum: [1, 6, "x"],
+          if: { type: "integer" },
+          ...conditional("then", { maximum: 5 }),
+          else: false,
+        },
+      },
+    },
+    valid: { id: 1 },
+    invalid: { id: 6 },
   },
   {
     name: "only successful anyOf branches when checking remaining properties",
@@ -104,8 +120,8 @@ const cases: ConstraintCase[] = [
     name: "a successful condition and only the selected branch",
     schema: {
       if: { properties: { mode: { const: "on" } }, required: ["mode"] },
-      ...conditional("then", "a"),
-      ...conditional("else", "b"),
+      ...conditional("then", { properties: { a: string } }),
+      ...conditional("else", { properties: { b: string } }),
       unevaluatedProperties: false,
     },
     valid: { mode: "on", a: "ok" },
