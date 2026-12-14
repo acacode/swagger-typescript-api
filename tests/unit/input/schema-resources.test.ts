@@ -24,7 +24,16 @@ describe("OpenAPI 3.1 schema resources", () => {
       Wrapper: { $defs: { Pet: { $anchor: "pet", type: "string" } } },
     };
 
-    const components = { schemas };
+    const components = {
+      schemas,
+      parameters: {
+        Name: { name: "name", in: "query", schema: { type: "string" } },
+        Ref: {
+          $ref: "#/components/parameters/Name",
+          schema: { $anchor: "pet", type: "number" },
+        },
+      },
+    };
 
     const { graph, diagnostics } = await read(
       document({ openapi: "3.1.0", components })
@@ -155,4 +164,23 @@ describe("OpenAPI 3.1 schema resources", () => {
       ).rejects.toMatchObject({ code: "REF_AMBIGUOUS" });
     }
   );
+
+  it.each([
+    ["$anchor", "/components/schemas/Target"],
+    ["$dynamicAnchor", "bad name"],
+    ["$id", "schema.json#fragment"],
+  ])("diagnoses an invalid %s at its declaration", async (keyword, value) => {
+    const schemas = {
+      Alias: { $ref: "#/components/schemas/Target" },
+      Target: { type: "string" },
+      Other: { [keyword]: value, type: "number" },
+    };
+
+    await expect(
+      read(document({ openapi: "3.1.0", components: { schemas } }))
+    ).rejects.toMatchObject({
+      code: "REF_INVALID",
+      source: { pointer: `/components/schemas/Other/${keyword}` },
+    });
+  });
 });
