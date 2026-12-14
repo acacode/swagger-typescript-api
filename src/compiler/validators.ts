@@ -222,7 +222,10 @@ function checked(
   if (constraint.kind === "unevaluatedProperties") {
     features.add("collectProperties");
 
-    return `unevaluatedProperties(${emit(type)}, ${reference(constraint.schema)})`;
+    const branch =
+      constraint.id === undefined ? "" : `,${JSON.stringify(constraint.id)}`;
+
+    return `unevaluatedProperties(${emit(type)}, ${reference(constraint.schema)}${branch})`;
   }
 
   if (constraint.kind === "binary") {
