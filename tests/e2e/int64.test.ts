@@ -18,6 +18,13 @@ const ids = { type: "array", items: id };
 const positive = { type: "integer", minimum: 1 };
 const entry = { type: "object", required: ["id"], properties: { id } };
 const positiveEntry = { ...entry, properties: { id: positive } };
+const alternatives = [
+  { properties: { id } },
+  { properties: { nested: entry } },
+  { properties: { ignored: id }, required: ["missing"] },
+  ids,
+  id,
+];
 const min = -9_223_372_036_854_775_808n;
 const max = 9_223_372_036_854_775_807n;
 
@@ -88,6 +95,18 @@ const source = doc({
           version: { ...int64, const: 2 },
           ambiguous: { oneOf: [id, { type: "number" }] },
           choice: { oneOf: [entry, positiveEntry] },
+          choices: { type: "array", items: { anyOf: alternatives } },
+          reversed: {
+            type: "array",
+            items: { anyOf: alternatives.toReversed() },
+          },
+          unrestricted: { anyOf: [true, id] },
+          opposing: {
+            anyOf: [
+              { ...entry, properties: { id, count: positive } },
+              { ...entry, properties: { id: positive, count: id } },
+            ],
+          },
           measurement: {
             oneOf: [
               {
@@ -221,6 +240,40 @@ describe("Signed int64 wire values (#687)", () => {
         save({ path, body: { ids: [], ...invalid } })
       ).rejects.toThrow("Invalid request body");
     }
+  });
+
+  it("combines int64 conversions from matching anyOf branches in either order", async () => {
+    const save = await create(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const choices = [
+      max,
+      [min, 42n],
+      { id: max, nested: { id: min }, ignored: 7 },
+    ];
+
+    const body = { ids: [], choices, reversed: choices, unrestricted: min };
+    await expect(save({ path: { id: 1n }, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+  });
+
+  it("keeps a valid anyOf representation when conversions conflict", async () => {
+    const { BatchSchema } = await generate();
+    expect(
+      BatchSchema.parse({ ids: [], opposing: { id: 1, count: 2 } })
+    ).toStrictEqual({
+      ids: [],
+      opposing: { id: 1n, count: 2 },
+    });
+
+    expect(
+      BatchSchema.safeParse({ ids: [], opposing: "invalid" })
+    ).toMatchObject({
+      success: false,
+      error: { issues: [{ code: "invalid_union", path: ["opposing"] }] },
+    });
   });
 
   it("checks nested integers against oneOf and not before sending JSON", async () => {
