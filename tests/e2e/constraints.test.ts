@@ -14,6 +14,11 @@ import { temporaryClientDirectory } from "../temporary.ts";
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const string = { type: "string" };
 const cat = { kind: "Cat", meow: 1 };
+const patterned = {
+  properties: { foo: { type: "array", maxItems: 3 }, bar: { type: "array" } },
+  patternProperties: { "f.o": { minItems: 2 } },
+  additionalProperties: { type: "integer" },
+};
 
 const branch = (key: string) => ({
   type: "object",
@@ -31,6 +36,25 @@ interface ConstraintCase {
 }
 
 const cases: ConstraintCase[] = [
+  {
+    name: "every matching pattern on a declared property",
+    schema: patterned,
+    valid: { foo: [1, 2] },
+    invalid: { foo: [] },
+  },
+  {
+    name: "additional properties only outside declared names and patterns",
+    schema: patterned,
+    valid: { fxo: [1, 2] },
+    invalid: { other: [1, 2] },
+  },
+  {
+    name: "a referenced schema before its sibling properties",
+    models: { Closed: { unevaluatedProperties: false } },
+    schema: { ...ref("Closed"), properties: { prop1: string } },
+    valid: {},
+    invalid: { prop1: "match" },
+  },
   {
     name: "properties only when the value is an object",
     schema: { properties: { name: string } },
