@@ -8,6 +8,8 @@ By default, a `$ref` resolves relative to the document that contains it. In `spe
 
 In OpenAPI 3.1, a schema's `$id` sets a new base for that schema and its children. With `$id: models/pet.json`, a reference to `owner.json` resolves beside `pet.json`. A fragment such as `#/$defs/Key` starts at the schema with that `$id`. Use `#pet` to refer to a schema with `$anchor: pet` in the same resource.
 
+For recursive schemas, `$dynamicRef` first resolves like `$ref`. If the fragment names a `$dynamicAnchor`, the outermost schema resource in the current reference chain with that dynamic anchor supplies the target. This lets a stricter tree schema apply its own rules to each child of a reusable tree.
+
 ## Choose a boundary
 
 | Setting | Allowed reads |

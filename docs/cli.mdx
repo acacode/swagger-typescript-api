@@ -68,6 +68,27 @@ Import just the schemas you use. Bundlers with tree shaking can discard unrelate
 
 When input and output differ, use `PetInputSchema` for requests and `PetSchema` for responses. For example, a required read-only ID belongs to the response. The generator adds a numeric suffix if a name is already taken. `--no-client` omits all validators.
 
+### Validate object keys
+
+In OpenAPI 3.1, use `patternProperties` to describe keys by name. A key must satisfy its declared schema and **every** matching pattern. Patterns can match anywhere in a name. Use `^` and `$` to anchor them.
+
+```yaml
+type: object
+allOf:
+  - properties:
+      label: { type: string }
+  - patternProperties:
+      "^x-": { type: integer }
+      "-count$": { minimum: 0 }
+unevaluatedProperties: false
+```
+
+The validator accepts `{ "label": "Pets", "x-count": 2 }`. It rejects a negative `x-count` because both patterns apply. It also rejects a key such as `colour` because no successful branch evaluated it.
+
+`additionalProperties` only considers the names and patterns in the same schema object. Leave it out when you want an outer `unevaluatedProperties` rule to catch remaining keys. Setting it to `true` explicitly accepts and evaluates those keys.
+
+TypeScript cannot express arbitrary key patterns. Use the generated schema to check data at runtime.
+
 ## Save a configuration
 
 The CLI looks for `swagger-typescript-api.config.ts`, then `swagger-typescript-api.config.json` in the working directory. Save this JSON beside `pets.yaml`.

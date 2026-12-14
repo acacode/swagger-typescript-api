@@ -35,7 +35,7 @@ Read standard error for the diagnostic code. In library code, check `result.diag
 | `REF_DENIED`, `INPUT_ORIGIN` | Check each reference and redirect against the [allowed origins and directories](/references#choose-a-boundary). |
 | `REF_CYCLE`, `SCHEMA_ALIAS_CYCLE` | Break cycles of aliases. For a recursive model, put the reference inside an object property or array item. |
 | `SCHEMA_INVALID` | Replace an invalid schema such as `name: null` under `properties` with `name: { type: string }` or `{}` to allow any value. Generation continues with `unknown`. |
-| `SCHEMA_APPROXIMATION` | Review the constraint. The client checks large array bounds even when TypeScript omits them. Enforce unsupported keywords such as `patternProperties`, `unevaluatedProperties`, `uniqueItems` and `dependentRequired` separately. |
+| `SCHEMA_APPROXIMATION` | Check the named constraint. The client validates [object keys](/cli#validate-object-keys) and large array bounds at runtime even when the generated type is broader. Enforce unsupported keywords such as `uniqueItems` and `dependentRequired` separately. |
 | `SCHEMA_NEVER` | Check that `enum` or `const` matches the declared type. For an array of allowed strings, put the string enum under `items`. The generated type is `never`. |
 | `PLUGIN_NAME` | Choose a valid identifier for the proposed role. For example, `string` can name a method but cannot name a type alias. |
 | `PLUGIN_SCALAR` | Return a type compatible with the original wire value or a valid type import from `mapScalar`. |

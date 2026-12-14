@@ -81,6 +81,42 @@ describe("Docs7 examples", () => {
     expect([...links].filter((link) => !targets.has(link))).toStrictEqual([]);
   });
 
+  it("validates the documented object keys", async () => {
+    const guide = await page("cli");
+    const section = guide.slice(guide.indexOf("### Validate object keys"));
+    const schema = snippet(section, "yaml").replaceAll(/^/gmu, "      ");
+    const cwd = await temporaryClientDirectory();
+    await writeFile(
+      join(cwd, "keys.yaml"),
+      `
+openapi: 3.1.2
+info: { title: Counters, version: "1" }
+paths: {}
+components:
+  schemas:
+    Counters:
+${schema}
+`
+    );
+    await runCli(cwd, "generate", "-p", "keys.yaml");
+
+    const { stdout } = await runExample(
+      cwd,
+      `
+      import { CountersSchema } from "./generated/index.ts";
+      const examples = [
+        { label: "Pets", "x-count": 2 },
+        { "x-count": -1 },
+        { "x-count": "two" },
+        { colour: "red" },
+      ];
+      console.log(JSON.stringify(examples.map(value => CountersSchema.safeParse(value).success)));
+      `
+    );
+
+    expect(JSON.parse(stdout)).toStrictEqual([true, false, false, false]);
+  });
+
   it("runs the documented multipart upload", async () => {
     const requests = await page("requests");
     const section = requests.slice(requests.indexOf("## Upload files"));
