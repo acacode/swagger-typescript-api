@@ -1484,10 +1484,25 @@ export const isBinaryMediaType = (type: string) => {
 
 const multipart = "multipart/form-data";
 
+const mediaName = /[\dA-Za-z][\dA-Za-z!#$&^_.+-]*/u.source;
+const parameterToken = /[\dA-Za-z!#$%&'*+.^_\u0060|~-]+/u.source;
+
+const quotedValue = /"(?:[\t !#-[\]-~\u0080-\u00FF]|\\[\t -~\u0080-\u00FF])*"/u
+  .source;
+
+const concreteMedia = new RegExp(
+  `^${mediaName}/${mediaName}(?:[ \\t]*;[ \\t]*${parameterToken}=(?:${parameterToken}|${quotedValue}))*$`,
+  "u"
+);
+
 const mediaParameter =
   /;\s*(?<key>[^=;\s]+)\s*=\s*(?<value>"(?:[^"\\]|\\.)*"|[^;]*)/gu;
 
-const mediaParameters = (header: string) => {
+const mediaParameters = (header: string, mode?: "request") => {
+  if (mode === "request" && !concreteMedia.test(header)) {
+    throw new TypeError("Expected a concrete request content type");
+  }
+
   const parameters = new Map<string, string>();
 
   for (const [, key, raw] of header.matchAll(mediaParameter)) {
@@ -1496,6 +1511,10 @@ const mediaParameters = (header: string) => {
     }
 
     const name = key.toLowerCase();
+
+    if (mode === "request" && parameters.has(name)) {
+      throw new TypeError(`Duplicate content type parameter ${name}`);
+    }
 
     const value = raw.startsWith('"')
       ? raw.slice(1, -1).replaceAll(/\\(?<char>.)/gu, "$<char>")
@@ -1511,7 +1530,8 @@ type ResponseMedia = RequestPlan["responses"][number]["media"][number];
 
 function matchMedia<T extends { type: string }>(
   media: readonly T[],
-  header: string
+  header: string,
+  actual = mediaParameters(header)
 ) {
   const type = mediaType(header);
 
@@ -1519,7 +1539,6 @@ function matchMedia<T extends { type: string }>(
     return null;
   }
 
-  const actual = mediaParameters(header);
   const implicitUtf8 = isJsonMediaType(type) && !actual.has("charset");
   const patterns = [type, `${type.split("/", 1)[0]}/*`, "*/*"];
 
@@ -1569,12 +1588,17 @@ function appendFile(
   value: Blob,
   types?: readonly string[]
 ) {
+  const actual = value.type
+    ? mediaParameters(value.type, "request")
+    : undefined;
+
   if (
     !types ||
-    (value.type &&
+    (actual &&
       matchMedia(
         types.map((type) => ({ type })),
-        value.type
+        value.type,
+        actual
       ))
   ) {
     form.append(name, value);
@@ -1584,17 +1608,13 @@ function appendFile(
 
   const [type] = types;
 
-  if (
-    value.type ||
-    type === undefined ||
-    types.length !== 1 ||
-    mediaType(type).includes("*")
-  ) {
+  if (value.type || type === undefined || types.length !== 1) {
     throw new TypeError(
       `Expected a file of type ${types.join(", ")} for ${name}`
     );
   }
 
+  mediaParameters(type, "request");
   const blob = value.slice(0, value.size, type);
 
   if (value instanceof File) {
@@ -1873,17 +1893,6 @@ async function readMultipart(
   return Object.fromEntries(fields);
 }
 
-const mediaName = /[\dA-Za-z][\dA-Za-z!#$&^_.+-]*/u.source;
-const parameterToken = /[\dA-Za-z!#$%&'*+.^_\u0060|~-]+/u.source;
-
-const quotedValue = /"(?:[\t !#-[\]-~\u0080-\u00FF]|\\[\t -~\u0080-\u00FF])*"/u
-  .source;
-
-const concreteMedia = new RegExp(
-  `^${mediaName}/${mediaName}(?:[ \\t]*;[ \\t]*${parameterToken}=(?:${parameterToken}|${quotedValue}))*$`,
-  "u"
-);
-
 const selectMedia = (
   plan: NonNullable<RequestPlan["body"]>,
   contentType: string | undefined,
@@ -1899,6 +1908,8 @@ const selectMedia = (
       throw new TypeError("Choose a declared request contentType");
     }
 
+    mediaParameters(fixed.type, "request");
+
     return fixed;
   }
 
@@ -1907,8 +1918,12 @@ const selectMedia = (
       ? body.type
       : contentType;
 
-  if (isString(type) && concreteMedia.test(type)) {
-    const selected = matchMedia(plan.media, type);
+  if (isString(type)) {
+    const selected = matchMedia(
+      plan.media,
+      type,
+      mediaParameters(type, "request")
+    );
 
     if (selected) {
       return { ...selected.media, type };
