@@ -35,7 +35,101 @@ function conditionalUpload(x: Raw, fallback: Raw, contentType: string) {
   return { requestBody: { required: true, content } };
 }
 
+type UploadItem = File | string;
+
+const dependent = (x: Raw) => ({
+  dependentSchemas: { off: { properties: { x } } },
+});
+
 describe("Encoded uploads", () => {
+  it.each(["text/plain", "application/vnd.parts+json"])(
+    "encodes unrestricted %s fields independently of inactive declarations",
+    async (type) => {
+      const text = { type: "string" };
+      const file = {};
+
+      const send = await transport("3.1.2", [
+        conditionalUpload(text, {}, type),
+        conditionalUpload(file, {}, type),
+        conditionalUpload(text, dependent(file), type),
+        conditionalUpload(file, dependent(text), type),
+        conditionalUpload(
+          { type: "array", items: file },
+          { additionalProperties: true },
+          type
+        ),
+      ]);
+
+      const observe = async (index: number, x: UploadItem | UploadItem[]) => {
+        const { request } = await send(index, { body: { x } });
+        assert.isDefined(request);
+        const fields = await parts(request);
+
+        return fields.map((part) => [
+          part.name,
+          part.filename,
+          part.headers["content-type"],
+          part.text,
+        ]);
+      };
+
+      const plain = type === "text/plain";
+      const raw = new File(["[ 17 ]"], "raw.txt");
+      const bytes = ["x", "raw.txt", type, "[ 17 ]"];
+
+      const scalar = [
+        "x",
+        undefined,
+        plain ? undefined : type,
+        plain ? "hi" : '"hi"',
+      ];
+
+      for (const index of [0, 1, 2, 3, 4]) {
+        await expect(observe(index, "hi")).resolves.toStrictEqual([scalar]);
+        await expect(observe(index, raw)).resolves.toStrictEqual([bytes]);
+
+        let reads = 0;
+        const items = [raw, "hi"];
+
+        Object.defineProperty(items, "1", {
+          get() {
+            reads += 1;
+
+            return "hi";
+          },
+        });
+
+        await expect(observe(index, items)).resolves.toStrictEqual([
+          bytes,
+          scalar,
+        ]);
+        expect(reads).toBe(1);
+      }
+    }
+  );
+
+  it("requires a matching file for an unrestricted field with a non-text encoding", async () => {
+    const types = [
+      "image/*",
+      "text/plain; charset=latin1",
+      "application/json, text/plain",
+      "application/json; charset=latin1",
+    ];
+
+    const send = await transport(
+      "3.1.2",
+      types.map((type) =>
+        conditionalUpload({}, { unevaluatedProperties: true }, type)
+      )
+    );
+
+    for (const index of types.keys()) {
+      await expect(send(index, { body: { x: "hi" } })).resolves.toStrictEqual({
+        hooks: "",
+      });
+    }
+  });
+
   it("applies the named encoding to repeated fields selected by a fallback", async () => {
     const strings = { type: "array", items: { type: "string" } };
     const type = "application/vnd.parts+json";
