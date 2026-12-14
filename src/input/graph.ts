@@ -249,10 +249,10 @@ export const load = async (
     },
   };
 
-  const { index, scopeId, destination } = schemaResources(graph);
+  const { index, documentScope, scopeId, destination } = schemaResources(graph);
 
   const keyOf = (node: NodeRef, ref: string, section: string) =>
-    JSON.stringify([scopeId(node), section, ref]);
+    JSON.stringify([scopeId(node, section), section, ref]);
 
   const seen = new Set<string>();
   const queue: Position[] = [];
@@ -302,8 +302,8 @@ export const load = async (
     const document = await lookup(source, resolved.address);
     checkDialect(graph, document, source);
 
-    const kind = isString(fields(document)["openapi"]) ? "root" : edge.section;
-    const resource = resolved.resource ?? index({ node: document, kind });
+    const physical = documentScope(document, edge.section);
+    const resource = resolved.resource ?? physical;
 
     const target = locate(
       resource?.root ?? document,
