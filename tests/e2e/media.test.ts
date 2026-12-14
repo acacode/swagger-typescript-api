@@ -205,7 +205,11 @@ describe("Response representations", () => {
               "200": {
                 description: "Report",
                 content: {
-                  [type]: { schema: { $ref: "#/components/schemas/Values" } },
+                  [type]: {
+                    schema: {
+                      allOf: [{ $ref: "#/components/schemas/Values" }],
+                    },
+                  },
                 },
               },
             },
@@ -354,6 +358,9 @@ describe("Response representations", () => {
     { allOf: [binary, object] },
     { allOf: [binary, inherited] },
     { not: {} },
+    { allOf: [object, false] },
+    { anyOf: [{ not: {} }] },
+    { oneOf: [true, true] },
     false,
   ])("rejects raw requests and responses for %j", async (schema) => {
     const { exchange, fetch } = await rawExchange(schema);
@@ -371,6 +378,10 @@ describe("Response representations", () => {
     inherited,
     { type: "integer" },
     { type: "array", items: object },
+    { allOf: [{ type: "integer" }] },
+    { anyOf: [object] },
+    { oneOf: [{ type: "integer" }] },
+    { anyOf: [{ type: "array", items: object }, { type: "integer" }] },
   ])(
     "preserves raw responses without allowing Blob as an OpenAPI 3.1 %j input",
     async (schema) => {
