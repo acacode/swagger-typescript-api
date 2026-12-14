@@ -16,8 +16,11 @@ interface Resource {
   anchors: Map<string, NodeRef>;
 }
 
-function absolute(value: JsonValue, base: string, source: NodeRef) {
-  const url = isString(value) ? URL.parse(value, base) : null;
+// WHATWG URL parsing can strip whitespace and turn backslashes into separators.
+const identifier = /^(?:[A-Za-z\d._~:/?[\]@!$&'()*+,;=-]|%[\dA-Fa-f]{2})*#?$/u;
+
+function absolute(value: string, base: string, source: NodeRef) {
+  const url = URL.parse(value, base);
 
   if (!url || url.hash || url.username || url.password) {
     throw new GenerationError(
@@ -53,10 +56,44 @@ export function schemaResources(graph: Graph) {
   const scopes = new Map<string, Resource>();
   const resources = new Map<string, Resource>();
 
+  function scopeFor(node: NodeRef, parent?: Resource, id?: JsonValue) {
+    if (parent && id === undefined) {
+      return parent;
+    }
+
+    const base = parent?.uri ?? resourceUri(node);
+    const source = graph.child(node, "$id");
+
+    if (id !== undefined && (!isString(id) || !identifier.test(id))) {
+      throw new GenerationError(
+        "REF_INVALID",
+        "Expected a valid schema URI reference.",
+        source.location
+      );
+    }
+
+    const uri = id === undefined ? base : absolute(id, base, source);
+    const existing = resources.get(uri);
+
+    if (existing?.root.id === node.id) {
+      return existing;
+    }
+
+    const scope: Resource = { uri, root: node, anchors: new Map() };
+    register(resources, uri, scope, source);
+
+    if (!parent && uri !== base) {
+      register(resources, base, scope, source);
+    }
+
+    return scope;
+  }
+
   // Index schema positions before following references so forward anchors work.
   function index(position: Position, parent?: Resource) {
     const { node, kind } = position;
-    const existing = scopes.get(node.id);
+    const key = `${kind}:${node.id}`;
+    const existing = scopes.get(key);
 
     if (graph.dialect !== "3.1" || existing) {
       return existing;
@@ -64,22 +101,8 @@ export function schemaResources(graph: Graph) {
 
     checkDepth(node);
     const schema = kind === "schemas" ? fields(node) : {};
-    const id = schema["$id"];
-    let scope = parent;
-
-    if (!scope || id !== undefined) {
-      const base = scope?.uri ?? resourceUri(node);
-      const source = graph.child(node, "$id");
-      const uri = id === undefined ? base : absolute(id, base, source);
-      scope = { uri, root: node, anchors: new Map() };
-      register(resources, uri, scope, source);
-
-      if (!parent && uri !== base) {
-        register(resources, base, scope, source);
-      }
-    }
-
-    scopes.set(node.id, scope);
+    const scope = scopeFor(node, parent, schema["$id"]);
+    scopes.set(key, scope);
 
     for (const keyword of ["$anchor", "$dynamicAnchor"]) {
       const name = schema[keyword];
@@ -108,8 +131,26 @@ export function schemaResources(graph: Graph) {
     return scope;
   }
 
+  function documentScope(node: NodeRef, section: string) {
+    const data = fields(node);
+
+    if (isString(data["openapi"])) {
+      return index({ node, kind: "root" });
+    }
+
+    if (
+      section === "schemas" ||
+      isString(data["$schema"]) ||
+      isString(data["$id"])
+    ) {
+      return index({ node, kind: "schemas" });
+    }
+
+    return graph.dialect === "3.1" ? scopeFor(node) : undefined;
+  }
+
   function destination(node: NodeRef, address: string, source: NodeRef) {
-    const scope = scopes.get(node.id);
+    const scope = scopes.get(`schemas:${node.id}`);
 
     if (!scope) {
       return { address };
@@ -131,8 +172,8 @@ export function schemaResources(graph: Graph) {
     };
   }
 
-  const scopeId = (node: NodeRef) =>
-    scopes.get(node.id)?.root.id ?? resourceUri(node);
+  const scopeId = (node: NodeRef, section: string) =>
+    scopes.get(`${section}:${node.id}`)?.root.id ?? `${resourceUri(node)}#`;
 
-  return { index, scopeId, destination };
+  return { index, documentScope, scopeId, destination };
 }
