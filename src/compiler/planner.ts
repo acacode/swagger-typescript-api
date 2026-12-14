@@ -29,7 +29,7 @@ import {
   literals,
 } from "./literals.ts";
 import type { Wire } from "./multipart.ts";
-import { childWire, multipartModels } from "./multipart.ts";
+import { childWire, filePart, multipartModels, wireKey } from "./multipart.ts";
 import { modelName } from "./names.ts";
 import { mapScalar } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
@@ -262,10 +262,9 @@ export class Planner {
   ): Expr {
     const binary = binaryWire(wire);
 
-    const split =
-      binary || (wire !== "json" && this.media.projected.has(node.id));
+    const split = binary || (!isString(wire) && wire.projected.has(node.id));
 
-    const suffix = split ? `:${wire}` : "";
+    const suffix = split ? `:${wireKey(wire)}` : "";
     const id = projection ?? `${node.id}\0${role}${suffix}`;
     const label = binary ? "Binary" : "Multipart";
     const suggested = modelName(split ? `${name}${label}` : name);
@@ -420,11 +419,11 @@ export class Planner {
         `${name}Projected`,
         "model",
         wire,
-        `${target.id}\0${wire}\0${container}`
+        `${target.id}\0${wireKey(wire)}\0${container}`
       );
     }
 
-    const id = `${target.id}\0${wire}\0${rules.key}`;
+    const id = `${target.id}\0${wireKey(wire)}\0${rules.key}`;
     const projected = rules.projections.get(id);
 
     if (projected !== undefined) {
@@ -620,7 +619,7 @@ export class Planner {
   ): Expr {
     const schema = node.value;
 
-    if (wire === "raw" || (wire === "part" && this.media.binary.has(node.id))) {
+    if (wire === "raw" || filePart(wire, node)) {
       // Only the outer body or part must be a Blob. A string in a
       // condition or negated schema stays a string.
       return intersect([
@@ -717,7 +716,9 @@ export class Planner {
 
   private wireConstraints(base: Expr, context: WireContext): Expr {
     const branches =
-      context.wire === "form" && context.direction === "input"
+      !isString(context.wire) &&
+      context.wire.kind === "form" &&
+      context.direction === "input"
         ? this.media.branches
         : undefined;
 

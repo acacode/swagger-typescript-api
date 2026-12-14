@@ -9,7 +9,7 @@ import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
-import { isRecord } from "../input/values.ts";
+import { isRecord, isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import {
@@ -23,14 +23,22 @@ import { propertyPatterns } from "./composition.ts";
 import { fallbackKeyword } from "./containers.ts";
 import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
 
-export type Wire =
-  | "form"
-  | "part"
-  | "raw"
-  | "file"
-  | "json"
-  | "binary"
-  | "opaque";
+interface FormWire {
+  kind: "form" | "part";
+  binary: ReadonlySet<string>;
+  projected: ReadonlySet<string>;
+  key: string;
+}
+
+export type Wire = FormWire | "raw" | "file" | "json" | "binary" | "opaque";
+
+export function wireKey(wire: Wire) {
+  return isString(wire) ? wire : wire.kind + wire.key;
+}
+
+export function filePart(wire: Wire, node: NodeRef) {
+  return !isString(wire) && wire.kind === "part" && wire.binary.has(node.id);
+}
 
 export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
   if (wire === "json") {
@@ -52,7 +60,9 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
     path === "/additionalProperties" ||
     path === "/unevaluatedProperties"
   ) {
-    return wire === "form" ? "part" : "json";
+    return !isString(wire) && wire.kind === "form"
+      ? { ...wire, kind: "part" }
+      : "json";
   }
 
   return wire;
@@ -570,9 +580,8 @@ function encodedMatch(
 export function multipartModels({ graph, operations }: ApiModel) {
   const plans = new Map<Media, MultipartPlan>();
   const branches = new Map<string, string>();
-  const binary = new Set<string>();
-  const contextual = new Set<string>();
-  const projected = new Set<string>();
+  const forms = new Map<Media, FormWire>();
+  const typed = new Map<string, number>();
   let usesMultipartParser = false;
 
   function mark(node: NodeRef, part: MultipartPlan) {
@@ -617,7 +626,25 @@ export function multipartModels({ graph, operations }: ApiModel) {
       }
     }
 
+    const binary = new Set<string>();
+    const contextual = new Set<string>();
+    const projected = new Set<string>();
     const dictionaryFiles = new Set<string>();
+
+    function formWire(): FormWire {
+      for (const id of dictionaryFiles) {
+        binary.add(id);
+      }
+
+      // Within this form a shared constraint may refine a typed value. Its
+      // validator must then leave any file requirement to the selected part.
+      for (const id of contextual) {
+        binary.delete(id);
+        typed.set(id, typed.get(id) ?? typed.size);
+      }
+
+      return { kind: "form", binary, projected, key: "" };
+    }
 
     function requireTyped(nodes: NodeRef[]) {
       // Only a raw dictionary in this form can also match a named field.
@@ -631,6 +658,20 @@ export function multipartModels({ graph, operations }: ApiModel) {
         }
 
         contextual.add(node.id);
+      }
+    }
+
+    function projectFiles(
+      files: Set<string>,
+      values: NodeRef[],
+      layers: Layer[]
+    ) {
+      for (const { node } of layers) {
+        projected.add(node.id);
+      }
+
+      for (const node of values) {
+        files.add(node.id);
       }
     }
 
@@ -670,13 +711,11 @@ export function multipartModels({ graph, operations }: ApiModel) {
       if (kind !== "binary") {
         requireTyped(values);
       } else if (graph.dialect === "3.1") {
-        for (const { node } of [...declarations, ...fieldsOfValue, ...items]) {
-          projected.add(node.id);
-        }
-
-        for (const node of values) {
-          files.add(node.id);
-        }
+        projectFiles(files, values, [
+          ...declarations,
+          ...fieldsOfValue,
+          ...items,
+        ]);
       }
 
       if (graph.dialect === "2.0" && repeated) {
@@ -780,9 +819,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
       );
     }
 
-    for (const id of dictionaryFiles) {
-      binary.add(id);
-    }
+    forms.set(media, formWire());
 
     if (!variants.length) {
       plans.set(media, base);
@@ -846,11 +883,13 @@ export function multipartModels({ graph, operations }: ApiModel) {
     }
   }
 
-  // A shared constraint may refine a typed value in one form and be the
-  // only declaration in another. Only the latter plan can require a Blob.
-  for (const id of contextual) {
-    binary.delete(id);
+  // Only a field used both as a file and as a typed constraint can
+  // distinguish the projections of a shared reference. Keep other
+  // declarations interned under their usual wire identity.
+  for (const form of forms.values()) {
+    const ids = [...form.binary].flatMap((id) => typed.get(id) ?? []);
+    form.key = ids.toSorted((left, right) => left - right).join(",");
   }
 
-  return { plans, binary, projected, branches, usesMultipartParser };
+  return { plans, forms, branches, usesMultipartParser };
 }

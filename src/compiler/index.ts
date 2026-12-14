@@ -54,8 +54,8 @@ export const createCompiler = (
 
       if (media?.binary === true) {
         wire = binaryProjection(model.graph, node, direction);
-      } else if (media && planner.media.plans.has(media)) {
-        wire = "form";
+      } else if (media) {
+        wire = planner.media.forms.get(media) ?? "json";
       }
 
       const expr = planner.lower(node, direction, hint, wire);
