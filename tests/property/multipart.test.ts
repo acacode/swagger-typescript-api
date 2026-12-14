@@ -186,9 +186,10 @@ describe("Generated multipart operations", () => {
       const key = (middle: string) => prefix + middle + suffix;
       const [left, right] = tc.draw(aliases);
       const conflict = { [key(left)]: ["x"], [key(right)]: ["y"] };
-      await expect(send(0, { body: conflict })).resolves.toStrictEqual({
-        hooks: "",
-      });
+
+      await expect(
+        send(0, { body: conflict }, `Conflicting multipart field ${key(right)}`)
+      ).resolves.toStrictEqual({ hooks: "" });
 
       const body = { [key(" ")]: ["x", "y"], [key("%20")]: ["z"] };
       const { request } = await send(0, { body });

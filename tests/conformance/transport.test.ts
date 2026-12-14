@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { transport } from "./transport.ts";
 
 describe("Transport failures before authorisation", () => {
-  it("propagates a broken getter even when it blames validation", async () => {
+  it("propagates a broken getter even when it mimics a request diagnostic", async () => {
     const schema = { type: "object", required: ["x"] };
     const content = { "application/json": { schema } };
     const send = await transport("3.1.2", [{ requestBody: { content } }]);
@@ -11,6 +11,7 @@ describe("Transport failures before authorisation", () => {
     for (const message of [
       "Cannot read properties of undefined",
       "Invalid request body",
+      "Conflicting multipart field x",
     ]) {
       const failure = new TypeError(message);
 
