@@ -373,6 +373,7 @@ export type ValidationSite = Media | NodeRef;
 
 export interface ValidationRoot {
   site: ValidationSite;
+  collectProperties: boolean;
   direction: Direction;
   expr: Expr;
 }
@@ -518,6 +519,10 @@ export function emitValidators(
   const exposed = new Set([...refs.input.values(), ...refs.output.values()]);
   const declarations: string[] = [];
   const features: ValidatorContext["features"] = new Set();
+
+  if (roots.some((root) => root.collectProperties)) {
+    features.add("collectProperties");
+  }
 
   const int64: Int64Validator = (validator) => {
     features.add("int64");

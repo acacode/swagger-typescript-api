@@ -34,11 +34,16 @@ type Part = Readonly<{
 
 type PartSelector = { pattern: string } | { except: readonly string[] };
 
-export type MultipartPlan = Readonly<{
+type MultipartFields = Readonly<{
   fields: Readonly<Record<string, Part>>;
   additional?: Part;
   rules?: readonly (PartSelector & Part)[];
 }>;
+
+export type MultipartPlan = MultipartFields &
+  Readonly<{
+    branches?: readonly MultipartFields[];
+  }>;
 
 interface ParsedPart {
   readonly headers: Readonly<Record<string, string | undefined>>;
@@ -1180,7 +1185,9 @@ function jsonText(value: WireField[1], label: string) {
   return text;
 }
 
-function jsonField(value: WireField[1], label = "request body") {
+const requestBodyLabel = "request body";
+
+function jsonField(value: WireField[1], label = requestBodyLabel) {
   const text = jsonText(value, label);
 
   return { text, value: parseJson(text) };
@@ -1764,7 +1771,7 @@ export function matchesPart(selector: PartSelector, name: string) {
     : !selector.except.some(matches);
 }
 
-function partFor(plan: MultipartPlan, name: string) {
+function partFor(plan: MultipartFields, name: string) {
   if (Object.hasOwn(plan.fields, name)) {
     return plan.fields[name];
   }
@@ -1871,7 +1878,68 @@ function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
   return { body: encoded.join("&"), projected };
 }
 
-function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
+function requestParts(
+  plan: MultipartPlan,
+  [name, value]: WireField,
+  keys: ReadonlySet<string> | undefined
+) {
+  const fixed = partFor(plan, name);
+
+  const choices = plan.branches
+    ?.map((branch) => partFor(branch, name))
+    .filter((part) => part !== undefined);
+
+  if (!choices || choices.length === 0) {
+    return fixed ? [fixed] : [];
+  }
+
+  if (fixed) {
+    choices.push(fixed);
+  }
+
+  const repeated = Array.isArray(value);
+  const compatible = (part: Part) => (part.repeated === true) === repeated;
+
+  const explicit = choices.filter(
+    (part) => part.style !== undefined || part.contentTypes !== undefined
+  );
+
+  // An Encoding Object is attached to the property name across branches.
+  const selected = explicit.find(compatible) ?? explicit[0];
+
+  if (selected) {
+    return [{ ...selected, repeated }];
+  }
+
+  // Inactive declarations do not give untyped extra keys a representation.
+  return keys?.has(name) === true ? choices.filter(compatible) : [];
+}
+
+// OAS 3.1.2 Encoding Object. The validated value determines the implicit
+// content type of each part, including each item of a repeated field.
+function implicitPart(choices: Part[], value: WireField[1]) {
+  if (choices.length < 2) {
+    return choices[0];
+  }
+
+  if (value instanceof Blob) {
+    return choices.find(({ kind }) => kind === "binary");
+  }
+
+  if (isJsonObject(value)) {
+    return choices.find(({ kind }) => kind === "json");
+  }
+
+  return choices.find(({ kind }) => kind !== "binary" && kind !== "json");
+}
+
+function appendValue(
+  form: FormData,
+  [name, value]: WireField,
+  choices: Part[]
+) {
+  const part = implicitPart(choices, value);
+
   if (value instanceof Blob && (!part || part.kind === "binary")) {
     appendFile(form, name, value, part?.contentTypes);
 
@@ -1934,7 +2002,11 @@ function appendStyled(
   return result;
 }
 
-function multipartBody(plan: MultipartPlan, fields: WireField[]) {
+function multipartBody(
+  plan: MultipartPlan,
+  fields: WireField[],
+  keys: ReadonlySet<string> | undefined
+) {
   const form = new FormData();
   const projected: WireField[] = [];
   const names = new Set<string>();
@@ -1961,7 +2033,8 @@ function multipartBody(plan: MultipartPlan, fields: WireField[]) {
       continue;
     }
 
-    const part = partFor(plan, name);
+    const choices = requestParts(plan, field, keys);
+    const [part] = choices;
 
     if (part?.style !== undefined) {
       const result = appendStyled(form, reserve, part, field);
@@ -1979,11 +2052,11 @@ function multipartBody(plan: MultipartPlan, fields: WireField[]) {
       }
 
       reserve(name);
-      const values = items.map((item) => appendValue(form, item, part));
+      const values = items.map((item) => appendValue(form, item, choices));
       projected.push([name, values]);
     } else {
       reserve(name);
-      projected.push([name, appendValue(form, field, part)]);
+      projected.push([name, appendValue(form, field, choices)]);
     }
   }
 
@@ -2193,6 +2266,24 @@ function encodedBody(
   return null;
 }
 
+function validateBody(
+  body: RequestInput["body"],
+  { form, validator }: ReturnType<typeof selectMedia>["media"]
+) {
+  // Use the same own values for validation and encoding when the form
+  // selection depends on a field supplied by a getter.
+  const fields =
+    form?.branches && isRecord(body) ? Object.entries(body) : undefined;
+
+  const input = fields ? Object.fromEntries(fields) : body;
+  const result = validator?.safeParse(input, jsonErrors);
+  validateInput(result, requestBodyLabel);
+
+  const keys = hasEvaluation(result?.data) ? result.data[evaluated] : undefined;
+
+  return { fields, keys };
+}
+
 const requestBody = (
   plan: RequestPlan["body"],
   { body, contentType }: RequestInput
@@ -2213,9 +2304,7 @@ const requestBody = (
     media: { validator, form, urlEncoded },
   } = selected;
 
-  const label = "request body";
-  validateInput(validator?.safeParse(body, jsonErrors), label);
-
+  const { fields, keys } = validateBody(body, selected.media);
   const encoded = encodedBody(body, selected);
 
   if (encoded) {
@@ -2232,7 +2321,7 @@ const requestBody = (
   }) => {
     validateInput(
       validator?.safeParse(Object.fromEntries(fieldSet.projected), jsonErrors),
-      label
+      requestBodyLabel
     );
 
     return fieldSet.body;
@@ -2254,12 +2343,14 @@ const requestBody = (
     return {
       type: null,
       parameters: separator === -1 ? "" : type.slice(separator),
-      body: checkedForm(multipartBody(form, Object.entries(body))),
+      body: checkedForm(
+        multipartBody(form, fields ?? Object.entries(body), keys)
+      ),
     };
   }
 
   if (isJsonMediaType(media)) {
-    return { type, body: requestJson(body, validator, label) };
+    return { type, body: requestJson(body, validator, requestBodyLabel) };
   }
 
   if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
