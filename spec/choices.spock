@@ -1,0 +1,183 @@
+// OAS 3.0.4 and 3.1.2, Encoding Object and URL Encoded Form with Binary Values.
+// The two octets FB FF are supplied as base64 (3.0) or base64url (3.1).
+type Dialect =
+    | V30
+    | V31
+
+type Target =
+    | UrlEncoded
+    | Part
+    | File
+
+type First =
+    | Png
+    | Plain
+    | Json
+
+type Second =
+    | Jpeg
+    | Markdown
+    | Vendor
+    | Range
+    | Latin
+    | Empty
+    | Duplicate
+    | Broken
+
+type Style =
+    | Absent
+    | Form
+    | Compact
+    | Forbid
+
+type Wire =
+    | Base64
+    | Base64Url
+    | Escaped
+    | Quoted
+    | TextPart
+    | JpegPart
+
+type Outcome =
+    | Idle
+    | INPUT_BODY
+    | INPUT_MULTIPART
+    | Rejected
+    | Sent(Wire)
+
+struct Input {
+    dialect: Dialect,
+    target: Target,
+    first: First,
+    second: Second,
+    style: Style,
+}
+
+impl Input {
+    // Client policy: no per-field type selector in a URL-encoded string.
+    // Every concrete alternative must give the same UTF-8 representation.
+    fn form(self) -> Outcome {
+        let json = self.first == Json;
+        if !(self.second in {Jpeg, Markdown, Vendor}) || json != (self.second == Vendor) {
+            INPUT_BODY
+        } else if json {
+            Sent(Quoted)
+        } else if self.first == Png {
+            Sent(if self.dialect == V30 { Base64 } else { Base64Url })
+        } else {
+            Sent(Escaped)
+        }
+    }
+
+    fn outcome(self) -> Outcome {
+        // 3.0 recommends this precedence on URL forms and ignores styles on multipart.
+        // 3.1 requires it for both forms. Style probes use a scalar string.
+        if self.style != Absent && (self.target == UrlEncoded || self.dialect == V31) {
+            Sent(if self.target == UrlEncoded { Escaped } else { TextPart })
+        } else if self.target == UrlEncoded {
+            self.form()
+        } else if self.target == Part || self.second in {Empty, Duplicate, Broken} {
+            // Client policy: only binary parts can select their own type.
+            INPUT_MULTIPART
+        } else if self.second in {Range, Jpeg} {
+            Sent(JpegPart)
+        } else {
+            Rejected
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    outcome: Outcome,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, outcome: Idle }
+    }
+
+    action run(self, input: Input) -> State {
+        require self.outcome == Idle;
+        State { input: Some(input), outcome: input.outcome() }
+    }
+
+    // Clear the observer between independent generations and requests.
+    action reset(self) -> State {
+        require self.outcome != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.outcome == Idle;
+                any dialect: Dialect,
+                target: Target,
+                first: First,
+                second: Second,
+                style: Style {
+                    require style == Absent
+                    || (target != File && first == Json && second in {Vendor, Markdown, Duplicate});
+                    self.run(Input { dialect, target, first, second, style })
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn representations(self) -> Bool {
+        match self.input {
+            None => self.outcome == Idle,
+            Some(i) => {
+                let active = i.style == Absent;
+                let plain = active && i.first in {Png, Plain} && i.second in {Jpeg, Markdown};
+                let quoted = active && i.first == Json && i.second == Vendor;
+                let image = Sent(if i.dialect == V30 { Base64 } else { Base64Url });
+                i.target == UrlEncoded
+                ==> (
+                    (self.outcome == INPUT_BODY) == (active && !plain && !quoted)
+                    && (self.outcome == Sent(Quoted)) == quoted
+                    && (self.outcome == image) == (plain && i.first == Png)
+                    && (self.outcome == Sent(Escaped)) == (!active || (plain && i.first == Plain))
+                )
+            },
+        }
+    }
+
+    fn selection(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let styled = i.style != Absent && i.dialect == V31;
+                let file = match i.second {
+                    Jpeg => Sent(JpegPart),
+                    Range => Sent(JpegPart),
+                    Markdown => Rejected,
+                    Vendor => Rejected,
+                    Latin => Rejected,
+                    _ => INPUT_MULTIPART,
+                };
+                (i.target == File ==> self.outcome == file)
+                && (
+                    i.target == Part
+                    ==> self.outcome == (if styled { Sent(TextPart) } else { INPUT_MULTIPART })
+                )
+            },
+        }
+    }
+}
+
+model choices {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::representations,
+        State::selection,
+    ];
+    deadlock = false;
+}
