@@ -999,6 +999,11 @@ export function tuplePrefix(min: number, prefixLength: number) {
 
 /** @public */
 export function objectSchema(schema: z.ZodMiniType) {
+  const declared =
+    schema instanceof z.ZodMiniObject && !schema.def.catchall
+      ? Object.keys(schema.shape)
+      : undefined;
+
   const input = z.transform((value, context) => {
     if (value instanceof Blob) {
       context.issues.push({
@@ -1018,6 +1023,16 @@ export function objectSchema(schema: z.ZodMiniType) {
 
     // Expose only JSON keys without invoking getters for undeclared fields.
     const fields = { __proto__: null };
+
+    if (declared) {
+      for (const key of declared) {
+        if (Object.prototype.propertyIsEnumerable.call(data, key)) {
+          Reflect.set(fields, key, ownValue(data, key));
+        }
+      }
+
+      return fields;
+    }
 
     for (const key of Object.keys(data)) {
       Object.defineProperty(fields, key, {
