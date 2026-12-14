@@ -198,8 +198,11 @@ const alternatives = positions.schemas.filter(([key]) =>
   ["allOf", "anyOf", "oneOf"].includes(key)
 );
 
+const allOf = positions.schemas.filter(([key]) => key === "allOf");
+
 const schemaPositions = {
-  allOf: positions.schemas.filter(([key]) => key === "allOf"),
+  allOf,
+  unconditional: allOf,
   alternatives,
   declarations: [
     ...alternatives,
@@ -235,6 +238,15 @@ export function enclosingSchema(graph: Graph, root: NodeRef, path: string[]) {
   return ancestors.find((parent) => reachable.has(parent.id)) ?? node;
 }
 
+// A successful choice with only one branch necessarily evaluated it.
+function* singleChoices(graph: Graph, node: NodeRef, schema: Raw) {
+  for (const key of ["oneOf", "anyOf"]) {
+    if (Array.isArray(schema[key]) && schema[key].length === 1) {
+      yield graph.child(node, key, 0);
+    }
+  }
+}
+
 export function* schemaLayers(
   graph: Graph,
   root: NodeRef | NodeRef[],
@@ -243,8 +255,12 @@ export function* schemaLayers(
   const scope =
     mode === "declarations" && graph.dialect !== "3.1" ? "alternatives" : mode;
 
+  const required = scope === "unconditional" && graph.dialect === "3.1";
+
   const conditions =
-    scope === "declarations" ? new Map<string, boolean | null>() : null;
+    scope === "declarations" || required
+      ? new Map<string, boolean | null>()
+      : null;
 
   const queue = Array.isArray(root) ? [...root] : [root];
   const seen = new Set<string>();
@@ -275,8 +291,14 @@ export function* schemaLayers(
         schemaPositions[scope]
       );
 
+      if (required) {
+        queue.push(...singleChoices(graph, node, schema));
+      }
+
       if (conditions) {
-        queue.push(...conditionalBranches(graph, node, schema, conditions));
+        queue.push(
+          ...conditionalBranches(graph, node, schema, conditions, required)
+        );
       }
     }
   }

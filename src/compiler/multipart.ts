@@ -114,15 +114,11 @@ function narrowTypes(
   }));
 }
 
-function fieldLayers(
-  graph: Graph,
-  roots: NodeRef[],
-  mode: "alternatives" | "declarations" = "declarations"
-): FieldLayer[] {
+function fieldLayers(graph: Graph, roots: NodeRef[]): FieldLayer[] {
   const modern = graph.dialect === "3.1";
 
   return roots.flatMap((root) => {
-    const entries = [...schemaLayers(graph, root, mode)];
+    const entries = [...schemaLayers(graph, root, "declarations")];
 
     const bounded =
       modern &&
@@ -355,7 +351,7 @@ function swaggerArray(graph: Graph, node: NodeRef, part: Part): Part {
 }
 
 // JSON Schema Core §10.3.2.3 excludes local declarations only. §11.3
-// also excludes keys evaluated by references and allOf at this location.
+// also excludes keys evaluated by successful branches at this location.
 function fallback(graph: Graph, layer: Layer) {
   const { node, schema } = layer;
 
@@ -369,7 +365,7 @@ function fallback(graph: Graph, layer: Layer) {
     return null;
   }
 
-  const scope = [...schemaLayers(graph, node, "allOf")];
+  const scope = [...schemaLayers(graph, node, "unconditional")];
 
   // A nested catch-all evaluates every remaining key, even if it is true.
   if (
@@ -454,6 +450,29 @@ function dynamicFields(
   };
 }
 
+// Form constraints that apply together can be compiled as one set of fields.
+// Keep the remaining choices separate until the caller supplies the form.
+function formScopes(graph: Graph, layers: Layer[]) {
+  const grouped = new Set<string>();
+  const scopes: Layer[][] = [];
+
+  for (const { node } of layers) {
+    if (grouped.has(node.id)) {
+      continue;
+    }
+
+    const scope = [...schemaLayers(graph, node, "unconditional")];
+
+    for (const layer of scope) {
+      grouped.add(layer.node.id);
+    }
+
+    scopes.push(scope);
+  }
+
+  return scopes;
+}
+
 export function multipartModels({ graph, operations }: ApiModel) {
   const plans = new Map<Media, MultipartPlan>();
   const binary = new Set<string>();
@@ -474,27 +493,11 @@ export function multipartModels({ graph, operations }: ApiModel) {
   }
 
   function plan(media: Media, root: NodeRef, request: boolean) {
-    const form = fieldLayers(graph, [root], "alternatives");
-    const properties = new Map<string, NodeRef[]>();
+    const declarations = fieldLayers(graph, [root]);
     const { encoding } = media;
 
-    if (fieldType(form) !== "object") {
+    if (fieldType(declarations) !== "object") {
       invalid(root, "A multipart form needs an object schema.");
-    }
-
-    const declarations =
-      request && graph.dialect === "3.1"
-        ? [...schemaLayers(graph, root, "declarations")]
-        : form;
-
-    for (const { node } of declarations) {
-      const names = fields(graph.child(node, "properties"));
-
-      for (const name of Object.keys(names)) {
-        const nodes = properties.get(name) ?? [];
-        nodes.push(graph.child(node, "properties", name));
-        properties.set(name, nodes);
-      }
     }
 
     if (encoding && encoding.value !== undefined) {
@@ -502,8 +505,14 @@ export function multipartModels({ graph, operations }: ApiModel) {
         invalid(encoding, "Expected a map of multipart encodings.");
       }
 
+      const names = new Set(
+        declarations.flatMap(({ node }) =>
+          Object.keys(fields(graph.child(node, "properties")))
+        )
+      );
+
       for (const key of Object.keys(fields(encoding))) {
-        if (!properties.has(key)) {
+        if (!names.has(key)) {
           invalid(
             graph.child(encoding, key),
             "A multipart encoding must name a declared property."
@@ -567,16 +576,39 @@ export function multipartModels({ graph, operations }: ApiModel) {
       return result;
     }
 
-    // A conditional declaration may name an Encoding Object, but its
-    // catch-all cannot be used for an unrelated submission.
-    const dynamic = dynamicFields(graph, form, properties, field);
+    function scope(layers: Layer[]): MultipartPlan {
+      const properties = new Map<string, NodeRef[]>();
 
-    const declared = [...properties].map(
-      ([name, roots]) =>
-        [name, field(roots, encoding && graph.child(encoding, name))] as const
+      for (const { node } of layers) {
+        const names = fields(graph.child(node, "properties"));
+
+        for (const name of Object.keys(names)) {
+          const nodes = properties.get(name) ?? [];
+          nodes.push(graph.child(node, "properties", name));
+          properties.set(name, nodes);
+        }
+      }
+
+      const dynamic = dynamicFields(graph, layers, properties, field);
+
+      const declared = [...properties].map(
+        ([name, roots]) =>
+          [name, field(roots, encoding && graph.child(encoding, name))] as const
+      );
+
+      return { fields: Object.fromEntries(declared), ...dynamic };
+    }
+
+    const [fixed, ...choices] =
+      request && graph.dialect === "3.1"
+        ? formScopes(graph, declarations)
+        : [declarations];
+
+    const base = scope(fixed ?? []);
+    plans.set(
+      media,
+      choices.length ? { ...base, branches: choices.map(scope) } : base
     );
-
-    plans.set(media, { fields: Object.fromEntries(declared), ...dynamic });
   }
 
   for (const op of operations) {

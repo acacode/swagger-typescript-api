@@ -189,7 +189,8 @@ export function* conditionalBranches(
   graph: Graph,
   node: NodeRef,
   schema: Raw,
-  conditions: Map<string, boolean | null>
+  conditions: Map<string, boolean | null>,
+  required = false
 ) {
   if (schema["if"] === undefined) {
     return;
@@ -202,6 +203,10 @@ export function* conditionalBranches(
       assertionKeywords.some((key) => data[key] !== undefined) ? null : true,
     conditions
   );
+
+  if (required && condition === null) {
+    return;
+  }
 
   if (condition !== false && schema["then"] !== undefined) {
     yield graph.child(node, "then");
