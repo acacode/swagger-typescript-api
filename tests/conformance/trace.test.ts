@@ -102,7 +102,7 @@ model nested { init = State::init; next = State::next; }
     };
 
     await expect(checkTrace(name, [init, record])).rejects.toThrow(
-      /missing.*y/iu
+      /Property '"y"' is missing in type/u
     );
   });
 

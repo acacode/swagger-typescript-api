@@ -368,7 +368,15 @@ describe("generated parameter serialisation", () => {
       const unknown: string[] = [];
 
       for (const [index, { data, input }] of cases.entries()) {
-        const { request, hooks, cookies: values } = await send(index, input);
+        const {
+          request,
+          hooks,
+          cookies: values,
+        } = await send(
+          index,
+          input,
+          `Missing ${rules[data.rule].in} parameter color`
+        );
 
         const key =
           request && traceKey([...requestFields(index, request), values ?? {}]);
