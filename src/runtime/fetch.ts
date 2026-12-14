@@ -1371,13 +1371,19 @@ const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
       );
     } else if (location === "header") {
       headers.set(name, simpleParameter(parameter, field));
-    } else if (location === "cookie") {
-      for (const [key, text] of namedParameters(parameter, field)) {
-        cookies.set(key, text);
-      }
     } else {
-      for (const [key, text] of namedParameters(parameter, field)) {
-        query.push(`${encodeValue(key)}=${text}`);
+      const pairs = namedParameters(parameter, field);
+
+      if (parameter.required && !pairs.length) {
+        throw new TypeError(`Missing ${location} parameter ${name}`);
+      }
+
+      for (const [key, text] of pairs) {
+        if (location === "cookie") {
+          cookies.set(key, text);
+        } else {
+          query.push(`${encodeValue(key)}=${text}`);
+        }
       }
     }
   }
