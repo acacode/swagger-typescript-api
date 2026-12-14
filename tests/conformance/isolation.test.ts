@@ -37,17 +37,34 @@ const contexts = [
   "definition first",
   "references first",
   "dependentSchemas",
+  "guarded by if",
+  "guarded by dependentSchemas",
 ] as const;
 
 type Context = (typeof contexts)[number];
 
 const branch = (key: "then" | "else", schema: Raw) => ({ [key]: schema });
 
+// No sample supplies off. Swapping the arms and negating the condition
+// preserves the selected rule without introducing another multipart field.
+function select(active: Raw, inactive: Raw, reverse: boolean) {
+  const off = { required: ["off"] };
+
+  return {
+    if: reverse ? { not: off } : off,
+    ...branch("then", reverse ? active : inactive),
+    else: reverse ? inactive : active,
+  };
+}
+
 function form(target: Target, context: Context) {
   const base = { type: "object", required: ["x"] };
   const limit = { properties: { x: { maxLength: 2, maxItems: 2 } } };
 
-  if (target === "Raw") {
+  const guarded =
+    context === "guarded by if" || context === "guarded by dependentSchemas";
+
+  if (target === "Raw" && !guarded) {
     const bound = context === "inline" ? limit : { ...limit, $anchor: "Bound" };
 
     return operation({ ...base, allOf: [bound] });
@@ -60,28 +77,40 @@ function form(target: Target, context: Context) {
       ? { dependentSchemas: { x: bound } }
       : { allOf: [bound] };
 
+  const limited = (x: Raw) => ({ properties: { x }, ...restriction });
+  const reverse = context === "references first" || context === "guarded by if";
+
   if (target === "Choice") {
     const text = { properties: { x: types.Text } };
-    const reverse = context === "references first";
     const choice = { anyOf: reverse ? [text, bound] : [bound, text] };
-
-    // No sample supplies off. Applying the bound to text in the inactive
-    // arm must not change either alternative of the active anyOf.
-    const off = { required: ["off"] };
-    const limited = { ...text, ...restriction };
 
     return operation({
       ...base,
-      if: reverse ? { not: off } : off,
-      ...branch("then", reverse ? choice : limited),
-      else: reverse ? limited : choice,
+      ...select(choice, limited(types.Text), reverse),
     });
   }
 
+  const active = limited(target === "Raw" ? {} : types[target]);
+
+  if (!guarded) {
+    return operation({ ...base, ...active });
+  }
+
+  // Both arms reuse a rule that is itself conditional on the required x.
+  const rule =
+    context === "guarded by if"
+      ? { if: { required: ["x"] }, ...branch("then", limit) }
+      : { dependentSchemas: { x: limit } };
+
+  // Select opposite arms of the same raw/text pair for each guard.
+  const inactive = limited(target === "Text" ? {} : types.Text);
+
   return operation({
     ...base,
-    properties: { x: types[target] },
-    ...restriction,
+    ...(target === "Raw" && {
+      $defs: { guard: { $anchor: "Bound", ...rule } },
+    }),
+    ...select(active, inactive, target === "Text" ? !reverse : reverse),
   });
 }
 
