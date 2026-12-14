@@ -8,23 +8,16 @@ import {
 import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import {
-  composition,
-  conjuncts,
   hidden,
+  matchingProperties,
   otherProperties,
   propertyPatterns,
   remainingItems,
-  usesInt64,
+  sharedScope,
 } from "./composition.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
-import type {
-  ArrayBounds,
-  ArrayExpr,
-  Expr,
-  Field,
-  PropertyPattern,
-} from "./types.ts";
+import type { ArrayBounds, ArrayExpr, Expr, Field } from "./types.ts";
 import { annotation, intersect, tupleLength, union } from "./types.ts";
 
 export interface Context {
@@ -206,66 +199,55 @@ function compilePatterns({
     }
   );
 
-  const wide = expressions.find(({ child }) => usesInt64(graph, child));
-
-  const patterns = expressions.map(
-    ({ child, pattern, type, suffix }): PropertyPattern => {
-      const entry = { source: pattern.source, type };
-
-      if (!wide || expressions.length < 2 || !isRecord(child.value)) {
-        return entry;
-      }
-
-      if (usesInt64(graph, child)) {
-        return { ...entry, int64: true };
-      }
-
-      const numeric = [...conjuncts(graph, child)].some(
-        ({ schema }) =>
-          schema["type"] === "integer" || schema["type"] === "number"
-      );
-
-      if (!numeric) {
-        return entry;
-      }
-
-      // Only the instance key determines whether this pattern shares an int64.
-      const scope = composition(
-        graph,
-        child,
-        child.value,
-        direction,
-        wide.child
-      );
-
-      return { ...entry, int64: lower(child, suffix, scope) };
-    }
-  );
+  const patterns = expressions.map(({ pattern, type }) => ({
+    source: pattern.source,
+    type,
+  }));
 
   const matches = (name: string) =>
     expressions.some(({ pattern }) => pattern.test(name));
 
   const types = (name: string) => {
-    const scope = rules?.children.get(name);
+    const matched = expressions.filter(({ pattern }) => pattern.test(name));
 
-    const matched = expressions.flatMap((entry, index) =>
-      entry.pattern.test(name)
-        ? [{ ...entry, int64: patterns[index]?.int64 }]
-        : []
+    const scope =
+      rules?.children.get(name) ??
+      (matched.length > 1
+        ? sharedScope(
+            graph,
+            matched.map(({ child }) => child),
+            direction
+          )
+        : undefined);
+
+    return matched.map(({ child, type, suffix }) =>
+      scope ? lower(child, suffix, scope) : type
     );
-
-    const bigint = matched.some(({ int64 }) => int64 === true);
-
-    return matched.map(({ child, type, suffix, int64 }) => {
-      if (scope) {
-        return lower(child, suffix, scope);
-      }
-
-      return bigint && int64 !== undefined && int64 !== true ? int64 : type;
-    });
   };
 
-  return { patterns, matches, types };
+  const index = (extra: Expr, fallback: string) => {
+    const values = [extra, ...patterns.map(({ type }) => type)];
+    const scope = rules?.children.get(matchingProperties);
+
+    if (!scope || values.includes("unknown")) {
+      return union(values);
+    }
+
+    // An index signature covers both isolated keys and overlapping keys.
+    for (const { child, suffix } of expressions) {
+      values.push(lower(child, suffix, scope));
+    }
+
+    if (extra !== "never") {
+      values.push(lower(graph.child(node, fallback), "Value", scope));
+    }
+
+    return union([
+      ...new Map(values.map((value) => [indexKey(value), value])).values(),
+    ]);
+  };
+
+  return { patterns, matches, types, index };
 }
 
 // Without an in-place applicator, both keywords check the same remaining keys.
@@ -287,8 +269,17 @@ function fallbackKeyword(schema: Raw) {
     : "additionalProperties";
 }
 
-export function remainingProperties(type: Expr, context: Context): Expr {
+export function remainingProperties(base: Expr, context: Context): Expr {
   const { schema, graph, node } = context;
+
+  const type: Expr =
+    context.rules?.dynamicRoot === node.id
+      ? {
+          kind: "checked",
+          type: base,
+          constraint: { kind: "dynamicIntersection" },
+        }
+      : base;
 
   if (
     schema["unevaluatedProperties"] === undefined ||
@@ -358,7 +349,7 @@ export function objectChecks({ schema, node, graph, lower }: Context): Expr[] {
 const objectKeys = (context: Context) => {
   const { graph, node, schema, rules } = context;
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
-  const { patterns, matches, types } = compilePatterns(context);
+  const { patterns, matches, types, index } = compilePatterns(context);
 
   const required = rules?.required ?? new Set(strings(schema["required"]));
 
@@ -407,6 +398,7 @@ const objectKeys = (context: Context) => {
   return {
     properties,
     patterns,
+    index,
     types,
     required,
     allowed,
@@ -531,11 +523,7 @@ export const objectType = (context: Context): Expr => {
   return {
     fields,
     kind: "object",
-    index: objectIndex(
-      fields,
-      union([extra, ...patterns.map((pattern) => pattern.type)]),
-      warn
-    ),
+    index: objectIndex(fields, keys.index(extra, keys.fallback), warn),
     ...(patterns.length && { patterns }),
     ...(additional !== undefined && { additional: extra }),
   };

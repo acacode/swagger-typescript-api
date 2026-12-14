@@ -161,18 +161,10 @@ function objectValidator(
   }));
 
   if (expr.patterns) {
-    const patterns = expr.patterns.map(({ source, type, int64 }) => {
-      const tuple = [
-        `new RegExp(${JSON.stringify(source)}, "u")`,
-        reference(type),
-      ];
-
-      if (int64 !== undefined) {
-        tuple.push(int64 === true ? "true" : reference(int64));
-      }
-
-      return `[${tuple.join(",")}]`;
-    });
+    const patterns = expr.patterns.map(
+      ({ source, type }) =>
+        `[new RegExp(${JSON.stringify(source)}, "u"), ${reference(type)}]`
+    );
 
     const fallback =
       expr.additional === undefined ? "" : `,${reference(expr.additional)}`;
@@ -186,12 +178,31 @@ function objectValidator(
   return objectSchema(fields, additional);
 }
 
+function numericValidator(integer: boolean, rules: NumberRule[] = []) {
+  const base = integer
+    ? "z.number().check(z.refine(Number.isInteger))"
+    : "z.number()";
+
+  if (!rules.length) {
+    return `JsonNumber.numeric(${base})`;
+  }
+
+  const ordinary = rules.map((rule) => check(rule, false)).join(",");
+  const exact = rules.map((rule) => check(rule, true)).join(",");
+
+  return `JsonNumber.numeric(${base}.check(${ordinary}),z.bigint().check(${exact}))`;
+}
+
 function checked(
   expr: Extract<Expr, { kind: "checked" }>,
   emit: (expr: Expr) => string,
   reference: (expr: Expr) => string
 ) {
   const { constraint, type } = expr;
+
+  if (constraint.kind === "dynamicIntersection") {
+    return `dynamicIntersection(${emit(type)})`;
+  }
 
   if (constraint.kind === "propertyNames") {
     return `propertyNames(${reference(constraint.schema)})`;
@@ -219,14 +230,8 @@ function checked(
   if (constraint.kind === "not") {
     const excluded = reference(constraint.schema);
 
-    return `z.pipe(z.unknown().check(z.refine(value => !${excluded}.safeParse(JsonNumber.token(value)).success)), ${emit(type)})`;
+    return `z.pipe(z.unknown().check(z.refine(value => isProbe(value) || !${excluded}.safeParse(JsonNumber.token(value)).success)), ${emit(type)})`;
   }
-
-  const int64 =
-    type === "int64" ||
-    (!isString(type) && type.kind === "mapped" && type.wire === "int64");
-
-  const rules = constraint.rules.map((rule) => check(rule, int64)).join(",");
 
   if (type === "unknown") {
     const base = constraint.kind;
@@ -244,6 +249,16 @@ function checked(
       return ${condition};
     }))`;
   }
+
+  const wire = !isString(type) && type.kind === "mapped" ? type.wire : type;
+
+  if (constraint.kind === "number" && wire !== "int64") {
+    return numericValidator(wire === "integer", constraint.rules);
+  }
+
+  const rules = constraint.rules
+    .map((rule) => check(rule, wire === "int64"))
+    .join(",");
 
   return `${emit(type)}.check(${rules})`;
 }
@@ -267,11 +282,7 @@ function scalar(expr: Extract<Expr, string>, int64: Int64Validator) {
   }
 
   if (expr === "integer" || expr === "number") {
-    const base = "z.pipe(z.transform(JsonNumber.number), z.number())";
-
-    return expr === "integer"
-      ? `${base}.check(z.refine(Number.isInteger))`
-      : base;
+    return numericValidator(expr === "integer");
   }
 
   return `z.${expr}()`;

@@ -9,10 +9,9 @@ export interface Field {
   evaluated?: false;
 }
 
-export interface PropertyPattern {
+interface PropertyPattern {
   source: string;
   type: Expr;
-  int64?: true | Expr;
 }
 
 export interface Member {
@@ -54,6 +53,7 @@ export interface NumberRule {
 export type Constraint =
   | { kind: "string"; rules: StringRule[] }
   | { kind: "number"; rules: NumberRule[] }
+  | { kind: "dynamicIntersection" }
   | ArrayBounds
   | { kind: "not"; schema: Expr }
   | { kind: "propertyNames"; schema: ArrayExpr }
@@ -237,9 +237,7 @@ function nestedTypes(
         : [
             ...fields,
             expr.additional ?? "never",
-            ...(expr.patterns ?? []).flatMap(({ type, int64 }) =>
-              int64 === undefined || int64 === true ? [type] : [type, int64]
-            ),
+            ...(expr.patterns ?? []).map((pattern) => pattern.type),
           ];
     }
 
