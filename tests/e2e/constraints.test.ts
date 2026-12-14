@@ -65,6 +65,16 @@ const cases: ConstraintCase[] = [
     invalid: false,
   },
   {
+    name: "an anyOf fallback shared through oneOf and constrained references",
+    models: {
+      Exclusive: { oneOf: [ref("Cat"), ref("Cat")] },
+      Restricted: { ...ref("Cat"), required: ["missing"] },
+    },
+    schema: { anyOf: [ref("Exclusive"), ref("Restricted"), ref("Cat")] },
+    valid: cat,
+    invalid: { kind: "Cat" },
+  },
+  {
     name: "an untyped property constraint inside oneOf",
     schema: { oneOf: [{ properties: { name: string } }, { type: "integer" }] },
     valid: "x",
@@ -370,16 +380,17 @@ describe("generated request and response constraints", () => {
     }
   );
 
-  it("validates repeated anyOf references once but counts duplicate oneOf matches", async () => {
+  it("shares overlapping anyOf references without losing unique branches or oneOf matches", async () => {
+    const integer = { type: "integer", format: "int64" };
+
+    const extra = (name: string) => ({
+      type: "object",
+      properties: { id: integer, [name]: integer },
+    });
+
     const schemas: Raw = {
-      Base: {
-        type: "object",
-        properties: { id: { type: "integer", format: "int64" } },
-      },
-      Other: {
-        type: "object",
-        properties: { count: { type: "integer", format: "int64" } },
-      },
+      Base: { type: "object", properties: { id: integer } },
+      Other: { type: "object", properties: { count: integer } },
       Exclusive: { oneOf: [ref("Base"), ref("Base")] },
     };
 
@@ -394,6 +405,11 @@ describe("generated request and response constraints", () => {
       const right = ref(index === 1 ? "Other" : `Right${index - 1}`);
       schemas[`Left${index}`] = { anyOf: [left, right] };
       schemas[`Right${index}`] = { anyOf: [right, left] };
+
+      const a = ref(index === 1 ? "Base" : `A${index - 1}`);
+      const b = ref(index === 1 ? "Other" : `B${index - 1}`);
+      schemas[`A${index}`] = { anyOf: [a, b, extra(`a${index}`)] };
+      schemas[`B${index}`] = { anyOf: [b, a, extra(`b${index}`)] };
     }
 
     const directory = await temporaryClientDirectory();
@@ -411,6 +427,8 @@ describe("generated request and response constraints", () => {
       Layer10Schema: z.ZodMiniType;
       Left1Schema: z.ZodMiniType;
       Left10Schema: z.ZodMiniType;
+      A5Schema: z.ZodMiniType;
+      A10Schema: z.ZodMiniType;
       ExclusiveSchema: z.ZodMiniType;
     }>(pathToFileURL(join(directory, "index.ts")).href);
 
@@ -433,6 +451,17 @@ describe("generated request and response constraints", () => {
     expect(reads(models.Layer10Schema, 7)).toBe(reads(models.BaseSchema, 7));
     expect(reads(models.Left10Schema, 7n)).toBe(reads(models.Left1Schema, 7n));
     expect(models.ExclusiveSchema.safeParse(input).success).toBeFalsy();
+    expect(
+      models.A10Schema.parse({ a1: 1, b9: 9, a10: 10, b10: 10 })
+    ).toStrictEqual({
+      a1: 1n,
+      b9: 9n,
+      a10: 10n,
+      b10: 10,
+    });
+    expect(reads(models.A10Schema, 7n)).toBeLessThanOrEqual(
+      2 * reads(models.A5Schema, 7n)
+    );
   });
 
   it("omits plugin types used only by validation", async () => {
