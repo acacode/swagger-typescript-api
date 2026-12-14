@@ -33,7 +33,9 @@ const names = {
 
 const samples = {
   Integer: [0, -7],
-  Record: [{ id: 1 }, { id: 2 }],
+  Record0: [{ id: 0 }, { id: 2 }],
+  Record1: [{ id: 1 }, { id: 2 }],
+  Record4: [{ id: 4 }, { id: 2 }],
   File: [new File([binary], "a.bin"), new File([other], "b.bin")],
   Text: ["one", "two"],
 };
@@ -43,13 +45,16 @@ const multiplicities = [false, true];
 function operations(repeated: boolean) {
   const field = (value: Raw) => (repeated ? array(value) : value);
 
+  const constrained = (constraint: Raw) =>
+    field({ ...record, properties: { id: { ...integer, ...constraint } } });
+
   const rules = {
     type: "object",
-    properties: { n: field(integer), pn: field(record) },
+    properties: { n: field(integer), pn: constrained({ multipleOf: 2 }) },
     patternProperties: {
       "^i": field(integer),
-      "^p": field(record),
-      q$: field(record),
+      "^p": constrained({ minimum: 1 }),
+      q$: constrained({ maximum: 2 }),
       "^b": field({}),
     },
   };
@@ -92,8 +97,10 @@ const text = (value: string) => id(new TextEncoder().encode(value));
 const payloads = new Map([
   [text("0"), "Zero"],
   [text("-7"), "Negative"],
-  [text('{"id":1}'), "FirstRecord"],
-  [text('{"id":2}'), "SecondRecord"],
+  [text('{"id":0}'), "Id0"],
+  [text('{"id":1}'), "Id1"],
+  [text('{"id":2}'), "Id2"],
+  [text('{"id":4}'), "Id4"],
   [id(binary, "a.bin"), "FirstFile"],
   [id(other, "b.bin"), "SecondFile"],
   [text("one"), "FirstText"],
@@ -160,7 +167,7 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
       }
     }
 
-    await expect(checkAllTransitions("fields", events)).resolves.toBe(672);
+    await expect(checkAllTransitions("fields", events)).resolves.toBe(1008);
   });
 
   it("resolves only applicable rules, rejecting ambiguous codecs before auth", async () => {
@@ -198,7 +205,7 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
       {
         body: { p: { id: 1 }, i: -7, x: [0, -7] },
         expected: [
-          ["Structured", "FirstRecord", "Json"],
+          ["Structured", "Id1", "Json"],
           ["Numeric", "Negative", "Plain"],
           ["Other", "Zero", "Plain"],
           ["Other", "Negative", "Plain"],

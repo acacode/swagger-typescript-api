@@ -1,6 +1,7 @@
-// JSON Schema Core 2020-12 §§10.3.2.1–3, 11.3. These are the equivalence
-// classes of field names under properties and three disjoint pattern groups.
-// The last group has two overlapping expressions. All conjuncts must succeed.
+// JSON Schema Core 2020-12 §§10.3.2.1–3, 11.3. Both pq (Twice) and pn
+// (NamedMatch) match ^p, requiring id >= 1. The q$ pattern also requires
+// id <= 2, and the named pn declaration requires an even id. Each record
+// sample fails exactly one of these three constraints. A second id is 2.
 type Key =
     | Named
     | Numeric
@@ -17,7 +18,9 @@ type Scope =
 
 type Sample =
     | Integer
-    | Record
+    | Record0
+    | Record1
+    | Record4
     | File
     | Text
 
@@ -32,8 +35,10 @@ type Header =
 type Payload =
     | Zero
     | Negative
-    | FirstRecord
-    | SecondRecord
+    | Id0
+    | Id1
+    | Id2
+    | Id4
     | FirstFile
     | SecondFile
     | FirstText
@@ -47,16 +52,24 @@ struct Input {
     pair: Bool,
 }
 
-fn field(scope: Scope, key: Key) -> Sample {
-    match key {
-        Named | Numeric => Integer,
-        Upload => File,
-        Structured | Twice | NamedMatch => Record,
-        Other => match scope {
-            Local => Integer,
-            Remaining => File,
-            Referenced => Record,
-        },
+impl Input {
+    fn accepts(self) -> Bool {
+        let record = self.sample in {Record0, Record1, Record4};
+        let prefix = record && self.sample != Record0;
+        let suffix = record && self.sample != Record4;
+        let named = record && self.sample != Record1;
+        match self.key {
+            Named | Numeric => self.sample == Integer,
+            Upload => self.sample == File,
+            Structured => prefix,
+            Twice => prefix && suffix,
+            NamedMatch => named && prefix,
+            Other => match self.scope {
+                Local => self.sample == Integer,
+                Remaining => self.sample == File,
+                Referenced => record,
+            },
+        }
     }
 }
 
@@ -78,11 +91,12 @@ impl State {
 
     action run(self, input: Input) -> State {
         require self.input == None;
-        let kind = field(input.scope, input.key);
-        let valid = input.sample == kind && input.repeated == input.pair;
+        let valid = input.accepts() && input.repeated == input.pair;
         let (first, second, header) = match input.sample {
             Integer => (Zero, Negative, Plain),
-            Record => (FirstRecord, SecondRecord, Json),
+            Record0 => (Id0, Id2, Json),
+            Record1 => (Id1, Id2, Json),
+            Record4 => (Id4, Id2, Json),
             File => (FirstFile, SecondFile, Octets),
             Text => (FirstText, SecondText, Plain),
         };
@@ -122,12 +136,17 @@ impl State {
         && match self.input {
             None => !self.auth,
             Some(i) => {
-                let raw = i.key == Upload || (i.key == Other && i.scope == Remaining);
-                let numeric = i.key in {Named, Numeric} || (i.key == Other && i.scope == Local);
-                self.auth == (
-                    i.repeated == i.pair && i.sample != Text && (i.sample == File) == raw
-                    && (i.sample == Integer) == numeric
-                )
+                let fallback = i.key == Other;
+                let accepted = match i.sample {
+                    Text => false,
+                    File => i.key == Upload || (fallback && i.scope == Remaining),
+                    Integer => i.key in {Named, Numeric} || (fallback && i.scope == Local),
+                    Record0 => fallback && i.scope == Referenced,
+                    Record1 => i.key in {Structured, Twice} || (fallback && i.scope == Referenced),
+                    Record4 => i.key in {Structured, NamedMatch}
+                    || (fallback && i.scope == Referenced),
+                };
+                self.auth == (i.repeated == i.pair && accepted)
             },
         }
     }
@@ -143,8 +162,12 @@ impl State {
                     let (name, bytes, header) = self.parts[j];
                     name == i.key
                     && (header == Octets) == (i.sample == File)
-                    && (header == Json) == (i.sample == Record)
-                    && (bytes in {FirstFile, FirstRecord, Zero}) == (j == 0)
+                    && (header == Json) == (i.sample in {Record0, Record1, Record4})
+                    && (bytes in {FirstFile, Id0, Id1, Id4, Zero}) == (j == 0)
+                    && (bytes == Id0) == (j == 0 && i.sample == Record0)
+                    && (bytes == Id1) == (j == 0 && i.sample == Record1)
+                    && (bytes == Id4) == (j == 0 && i.sample == Record4)
+                    && (bytes == Id2) == (j == 1 && header == Json)
                 }
             ),
         }

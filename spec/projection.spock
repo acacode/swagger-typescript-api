@@ -10,6 +10,7 @@ type Sample =
     | Updated
     | Invalid
     | Changed
+    | Recovered
 
 struct Input {
     target: Target,
@@ -29,11 +30,15 @@ impl State {
 
     action submit(self, target: Target, sample: Sample) -> State {
         let supplied = match sample {
-            Invalid => 0,
+            Invalid | Recovered => 0,
             Updated => 6,
             _ => 5,
         };
-        let projected = if sample == Changed { 0 } else { supplied };
+        let projected = match sample {
+            Changed => 0,
+            Recovered => 5,
+            _ => supplied,
+        };
         let auth = supplied >= 5 && projected >= 5;
         State {
             last: Some(Input { target, sample }),
