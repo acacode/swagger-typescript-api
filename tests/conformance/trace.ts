@@ -22,13 +22,20 @@ declare module "vitest" {
   }
 }
 
-export interface Observation {
+interface ActionCall {
   readonly action: string;
   readonly args: readonly unknown[];
+}
+
+export interface Observation extends ActionCall {
   readonly state: object;
 }
 
-export async function checkTypes(name: string, events: Observation[]) {
+async function checkModelTypes(
+  name: string,
+  events: ActionCall[],
+  target: "Call" | "Frame"
+) {
   if (events.length === 0) {
     throw new Error(`No observations for ${name}`);
   }
@@ -50,8 +57,9 @@ type Concrete<T> = T extends readonly unknown[]
   : T extends object
     ? T & { [K in keyof T as T[K] extends undefined ? never : K]-?: Concrete<T[K]> }
     : NonNullable<T>;
-type Frame = { [K in ActionName]: { action: K; args: ActionArgs[K]; state: State } }[ActionName];
-${[...lines].map((line) => `(${line}) satisfies Concrete<Frame>;`).join("\n")}
+type Call = { [K in ActionName]: { action: K; args: ActionArgs[K] } }[ActionName];
+type Frame = Call & { state: State };
+${[...lines].map((line) => `(${line}) satisfies Concrete<${target}>;`).join("\n")}
 `
   );
 
@@ -63,6 +71,14 @@ ${[...lines].map((line) => `(${line}) satisfies Concrete<Frame>;`).join("\n")}
     "esnext",
     consumer,
   ]);
+}
+
+export async function checkTypes(name: string, events: Observation[]) {
+  await checkModelTypes(name, events, "Frame");
+}
+
+export async function checkCallTypes(name: string, calls: ActionCall[]) {
+  await checkModelTypes(name, calls, "Call");
 }
 
 export async function checkTrace(name: string, ...traces: Observation[][]) {
