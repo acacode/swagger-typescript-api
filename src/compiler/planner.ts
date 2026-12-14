@@ -199,7 +199,6 @@ const compose = (
         );
       }
 
-      // An unrestricted alternative can absorb the type but not the conversions.
       parts.push({ kind: key, members });
     }
   }
@@ -328,6 +327,16 @@ export class Planner {
     }
   }
 
+  private inheritsDiscriminatorBase(parent: NodeRef, target: NodeRef) {
+    const branches =
+      this.branches.get(target.id) ??
+      discriminatorBranches(this.model.graph, target);
+
+    this.branches.set(target.id, branches);
+
+    return branches.has(parent.id);
+  }
+
   private reference(
     node: NodeRef,
     ref: string,
@@ -339,16 +348,8 @@ export class Planner {
     const target = this.model.graph.resolve(node, ref);
     const name = sourceName(target);
 
-    if (parent) {
-      const branches =
-        this.branches.get(target.id) ??
-        discriminatorBranches(this.model.graph, target);
-
-      this.branches.set(target.id, branches);
-
-      if (branches.has(parent.id)) {
-        return this.declare(target, `Base${name}`, "base", wire);
-      }
+    if (parent && this.inheritsDiscriminatorBase(parent, target)) {
+      return this.declare(target, `Base${name}`, "base", wire);
     }
 
     const model = this.declare(target, name, "model", wire);
@@ -359,16 +360,19 @@ export class Planner {
 
     const { container } = rules;
 
-    const standalone =
-      !rules.int64 && !rules.projectKeys && !rules.children.size;
+    const specificContainer = container === "object" || container === "array";
 
-    if (standalone && (container === "object" || container === "array")) {
+    const onlyContainerNarrowing =
+      specificContainer &&
+      !rules.int64 &&
+      !rules.projectKeys &&
+      !rules.children.size;
+
+    if (onlyContainerNarrowing) {
       if (!isRecord(target.value) || target.value["type"] !== undefined) {
         return model;
       }
 
-      // An enclosing type can narrow the same target at many use sites.
-      // Share one declaration while keeping sibling constraints at each site.
       return this.declare(
         { ...target, value: { ...target.value, type: container } },
         `${name}Projected`,

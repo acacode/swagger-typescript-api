@@ -29,7 +29,7 @@ export const entriesOf = <T extends z.ZodType>(schema: T) =>
 
 function isJsonValue(
   value: unknown,
-  validated = new WeakMap<object, boolean>()
+  states = new WeakMap<object, "visiting" | "validated">()
 ): value is JsonValue {
   if (value === null || isString(value) || isBoolean(value)) {
     return true;
@@ -43,22 +43,21 @@ function isJsonValue(
     return false;
   }
 
-  const known = validated.get(value);
+  const state = states.get(value);
 
-  if (known !== undefined) {
-    return known;
+  if (state !== undefined) {
+    return state === "validated";
   }
 
-  // An alias can reuse a completed container. A link to an ancestor is a cycle.
-  validated.set(value, false);
+  states.set(value, "visiting");
 
   for (const child of Array.isArray(value) ? value : Object.values(value)) {
-    if (!isJsonValue(child, validated)) {
+    if (!isJsonValue(child, states)) {
       return false;
     }
   }
 
-  validated.set(value, true);
+  states.set(value, "validated");
 
   return true;
 }

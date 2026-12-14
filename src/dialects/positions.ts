@@ -189,7 +189,6 @@ const schemaPositions = {
   ),
 };
 
-// A pointer into a schema dictionary can reach a leaf before its enclosing schema.
 export function enclosingSchema(graph: Graph, root: NodeRef, path: string[]) {
   const ancestors: NodeRef[] = [];
   let node = root;

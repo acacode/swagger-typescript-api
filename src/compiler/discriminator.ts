@@ -27,8 +27,6 @@ const resolveBranch = (graph: Graph, child: NodeRef): NodeRef => {
     : child;
 };
 
-// A derived allOf can refer back to the union that lists it. Inherit only
-// the base constraints there, so the branch does not validate itself.
 export function discriminatorBranches(graph: Graph, node: NodeRef) {
   const branches = new Set<string>();
   const schema = node.value;

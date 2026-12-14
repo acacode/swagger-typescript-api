@@ -97,8 +97,7 @@ export function schemaResources(graph: Graph) {
     return scope;
   }
 
-  // Index schema positions before following references so forward anchors work.
-  function index(position: Position, parent?: Resource) {
+  function indexSchemaPositions(position: Position, parent?: Resource) {
     const { node, kind } = position;
     const key = `${kind}:${node.id}`;
     const existing = scopes.get(key);
@@ -133,7 +132,7 @@ export function schemaResources(graph: Graph) {
     }
 
     scan(graph, position, (child) => {
-      index(child, scope);
+      indexSchemaPositions(child, scope);
     });
 
     return scope;
@@ -143,7 +142,7 @@ export function schemaResources(graph: Graph) {
     const data = fields(node);
 
     if (isString(data["openapi"])) {
-      return index({ node, kind: "root" });
+      return indexSchemaPositions({ node, kind: "root" });
     }
 
     if (
@@ -151,7 +150,7 @@ export function schemaResources(graph: Graph) {
       isString(data["$schema"]) ||
       isString(data["$id"])
     ) {
-      return index({ node, kind: "schemas" });
+      return indexSchemaPositions({ node, kind: "schemas" });
     }
 
     return graph.dialect === "3.1" ? scopeFor(node) : undefined;
@@ -171,11 +170,11 @@ export function schemaResources(graph: Graph) {
       return { address: uri };
     }
 
-    // Access checks use the physical document, even when its $id points elsewhere.
-    const document = resourceUri(resource.root);
+    const physicalDocumentUri = resourceUri(resource.root);
 
     return {
-      address: document === resourceUri(node) ? "" : document,
+      address:
+        physicalDocumentUri === resourceUri(node) ? "" : physicalDocumentUri,
       resource,
     };
   }
@@ -183,5 +182,5 @@ export function schemaResources(graph: Graph) {
   const scopeId = (node: NodeRef, section: string) =>
     scopes.get(`${section}:${node.id}`)?.root.id;
 
-  return { index, documentScope, scopeId, destination };
+  return { indexSchemaPositions, documentScope, scopeId, destination };
 }
