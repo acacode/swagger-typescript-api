@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
-import { bodyIssues, invalidType } from "./issues.ts";
+import type { ValidationCheck } from "./issues.ts";
+import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { transport } from "./transport.ts";
@@ -82,14 +83,14 @@ function rows(
 
 const possiblyOmitted: Sample[] = ["EmptyList", "EmptyMap", "NullValue"];
 
-const invalidBodies = new Map<Sample, ReturnType<typeof bodyIssues>>([
-  ["Missing", bodyIssues(invalidType("string", name))],
-  ["LostKey", bodyIssues(invalidType("string", name, "x+"))],
-  ["EmptyMap", bodyIssues(invalidType("object", name))],
-  ["EmptyList", bodyIssues(invalidType("array", name))],
+const invalidBodies = new Map<Sample, ValidationCheck>([
+  ["Missing", validationIssues(invalidType("string", name))],
+  ["LostKey", validationIssues(invalidType("string", name, "x+"))],
+  ["EmptyMap", validationIssues(invalidType("object", name))],
+  ["EmptyList", validationIssues(invalidType("array", name))],
   [
     "NullValue",
-    bodyIssues({
+    validationIssues({
       code: "invalid_union",
       path: [name],
       errors: [

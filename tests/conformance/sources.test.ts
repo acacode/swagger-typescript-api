@@ -4,7 +4,7 @@ import { generateApi } from "../../src/index.ts";
 import type { OperationView } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc } from "../support.ts";
-import { bodyIssues, invalidType } from "./issues.ts";
+import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -217,7 +217,7 @@ function tooShort(minimum: number, ...path: string[]) {
     path,
   };
 
-  return bodyIssues(issue);
+  return validationIssues(issue);
 }
 
 function scalarRejection(
@@ -231,7 +231,7 @@ function scalarRejection(
       ? { reason: "Missing query parameter v" }
       : {
           reason: "Invalid request body",
-          inspect: bodyIssues(invalidType("string", "v")),
+          inspect: validationIssues(invalidType("string", "v")),
         };
   }
 

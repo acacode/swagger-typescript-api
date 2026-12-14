@@ -12,7 +12,8 @@ import type {
 } from "../../src/runtime/fetch.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
-import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
+import type { ExpectedIssue } from "./issues.ts";
+import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -47,11 +48,9 @@ function sample(bytes: Uint8Array) {
 
 type Place = "Body" | "Part" | "First" | "Last";
 
-type Issue = Parameters<typeof bodyIssues>[number];
-
 interface Operation {
-  text: Issue[];
-  bytes: Issue;
+  text: ExpectedIssue[];
+  bytes: ExpectedIssue;
   id: string;
   bound: string;
   place: Place;
@@ -75,7 +74,7 @@ function api(openapi: string) {
   const paths: Raw = {};
   const operations: Operation[] = [];
   const blob = invalidType("Blob");
-  const limit: Issue = { code: "custom", path: [] };
+  const limit: ExpectedIssue = { code: "custom", path: [] };
   const never = invalidType("never");
 
   function operation(
@@ -109,9 +108,9 @@ function api(openapi: string) {
       ["Part", formSchema(value), ["v"]],
       ["First", repeated, ["v", 0]],
       ["Last", repeated, ["v", 1]],
-    ] satisfies [Place, Raw, Issue["path"]][]) {
+    ] satisfies [Place, Raw, ExpectedIssue["path"]][]) {
       // Union alternatives report paths relative to the rejected value.
-      const atField = (issue: Issue) => ({ ...issue, path });
+      const atField = (issue: ExpectedIssue) => ({ ...issue, path });
       operation(bound, place, schema, {
         text: text.map(atField),
         bytes: atField(bytes),
@@ -143,7 +142,7 @@ function api(openapi: string) {
   );
   add("Nonempty", { allOf: [raw, { not: empty }] }, composed);
 
-  const neither: Issue = {
+  const neither: ExpectedIssue = {
     code: "invalid_union",
     path: [],
     errors: [[blob], [limit]],
@@ -432,7 +431,7 @@ async function exchanges(
         assert.instanceOf(error, TypeError);
         assert.strictEqual(error.message, "Invalid request body");
         const issues = upload === "Text" ? operation.text : [operation.bytes];
-        bodyIssues(...issues)(error);
+        validationIssues(...issues)(error);
         assert.isEmpty(hooks);
       }
 
@@ -474,8 +473,8 @@ describe("OpenAPI raw binary maxLength", () => {
     ]);
 
     const cases = [
-      { v: "é", rejected: bodyIssues({ code: "custom", path: [] }) },
-      { v: "ab", rejected: bodyIssues(invalidType("never")) },
+      { v: "é", rejected: validationIssues({ code: "custom", path: [] }) },
+      { v: "ab", rejected: validationIssues(invalidType("never")) },
     ];
 
     for (const [index, { v, rejected }] of cases.entries()) {
@@ -494,9 +493,9 @@ describe("OpenAPI raw binary maxLength", () => {
   it("preserves declared text uploads through applicators", async () => {
     const text = { type: "string", maxLength: 1 };
 
-    const string = bodyIssues(invalidType("string"));
+    const string = validationIssues(invalidType("string"));
 
-    const literal = bodyIssues({
+    const literal = validationIssues({
       code: "invalid_value",
       values: ["é"],
       path: [],

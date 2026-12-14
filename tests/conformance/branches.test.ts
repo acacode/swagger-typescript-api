@@ -2,7 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
+import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions, traceKey } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -90,13 +90,13 @@ function inspect(active: boolean, choice: boolean, fallback: string) {
 
     return fallback === "Omitted"
       ? undefined
-      : bodyIssues(invalidType(type, "x"));
+      : validationIssues(invalidType(type, "x"));
   }
 
   const selected = objectUnion(invalidType("array", "x"));
 
   if (!choice) {
-    return bodyIssues(selected);
+    return validationIssues(selected);
   }
 
   const disabled = objectUnion({
@@ -105,7 +105,7 @@ function inspect(active: boolean, choice: boolean, fallback: string) {
     path: ["flag"],
   });
 
-  return bodyIssues({
+  return validationIssues({
     code: "invalid_union",
     path: [],
     errors: [[selected], [disabled]],
@@ -246,7 +246,12 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       [{ id: 3, toJSON: () => ({}) }, invalidType("number", "x", "id")],
     ] as const) {
       await expect(
-        send(0, { body: { flag: true, x } }, invalidBody, bodyIssues(issue))
+        send(
+          0,
+          { body: { flag: true, x } },
+          invalidBody,
+          validationIssues(issue)
+        )
       ).resolves.toStrictEqual({ hooks: "" });
     }
   });
@@ -370,7 +375,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
         1,
         listInput(),
         invalidBody,
-        bodyIssues(invalidType("nonoptional", "x"))
+        validationIssues(invalidType("nonoptional", "x"))
       )
     ).resolves.toStrictEqual({ hooks: "" });
   });
@@ -407,7 +412,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
           index,
           { body: { x: "a" } },
           invalidBody,
-          bodyIssues({ code: "invalid_union", path: [], errors: [] })
+          validationIssues({ code: "invalid_union", path: [], errors: [] })
         )
       ).resolves.toStrictEqual({ hooks: "" });
 
@@ -448,7 +453,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
         0,
         { body: { flag: true, x: [1, 2, 3] } },
         invalidBody,
-        bodyIssues(objectUnion({ code: "custom", path: ["x"] }))
+        validationIssues(objectUnion({ code: "custom", path: ["x"] }))
       )
     ).resolves.toStrictEqual({ hooks: "" });
   });
@@ -505,11 +510,14 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
 
       // The conditional checks both the field and its dependent schema.
       const wrongType = guarded
-        ? bodyIssues(objectUnion(blob), objectUnion(blob))
-        : bodyIssues(blob);
+        ? validationIssues(objectUnion(blob), objectUnion(blob))
+        : validationIssues(blob);
 
       for (const [x, check] of [
-        [new Blob(["long"]), bodyIssues(guarded ? objectUnion(size) : size)],
+        [
+          new Blob(["long"]),
+          validationIssues(guarded ? objectUnion(size) : size),
+        ],
         ["hi", wrongType],
       ] as const) {
         await expect(
@@ -525,7 +533,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       assert.isDefined(request);
       const fields = await parts(request);
       expect(fields.map(observe)).toStrictEqual(["Enabled", "First", "Second"]);
-      const check = bodyIssues(plan === typed ? size : objectUnion(size));
+      const check = validationIssues(plan === typed ? size : objectUnion(size));
       await expect(
         send(index, { body: { flag: true, x: [1, 2, 3] } }, invalidBody, check)
       ).resolves.toStrictEqual({ hooks: "" });
@@ -558,7 +566,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       const size = { code: "custom" as const, path: ["x"] };
       const type = invalidType("string", "x");
 
-      const neither = bodyIssues({
+      const neither = validationIssues({
         code: "invalid_union",
         path: [],
         errors: [[objectUnion(size)], [objectUnion(type)]],
@@ -569,7 +577,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
         assert.isDefined(request);
         const fields = await parts(request);
         expect(fields.map(observe)).toStrictEqual(["Plain"]);
-        const check = plan === joined ? bodyIssues(size, type) : neither;
+        const check = plan === joined ? validationIssues(size, type) : neither;
 
         await expect(
           send(index, { body: { x: file } }, invalidBody, check)
@@ -583,7 +591,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
             index,
             { body: { x } },
             plan === joined ? invalidBody : undefined,
-            bodyIssues(issue)
+            validationIssues(issue)
           );
 
           const entries = result.request ? await parts(result.request) : [];
@@ -635,7 +643,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
               index,
               { body: { flag: enabled, x } },
               invalidBody,
-              bodyIssues(objectUnion(invalidType("string", "x")))
+              validationIssues(objectUnion(invalidType("string", "x")))
             );
 
           const { request } = await submit("hi");
@@ -765,7 +773,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
         0,
         { body: { x2: new Blob(["long"]) } },
         invalidBody,
-        bodyIssues({ code: "custom", path: ["x2"] })
+        validationIssues({ code: "custom", path: ["x2"] })
       )
     ).resolves.toStrictEqual({ hooks: "" });
   });

@@ -4,7 +4,7 @@ import { assert, describe, expect, it } from "vitest";
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc } from "../support.ts";
-import { bodyIssues, invalidType } from "./issues.ts";
+import { validationIssues, invalidType } from "./issues.ts";
 import type { Observation } from "./trace.ts";
 import { checkAllTransitions } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -122,7 +122,7 @@ function inspect(
   if (repeated === pair && (below || odd || above)) {
     const path = repeated ? [name, 0, "id"] : [name, "id"];
 
-    return bodyIssues({ ...constraints[sample], path });
+    return validationIssues({ ...constraints[sample], path });
   }
 
   const expected = repeated && !pair ? "array" : fieldType(name, scope);
@@ -134,8 +134,8 @@ function inspect(
 
   // Both matching schemas report a shape mismatch independently.
   return name === "pq" || name === "pn"
-    ? bodyIssues(...issues, ...issues)
-    : bodyIssues(...issues);
+    ? validationIssues(...issues, ...issues)
+    : validationIssues(...issues);
 }
 
 const id = (bytes: Uint8Array, filename?: string) =>

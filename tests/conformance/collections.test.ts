@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import swagger from "../../vendor/openapi/2.0.json" with { type: "json" };
-import { bodyIssues, invalidType } from "./issues.ts";
+import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -122,7 +122,7 @@ function rejection({ at, format, input }: Example) {
   if (at === "Multipart" || at === "UrlEncoded") {
     return {
       reason: "Invalid request body",
-      inspect: bodyIssues(invalidType("array", "id")),
+      inspect: validationIssues(invalidType("array", "id")),
     };
   }
 

@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { bodyIssues } from "./issues.ts";
+import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -58,7 +58,11 @@ function selectionRejection({ family, version, profile, body }: Challenge) {
 
   return {
     reason: "Invalid request body",
-    inspect: bodyIssues({ code: "invalid_value", path: [], values: [tag] }),
+    inspect: validationIssues({
+      code: "invalid_value",
+      path: [],
+      values: [tag],
+    }),
   };
 }
 
