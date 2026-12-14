@@ -6,6 +6,43 @@ import { consumerDiagnostics } from "../consumer.ts";
 import { contents, doc, petApi, pets } from "../support.ts";
 
 describe("Plugin return values", () => {
+  it("checks Fetch methods after plugins filter and transform operations", async () => {
+    const operation = { responses: { 204: { description: "Done" } } };
+
+    const source = doc({
+      openapi: "3.1.0",
+      paths: { "/items": { get: operation, trace: operation } },
+    });
+
+    const filter: Plugin = {
+      name: "filter",
+      apiVersion: 1,
+      transformOperation: (op) => (op.method === "trace" ? null : op),
+    };
+
+    const trace: Plugin = {
+      name: "trace",
+      apiVersion: 1,
+      transformOperation: (op) => ({ ...op, method: "trace" }),
+    };
+
+    await expect(
+      generateApi({ source, plugins: [filter] })
+    ).resolves.toMatchObject({ ok: true });
+    await expect(
+      generateApi({ source, plugins: [filter, trace] })
+    ).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "INPUT_OPERATION",
+          severity: "error",
+          source: { pointer: "/paths/~1items/get" },
+        },
+      ],
+    });
+  });
+
   it("keeps the plugin instance as the receiver of prototype methods", async () => {
     class Example {
       readonly name = "example";

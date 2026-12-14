@@ -83,6 +83,30 @@ describe("Command line", () => {
     ]);
   });
 
+  it("diagnoses TRACE before writing a client and keeps contracts with --no-client", async () => {
+    const cwd = await temporaryDirectory();
+
+    const trace = {
+      operationId: "inspect",
+      responses: { 204: { description: "Done" } },
+    };
+
+    const source = { openapi: "3.1.0", paths: { "/items": { trace } } };
+    await writeFile(join(cwd, "api.json"), JSON.stringify(source));
+
+    await expect(run(cwd, "-p", "api.json")).rejects.toHaveProperty(
+      "stderr",
+      expect.stringMatching(
+        /INPUT_OPERATION.*TRACE.*--no-client.*~1items\/trace/u
+      )
+    );
+
+    await run(cwd, "-p", "api.json", "--no-client");
+    await expect(
+      readFile(join(cwd, "generated/index.ts"), "utf-8")
+    ).resolves.toContain("InspectResult");
+  });
+
   it("flags replace config values and paths resolve relative to their owner", async () => {
     const cwd = await temporaryDirectory();
     const base = join(cwd, "config");
