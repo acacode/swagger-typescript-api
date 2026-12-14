@@ -387,8 +387,6 @@ export function emitValidators(
     const seen = new Map<Binding, number>();
     const selected: Expr[] = [];
 
-    // Keep disjoint aliases intact. Only open an alias when it reaches a
-    // reference first seen before this visit, retaining its new alternatives.
     function visit(part: Expr): number {
       const start = seen.size;
       const target = resolve(part, direction);
@@ -416,7 +414,9 @@ export function emitValidators(
         }
       }
 
-      if (earliest === start) {
+      const hasNoEarlierReferences = earliest === start;
+
+      if (hasNoEarlierReferences) {
         selected.length = offset;
         selected.push(part);
       }
