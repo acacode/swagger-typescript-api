@@ -1,5 +1,6 @@
 import { isNumber, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, Media, NodeRef } from "../ir.ts";
+import { decimalRatio } from "../runtime/fetch.ts";
 import type { Binding, Bindings } from "./names.ts";
 import { allocate, sortedEntries } from "./names.ts";
 import type { NumberRule, StringRule, Expr, Enumeration } from "./types.ts";
@@ -78,21 +79,14 @@ function constant(value: JsonValue): string {
 // An integer is a multiple of a fraction iff it is a multiple of the
 // numerator of that fraction in lowest terms.
 function integerDivisor(value: number) {
-  if (Number.isInteger(value)) {
-    return BigInt(value);
-  }
-
-  const [decimal = "", exponent = "0"] = String(value).split("e");
-  const [whole = "", fraction = ""] = decimal.split(".");
-  const numerator = BigInt(whole + fraction);
-  let divisor = numerator;
-  let denominator = 10n ** BigInt(fraction.length - Number(exponent));
+  const ratio = decimalRatio(value);
+  let { numerator: divisor, denominator } = ratio;
 
   while (denominator) {
     [divisor, denominator] = [denominator, divisor % denominator];
   }
 
-  return numerator / divisor;
+  return ratio.numerator / divisor;
 }
 
 function check(rule: StringRule | NumberRule, int64: boolean) {
@@ -100,8 +94,10 @@ function check(rule: StringRule | NumberRule, int64: boolean) {
     return `z.regex(new RegExp(${JSON.stringify(rule.value)}, "u"))`;
   }
 
-  if (int64 && rule.kind === "multipleOf") {
-    return `z.multipleOf(${integerDivisor(rule.value)}n)`;
+  if (rule.kind === "multipleOf") {
+    return int64
+      ? `z.multipleOf(${integerDivisor(rule.value)}n)`
+      : `multipleOf(${rule.value})`;
   }
 
   return `z.${rule.kind}(${rule.value})`;
