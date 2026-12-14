@@ -188,7 +188,7 @@ impl State {
                 } {
                     let (a, b) = pair;
                     require a != b || layout == Mixed;
-                    // Lone surrogates are runtime map keys, never schema names.
+                    // This group supplies lone surrogates as runtime map keys.
                     require !(a in {High, Low}) || layout in {Members, Packed};
                     require !(b in {Lf, CrLf}) || layout == Packed;
                     self.run(Input { layout, a, b, order, rule: Open })
