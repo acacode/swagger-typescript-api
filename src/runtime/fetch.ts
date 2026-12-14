@@ -26,6 +26,7 @@ export type FormEncodings = Readonly<
 type Part = Readonly<{
   kind: "string" | "number" | "boolean" | "json" | "binary";
   deferred?: boolean;
+  unsupported?: boolean;
   repeated?: boolean;
   contentTypes?: readonly string[];
   style?: string;
@@ -37,6 +38,7 @@ type PartSelector = { pattern: string } | { except: readonly string[] };
 
 type MultipartFields = Readonly<{
   fields: Readonly<Record<string, Part>>;
+  overrides?: Readonly<Record<string, readonly Part[]>>;
   additional?: Part;
   rules?: readonly (PartSelector & Part)[];
 }>;
@@ -1850,7 +1852,9 @@ export function* matchingParts(plan: MultipartFields, name: string) {
 function partFor(plan: MultipartFields, name: string) {
   let part: Part | undefined;
 
-  for (const other of matchingParts(plan, name)) {
+  const matches = ownValue(plan.overrides, name) ?? matchingParts(plan, name);
+
+  for (const other of matches) {
     part = commonPart(name, part, other);
   }
 
@@ -1950,50 +1954,48 @@ function requestPart(
   [name, value]: WireField,
   active: EvaluatedBranches | undefined
 ) {
-  const fixed = partFor(plan, name);
+  let result = partFor(plan, name);
 
   if (!plan.branches) {
-    return fixed;
+    return result;
   }
 
-  const choices = fixed ? [fixed] : [];
-  const inactive: Part[] = [];
-
   for (const branch of plan.branches) {
-    const applies = active?.get(branch.id)?.has(name) === true;
+    if (active?.get(branch.id)?.has(name) !== true) {
+      continue;
+    }
 
-    const part = applies
-      ? partFor(branch, name)
-      : ownValue(branch.fields, name);
+    const part = partFor(branch, name);
 
     if (part) {
-      (applies ? choices : inactive).push(part);
+      result = commonPart(name, result, part);
     }
   }
 
-  // Encoding Objects apply by field name, even when the only declaration
-  // is in an inactive branch. Implicit defaults need a successful match.
+  if (result?.unsupported === true) {
+    throw new TypeError(`Unsupported multipart encoding for ${name}`);
+  }
+
+  if (result) {
+    return result;
+  }
+
+  // An Encoding Object still applies by name to an unrestricted extra key.
   const repeated = Array.isArray(value);
 
-  const explicit = [...choices, ...inactive].filter(
-    (part) => part.style !== undefined || part.contentTypes !== undefined
-  );
+  const explicit = plan.branches.flatMap(({ fields }) => {
+    const part = ownValue(fields, name);
+
+    return part && (part.style !== undefined || part.contentTypes !== undefined)
+      ? [part]
+      : [];
+  });
 
   const selected =
     explicit.find((part) => (part.repeated === true) === repeated) ??
     explicit[0];
 
-  if (selected) {
-    return { ...selected, repeated };
-  }
-
-  let result: Part | undefined;
-
-  for (const choice of choices) {
-    result = commonPart(name, result, choice);
-  }
-
-  return result;
+  return selected && { ...selected, repeated };
 }
 
 function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
