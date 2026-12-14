@@ -1,0 +1,174 @@
+// JSON Schema Core 2020-12 §§10.2.1–2 and 10.3.2.1. A branch constrains
+// x alongside its enclosing declaration, even if it omits the type.
+type Rule =
+    | One
+    | Any
+    | All
+    | Active
+    | Inactive
+
+type Kind =
+    | Text
+    | List
+    | Record
+    | File
+
+// Below and Above satisfy just the upper and lower bound respectively.
+// Overlap satisfies both. Wrong violates the enclosing field declaration.
+type Sample =
+    | Below
+    | Overlap
+    | Above
+    | Wrong
+
+// Each token identifies a complete MIME part, including its headers.
+// OAS 3.1.2, Encoding Object and Encoding multipart Media Types.
+// The client uses Blob for raw fields and counts octets (§4.4.2).
+type Part =
+    | Blank
+    | A
+    | B
+    | C
+    | ABC
+    | EmptyRecord
+    | OneKey
+    | ThreeKeys
+    | EmptyFile
+    | TwoBytes
+    | ThreeBytes
+    | Enabled
+    | Disabled
+
+struct Input {
+    rule: Rule,
+    kind: Kind,
+    sample: Sample,
+}
+
+impl Input {
+    fn accepts(self) -> Bool {
+        let upper = self.sample in {Below, Overlap};
+        let lower = self.sample in {Overlap, Above};
+        self.sample != Wrong
+        && match self.rule {
+            One => upper != lower,
+            Any => upper || lower,
+            All => upper && lower,
+            Active => upper,
+            Inactive => true,
+        }
+    }
+
+    fn parts(self) -> Seq<Part> {
+        let below = self.sample == Below;
+        let above = self.sample == Above;
+        let x = match self.kind {
+            Text => [if below { Blank } else if above { ABC } else { A }],
+            List => if below { [A] } else if above { [A, B, C] } else { [A, B] },
+            Record => [if below { EmptyRecord } else if above { ThreeKeys } else { OneKey }],
+            File => [if below { EmptyFile } else if above { ThreeBytes } else { TwoBytes }],
+        };
+        x ++ match self.rule {
+            Active => [Enabled],
+            Inactive => [Disabled],
+            _ => [],
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    auth: Bool,
+    sent: Bool,
+    parts: Seq<Part>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, auth: false, sent: false, parts: [] }
+    }
+
+    action submit(self, input: Input) -> State {
+        require self.input == None;
+        let sent = input.accepts();
+        State {
+            input: Some(input),
+            auth: sent,
+            sent,
+            parts: if sent { input.parts() } else { [] },
+        }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.input == None;
+                any input: Input {
+                    self.submit(input)
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn before_authorisation(self) -> Bool {
+        self.auth == self.sent
+        && match self.input {
+            None => !self.auth,
+            Some(i) => self.auth == match i.sample {
+                Below => i.rule != All,
+                Overlap => i.rule != One,
+                Above => i.rule in {One, Any, Inactive},
+                Wrong => false,
+            },
+        }
+    }
+
+    fn multipart(self) -> Bool {
+        if !self.sent {
+            self.parts == []
+        } else {
+            match self.input {
+                None => false,
+                Some(i) => {
+                    let count = if i.kind != List || i.sample == Below {
+                        1
+                    } else if i.sample == Above {
+                        3
+                    } else {
+                        2
+                    };
+                    let flag = i.rule in {Active, Inactive};
+                    self.parts.len() == count + (if flag { 1 } else { 0 })
+                    && (
+                        flag
+                        ==> self.parts[count] == (if i.rule == Active { Enabled } else { Disabled })
+                    )
+                    && (count > 1 ==> self.parts[0] == A && self.parts[1] == B)
+                    && (count == 3 ==> self.parts[2] == C)
+                    && (self.parts[0] in {EmptyFile, TwoBytes, ThreeBytes}) == (i.kind == File)
+                    && (self.parts[0] in {EmptyRecord, OneKey, ThreeKeys}) == (i.kind == Record)
+                },
+            }
+        }
+    }
+}
+
+model overlays {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::before_authorisation,
+        State::multipart,
+    ];
+    deadlock = false;
+}
