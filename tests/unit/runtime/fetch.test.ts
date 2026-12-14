@@ -228,6 +228,57 @@ describe("Fetch client", () => {
     expect(empty.url).toBe("https://example.test/api/search");
   });
 
+  const emptyCollections = [
+    [],
+    {},
+    { id: new Map<string, string>().get("id") },
+  ];
+
+  it.each(["simple", "matrix", "label"])(
+    "rejects empty collections before adding %s path delimiters",
+    async (style) => {
+      const plan: Partial<RequestPlan> = {
+        path: "/{ids}/items",
+        parameters: [{ in: "path", name: "ids", required: true, style }],
+      };
+
+      for (const ids of emptyCollections) {
+        await expect(capture(plan, { path: { ids } })).rejects.toThrow(
+          TypeError
+        );
+      }
+    }
+  );
+
+  it("omits empty header collections and preserves empty strings", async () => {
+    const parameter = {
+      in: "header" as const,
+      name: "X-Filter",
+      required: true,
+    };
+
+    for (const value of emptyCollections) {
+      const headers = { "X-Filter": value };
+      await expect(
+        capture({ parameters: [parameter] }, { headers })
+      ).rejects.toThrow(TypeError);
+
+      const message = await capture(
+        { parameters: [{ ...parameter, required: false }] },
+        { headers }
+      );
+
+      expect(message.headers.has("X-Filter")).toBeFalsy();
+    }
+
+    const message = await capture(
+      { parameters: [parameter] },
+      { headers: { "X-Filter": [""] } }
+    );
+
+    expect(message.headers.get("X-Filter")).toBe("");
+  });
+
   it("honours matrix, label, simple, form, deep object, reserved and delimited parameters", async () => {
     const message = await capture(
       {
