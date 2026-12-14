@@ -1,0 +1,162 @@
+// OAS 3.1.2, Encoding Object and multipart Media Types. Objects default to
+// JSON, strings and integers to text. An array uses one part per item under
+// the same name even when its items have an explicit JSON content type.
+// Client policy rejects a change of encoding before authorisation.
+type Shape =
+    | Record
+    | Text
+    | Pair
+
+type Encoding =
+    | Default
+    | Json
+    | Vendor
+
+type Source =
+    | Direct
+    | Projected(Shape)
+    | Malformed
+
+type Bytes =
+    | ObjectBytes
+    | Plain
+    | Quoted
+    | First
+    | Second
+    | Packed
+
+type Part =
+    | Metadata(Bool)
+    | Field(Encoding, Bytes)
+
+struct Input {
+    alternative: Shape,
+    encoding: Encoding,
+    flag: Bool,
+    source: Source,
+}
+
+impl Input {
+    fn media(self, shape: Shape) -> Encoding {
+        if self.encoding == Default && shape == Record { Json } else { self.encoding }
+    }
+
+    fn render(self) -> Seq<Part> {
+        let target = if self.flag { Record } else { self.alternative };
+        let media = self.media(target);
+        // Non-direct submissions start with a valid object, then project both fields.
+        let valid = match self.source {
+            Direct => true,
+            Malformed => false,
+            Projected(value) => value == target && media == self.media(Record) && target != Pair,
+        };
+        let meta = Metadata(self.flag);
+        if !valid {
+            []
+        } else {
+            match target {
+                Record => [meta, Field(media, ObjectBytes)],
+                Text => [meta, Field(media, if media == Default { Plain } else { Quoted })],
+                Pair => [meta, Field(media, First), Field(media, Second)],
+            }
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    auth: Bool,
+    sent: Bool,
+    parts: Seq<Part>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, auth: false, sent: false, parts: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action submit(self, input: Input) -> State {
+        require self.input == None;
+        let parts = input.render();
+        State { input: Some(input), auth: parts != [], sent: parts != [], parts }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.input == None;
+                any input: Input {
+                    self.submit(input)
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn before_auth(self) -> Bool {
+        self.auth == self.sent
+        && match self.input {
+            None => !self.auth,
+            Some(i) => self.auth == match i.source {
+                Direct => true,
+                Projected(Record) => i.flag || i.alternative == Record,
+                Projected(Text) => !i.flag && i.alternative == Text && i.encoding != Default,
+                _ => false,
+            },
+        }
+    }
+
+    fn field_bytes(self) -> Bool {
+        if !self.sent {
+            self.parts == []
+        } else {
+            match self.input {
+                None => false,
+                Some(i) => {
+                    let object = i.flag || i.alternative == Record;
+                    let pair = !i.flag && i.alternative == Pair;
+                    let json = if i.encoding == Vendor { Vendor } else { Json };
+                    self.parts[0] == Metadata(i.flag)
+                    && self.parts.len() == (if pair { 3 } else { 2 })
+                    && (
+                        pair
+                        ==> (
+                            self.parts[1] == Field(i.encoding, First)
+                            && self.parts[2] == Field(i.encoding, Second)
+                        )
+                    )
+                    && (object ==> self.parts[1] == Field(json, ObjectBytes))
+                    && (
+                        !object && !pair
+                        ==> self.parts[1] == (
+                            if i.encoding == Default {
+                                Field(Default, Plain)
+                            } else {
+                                Field(json, Quoted)
+                            }
+                        )
+                    )
+                },
+            }
+        }
+    }
+}
+
+model representations {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::before_auth,
+        State::field_bytes,
+    ];
+    deadlock = false;
+}
