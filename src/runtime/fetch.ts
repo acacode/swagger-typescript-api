@@ -2154,7 +2154,7 @@ const selectMedia = (
 
 function encodedBody(
   body: RequestInput["body"],
-  { type, media: declared }: ReturnType<typeof selectMedia>
+  { type, media: declared, parameters }: ReturnType<typeof selectMedia>
 ) {
   const { validator, form, urlEncoded } = declared;
   const media = mediaType(type);
@@ -2172,6 +2172,11 @@ function encodedBody(
     }
 
     return { type, body };
+  }
+
+  // Blobs carry caller-supplied bytes. The client encodes text as UTF-8.
+  if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
+    throw new TypeError(`Unsupported request charset for ${type}`);
   }
 
   if (body instanceof URLSearchParams && untyped && isUrlForm) {
