@@ -172,13 +172,16 @@ describe("Signed int64 wire values (#687)", () => {
     const save = await create(async (message) =>
       json(await new Request(message).text())
     );
+
     const path = { id: 1n };
+
     const body = {
       ids: [],
       row: [1n, max, 3],
       totals: { id: max, count: 2 },
       counters: { id: max, count: 2 },
     };
+
     await expect(save({ path, body })).resolves.toMatchObject({
       body: { kind: "decoded", data: body },
     });
