@@ -75,4 +75,4 @@ Keep `.sta-manifest.json` with the output, including when you commit generated f
 
 By default, obsolete files stay in place. With `clean: true`, the writer removes unchanged obsolete files. It leaves edited obsolete files on disk and stops tracking them.
 
-The writer replaces files one at a time. If writing fails, inspect `WriteError.report.written` and `WriteError.report.removed` before retrying. See [how to resolve a conflict](/troubleshooting#the-writer-refuses-to-overwrite-a-file).
+The writer replaces files one at a time. If writing fails, inspect `WriteError.report.written` and `WriteError.report.removed`. Fix the cause and retry with the manifest in place. See how to [resolve a file conflict](/troubleshooting#the-writer-refuses-to-overwrite-a-file) or [recover an abandoned lock](/troubleshooting#the-output-directory-is-locked).

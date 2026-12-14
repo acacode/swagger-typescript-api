@@ -47,15 +47,32 @@ describe("Docs7 examples", () => {
       files.filter((name) => name.endsWith(".mdx")).toSorted()
     );
 
-    for (const name of pages) {
-      const source = await page(name);
-      expect(source).toMatch(/^---\ntitle: "[^"]+"/u);
+    const targets = new Set<string>();
+    const links = new Set<string>();
 
-      for (const link of source.matchAll(/\]\(\/(?<route>[^)#]*)/gu)) {
-        const route = link.groups?.["route"] ?? "";
-        expect(pages).toContain(route === "" ? "index" : route);
+    for (const name of pages) {
+      const route = name === "index" ? "/" : `/${name}`;
+      const mdx = await page(name);
+      const source = mdx.replaceAll(/^```.*?^```$/gmsu, "");
+      expect(source).toMatch(/^---\ntitle: "[^"]+"/u);
+      targets.add(route);
+
+      for (const heading of source.match(/^#{1,6} .+$/gmu) ?? []) {
+        const slug = heading
+          .toLowerCase()
+          .replaceAll(/[^\p{L}\p{N}\s_-]/gu, "")
+          .trim()
+          .replaceAll(/\s+/gu, "-");
+
+        targets.add(`${route}#${slug}`);
+      }
+
+      for (const link of source.match(/(?<=\]\()[#/][^)]*/gu) ?? []) {
+        links.add(link.startsWith("#") ? route + link : link);
       }
     }
+
+    expect([...links].filter((link) => !targets.has(link))).toStrictEqual([]);
   });
 
   it("runs the documented multipart upload", async () => {
