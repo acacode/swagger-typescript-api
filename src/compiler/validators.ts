@@ -116,7 +116,6 @@ function arrayValidator(
   if (prefix.length === 0) {
     validator = `z.array(${emit(item)})`;
   } else {
-    // A tuple with a rest validator can pad absent positions with undefined.
     const items = prefix.map((element, index) =>
       index < min
         ? `z.nonoptional(${emit(element)})`
@@ -131,6 +130,10 @@ function arrayValidator(
       item === "never"
         ? `z.tuple<${types}>(${entries})`
         : `z.tuple<${types},z.ZodMiniType>(${entries},${emit(item)})`;
+
+    if (min < prefix.length) {
+      validator = `z.pipe(tuplePrefix(${min},${prefix.length}),${validator})`;
+    }
   }
 
   const checks = [];
