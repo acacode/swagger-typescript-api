@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import { generateApi, writeFiles } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
+import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -42,6 +43,83 @@ function operation(content: Raw, response?: Raw, openapi = "3.1.0") {
 }
 
 describe("Form request validation", () => {
+  it("checks only emitted names for conflicts with exploded multipart fields", async () => {
+    const record = { type: "object", additionalProperties: text };
+    const properties = { v: record, a: text };
+    const schema = { type: "object", properties, required: ["v"] };
+    const encoding = { v: { style: "form", explode: true } };
+    const content = { [mediaType]: { schema, encoding } };
+    const send = await transport("3.1.2", [{ requestBody: { content } }]);
+
+    const v = { a: "one" };
+
+    const withOptional = (a?: string) => ({ v, a });
+
+    for (const body of [{ v }, withOptional()]) {
+      const { request } = await send(0, { body });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(fields.map((part) => [part.name, part.text])).toStrictEqual([
+        ["a", "one"],
+      ]);
+    }
+
+    for (const body of [
+      withOptional("two"),
+      { a: "two", v },
+      { v: { 'a"b': "one", "a%22b": "two" } },
+    ]) {
+      await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
+    }
+  });
+
+  it.each<"3.0.4" | "3.1.2">(["3.0.4", "3.1.2"])(
+    "sends the validated media type and bytes of each %s file",
+    async (version) => {
+      const binary =
+        version === "3.0.4" ? { type: "string", format: "binary" } : {};
+
+      const encoding = { v: { contentType: "image/png" } };
+      const media = { ...field({ type: "array", items: binary }), encoding };
+      const content = { [mediaType]: media };
+      const send = await transport(version, [{ requestBody: { content } }]);
+
+      class Picture extends Blob {
+        reads = 0;
+
+        override get type() {
+          this.reads += 1;
+
+          return this.reads <= 3 ? "image/png" : "image/jpeg";
+        }
+      }
+
+      const picture = new Picture([new Uint8Array([0, 255])]);
+
+      const v = [
+        picture,
+        new File(["x"], "", { type: "image/png" }),
+        new File(["y"], "y.png"),
+      ];
+
+      const { request } = await send(0, { body: { v } });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(
+        fields.map((part) => [
+          part.headers["content-type"],
+          part.filename,
+          [...part.bytes],
+        ])
+      ).toStrictEqual([
+        ["image/png", "blob", [0, 255]],
+        ["image/png", undefined, [120]],
+        ["image/png", "y.png", [121]],
+      ]);
+      expect(picture.reads).toBe(1);
+    }
+  );
+
   it.each([mediaType, "application/x-www-form-urlencoded"])(
     "validates the fields sent as %s before authorisation",
     async (type) => {
