@@ -274,7 +274,7 @@ describe("typed multipart replies", () => {
         { action: "init", args: [], state: initial },
       ];
 
-      for (const status of [200, 201, 422, 503]) {
+      for (const status of [200, 201, 299, 300, 422, 503]) {
         for (const { first, last, variant, type, wire } of messages()) {
           const input = { status, first, last, variant };
           const bytes = Buffer.from(wire, "latin1");
@@ -303,8 +303,8 @@ describe("typed multipart replies", () => {
         }
       }
 
-      expect(trace).toHaveLength(1 + 2 * 220);
-      await expect(checkAllTransitions("replies", trace)).resolves.toBe(440);
+      expect(trace).toHaveLength(1 + 2 * 330);
+      await expect(checkAllTransitions("replies", trace)).resolves.toBe(660);
     }
   );
 });
