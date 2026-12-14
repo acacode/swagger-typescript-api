@@ -1916,6 +1916,17 @@ function formField(
   };
 }
 
+function formContent(pairs: [string, string][]) {
+  // URLSearchParams would silently replace lone surrogates with U+FFFD.
+  for (const [key, text] of pairs) {
+    if (/\p{Surrogate}/u.test(key) || /\p{Surrogate}/u.test(text)) {
+      throw new URIError("Invalid Unicode in form field");
+    }
+  }
+
+  return new URLSearchParams(pairs).toString();
+}
+
 function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
   const encoded: string[] = [];
   const projected: WireField[] = [];
@@ -1937,12 +1948,14 @@ function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
 
     if (result.pairs.length) {
       projected.push([name, result.value]);
-    }
 
-    for (const [key, text] of result.pairs) {
-      const item = target === "query" ? text : encodeValue(text);
-
-      encoded.push(`${encodeValue(key)}=${item}`);
+      if (target === "formData") {
+        encoded.push(formContent(result.pairs));
+      } else {
+        for (const [key, text] of result.pairs) {
+          encoded.push(`${encodeValue(key)}=${text}`);
+        }
+      }
     }
   }
 
