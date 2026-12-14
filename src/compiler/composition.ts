@@ -1,36 +1,11 @@
-import { fields } from "../dialects/positions.ts";
-import { isRecord, isString, list, strings } from "../input/values.ts";
+import { fields, schemaLayers } from "../dialects/positions.ts";
+import { isRecord, isString, strings } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { Expr } from "./types.ts";
 
 // Only references and allOf constrain the same value unconditionally.
-export function* conjuncts(graph: Graph, root: NodeRef) {
-  const queue = [root];
-  const seen = new Set<string>();
-
-  for (const node of queue) {
-    const schema = node.value;
-
-    if (!isRecord(schema) || seen.has(node.id)) {
-      continue;
-    }
-
-    seen.add(node.id);
-    const ref = schema["$ref"];
-
-    if (isString(ref)) {
-      queue.push(graph.resolve(node, ref));
-    }
-
-    if (graph.dialect === "3.1" || !isString(ref)) {
-      yield { node, schema };
-
-      for (const index of list(schema["allOf"]).keys()) {
-        queue.push(graph.child(node, "allOf", index));
-      }
-    }
-  }
-}
+export const conjuncts = (graph: Graph, root: NodeRef) =>
+  schemaLayers(graph, root, "allOf");
 
 export function hidden(node: NodeRef, graph: Graph, direction: Direction) {
   const key = direction === "input" ? "readOnly" : "writeOnly";

@@ -1,5 +1,7 @@
 import { isRecord, isString, list } from "../input/values.ts";
 import type { ApiModel, Graph, NodeRef } from "../ir.ts";
+import { conjuncts } from "./composition.ts";
+import { finite } from "./literals.ts";
 import type { Expr } from "./types.ts";
 import { getString, literal, union } from "./types.ts";
 
@@ -38,23 +40,20 @@ const resolveBranch = (graph: Graph, child: NodeRef): NodeRef => {
     : child;
 };
 
-const tagValue = (target: NodeRef, property: string): string => {
-  const props = isRecord(target.value) && target.value["properties"];
-  const field = isRecord(props) && props[property];
+const tagValue = (
+  graph: Graph,
+  source: NodeRef,
+  property: string
+): string | undefined => {
+  for (const { node } of conjuncts(graph, source)) {
+    const values = finite(graph, graph.child(node, "properties", property));
 
-  if (isRecord(field)) {
-    const values = list(field["enum"]);
-
-    const value =
-      getString(field["const"]) ||
-      (values.length === 1 ? getString(values[0]) : "");
-
-    if (value) {
-      return value;
+    if (values?.length === 1 && isString(values[0]?.value)) {
+      return values[0].value;
     }
   }
 
-  return sourceName(target);
+  return undefined;
 };
 
 const inferSubclasses = (
@@ -110,18 +109,19 @@ export const discriminator = (
     }
   }
 
-  const add = (target: NodeRef): void => {
+  const add = (target: NodeRef, source = target): void => {
     if (!branches.has(target.id)) {
       branches.set(target.id, {
         node: target,
-        tags: [tagValue(target, property)],
+        tags: [tagValue(graph, source, property) ?? sourceName(target)],
       });
     }
   };
 
   for (const key of ["oneOf", "anyOf"]) {
     for (const index of list(schema[key]).keys()) {
-      add(resolveBranch(graph, graph.child(node, key, index)));
+      const source = graph.child(node, key, index);
+      add(resolveBranch(graph, source), source);
     }
   }
 
