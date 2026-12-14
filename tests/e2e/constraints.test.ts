@@ -376,6 +376,10 @@ describe("generated request and response constraints", () => {
         type: "object",
         properties: { id: { type: "integer", format: "int64" } },
       },
+      Other: {
+        type: "object",
+        properties: { count: { type: "integer", format: "int64" } },
+      },
       Exclusive: { oneOf: [ref("Base"), ref("Base")] },
     };
 
@@ -385,6 +389,11 @@ describe("generated request and response constraints", () => {
       schemas[`Layer${index}`] = {
         anyOf: [previous, { ...previous, description: "Same value" }],
       };
+
+      const left = ref(index === 1 ? "Base" : `Left${index - 1}`);
+      const right = ref(index === 1 ? "Other" : `Right${index - 1}`);
+      schemas[`Left${index}`] = { anyOf: [left, right] };
+      schemas[`Right${index}`] = { anyOf: [right, left] };
     }
 
     const directory = await temporaryClientDirectory();
@@ -397,12 +406,13 @@ describe("generated request and response constraints", () => {
 
     await writeFiles(await pets({ source }), { directory });
 
-    const { BaseSchema, Layer10Schema, ExclusiveSchema } =
-      await vi.importActual<{
-        BaseSchema: z.ZodMiniType;
-        Layer10Schema: z.ZodMiniType;
-        ExclusiveSchema: z.ZodMiniType;
-      }>(pathToFileURL(join(directory, "index.ts")).href);
+    const models = await vi.importActual<{
+      BaseSchema: z.ZodMiniType;
+      Layer10Schema: z.ZodMiniType;
+      Left1Schema: z.ZodMiniType;
+      Left10Schema: z.ZodMiniType;
+      ExclusiveSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
 
     const read = vi.fn<() => number>(() => 42);
 
@@ -410,14 +420,19 @@ describe("generated request and response constraints", () => {
       get id() {
         return read();
       },
+      count: 7,
     };
 
-    expect(BaseSchema.parse(input)).toStrictEqual({ id: 42n });
-    const reads = read.mock.calls.length;
-    read.mockClear();
-    expect(Layer10Schema.parse(input)).toStrictEqual({ id: 42n });
-    expect(read).toHaveBeenCalledTimes(reads);
-    expect(ExclusiveSchema.safeParse(input).success).toBeFalsy();
+    function reads(schema: z.ZodMiniType, count: number | bigint) {
+      read.mockClear();
+      expect(schema.parse(input)).toStrictEqual({ id: 42n, count });
+
+      return read.mock.calls.length;
+    }
+
+    expect(reads(models.Layer10Schema, 7)).toBe(reads(models.BaseSchema, 7));
+    expect(reads(models.Left10Schema, 7n)).toBe(reads(models.Left1Schema, 7n));
+    expect(models.ExclusiveSchema.safeParse(input).success).toBeFalsy();
   });
 
   it("omits plugin types used only by validation", async () => {
