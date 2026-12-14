@@ -1548,7 +1548,13 @@ const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
         simpleParameter(parameter, field)
       );
     } else if (location === "header") {
-      headers.set(name, simpleParameter(parameter, field));
+      const value = simpleParameter(parameter, field);
+      headers.set(name, value);
+
+      // Fetch strips outer whitespace, including exposed collection delimiters.
+      if (headers.get(name) !== value) {
+        throw new TypeError(`Fetch would change header parameter ${name}`);
+      }
     } else {
       for (const [key, text] of namedParameters(parameter, field)) {
         if (location === "cookie") {
