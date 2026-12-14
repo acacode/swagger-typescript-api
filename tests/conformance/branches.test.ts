@@ -194,4 +194,77 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
     }
   });
+
+  it("uses the selected cardinality even with an explicit JSON media type", async () => {
+    const contentType = "application/vnd.parts+json";
+
+    const conditional = {
+      ...form,
+      if: { required: ["flag"] },
+      ...branch("then", { properties: { x: record } }),
+      else: { properties: { x: array } },
+    };
+
+    const encoding = { x: { contentType } };
+
+    const send = await transport("3.1.2", [
+      operation(conditional, encoding),
+      operation({ ...conditional, required: ["x"] }, encoding),
+    ]);
+
+    const submit = async (index: number, x?: number[]) =>
+      await send(index, { body: { x } });
+
+    for (const index of [0, 1]) {
+      const { request } = await submit(index, [1, 2]);
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(
+        fields.map(({ name, headers, bytes: data }) => [
+          name,
+          headers["content-type"],
+          ...data,
+        ])
+      ).toStrictEqual([
+        ["x", contentType, 49],
+        ["x", contentType, 50],
+      ]);
+      await expect(submit(index, [])).resolves.toStrictEqual({
+        hooks: "",
+      });
+    }
+
+    const { request } = await submit(0);
+    assert.isDefined(request);
+    await expect(parts(request)).resolves.toStrictEqual([]);
+    await expect(submit(1)).resolves.toStrictEqual({
+      hooks: "",
+    });
+  });
+
+  it("encodes the same top-level values that selected the branch", async () => {
+    const schema = {
+      ...form,
+      if: { properties: { flag: { const: true } } },
+      ...branch("then", { properties: { x: record } }),
+    };
+
+    const send = await transport("3.1.2", [operation(schema)]);
+    let reads = 0;
+
+    const body = {
+      get flag() {
+        reads += 1;
+
+        return reads === 1;
+      },
+      x: { id: 3 },
+    };
+
+    const { request } = await send(0, { body });
+    assert.isDefined(request);
+    const fields = await parts(request);
+    expect(fields.map(observe)).toStrictEqual(["Enabled", "Json"]);
+    expect(reads).toBe(1);
+  });
 });
