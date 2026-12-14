@@ -138,10 +138,40 @@ describe("OpenAPI schema composition", () => {
     });
   });
 
+  it.each([{ enum: ["a", "b"] }, { const: 1 }])(
+    "rejects deepObject for a scalar-only literal schema %j",
+    async (schema) => {
+      await expect(query("3.1.2", { ...deep, schema })).rejects.toMatchObject({
+        code: "INPUT_PARAMETER",
+      });
+    }
+  );
+
+  it("recognises conditionally declared URL-encoded properties", async () => {
+    const branch = { properties: { value: filter } };
+    const encoding = { value: deep };
+
+    for (const schema of [
+      { if: { required: ["flag"] }, else: branch },
+      { dependentSchemas: { flag: branch } },
+      { anyOf: [{ properties: { value: text } }, {}] },
+    ]) {
+      const media = {
+        "application/x-www-form-urlencoded": { schema, encoding },
+      };
+
+      const post = { requestBody: { content: media } };
+      const source = document({ openapi: "3.1.2", paths: { "/": { post } } });
+
+      await expect(read(source)).resolves.toMatchObject({ diagnostics: [] });
+    }
+  });
+
   it("keeps conditional and recursive candidates undecided", async () => {
     const schemas = [
       { if: { required: ["a"] }, else: text },
       { type: ["string", "object"] },
+      { enum: ["value", {}] },
       { anyOf: [reference, text] },
     ];
 
