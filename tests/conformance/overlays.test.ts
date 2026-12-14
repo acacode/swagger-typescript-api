@@ -108,26 +108,66 @@ function examples(explicit: boolean) {
   );
 }
 
-function inspect(
-  { rule, expected, explicit }: ReturnType<typeof examples>[number],
-  sample: string
-): ReturnType<typeof bodyIssues> | undefined {
-  if (rule === "Active" && sample === "Above") {
-    // File and inherited text/list limits use custom checks.
-    const tooBig = expected === "object" || (explicit && expected !== "Blob");
+type Example = ReturnType<typeof examples>[number];
 
-    return bodyIssues(
-      objectUnion({ code: tooBig ? "too_big" : "custom", path: ["x"] })
-    );
+function wrongType({ rule, expected, explicit }: Example) {
+  const issue = invalidType(expected, "x");
+
+  // The outer declaration and lower bound always specify the field type.
+  // The upper bound does too for explicit schemas and raw files.
+  const typedUpper = explicit || expected === "Blob";
+
+  if (rule === "All") {
+    return typedUpper
+      ? bodyIssues(issue, issue, issue)
+      : bodyIssues(issue, issue);
   }
 
-  if ((rule === "Active" || rule === "Inactive") && sample === "Wrong") {
-    const issue = invalidType(expected, "x");
+  if (!typedUpper || rule === "Inactive") {
+    return bodyIssues(issue);
+  }
 
-    // A typed upper bound checks the field type again in the active branch.
-    return rule === "Active" && (explicit || expected === "Blob")
-      ? bodyIssues(issue, objectUnion(issue))
-      : bodyIssues(issue);
+  const alternative = objectUnion(issue);
+
+  if (rule === "Active") {
+    return bodyIssues(issue, alternative);
+  }
+
+  return bodyIssues(
+    { code: "invalid_union", path: [], errors: [[alternative], [alternative]] },
+    issue
+  );
+}
+
+function inspect(
+  entry: Example,
+  sample: string
+): ReturnType<typeof bodyIssues> | undefined {
+  const { rule, expected, explicit } = entry;
+
+  if (sample === "Wrong") {
+    return wrongType(entry);
+  }
+
+  if (rule === "One" && sample === "Overlap") {
+    // Both alternatives matched, so neither contributes a branch error.
+    return bodyIssues({ code: "invalid_union", path: [], errors: [] });
+  }
+
+  if (rule === "All" && sample === "Below") {
+    return bodyIssues({
+      code: expected === "Blob" ? "custom" : "too_small",
+      path: ["x"],
+    });
+  }
+
+  if ((rule === "Active" || rule === "All") && sample === "Above") {
+    // File and inherited text/list limits use custom checks.
+    const tooBig = expected === "object" || (explicit && expected !== "Blob");
+    const path = ["x"];
+    const issue = { code: tooBig ? "too_big" : "custom", path } as const;
+
+    return bodyIssues(rule === "Active" ? objectUnion(issue) : issue);
   }
 
   return undefined;
@@ -212,11 +252,19 @@ describe("Multipart field constraints in OpenAPI 3.1.2", () => {
               ? { x, flag: rule === "Active" }
               : { x };
 
+          const check = inspect(entry, sample);
+
           const { hooks, request } = await send(
             index,
             { body },
-            "Invalid request body",
-            inspect(entry, sample)
+            check ? "Invalid request body" : undefined,
+            check
+          );
+
+          assert.strictEqual(
+            hooks,
+            check ? "" : "authorize,fetch",
+            JSON.stringify(input)
           );
 
           const actual = request ? await parts(request) : [];
