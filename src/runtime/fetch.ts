@@ -171,7 +171,8 @@ const supportsRawJson = (
 function parseValue<T>(
   schema: z.ZodMiniType<T>,
   value: RequestInput["body"],
-  context: z.core.ParsePayload
+  context: z.core.ParsePayload,
+  key?: string
 ): T {
   const result = schema.safeParse(value);
 
@@ -181,7 +182,8 @@ function parseValue<T>(
 
   for (const issue of result.error.issues) {
     const payload = { input: issue.input };
-    context.issues.push(Object.assign(payload, { ...issue }));
+    const path = key === undefined ? issue.path : [key, ...issue.path];
+    context.issues.push(Object.assign(payload, { ...issue, path }));
   }
 
   return z.NEVER;
@@ -715,6 +717,45 @@ export function objectSchema(schema: z.ZodMiniType, inherited = false) {
   });
 
   return z.pipe(input, schema);
+}
+
+/** @public */
+export function patternProperties(
+  declared: z.ZodMiniType,
+  patterns: [RegExp, z.ZodMiniType][],
+  additional?: z.ZodMiniType
+) {
+  return z.transform((value, context) => {
+    const parsed = parseValue(declared, value, context);
+
+    if (context.issues.length || !isRecord(parsed) || !isRecord(value)) {
+      return z.NEVER;
+    }
+
+    for (const [key, item] of Object.entries(value)) {
+      if (Object.hasOwn(parsed, key)) {
+        continue;
+      }
+
+      const matches = patterns.flatMap(([pattern, schema]) =>
+        pattern.test(key) ? [schema] : []
+      );
+
+      const check =
+        matches.length > 1
+          ? modelSchema(...matches)
+          : (matches[0] ?? additional);
+
+      if (check) {
+        Object.defineProperty(parsed, key, {
+          value: parseValue(check, item, context, key),
+          enumerable: true,
+        });
+      }
+    }
+
+    return parsed;
+  });
 }
 
 /** Zod skips __proto__ in objects and dictionaries. Validate it as an own property. @public */
