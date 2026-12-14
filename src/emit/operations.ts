@@ -259,6 +259,7 @@ function requestPlan(
             type: media.type,
             ...validation(media.schema, "input"),
             ...(form && { form }),
+            ...(media.urlEncoded && { urlEncoded: media.urlEncoded }),
           };
         }),
       },

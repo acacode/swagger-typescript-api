@@ -1,4 +1,4 @@
-import { isBoolean, isString } from "../input/values.ts";
+import { isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type {
   Graph,
@@ -8,7 +8,7 @@ import type {
   Raw,
   Report,
 } from "../ir.ts";
-import { isJsonMediaType } from "../runtime/fetch.ts";
+import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
 import {
   description,
   follow,
@@ -16,6 +16,7 @@ import {
   mediaTypes,
   requestBody,
 } from "./content.ts";
+import { parameterStyle } from "./encoding.ts";
 import { fields, isParameterLocation } from "./positions.ts";
 import type { VirtualNode } from "./positions.ts";
 
@@ -31,7 +32,8 @@ const serialisation = (data: Raw, swagger: boolean) => {
 
     const format = isString(collectionFormat) ? collectionFormat : "csv";
 
-    const usual = location === "query" ? "form" : "simple";
+    const usual =
+      location === "query" || location === "formData" ? "form" : "simple";
 
     return {
       style: collectionStyles.get(format) ?? usual,
@@ -39,13 +41,7 @@ const serialisation = (data: Raw, swagger: boolean) => {
     };
   }
 
-  const { style, explode, allowReserved } = data;
-
-  return {
-    ...(isString(style) && { style }),
-    ...(isBoolean(explode) && { explode }),
-    ...(isBoolean(allowReserved) && { allowReserved }),
-  };
+  return parameterStyle(data);
 };
 
 const schemaFor = (graph: Graph, node: NodeRef) => {
@@ -142,9 +138,29 @@ const formBody = (
 
   const types = mediaTypes(graph, operation, "consumes", fallback);
 
+  const arrays = [...form].filter(
+    ([, node]) => fields(node)["type"] === "array"
+  );
+
   return {
     required: required.length > 0,
-    content: types.map((type) => media(graph, type, schema)),
+    content: types.map((type) => {
+      const item = media(graph, type, schema);
+
+      if (
+        arrays.length &&
+        mediaType(type) === "application/x-www-form-urlencoded"
+      ) {
+        item.urlEncoded = Object.fromEntries(
+          arrays.map(([name, node]) => [
+            name,
+            serialisation(fields(node), true),
+          ])
+        );
+      }
+
+      return item;
+    }),
   };
 };
 
