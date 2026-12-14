@@ -209,7 +209,12 @@ describe("OpenAPI file annotations", () => {
       assert.isDefined(request);
       await expect(request.bytes()).resolves.toStrictEqual(Uint8Array.of(120));
       await expect(
-        send(0, { contentType, body: "x" }, "Invalid request body")
+        send(
+          0,
+          { contentType, body: "x" },
+          "Invalid request body",
+          bodyIssues({ code: "custom", path: [] })
+        )
       ).resolves.toStrictEqual({ hooks: "" });
     }
   );
