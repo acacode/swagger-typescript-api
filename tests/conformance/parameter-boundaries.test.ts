@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
+import { bodyIssues, invalidType } from "./issues.ts";
 import { transport } from "./transport.ts";
 
 const text = { type: "string" };
@@ -161,15 +162,29 @@ describe("generated parameter boundaries", () => {
 
     const hidden = Object.defineProperty({ extra: "ok" }, "id", { value: 1 });
 
+    const minimum = {
+      code: "too_small",
+      origin: "number",
+      minimum: 1,
+      inclusive: true,
+    } as const;
+
+    const tooSmall = (...path: (string | number)[]) =>
+      bodyIssues({ ...minimum, path });
+
     const inputs = [
-      ["path", { path: { v: array } }],
-      ["header", { headers: { v: header } }],
-      ["cookie", { cookies: { v: hidden } }],
+      ["path", { path: { v: array } }, tooSmall(0)],
+      ["header", { headers: { v: header } }, tooSmall("id")],
+      [
+        "cookie",
+        { cookies: { v: hidden } },
+        bodyIssues(invalidType("number", "id")),
+      ],
     ] as const;
 
-    for (const [index, [location, input]] of inputs.entries()) {
+    for (const [index, [location, input, inspect]] of inputs.entries()) {
       await expect(
-        send(index, input, `Invalid ${location} parameter v`)
+        send(index, input, `Invalid ${location} parameter v`, inspect)
       ).resolves.toStrictEqual({ hooks: "" });
     }
 
@@ -179,7 +194,7 @@ describe("generated parameter boundaries", () => {
 
     const query = { v: [{ id: 1, toJSON }] };
     await expect(
-      send(3, { query }, "Invalid query parameter v")
+      send(3, { query }, "Invalid query parameter v", tooSmall(0, "id"))
     ).resolves.toStrictEqual({ hooks: "" });
     expect(toJSON).toHaveBeenCalledOnce();
 
@@ -223,7 +238,14 @@ describe("generated parameter boundaries", () => {
         }
 
         for (const [index, { args, reason }] of inputs.entries()) {
-          await expect(send(index, args, reason)).resolves.toMatchObject({
+          const inspect =
+            reason === "Invalid request body"
+              ? bodyIssues(invalidType("object", "v"))
+              : undefined;
+
+          await expect(
+            send(index, args, reason, inspect)
+          ).resolves.toMatchObject({
             hooks,
           });
         }
