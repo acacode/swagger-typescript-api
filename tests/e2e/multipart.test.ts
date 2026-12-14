@@ -328,6 +328,18 @@ describe("Form request validation", () => {
 
     const raw = await send(2, { body: { [name]: new Blob(["data"]) } });
     assert.isDefined(raw.request);
+
+    const malformed = Object.defineProperty(new Blob(["x"]), "type", {
+      value: "image/png\n",
+    });
+
+    await expect(
+      send(
+        2,
+        { body: { [name]: malformed } },
+        "Expected a concrete request content type"
+      )
+    ).resolves.toStrictEqual({ hooks: "" });
   });
 
   it("checks the captured bytes against a limit on the normalised name", async () => {
