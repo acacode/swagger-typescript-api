@@ -54,6 +54,41 @@ const cases: ConstraintCase[] = [
     invalid: { other: [1, 2] },
   },
   {
+    name: "a required patterned key even when its validator accepts other JSON types",
+    schema: {
+      allOf: [
+        {
+          required: ["x"],
+          patternProperties: { "^x": { anyOf: [string, { minimum: 1 }] } },
+        },
+      ],
+      unevaluatedProperties: false,
+    },
+    valid: { x: null },
+    invalid: {},
+  },
+  {
+    name: "a missing required key in a referenced exclusive union",
+    models: { Value: { oneOf: [string, { minimum: 1 }] } },
+    schema: {
+      properties: { x: ref("Value") },
+      required: ["x"],
+    },
+    valid: { x: 2 },
+    invalid: {},
+  },
+  {
+    name: "a required conditional property",
+    schema: {
+      properties: {
+        x: { if: { type: "number" }, ...conditional("then", { minimum: 1 }) },
+      },
+      required: ["x"],
+    },
+    valid: { x: false },
+    invalid: {},
+  },
+  {
     name: "multiples close to zero under a property pattern",
     schema: { patternProperties: { "^count": { multipleOf: 1 } } },
     valid: { count: 0 },

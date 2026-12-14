@@ -82,16 +82,24 @@ describe("Generated object key validation", () => {
         ],
         unevaluatedProperties: flag,
       },
+      RequiredKey: {
+        type: "object",
+        required: ["x"],
+        patternProperties: { "^x$": { anyOf: [text, { minimum: 1 }] } },
+        unevaluatedProperties: true,
+      },
     };
 
     const source = doc({ openapi: "3.1.0", components: { schemas } });
     const directory = await temporaryClientDirectory();
     await writeFiles(await pets({ source }), { directory });
 
-    const { PatternsSchema, ChoicesSchema } = await vi.importActual<{
-      PatternsSchema: z.ZodMiniType;
-      ChoicesSchema: z.ZodMiniType;
-    }>(pathToFileURL(join(directory, "index.ts")).href);
+    const { PatternsSchema, ChoicesSchema, RequiredKeySchema } =
+      await vi.importActual<{
+        PatternsSchema: z.ZodMiniType;
+        ChoicesSchema: z.ZodMiniType;
+        RequiredKeySchema: z.ZodMiniType;
+      }>(pathToFileURL(join(directory, "index.ts")).href);
 
     const names = gs.sampledFrom([
       "x",
@@ -147,6 +155,11 @@ describe("Generated object key validation", () => {
 
       expect(PatternsSchema.safeParse(input).success).toBe(patterns);
       expect(ChoicesSchema.safeParse(input).success).toBe(choices);
+      expect(RequiredKeySchema.safeParse(input).success).toBe(
+        entries.some(
+          ([key, item]) => key === "x" && (!isNumber(item) || item >= 1)
+        )
+      );
     })
       .settings({ testCases: 150 })
       .databaseKey("sta.object-keys")
