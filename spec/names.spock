@@ -8,6 +8,17 @@ type Layout =
     | Mixed
     | Members
     | Packed
+    | Deep
+    | Top
+
+// Single-name checks use propertyNames on the map, or on the whole form
+// for Top. Deep adds map[...] around the name only for transmission.
+type Rule =
+    | Open
+    | AtMost3
+    | AtMost4
+    | AtLeast4
+    | NoReplacement
 
 type Order =
     | Left
@@ -41,20 +52,50 @@ type Payload =
 
 struct Input {
     layout: Layout,
+    rule: Rule,
     a: Name,
     b: Name,
     order: Order,
 }
 
-// FormData.append takes USVString. Fetch extracts FormData with UTF-8 and
-// HTML §4.10.22.8 normalises name line breaks before escaping CR, LF and ".
-// Inside a packed value line breaks are normalised but never escaped.
-fn wire(layout: Layout, key: Name) -> Name {
+// FormData.append takes USVString. HTML §4.10.22.8 normalises line breaks
+// before escaping CR, LF and quotes in the Content-Disposition parameter.
+fn normalise(key: Name) -> Name {
     match key {
-        Quote => if layout == Packed { Quote } else { PercentQuote },
-        Cr | Lf | CrLf => if layout == Packed { CrLf } else { PercentBreak },
+        Cr | Lf => CrLf,
         High | Low => Replacement,
         _ => key,
+    }
+}
+
+fn wire(layout: Layout, key: Name) -> Name {
+    let name = normalise(key);
+    if layout == Packed {
+        name
+    } else {
+        match name {
+            Quote => PercentQuote,
+            CrLf => PercentBreak,
+            _ => name,
+        }
+    }
+}
+
+// JSON Schema Core §10.3.2.4 and Validation §§6.3.1–3 apply to the
+// logical name, before any header escaping or deepObject brackets.
+fn accepts(rule: Rule, key: Name) -> Bool {
+    let length = match key {
+        PercentBreak | LowerBreak => 8,
+        PercentQuote | PercentSpace => 5,
+        CrLf | Decomposed => 4,
+        _ => 3,
+    };
+    match rule {
+        Open => true,
+        AtMost3 => length <= 3,
+        AtMost4 => length <= 4,
+        AtLeast4 => length >= 4,
+        NoReplacement => key != Replacement,
     }
 }
 
@@ -91,6 +132,7 @@ impl State {
 
     action run(self, input: Input) -> State {
         require self.input == None;
+        require input.rule == Open || input.order in {Left, Right};
         let a = wire(input.layout, input.a);
         let b = wire(input.layout, input.b);
         let left = if input.order == Right {
@@ -99,12 +141,14 @@ impl State {
             match input.layout {
                 Files => [(a, FirstFile), (a, SecondFile)],
                 Mixed => [(a, Blank), (a, Lines)],
-                Members | Packed => [(a, Blank)],
+                Members | Packed | Deep | Top => [(a, Blank)],
             }
         };
         let right = if input.order == Left { [] } else { [(b, Text)] };
         // Client policy: distinct submitted fields must not alias on the wire.
-        let sent = left == [] || right == [] || a != b;
+        let distinct = left == [] || right == [] || a != b;
+        let key = if input.order == Right { input.b } else { input.a };
+        let sent = distinct && accepts(input.rule, key) && accepts(input.rule, normalise(key));
         let entries = if !sent {
             []
         } else if input.order == Reverse {
@@ -124,7 +168,7 @@ impl State {
         any {
             {
                 require self.input == None;
-                any layout: Layout,
+                any layout in {Files, Mixed, Members, Packed},
                 order: Order,
                 pair in {
                     (Quote, PercentQuote),
@@ -147,7 +191,34 @@ impl State {
                     // Lone surrogates are runtime map keys, never schema names.
                     require !(a in {High, Low}) || layout in {Members, Packed};
                     require !(b in {Lf, CrLf}) || layout == Packed;
-                    self.run(Input { layout, a, b, order })
+                    self.run(Input { layout, a, b, order, rule: Open })
+                }
+            },
+            {
+                require self.input == None;
+                any layout in {Top, Deep, Members},
+                order: Order,
+                pair in {(Lf, CrLf), (High, Replacement), (Quote, PercentQuote)} {
+                    let (a, b) = pair;
+                    require layout != Members || a == Lf;
+                    self.run(Input { layout, a, b, order, rule: Open })
+                }
+            },
+            {
+                require self.input == None;
+                any layout in {Top, Deep, Members, Packed},
+                order in {Left, Right},
+                pair in {
+                    (AtMost3, Lf, Quote),
+                    (AtMost3, Cr, PercentQuote),
+                    (AtMost3, CrLf, Space),
+                    (AtMost4, Lf, PercentBreak),
+                    (AtLeast4, Lf, CrLf),
+                    (NoReplacement, High, Replacement),
+                    (NoReplacement, Low, Astral),
+                } {
+                    let (rule, a, b) = pair;
+                    self.run(Input { layout, a, b, order, rule })
                 }
             },
             self.reset(),
@@ -161,9 +232,22 @@ impl State {
             None => !self.auth,
             Some(i) => {
                 let both = i.order in {Forward, Reverse};
-                // Only the packed CR/LF pair has a non-literal right name.
-                let right = if i.b == Lf { CrLf } else { i.b };
-                !self.auth == (both && represents(i.layout, right, i.a))
+                let right = if i.b in {Lf, CrLf} {
+                    if i.layout == Packed { CrLf } else { PercentBreak }
+                } else {
+                    i.b
+                };
+                let key = if i.order == Right { i.b } else { i.a };
+                let percent = key in {PercentQuote, PercentBreak, LowerBreak, PercentSpace};
+                let four = key in {CrLf, Decomposed};
+                let invalid = match i.rule {
+                    Open => false,
+                    AtMost3 => percent || four || key in {Cr, Lf},
+                    AtMost4 => percent,
+                    AtLeast4 => !percent && !four,
+                    NoReplacement => key in {High, Low, Replacement},
+                };
+                !self.auth == (invalid || (both && represents(i.layout, right, i.a)))
             },
         }
     }
@@ -174,7 +258,7 @@ impl State {
             Some(i) => {
                 let width = if i.order == Right {
                     0
-                } else if i.layout in {Members, Packed} {
+                } else if i.layout in {Members, Packed, Deep, Top} {
                     1
                 } else {
                     2
