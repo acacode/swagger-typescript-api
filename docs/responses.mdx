@@ -71,7 +71,9 @@ Give each response field one unambiguous representation. The client must decode 
 
 The client accepts UTF-8 filenames, keeps the final path component and leaves percent escapes intact. Servers should use `filename` as specified in [RFC 7578 section 4.2](https://www.rfc-editor.org/rfc/rfc7578.html#section-4.2). The client ignores `filename*`.
 
-If the connection fails while the client reads a multipart body, the call rejects. A malformed boundary, duplicate MIME parameter, repeated scalar field or parser limit produces an `invalid` body. Omit a part's `Content-Type` for plain text or provide a concrete media type. The [parser](https://github.com/remix-run/remix/tree/main/packages/multipart-parser) defaults to 2 MiB per part, 8 KiB per header block, 1,000 parts and 41 MiB of part content in total.
+Use `text/*` or JSON for scalar fields and JSON for objects. A missing `Content-Type` means `text/plain`. Other media types, such as `image/png`, require a binary field. Each part must have a concrete media type if it supplies one.
+
+If the connection fails while the client reads a multipart body, the call rejects. A malformed boundary, duplicate MIME parameter, repeated scalar field or parser limit produces an `invalid` body. The [parser](https://github.com/remix-run/remix/tree/main/packages/multipart-parser) defaults to 2 MiB per part, 8 KiB per header block, 1,000 parts and 41 MiB of part content in total.
 
 Without a response schema, the client uses [Fetch](https://fetch.spec.whatwg.org/#dom-body-formdata) and returns `FormData`. Uploads and schema-free responses need no extra package.
 
