@@ -414,9 +414,11 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
         index ? ["Disabled", "Bytes"] : ["Bytes"]
       );
 
-      await expect(send(index, { body: upload("hi") })).resolves.toStrictEqual({
-        hooks: "",
-      });
+      for (const x of [new Blob(["long"]), "hi"]) {
+        await expect(send(index, { body: upload(x) })).resolves.toStrictEqual({
+          hooks: "",
+        });
+      }
     }
 
     for (const index of [1, 2, 3]) {
