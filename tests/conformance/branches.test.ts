@@ -379,6 +379,58 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     ).resolves.toStrictEqual({ hooks: "" });
   });
 
+  it("applies a shared limit independently to files and repeated fields", async () => {
+    const limit = { properties: { x: { maxLength: 3, maxItems: 2 } } };
+    const ref = { $ref: "#Limits" };
+
+    const standalone = {
+      type: "object",
+      allOf: [{ ...limit, $anchor: "Limits" }],
+    };
+
+    const plans = [limit, ref, { allOf: [ref] }].map((rule) => {
+      const constrained = (x: Raw) => ({
+        properties: { x },
+        dependentSchemas: { flag: rule },
+      });
+
+      return operation({
+        ...form,
+        required: ["flag", "x"],
+        if: { properties: { flag: { const: true } } },
+        ...branch("then", constrained(array)),
+        else: constrained({}),
+      });
+    });
+
+    const send = await transport("3.1.2", [operation(standalone), ...plans]);
+
+    for (const index of [0, 1, 2, 3]) {
+      const upload = (x: Blob | string) => (index ? { flag: false, x } : { x });
+      const { request } = await send(index, { body: upload(file) });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(fields.map(observe)).toStrictEqual(
+        index ? ["Disabled", "Bytes"] : ["Bytes"]
+      );
+
+      await expect(send(index, { body: upload("hi") })).resolves.toStrictEqual({
+        hooks: "",
+      });
+    }
+
+    for (const index of [1, 2, 3]) {
+      const body = { flag: true, x: [1, 2] };
+      const { request } = await send(index, { body });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(fields.map(observe)).toStrictEqual(["Enabled", "First", "Second"]);
+      await expect(
+        send(index, { body: { flag: true, x: [1, 2, 3] } })
+      ).resolves.toStrictEqual({ hooks: "" });
+    }
+  });
+
   it("keeps the raw default for other keys matched by a shared limit", async () => {
     const schema = {
       type: "object",
