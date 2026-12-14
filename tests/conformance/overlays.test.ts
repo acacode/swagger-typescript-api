@@ -119,8 +119,9 @@ type Example = ReturnType<typeof examples>[number];
 function wrongType({ rule, expected, explicit }: Example) {
   const issue = invalidType(expected, "x");
 
-  // The outer declaration and lower bound always specify the field type.
-  // The upper bound does too for explicit schemas and raw files.
+  // The outer and lower schemas check the field type. For raw files,
+  // binary inference supplies Blob in both schemas and the upper bound.
+  // Other upper bounds check the type only when explicitly declared.
   const typedUpper = explicit || expected === "Blob";
 
   if (rule === "All") {
