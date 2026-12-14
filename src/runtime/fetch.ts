@@ -191,6 +191,38 @@ function parseValue<T>(
 
 const validation = { int64: false, collectProperties: false };
 
+// Use the decimal that JSON would emit for each finite number.
+export function decimalRatio(value: number) {
+  const [decimal = "", exponent = "0"] = String(value).split("e");
+  const [whole = "", fraction = ""] = decimal.split(".");
+  const power = Number(exponent) - fraction.length;
+
+  return {
+    numerator: BigInt(whole + fraction) * 10n ** BigInt(Math.max(power, 0)),
+    denominator: 10n ** BigInt(Math.max(-power, 0)),
+  };
+}
+
+export function multipleOf(divisor: number) {
+  const step = decimalRatio(divisor);
+
+  return z.check<number>(({ value, issues }) => {
+    const { numerator, denominator } = decimalRatio(value);
+    const scaledValue = numerator * step.denominator;
+    const scaledDivisor = denominator * step.numerator;
+
+    if (scaledValue % scaledDivisor !== 0n) {
+      issues.push({
+        code: "not_multiple_of",
+        origin: "number",
+        input: value,
+        divisor,
+        continue: true,
+      });
+    }
+  });
+}
+
 // Only unconditional validators can establish an int64 for a sibling schema.
 const probing = new WeakSet<object>();
 
