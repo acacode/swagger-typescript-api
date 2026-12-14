@@ -122,6 +122,16 @@ describe("Schema types", () => {
           { properties: { item: ref("Limits") } },
         ],
       },
+      Items: { allOf: [{ items: ref("Entity") }, { items: ref("Limits") }] },
+      Codes: {
+        allOf: [
+          { additionalProperties: ref("Id") },
+          { additionalProperties: ref("Positive") },
+        ],
+      },
+      Split: {
+        allOf: [ref("Limits"), { properties: { id: { format: "int64" } } }],
+      },
     });
 
     const issues = await consumerDiagnostics(
@@ -132,6 +142,9 @@ describe("Schema types", () => {
       type Original = Assert<Equal<api.Limits["id"], number | undefined>>;
       const item: api.RecordItem = {id: 1n, count: 2};
       const nested: api.Nested = {item};
+      const items: api.Items = [item];
+      const codes: api.Codes = {sku: 1n};
+      const split: api.Split = item;
       `
     );
 
