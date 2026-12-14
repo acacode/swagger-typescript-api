@@ -16,7 +16,14 @@ import type { MultipartPlan } from "../runtime/fetch.ts";
 import { propertyPatterns } from "./composition.ts";
 import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
 
-export type Wire = "form" | "part" | "file" | "json" | "binary" | "opaque";
+export type Wire =
+  | "form"
+  | "part"
+  | "raw"
+  | "file"
+  | "json"
+  | "binary"
+  | "opaque";
 
 export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
   if (wire === "json") {

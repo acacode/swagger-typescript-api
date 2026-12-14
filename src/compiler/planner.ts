@@ -541,7 +541,10 @@ export class Planner {
           untypedArrayBounds(schema)
         );
       } else if (graph.dialect === "3.1" && schema["type"] === undefined) {
-        parts.push(untypedContainer(context));
+        // Object and array keywords do not apply to raw bytes.
+        parts.push(
+          context.wire === "file" ? "Blob" : untypedContainer(context)
+        );
       } else {
         parts.push(union(types.map((type) => this.scalar(context, type))));
       }
@@ -620,9 +623,9 @@ export class Planner {
   ): Expr {
     const schema = node.value;
 
-    if (wire === "part" && this.media.binary.has(node.id)) {
-      // Raw parts still obey the schema, including not and false under a $ref.
-      // Only the outer value must be a Blob. A negated string stays a string.
+    if (wire === "raw" || (wire === "part" && this.media.binary.has(node.id))) {
+      // Only the outer body or part must be a Blob. A string in a
+      // condition or negated schema stays a string.
       return intersect([
         "Blob",
         this.lower(node, direction, hint, "file", role, parent, inheritedRules),
