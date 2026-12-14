@@ -23,28 +23,54 @@ Avoid snapshots of entire generated files. A change to whitespace or declaration
 
 After [setting up the project](../README.md#development), run `mise run conformance`. This runs `mise run models` and `bun run test tests/conformance`. CI runs the models once and includes the Vitest tests on every supported Node.js version.
 
-[Spock](https://github.com/leostera/spock) explores the reachable states of each model and uses Z3 to prove its safety properties by induction. Mise installs Z3 for the task. A proof applies to the model. To check the implementation, Vitest records calls to generated clients and to `writeFiles`.
+[Spock](https://github.com/leostera/spock) explores every reachable state of each finite model. Z3 proves its safety properties by induction. The proof concerns the model. Vitest checks the implementation by recording what generated clients, validators and `writeFiles` actually do.
 
-[The trace helper](conformance/trace.ts) checks complete states and action arguments against `spock types`. It uses `vitest-spock` to reject traces that skip an action or take a step the model forbids. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the coverage counts unchanged.
+[The trace helper](conformance/trace.ts) checks every observation against `spock types`, including nested arguments, discriminated unions and option tags. The `vitest-spock` matcher requires all actions and fields and allows no stuttering steps. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
 
-| Model | Observations | Coverage |
+### State and history
+
+| Model | Observation | Bound |
 | --- | --- | --- |
-| [Object keys](../spec/objects.spock) | [Six generated schemas](conformance/objects.ts) check overlapping patterns and keys evaluated by successful branches. | All 405 states for four keys and three policies for additional properties. Run each state with frozen inputs, a reused object and an object with hidden or inherited keys. |
-| [HTTP exchange](../spec/exchange.spock) | [Generated clients](conformance/exchange.test.ts) validate an `int64`, obtain credentials, apply cookies, send a request and interpret the reply. | All 85 states and 201 transitions for three integers, two header values and statuses 200, 201 and 404. Repeat every transition for each of the five request representations below. |
-| [File publication](../spec/publication.spock) | [A single writer](conformance/publication.test.ts) encounters an interrupted rename or removal, a replacement file and a retry. | Spock explores 639 states for two paths. In CI, Vitest and Tear sample histories on disk. |
-| [Parameter declarations](../spec/styles.spock) | [The input reader](conformance/styles.test.ts) accepts a defined expansion or reports `INPUT_PARAMETER` at its source. | 288 combinations per OpenAPI version. Cross four locations, seven styles plus omission, three settings for `explode` and three value shapes. |
-| [Parameter values](../spec/parameters.spock) | [Generated clients](conformance/parameters.test.ts) expose the URL, headers, cookie arguments and order of hooks. | 237 cases per version, including omitted values and single JSON or text representations. |
-| [Swagger collections](../spec/collections.spock) | [Parameter and Items Objects](conformance/collections.test.ts) control each delimiter and the number of fields. | 219 cases across paths, headers, queries and both form types. [Deeper arrays and invalid declarations](conformance/collection-items.test.ts) have separate regression tests. |
-| [Encoding declarations](../spec/encodings.spock) | [Generation](conformance/encodings.test.ts) succeeds or reports a diagnostic with its JSON Pointer. | 152 cases across both OpenAPI versions and both form types, including [conditional fields and JSON alternatives](conformance/multipart-content.test.ts), unsupported codecs and undefined styles. |
-| [URL-encoded forms](../spec/urlencoded.spock) | [Raw request bodies](conformance/urlencoded.test.ts) distinguish field delimiters from escaped data. | 102 cases per version covering styles, content types and omitted fields. |
-| [Multipart forms](../spec/multipart.spock) | [Parsed request parts](conformance/multipart.test.ts) retain names, filenames, media types, order and bytes. | 89 cases per version. OpenAPI 3.0 ignores style options here. OpenAPI 3.1 gives explicit options precedence over `contentType`. |
+| [Object keys](../spec/objects.spock) | [Six generated schemas](conformance/objects.ts) check overlapping patterns and keys evaluated by successful branches. | All 405 states for four keys and three policies for additional properties. Each runs with frozen inputs, a reused object and an object with hidden or inherited keys. |
+| [HTTP exchange](../spec/exchange.spock) | [Generated clients](conformance/exchange.test.ts) validate an `int64`, obtain credentials, apply cookies, send a request and interpret the reply. | All 85 states and 201 transitions for three integers, two header values and statuses 200, 201 and 404. Each transition runs with five request representations. |
 | [Repeated submissions](../spec/projection.spock) | [One input object](conformance/projection.ts) changes between calls and during serialisation. | 12 first calls and all 144 ordered pairs across query, URL-encoded and multipart requests. |
+| [File publication](../spec/publication.spock) | [A single writer](conformance/publication.test.ts) encounters an interrupted rename or removal, a replacement file and a retry. | Spock explores 639 states for two paths. In CI, Vitest and Tear sample histories on disk. |
 
-The OpenAPI versions are [3.0.4](https://spec.openapis.org/oas/v3.0.4.html#parameter-object) and [3.1.2](https://spec.openapis.org/oas/v3.1.2.html#parameter-object). The declaration tests distinguish invalid inputs from combinations with undefined behaviour. The client rejects both. For a schema that admits several shapes, check the [actual value before authorisation](conformance/parameter-boundaries.test.ts).
+The HTTP observer checks a JSON `bigint`, an object with `toJSON()`, a concrete `+json` type selected from `application/*` and JSON fields in both multipart and URL-encoded forms. An overflow during serialisation must stop the call before authorisation.
 
-Each declaration or wire example takes one step to run and one to reset its observer. [The trace helper](conformance/trace.ts) counts both transitions. A reset is not another request. Keep the expected values independent of the generator and the client. In particular, decoding a form before inspecting it can hide a missing part header or an escaped separator.
+### Parameters and forms
 
-The HTTP observer reads the request that reaches Fetch. It checks a JSON `bigint`, an object with `toJSON()`, a concrete `+json` type selected from `application/*` and JSON fields in both multipart and URL-encoded forms. An overflow introduced during serialisation must stop the call before authorisation.
+The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object) and the relevant rules in OpenAPI [3.0.4](https://spec.openapis.org/oas/v3.0.4.html#parameter-object) and [3.1.2](https://spec.openapis.org/oas/v3.1.2.html#parameter-object). Counts are distinct model inputs. A single input can have several concrete examples or run in both versions. Each input takes one transition to exercise and one to reset the observer. A reset makes no HTTP request.
+
+| Model | Inputs | What the observer checks |
+| --- | ---: | --- |
+| [Parameter lists](../spec/sources.spock) | 87 | [Parameter identity](conformance/sources.test.ts) within and across two lists, path requirements and the difference between an absent value and an empty string. |
+| [Style declarations](../spec/styles.spock) | 288 | [Generation and diagnostic locations](conformance/styles.test.ts) for four locations, seven styles plus omission, three settings for `explode` and three value shapes. |
+| [Parameter values](../spec/parameters.spock) | 237 | [URLs, headers, cookie arguments and hooks](conformance/parameters.test.ts), including omitted values and single JSON or text representations. |
+| [Object members](../spec/members.spock) | 192 | [Two members](conformance/members.test.ts) can each be absent, null, blank or text. Check bare keys, equals signs and separators against [RFC 6570 section 3.2.1](https://www.rfc-editor.org/rfc/rfc6570.html#section-3.2.1). |
+| [URI escaping](../spec/escaping.spock) | 180 | [Raw paths, queries and forms](conformance/escaping.test.ts) for nine character classes and their ordered pairs, including all ASCII characters and 484 spellings of percent triplets. |
+| [Swagger collections](../spec/collections.spock) | 219 | [Parameter and Items Objects](conformance/collections.test.ts) control each delimiter and the number of fields. [Deeper arrays and invalid declarations](conformance/collection-items.test.ts) have separate tests. |
+| [Array elements](../spec/items.spock) | 70 | [Seven array shapes](conformance/items.test.ts) in ten layouts. Holes and inherited indices cannot supply values. A custom iterator cannot replace the validated elements. |
+| [Request media](../spec/media.spock) | 176 | [Selection](conformance/media.test.ts) by specificity and parameters, including quoted values, raw bytes and UTF-8 labels. |
+| [Encoding declarations](../spec/encodings.spock) | 152 | [Generation and JSON Pointers](conformance/encodings.test.ts) across both form types, including [conditional fields and JSON alternatives](conformance/multipart-content.test.ts), unsupported codecs and undefined styles. |
+| [Media alternatives](../spec/choices.spock) | 180 | [Media lists](conformance/choices.test.ts) with one encoding for URL-encoded fields, explicit multipart headers or file selection by `Blob.type`. |
+| [URL-encoded forms](../spec/urlencoded.spock) | 102 | [Raw request bodies](conformance/urlencoded.test.ts) distinguish field delimiters from escaped data for styles, content types and omitted fields. |
+| [Multipart forms](../spec/multipart.spock) | 178 | [Part names, filenames, media types, order and bytes](conformance/multipart.test.ts). [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.4.html#encoding-object) ignores style options here. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#encoding-object) gives explicit options precedence over `contentType`. |
+| [Field names](../spec/names.spock) | 108 | [Two logical fields](conformance/names.test.ts) retain order and legal repetitions. Distinct names can collide after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data-encoding-algorithm). |
+| [Field schemas](../spec/fields.spock) | 336 | [Named and dynamic fields](conformance/fields.test.ts) use applicable patterns, local fallbacks and unevaluated keys through references and `allOf`. |
+| [Field assertions](../spec/assertions.spock) | 168 | [Single and repeated parts](conformance/assertions.test.ts) honour `const`, `enum` and negative schemas when `type` is absent. |
+| [Binary sizes](../spec/binary.spock) | 256 | [Octet limits](conformance/binary.test.ts) on requests and replies for whole bodies, single files and either position in a pair. Equivalent bounds use references, negation and conditional schemas. |
+| [Multipart replies](../spec/replies.spock) | 220 | [Four HTTP status branches](conformance/replies.test.ts) cover scalar and repeated parts, order, boundaries, MIME parameters, bytes and preservation of status and headers on failure. |
+
+For a new rule, add a `spec/<name>.spock` model or extend an existing one. Link each model here and provide a matching `tests/conformance/<name>.test.ts`. The [inventory test](conformance/trace.test.ts) checks that the guide, files and model names agree. Keep the expected results independent of the implementation. For example, decoding a form before inspecting the bytes can hide a missing part header or an escaped separator.
+
+### Limits
+
+- Check the actual value [before authorisation](conformance/parameter-boundaries.test.ts) when a schema admits multiple shapes. The declaration tests distinguish malformed input from undefined combinations such as `deepObject` with `explode: false`. Rejecting undefined forms, unsupported transfer encodings and ambiguous names is client policy.
+- Finite examples cover the listed combinations. They do not cover every Unicode sequence, nested object, data-dependent choice of part encoding, equally specific media type tie or stream split. File bounds apply to decoded bytes and do not limit buffering.
+- The request observer checks the [Fetch request and callback order](conformance/transport.ts). The application supplies the final cookie encoding. Browser cookie policy, the server's interpretation of a request and a custom Fetch implementation are outside these models.
+
+### Replay and exhaustive runs
 
 `bun run test:tear` uses `tear-spock` to check 24 file histories of up to eight steps and 16 request histories of up to twelve steps. On failure, prefix the printed replay command with `bun run` and append `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/projection.tear.ts' --runs 16 --seed 42`.
 
