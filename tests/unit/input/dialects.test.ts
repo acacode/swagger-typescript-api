@@ -232,7 +232,7 @@ describe("Swagger and OpenAPI dialects", () => {
     }
   });
 
-  it.each(["099", "600", "2X1", "2000", "2xx-error"])(
+  it.each(["099", "600", "2X1", "2000", "2xx-error", "2xx", "4Xx", "DEFAULT"])(
     "rejects invalid response key %s",
     async (key) => {
       const get = { responses: { [key]: { description: "Invalid" } } };
