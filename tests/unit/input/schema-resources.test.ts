@@ -243,6 +243,69 @@ describe("OpenAPI 3.1 schema resources", () => {
     );
   });
 
+  it.each(["leaf first", "parent first", "leaves only"] as const)(
+    "inherits schema identifiers along escaped dictionary pointers (%s)",
+    async (order) => {
+      const requests: string[] = [];
+
+      const server = await listen(({ pathname }) => {
+        if (pathname !== "/bundle.json") {
+          requests.push(pathname);
+
+          return Response.json({ type: "integer" });
+        }
+
+        return Response.json({
+          "P/et~": {
+            $id: "models/pet.json",
+            example: { $id: "ignored data" },
+            properties: {
+              id: { $ref: "id.json" },
+              box: {
+                $id: "nested/box.json",
+                allOf: [
+                  {
+                    properties: {
+                      properties: { items: { $ref: "item.json" } },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          Sample: { $id: "unrelated data" },
+        });
+      });
+
+      const pet = "bundle.json#/P~1et~0";
+      const parent = { Pet: { $ref: pet } };
+
+      const leaves = {
+        Key: { $ref: `${pet}/properties/id` },
+        Item: {
+          $ref: `${pet}/properties/box/allOf/0/properties/properties/items`,
+        },
+      };
+
+      const choices = {
+        "leaf first": { ...leaves, ...parent },
+        "parent first": { ...parent, ...leaves },
+        "leaves only": leaves,
+      };
+
+      const value = {
+        openapi: "3.1.0",
+        components: { schemas: choices[order] },
+      };
+
+      await read({ source: { kind: "document", value, baseUri: server.href } });
+      expect(requests.toSorted()).toStrictEqual([
+        "/models/id.json",
+        "/models/nested/item.json",
+      ]);
+    }
+  );
+
   it("allows an encoded schema identifier and preserves ordinary reference spelling", async () => {
     const ref = "models/a b.json";
 
@@ -256,6 +319,26 @@ describe("OpenAPI 3.1 schema resources", () => {
     );
 
     expect(graph.resolve(graph.root, ref).value).toStrictEqual(schemas.Model);
+  });
+
+  it("accepts identifiers with URI schemes and colons outside the first path segment", async () => {
+    for (const $id of [
+      "urn:example:pet",
+      "./a:b",
+      "/a:b",
+      "v1/a:b",
+      "query?key=a:b",
+      "https://[::1]/pet",
+    ]) {
+      const schemas = { Model: { $id, type: "string" }, Alias: { $ref: $id } };
+
+      const { graph } = await read({
+        ...document({ openapi: "3.1.0", components: { schemas } }),
+        references: "document",
+      });
+
+      expect(graph.resolve(graph.root, $id).value).toStrictEqual(schemas.Model);
+    }
   });
 
   it.each([{ $anchor: "item" }, { $id: "item.json" }])(
@@ -279,6 +362,10 @@ describe("OpenAPI 3.1 schema resources", () => {
     ["$id", "x%AB%0g.json"],
     ["$id", "x y.json"],
     ["$id", "schema<1>.json"],
+    ["$id", "1foo:bar"],
+    ["$id", "https:///example.test/model"],
+    ["$id", "http:/example.test/model"],
+    ["$id", "HTTPS:example.test"],
   ])(
     "diagnoses an invalid %s value %j at its declaration",
     async (keyword, value) => {
