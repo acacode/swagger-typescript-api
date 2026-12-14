@@ -229,9 +229,12 @@ function observer(createClient: CreateClient) {
         error.message,
         query ? "Invalid query parameter v" : "Invalid request body"
       );
+      assert.equal(error.cause.issues.length, 1);
       const [issue] = error.cause.issues;
       assert.ok(issue?.code === "too_small");
+      assert.equal(issue.origin, "number");
       assert.equal(issue.minimum, 5);
+      assert.equal(issue.inclusive, true);
       assert.deepEqual(issue.path, query ? ["id"] : ["v", "id"]);
 
       return { ...initial, last };
