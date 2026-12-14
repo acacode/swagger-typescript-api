@@ -17,7 +17,7 @@ import {
 } from "../runtime/fetch.ts";
 import { formEncodings } from "./encoding.ts";
 import { fields, isResponseKey, schemaLayers } from "./positions.ts";
-import { evaluateSchema } from "./predicate.ts";
+import { conditionalBranches, jsonKeywords } from "./predicate.ts";
 
 export const description = ({ description: text }: Raw) =>
   isString(text) ? { description: text } : {};
@@ -54,25 +54,6 @@ const hasBinaryFormat = (schema: Raw) =>
   schema["type"] === "file" ||
   schema["format"] === "binary" ||
   schema["format"] === "file";
-
-const jsonKeywords = [
-  "properties",
-  "patternProperties",
-  "unevaluatedProperties",
-  "additionalProperties",
-  "dependentSchemas",
-  "propertyNames",
-  "required",
-  "minProperties",
-  "maxProperties",
-  "items",
-  "prefixItems",
-  "minItems",
-  "maxItems",
-  "minimum",
-  "maximum",
-  "multipleOf",
-];
 
 const declaresJson = (schema: Raw) => {
   const { type, const: value } = schema;
@@ -210,22 +191,6 @@ export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
   return { type, schema, ...(binary && { binary }) };
 };
 
-const assertionKeywords = [
-  ...jsonKeywords,
-  "type",
-  "enum",
-  "const",
-  "exclusiveMinimum",
-  "exclusiveMaximum",
-  "minLength",
-  "maxLength",
-  "pattern",
-  "dependentRequired",
-  "uniqueItems",
-  "contains",
-  "unevaluatedItems",
-];
-
 function* eventBranches(
   graph: Graph,
   node: NodeRef,
@@ -238,25 +203,7 @@ function* eventBranches(
     }
   }
 
-  if (schema["if"] === undefined) {
-    return;
-  }
-
-  const condition = evaluateSchema(
-    graph,
-    graph.child(node, "if"),
-    (data) =>
-      assertionKeywords.some((key) => data[key] !== undefined) ? null : true,
-    conditions
-  );
-
-  if (condition !== false && schema["then"] !== undefined) {
-    yield graph.child(node, "then");
-  }
-
-  if (condition !== true && schema["else"] !== undefined) {
-    yield graph.child(node, "else");
-  }
+  yield* conditionalBranches(graph, node, schema, conditions);
 }
 
 function jsonEvents(graph: Graph, root: NodeRef) {
