@@ -361,8 +361,13 @@ describe("Signed int64 wire values (#687)", () => {
     const values = gs.bigIntegers({ minValue: min, maxValue: max });
 
     await new Hegel(async (tc) => {
+      const samples = tc.draw(gs.arrays(values, { minSize: 1, maxSize: 6 }));
+
       const body = {
-        ids: tc.draw(gs.arrays(values, { minSize: 1, maxSize: 6 })),
+        ids: samples,
+        even: samples
+          .filter((value) => value % 2n === 0n)
+          .map((value) => ({ id: value })),
       };
 
       await expect(save({ path: { id: 0n }, body })).resolves.toMatchObject({
