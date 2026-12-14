@@ -561,7 +561,9 @@ export function propertyNames(schema: z.ZodMiniType) {
 /** @public */
 export function dependentSchema(name: string, schema: z.ZodMiniType) {
   return z.transform((value, context) =>
-    isJsonObject(value) && !isInt64Probe(value) && Object.hasOwn(value, name)
+    isJsonObject(value) &&
+    !isInt64Probe(value) &&
+    Object.prototype.propertyIsEnumerable.call(value, name)
       ? parseValue(schema, value, context)
       : value
   );
@@ -975,7 +977,7 @@ export function tuplePrefix(min: number, prefixLength: number) {
 }
 
 /** @public */
-export function objectSchema(schema: z.ZodMiniType, inherited = false) {
+export function objectSchema(schema: z.ZodMiniType) {
   const input = z.transform((value, context) => {
     if (value instanceof Blob) {
       context.issues.push({
@@ -989,7 +991,21 @@ export function objectSchema(schema: z.ZodMiniType, inherited = false) {
 
     const data = JsonNumber.number(value);
 
-    return inherited && isRecord(data) ? { __proto__: null, ...data } : data;
+    if (!isRecord(data)) {
+      return data;
+    }
+
+    // Expose only JSON keys without invoking getters for undeclared fields.
+    const fields = { __proto__: null };
+
+    for (const key of Object.keys(data)) {
+      Object.defineProperty(fields, key, {
+        enumerable: true,
+        get: () => ownValue(data, key),
+      });
+    }
+
+    return fields;
   });
 
   return z.pipe(input, schema);
