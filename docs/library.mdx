@@ -71,7 +71,9 @@ try {
 }
 ```
 
-Keep `.sta-manifest.json` with the output, including when you commit generated files. The writer checks the recorded hashes before replacing files. It refuses to overwrite edited or unowned files.
+Keep `.sta-manifest.json` with the output, including when you commit generated files. Before writing, the generator checks the recorded hashes and refuses to overwrite edited or unowned files.
+
+Only one generator can write to a directory at a time. Avoid editing the files during generation. The lock cannot prevent other programs from changing them after the ownership check.
 
 By default, obsolete files stay in place. With `clean: true`, the writer removes unchanged obsolete files. It leaves edited obsolete files on disk and stops tracking them.
 
