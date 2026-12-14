@@ -5,6 +5,7 @@ import { expect } from "vitest";
 import "vitest-spock/node/setup";
 import * as z from "zod";
 
+import type { JsonValue } from "../../src/ir.ts";
 import { execute } from "../e2e/process.ts";
 import { temporaryDirectory } from "../temporary.ts";
 
@@ -85,13 +86,25 @@ export async function modelReport(name: string) {
     .parse(JSON.parse(stdout));
 }
 
+export function traceKey(value: Observation["state"] | undefined) {
+  return JSON.stringify(value, (_, field: JsonValue) => {
+    if (!z.util.isPlainObject(field)) {
+      return field;
+    }
+
+    return Object.fromEntries(
+      Object.keys(field)
+        .toSorted()
+        .map((key) => [key, field[key]])
+    );
+  });
+}
+
 export async function checkAllStates(name: string, ...traces: Observation[][]) {
   await checkTrace(name, ...traces);
   const report = await modelReport(name);
 
-  const observed = new Set(
-    traces.flat().map(({ state }) => JSON.stringify(state))
-  );
+  const observed = new Set(traces.flat().map(({ state }) => traceKey(state)));
 
   expect(observed.size).toBe(report.distinct);
 
@@ -107,7 +120,7 @@ export async function checkAllTransitions(
 
   for (const trace of traces) {
     for (const [index, step] of trace.entries()) {
-      steps.add(JSON.stringify([trace[index - 1]?.state, step]));
+      steps.add(traceKey([trace[index - 1]?.state, step]));
     }
   }
 
