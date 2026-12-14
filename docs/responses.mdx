@@ -63,7 +63,7 @@ npm install @remix-run/multipart-parser@^1.1.3
 
 Read the fields from `body.data`. A declared array always yields an array, even for one part. Parts stay in wire order. Raw binary fields return a `Blob` or a `File` when a filename is present. The client decodes JSON parts by their media type and checks text against the declared scalar type. For example, `false` becomes a boolean only for a boolean field. The request's `encoding` settings do not apply to responses.
 
-A malformed message, a duplicate scalar field or a parser limit produces an `invalid` body. The [parser](https://github.com/remix-run/remix/tree/main/packages/multipart-parser) defaults to 2 MiB per part, 8 KiB per header block, 1,000 parts and 41 MiB of part content in total.
+If the connection fails while the client reads a multipart body, the call rejects. A malformed message, a duplicate scalar field or a parser limit produces an `invalid` body. The [parser](https://github.com/remix-run/remix/tree/main/packages/multipart-parser) defaults to 2 MiB per part, 8 KiB per header block, 1,000 parts and 41 MiB of part content in total.
 
 Without a response schema, the client uses [Fetch](https://fetch.spec.whatwg.org/#dom-body-formdata) and returns `FormData`. Uploads and schema-free responses need no extra package.
 

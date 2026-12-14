@@ -6,29 +6,50 @@ description: "Find a missing reference, resolve an output conflict, or diagnose 
 
 ## The CLI reports a warning or error
 
-Read standard error for the diagnostic code and location. In library code, check `result.diagnostics` even on success. Use `source.uri` to find the document and `source.pointer` to find the field.
+Read standard error for the diagnostic code. In library code, check `result.diagnostics` even on success. When the diagnostic includes a location, `source.uri` identifies the document and `source.pointer` identifies the field.
 
 | Diagnostic | What to check |
 | --- | --- |
 | `INVALID_OPTION` | Check [option names](/cli#options) and [replace obsolete settings](/migration#update-generation-settings). |
+| `ABORTED` | Check whether the caller cancelled generation or the timeout expired. Use a fresh `AbortSignal` to retry. |
 | `INPUT_READ`, `INPUT_HTTP` | Check the file path and read permissions, or the HTTP status and [download credentials](/references#read-a-protected-specification). Use the raw specification URL. |
+| `INPUT_URI` | Use an HTTP(S) URL for downloads. Use a file or HTTP(S) URI for `baseUri`. Keep credentials out of URIs. |
 | `INPUT_PARSE`, `INPUT_SHAPE` | Check JSON syntax or YAML indentation. Supply a JSON-compatible object for an in-memory source. |
 | `INPUT_DIALECT`, `INPUT_MIXED` | Use one version marker, such as `swagger: "2.0"` or `openapi: 3.1.0`. Keep the document and its references in the same dialect. |
+| `INPUT_LEGACY` | Start paths with `/`. Use the methods and body syntax of the declared specification version. |
+| `INPUT_OPERATION` | Supply an object under the HTTP method, such as `get`. |
+| `INPUT_IMPLICIT_PATH` | Replace `/pets/:id` with `/pets/{id}` and declare `id` as a required path parameter with a schema. |
+| `INPUT_BODY` | Give an OpenAPI request body at least one media type. In Swagger, use one body parameter or a set of form fields. |
 | `INPUT_MULTIPART` | Check that the [form schema](/requests#upload-files) is an object and each encoding names a field. Use one representation per field. Remove custom part headers and transfer encodings. |
 | `INPUT_PARAMETER` | Check the parameter name and location. For OpenAPI 3, use either `schema` or `content` with one media type. |
+| `INPUT_STATUS` | Use a three-digit status such as `200`, a range such as `2XX` with capital Xs, or `default` in lower case. |
+| `INPUT_SERVER` | Give each variable in the server URL a string `default`. |
+| `INPUT_SECURITY` | Supply an array of security requirements. Map each scheme name to a list of scopes. Use `[]` for no scopes. |
 | `INPUT_SCHEMA` | Check the reported `int64` constant, enum member, or bound. Use safe integer literals in the specification. Omit the standard signed 64-bit bounds because `int64` enforces them. |
-| `INPUT_SIZE`, `INPUT_LIMIT`, `INPUT_REDIRECT` | Check [size, resource, and redirect limits](/references#check-source-limits). |
+| `INPUT_SIZE`, `INPUT_LIMIT`, `INPUT_DEPTH`, `INPUT_REDIRECT` | Check [source limits](/references#check-source-limits). |
 | `REF_NOT_FOUND` | Check the case and spelling of the target within the document. Swagger 2 uses `#/definitions/Pet`. OpenAPI 3 uses `#/components/schemas/Pet`. |
+| `REF_INVALID` | Supply a string value for `$ref`. |
+| `REF_LEGACY`, `REF_AMBIGUOUS` | Replace a short reference such as `#Pet` with a full JSON Pointer. A legacy reference has one match. An ambiguous reference has several. |
+| `REF_POINTER` | Check percent escapes in the URI fragment. Within a JSON Pointer token, write `~0` for `~` and `~1` for `/`. |
 | `REF_BASE` | Give an in-memory document an absolute `baseUri` for external references. |
 | `REF_DENIED`, `INPUT_ORIGIN` | Check each reference and redirect against the [allowed origins and directories](/references#choose-a-boundary). |
 | `REF_CYCLE`, `SCHEMA_ALIAS_CYCLE` | Break cycles of aliases. For a recursive model, put the reference inside an object property or array item. |
 | `SCHEMA_INVALID` | Replace an invalid schema such as `name: null` under `properties` with `name: { type: string }` or `{}` to allow any value. Generation continues with `unknown`. |
 | `SCHEMA_APPROXIMATION` | Review the constraint. The client checks large array bounds even when TypeScript omits them. Enforce unsupported keywords such as `uniqueItems` and `dependentRequired` separately. |
 | `SCHEMA_NEVER` | Check that `enum` or `const` matches the declared type. For an array of allowed strings, put the string enum under `items`. The generated type is `never`. |
+| `PLUGIN_NAME` | Choose a valid identifier for the proposed role. For example, `string` can name a method but cannot name a type alias. |
+| `PLUGIN_SCALAR` | Return a type compatible with the original wire value or a valid type import from `mapScalar`. |
+| `PLUGIN_ERROR` | Check the named [plugin hook](/plugins#choose-a-hook) and its return value. Match each path placeholder to a required path parameter. |
+| `INVALID_FILE`, `FILE_COLLISION` | Choose unique relative paths for generated files. Avoid reserved device names and paths that differ only in case. |
+| `FORMAT_ERROR`, `GENERATION_ERROR` | Check the reported error. If generation still fails without plugins, include a minimal specification and the generator version in a bug report. |
 
 ## The writer refuses to overwrite a file
 
 Generate into a fresh directory and compare the two versions. Move any manual edits into a wrapper or [plugin](/plugins) before switching. Keep `.sta-manifest.json` with the files. Deleting it removes the [ownership information](/library#write-files-safely) the writer needs.
+
+## The output directory is locked
+
+Wait for any other writer to finish. A terminated process can leave an empty `.sta-lock` directory behind. Once you have confirmed that no process is writing to this output directory, remove only that empty directory and retry. Keep `.sta-manifest.json` in place.
 
 ## The client asks for an absolute base URL
 

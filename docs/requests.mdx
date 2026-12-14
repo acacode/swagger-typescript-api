@@ -32,7 +32,9 @@ Pass declared inputs in the first argument and a cancellation signal in the seco
 | Cookie           | `cookies`   | `{ locale: "en-GB" }`            |
 | Request body     | `body`      | `{ name: "Tama" }`               |
 
-Pass raw path values so the client can encode them once. Query values such as `0`, `false` and the empty string are sent. The client omits undefined values and ordinary empty arrays.
+Pass raw path values so the client can encode them once. The client rejects a path segment that expands to `.` or `..` because URL normalisation would change the destination. Names such as `report.pdf` work as usual.
+
+Query values such as `0`, `false` and the empty string are sent. The client omits undefined values and ordinary empty arrays.
 
 An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends a single JSON value. For example, `{ query: { q: [1, 2] } }` becomes `?q=%5B1%2C2%5D`, and an empty array becomes `?q=%5B%5D`. A regular array parameter with the default OpenAPI 3 form encoding sends `?q=1&q=2`. A [plugin](/plugins#encode-one-query-parameter-as-json) can override the encoding for a specific operation.
 
