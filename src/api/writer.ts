@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
+import { constants } from "node:fs";
 import type { BigIntStats } from "node:fs";
 import {
   lstat,
   mkdir,
   mkdtemp,
-  readFile,
+  open,
   readdir,
   realpath,
   rename,
@@ -68,6 +69,27 @@ async function nativeConflict(base: string, part: string, alias?: string) {
   return previous.dev !== target.dev || previous.ino !== target.ino;
 }
 
+async function readOutput(file: string) {
+  const handle = await open(
+    file,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+  );
+
+  try {
+    const info = await handle.stat({ bigint: true });
+    const entry = await lstat(file, { bigint: true });
+    const id = fileId(info);
+
+    if (!info.isFile() || !entry.isFile() || fileId(entry) !== id) {
+      throw new Error(`Unsafe or changed output file ${file}`);
+    }
+
+    return { id, content: await handle.readFile() };
+  } finally {
+    await handle.close();
+  }
+}
+
 async function inspect(directory: string, path: string, previous?: string) {
   let base = directory;
   const parts = path.split("/");
@@ -94,15 +116,15 @@ async function inspect(directory: string, path: string, previous?: string) {
     }
 
     base = join(base, part);
-    const info = await lstat(base, { bigint: true });
-    const last = index === parts.length - 1;
 
-    if (last ? !info.isFile() : !info.isDirectory()) {
-      throw new Error(`Unsafe output path ${path}`);
+    if (index === parts.length - 1) {
+      return await readOutput(base);
     }
 
-    if (last) {
-      return { id: fileId(info), content: await readFile(base) };
+    const info = await lstat(base);
+
+    if (!info.isDirectory()) {
+      throw new Error(`Unsafe output path ${path}`);
     }
   }
 
