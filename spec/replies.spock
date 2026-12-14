@@ -40,6 +40,7 @@ type Variant =
     | UnquotedBoundary
     | MissingBoundary
     | Truncated
+    | BadClosingDelimiter
     | Transfer
     | BadText
     | UnknownCharset
@@ -71,7 +72,9 @@ type Reason =
     | InvalidBoundary
     | BoundarySyntax
     | RepeatedBoundary
-    | IncompleteStream
+    // Missing and malformed closing delimiters share the parser's error
+    // class. The parser's message text is outside the client contract.
+    | MultipartParseFailure
     | InvalidBytes
     | UnsupportedCharset
     | UnsupportedMedia
@@ -126,7 +129,7 @@ impl Input {
             EmptyBoundary | BadBoundary | MissingBoundary => Invalid(InvalidBoundary),
             UnquotedBoundary => Invalid(BoundarySyntax),
             DuplicateBoundary => Invalid(RepeatedBoundary),
-            Truncated => Invalid(IncompleteStream),
+            Truncated | BadClosingDelimiter => Invalid(MultipartParseFailure),
             BadText => Invalid(InvalidBytes),
             UnknownCharset => Invalid(UnsupportedCharset),
             WrongMedia => Invalid(UnsupportedMedia),
@@ -246,7 +249,7 @@ impl State {
                     InvalidBoundary => i.variant in {EmptyBoundary, BadBoundary, MissingBoundary},
                     BoundarySyntax => i.variant == UnquotedBoundary,
                     RepeatedBoundary => i.variant == DuplicateBoundary,
-                    IncompleteStream => i.variant == Truncated,
+                    MultipartParseFailure => i.variant in {Truncated, BadClosingDelimiter},
                     InvalidBytes => i.variant == BadText,
                     UnsupportedCharset => i.variant == UnknownCharset,
                     UnsupportedMedia => i.variant == WrongMedia,

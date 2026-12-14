@@ -167,6 +167,7 @@ function* messages() {
     DuplicateBoundary: wire,
     MissingBoundary: wire,
     Truncated: wire.slice(0, -end.length),
+    BadClosingDelimiter: wire.replace(end, "--A:bXY\r\n"),
     Transfer: wire.replace(
       name,
       `${name}\r\nContent-Transfer-Encoding: binary`
@@ -317,7 +318,7 @@ function reason(
   if (cause instanceof MultipartParseError) {
     assert.strictEqual(cause.constructor, MultipartParseError);
 
-    return "IncompleteStream";
+    return "MultipartParseFailure";
   }
 
   if (cause instanceof SyntaxError) {
@@ -455,8 +456,8 @@ describe("typed multipart replies", () => {
         }
       }
 
-      expect(trace).toHaveLength(1 + 2 * 696);
-      await expect(checkAllTransitions("replies", trace)).resolves.toBe(1392);
+      expect(trace).toHaveLength(1 + 2 * 702);
+      await expect(checkAllTransitions("replies", trace)).resolves.toBe(1404);
     }
   );
 });
