@@ -380,6 +380,41 @@ describe("OpenAPI multipart representations", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("keeps file, text and nested JSON types distinct across recursive form references", async () => {
+    const ref = { $ref: "#Bounded" };
+
+    const schema = {
+      $anchor: "Bounded",
+      type: "object",
+      required: ["v"],
+      properties: { v: { maxLength: 2 }, child: ref },
+    };
+
+    const reply = {
+      type: "object",
+      properties: { v: text },
+      allOf: [ref],
+    };
+
+    const result = await pets({
+      source: operation({ schema }, { schema: reply }, "3.1.2"),
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const body: api.SubmitInput["body"] = {v: new Blob(), child: {v: "ok", child: {v: 2}}};
+      const file: Blob = body.v;
+      const reply = await api.createClient().files.submit({body});
+      if (reply.match === "200" && reply.body.kind === "decoded") {
+        const value: string = reply.body.data.v;
+      }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("projects raw dictionaries and decodes dynamic fields by their schema", async () => {
     const files = { type: "array", items: {} };
 
