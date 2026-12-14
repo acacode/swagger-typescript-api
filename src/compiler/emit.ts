@@ -109,24 +109,22 @@ function referenceType(id: string | undefined, names: Map<string, string>) {
   return f.createTypeReferenceNode(name);
 }
 
-// Checks have no TypeScript representation. Remove them before grouping
-// untyped constraints, without expanding references or changing validation.
 function intersectionType(expr: Expr, emit: (member: Expr) => ts.TypeNode) {
   const parts: Expr[] = [];
 
-  function collect(part: Expr) {
+  function collectTypeConstraints(part: Expr) {
     if (!isString(part) && part.kind === "checked") {
-      collect(part.type);
+      collectTypeConstraints(part.type);
     } else if (!isString(part) && part.kind === "intersection") {
       for (const member of part.members) {
-        collect(member);
+        collectTypeConstraints(member);
       }
     } else {
       parts.push(part);
     }
   }
 
-  collect(expr);
+  collectTypeConstraints(expr);
   const type = intersect(parts);
 
   return !isString(type) && type.kind === "intersection"

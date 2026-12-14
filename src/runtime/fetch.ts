@@ -508,12 +508,10 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
     const conflicts = new Set<number>();
     const merged = decodedData(value, projections, conflicts);
 
-    // Opposing number and bigint fields can make the merged value invalid
-    // in every branch. In that case keep the first valid representation.
-    return conflicts.size < projections.length ||
-      choices.safeParse(merged).success
-      ? merged
-      : match.data;
+    const mergedMatchesAnyBranch =
+      conflicts.size < projections.length || choices.safeParse(merged).success;
+
+    return mergedMatchesAnyBranch ? merged : match.data;
   });
 }
 

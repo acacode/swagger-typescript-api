@@ -138,8 +138,6 @@ function containerScope(
     return container;
   }
 
-  // Inline constraints are already available to intersect. Only multiple
-  // referenced branches need projecting to expose their per-type constraints.
   const references = layers.flatMap(({ schema }) =>
     list(schema["allOf"]).filter(
       (part) => isRecord(part) && isString(part["$ref"])
