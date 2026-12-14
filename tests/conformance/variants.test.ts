@@ -132,7 +132,7 @@ function observe({ headers, bytes }: MultipartPart) {
   return [payload, media];
 }
 
-const initial = { input: "None", auth: false, sent: false, parts: [] };
+const initial = { input: "None", sent: false, parts: [] };
 
 describe("OpenAPI 3.1.2 multipart encodings across conditional declarations", () => {
   it.each(["neither", "else", "then"] as const)(
@@ -158,11 +158,11 @@ describe("OpenAPI 3.1.2 multipart encodings across conditional declarations", ()
               body: { ...guard, ...field },
             });
 
+            expect(hooks).toBe(request ? "authorize,fetch" : "");
             const fields = request ? await parts(request) : [];
 
             const state = {
               input: { Some: input },
-              auth: hooks === "authorize,fetch",
               sent: request !== undefined,
               parts: fields.map(observe),
             };

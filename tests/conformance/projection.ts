@@ -15,13 +15,18 @@ const samples = ["Stable", "Updated", "Invalid", "Changed"] as const;
 
 type Target = (typeof targets)[number];
 
-type Sample = (typeof samples)[number];
+type Sample = (typeof samples)[number] | "Recovered";
 
-export const submissions = targets.flatMap((target) =>
-  samples.map(
-    (sample) => ({ action: "submit", args: [target, sample] }) as const
-  )
-);
+const submit = (target: Target, sample: Sample) =>
+  ({ action: "submit", args: [target, sample] }) as const;
+
+// Append the new choices so existing Tear replays keep their indices.
+export const submissions = [
+  ...targets.flatMap((target) =>
+    samples.map((sample) => submit(target, sample))
+  ),
+  ...targets.map((target) => submit(target, "Recovered")),
+];
 
 export type Submission = (typeof submissions)[number];
 
@@ -184,6 +189,10 @@ function observer(createClient: CreateClient) {
     v: {
       get id() {
         reads += 1;
+
+        if (sample === "Recovered") {
+          return reads === 1 ? 0 : 5;
+        }
 
         if (sample === "Invalid" || (sample === "Changed" && reads > 1)) {
           return 0;

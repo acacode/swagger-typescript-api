@@ -23,8 +23,8 @@ type Header =
     | Octets
 
 // File and Blob identify the original octets and distinct filenames.
-// Fetch omits Content-Type for plain strings. The client rejects a
-// mismatched representation before consulting credentials.
+// Fetch omits Content-Type for plain strings. The transport observer
+// checks hook order. The exchange model covers authorisation separately.
 type Payload =
     | Enabled
     | Disabled
@@ -74,7 +74,6 @@ impl Input {
 
 struct State {
     input: Option<Input>,
-    auth: Bool,
     sent: Bool,
     parts: Seq<(Payload, Header)>,
 }
@@ -85,13 +84,13 @@ impl State {
     }
 
     fn initial() -> State {
-        State { input: None, auth: false, sent: false, parts: [] }
+        State { input: None, sent: false, parts: [] }
     }
 
     action submit(self, input: Input) -> State {
         require self.input == None;
         let parts = input.parts();
-        State { input: Some(input), auth: parts != [], sent: parts != [], parts }
+        State { input: Some(input), sent: parts != [], parts }
     }
 
     action reset(self) -> State {
@@ -111,11 +110,10 @@ impl State {
         }
     }
 
-    fn credentials(self) -> Bool {
-        self.auth == self.sent
-        && match self.input {
-            None => !self.auth,
-            Some(i) => self.auth == match i.value {
+    fn accepted_input(self) -> Bool {
+        match self.input {
+            None => !self.sent,
+            Some(i) => self.sent == match i.value {
                 Omitted => false,
                 Bytes => i.flag == (if i.rawThen { On } else { Off }),
                 Text => i.flag == (if i.rawThen { Off } else { On }),
@@ -150,7 +148,7 @@ model variants {
     init = State::init;
     next = State::next;
     invariants = [
-        State::credentials,
+        State::accepted_input,
         State::order_and_media,
     ];
     deadlock = false;

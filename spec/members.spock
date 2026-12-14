@@ -158,15 +158,41 @@ impl State {
         }
     }
 
+    fn separator(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let bare = i.explode && !(i.target in {Query, Cookie});
+                let b = width(i.b, bare);
+                self.wire != []
+                && i.a != Missing
+                && b > 0
+                ==> {
+                    let token = self.wire[self.wire.len() - b - 1];
+                    match i.target {
+                        Simple | Header => token == Comma,
+                        Label => token == (if i.explode { Dot } else { Comma }),
+                        Matrix => token == (if i.explode { Semicolon } else { Comma }),
+                        Query => token == (if i.explode { QueryField } else { Comma }),
+                        Cookie => token == (if i.explode { CookieField } else { Comma }),
+                    }
+                }
+            },
+        }
+    }
+
     fn members(self) -> Bool {
         match self.input {
             None => true,
             Some(i) => {
                 let form = i.target in {Query, Cookie};
                 let bare = i.explode && !form;
-                let start = if i.target in {Label, Matrix} { 2 } else { 1 };
-                let named = (form || i.target == Matrix) && !i.explode;
-                let prefix = start + (if named { 2 } else { 0 });
+                let prefix = match i.target {
+                    Simple | Header => 1,
+                    Label => 2,
+                    Matrix => if i.explode { 2 } else { 4 },
+                    Query | Cookie => if i.explode { 1 } else { 3 },
+                };
                 let delimiter = if i.explode { Equals } else { Comma };
                 let a = width(i.a, bare);
                 let b = width(i.b, bare);
@@ -191,6 +217,7 @@ model members {
     invariants = [
         State::effects,
         State::members,
+        State::separator,
     ];
     deadlock = false;
 }

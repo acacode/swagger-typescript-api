@@ -29,7 +29,7 @@ describe("request projection", () => {
     }
 
     await expect(checkAllTransitions("projection", ...traces)).resolves.toBe(
-      156
+      240
     );
   });
 });
