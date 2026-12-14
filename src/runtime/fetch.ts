@@ -1180,6 +1180,14 @@ const expandField = (field: WireField): WireField[] => {
   });
 };
 
+// Fetch and Blob convert strings to Unicode scalar values. HTML multipart
+// serialisation also normalises line breaks in non-file entries.
+const scalarString = (text: string) =>
+  text.replaceAll(/\p{Surrogate}/gu, "\uFFFD");
+
+const multipartText = (text: string) =>
+  scalarString(text).replaceAll(/\r\n?|\n/gu, "\r\n");
+
 interface CollectionItem {
   text: string;
   value: unknown;
@@ -1189,7 +1197,7 @@ interface CollectionItem {
 function collectionItem(
   [name, value]: WireField,
   styles: readonly string[],
-  raw: boolean,
+  mode: "raw" | "uri" | "multipart",
   depth = 0
 ): CollectionItem {
   const style = styles[depth];
@@ -1199,9 +1207,12 @@ function collectionItem(
       throw new TypeError(`Expected a scalar item for ${name}`);
     }
 
-    const text = String(value);
+    const item =
+      mode === "multipart" && isString(value) ? multipartText(value) : value;
 
-    return { text: raw ? text : encodeValue(text), value };
+    const text = String(item);
+
+    return { text: mode === "uri" ? encodeValue(text) : text, value: item };
   }
 
   if (!Array.isArray(value)) {
@@ -1209,11 +1220,13 @@ function collectionItem(
   }
 
   const members = expandField([name, value]).map((entry) =>
-    collectionItem(entry, styles, raw, depth + 1)
+    collectionItem(entry, styles, mode, depth + 1)
   );
 
   return {
-    text: members.map((member) => member.text).join(delimiter(style, raw)),
+    text: members
+      .map((member) => member.text)
+      .join(delimiter(style, mode !== "uri")),
     value: members.map((member) => member.value),
   };
 }
@@ -1300,7 +1313,9 @@ function parameterFields(
   const itemStyles = styled ? encoding.itemStyles : undefined;
   const raw = location !== "query" && location !== "path";
   const omit = isObject || (location !== "path" && location !== "header");
-  const textOnly = encoding === "text" || (styled && "kind" in encoding);
+  const multipartPart = styled && "kind" in encoding;
+  const textOnly = encoding === "text" || multipartPart;
+  const mode = raw ? "raw" : "uri";
 
   if (styled && !itemStyles) {
     checkStyleValues(field, encoding.style, entries);
@@ -1311,7 +1326,13 @@ function parameterFields(
     const item =
       itemStyles?.[0] === undefined
         ? textField(entry, textOnly)
-        : collectionItem(entry, itemStyles, raw);
+        : collectionItem(entry, itemStyles, multipartPart ? "multipart" : mode);
+
+    if (multipartPart && isString(item.value)) {
+      const text = multipartText(item.value);
+
+      return { key: entry[0], text, value: text };
+    }
 
     return { key: entry[0], ...item };
   });
@@ -2087,7 +2108,7 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
   }
 
   if (part?.itemStyles?.[0] !== undefined) {
-    const item = collectionItem([name, value], part.itemStyles, true);
+    const item = collectionItem([name, value], part.itemStyles, "multipart");
     form.append(name, item.text);
 
     return item.value;
@@ -2105,16 +2126,20 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
     throw new TypeError(`No multipart representation for ${name}`);
   }
 
-  const text = String(value);
   const type = part?.contentTypes?.[0];
+  const asBlob = type !== undefined && type !== "text/plain";
 
-  if (type !== undefined && type !== "text/plain") {
+  const text = asBlob
+    ? scalarString(String(value))
+    : multipartText(String(value));
+
+  if (asBlob) {
     form.append(name, new Blob([text], { type }), "");
   } else {
     form.append(name, text);
   }
 
-  return value;
+  return isString(value) ? text : value;
 }
 
 function appendStyled(
@@ -2158,9 +2183,8 @@ function multipartBody(
   // Compare the names Fetch writes in Content-Disposition without changing
   // the original names passed to FormData.
   const reserve = (key: string) => {
-    const escaped = key
-      .replaceAll(/\p{Surrogate}/gu, "\uFFFD")
-      .replaceAll(/\r\n?|\n/gu, "%0D%0A")
+    const escaped = multipartText(key)
+      .replaceAll("\r\n", "%0D%0A")
       .replaceAll('"', "%22");
 
     if (names.has(escaped)) {
@@ -2422,10 +2446,8 @@ function validateBody(
   body: RequestInput["body"],
   { form, validator }: ReturnType<typeof selectMedia>["media"]
 ) {
-  // Use the same own values for validation and encoding when the form
-  // selection depends on a field supplied by a getter.
-  const fields =
-    form?.branches && isRecord(body) ? Object.entries(body) : undefined;
+  // Validate and encode the same multipart values, including getters.
+  const fields = form && isJsonObject(body) ? Object.entries(body) : undefined;
 
   const input = fields ? Object.fromEntries(fields) : body;
   const active = validatedBranches(validator?.safeParse(input, jsonErrors));
@@ -2462,7 +2484,7 @@ const requestBody = (
 
   const media = mediaType(type);
 
-  // Validate the whole form so omitted fields and JSON conversions affect
+  // Validate the whole form so omissions and wire conversions affect
   // enclosing constraints as well as each field's own schema.
   const checkedForm = (fieldSet: {
     body: string | FormData;
@@ -2473,7 +2495,7 @@ const requestBody = (
       validator?.safeParse(Object.fromEntries(fieldSet.projected), jsonErrors)
     );
 
-    // JSON projection can change which branches apply. Each field has
+    // Serialisation can change which branches apply. Each field has
     // one Encoding Object, but the default codec and repetition can vary.
     if (form && fieldSet.selected) {
       for (const field of fieldSet.projected) {
@@ -2534,7 +2556,13 @@ const requestBody = (
   }
 
   if (isString(body)) {
-    return { type, body };
+    const text = scalarString(body);
+
+    if (text !== body) {
+      validateInput(validator?.safeParse(text, jsonErrors), requestBodyLabel);
+    }
+
+    return { type, body: text };
   }
 
   if (isTextScalar(body)) {
