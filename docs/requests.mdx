@@ -142,7 +142,7 @@ In OpenAPI 3.1, separate branches of the form schema can declare the same name d
 
 If a field can be either a file or text, declare it in each branch. The client treats `properties: { x: {} }` on the outer form as a file declaration that applies to every branch. A branch that also requires `x` to be a string would conflict with that declaration.
 
-If serialisation changes which branch applies, the value must still use the same part format and repetition rule. Otherwise the client rejects the request before calling `authorize`.
+If serialisation selects a different branch or field name, the parts must still satisfy the applicable schema, media type and repetition rule. For example, two separate text parts cannot become a single comma-separated part. The client rejects incompatible changes before calling `authorize`.
 
 Within a single field schema, alternatives must agree on whether to repeat the part. For dynamic names, check every matching `patternProperties` rule. A field cannot be both a file and a number. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
 
