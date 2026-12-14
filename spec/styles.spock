@@ -1,0 +1,151 @@
+// OpenAPI 3.0.4 and 3.1.2 Parameter Object, Style Values and Style Examples.
+type Location =
+    | path
+    | header
+    | query
+    | cookie
+
+type Style =
+    | Default
+    | simple
+    | matrix
+    | label
+    | form
+    | pipeDelimited
+    | spaceDelimited
+    | deepObject
+
+type Explode =
+    | Auto
+    | Compact
+    | Exploded
+
+type SchemaType =
+    | string
+    | array
+    | object
+
+type Rule =
+    | Defined
+    | InvalidLocation
+    | UndefinedExpansion
+
+type Result =
+    | Idle
+    | Accepted
+    | InputParameter
+
+struct Input {
+    location: Location,
+    style: Style,
+    explode: Explode,
+    kind: SchemaType,
+}
+
+impl Input {
+    fn rule(self) -> Rule {
+        let allowed = match self.location {
+            path => self.style in {simple, matrix, label},
+            header => self.style == simple,
+            query => self.style in {form, pipeDelimited, spaceDelimited, deepObject},
+            cookie => self.style == form,
+        };
+        if self.style != Default && !allowed {
+            InvalidLocation
+        } else if self.style == deepObject && (self.kind != object || self.explode != Exploded) {
+            UndefinedExpansion
+        } else if self.style in {pipeDelimited, spaceDelimited}
+        && (self.kind == string || self.explode == Exploded) {
+            UndefinedExpansion
+        } else {
+            Defined
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    result: Result,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, result: Idle }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.result == Idle;
+        // Client policy diagnoses undefined expansions as well as invalid locations.
+        let result = if input.rule() == Defined { Accepted } else { InputParameter };
+        State { input: Some(input), result }
+    }
+
+    action reset(self) -> State {
+        require self.result != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.result == Idle;
+                any location: Location,
+                style: Style,
+                explode: Explode,
+                kind: SchemaType {
+                    self.run(Input { location, style, explode, kind })
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn location(self) -> Bool {
+        match self.input {
+            None => self.result == Idle,
+            Some(i) => {
+                let allowed = match i.style {
+                    Default => true,
+                    simple => i.location in {path, header},
+                    form => i.location in {query, cookie},
+                    matrix => i.location == path,
+                    label => i.location == path,
+                    _ => i.location == query,
+                };
+                (i.rule() != InvalidLocation) == allowed
+                && (!allowed ==> self.result == InputParameter)
+            },
+        }
+    }
+
+    fn expansion(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let defined = if i.style == deepObject {
+                    i.explode == Exploded && i.kind == object
+                } else if i.style in {spaceDelimited, pipeDelimited} {
+                    i.explode in {Auto, Compact} && i.kind in {array, object}
+                } else {
+                    true
+                };
+                i.rule() != InvalidLocation
+                ==> self.result == (if defined { Accepted } else { InputParameter })
+            },
+        }
+    }
+}
+
+model styles {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::location,
+        State::expansion,
+    ];
+    deadlock = false;
+}
