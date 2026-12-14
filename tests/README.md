@@ -80,7 +80,7 @@ The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#par
 
 When a case can reject a request, pass the exact diagnostic to [`send`](conformance/transport.ts) as its third argument. An omitted or mismatched diagnostic lets the error escape. Check whether the request was sent and which hooks ran. An empty multipart message and a rejected upload can both yield an empty list of parts.
 
-Validation errors must contain at least one Zod issue. For body validation, `send` requires an inspection callback when the body has multiple named fields or is provided by a getter. Pass the result of [`bodyIssues(...expected)`](conformance/issues.ts) as the fourth argument to check the full list, including root errors, union branches and item indices. Use this for single-field cases too when a different item could trigger the same diagnostic.
+For every expected body or parameter validation failure, pass [`validationIssues(...expected)`](conformance/issues.ts) as the fourth argument. `send` requires a non-empty Zod issue list and awaits the inspection callback. Match each code and path, including root errors, array indices and nested union branches. Two constraints can report the same code at the same path. In that case, vary one constraint at a time and check a neighbouring valid input too.
 
 For a shared rule, compare the same input with the constraint written inline, referenced from another operation and reused under different conditions. Check values below, at and above the limit in each unit. For instance, `😀` is one Unicode code point and four UTF-8 bytes. Changing the order of operations must preserve both the request bytes and any rejection before authorisation.
 

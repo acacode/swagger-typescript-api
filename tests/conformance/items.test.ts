@@ -1,7 +1,7 @@
 import { assert, describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
-import { bodyIssues, invalidType } from "./issues.ts";
+import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -144,7 +144,7 @@ function rejection(
 
     return {
       reason: query ? "Invalid query parameter v" : "Invalid request body",
-      inspect: bodyIssues(invalidType(type, ...path)),
+      inspect: validationIssues(invalidType(type, ...path)),
     };
   }
 

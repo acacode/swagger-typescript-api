@@ -2,7 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
-import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
+import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -125,7 +125,10 @@ function rejection(
       ? invalidType("number", "x", "id")
       : invalidType(type, "x");
 
-  return ["Invalid request body", bodyIssues(objectUnion(issue))] as const;
+  return [
+    "Invalid request body",
+    validationIssues(objectUnion(issue)),
+  ] as const;
 }
 
 function submission(

@@ -2,7 +2,8 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
+import type { ValidationCheck } from "./issues.ts";
+import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -119,30 +120,27 @@ function wrongType({ rule, expected, explicit }: Example) {
 
   if (rule === "All") {
     return typedUpper
-      ? bodyIssues(issue, issue, issue)
-      : bodyIssues(issue, issue);
+      ? validationIssues(issue, issue, issue)
+      : validationIssues(issue, issue);
   }
 
   if (!typedUpper || rule === "Inactive") {
-    return bodyIssues(issue);
+    return validationIssues(issue);
   }
 
   const alternative = objectUnion(issue);
 
   if (rule === "Active") {
-    return bodyIssues(issue, alternative);
+    return validationIssues(issue, alternative);
   }
 
-  return bodyIssues(
+  return validationIssues(
     { code: "invalid_union", path: [], errors: [[alternative], [alternative]] },
     issue
   );
 }
 
-function inspect(
-  entry: Example,
-  sample: string
-): ReturnType<typeof bodyIssues> | undefined {
+function inspect(entry: Example, sample: string): ValidationCheck | undefined {
   const { rule, expected, explicit } = entry;
 
   if (sample === "Wrong") {
@@ -151,11 +149,11 @@ function inspect(
 
   if (rule === "One" && sample === "Overlap") {
     // Both alternatives matched, so neither contributes a branch error.
-    return bodyIssues({ code: "invalid_union", path: [], errors: [] });
+    return validationIssues({ code: "invalid_union", path: [], errors: [] });
   }
 
   if (rule === "All" && sample === "Below") {
-    return bodyIssues({
+    return validationIssues({
       code: expected === "Blob" ? "custom" : "too_small",
       path: ["x"],
     });
@@ -167,7 +165,7 @@ function inspect(
     const path = ["x"];
     const issue = { code: tooBig ? "too_big" : "custom", path } as const;
 
-    return bodyIssues(rule === "Active" ? objectUnion(issue) : issue);
+    return validationIssues(rule === "Active" ? objectUnion(issue) : issue);
   }
 
   return undefined;

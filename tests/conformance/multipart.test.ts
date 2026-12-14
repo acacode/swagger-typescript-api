@@ -2,7 +2,8 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
-import { bodyIssues, invalidType } from "./issues.ts";
+import type { ValidationCheck } from "./issues.ts";
+import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -170,11 +171,11 @@ function operation(
   };
 }
 
-const invalidBodies = new Map<Sample, ReturnType<typeof bodyIssues>>([
-  ["Missing", bodyIssues(invalidType("string", field))],
-  ["ChangedItem", bodyIssues(invalidType("string", field, 1, "x+"))],
-  ["EmptyObject", bodyIssues(invalidType("object", field))],
-  ["EmptyArray", bodyIssues(invalidType("array", field))],
+const invalidBodies = new Map<Sample, ValidationCheck>([
+  ["Missing", validationIssues(invalidType("string", field))],
+  ["ChangedItem", validationIssues(invalidType("string", field, 1, "x+"))],
+  ["EmptyObject", validationIssues(invalidType("object", field))],
+  ["EmptyArray", validationIssues(invalidType("array", field))],
 ]);
 
 function rejection(

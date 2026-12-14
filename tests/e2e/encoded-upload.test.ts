@@ -2,7 +2,11 @@ import { assert, describe, expect, it } from "vitest";
 
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
-import { bodyIssues, invalidType, objectUnion } from "../conformance/issues.ts";
+import {
+  validationIssues,
+  invalidType,
+  objectUnion,
+} from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
@@ -180,7 +184,7 @@ describe("Encoded uploads", () => {
           index,
           { body },
           "Invalid request body",
-          bodyIssues(objectUnion(invalidType("Blob", "x")))
+          validationIssues(objectUnion(invalidType("Blob", "x")))
         )
       ).resolves.toStrictEqual({ hooks: "" });
     }
@@ -254,9 +258,12 @@ describe("Encoded uploads", () => {
       };
 
       const invalid = [
-        [fileValue, bodyIssues({ code: "custom", path: [] })],
-        [{ file: fileValue }, bodyIssues({ code: "custom", path: ["file"] })],
-        ["YQ==", bodyIssues(encodedLength)],
+        [fileValue, validationIssues({ code: "custom", path: [] })],
+        [
+          { file: fileValue },
+          validationIssues({ code: "custom", path: ["file"] }),
+        ],
+        ["YQ==", validationIssues(encodedLength)],
       ] as const;
 
       for (const [index, [body, inspect]] of invalid.entries()) {

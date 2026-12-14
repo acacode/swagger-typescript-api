@@ -9,7 +9,8 @@ import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, request } from "../../src/runtime/fetch.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
-import { bodyIssues, invalidType } from "./issues.ts";
+import type { ExpectedIssue, ValidationCheck } from "./issues.ts";
+import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -81,42 +82,39 @@ function observe({ name, bytes, headers, filename }: MultipartPart) {
   return payload;
 }
 
-type Issue = ReturnType<typeof invalidType>;
-
-type Check = ReturnType<typeof bodyIssues>;
-
 type Sample = (typeof samples)[keyof typeof samples];
 
 type Value = Sample | Sample[];
 
-type Inspect = (value: Value) => Check;
+type Inspect = (value: Value) => ValidationCheck;
 
-const literal = (...values: JsonValue[]): Issue => ({
+const literal = (...values: JsonValue[]): ExpectedIssue => ({
   code: "invalid_value",
   path: [],
   values,
 });
 
-const union = (...errors: Issue[][]): Issue => ({
+const union = (...errors: ExpectedIssue[][]): ExpectedIssue => ({
   code: "invalid_union",
   path: [],
   errors,
 });
 
 // Each union branch reports paths relative to its own value.
-const at = (key: string | number, ...issues: Issue[]) =>
+const at = (key: string | number, ...issues: ExpectedIssue[]) =>
   issues.map((issue) => ({ ...issue, path: [key, ...issue.path] }));
 
-const field = (...issues: Issue[]) => bodyIssues(...at("v", ...issues));
+const field = (...issues: ExpectedIssue[]) =>
+  validationIssues(...at("v", ...issues));
 
-function perItem(failure: (value: Sample) => Issue[]): Inspect {
+function perItem(failure: (value: Sample) => ExpectedIssue[]): Inspect {
   return (v) =>
     Array.isArray(v)
       ? field(...v.flatMap((item, index) => at(index, ...failure(item))))
       : field(...failure(v));
 }
 
-const fixed = (...issues: Issue[]) => perItem(() => issues);
+const fixed = (...issues: ExpectedIssue[]) => perItem(() => issues);
 const needsBlob = invalidType("Blob");
 const blob = (value: Sample) => (value instanceof File ? [] : [needsBlob]);
 
@@ -144,7 +142,7 @@ const declarations = [
   [
     "Impossible",
     [false, { not: true }, { not: {} }, { allOf: [false] }],
-    (v) => bodyIssues(Array.isArray(v) ? empty : never),
+    (v) => validationIssues(Array.isArray(v) ? empty : never),
   ],
   [
     "Impossible",
@@ -317,7 +315,7 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
         ["x", 1],
         field(union([invalidType("tuple")], [x]), list),
       ],
-    ] satisfies [JsonValue, JsonValue, Check][];
+    ] satisfies [JsonValue, JsonValue, ValidationCheck][];
 
     const send = await transport(
       "3.1.2",
@@ -381,7 +379,7 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
           field(alternatives, ...at(0, one)),
         ],
         [{ ...array({ anyOf: [integer, text] }), enum: [[1]] }, single, single],
-      ] satisfies [JsonValue, Check, Check][];
+      ] satisfies [JsonValue, ValidationCheck, ValidationCheck][];
 
       const send = await transport(
         "3.1.2",

@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
-import { bodyIssues } from "./issues.ts";
+import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { transport } from "./transport.ts";
@@ -129,7 +129,7 @@ function rejection(layout: string, x: string) {
 
   return {
     reason: "Invalid header parameter Value",
-    inspect: bodyIssues(issue),
+    inspect: validationIssues(issue),
   };
 }
 

@@ -3,7 +3,8 @@ import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import { bodyIssues, invalidType } from "./issues.ts";
+import type { ValidationCheck } from "./issues.ts";
+import { validationIssues, invalidType } from "./issues.ts";
 import { transport } from "./transport.ts";
 
 describe("Transport failures before authorisation", () => {
@@ -94,7 +95,7 @@ describe("Transport failures before authorisation", () => {
         /inspectRejection/u
       );
 
-      const check = vi.fn<ReturnType<typeof bodyIssues>>(bodyIssues(issue));
+      const check = vi.fn<ValidationCheck>(validationIssues(issue));
 
       const inspect = async (error: TypeError) => {
         await setImmediate();

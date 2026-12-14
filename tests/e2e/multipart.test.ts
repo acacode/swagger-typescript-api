@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import { generateApi, writeFiles } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { bodyIssues, invalidType } from "../conformance/issues.ts";
+import { validationIssues, invalidType } from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
@@ -96,7 +96,7 @@ describe("Form request validation", () => {
             index,
             { body: { v } },
             "Invalid request body",
-            bodyIssues(issue)
+            validationIssues(issue)
           )
         ).resolves.toStrictEqual({ hooks: "" });
       }
@@ -138,7 +138,7 @@ describe("Form request validation", () => {
           index,
           { body: { v } },
           "Invalid request body",
-          bodyIssues(tooShort(2, "v", key))
+          validationIssues(tooShort(2, "v", key))
         )
       ).resolves.toStrictEqual({ hooks: "" });
       expect(reads).toBe(2);
@@ -223,7 +223,7 @@ describe("Form request validation", () => {
 
     for (const [index, body, issue] of invalid) {
       await expect(
-        send(index, { body }, "Invalid request body", bodyIssues(issue))
+        send(index, { body }, "Invalid request body", validationIssues(issue))
       ).resolves.toStrictEqual({ hooks: "" });
     }
 
@@ -400,7 +400,7 @@ describe("Form request validation", () => {
         0,
         input("é"),
         "Invalid request body",
-        bodyIssues({ code: "custom", path: [target] })
+        validationIssues({ code: "custom", path: [target] })
       )
     ).resolves.toStrictEqual({ hooks: "" });
 
@@ -433,8 +433,12 @@ describe("Form request validation", () => {
     ).resolves.toStrictEqual({ hooks: "" });
 
     for (const [index, key, inspect] of [
-      [1, "a\nb", bodyIssues({ code: "custom", path: ["v", 0] })],
-      [2, requiredKey, bodyIssues(invalidType("string", "v", requiredKey))],
+      [1, "a\nb", validationIssues({ code: "custom", path: ["v", 0] })],
+      [
+        2,
+        requiredKey,
+        validationIssues(invalidType("string", "v", requiredKey)),
+      ],
     ] as const) {
       const v = { [key]: "ok" };
       await expect(
@@ -474,7 +478,7 @@ describe("Form request validation", () => {
         0,
         { body },
         "Invalid request body",
-        bodyIssues(tooLong(3, "v", 0, 1))
+        validationIssues(tooLong(3, "v", 0, 1))
       )
     ).resolves.toStrictEqual({ hooks: "" });
   });
@@ -559,7 +563,7 @@ describe("Form request validation", () => {
             index,
             { body },
             "Invalid request body",
-            bodyIssues({ code: "custom", path: index === 0 ? [] : ["v"] })
+            validationIssues({ code: "custom", path: index === 0 ? [] : ["v"] })
           )
         ).resolves.toStrictEqual({ hooks: "" });
       }
