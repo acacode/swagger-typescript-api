@@ -38,6 +38,11 @@ describe("Swagger and OpenAPI dialects", () => {
     "text/plain, application/json",
     "application/json, text/plain",
     "text/plain; charset=utf-8, application/json",
+    "application/json, text/plain, application/problem+json",
+    "image/png,, image/jpeg",
+    ",image/png",
+    "text/plain,\r\ntext/markdown",
+    "image/png, image/jpeg\n",
     "application/*",
     "invalid",
   ])(
