@@ -27,6 +27,7 @@ type Part = Readonly<{
   kind: "string" | "number" | "boolean" | "json" | "binary";
   deferred?: boolean;
   unsupported?: boolean;
+  unrestricted?: boolean;
   repeated?: boolean;
   contentTypes?: readonly string[];
   style?: string;
@@ -1962,11 +1963,34 @@ function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
   return { body: encoded.join("&"), projected };
 }
 
+// A range, a choice of types or a non-UTF-8 charset requires raw bytes.
+function unrestrictedKind(types: readonly string[]) {
+  const [type] = types;
+
+  if (
+    type === undefined ||
+    types.length !== 1 ||
+    !validMedia(type, "request")
+  ) {
+    return "binary";
+  }
+
+  if ((mediaParameters(type).get("charset") ?? "utf-8") !== "utf-8") {
+    return "binary";
+  }
+
+  if (isJsonMediaType(type)) {
+    return "json";
+  }
+
+  return mediaType(type).startsWith("text/") ? "string" : "binary";
+}
+
 function requestPart(
   plan: MultipartPlan,
   [name, value]: WireField,
   active: EvaluatedBranches | undefined
-) {
+): Part | undefined {
   let result = partFor(plan, name);
 
   if (!plan.branches) {
@@ -1993,26 +2017,61 @@ function requestPart(
     return result;
   }
 
-  // An Encoding Object still applies by name to an unrestricted extra key.
+  // Only the Encoding Object is shared with an inactive declaration.
+  // An unrestricted key has no declared type or cardinality of its own.
   const repeated = Array.isArray(value);
 
-  const explicit = plan.branches.flatMap(({ fields }) => {
+  for (const { fields } of plan.branches) {
     const part = ownValue(fields, name);
 
-    return part && (part.style !== undefined || part.contentTypes !== undefined)
-      ? [part]
-      : [];
-  });
+    if (part?.style !== undefined) {
+      return {
+        kind: "string",
+        style: part.style,
+        explode: part.explode === true,
+        repeated,
+      };
+    }
 
-  const selected =
-    explicit.find((part) => (part.repeated === true) === repeated) ??
-    explicit[0];
+    if (part?.contentTypes) {
+      const { contentTypes } = part;
 
-  return selected && { ...selected, repeated };
+      return {
+        kind: unrestrictedKind(contentTypes),
+        contentTypes,
+        unrestricted: true,
+        repeated,
+      };
+    }
+  }
+
+  return undefined;
+}
+
+function wireKind(part: Part | undefined, value: WireField[1]) {
+  if (part?.style !== undefined) {
+    return "style";
+  }
+
+  if ((!part || part.unrestricted === true) && value instanceof Blob) {
+    return "binary";
+  }
+
+  if (
+    part?.unrestricted === true &&
+    part.kind === "string" &&
+    isTextScalar(value)
+  ) {
+    return isNumber(value) || isBigInt(value) ? "number" : "boolean";
+  }
+
+  return part?.kind ?? "string";
 }
 
 function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
-  if (part?.kind === "binary" || (!part && value instanceof Blob)) {
+  const kind = wireKind(part, value);
+
+  if (kind === "binary") {
     appendFile(form, [name, value], part?.contentTypes);
 
     return value;
@@ -2025,8 +2084,8 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
     return item.value;
   }
 
-  if (part?.kind === "json") {
-    const type = part.contentTypes?.[0] ?? "application/json";
+  if (kind === "json") {
+    const type = part?.contentTypes?.[0] ?? "application/json";
     const json = jsonField(value);
     form.append(name, new Blob([json.text], { type }), "");
 
@@ -2412,11 +2471,17 @@ const requestBody = (
         const [name, value] = field;
         const before = fieldSet.selected.get(name);
         const after = requestPart(form, field, current);
-        const fallback = value instanceof Blob ? "binary" : "string";
+
+        // Unrestricted arrays can mix files and typed values. Compare
+        // their projected items without reading the caller's array again.
+        const changed = (item: WireField[1]) =>
+          wireKind(before, item) !== wireKind(after, item);
 
         if (
-          (before?.kind ?? fallback) !== (after?.kind ?? fallback) ||
-          (before?.repeated === true) !== (after?.repeated === true)
+          (before?.repeated === true) !== (after?.repeated === true) ||
+          (Array.isArray(value) && before?.unrestricted !== after?.unrestricted
+            ? value.some(changed)
+            : changed(value))
         ) {
           throw new TypeError(`Multipart representation changed for ${name}`);
         }
