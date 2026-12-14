@@ -13,8 +13,7 @@ import { composition } from "./composition.ts";
 import { invalidPattern, withChecks } from "./constraints.ts";
 import type { Context } from "./containers.ts";
 import { arrayType, objectType, untypedArrayBounds } from "./containers.ts";
-import type { Discriminator } from "./discriminator.ts";
-import { discriminator, sourceName, tagged } from "./discriminator.ts";
+import { discriminatorBranches, sourceName } from "./discriminator.ts";
 import {
   acceptsAll,
   finite,
@@ -139,12 +138,11 @@ const intersectBranches = (members: Expr[]) => {
 
 const compose = (
   { graph, node, schema, lower, warn }: Context,
-  base: boolean,
-  keys = ["oneOf", "anyOf", "allOf"]
+  base: boolean
 ): Expr[] => {
   const parts: Expr[] = [];
 
-  for (const key of keys) {
+  for (const key of ["oneOf", "anyOf", "allOf"]) {
     if (!Array.isArray(schema[key]) || (base && key !== "allOf")) {
       continue;
     }
@@ -173,7 +171,7 @@ const compose = (
 export class Planner {
   readonly imports = new Map<string, External>();
   readonly media: ReturnType<typeof multipartModels>;
-  private readonly tags = new Map<string, Discriminator>();
+  private readonly branches = new Map<string, Set<string>>();
   private readonly pending = new Map<string, Pending>();
   private readonly warned = new Set<string>();
   private readonly model: ApiModel;
@@ -189,22 +187,6 @@ export class Planner {
     for (const [name, node] of model.schemas) {
       this.declare(node, name);
     }
-  }
-
-  private tagFor(node: NodeRef): Discriminator | undefined {
-    const known = this.tags.get(node.id);
-
-    if (known) {
-      return known;
-    }
-
-    const tag = discriminator(this.model, node);
-
-    if (tag) {
-      this.tags.set(node.id, tag);
-    }
-
-    return tag;
   }
 
   private declare(
@@ -314,14 +296,14 @@ export class Planner {
     const name = sourceName(target);
 
     if (parent) {
-      const tag = this.tagFor(target);
-      const branch = tag?.branches.get(parent.id);
+      const branches =
+        this.branches.get(target.id) ??
+        discriminatorBranches(this.model.graph, target);
 
-      if (tag && branch) {
-        const schema = this.declare(target, `Base${name}`, "base", wire);
-        const type = intersect([schema, tagged(tag.property, branch.tags)]);
+      this.branches.set(target.id, branches);
 
-        return { kind: "checked", type, constraint: { kind: "wire", schema } };
+      if (branches.has(parent.id)) {
+        return this.declare(target, `Base${name}`, "base", wire);
       }
     }
 
@@ -393,42 +375,8 @@ export class Planner {
     return members;
   }
 
-  private body(
-    context: Context,
-    hint: string,
-    base: boolean,
-    wire: Wire,
-    reference?: Expr
-  ): Expr {
+  private body(context: Context, base: boolean, reference?: Expr): Expr {
     const { node, schema, graph, warn } = context;
-    const tag = base ? undefined : this.tagFor(node);
-
-    if (tag) {
-      const branches = [...tag.branches.values()].map((branch) =>
-        intersect([
-          this.declare(branch.node, sourceName(branch.node), "model", wire),
-          tagged(tag.property, branch.tags),
-        ])
-      );
-
-      const type = union(branches);
-      // A discriminator narrows TypeScript, but must not change which branches match.
-      const choices = compose(context, false, ["oneOf", "anyOf"]);
-
-      const choice: Expr = choices.length
-        ? {
-            kind: "checked",
-            type,
-            constraint: { kind: "wire", schema: intersect(choices) },
-          }
-        : type;
-
-      return intersect([
-        reference ?? "unknown",
-        this.declare(node, `Base${hint}`, "base", wire),
-        choice,
-      ]);
-    }
 
     const members = this.finiteMembers(context);
 
@@ -580,7 +528,7 @@ export class Planner {
         ),
     };
 
-    return this.body(context, hint, role === "base", wire, reference);
+    return this.body(context, role === "base", reference);
   }
 
   declarations(): Declaration[] {

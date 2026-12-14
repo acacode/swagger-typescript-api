@@ -48,7 +48,7 @@ export type Constraint =
   | { kind: "string"; rules: StringRule[] }
   | { kind: "number"; rules: NumberRule[] }
   | ArrayBounds
-  | { kind: "not" | "wire"; schema: Expr };
+  | { kind: "not"; schema: Expr };
 
 export interface ArrayBounds {
   kind: "array";

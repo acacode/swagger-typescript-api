@@ -183,11 +183,7 @@ function checked(
     return `z.unknown().check(z.refine(value => !Array.isArray(value) || (value.length >= ${min}${upper})))`;
   }
 
-  if ("schema" in constraint) {
-    if (constraint.kind === "wire") {
-      return emit(constraint.schema);
-    }
-
+  if (constraint.kind === "not") {
     const excluded = reference(constraint.schema);
 
     return `z.pipe(z.unknown().check(z.refine(value => !${excluded}.safeParse(JsonNumber.token(value)).success)), ${emit(type)})`;

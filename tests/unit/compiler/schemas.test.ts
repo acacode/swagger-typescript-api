@@ -31,6 +31,12 @@ const pair = (name: string) => ({
   properties: { left: ref(name), right: ref(name) },
 });
 
+const branch = (key: string) => ({
+  type: "object",
+  required: ["kind", key],
+  properties: { kind: { type: "string" }, [key]: { type: "integer" } },
+});
+
 describe("Schema types", () => {
   it("keeps recursive references bound when names collide with reserved names and suffixes", async () => {
     const result = await contracts({
@@ -748,12 +754,6 @@ describe("Schema types", () => {
   });
 
   it("keeps discriminator hints separate from the constraints on each branch", async () => {
-    const branch = (key: string) => ({
-      type: "object",
-      required: ["kind", key],
-      properties: { kind: { type: "string" }, [key]: { type: "integer" } },
-    });
-
     const result = await contracts({
       Cat: branch("meow"),
       Dog: branch("bark"),
