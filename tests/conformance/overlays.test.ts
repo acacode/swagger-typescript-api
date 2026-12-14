@@ -3,7 +3,12 @@ import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
 import type { ValidationCheck } from "./issues.ts";
-import { validationIssues, invalidType, objectUnion } from "./issues.ts";
+import {
+  validationIssues,
+  invalidType,
+  objectUnion,
+  oneOfOverlap,
+} from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -148,8 +153,7 @@ function inspect(entry: Example, sample: string): ValidationCheck | undefined {
   }
 
   if (rule === "One" && sample === "Overlap") {
-    // Both alternatives matched, so neither contributes a branch error.
-    return validationIssues({ code: "invalid_union", path: [], errors: [] });
+    return validationIssues(oneOfOverlap);
   }
 
   if (rule === "All" && sample === "Below") {

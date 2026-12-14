@@ -13,7 +13,12 @@ import type {
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import type { ExpectedIssue } from "./issues.ts";
-import { validationIssues, invalidType, objectUnion } from "./issues.ts";
+import {
+  validationIssues,
+  invalidType,
+  objectUnion,
+  oneOfOverlap,
+} from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -153,7 +158,7 @@ function api(openapi: string) {
     { oneOf: [raw, empty] },
     {
       text: modern ? [blob, neither] : [neither],
-      bytes: { code: "invalid_union", path: [], errors: [] },
+      bytes: oneOfOverlap,
     }
   );
 
@@ -344,7 +349,7 @@ async function result({ type, place, bytes }: Operation, reply: Reply) {
   const { body } = reply;
 
   if (body.kind === "invalid") {
-    expect(body.cause).toMatchObject({ issues: [bytes] });
+    validationIssues(bytes)(body);
 
     return "Invalid";
   }
