@@ -118,7 +118,7 @@ export const acceptsAll = (constraint: JsonValue | undefined): boolean =>
 function equalJson(
   left: JsonValue,
   right: JsonValue | undefined,
-  seen = new Map<object, Set<object>>()
+  comparedPairs = new Map<object, Set<object>>()
 ): boolean {
   if (left === right) {
     return true;
@@ -131,20 +131,19 @@ function equalJson(
     return false;
   }
 
-  // Shared subtrees can occur on both sides of a document supplied in memory.
-  const matches = seen.get(left) ?? new Set<object>();
+  const matches = comparedPairs.get(left) ?? new Set<object>();
 
   if (matches.has(right)) {
     return true;
   }
 
-  seen.set(left, matches.add(right));
+  comparedPairs.set(left, matches.add(right));
 
   if (Array.isArray(left)) {
     return (
       Array.isArray(right) &&
       left.length === right.length &&
-      left.every((item, index) => equalJson(item, right[index], seen))
+      left.every((item, index) => equalJson(item, right[index], comparedPairs))
     );
   }
 
@@ -153,7 +152,7 @@ function equalJson(
     Object.keys(left).length === Object.keys(right).length &&
     Object.entries(left).every(
       ([key, item]) =>
-        Object.hasOwn(right, key) && equalJson(item, right[key], seen)
+        Object.hasOwn(right, key) && equalJson(item, right[key], comparedPairs)
     )
   );
 }
