@@ -125,6 +125,27 @@ const cases: ConstraintCase[] = [
     invalid: "x",
   },
   {
+    name: "an object enum narrowed by const regardless of key order",
+    schema: {
+      enum: [{ id: 1 }, { id: 2, data: [0, false, null] }],
+      const: { data: [-0, false, null], id: 2 },
+    },
+    valid: { id: 2, data: [0, false, null] },
+    invalid: { id: 1 },
+  },
+  {
+    name: "array order when const narrows an enum",
+    schema: {
+      enum: [
+        [1, 2],
+        [2, 1],
+      ],
+      const: [2, 1],
+    },
+    valid: [2, 1],
+    invalid: [1, 2],
+  },
+  {
     name: "structural restrictions on object enum values",
     schema: {
       enum: [{ x: 1 }, { x: 2 }],
@@ -540,6 +561,28 @@ describe("generated request and response constraints", () => {
     await expect(
       consumerDiagnostics(result, "type Name = Assert<Equal<api.Name,string>>;")
     ).resolves.toStrictEqual([]);
+  });
+
+  it("intersects composite enums with const in generated types", async () => {
+    const schemas = {
+      Selected: { enum: [{ id: 1 }, { id: 2 }], const: { id: 2 } },
+      Missing: { enum: [{ id: 1 }], const: { id: 1, ["__proto__"]: null } },
+    };
+
+    const result = await pets({
+      client: false,
+      source: doc({ openapi: "3.1.1", paths: {}, components: { schemas } }),
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Selected = Assert<Equal<api.Selected, { id: 2 }>>;
+      type Missing = Assert<Equal<api.Missing, never>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
   });
 
   it("narrows literal sets in TypeScript without removing nullable strings", async () => {
