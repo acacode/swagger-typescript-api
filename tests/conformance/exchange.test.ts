@@ -14,6 +14,7 @@ import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
+import { parts } from "./transport.ts";
 
 const int64 = { type: "integer", format: "int64" };
 const content = (schema: JsonValue) => ({ "application/json": { schema } });
@@ -134,23 +135,34 @@ async function observeAmount(request: Request, type: string) {
     : header === type;
 
   const field = multipart || type === "application/x-www-form-urlencoded";
-  let text;
+  let bytes;
 
-  if (field) {
+  if (multipart) {
+    const fields = await parts(request);
+    expect(fields).toHaveLength(1);
+    const [payment] = fields;
+    assert.isDefined(payment);
+    expect(payment.name).toBe("payment");
+    expect(payment.headers["content-type"]).toBe("application/json");
+    bytes = Buffer.from(payment.arrayBuffer);
+  } else if (field) {
     const fields = await request.formData();
     expect([...fields.keys()]).toStrictEqual(["payment"]);
-    text = await new Response(fields.get("payment")).text();
+    const payment = new Response(fields.get("payment"));
+    bytes = Buffer.from(await payment.arrayBuffer());
   } else {
-    text = await request.text();
+    bytes = Buffer.from(await request.arrayBuffer());
   }
 
   for (const [value, sent] of amounts) {
-    if (text === (field ? `{"amount":${value}}` : String(value))) {
+    const expected = field ? `{"amount":${value}}` : String(value);
+
+    if (bytes.equals(Buffer.from(expected))) {
       return { sent, json };
     }
   }
 
-  throw new Error(`Unexpected serialised amount ${text}`);
+  throw new Error(`Unexpected serialised amount ${bytes.toString()}`);
 }
 
 const initial = {
