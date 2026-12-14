@@ -1,0 +1,229 @@
+// OpenAPI 3.0.4 and 3.1.2 Parameter Object, Style Examples.
+// Bare locations omit style. Auto omits explode.
+type Rule =
+    | Path
+    | Header
+    | Query
+    | Cookie
+    | SimplePath
+    | SimpleHeader
+    | Matrix
+    | Label
+    | FormQuery
+    | FormCookie
+    | Space
+    | Pipe
+    | Deep
+    | Reserved
+    | Json
+
+type Flag =
+    | Auto
+    | Compact
+    | Exploded
+
+type Sample =
+    | Blank
+    | Blue
+    | Colours
+    | RGB
+    | EmptyList
+    | EmptyMap
+    | Missing
+    | Special
+
+struct Input {
+    rule: Rule,
+    flag: Flag,
+    sample: Sample,
+    required: Bool,
+}
+
+type Hooks =
+    | Idle
+    | Rejected
+    | Sent
+    | WithCookies
+
+type Token =
+    | EmptyText
+    | Scalar
+    | Joined
+    | Repeated
+    | Fields
+    | Pairs
+    | NoItems
+    | NoKeys
+    | Raw
+    | Encoded
+    | Expanded
+
+type Wire =
+    | Absent
+    | Rendered(Rule, Token)
+
+struct State {
+    input: Option<Input>,
+    hooks: Hooks,
+    wire: Wire,
+}
+
+impl Input {
+    fn covered(self) -> Bool {
+        let rule = self.rule;
+        let sample = self.sample;
+        let auto = self.flag == Auto;
+        if rule == Json {
+            auto && self.required && sample != Missing && sample != Special
+        } else if sample in {Missing, EmptyMap, EmptyList} {
+            auto && rule in {Path, Header, Query, Cookie} && (self.required || rule != Path)
+        } else if sample == Special {
+            auto && self.required && rule in {Path, Header, Query, Reserved}
+        } else {
+            self.required
+            && match rule {
+                Reserved => false,
+                Pipe => self.flag != Exploded && sample in {Colours, RGB},
+                Space => self.flag != Exploded && sample in {Colours, RGB},
+                Deep => self.flag == Exploded && sample == RGB,
+                _ => true,
+            }
+        }
+    }
+
+    fn expansion(self) -> Wire {
+        let rule = self.rule;
+        let style = match rule {
+            SimplePath => Path,
+            SimpleHeader => Header,
+            FormQuery => Query,
+            FormCookie => Cookie,
+            Reserved => Query,
+            _ => rule,
+        };
+        let form = style in {Query, Cookie};
+        let explode = self.flag == Exploded || (self.flag == Auto && form);
+        match self.sample {
+            Missing => Absent,
+            EmptyMap => if style == Json { Rendered(Json, NoKeys) } else { Absent },
+            EmptyList => if style == Json { Rendered(Json, NoItems) } else { Absent },
+            Blank => Rendered(style, EmptyText),
+            Blue => Rendered(style, Scalar),
+            Colours => {
+                let repeat = explode && (form || style in {Matrix, Label});
+                Rendered(style, if repeat { Repeated } else { Joined })
+            },
+            RGB => Rendered(style, if explode { Pairs } else { Fields }),
+            Special => match rule {
+                Header => Rendered(Header, Raw),
+                Reserved => Rendered(Query, Expanded),
+                _ => Rendered(style, Encoded),
+            },
+        }
+    }
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, hooks: Idle, wire: Absent }
+    }
+
+    action run(self, input: Input) -> State {
+        require self.hooks == Idle && input.covered();
+        let wire = input.expansion();
+        let hooks = if wire == Absent && input.required {
+            Rejected
+        } else if wire != Absent && input.rule in {Cookie, FormCookie} {
+            WithCookies
+        } else {
+            Sent
+        };
+        State { input: Some(input), hooks, wire }
+    }
+
+    action reset(self) -> State {
+        require self.hooks != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.hooks == Idle;
+                any rule: Rule,
+                flag: Flag,
+                sample: Sample,
+                required: Bool {
+                    self.run(Input { rule, flag, sample, required })
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    // The client must reject an unrepresentable required parameter before authorisation.
+    fn presence(self) -> Bool {
+        match self.input {
+            None => self.hooks == Idle && self.wire == Absent,
+            Some(i) => {
+                let empty = i.sample in {EmptyList, EmptyMap} && i.rule != Json;
+                let missing = empty || i.sample == Missing;
+                self.hooks != Idle
+                && (self.hooks == Rejected) == (missing && i.required)
+                && (self.wire == Absent) == missing
+            },
+        }
+    }
+
+    fn cookie_hook(self) -> Bool {
+        match self.wire {
+            Absent => self.hooks != WithCookies,
+            Rendered(style, token) => (self.hooks == WithCookies) == (style == Cookie),
+        }
+    }
+
+    fn encoding(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => match self.wire {
+                Absent => i.rule != Json,
+                Rendered(style, token) => (style == Json) == (i.rule == Json)
+                && (token == Expanded) == (i.rule == Reserved)
+                && (token == Raw) == (i.sample == Special && i.rule == Header),
+            },
+        }
+    }
+
+    fn repeated_values(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let repeated = i.sample == Colours
+                && (
+                    (i.rule in {Matrix, Label} && i.flag == Exploded)
+                    || (i.rule in {Query, Cookie, FormQuery, FormCookie} && i.flag != Compact)
+                );
+                match self.wire {
+                    Absent => !repeated,
+                    Rendered(style, token) => (token == Repeated) == repeated,
+                }
+            },
+        }
+    }
+}
+
+model parameters {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::presence,
+        State::cookie_hook,
+        State::encoding,
+        State::repeated_values,
+    ];
+    deadlock = false;
+}
