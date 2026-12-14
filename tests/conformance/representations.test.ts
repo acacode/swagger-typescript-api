@@ -102,7 +102,7 @@ function samples(flag: boolean, alternative: JsonValue) {
       source: { Projected: name },
       value,
     })),
-  ];
+  ] as const;
 }
 
 function submission(
@@ -167,7 +167,19 @@ describe("Multipart representations after JSON serialisation", () => {
         for (const sample of samples(flag, value)) {
           const input = { alternative, encoding, flag, source: sample.source };
           const { body, reads, calls } = submission(flag, sample);
-          const { hooks, request } = await send(index, { body });
+          // A matching projection can still change the media type or part count.
+          const target = flag ? "Record" : alternative;
+
+          const matches =
+            sample.source !== "Direct" &&
+            sample.source !== "Malformed" &&
+            sample.source.Projected === target;
+
+          const reason = matches
+            ? "Multipart representation changed for x"
+            : "Invalid request body";
+
+          const { hooks, request } = await send(index, { body }, reason);
           expect(reads).toStrictEqual({
             meta: 1,
             x: 1,

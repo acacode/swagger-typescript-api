@@ -154,9 +154,13 @@ describe("OpenAPI 3.1.2 multipart encodings across conditional declarations", ()
           for (const [value, field] of Object.entries(samples(repeated))) {
             const input = { rawThen, encoding, repeated, flag, value };
 
-            const { request, hooks } = await send(index, {
-              body: { ...guard, ...field },
-            });
+            const body = { ...guard, ...field };
+
+            const { request, hooks } = await send(
+              index,
+              { body },
+              "Invalid request body"
+            );
 
             expect(hooks).toBe(request ? "authorize,fetch" : "");
             const fields = request ? await parts(request) : [];

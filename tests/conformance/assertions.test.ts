@@ -159,7 +159,13 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
       for (const [sample, first] of Object.entries(samples)) {
         const input = { rule, repeated, sample };
         const v = repeated ? [first, first === "y" ? "x" : first] : first;
-        const { hooks, request } = await send(index, { body: { v } });
+
+        const { hooks, request } = await send(
+          index,
+          { body: { v } },
+          "Invalid request body"
+        );
+
         const fieldsSent = request ? await parts(request) : [];
 
         const state = {
@@ -189,7 +195,7 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
 
     for (const [index, v] of [[1, 2], "x", 1, ["x", 1]].entries()) {
       await expect(
-        send(index, { body: { v: file(0) } })
+        send(index, { body: { v: file(0) } }, "Invalid request body")
       ).resolves.toStrictEqual({ hooks: "" });
       const { request } = await send(index, { body: { v } });
       assert.isDefined(request);
@@ -231,9 +237,9 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
 
       for (const index of schemas.keys()) {
         for (const v of [["x"], [2]]) {
-          await expect(send(index, { body: { v } })).resolves.toStrictEqual({
-            hooks: "",
-          });
+          await expect(
+            send(index, { body: { v } }, "Invalid request body")
+          ).resolves.toStrictEqual({ hooks: "" });
         }
 
         const { request } = await send(index, { body: { v: [1] } });

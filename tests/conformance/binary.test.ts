@@ -389,9 +389,9 @@ describe("OpenAPI raw binary maxLength", () => {
       expect(fields.map((field) => [field.name, field.text])).toStrictEqual([
         ["v", v],
       ]);
-      await expect(send(1 - index, { body: { v } })).resolves.toStrictEqual({
-        hooks: "",
-      });
+      await expect(
+        send(1 - index, { body: { v } }, "Invalid request body")
+      ).resolves.toStrictEqual({ hooks: "" });
     }
   });
 
@@ -412,9 +412,9 @@ describe("OpenAPI raw binary maxLength", () => {
       assert.isDefined(request);
       expect(request.headers.get("Content-Type")).toBe(octets);
       await expect(request.bytes()).resolves.toStrictEqual(samples.Double);
-      await expect(send(index, { body: new Blob() })).resolves.toStrictEqual({
-        hooks: "",
-      });
+      await expect(
+        send(index, { body: new Blob() }, "Invalid request body")
+      ).resolves.toStrictEqual({ hooks: "" });
     }
   });
 

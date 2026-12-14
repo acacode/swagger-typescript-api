@@ -65,9 +65,9 @@ describe("Multipart field names in conditional references", () => {
         for (const index of plans.keys()) {
           for (const invalid of [value, numbers]) {
             const body = { [left]: invalid, [right]: invalid };
-            await expect(send(index, { body })).resolves.toStrictEqual({
-              hooks: "",
-            });
+            await expect(
+              send(index, { body }, "Invalid request body")
+            ).resolves.toStrictEqual({ hooks: "" });
           }
 
           for (const [scalar, repeated] of [

@@ -148,7 +148,13 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
           for (const pair of multiplicities) {
             const input = { scope, key, repeated, sample, pair };
             const body = { [name]: pair ? values : values[0] };
-            const { hooks, request } = await send(index, { body });
+
+            const { hooks, request } = await send(
+              index,
+              { body },
+              "Invalid request body"
+            );
+
             const fields = request ? await parts(request) : [];
 
             const state = {
@@ -195,9 +201,13 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
     );
 
     // null satisfies both patterns, but neither codec can be chosen safely.
-    await expect(send(2, { body: { pi: null } })).resolves.toStrictEqual({
-      hooks: "",
-    });
+    await expect(
+      send(
+        2,
+        { body: { pi: null } },
+        "Conflicting multipart representations for pi"
+      )
+    ).resolves.toStrictEqual({ hooks: "" });
 
     const calls = [
       { body: { x: "one" }, expected: [["Other", "FirstText", "Plain"]] },
