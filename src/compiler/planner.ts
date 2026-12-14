@@ -12,7 +12,12 @@ import type { Composition } from "./composition.ts";
 import { composition, containerHint } from "./composition.ts";
 import { invalidPattern, withChecks } from "./constraints.ts";
 import type { Context } from "./containers.ts";
-import { arrayType, objectType, untypedArrayBounds } from "./containers.ts";
+import {
+  arrayType,
+  remainingProperties,
+  objectType,
+  untypedArrayBounds,
+} from "./containers.ts";
 import { discriminatorBranches, sourceName } from "./discriminator.ts";
 import {
   acceptsAll,
@@ -643,7 +648,10 @@ export class Planner {
 
     const result = this.body(context, role === "base", reference);
 
-    return result === "unknown" ? unconstrained : result;
+    return remainingProperties(
+      result === "unknown" ? unconstrained : result,
+      context
+    );
   }
 
   declarations(): Declaration[] {

@@ -14,6 +14,7 @@ import { temporaryClientDirectory } from "../temporary.ts";
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const string = { type: "string" };
 const cat = { kind: "Cat", meow: 1 };
+
 const patterned = {
   properties: { foo: { type: "array", maxItems: 3 }, bar: { type: "array" } },
   patternProperties: { "f.o": { minItems: 2 } },
@@ -54,6 +55,46 @@ const cases: ConstraintCase[] = [
     schema: { ...ref("Closed"), properties: { prop1: string } },
     valid: {},
     invalid: { prop1: "match" },
+  },
+  {
+    name: "only successful anyOf branches when checking remaining properties",
+    schema: {
+      anyOf: [{ patternProperties: { "^x": { type: "integer" } } }, {}],
+      unevaluatedProperties: { type: "boolean" },
+    },
+    valid: { x: 1, xx: 2, other: true },
+    invalid: { x: 1, xx: false },
+  },
+  {
+    name: "required names and propertyNames without evaluating the values",
+    schema: {
+      allOf: [{ required: ["a"] }, { propertyNames: { enum: ["a"] } }],
+      unevaluatedProperties: string,
+    },
+    valid: { a: "a" },
+    invalid: { a: 1 },
+  },
+  {
+    name: "annotations from every successful branch at the same object",
+    schema: {
+      anyOf: [
+        { properties: { a: { properties: { c: true } } } },
+        { properties: { b: true } },
+      ],
+      unevaluatedProperties: false,
+    },
+    valid: { a: { c: true }, b: true },
+    invalid: { a: { c: true }, b: true, c: true },
+  },
+  {
+    name: "an explicit additionalProperties in a nested schema",
+    schema: {
+      properties: { a: string },
+      allOf: [{ additionalProperties: true }],
+      unevaluatedProperties: false,
+    },
+    valid: { a: "ok", b: 1 },
+    invalid: { a: false, b: 1 },
   },
   {
     name: "properties only when the value is an object",

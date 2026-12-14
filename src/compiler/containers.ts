@@ -199,10 +199,54 @@ function propertyPatterns({ graph, node, schema, lower, warn }: Context) {
   return patterns;
 }
 
+// Without an in-place applicator, both keywords check the same remaining keys.
+function fallbackKeyword(schema: Raw) {
+  const composed = [
+    "$ref",
+    "$dynamicRef",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "if",
+    "dependentSchemas",
+  ].some((key) => schema[key] !== undefined);
+
+  return !composed &&
+    schema["additionalProperties"] === undefined &&
+    schema["unevaluatedProperties"] !== undefined
+    ? "unevaluatedProperties"
+    : "additionalProperties";
+}
+
+export function remainingProperties(type: Expr, context: Context): Expr {
+  const { schema, graph, node } = context;
+
+  if (
+    schema["unevaluatedProperties"] === undefined ||
+    schema["additionalProperties"] !== undefined ||
+    fallbackKeyword(schema) === "unevaluatedProperties"
+  ) {
+    return type;
+  }
+
+  return {
+    kind: "checked",
+    type,
+    constraint: {
+      kind: "unevaluatedProperties",
+      schema: context.lower(
+        graph.child(node, "unevaluatedProperties"),
+        "Remaining"
+      ),
+    },
+  };
+}
+
 const objectKeys = (context: Context) => {
   const { graph, node, schema, rules } = context;
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
   const patterns = propertyPatterns(context);
+
   const expressions = patterns.map(({ source, type }) => ({
     pattern: new RegExp(source, "u"),
     type,
@@ -215,7 +259,8 @@ const objectKeys = (context: Context) => {
 
   const required = rules?.required ?? new Set(strings(schema["required"]));
 
-  const additional = schema["additionalProperties"];
+  const fallback = fallbackKeyword(schema);
+  const additional = schema[fallback];
   const keys = finite(graph, graph.child(node, "propertyNames"));
 
   const allowed = keys
@@ -231,6 +276,7 @@ const objectKeys = (context: Context) => {
   );
 
   const closed = additional === false && !patterns.length;
+
   const catchall =
     patterns.length > 0 || (additional !== undefined && additional !== false);
 
@@ -255,11 +301,14 @@ const objectKeys = (context: Context) => {
     required,
     allowed,
     additional,
+    fallback,
     closed,
     catchall,
     impossible:
       additional === false && missing.some((name) => !matches(name).length),
-    extraNames,
+    extras: [...extraNames, ...(allowed ?? [])].filter(
+      (name) => additional !== false || matches(name).length > 0
+    ),
     projected,
   };
 };
@@ -270,22 +319,18 @@ const propertyFields = (
   extra: Expr
 ): Field[] | undefined => {
   const { graph, node, direction, lower, rules } = context;
-  const { properties, required, allowed, additional, extraNames } = keys;
+  const { properties, required, allowed, additional } = keys;
   const fields: Field[] = [];
-
-  const extras = [...extraNames, ...(allowed ?? [])].filter(
-    (name) => extra !== "never" || keys.matches(name).length > 0
-  );
 
   const names = new Set([
     ...Object.keys(properties),
     ...keys.projected,
-    ...extras,
+    ...keys.extras,
   ]);
 
   for (const name of [...names].toSorted()) {
     const child = keys.projected.has(name)
-      ? graph.child(node, "additionalProperties")
+      ? graph.child(node, keys.fallback)
       : graph.child(node, "properties", name);
 
     const excluded = rules?.hidden.has(name) ?? hidden(child, graph, direction);
@@ -314,15 +359,16 @@ const propertyFields = (
       name,
       type,
       required: required.has(name),
+      ...(!matched.length && additional === undefined && { evaluated: false }),
       docs: annotation(child.value),
     });
   }
 
   if (fields.length === 0 && additional === undefined && !allowed) {
     // All fields are hidden in this direction. Other allOf branches may add keys.
-    for (const name of Object.keys(properties).toSorted()) {
-      fields.push({ name, type: "never", required: false });
-    }
+    return Object.keys(properties)
+      .toSorted()
+      .map((name) => ({ name, type: "never", required: false }));
   }
 
   return fields;
@@ -344,7 +390,7 @@ export const objectType = (context: Context): Expr => {
     additional === false
       ? "never"
       : lower(
-          graph.child(node, "additionalProperties"),
+          graph.child(node, keys.fallback),
           "Value",
           rules?.children.get(otherProperties)
         );
