@@ -116,7 +116,7 @@ function matchesSchema(
 
 // OAS 3.1 §4.4.2 omits type and contentEncoding for raw binary data.
 // A type tested by not or if does not declare the representation.
-function constrainedFile(graph: Graph, root: NodeRef) {
+function rawFile(graph: Graph, root: NodeRef, direction: Direction) {
   let constrained = false;
 
   for (const { schema } of schemaLayers(graph, root, "declarations")) {
@@ -138,7 +138,9 @@ function constrainedFile(graph: Graph, root: NodeRef) {
       conditional;
   }
 
-  return constrained;
+  // Uploads need a Blob check even without a size limit. Downloads
+  // already arrive as Blobs and can stay opaque unless constrained.
+  return direction === "input" || constrained;
 }
 
 export function binaryProjection(
@@ -147,7 +149,7 @@ export function binaryProjection(
   direction: Direction
 ) {
   if (graph.dialect === "3.1") {
-    if (constrainedFile(graph, root)) {
+    if (rawFile(graph, root, direction)) {
       return "raw";
     }
 
@@ -185,10 +187,7 @@ function supportsFileHint(type: string) {
 }
 
 export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
-  if (
-    isBinaryMediaType(type) &&
-    (graph.dialect !== "3.1" || schema.value !== undefined)
-  ) {
+  if (isBinaryMediaType(type)) {
     return { type, schema, binary: true };
   }
 
@@ -254,7 +253,7 @@ function jsonEvents(graph: Graph, root: NodeRef) {
 
 const responseMedia = (graph: Graph, item: Media): Media => {
   if (mediaType(item.type) !== "text/event-stream") {
-    return isBinaryMediaType(item.type) ? { ...item, binary: true } : item;
+    return item;
   }
 
   const { type, schema } = item;

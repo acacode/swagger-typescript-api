@@ -77,10 +77,6 @@ function payload(
     return build;
   }
 
-  if (media.binary === true && direction === "output") {
-    return () => f.createTypeReferenceNode("Blob");
-  }
-
   if (mediaType(media.type) === "multipart/form-data") {
     return () => f.createTypeReferenceNode("FormData");
   }
