@@ -157,7 +157,7 @@ impl State {
         any {
             {
                 require self.input == None;
-                any status in {200, 201, 422, 503},
+                any status in {200, 201, 299, 300, 422, 503},
                 first: Value,
                 last: Value,
                 variant: Variant {
@@ -174,9 +174,9 @@ impl State {
             Some(i) => self.status == i.status
             && self.ok == (i.status / 100 == 2)
             && (self.branch == Status200) == (i.status == 200)
-            && (self.branch == Status2XX) == (i.status == 201)
+            && (self.branch == Status2XX) == (i.status in {201, 299})
             && (self.branch == Status422) == (i.status == 422)
-            && (self.branch == Statusdefault) == (i.status == 503),
+            && (self.branch == Statusdefault) == (i.status in {300, 503}),
         }
     }
 
@@ -196,7 +196,7 @@ impl State {
                 let pair = i.first != Missing && i.last != Missing;
                 let absent = i.first == Missing && i.last == Missing;
                 let first = if i.first == Missing { i.last } else { i.first };
-                let repeated = i.status in {201, 422};
+                let repeated = i.status in {201, 299, 422};
                 let valid = match i.variant {
                     ContentType(_, syntax) => !(
                         syntax in {
@@ -216,7 +216,7 @@ impl State {
                     Untyped => i.variant == OtherMedia,
                     Invalid => i.variant != OtherMedia
                     && (!valid || (pair && !repeated) || (absent && i.status in {200, 422})),
-                    Omitted => valid && absent && i.status in {201, 503},
+                    Omitted => valid && absent && !(i.status in {200, 422}),
                     Scalar(v) => valid && !repeated && !pair && !absent && v == first,
                     Array(v) => valid
                     && repeated

@@ -125,7 +125,7 @@ impl State {
                         self.authorize(present)
                     },
                     self.applyCookies(),
-                    any status in {200, 201, 404},
+                    any status in {200, 201, 299, 300, 404},
                     revision: Revision,
                     value: Amount {
                         self.fetch(status, revision, value)
