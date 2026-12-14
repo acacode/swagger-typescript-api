@@ -17,9 +17,14 @@ import { runExample } from "./process.ts";
 
 type Reply = HttpCase<string, number, Decoded<string, unknown>>;
 
-async function download(content: JsonValue, response: Response) {
+async function download(
+  content: JsonValue,
+  response: Response,
+  schemas: JsonValue = {}
+) {
   const source = doc({
     openapi: "3.1.0",
+    components: { schemas },
     paths: {
       "/reports": {
         get: {
@@ -199,6 +204,81 @@ describe("Response representations", () => {
       expect(body).toMatchObject({ kind: "decoded", data: "example" });
     }
   );
+
+  it.each([
+    [{ type: "integer" }, "42", 42],
+    [{ type: "number" }, "-2.5e1", -25],
+    [{ type: "boolean" }, "false", false],
+    [{ type: "string" }, "false", "false"],
+    [{ type: ["integer", "string"] }, "42", "42"],
+    [
+      { $ref: "#/components/schemas/Count" },
+      "9223372036854775807",
+      9_223_372_036_854_775_807n,
+    ],
+  ] satisfies [JsonValue, string, unknown][])(
+    "decodes text for %j from %j",
+    async (schema, text, data) => {
+      const body = await download(
+        { "text/plain": { schema } },
+        new Response(text),
+        { Count: { type: "integer", format: "int64" } }
+      );
+
+      expect(body).toStrictEqual({
+        kind: "decoded",
+        contentType: "text/plain",
+        data,
+      });
+    }
+  );
+
+  it.each([
+    [{ type: "integer", minimum: 1 }, "0"],
+    [{ type: "integer" }, "3.14"],
+    [{ type: "integer" }, ""],
+    [{ type: "integer" }, "12x"],
+    [{ type: "integer", format: "int64" }, "9223372036854775808"],
+    [{ type: "boolean" }, "yes"],
+    [{ type: "object" }, "{}"],
+    [{ type: "array" }, "[1]"],
+  ] satisfies [JsonValue, string][])(
+    "rejects text for %j from %j",
+    async (schema, text) => {
+      const body = await download(
+        { "text/plain": { schema } },
+        new Response(text)
+      );
+
+      expect(body.kind).toBe("invalid");
+    }
+  );
+
+  it("keeps numeric strings as strings when the media type is JSON", async () => {
+    const body = await download(
+      { "application/json": { schema: { type: "integer" } } },
+      Response.json("42")
+    );
+
+    expect(body.kind).toBe("invalid");
+  });
+
+  it("propagates failures while reading a textual response", async () => {
+    const cause = new TypeError("Connection lost");
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.error(cause);
+      },
+    });
+
+    await expect(
+      download(
+        { "text/plain": { schema: { type: "integer" } } },
+        new Response(stream, { headers: { "Content-Type": "text/plain" } })
+      )
+    ).rejects.toBe(cause);
+  });
 
   it("validates multipart fields and preserves extra fields in the result", async () => {
     const form = new FormData();
