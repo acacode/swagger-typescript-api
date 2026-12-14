@@ -40,6 +40,8 @@ type Role = "model" | "base" | "enum";
 
 interface Pending {
   node: NodeRef;
+  input?: Expr;
+  output?: Expr;
   suggested: string;
   exact: boolean;
   role: Role;
@@ -198,11 +200,12 @@ export class Planner {
     node: NodeRef,
     name: string,
     role: Role = "model",
-    wire: Wire = "json"
+    wire: Wire = "json",
+    projection?: string
   ): Expr {
     const split = wire !== "json" && this.media.projected.has(node.id);
     const suffix = split ? `:${wire}` : "";
-    const id = `${node.id}\0${role}${suffix}`;
+    const id = projection ?? `${node.id}\0${role}${suffix}`;
     const suggested = modelName(split ? `${name}Multipart` : name);
 
     if (!this.pending.has(id)) {
@@ -211,7 +214,8 @@ export class Planner {
         suggested,
         role,
         wire,
-        exact: role === "model" && suggested === name,
+        exact:
+          projection === undefined && role === "model" && suggested === name,
       });
     }
 
@@ -316,14 +320,19 @@ export class Planner {
       return model;
     }
 
-    const projected = rules.projections.get(target.id);
+    const id = `${target.id}\0${wire}\0${rules.key}`;
+    const projected = rules.projections.get(id);
 
     if (projected !== undefined) {
       return projected;
     }
 
-    // Keep a back edge as a reference so unguarded cycles reach alias checking.
-    rules.projections.set(target.id, model);
+    // Name only a back edge. Each branch must recurse through its own constraints.
+    if (rules.projections.has(id)) {
+      return this.declare(target, `${name}Projected`, "model", wire, id);
+    }
+
+    rules.projections.set(id, undefined);
 
     const type = this.lower(
       target,
@@ -335,9 +344,16 @@ export class Planner {
       rules
     );
 
-    rules.projections.set(target.id, type);
+    const recursive = this.pending.get(id);
 
-    return type;
+    if (recursive) {
+      recursive[direction] = type;
+    }
+
+    const result: Expr = recursive ? { kind: "ref", id } : type;
+    rules.projections.set(id, result);
+
+    return result;
   }
 
   private finiteMembers({ node, schema, graph, rules }: Context) {
@@ -564,8 +580,13 @@ export class Planner {
         ...pending,
         id,
         output:
-          enumeration ?? this.lower(node, "output", suggested, wire, role),
-        input: enumeration ?? this.lower(node, "input", suggested, wire, role),
+          pending.output ??
+          enumeration ??
+          this.lower(node, "output", suggested, wire, role),
+        input:
+          pending.input ??
+          enumeration ??
+          this.lower(node, "input", suggested, wire, role),
       });
     }
 
