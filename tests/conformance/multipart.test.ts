@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
+import { bodyIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -312,7 +313,10 @@ describe("Multipart Encoding Objects", () => {
         const { hooks, request } = await send(
           index,
           { body },
-          rejection(dialect === "Oas30", row)
+          rejection(dialect === "Oas30", row),
+          sample === "ChangedItem"
+            ? bodyIssues(invalidType("string", field, 1, "x+"))
+            : undefined
         );
 
         const state = {

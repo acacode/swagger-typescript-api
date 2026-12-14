@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import swagger from "../../vendor/openapi/2.0.json" with { type: "json" };
+import { bodyIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -107,14 +108,25 @@ function argument({ at, input }: Example) {
   return { [at === "header" ? "headers" : at]: { id } };
 }
 
-function emptyRejection({ at, format }: Example) {
-  if (at === "Multipart" && format === "multi") {
-    return "Expected at least one multipart value for id";
+function rejection({ at, format, input }: Example) {
+  const empty = input === "RequiredEmpty" || input === "OptionalEmpty";
+
+  if (empty && at === "Multipart" && format === "multi") {
+    return { reason: "Expected at least one multipart value for id" };
   }
 
-  return at === "Multipart" || at === "UrlEncoded"
-    ? "Invalid request body"
-    : `Missing ${at} parameter id`;
+  if (input !== "RequiredEmpty") {
+    return {};
+  }
+
+  if (at === "Multipart" || at === "UrlEncoded") {
+    return {
+      reason: "Invalid request body",
+      inspect: bodyIssues(invalidType("array", "id")),
+    };
+  }
+
+  return { reason: `Missing ${at} parameter id` };
 }
 
 // Index all recognisable byte sequences without consulting the declaration.
@@ -266,11 +278,13 @@ describe("Swagger 2.0 collectionFormat", () => {
 
     for (const [index, example] of cases.entries()) {
       const { at } = example;
+      const { reason, inspect } = rejection(example);
 
       const { request, hooks } = await send(
         index,
         argument(example),
-        emptyRejection(example)
+        reason,
+        inspect
       );
 
       expect(hooks).toBe(request ? "authorize,fetch" : "");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
+import { bodyIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { transport } from "./transport.ts";
@@ -227,7 +228,10 @@ describe("generated URL-encoded request bodies", () => {
         const { hooks, request } = await send(
           index,
           { body },
-          "Invalid request body"
+          "Invalid request body",
+          input.sample === "LostKey"
+            ? bodyIssues(invalidType("string", name, "x+"))
+            : undefined
         );
 
         expect(hooks).toBe(request ? "authorize,fetch" : "");
