@@ -171,6 +171,19 @@ export function binaryProjection(
   return checked ? "binary" : "opaque";
 }
 
+// OAS 3.1, Considerations for File Uploads. Format cannot select an
+// encoding. Keep the explicit Blob representation for images (including
+// SVG) and ranges that can carry files, without overriding JSON or text.
+function supportsFileHint(type: string) {
+  const mime = mediaType(type);
+
+  if (mime.endsWith("/*")) {
+    return !mime.startsWith("text/");
+  }
+
+  return mime.startsWith("image/") && !isJsonMediaType(mime);
+}
+
 export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
   if (
     isBinaryMediaType(type) &&
@@ -185,7 +198,7 @@ export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
 
   const binary =
     graph.dialect === "3.1"
-      ? !isJsonMediaType(type) && matchesSchema(graph, schema, hasBinaryFormat)
+      ? supportsFileHint(type) && matchesSchema(graph, schema, hasBinaryFormat)
       : hasBinaryFormat(fields(follow(graph, schema, "schemas").node));
 
   return { type, schema, ...(binary && { binary }) };
