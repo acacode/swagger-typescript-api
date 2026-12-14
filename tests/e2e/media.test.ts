@@ -252,6 +252,93 @@ describe("Response representations", () => {
     );
   });
 
+  it("preserves nullable scalar mappings and validates raw bytes as Blob", async () => {
+    const count = { $ref: "#/components/schemas/Count" };
+
+    const content = {
+      "application/octet-stream": {
+        schema: { type: "string", nullable: true },
+      },
+      "image/png": { schema: { allOf: [count] } },
+      "application/json": { schema: count },
+    };
+
+    const source = doc({
+      openapi: "3.0.4",
+      components: {
+        schemas: { Count: { type: "integer", minimum: 1, nullable: true } },
+      },
+      paths: {
+        "/reports": {
+          post: {
+            operationId: "exchange",
+            requestBody: { required: true, content },
+            responses: { "200": { description: "Echo", content } },
+          },
+        },
+      },
+    });
+
+    const result = await pets({
+      source,
+      plugins: [
+        {
+          name: "files",
+          apiVersion: 1,
+          mapScalar({ type, direction, source: location }) {
+            return type === "string" && location.pointer.includes("/paths/")
+              ? {
+                  from: "@app/files",
+                  name: direction === "input" ? "Upload" : "Download",
+                }
+              : undefined;
+          },
+        },
+      ],
+    });
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+          import type { Upload, Download } from "@app/files";
+          type Input<T> = Extract<api.ExchangeInput, { contentType: T }>["body"];
+          type Output<T> = Extract<api.ExchangeResult["body"], { kind: "decoded", contentType: T }>["data"];
+          type Send = Assert<Equal<Input<"application/octet-stream">, Upload | null>>;
+          type Receive = Assert<Equal<Output<"application/octet-stream">, Download | null>>;
+          type Raw = Assert<Equal<Input<"image/png">, Blob | null>>;
+          type Json = Assert<Equal<Output<"application/json">, number | null>>;
+        `,
+        `declare module "@app/files" {
+          export interface Upload extends Blob { upload: true }
+          export interface Download extends Blob { download: true }
+        }`
+      )
+    ).resolves.toStrictEqual([]);
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+    await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+        import { createClient } from "./index.ts";
+        const { exchange } = createClient({
+          baseUrl: "https://reports.example",
+          fetch: async request => new Response(await request.arrayBuffer(), { headers: request.headers }),
+        }).reports;
+        for (const contentType of ["application/octet-stream", "image/png"]) {
+          await assert.rejects(exchange({ contentType, body: 1 }), /Invalid request body/);
+          const { body } = await exchange({ contentType, body: new Blob(["bytes"]) });
+          assert.equal(await body.data.text(), "bytes");
+        }
+        const json = body => exchange({ contentType: "application/json", body });
+        await assert.rejects(json(0), /Invalid request body/);
+        assert.equal((await json(1)).body.data, 1);
+      `
+    );
+  });
+
   it("uses a shared binary string as JSON text and as a raw file in OpenAPI 3.1", async () => {
     const value = { $ref: "#/components/schemas/BinaryText" };
 
