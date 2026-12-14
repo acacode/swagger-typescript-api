@@ -1,0 +1,199 @@
+// OpenAPI 3.1.2 §4.8.12.2.2 requires unchanged header values. Fetch §2.2.2
+// strips HTTP whitespace at the edges. Reject a lossy expansion, including
+// exposed Swagger TSV separators. JSON string content protects its payload.
+type Layout =
+    | Plain
+    | Nonempty
+    | Json
+    | First
+    | Last
+    | Exploded
+    | FirstTab
+    | LastTab
+
+type Sample =
+    | Blank
+    | Letter
+    | Space
+    | Tab
+    | Leading
+    | Trailing
+    | Interior
+    | Nonbreaking
+    | Return
+    | Line
+    | Broken
+    | Nul
+
+type Token =
+    | X
+    | K
+    | SP
+    | HT
+    | NBSP
+    | Invalid
+    | Comma
+    | Equals
+    | Quoted(Sample)
+
+type Hooks =
+    | Idle
+    | Rejected
+    | AuthorizeFetch
+
+struct Input {
+    layout: Layout,
+    sample: Sample,
+}
+
+impl Input {
+    fn expand(self) -> Seq<Token> {
+        let data = match self.sample {
+            Blank => [],
+            Letter => [X],
+            Space => [SP],
+            Tab => [HT],
+            Leading => [SP, X],
+            Trailing => [X, HT],
+            Interior => [X, SP, HT, X],
+            Nonbreaking => [NBSP],
+            Broken => [X, Invalid, X],
+            _ => [Invalid],
+        };
+        match self.layout {
+            Json => [Quoted(self.sample)],
+            First => data ++ [Comma, K],
+            Last => [K, Comma] ++ data,
+            FirstTab => data ++ [HT, K],
+            LastTab => [K, HT] ++ data,
+            Exploded => if data == [] { [K] } else { [K, Equals] ++ data },
+            _ => data,
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    hooks: Hooks,
+    wire: Option<Seq<Token>>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, hooks: Idle, wire: None }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.hooks == Idle;
+        let value = input.expand();
+        let last = value.len() - 1;
+        let reject = if value == [] {
+            input.layout == Nonempty
+        } else {
+            value[0] in {SP, HT}
+            || value[last] in {SP, HT}
+            || (input.sample in {Return, Line, Nul, Broken} && input.layout != Json)
+        };
+        State {
+            input: Some(input),
+            hooks: if reject { Rejected } else { AuthorizeFetch },
+            wire: if reject { None } else { Some(value) },
+        }
+    }
+
+    action reset(self) -> State {
+        require self.hooks != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.hooks == Idle;
+                any input: Input {
+                    self.run(input)
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn fidelity(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => {
+                let allowed = i.layout == Json
+                || match i.sample {
+                    Blank => i.layout in {Plain, First, Last, Exploded},
+                    Leading => i.layout in {Last, LastTab, Exploded},
+                    Trailing => i.layout in {First, FirstTab},
+                    Letter | Interior | Nonbreaking => true,
+                    _ => false,
+                };
+                if allowed {
+                    self.hooks == AuthorizeFetch && self.wire != None
+                } else {
+                    self.hooks == Rejected && self.wire == None
+                }
+            },
+        }
+    }
+
+    // Protected whitespace survives its neighbours and the whole field.
+    fn protected_bytes(self) -> Bool {
+        match self.wire {
+            None => true,
+            Some(w) => match self.input {
+                None => false,
+                Some(i) => {
+                    let start = if i.layout in {Last, LastTab, Exploded} { 2 } else { 0 };
+                    i.layout == Json
+                    || match i.sample {
+                        Interior => w[start + 1] == SP && w[start + 2] == HT,
+                        Leading => w[start] == SP,
+                        Trailing => w[start + 1] == HT,
+                        Nonbreaking => w[start] == NBSP,
+                        _ => true,
+                    }
+                },
+            },
+        }
+    }
+
+    fn delimiters(self) -> Bool {
+        match self.wire {
+            None => true,
+            Some(w) => match self.input {
+                None => false,
+                Some(i) => {
+                    let n = w.len();
+                    match i.layout {
+                        Json => w == [Quoted(i.sample)],
+                        First => w[n - 2] == Comma && w[n - 1] == K,
+                        Last => w[0] == K && w[1] == Comma,
+                        FirstTab => w[n - 2] == HT && w[n - 1] == K,
+                        LastTab => w[0] == K && w[1] == HT,
+                        Exploded => w[0] == K
+                        && (if i.sample == Blank { n == 1 } else { w[1] == Equals }),
+                        _ => (n == 0) == (i.sample == Blank),
+                    }
+                },
+            },
+        }
+    }
+}
+
+model headers {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::fidelity,
+        State::protected_bytes,
+        State::delimiters,
+    ];
+    deadlock = false;
+}
