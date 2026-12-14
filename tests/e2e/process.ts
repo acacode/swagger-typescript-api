@@ -7,7 +7,7 @@ import { text } from "node:stream/consumers";
 export async function execute(
   command: string,
   args: string[],
-  options: { cwd?: string } = {}
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}
 ) {
   const child = spawn(command, args, {
     ...options,
