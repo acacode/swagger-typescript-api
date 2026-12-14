@@ -1,12 +1,115 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import type { JsonValue } from "../../src/ir.ts";
 import { transport } from "./transport.ts";
 
 const text = { type: "string" };
 const list = { type: "array", items: text };
 const object = { type: "object", additionalProperties: text };
 
+const changed = () => vi.fn<() => number>(() => 0).mockReturnValueOnce(1);
+
 describe("generated parameter boundaries", () => {
+  it("validates the members captured for the wire before authorisation", async () => {
+    const id = { type: "integer", minimum: 1 };
+    const record = { type: "object", properties: { id }, required: ["id"] };
+
+    const send = await transport("3.1.2", [
+      {
+        suffix: "/{v}",
+        parameters: [
+          {
+            in: "path",
+            name: "v",
+            required: true,
+            schema: { type: "array", items: id, minItems: 2 },
+          },
+        ],
+      },
+      { parameters: [{ in: "header", name: "v", schema: record }] },
+      { parameters: [{ in: "cookie", name: "v", schema: record }] },
+      {
+        parameters: [
+          { in: "query", name: "v", schema: { type: "array", items: record } },
+        ],
+      },
+    ]);
+
+    const array = Object.defineProperty([1, 2], 0, { get: changed() });
+
+    const header = Object.defineProperty({}, "id", {
+      get: changed(),
+      enumerable: true,
+    });
+
+    const hidden = Object.defineProperty({ extra: "ok" }, "id", { value: 1 });
+
+    const inputs = [
+      { path: { v: array } },
+      { headers: { v: header } },
+      { cookies: { v: hidden } },
+    ];
+
+    for (const [index, input] of inputs.entries()) {
+      await expect(send(index, input)).resolves.toStrictEqual({ hooks: "" });
+    }
+
+    const toJSON = vi
+      .fn<() => { id: number }>(() => ({ id: 2 }))
+      .mockReturnValueOnce({ id: 0 });
+
+    const query = { v: [{ id: 1, toJSON }] };
+    await expect(send(3, { query })).resolves.toStrictEqual({ hooks: "" });
+    expect(toJSON).toHaveBeenCalledOnce();
+
+    const { request } = await send(3, { query });
+    expect(request?.url).toBe("https://wire.test/op3?v=%7B%22id%22%3A2%7D");
+    expect(toJSON).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["deepObject", "pipeDelimited", "spaceDelimited"])(
+    "checks dynamic %s shapes before expanding query and form fields",
+    async (style) => {
+      const options = { style, explode: style === "deepObject" };
+
+      const form = (media: string, v: JsonValue) => ({
+        requestBody: {
+          content: {
+            [media]: {
+              schema: { type: "object", properties: { v } },
+              encoding: { v: options },
+            },
+          },
+        },
+      });
+
+      const send = await transport("3.1.2", [
+        { parameters: [{ in: "query", name: "v", schema: {}, ...options }] },
+        form("application/x-www-form-urlencoded", {}),
+        form("multipart/form-data", { type: "object" }),
+      ]);
+
+      async function check(v: JsonValue, hooks: string) {
+        const inputs = [{ query: { v } }, { body: { v } }];
+
+        if (!Array.isArray(v)) {
+          inputs.push({ body: { v } });
+        }
+
+        for (const [index, input] of inputs.entries()) {
+          await expect(send(index, input)).resolves.toMatchObject({ hooks });
+        }
+      }
+
+      for (const v of ["x", { a: [1] }, { a: { b: 2 } }, [["a"]]]) {
+        await check(v, "");
+      }
+
+      await check(["a", "b"], style === "deepObject" ? "" : "authorize,fetch");
+      await check({ a: 1, b: false }, "authorize,fetch");
+    }
+  );
+
   it("omits the equals sign only for empty matrix values", async () => {
     const matrix = { in: "path", name: "id", required: true, style: "matrix" };
 
