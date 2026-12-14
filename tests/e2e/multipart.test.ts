@@ -380,6 +380,67 @@ describe("OpenAPI multipart representations", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("projects raw dictionaries and decodes dynamic fields by their schema", async () => {
+    const files = { type: "array", items: {} };
+
+    const schema = {
+      type: "object",
+      patternProperties: { "^b": files, "^i": numbers },
+      required: ["bin", "ids", "extra"],
+      unevaluatedProperties: files,
+    };
+
+    const result = await pets({
+      source: operation({ schema }, { schema }, "3.1.2"),
+    });
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      const body:api.SubmitInput["body"]={bin:[new Blob()],ids:[42],extra:[new Blob()]};
+      // @ts-expect-error A matching raw pattern requires Blob elements.
+      const badPattern:api.SubmitInput["body"]={...body,bin:["x"]};
+      // @ts-expect-error The remaining fields also carry raw bytes.
+      const badRest:api.SubmitInput["body"]={...body,extra:[1]};
+      const reply=await api.createClient().files.submit({body});
+      if(reply.match==="200" && reply.body.kind==="decoded"){
+        const files:Blob[]=reply.body.data.bin;
+        const rest:Blob[]=reply.body.data.extra;
+      }
+    `
+      )
+    ).resolves.toStrictEqual([]);
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import {createClient} from "./index.ts";
+      const bytes = data => new File([Uint8Array.from(data)], "file.bin");
+      const client = createClient({baseUrl:"https://example.test",fetch:async () => {
+        const form = new FormData();
+        form.append("bin", bytes([0,255]));
+        form.append("ids","2");
+        form.append("extra",bytes([128]));
+        form.append("bin", bytes([13,10]));
+        return new Response(form);
+      }});
+      const {body} = await client.files.submit({body:{bin:[bytes([9])],ids:[3],extra:[bytes([8])]}});
+      assert.equal(body.kind,"decoded");
+      assert.deepEqual(body.data.ids,[2]);
+      const values = async files => Promise.all(files.map(async file=>[...await file.bytes()]));
+      assert.deepEqual(await values(body.data.bin),[[0,255],[13,10]]);
+      assert.deepEqual(await values(body.data.extra),[[128]]);
+      console.log("ok");
+    `
+    );
+
+    expect(stdout.trim()).toBe("ok");
+  });
+
   it("decodes a typed dictionary and ignores request-only encoding on responses", async () => {
     const schema = { type: "object", additionalProperties: numbers };
 
