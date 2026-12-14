@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import { generateApi, writeFiles } from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
+import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -28,6 +29,7 @@ const generate = async (openapi: string) =>
       },
       security: [{ key: [] }],
       paths: {
+        "/odd": { post: upload("odd", { "x%|`/*": {} }) },
         "/image": { post: upload("image", { "image/*": {} }) },
         "/parts": {
           post: upload("parts", {
@@ -66,6 +68,7 @@ describe("Request media ranges", () => {
       consumerDiagnostics(
         await generate("3.1.2"),
         `
+          const odd: api.OddInput = { contentType: "x%|\u0060/png", body: new Blob() };
           const implicit: api.ImageInput = { body: new Blob() };
           const explicit: api.ImageInput = { contentType: "image/png", body: new Blob() };
           const selected: api.FileInput = { contentType: "video/mp4", body: new Blob() };
@@ -188,3 +191,105 @@ describe("Request media ranges", () => {
     }
   );
 });
+
+describe.each(["3.0.4", "3.1.2"] as const)(
+  "Request media syntax in %s",
+  (openapi) => {
+    const content = (contentType: string) => ({
+      "multipart/form-data": {
+        schema: { type: "object", properties: { file: binary(openapi) } },
+        encoding: { file: { contentType } },
+      },
+    });
+
+    it("checks each ASCII token character, qdtext and quoted-pair before authorisation", async () => {
+      const punctuation = "!#$%&'+-.^_\u0060|~";
+      const fixed = `application/x${punctuation}`;
+
+      const send = await transport(openapi, [
+        { requestBody: { content: { "*/*": {} } } },
+        { requestBody: { content: { [fixed]: {} } } },
+      ]);
+
+      const body = new Blob(["data"]);
+      const declared = await send(1, { body });
+      expect(declared.request?.headers.get("Content-Type")).toBe(fixed);
+
+      const check = async (contentType: string, valid: boolean) => {
+        const { hooks, request } = await send(0, { body, contentType });
+        assert.strictEqual(hooks, valid ? "authorize,fetch" : "", contentType);
+        expect(request?.headers.get("Content-Type")).toBe(
+          valid ? contentType : undefined
+        );
+        const text = await request?.text();
+        expect(text).toBe(valid ? "data" : undefined);
+      };
+
+      for (let code = 0; code <= 256; code += 1) {
+        const char = String.fromCodePoint(code);
+        const token = punctuation.includes(char) || /[A-Za-z0-9]/u.test(char);
+
+        const quoted =
+          code === 9 || (code >= 32 && code !== 127 && code <= 255);
+
+        await check(`${char}x/plain`, token);
+        await check(`image/a${char}z`, token);
+        await check(
+          `image/png;v="${char}"`,
+          quoted && char !== '"' && char !== "\\"
+        );
+        await check(`image/png;v="\\${char}"`, quoted);
+      }
+    });
+
+    it("keeps quoted commas and escaped quotes inside one encoding choice", async () => {
+      const type = 'image/png;note="a\\",b\\\\;c";v=""';
+
+      const send = await transport(openapi, [
+        { requestBody: { content: content(type) } },
+        { requestBody: { content: content(`${type}, image/gif`) } },
+      ]);
+
+      for (const [index, mime] of [
+        [0, ""],
+        [1, type],
+        [1, "image/gif"],
+      ] as const) {
+        const file = new Blob(["bytes"], { type: mime });
+        const { request } = await send(index, { body: { file } });
+        assert.isDefined(request);
+        const fields = await parts(request);
+        expect(
+          fields.map((part) => [part.headers["content-type"], part.text])
+        ).toStrictEqual([[mime || type, "bytes"]]);
+      }
+    });
+
+    it.each([
+      "image/png;bad",
+      "image/png;v=1;V=2",
+      'image/png;v="a"b',
+      "image/*x",
+      "*/png",
+      "image/png,",
+    ])("diagnoses malformed encoding %s at its declaration", async (value) => {
+      const source = doc({
+        openapi,
+        paths: { "/upload": { post: upload("upload", content(value)) } },
+      });
+
+      await expect(generateApi({ source })).resolves.toMatchObject({
+        ok: false,
+        diagnostics: [
+          {
+            code: "INPUT_MULTIPART",
+            source: {
+              pointer:
+                "/paths/~1upload/post/requestBody/content/multipart~1form-data/encoding/file/contentType",
+            },
+          },
+        ],
+      });
+    });
+  }
+);
