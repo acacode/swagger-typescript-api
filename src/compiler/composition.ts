@@ -46,6 +46,7 @@ export const usesInt64 = (graph: Graph, root: NodeRef) =>
 
 export interface Composition {
   key: string;
+  shared: boolean;
   int64: boolean;
   declared: Set<string>;
   required: Set<string>;
@@ -167,6 +168,14 @@ export function composition(
 
     for (const node of nodes) {
       for (const layer of conjuncts(graph, node)) {
+        // A bare reference contributes no constraints of its own to this scope.
+        if (
+          isString(layer.schema["$ref"]) &&
+          Object.keys(layer.schema).length === 1
+        ) {
+          continue;
+        }
+
         layers.set(layer.node.id, layer);
       }
     }
@@ -175,6 +184,8 @@ export function composition(
     const known = scopes.get(key);
 
     if (known) {
+      known.shared = true;
+
       return known;
     }
 
@@ -187,13 +198,14 @@ export function composition(
     const result: Composition = {
       ...rules,
       key,
+      shared: false,
       children: new Map(),
       projections: new Map(),
     };
 
     scopes.set(key, result);
 
-    if (rules.int64 || (nodes.length === 1 && projectKeys)) {
+    if (rules.int64 || projectKeys) {
       needed.add(result);
     }
 
