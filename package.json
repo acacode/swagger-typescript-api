@@ -44,6 +44,7 @@
     "test": "vitest run --exclude 'tests/pack/**'",
     "test:models": "spock fmt --check && spock check --exact --no-gpu --no-cache --ignore-expect && spock prove --no-cache",
     "test:pack": "vitest run tests/pack",
+    "test:tear": "tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 1879",
     "docs": "docs7 dev ./docs"
   },
   "dependencies": {
@@ -54,6 +55,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@anomaly/tear": "0.3.1",
     "@arethetypeswrong/cli": "0.18.6",
     "@changesets/changelog-github": "2.0.1",
     "@changesets/cli": "3.2.0",
@@ -68,6 +70,7 @@
     "oxlint-tsgolint": "7.0.2009",
     "publint": "0.3.25",
     "spock-cli": "0.17.0",
+    "tear-spock": "0.17.0",
     "ultracite": "8.3.2",
     "vitest": "5.1.2",
     "vitest-spock": "0.17.0",

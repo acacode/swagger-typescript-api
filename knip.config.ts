@@ -3,7 +3,7 @@ import type { KnipConfig } from "knip";
 const modules = "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}";
 
 export default {
-  entry: ["tests/pack/consumer.ts"],
+  entry: ["tests/pack/consumer.ts", "tests/conformance/publication.tear.ts"],
   // Bun evaluates the asset macros while bundling the two entry points.
   project: [`${modules}!`, `tests/${modules}`, "src/assets.ts"],
   includeEntryExports: true,
