@@ -195,9 +195,12 @@ describe("Request media ranges", () => {
 describe.each(["3.0.4", "3.1.2"] as const)(
   "Request media syntax in %s",
   (openapi) => {
-    const content = (contentType: string) => ({
+    const content = (
+      contentType: string,
+      file: JsonValue = binary(openapi)
+    ) => ({
       "multipart/form-data": {
-        schema: { type: "object", properties: { file: binary(openapi) } },
+        schema: { type: "object", properties: { file } },
         encoding: { file: { contentType } },
       },
     });
@@ -265,31 +268,71 @@ describe.each(["3.0.4", "3.1.2"] as const)(
       }
     });
 
-    it.each([
-      "image/png;bad",
-      "image/png;v=1;V=2",
-      'image/png;v="a"b',
-      "image/*x",
-      "*/png",
-      "image/png,",
-    ])("diagnoses malformed encoding %s at its declaration", async (value) => {
-      const source = doc({
-        openapi,
-        paths: { "/upload": { post: upload("upload", content(value)) } },
-      });
+    it("accepts case-insensitive charset and representable file alternatives", async () => {
+      const text = content("Text/Plain; CHARSET=UTF-8", { type: "string" });
+      const types = content("image/png;note=Hi, image/gif");
 
-      await expect(generateApi({ source })).resolves.toMatchObject({
-        ok: false,
-        diagnostics: [
-          {
-            code: "INPUT_MULTIPART",
-            source: {
-              pointer:
-                "/paths/~1upload/post/requestBody/content/multipart~1form-data/encoding/file/contentType",
-            },
-          },
-        ],
-      });
+      const send = await transport(openapi, [
+        { requestBody: { content: text } },
+        { requestBody: { content: types } },
+      ]);
+
+      for (const [index, value, expected] of [
+        [0, "data", "text/plain;charset=utf-8"],
+        [1, new Blob(["data"], { type: "image/gif" }), "image/gif"],
+      ] as const) {
+        const { request } = await send(index, { body: { file: value } });
+        assert.isDefined(request);
+        const fields = await parts(request);
+        expect(
+          fields.map((part) => part.headers["content-type"])
+        ).toStrictEqual([expected]);
+      }
+
+      for (const type of ["", "image/png;note=hi"]) {
+        const file = new Blob(["data"], { type });
+        const { hooks } = await send(1, { body: { file } });
+        expect(hooks).toBe("");
+      }
     });
+
+    it.each([
+      ["image/png;bad"],
+      ["image/png;v=1;V=2"],
+      ['image/png;v="a"b'],
+      ["image/*x"],
+      ["*/png"],
+      ["image/png,"],
+      ['image/png;note="Hi!"'],
+      ["image/*;v=A, image/png;note=Hi"],
+      ["text/csv;version=V1", { type: "string" }],
+      [
+        'application/vnd.a+json;profile="https://example.org/Profiles/Pet"',
+        { type: "object" },
+      ],
+    ] satisfies [string, JsonValue?][])(
+      "diagnoses invalid or unsupported encoding %s at its declaration",
+      async (...[value, file]) => {
+        const source = doc({
+          openapi,
+          paths: {
+            "/upload": { post: upload("upload", content(value, file)) },
+          },
+        });
+
+        await expect(generateApi({ source })).resolves.toMatchObject({
+          ok: false,
+          diagnostics: [
+            {
+              code: "INPUT_MULTIPART",
+              source: {
+                pointer:
+                  "/paths/~1upload/post/requestBody/content/multipart~1form-data/encoding/file/contentType",
+              },
+            },
+          ],
+        });
+      }
+    );
   }
 );
