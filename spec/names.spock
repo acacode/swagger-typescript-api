@@ -1,11 +1,13 @@
 // OAS 3.0.4 and 3.1.2 Encoding multipart Media Types, RFC 7578 §§4.2–3, 5.2.
 // Files pairs repeated files with text. Under the OAS 3.1.2 Encoding Object
 // and Appendix C, Mixed pairs an exploded array with an exploded map and
-// Members takes both fields from one exploded map.
+// Members takes both fields from one exploded map. Packed puts both
+// entries in a single comma-delimited part (form, explode false).
 type Layout =
     | Files
     | Mixed
     | Members
+    | Packed
 
 type Order =
     | Left
@@ -46,23 +48,26 @@ struct Input {
 
 // FormData.append takes USVString. Fetch extracts FormData with UTF-8 and
 // HTML §4.10.22.8 normalises name line breaks before escaping CR, LF and ".
-fn wire(key: Name) -> Name {
+// Inside a packed value line breaks are normalised but never escaped.
+fn wire(layout: Layout, key: Name) -> Name {
     match key {
-        Quote => PercentQuote,
-        Cr | Lf | CrLf => PercentBreak,
+        Quote => if layout == Packed { Quote } else { PercentQuote },
+        Cr | Lf | CrLf => if layout == Packed { CrLf } else { PercentBreak },
         High | Low => Replacement,
         _ => key,
     }
 }
 
-// Invert the legal header spellings independently of the transition.
-// The right input always uses a literal wire spelling.
-fn represents(literal: Name, raw: Name) -> Bool {
+// Invert the legal header and value spellings independently of the transition.
+fn represents(layout: Layout, literal: Name, raw: Name) -> Bool {
+    let packed = layout == Packed;
     match literal {
-        PercentQuote => raw in {Quote, PercentQuote},
-        PercentBreak => raw in {Cr, Lf, CrLf, PercentBreak},
+        Quote => packed && raw == Quote,
+        CrLf => packed && raw in {Cr, Lf, CrLf},
+        PercentQuote => raw == PercentQuote || (!packed && raw == Quote),
+        PercentBreak => raw == PercentBreak || (!packed && raw in {Cr, Lf, CrLf}),
         Replacement => raw in {High, Low, Replacement},
-        Quote | Cr | Lf | CrLf | High | Low => false,
+        Cr | Lf | High | Low => false,
         _ => literal == raw,
     }
 }
@@ -71,7 +76,8 @@ struct State {
     input: Option<Input>,
     auth: Bool,
     sent: Bool,
-    parts: Seq<(Name, Payload)>,
+    // Physical parts, or the individual pairs in the one Packed part.
+    entries: Seq<(Name, Payload)>,
 }
 
 impl State {
@@ -80,33 +86,33 @@ impl State {
     }
 
     fn initial() -> State {
-        State { input: None, auth: false, sent: false, parts: [] }
+        State { input: None, auth: false, sent: false, entries: [] }
     }
 
     action run(self, input: Input) -> State {
         require self.input == None;
-        let a = wire(input.a);
-        let b = wire(input.b);
+        let a = wire(input.layout, input.a);
+        let b = wire(input.layout, input.b);
         let left = if input.order == Right {
             []
         } else {
             match input.layout {
                 Files => [(a, FirstFile), (a, SecondFile)],
                 Mixed => [(a, Blank), (a, Lines)],
-                Members => [(a, Blank)],
+                Members | Packed => [(a, Blank)],
             }
         };
         let right = if input.order == Left { [] } else { [(b, Text)] };
         // Client policy: distinct submitted fields must not alias on the wire.
         let sent = left == [] || right == [] || a != b;
-        let parts = if !sent {
+        let entries = if !sent {
             []
         } else if input.order == Reverse {
             right ++ left
         } else {
             left ++ right
         };
-        State { input: Some(input), auth: sent, sent, parts }
+        State { input: Some(input), auth: sent, sent, entries }
     }
 
     action reset(self) -> State {
@@ -132,11 +138,15 @@ impl State {
                     (Low, Replacement),
                     (Astral, Replacement),
                     (Space, Space),
+                    (Cr, Lf),
+                    (Cr, CrLf),
+                    (Lf, CrLf),
                 } {
                     let (a, b) = pair;
                     require a != b || layout == Mixed;
                     // Lone surrogates are runtime map keys, never schema names.
-                    require !(a in {High, Low}) || layout == Members;
+                    require !(a in {High, Low}) || layout in {Members, Packed};
+                    require !(b in {Lf, CrLf}) || layout == Packed;
                     self.run(Input { layout, a, b, order })
                 }
             },
@@ -146,12 +156,14 @@ impl State {
 
     fn authorisation(self) -> Bool {
         self.auth == self.sent
-        && (!self.sent ==> self.parts == [])
+        && (!self.sent ==> self.entries == [])
         && match self.input {
             None => !self.auth,
             Some(i) => {
                 let both = i.order in {Forward, Reverse};
-                !self.auth == (both && represents(i.b, i.a))
+                // Only the packed CR/LF pair has a non-literal right name.
+                let right = if i.b == Lf { CrLf } else { i.b };
+                !self.auth == (both && represents(i.layout, right, i.a))
             },
         }
     }
@@ -160,23 +172,34 @@ impl State {
         match self.input {
             None => true,
             Some(i) => {
-                let width = if i.order == Right { 0 } else if i.layout == Members { 1 } else { 2 };
+                let width = if i.order == Right {
+                    0
+                } else if i.layout in {Members, Packed} {
+                    1
+                } else {
+                    2
+                };
                 let offset = if i.order == Reverse { 1 } else { 0 };
                 let first = if i.layout == Files { FirstFile } else { Blank };
                 let second = if i.layout == Files { SecondFile } else { Lines };
                 let right = if i.order == Reverse { 0 } else { width };
                 self.sent
                 ==> (
-                    self.parts.len() == width + (if i.order == Left { 0 } else { 1 })
+                    self.entries.len() == width + (if i.order == Left { 0 } else { 1 })
                     && (
                         width > 0
-                        ==> self.parts[offset].1 == first && represents(self.parts[offset].0, i.a)
+                        ==> self.entries[offset].1 == first
+                        && represents(i.layout, self.entries[offset].0, i.a)
                     )
-                    && (width == 2 ==> self.parts[offset + 1] == (self.parts[offset].0, second))
-                    && (i.order != Left ==> self.parts[right] == (i.b, Text))
+                    && (width == 2 ==> self.entries[offset + 1] == (self.entries[offset].0, second))
+                    && (
+                        i.order != Left
+                        ==> self.entries[right].1 == Text
+                        && represents(i.layout, self.entries[right].0, i.b)
+                    )
                     && (
                         i.order in {Forward, Reverse}
-                        ==> self.parts[offset].0 != self.parts[right].0
+                        ==> self.entries[offset].0 != self.entries[right].0
                     )
                 )
             },
