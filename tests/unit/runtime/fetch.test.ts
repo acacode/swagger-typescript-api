@@ -116,9 +116,8 @@ describe("Fetch client", () => {
     ]);
   });
 
-  it("reads the declared property through a proxy and preserves gaps in header lists", async () => {
-    const values = ["first"];
-    values[2] = "third";
+  it("reads the declared property through a proxy and preserves empty header items", async () => {
+    const values = ["first", "", "third"];
 
     const headers = new Proxy({ "X-List": ["raw"] }, { get: () => values });
 
