@@ -65,6 +65,42 @@ describe("Generated object key validation", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("warns about invalid patterns without widening dictionary types", async () => {
+    const dictionary = { type: "object", additionalProperties: integer };
+
+    const schemas = {
+      Model: {
+        type: "object",
+        allOf: [
+          {
+            ...dictionary,
+            patternProperties: { "[": { ...integer, format: "int64" } },
+          },
+          dictionary,
+        ],
+      },
+    };
+
+    const source = doc({ openapi: "3.1.0", components: { schemas } });
+    const result = await pets({ source, client: false });
+
+    const warning = result.diagnostics.find(({ message }) =>
+      message.includes('patternProperties key "["')
+    );
+
+    expect(warning?.severity).toBe("warning");
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const value: api.Model[string];
+      const count: number = value;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("combines patterns per name and discards all names from a failed branch", async () => {
     const schemas = {
       Patterns: {
