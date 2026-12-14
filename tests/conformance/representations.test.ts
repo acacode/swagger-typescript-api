@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
+import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -105,6 +106,28 @@ function samples(flag: boolean, alternative: JsonValue) {
   ] as const;
 }
 
+function rejection(
+  { source }: ReturnType<typeof samples>[number],
+  target: string,
+  type: string
+) {
+  if (source === "Direct") {
+    return [] as const;
+  }
+
+  // A matching projection can still change the media type or part count.
+  if (source !== "Malformed" && source.Projected === target) {
+    return ["Multipart representation changed for x"] as const;
+  }
+
+  const issue =
+    target === "Record" && source === "Malformed"
+      ? invalidType("number", "x", "id")
+      : invalidType(type, "x");
+
+  return ["Invalid request body", bodyIssues(objectUnion(issue))] as const;
+}
+
 function submission(
   flag: boolean,
   { source, value }: ReturnType<typeof samples>[number]
@@ -152,6 +175,7 @@ describe("Multipart representations after JSON serialisation", () => {
       ([alternative, { schema, value }]) =>
         Object.entries(encodings).map(([encoding, options]) => ({
           alternative,
+          type: schema.type,
           value,
           encoding,
           ...operation(schema, options),
@@ -162,24 +186,25 @@ describe("Multipart representations after JSON serialisation", () => {
     const send = await transport("3.1.2", plans);
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
-    for (const [index, { alternative, value, encoding }] of plans.entries()) {
+    for (const [index, plan] of plans.entries()) {
+      const { alternative, value, encoding } = plan;
+
       for (const flag of [true, false]) {
         for (const sample of samples(flag, value)) {
           const input = { alternative, encoding, flag, source: sample.source };
           const { body, reads, calls } = submission(flag, sample);
-          // A matching projection can still change the media type or part count.
-          const target = flag ? "Record" : alternative;
 
-          const matches =
-            sample.source !== "Direct" &&
-            sample.source !== "Malformed" &&
-            sample.source.Projected === target;
+          const [reason, inspect] = flag
+            ? rejection(sample, "Record", record.type)
+            : rejection(sample, alternative, plan.type);
 
-          const reason = matches
-            ? "Multipart representation changed for x"
-            : "Invalid request body";
+          const { hooks, request } = await send(
+            index,
+            { body },
+            reason,
+            inspect
+          );
 
-          const { hooks, request } = await send(index, { body }, reason);
           expect(reads).toStrictEqual({
             meta: 1,
             x: 1,
