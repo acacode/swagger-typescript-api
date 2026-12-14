@@ -1,0 +1,162 @@
+// JSON Schema Core 2020-12 §§10.3.2.1–3, 11.3. These are the equivalence
+// classes of field names under properties and three disjoint pattern groups.
+// The last group has two overlapping expressions. All conjuncts must succeed.
+type Key =
+    | Named
+    | Numeric
+    | Upload
+    | Structured
+    | Twice
+    | NamedMatch
+    | Other
+
+type Scope =
+    | Local
+    | Remaining
+    | Referenced
+
+type Sample =
+    | Integer
+    | Record
+    | File
+    | Text
+
+// OAS 3.1.2, Encoding Object, default content types and Encoding multipart
+// Media Types. Fetch omits Content-Type for a plain FormData string.
+// The client requires a Blob for raw fields and validates before authorisation.
+type Header =
+    | Plain
+    | Json
+    | Octets
+
+type Payload =
+    | Zero
+    | Negative
+    | FirstRecord
+    | SecondRecord
+    | FirstFile
+    | SecondFile
+    | FirstText
+    | SecondText
+
+struct Input {
+    scope: Scope,
+    key: Key,
+    repeated: Bool,
+    sample: Sample,
+    pair: Bool,
+}
+
+fn field(scope: Scope, key: Key) -> Sample {
+    match key {
+        Named | Numeric => Integer,
+        Upload => File,
+        Structured | Twice | NamedMatch => Record,
+        Other => match scope {
+            Local => Integer,
+            Remaining => File,
+            Referenced => Record,
+        },
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    auth: Bool,
+    sent: Bool,
+    parts: Seq<(Key, Payload, Header)>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, auth: false, sent: false, parts: [] }
+    }
+
+    action run(self, input: Input) -> State {
+        require self.input == None;
+        let kind = field(input.scope, input.key);
+        let valid = input.sample == kind && input.repeated == input.pair;
+        let (first, second, header) = match input.sample {
+            Integer => (Zero, Negative, Plain),
+            Record => (FirstRecord, SecondRecord, Json),
+            File => (FirstFile, SecondFile, Octets),
+            Text => (FirstText, SecondText, Plain),
+        };
+        let parts = if !valid {
+            []
+        } else if input.pair {
+            [(input.key, first, header), (input.key, second, header)]
+        } else {
+            [(input.key, first, header)]
+        };
+        State { input: Some(input), auth: valid, sent: valid, parts }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.input == None;
+                any scope: Scope,
+                key: Key,
+                repeated: Bool,
+                sample: Sample,
+                pair: Bool {
+                    self.run(Input { scope, key, repeated, sample, pair })
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn authorisation(self) -> Bool {
+        self.auth == self.sent
+        && match self.input {
+            None => !self.auth,
+            Some(i) => {
+                let raw = i.key == Upload || (i.key == Other && i.scope == Remaining);
+                let numeric = i.key in {Named, Numeric} || (i.key == Other && i.scope == Local);
+                self.auth == (
+                    i.repeated == i.pair && i.sample != Text && (i.sample == File) == raw
+                    && (i.sample == Integer) == numeric
+                )
+            },
+        }
+    }
+
+    fn parts_in_order(self) -> Bool {
+        (!self.sent ==> self.parts.len() == 0)
+        && match self.input {
+            None => true,
+            Some(i) => self.sent
+            ==> (
+                self.parts.len() == (if i.repeated { 2 } else { 1 })
+                && all j in 0..self.parts.len() {
+                    let (name, bytes, header) = self.parts[j];
+                    name == i.key
+                    && (header == Octets) == (i.sample == File)
+                    && (header == Json) == (i.sample == Record)
+                    && (bytes in {FirstFile, FirstRecord, Zero}) == (j == 0)
+                }
+            ),
+        }
+    }
+}
+
+model fields {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::authorisation,
+        State::parts_in_order,
+    ];
+    deadlock = false;
+}
