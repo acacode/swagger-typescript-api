@@ -2,8 +2,9 @@ import * as z from "zod";
 
 import type { Plugin, ScalarView } from "../api/contracts.ts";
 import { callPlugin, validIdentifier } from "../api/plugins.ts";
-import type { Direction, NodeRef } from "../ir.ts";
+import type { Graph } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
+import type { Context } from "./containers.ts";
 import type { Expr, External, Scalar } from "./types.ts";
 
 const importedScalar = z.object({
@@ -11,22 +12,28 @@ const importedScalar = z.object({
   from: z.string().refine((from) => from.trim() !== "" && !from.includes("\0")),
 });
 
-const baseType = (type: string, format: string): Scalar => {
-  if (
-    type === "file" ||
-    (type === "string" && (format === "binary" || format === "file"))
-  ) {
-    return "Blob";
-  }
-
+const baseType = (
+  type: string,
+  format: string,
+  dialect: Graph["dialect"]
+): Scalar => {
   switch (type) {
+    case "file": {
+      return "Blob";
+    }
+
+    case "string": {
+      return dialect !== "3.1" && (format === "binary" || format === "file")
+        ? "Blob"
+        : "string";
+    }
+
     case "integer": {
       return format === "int64" ? "int64" : "integer";
     }
 
     case "number":
-    case "boolean":
-    case "string": {
+    case "boolean": {
       return type;
     }
 
@@ -39,12 +46,11 @@ const baseType = (type: string, format: string): Scalar => {
 export const mapScalar = (
   plugins: readonly Plugin[],
   imports: Map<string, External>,
-  node: NodeRef,
+  { node, graph, direction }: Context,
   type: string,
-  format: string,
-  direction: Direction
-): Expr => {
-  const original = baseType(type, format);
+  format: string
+): Scalar | Extract<Expr, { kind: "mapped" }> => {
+  const original = baseType(type, format, graph.dialect);
 
   const source = Object.freeze({ ...node.location });
 

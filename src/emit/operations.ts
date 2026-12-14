@@ -79,7 +79,7 @@ function payload(
   }
 
   return media.schema
-    ? compiler.type(media.schema, direction, hint, compiler.forms.has(media))
+    ? compiler.type(media.schema, direction, hint, media)
     : unknownType;
 }
 

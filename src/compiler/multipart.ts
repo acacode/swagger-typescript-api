@@ -156,13 +156,6 @@ function arrayItems(graph: Graph, entries: Layer[]) {
   });
 }
 
-export function legacyFileFormat(graph: Graph, schema: Raw) {
-  return (
-    graph.dialect === "3.1" &&
-    (schema["format"] === "binary" || schema["format"] === "file")
-  );
-}
-
 function swaggerArray(part: Part, format: Raw[string] | undefined): Part {
   if (format === "multi") {
     return part;
@@ -227,17 +220,14 @@ export function multipartModels({ graph, operations }: ApiModel) {
       const source = items[0]?.node ?? root;
       const kind = representation(graph, items, type, source);
       const part: Part = { kind, ...(repeated && { repeated }) };
-      const raw = graph.dialect === "3.1" && kind === "binary";
 
-      if (raw || items.some(({ schema }) => legacyFileFormat(graph, schema))) {
+      if (graph.dialect === "3.1" && kind === "binary") {
         for (const { node } of [...form, ...fieldsOfValue, ...items]) {
           projected.add(node.id);
         }
 
-        if (raw) {
-          for (const node of values) {
-            binary.add(node.id);
-          }
+        for (const node of values) {
+          binary.add(node.id);
         }
       }
 

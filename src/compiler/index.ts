@@ -1,6 +1,13 @@
 import type * as ts from "typescript/ast";
 
-import type { ApiModel, Direction, NodeRef, Options, Report } from "../ir.ts";
+import type {
+  ApiModel,
+  Direction,
+  Media,
+  NodeRef,
+  Options,
+  Report,
+} from "../ir.ts";
 import { emitDeclarations, emitImports, emitType } from "./emit.ts";
 import type { Bindings } from "./names.ts";
 import { bind } from "./names.ts";
@@ -16,7 +23,7 @@ export interface SchemaCompiler {
     node: NodeRef,
     direction: Direction,
     hint: string,
-    form?: boolean
+    media?: Media
   ) => () => ts.TypeNode;
   finish: (reserved: readonly string[]) => {
     statements: ts.Statement[];
@@ -40,8 +47,13 @@ export const createCompiler = (
   return {
     forms: planner.media.plans,
     usesMultipartParser: planner.media.usesMultipartParser,
-    type(node, direction, hint, form = false) {
-      const expr = planner.lower(node, direction, hint, form ? "form" : "json");
+    type(node, direction, hint, media) {
+      const form = media !== undefined && planner.media.plans.has(media);
+
+      const expr =
+        media?.binary === true && model.graph.dialect === "3.1"
+          ? "Blob"
+          : planner.lower(node, direction, hint, form ? "form" : "json");
 
       if (options.client && expr !== "unknown") {
         roots.push({ node, direction, expr });

@@ -9,7 +9,11 @@ import type {
   Report,
   ResponseInfo,
 } from "../ir.ts";
-import { isBinaryMediaType, mediaType } from "../runtime/fetch.ts";
+import {
+  isBinaryMediaType,
+  isJsonMediaType,
+  mediaType,
+} from "../runtime/fetch.ts";
 import { formEncodings } from "./encoding.ts";
 import { fields, isResponseKey } from "./positions.ts";
 
@@ -51,7 +55,10 @@ const hasBinaryFormat = (schema: Raw) =>
 
 export const media = (graph: Graph, type: string, schema?: NodeRef): Media => {
   const data = schema ? fields(follow(graph, schema, "schemas").node) : {};
-  const binary = hasBinaryFormat(data) || isBinaryMediaType(type);
+
+  const binary =
+    hasBinaryFormat(data) &&
+    (graph.dialect !== "3.1" || !isJsonMediaType(type));
 
   return { type, ...(schema && { schema }), ...(binary && { binary }) };
 };
@@ -115,7 +122,7 @@ const jsonEvents = (graph: Graph, schema: NodeRef) => {
 
 const responseMedia = (graph: Graph, item: Media): Media => {
   if (mediaType(item.type) !== "text/event-stream") {
-    return item;
+    return isBinaryMediaType(item.type) ? { ...item, binary: true } : item;
   }
 
   const { type, schema } = item;
