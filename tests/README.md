@@ -26,8 +26,8 @@ After [setting up the project](../README.md#development), run `mise run conforma
 
 | Model | Observations | Coverage |
 | --- | --- | --- |
-| [Object keys](../spec/objects.spock) | [Six generated schemas](conformance/objects.ts) check the same object, including overlapping patterns and keys evaluated by successful branches. | All 405 states for four keys and three policies for additional properties |
-| [HTTP exchange](../spec/exchange.spock) | [A generated client](conformance/exchange.test.ts) validates an `int64`, obtains credentials, applies cookies, sends JSON and interprets the reply. | All 85 states and 201 transitions for three integers, two header values and statuses 200, 201 and 404 |
+| [Object keys](../spec/objects.spock) | [Six generated schemas](conformance/objects.ts) check overlapping patterns and keys evaluated by successful branches. | All 405 states for four keys and three policies for additional properties. Run each state with frozen inputs, a reused object and an object with hidden or inherited keys. |
+| [HTTP exchange](../spec/exchange.spock) | [Generated clients](conformance/exchange.test.ts) validate an `int64`, obtain credentials, apply cookies, send JSON and interpret the reply. | All 85 states and 201 transitions for three integers, two header values and statuses 200, 201 and 404. Run each transition with a `bigint` and an object whose `toJSON()` returns that integer. |
 | [File publication](../spec/publication.spock) | [A single writer](conformance/publication.test.ts) encounters an interrupted rename or removal, a replacement file and a retry. | Spock explores 639 states for two paths. In CI, Vitest and Tear sample histories on disk. |
 
 `bun run test:tear` uses `tear-spock` to check 24 histories of up to eight steps. On failure, run the printed replay command with `bun run` before `tear` and add `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 42`.
