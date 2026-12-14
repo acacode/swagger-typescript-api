@@ -293,6 +293,41 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("shares multipart alternatives across unrelated enclosing field declarations", async () => {
+    const schemas: Raw = {
+      Level0: { type: "object", properties: { x: { maxLength: 2 } } },
+    };
+
+    for (let layer = 1; layer <= 6; layer += 1) {
+      const link = ref(`Level${layer - 1}`);
+      const properties = { [`flag${layer}`]: { type: "boolean" } };
+      schemas[`Level${layer}`] = {
+        type: "object",
+        anyOf: [{ ...link, properties }, link],
+      };
+    }
+
+    const content = { "multipart/form-data": { schema: ref("Level6") } };
+
+    const post = {
+      requestBody: { required: true, content },
+      responses: { 204: { description: "Sent" } },
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: { schemas },
+      paths: { "/form": { post } },
+    });
+
+    const result = success(await generateApi({ source }));
+    const types = contents(result, "contracts.ts");
+
+    // One JSON declaration and one multipart declaration in each direction.
+    expect(types.match(/flag1\?: boolean/gu) ?? []).toHaveLength(3);
+    expect(types.match(/x\?: Blob/gu) ?? []).toHaveLength(1);
+  });
+
   it("keeps shared int64 fields and visibility through recursive references", async () => {
     const result = await contracts({
       Entity: {
