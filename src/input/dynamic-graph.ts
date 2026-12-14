@@ -49,10 +49,14 @@ export function dynamicGraph(
       value = { ...schema, allOf: [...list(schema["allOf"]), branch] };
     }
 
-    if (anchors.size) {
+    // Keep the physical model's identifier when its own anchors are active.
+    if ([...anchors].some(([name, target]) => local?.get(name) !== target)) {
       const ids = [...anchors.values()].map((target) => target.id).toSorted();
 
-      id += `\0dynamic:${JSON.stringify(ids)}`;
+      id += `\0scope:${JSON.stringify(ids)}`;
+    }
+
+    if (anchors.size) {
       scopes.set(id, { node, anchors });
     }
 
