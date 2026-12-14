@@ -1697,6 +1697,7 @@ export const isBinaryMediaType = (type: string) => {
 };
 
 const multipart = "multipart/form-data";
+const plainText = "text/plain";
 
 // RFC 9110 §5.6.2 and §5.6.4. A quoted-pair can escape a quote or backslash.
 const token = /[\dA-Za-z!#$%&'*+.^_\u0060|~-]+/u.source;
@@ -1872,6 +1873,20 @@ function partFor(plan: MultipartFields, name: string) {
   return part;
 }
 
+function matchesFile(type: string, types?: readonly string[]) {
+  const actual = type ? mediaParameters(type, "request") : undefined;
+
+  return (
+    !types ||
+    (actual !== undefined &&
+      matchMedia(
+        types.map((item) => ({ type: item })),
+        type,
+        actual
+      ) !== null)
+  );
+}
+
 function appendFile(
   form: FormData,
   [name, value]: WireField,
@@ -1885,23 +1900,18 @@ function appendFile(
   const type = value.type || (fallback ?? "");
   const filename = value instanceof File ? value.name : "blob";
   const file = new File([value], filename, { type });
-  const actual = type ? mediaParameters(file.type, "request") : undefined;
 
-  if (
-    types &&
-    (!actual ||
-      !matchMedia(
-        types.map((item) => ({ type: item })),
-        file.type,
-        actual
-      ))
-  ) {
+  const accepted = matchesFile(file.type, types);
+
+  if (types && !accepted) {
     throw new TypeError(
       `Expected a file of type ${types.join(", ")} for ${name}`
     );
   }
 
   form.append(name, file);
+
+  return file;
 }
 
 function formField(
@@ -2112,34 +2122,27 @@ function textProjection(value: WireField[1]): WireField[1] {
   return changed ?? items;
 }
 
-function styledProjection(
-  name: string,
-  value: WireField[1],
-  part: Part
-): WireField[1] {
+function styledProjection(name: string, value: WireField[1]): WireField[1] {
   if (!isRecord(value)) {
     return textProjection(value);
   }
 
-  // Packed keys are part of the text. Check for collisions before
-  // Object.fromEntries can discard a member.
-  const keys = part.explode === false ? new Set<string>() : undefined;
+  // Member names occur in a header or in a packed text value. Both
+  // undergo HTML line break conversion before any header escaping.
+  const keys = new Set<string>();
   const members: WireField[] = Object.entries(value);
   let changed = false;
 
   for (const entry of members) {
     const [key, item] = entry;
 
-    if (keys) {
-      entry[0] = multipartText(key);
+    entry[0] = multipartText(key);
 
-      if (keys.has(entry[0])) {
-        throw new TypeError(`Conflicting multipart field ${name}`);
-      }
-
-      keys.add(entry[0]);
+    if (keys.has(entry[0])) {
+      throw new TypeError(`Conflicting multipart field ${name}`);
     }
 
+    keys.add(entry[0]);
     entry[1] = textProjection(item);
     changed ||= key !== entry[0] || !Object.is(item, entry[1]);
   }
@@ -2160,9 +2163,9 @@ function appendValue(
   const kind = wireKind(part, value);
 
   if (kind === "binary") {
-    appendFile(form, [name, value], part?.contentTypes);
+    const file = appendFile(form, [name, value], part?.contentTypes);
 
-    return { value, wire: value };
+    return { value: file, wire: file };
   }
 
   if (part?.itemStyles?.[0] !== undefined) {
@@ -2185,7 +2188,7 @@ function appendValue(
   }
 
   const type = part?.contentTypes?.[0];
-  const asBlob = type !== undefined && type !== "text/plain";
+  const asBlob = type !== undefined && type !== plainText;
 
   const text = asBlob
     ? scalarString(String(value))
@@ -2235,9 +2238,8 @@ function multipartBody(
   let normalised: WireField[] | undefined;
   const names = new Set<string>();
 
-  const selected = plan.branches
-    ? new Map<string, Part | undefined>()
-    : undefined;
+  const selected: (Part | undefined)[] = [];
+  const logical = new Set<string>();
 
   // Compare the names Fetch writes in Content-Disposition without changing
   // the original names passed to FormData.
@@ -2253,13 +2255,31 @@ function multipartBody(
     names.add(escaped);
   };
 
-  const capture = (name: string, { value, wire }: PartValue) => {
-    if (!Object.is(value, wire)) {
+  const capture = (
+    name: string,
+    part: Part | undefined,
+    { value, wire }: PartValue
+  ) => {
+    // An exploded form object emits only its members. Deep object names
+    // include the parent as well as the member.
+    const hidden =
+      part?.style === "form" && part.explode !== false && isRecord(value);
+
+    const key = hidden ? name : multipartText(name);
+
+    if (logical.has(key)) {
+      throw new TypeError(`Conflicting multipart field ${name}`);
+    }
+
+    logical.add(key);
+
+    if (key !== name || !Object.is(value, wire)) {
       normalised ??= [...projected];
     }
 
+    selected.push(part);
     projected.push([name, value]);
-    normalised?.push([name, wire]);
+    normalised?.push([key, wire]);
   };
 
   for (const field of fields) {
@@ -2270,15 +2290,14 @@ function multipartBody(
     }
 
     const part = requestPart(plan, field, active);
-    selected?.set(name, part);
 
     if (part?.style !== undefined) {
       const result = appendStyled(form, reserve, part, field);
 
       if (result.pairs.length) {
-        capture(name, {
+        capture(name, part, {
           value: result.value,
-          wire: styledProjection(name, result.value, part),
+          wire: styledProjection(name, result.value),
         });
       }
     } else if (part?.repeated === true) {
@@ -2295,13 +2314,13 @@ function multipartBody(
       const values = parts.map((item) => item.value);
       const changed = parts.some((item) => !Object.is(item.value, item.wire));
 
-      capture(name, {
+      capture(name, part, {
         value: values,
         wire: changed ? parts.map((item) => item.wire) : values,
       });
     } else {
       reserve(name);
-      capture(name, appendValue(form, field, part));
+      capture(name, part, appendValue(form, field, part));
     }
   }
 
@@ -2345,7 +2364,7 @@ function decodePart(
   filename: string | undefined,
   field?: Part
 ) {
-  const type = part.headers["content-type"] ?? "text/plain";
+  const type = part.headers["content-type"] ?? plainText;
   const parameters = multipartParameters(type, partMedia);
   const { arrayBuffer } = part;
 
@@ -2532,6 +2551,44 @@ function validateBody(
   return { fields, active };
 }
 
+function partChanged(
+  before: Part | undefined,
+  after: Part | undefined,
+  value: WireField[1]
+) {
+  if (
+    (before?.repeated === true) !== (after?.repeated === true) ||
+    before?.style !== after?.style ||
+    before?.explode !== after?.explode ||
+    before?.itemStyles?.join(",") !== after?.itemStyles?.join(",")
+  ) {
+    return true;
+  }
+
+  const changed = (item: WireField[1]) => {
+    const kind = wireKind(before, item);
+
+    if (kind !== wireKind(after, item)) {
+      return true;
+    }
+
+    if (kind === "binary" && item instanceof Blob) {
+      return !matchesFile(item.type, after?.contentTypes);
+    }
+
+    const fallback = kind === "json" ? "application/json" : plainText;
+
+    return (
+      (before?.contentTypes?.[0] ?? fallback) !==
+      (after?.contentTypes?.[0] ?? fallback)
+    );
+  };
+
+  return Array.isArray(value) && before?.repeated === true
+    ? value.some(changed)
+    : changed(value);
+}
+
 const requestBody = (
   plan: RequestPlan["body"],
   { body, contentType }: RequestInput
@@ -2567,34 +2624,36 @@ const requestBody = (
     body: string | FormData;
     projected: WireField[];
     normalised?: WireField[] | undefined;
-    selected?: ReadonlyMap<string, Part | undefined> | undefined;
+    selected?: readonly (Part | undefined)[];
   }) => {
     const check = (projection: WireField[]) => {
       const current = validatedBranches(
         validator?.safeParse(Object.fromEntries(projection), jsonErrors)
       );
 
-      // Serialisation can change which branches apply. Each field has
-      // one Encoding Object, but the default codec and repetition can vary.
-      if (form && fieldSet.selected) {
-        for (const field of projection) {
+      // Keep each field aligned with the part used to encode it, even
+      // if normalisation selects another name or a different branch.
+      if (
+        form &&
+        fieldSet.selected &&
+        (form.branches || projection === fieldSet.normalised)
+      ) {
+        for (const [index, field] of projection.entries()) {
           const [name, value] = field;
-          const before = fieldSet.selected.get(name);
+          const source = fieldSet.projected[index]?.[0] ?? name;
+          const before = fieldSet.selected[index];
           const after = requestPart(form, field, current);
 
-          // Unrestricted arrays can mix files and typed values. Compare
-          // their projected items without reading the caller's array again.
-          const changed = (item: WireField[1]) =>
-            wireKind(before, item) !== wireKind(after, item);
+          // A renamed field with no applicable target encoding can keep
+          // the part that was declared for the original name.
+          if (before === after || (!after && source !== name)) {
+            continue;
+          }
 
-          if (
-            (before?.repeated === true) !== (after?.repeated === true) ||
-            (Array.isArray(value) &&
-            before?.unrestricted !== after?.unrestricted
-              ? value.some(changed)
-              : changed(value))
-          ) {
-            throw new TypeError(`Multipart representation changed for ${name}`);
+          if (partChanged(before, after, value)) {
+            throw new TypeError(
+              `Multipart representation changed for ${source}`
+            );
           }
         }
       }
