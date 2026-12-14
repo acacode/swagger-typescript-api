@@ -2,7 +2,8 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
+import type { ValidationCheck } from "./issues.ts";
+import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -161,14 +162,14 @@ function inspect(
     const missing = invalidType("nonoptional", "x");
 
     if (guarded || target === "Choice") {
-      return bodyIssues(missing);
+      return validationIssues(missing);
     }
 
     const type = invalidType(expectedTypes[target], "x");
 
     return target === "Raw" || dependent
-      ? bodyIssues(type)
-      : bodyIssues(missing, type);
+      ? validationIssues(type)
+      : validationIssues(missing, type);
   }
 
   const [kind, size] = value.Some;
@@ -182,7 +183,7 @@ function inspect(
     const reverse =
       context === "references first" || context === "guarded by if";
 
-    return bodyIssues({
+    return validationIssues({
       code: "invalid_union",
       path: [],
       errors: reverse ? [text, file] : [file, text],
@@ -194,11 +195,11 @@ function inspect(
     const bound = [...raw, ...limits];
 
     return guarded
-      ? bodyIssues(
+      ? validationIssues(
           objectUnion(...bound),
           ...raw.map((issue) => objectUnion(issue))
         )
-      : bodyIssues(...bound);
+      : validationIssues(...bound);
   }
 
   // allOf checks the shared limit before the local type. A dependency
@@ -207,7 +208,7 @@ function inspect(
     kind === target ? [] : [invalidType(expectedTypes[target], "x")];
 
   if (dependent) {
-    return bodyIssues(
+    return validationIssues(
       ...mismatches,
       ...limits.map((issue) => objectUnion(issue))
     );
@@ -215,7 +216,7 @@ function inspect(
 
   const issues = [...limits, ...mismatches];
 
-  return bodyIssues(
+  return validationIssues(
     ...(guarded ? issues.map((issue) => objectUnion(issue)) : issues)
   );
 }
@@ -257,7 +258,7 @@ async function exchange(
   send: Awaited<ReturnType<typeof transport>>,
   index: number,
   body: { x?: Value },
-  check: ReturnType<typeof bodyIssues>
+  check: ValidationCheck
 ) {
   const { hooks, request } = await send(
     index,

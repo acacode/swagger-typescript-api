@@ -3,7 +3,11 @@ import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { bodyIssues, invalidType, objectUnion } from "../conformance/issues.ts";
+import {
+  validationIssues,
+  invalidType,
+  objectUnion,
+} from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
 
 const text = { type: "string" };
@@ -74,7 +78,7 @@ describe("Multipart field names in conditional references", () => {
                 index,
                 { body },
                 "Invalid request body",
-                bodyIssues(objectUnion(invalidType(expected, right)))
+                validationIssues(objectUnion(invalidType(expected, right)))
               )
             ).resolves.toStrictEqual({ hooks: "" });
           }

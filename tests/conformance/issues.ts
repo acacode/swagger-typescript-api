@@ -1,24 +1,29 @@
 import { assert, expect } from "vitest";
 import * as z from "zod/mini";
 
-interface Issue {
+export interface ExpectedIssue {
   code: z.core.$ZodIssue["code"];
   path: (string | number)[];
   expected?: string;
+  origin?: string;
+  minimum?: number;
+  maximum?: number;
+  inclusive?: boolean;
+  divisor?: number;
   values?: unknown[];
-  errors?: Issue[][];
+  errors?: ExpectedIssue[][];
 }
 
 export function invalidType(
   expected: string,
   ...path: (string | number)[]
-): Issue {
+): ExpectedIssue {
   return { code: "invalid_type", expected, path };
 }
 
 // A schema with object keywords but no explicit type also accepts the
 // five non-object JSON types. Each rejected alternative reports its own issue.
-export function objectUnion(...fields: Issue[]): Issue {
+export function objectUnion(...fields: ExpectedIssue[]): ExpectedIssue {
   return {
     code: "invalid_union",
     path: [],
@@ -33,8 +38,12 @@ export function objectUnion(...fields: Issue[]): Issue {
   };
 }
 
-export function bodyIssues(...expected: Issue[]) {
-  return ({ cause }: TypeError) => {
+export type ValidationCheck = (error: TypeError) => void;
+
+export function validationIssues(
+  ...expected: ExpectedIssue[]
+): ValidationCheck {
+  return ({ cause }) => {
     assert.instanceOf(cause, z.core.$ZodError);
     expect(cause.issues).toMatchObject(expected);
   };

@@ -1,7 +1,7 @@
 import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
-import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
+import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -100,7 +100,7 @@ function inspect(
     issues.push(objectUnion(...fields));
   }
 
-  return bodyIssues(...issues);
+  return validationIssues(...issues);
 }
 
 const mediaTypes = new Map([

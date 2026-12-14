@@ -3,7 +3,8 @@ import { assert, describe, expect, it } from "vitest";
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc } from "../support.ts";
-import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
+import type { ExpectedIssue } from "./issues.ts";
+import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { parts, transport } from "./transport.ts";
 
 const multipart = "multipart/form-data";
@@ -28,11 +29,8 @@ function operation(schema: Raw, encoding: Raw) {
   return { requestBody: { required: true, content } };
 }
 
-function alternatives(
-  path: (string | number)[],
-  other: ReturnType<typeof invalidType>
-) {
-  return bodyIssues({
+function alternatives(path: (string | number)[], other: ExpectedIssue) {
+  return validationIssues({
     code: "invalid_union",
     path,
     errors: [[invalidType("string")], [other]],
@@ -92,13 +90,16 @@ describe("Multipart request property declarations", () => {
     for (const [body, inspect] of [
       [
         { tag: "yes", v: ["a"] },
-        bodyIssues(objectUnion(invalidType("number", "x"))),
+        validationIssues(objectUnion(invalidType("number", "x"))),
       ],
       [
         { tag: "yes", v: [1], x: 0 },
-        bodyIssues(objectUnion(invalidType("string", "v", 0))),
+        validationIssues(objectUnion(invalidType("string", "v", 0))),
       ],
-      [{ w: [1] }, bodyIssues(objectUnion(invalidType("string", "w", 0)))],
+      [
+        { w: [1] },
+        validationIssues(objectUnion(invalidType("string", "w", 0))),
+      ],
     ] as const) {
       await expect(
         send(0, { body }, "Invalid request body", inspect)
@@ -163,7 +164,7 @@ describe("Multipart JSON alternatives", () => {
         ],
         [
           { v: "a", w: [1], file: "text" },
-          bodyIssues(invalidType("Blob", "file")),
+          validationIssues(invalidType("Blob", "file")),
         ],
         [
           { v: { id: 1, toJSON: () => ({}) }, w: [1] },

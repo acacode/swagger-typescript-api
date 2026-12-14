@@ -12,7 +12,7 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/fetch.ts";
-import { bodyIssues } from "../conformance/issues.ts";
+import { validationIssues } from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -106,7 +106,7 @@ describe("Generated multipart operations", () => {
         0,
         { body },
         "Invalid request body",
-        bodyIssues(...issues)
+        validationIssues(...issues)
       );
 
       expect(result.hooks).toBe(valid ? "authorize,fetch" : "");
@@ -170,7 +170,7 @@ describe("Generated multipart operations", () => {
           index,
           { body },
           "Invalid request body",
-          bodyIssues({ code: "custom", path })
+          validationIssues({ code: "custom", path })
         );
 
         assert.strictEqual(

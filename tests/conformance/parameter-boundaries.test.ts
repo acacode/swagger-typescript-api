@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
-import { bodyIssues, invalidType } from "./issues.ts";
+import { validationIssues, invalidType } from "./issues.ts";
 import { transport } from "./transport.ts";
 
 const text = { type: "string" };
@@ -170,7 +170,7 @@ describe("generated parameter boundaries", () => {
     } as const;
 
     const tooSmall = (...path: (string | number)[]) =>
-      bodyIssues({ ...minimum, path });
+      validationIssues({ ...minimum, path });
 
     const inputs = [
       ["path", { path: { v: array } }, tooSmall(0)],
@@ -178,7 +178,7 @@ describe("generated parameter boundaries", () => {
       [
         "cookie",
         { cookies: { v: hidden } },
-        bodyIssues(invalidType("number", "id")),
+        validationIssues(invalidType("number", "id")),
       ],
     ] as const;
 
@@ -240,7 +240,7 @@ describe("generated parameter boundaries", () => {
         for (const [index, { args, reason }] of inputs.entries()) {
           const inspect =
             reason === "Invalid request body"
-              ? bodyIssues(invalidType("object", "v"))
+              ? validationIssues(invalidType("object", "v"))
               : undefined;
 
           await expect(
