@@ -18,37 +18,42 @@ import type { Observation } from "./trace.ts";
 const int64 = { type: "integer", format: "int64" };
 const content = (schema: JsonValue) => ({ "application/json": { schema } });
 
-const source = doc({
-  openapi: "3.1.0",
-  components: {
-    securitySchemes: { session: { type: "apiKey", in: "cookie", name: "sid" } },
-  },
-  paths: {
-    "/totals": {
-      post: {
-        operationId: "save",
-        security: [{ session: [] }],
-        requestBody: { required: true, content: content(int64) },
-        responses: {
-          200: { description: "Saved", content: content(int64) },
-          "2XX": {
-            description: "Added",
-            content: content({ ...int64, minimum: 0 }),
-          },
-          default: {
-            description: "Error",
-            content: content({ ...int64, maximum: -1 }),
+const totalsApi = (schema: JsonValue) =>
+  doc({
+    openapi: "3.1.0",
+    components: {
+      securitySchemes: {
+        session: { type: "apiKey", in: "cookie", name: "sid" },
+      },
+    },
+    paths: {
+      "/totals": {
+        post: {
+          operationId: "save",
+          security: [{ session: [] }],
+          requestBody: { required: true, content: content(schema) },
+          responses: {
+            200: { description: "Saved", content: content(int64) },
+            "2XX": {
+              description: "Added",
+              content: content({ ...int64, minimum: 0 }),
+            },
+            default: {
+              description: "Error",
+              content: content({ ...int64, maximum: -1 }),
+            },
           },
         },
       },
     },
-  },
-});
+  });
 
 type Result = HttpCase<string, number, Decoded<string, bigint>>;
 
+type Body = bigint | { toJSON: () => bigint };
+
 type CreateClient = (options: ClientOptions) => {
-  totals: { save(input: { body: bigint }): Promise<Result> };
+  totals: { save(input: { body: Body }): Promise<Result> };
 };
 
 const amounts = new Map([
@@ -93,7 +98,11 @@ function* replies() {
   }
 }
 
-async function exchanges(createClient: CreateClient, nextBody: bigint) {
+async function exchanges(
+  createClient: CreateClient,
+  nextBody: bigint,
+  encode: (value: bigint) => Body
+) {
   const events: Observation[] = [{ action: "init", args: [], state: initial }];
   let state: State = initial;
   let server: ServerReply;
@@ -153,7 +162,7 @@ async function exchanges(createClient: CreateClient, nextBody: bigint) {
     step("submit", { input: { Some: input } }, input);
 
     try {
-      const reply = await client.totals.save({ body });
+      const reply = await client.totals.save({ body: encode(body) });
 
       const result = {
         status: reply.status,
@@ -187,20 +196,34 @@ async function exchanges(createClient: CreateClient, nextBody: bigint) {
 }
 
 describe("generated client conformance", () => {
-  it("covers every int64 exchange transition on a reused client", async () => {
-    const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+  it.each([
+    { name: "bigint", schema: int64, encode: (value: bigint) => value },
+    {
+      name: "toJSON",
+      schema: { anyOf: [int64, { type: "object" }] },
+      encode: (value: bigint) => ({ toJSON: () => value }),
+    },
+  ])(
+    "covers every int64 exchange transition with $name on a reused client",
+    async ({ schema, encode }) => {
+      const directory = await temporaryClientDirectory();
+      await writeFiles(await pets({ source: totalsApi(schema) }), {
+        directory,
+      });
 
-    const { createClient } = await vi.importActual<{
-      createClient: CreateClient;
-    }>(pathToFileURL(join(directory, "index.ts")).href);
+      const { createClient } = await vi.importActual<{
+        createClient: CreateClient;
+      }>(pathToFileURL(join(directory, "index.ts")).href);
 
-    const traces = await Promise.all(
-      [...amounts.keys()].map(
-        async (nextBody) => await exchanges(createClient, nextBody)
-      )
-    );
+      const traces = await Promise.all(
+        [...amounts.keys()].map(
+          async (nextBody) => await exchanges(createClient, nextBody, encode)
+        )
+      );
 
-    await expect(checkAllTransitions("exchange", ...traces)).resolves.toBe(201);
-  });
+      await expect(checkAllTransitions("exchange", ...traces)).resolves.toBe(
+        201
+      );
+    }
+  );
 });
