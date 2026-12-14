@@ -1,0 +1,190 @@
+// OAS 3.0.4 and 3.1.2 Request Body Object, content. Only the most specific
+// matching key applies. RFC 9110 §§5.6.6, 8.3.1 and 12.5.1 inform parameter
+// matching and precedence. Each key accepts a different JSON string.
+type Key =
+    | Global
+    | Group
+    | Profile
+    | Exact
+    | Versioned
+    | Combined
+
+type Family =
+    | Foreign
+    | Vendor
+    | Json
+    | Wildcard
+
+type Version =
+    | Other
+    | Two
+    | Duplicate
+
+struct Challenge {
+    family: Family,
+    profile: Bool,
+    version: Version,
+    body: Key,
+}
+
+impl Challenge {
+    fn winner(self) -> Key {
+        match self.family {
+            Json => if self.version != Two {
+                Exact
+            } else if self.profile {
+                Combined
+            } else {
+                Versioned
+            },
+            Vendor => if self.profile { Profile } else { Group },
+            _ => Global,
+        }
+    }
+}
+
+type Codec =
+    | Plain
+    | Document
+    | Suffix
+    | Form
+    | Params
+    | Multipart
+    | Binary
+    | RawRange
+
+type Charset =
+    | Absent
+    | Utf8
+    | Latin
+    | Unknown
+
+struct Upload {
+    codec: Codec,
+    charset: Charset,
+}
+
+type Input =
+    | Select(Challenge)
+    | Encode(Upload)
+
+type Wire =
+    | Tag(Key)
+    | Text
+    | Quoted
+    | Escaped
+    | Field
+    | Octets
+
+struct State {
+    input: Option<Input>,
+    auth: Bool,
+    sent: Option<Wire>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, auth: false, sent: None }
+    }
+
+    action run(self, input: Input) -> State {
+        require self.input == None;
+        let sent = match input {
+            Select(c) => {
+                // Client policy: require a concrete type and reject duplicate names.
+                if c.family == Wildcard || c.version == Duplicate || c.body != c.winner() {
+                    None
+                } else {
+                    Some(Tag(c.body))
+                }
+            },
+            Encode(u) => {
+                // Only caller-supplied bytes can carry a non-UTF-8 label. This
+                // policy includes JSON, whose registration defines no charset
+                // parameter (RFC 8259 §11).
+                if u.codec in {Binary, RawRange} {
+                    Some(Octets)
+                } else if u.charset in {Latin, Unknown} {
+                    None
+                } else {
+                    match u.codec {
+                        Plain => Some(Text),
+                        Multipart => Some(Field),
+                        Form => Some(Escaped),
+                        Params => Some(Escaped),
+                        _ => Some(Quoted),
+                    }
+                }
+            },
+        };
+        State { input: Some(input), auth: sent != None, sent }
+    }
+
+    // Reset the observer between independent calls on the same client.
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.input == None;
+                any input: Input {
+                    self.run(input)
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn precedence(self) -> Bool {
+        match self.input {
+            Some(Select(c)) => {
+                let concrete = c.family != Wildcard && c.version != Duplicate;
+                let accepts = match c.body {
+                    Global => c.family == Foreign,
+                    Group => c.family == Vendor && !c.profile,
+                    Profile => c.family == Vendor && c.profile,
+                    Exact => c.family == Json && c.version == Other,
+                    Versioned => c.family == Json && c.version == Two && !c.profile,
+                    Combined => c.family == Json && c.version == Two && c.profile,
+                };
+                self.auth == (concrete && accepts)
+                && self.sent == (if self.auth { Some(Tag(c.body)) } else { None })
+            },
+            _ => true,
+        }
+    }
+
+    fn representation(self) -> Bool {
+        match self.input {
+            None => !self.auth && self.sent == None,
+            Some(Encode(u)) => {
+                let raw = u.codec in {Binary, RawRange};
+                self.auth == (raw || u.charset in {Absent, Utf8})
+                && (self.sent == None) == !self.auth
+                && (self.sent == Some(Octets)) == raw
+                && (self.sent == Some(Text)) == (self.auth && u.codec == Plain)
+                && (self.sent == Some(Field)) == (self.auth && u.codec == Multipart)
+                && (self.sent == Some(Escaped)) == (self.auth && u.codec in {Form, Params})
+                && (self.sent == Some(Quoted)) == (self.auth && u.codec in {Document, Suffix})
+            },
+            _ => true,
+        }
+    }
+}
+
+model media {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::precedence,
+        State::representation,
+    ];
+    deadlock = false;
+}
