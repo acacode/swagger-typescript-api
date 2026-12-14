@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import { writeFiles } from "../../src/index.ts";
-import type { JsonValue } from "../../src/ir.ts";
-import { transport } from "../conformance/transport.ts";
+import type { JsonValue, Raw } from "../../src/ir.ts";
+import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -17,7 +17,80 @@ const upload = (operationId: string, content: JsonValue) => ({
   },
 });
 
+const branch = (key: "then" | "else", layer: Raw) => ({ [key]: layer });
+
+function conditionalUpload(x: Raw, fallback: Raw, contentType: string) {
+  const schema = {
+    type: "object",
+    properties: { flag: { type: "boolean" } },
+    required: ["x"],
+    if: { required: ["flag"] },
+    ...branch("then", { properties: { x } }),
+    ...fallback,
+  };
+
+  const encoding = { x: { contentType } };
+  const content = { "multipart/form-data": { schema, encoding } };
+
+  return { requestBody: { required: true, content } };
+}
+
 describe("Encoded uploads", () => {
+  it("applies the named encoding to repeated fields selected by a fallback", async () => {
+    const strings = { type: "array", items: { type: "string" } };
+    const type = "application/vnd.parts+json";
+
+    const rules = [
+      { else: { properties: { x: strings } } },
+      { else: { additionalProperties: strings } },
+      { else: { unevaluatedProperties: strings } },
+      { unevaluatedProperties: strings },
+    ];
+
+    const send = await transport(
+      "3.1.2",
+      rules.map((rule) => conditionalUpload({}, rule, type))
+    );
+
+    for (const index of rules.keys()) {
+      const { request } = await send(index, { body: { x: ["a", "b"] } });
+      assert.isDefined(request, JSON.stringify(rules[index]));
+      const fields = await parts(request);
+      expect(
+        fields.map((part) => [
+          part.name,
+          part.filename,
+          part.headers["content-type"],
+          part.text,
+        ])
+      ).toStrictEqual([
+        ["x", undefined, type, '"a"'],
+        ["x", undefined, type, '"b"'],
+      ]);
+
+      const body = { flag: true, x: ["a", "b"] };
+      await expect(send(index, { body })).resolves.toStrictEqual({ hooks: "" });
+    }
+  });
+
+  it("checks the media type only for the selected file or text field", async () => {
+    const type = "image/png";
+    const rule = { else: { patternProperties: { "^x$": { type: "string" } } } };
+    const send = await transport("3.1.2", [conditionalUpload({}, rule, type)]);
+    const x = new File([new Uint8Array([0, 255])], "x.png", { type });
+    const { request } = await send(0, { body: { flag: true, x } });
+    assert.isDefined(request);
+    const fields = await parts(request);
+    expect(fields.at(-1)?.filename).toBe("x.png");
+
+    for (const body of [
+      { x: "hi" },
+      { flag: true, x: new Blob([], { type: "text/plain" }) },
+    ]) {
+      await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
+    }
+  });
+
   it.each(["3.0.4", "3.1.2"] as const)(
     "measures the underlying Blob and keeps encoded %s strings as text",
     async (version) => {
