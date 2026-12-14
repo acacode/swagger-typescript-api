@@ -543,7 +543,7 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
-  it("warns only when a dictionary index widens its value type", async () => {
+  it("distinguishes dictionary index widening from property constraints", async () => {
     const value = { properties: { id: { type: "integer" } } };
 
     const result = await contracts({
@@ -579,6 +579,8 @@ describe("Schema types", () => {
         source: { pointer: "/components/schemas/Checked/properties/first" },
       },
     ]);
+    expect(result.diagnostics[0]?.message).toContain("dictionary index");
+    expect(result.diagnostics[1]?.message).toContain("maxLength");
   });
 
   it("infers discriminator tags through allOf and referenced properties", async () => {
