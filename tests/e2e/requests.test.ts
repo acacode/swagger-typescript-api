@@ -136,6 +136,7 @@ describe("Request representations", () => {
       type: "object",
       properties: { note: { type: ["object", "string"] } },
     };
+
     const encoding = { note: { contentType: "application/xml" } };
     const content = { [form]: { schema, encoding } };
     const { submit, sent } = await generate({ requestBody: { content } });

@@ -5,9 +5,9 @@ import * as z from "zod";
 import { encodingFields } from "../assets.ts" with { type: "macro" };
 import { isBoolean, isRecord, isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
-import type { Graph, NodeRef } from "../ir.ts";
+import type { Graph, NodeRef, Raw } from "../ir.ts";
 import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
-import type { MultipartPlan } from "../runtime/fetch.ts";
+import type { FormEncodings, MultipartPlan } from "../runtime/fetch.ts";
 import { fields } from "./positions.ts";
 
 export type Part = MultipartPlan["fields"][string];
@@ -19,14 +19,21 @@ export function invalidMultipart(node: NodeRef, message: string): never {
   throw new GenerationError("INPUT_MULTIPART", message, node.location);
 }
 
-function checkedEncoding(graph: Graph, node: NodeRef) {
+function checkedEncoding(
+  graph: Graph,
+  node: NodeRef,
+  kind: "multipart" | "URL-encoded"
+) {
   const result = encoding.safeParse(node.value);
+  const code = kind === "multipart" ? "INPUT_MULTIPART" : "INPUT_BODY";
 
   if (!result.success) {
     const key = result.error.issues[0]?.path[0];
-    invalidMultipart(
-      isString(key) ? graph.child(node, key) : node,
-      "Invalid multipart Encoding Object."
+    const source = isString(key) ? graph.child(node, key) : node;
+    throw new GenerationError(
+      code,
+      `Invalid ${kind} Encoding Object.`,
+      source.location
     );
   }
 
@@ -34,14 +41,47 @@ function checkedEncoding(graph: Graph, node: NodeRef) {
 
   for (const key of Object.keys(data)) {
     if (!key.startsWith("x-") && !Object.hasOwn(definition.properties, key)) {
-      invalidMultipart(
-        graph.child(node, key),
-        "Unknown multipart encoding field."
+      throw new GenerationError(
+        code,
+        `Unknown ${kind} encoding field.`,
+        graph.child(node, key).location
       );
     }
   }
 
   return data;
+}
+
+export const parameterStyle = ({ style, explode, allowReserved }: Raw) => ({
+  ...(isString(style) && { style }),
+  ...(isBoolean(explode) && { explode }),
+  ...(isBoolean(allowReserved) && { allowReserved }),
+});
+
+export function formEncodings(graph: Graph, node: NodeRef): FormEncodings {
+  if (!isRecord(node.value)) {
+    throw new GenerationError(
+      "INPUT_BODY",
+      "Expected a map of form encodings.",
+      node.location
+    );
+  }
+
+  const entries: [string, FormEncodings[string]][] = [];
+
+  for (const name of Object.keys(node.value)) {
+    const data = checkedEncoding(graph, graph.child(node, name), "URL-encoded");
+    const style = parameterStyle(data);
+    const { contentType } = data;
+
+    if (Object.keys(style).length) {
+      entries.push([name, style]);
+    } else if (isString(contentType)) {
+      entries.push([name, isJsonMediaType(contentType) ? "json" : "text"]);
+    }
+  }
+
+  return Object.fromEntries(entries);
 }
 
 function contentTypes(node: NodeRef, value: string) {
@@ -151,7 +191,7 @@ export function encoded(graph: Graph, node: NodeRef, part: Part): Part {
   }
 
   const { headers, style, explode, allowReserved, contentType } =
-    checkedEncoding(graph, node);
+    checkedEncoding(graph, node, "multipart");
 
   if (isRecord(headers)) {
     for (const name of Object.keys(headers)) {

@@ -27,7 +27,12 @@ function extract(file: ts.SourceFile) {
         statement.modifiers?.some(
           (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword
         ) === true &&
-        !["ParameterPlan", "RequestPlan", "MultipartPlan"].includes(name);
+        ![
+          "ParameterPlan",
+          "RequestPlan",
+          "MultipartPlan",
+          "FormEncodings",
+        ].includes(name);
 
       if (exported) {
         publicTypes.push(name);

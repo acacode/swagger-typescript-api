@@ -12,6 +12,15 @@ export interface ParameterPlan {
   encoding?: "json";
 }
 
+type ParameterStyle = Pick<
+  ParameterPlan,
+  "style" | "explode" | "allowReserved"
+>;
+
+export type FormEncodings = Readonly<
+  Record<string, ParameterStyle | "json" | "text">
+>;
+
 type Part = Readonly<{
   kind: "string" | "number" | "boolean" | "json" | "binary";
   repeated?: boolean;
@@ -53,6 +62,7 @@ export interface RequestPlan<
       type: string;
       validator?: Validator;
       form?: MultipartPlan;
+      urlEncoded?: FormEncodings;
     }[];
   };
   responses: readonly {
@@ -363,6 +373,12 @@ const encodeValue = (text: string) =>
     (char) => `%${char.codePointAt(0)?.toString(16).toUpperCase()}`
   );
 
+// Form decoders treat &, = and + as syntax even with allowReserved.
+const encodeParameter = (item: string, allowReserved = false) =>
+  allowReserved
+    ? item.replaceAll(/[^!$'()*,/:;?@%]+|%(?![\da-f]{2})/giu, encodeValue)
+    : encodeValue(item);
+
 const hasOwnKey = <T extends object>(
   source: T,
   key: string
@@ -537,23 +553,17 @@ const namedParameters = (
     style = "form",
     explode = style === "form",
     allowReserved = false,
-  }: Pick<ParameterPlan, "style" | "explode" | "allowReserved"> & {
+  }: ParameterStyle & {
     in: ParameterPlan["in"] | "formData";
   },
   field: WireField
 ): [string, string][] => {
   const { name, isObject, fields } = parameterFields(field, true);
 
-  const encode = (item: string) => {
-    if (location === "cookie" || location === "formData") {
-      return item;
-    }
-
-    // Form decoders treat &, = and + as syntax even with allowReserved.
-    return allowReserved
-      ? item.replaceAll(/[^!$'()*,/:;?@]+/gu, encodeValue)
-      : encodeValue(item);
-  };
+  const encode = (item: string) =>
+    location === "cookie" || location === "formData"
+      ? item
+      : encodeParameter(item, allowReserved);
 
   if (isObject) {
     if (style === "deepObject") {
@@ -586,6 +596,38 @@ const namedParameters = (
 
   return [[name, items.join(delimiter(style, location === "formData"))]];
 };
+
+function formField(field: WireField, encoding?: FormEncodings[string]) {
+  const [name, value] = field;
+
+  if (value === undefined) {
+    return [];
+  }
+
+  if (encoding === "json") {
+    return [`${encodeValue(name)}=${encodeValue(stringifyJson(value))}`];
+  }
+
+  if (isRecord(encoding)) {
+    return namedParameters({ ...encoding, in: "formData" }, field).map(
+      ([key, item]) =>
+        `${encodeValue(key)}=${encodeParameter(item, encoding.allowReserved)}`
+    );
+  }
+
+  const fields = expandField(field);
+
+  if (
+    encoding === "text" &&
+    fields.some(([, item]) => isRecord(item) || Array.isArray(item))
+  ) {
+    throw new TypeError(`Expected text for form field ${name}`);
+  }
+
+  return textFields(fields, true).map(
+    ([key, item]) => `${encodeValue(key)}=${encodeValue(item)}`
+  );
+}
 
 const appendPath = (url: URL, path: string) => {
   const suffix = path.replace(/^\//u, "").replaceAll("\\", "%5C");
@@ -1103,7 +1145,7 @@ const requestBody = (
     return null;
   }
 
-  const { type, validator, form } = selectMedia(plan, contentType);
+  const { type, validator, form, urlEncoded } = selectMedia(plan, contentType);
   const media = mediaType(type);
   validateInput(validator?.safeParse(body), "request body");
 
@@ -1127,10 +1169,8 @@ const requestBody = (
   }
 
   if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
-    const fields = Object.entries(body).flatMap(expandField);
-
-    const encoded = textFields(fields, true)
-      .map(([key, value]) => `${encodeValue(key)}=${encodeValue(value)}`)
+    const encoded = Object.entries(body)
+      .flatMap((field) => formField(field, ownValue(urlEncoded, field[0])))
       .join("&");
 
     return { type, body: encoded };
