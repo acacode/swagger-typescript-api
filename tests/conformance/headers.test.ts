@@ -7,18 +7,39 @@ import { transport } from "./transport.ts";
 
 const samples = {
   Blank: "",
-  Letter: "x",
+  Control: "\u0001",
+  Delete: "\u007F",
+  Wide: "\u0100",
+  Visible: "x",
   Space: " ",
   Tab: "\t",
   Leading: " x",
   Trailing: "x\t",
   Interior: "x \tx",
-  Nonbreaking: "\u00A0",
+  Opaque: "\u00A0",
   Return: "\r",
   Line: "\n",
   Broken: "x\r\nx",
   Nul: "\0",
 };
+
+// Exercise each byte as a complete field in addition to the compound cases.
+const common = new Map(
+  Object.entries(samples).map(([sample, x]) => [x, sample])
+);
+
+common.set("x\u0001x", "Broken");
+
+const scalar = new Map(common);
+
+for (let code = 0; code < 256; code += 1) {
+  const x = String.fromCodePoint(code);
+
+  if (!scalar.has(x)) {
+    const data = code < 128 ? "Visible" : "Opaque";
+    scalar.set(x, code < 32 ? "Control" : data);
+  }
+}
 
 const text = { type: "string" };
 const list = { type: "array", items: text };
@@ -29,16 +50,18 @@ const nested = { type: "array", items: tsv };
 interface Example {
   layout: string;
   rule: Raw;
+  allBytes?: boolean;
   value?: (x: string) => JsonValue;
 }
 
 const openapi: Example[] = [
   { layout: "Nonempty", rule: { schema: { ...text, minLength: 1 } } },
-  { layout: "Plain", rule: { schema: text } },
+  { layout: "Plain", rule: { schema: text }, allBytes: true },
   { layout: "Plain", rule: { schema: {} } },
   { layout: "Plain", rule: { content: { "text/plain": { schema: text } } } },
   {
     layout: "Json",
+    allBytes: true,
     rule: { content: { "application/json": { schema: text } } },
   },
   { layout: "First", rule: { schema: list }, value: (x) => [x, "k"] },
@@ -60,69 +83,40 @@ const swagger: Example[] = [
   { layout: "LastTab", rule: nested, value: (x) => [["k", x]] },
 ];
 
-const quoted = new Map(
-  Object.entries(samples).map(([sample, value]) => [
-    JSON.stringify(value),
-    sample,
-  ])
-);
-
-const tokens = new Map([
-  ["x", "X"],
-  ["k", "K"],
-  [" ", "SP"],
-  ["\t", "HT"],
-  ["\u00A0", "NBSP"],
-  [",", "Comma"],
-  ["=", "Equals"],
-]);
-
-function observe(request: Request) {
+// Match exact code points, including punctuation when it is data.
+function observe(request: Request, x: string, sample: string) {
   const value = request.headers.get("Value");
   assert.isNotNull(value);
-  const sample = quoted.get(value);
 
-  if (sample !== undefined) {
+  if (value === JSON.stringify(x)) {
     return [{ Quoted: sample }];
   }
 
+  const tokens = new Map([
+    ["k", "K"],
+    [" ", "SP"],
+    ["\t", "HT"],
+    [",", "Comma"],
+    ["=", "Equals"],
+    [sample === "Visible" ? x : "x", "X"],
+    [sample === "Opaque" ? x : "\u00A0", "High"],
+  ]);
+
   return Array.from(value, (character) => {
     const token = tokens.get(character);
-    assert.isDefined(token, JSON.stringify(value));
+    assert.isDefined(
+      token,
+      `Unexpected header after authorisation: ${JSON.stringify(value)}`
+    );
 
     return token;
   });
 }
 
-// Native error messages include the offending value and can vary by platform.
-// Use the platform only to identify the exception, never to decide admissibility.
-function rejection(layout: string, x: string) {
-  if (layout === "Nonempty" && x === "") {
-    return "Invalid header parameter Value";
-  }
-
-  if (layout !== "Json" && (x === samples.Broken || x === samples.Nul)) {
-    const values = new Map([
-      ["First", `${x},k`],
-      ["Last", `k,${x}`],
-      ["Exploded", `k=${x}`],
-      ["FirstTab", `${x}\tk`],
-      ["LastTab", `k\t${x}`],
-    ]);
-
-    try {
-      new Headers().set("Value", values.get(layout) ?? x);
-    } catch (error) {
-      assert.instanceOf(error, TypeError);
-
-      return error.message;
-    }
-
-    assert.fail("Expected an invalid header value");
-  }
-
-  return "Fetch would change header parameter Value";
-}
+const rejection = (layout: string, x: string) =>
+  layout === "Nonempty" && x === ""
+    ? "Invalid header parameter Value"
+    : "Cannot encode header parameter Value";
 
 const initial = { input: "None", hooks: "Idle", wire: "None" };
 
@@ -140,8 +134,10 @@ async function record(
     }))
   );
 
-  for (const [index, { layout, value }] of cases.entries()) {
-    for (const [sample, x] of Object.entries(samples)) {
+  for (const [index, { layout, value, allBytes }] of cases.entries()) {
+    const inputs = allBytes === true ? scalar : common;
+
+    for (const [x, sample] of inputs) {
       const headers = { Value: value ? value(x) : x };
 
       const { hooks, request } = await send(
@@ -156,7 +152,7 @@ async function record(
       const state = {
         input: { Some: input },
         hooks: hooks === "authorize,fetch" ? "AuthorizeFetch" : "Rejected",
-        wire: request ? { Some: observe(request) } : "None",
+        wire: request ? { Some: observe(request, x, sample) } : "None",
       };
 
       trace.push(
@@ -173,6 +169,6 @@ describe("Header parameter values", () => {
     await record("3.1.2", openapi, trace);
     await record("3.0.4", openapi, trace);
     await record("2.0", swagger, trace);
-    await expect(checkAllTransitions("headers", trace)).resolves.toBe(192);
+    await expect(checkAllTransitions("headers", trace)).resolves.toBe(240);
   });
 });

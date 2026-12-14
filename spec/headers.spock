@@ -1,6 +1,7 @@
 // OpenAPI 3.1.2 §4.8.12.2.2 requires unchanged header values. Fetch §2.2.2
 // strips HTTP whitespace at the edges. Reject a lossy expansion, including
-// exposed Swagger TSV separators. JSON string content protects its payload.
+// exposed Swagger TSV separators. RFC 9110 §5.5 permits visible ASCII and
+// obs-text (80–FF). JSON escapes C0 controls but leaves DEL and wide text.
 type Layout =
     | Plain
     | Nonempty
@@ -13,13 +14,16 @@ type Layout =
 
 type Sample =
     | Blank
-    | Letter
+    | Control
+    | Delete
+    | Wide
+    | Visible
     | Space
     | Tab
     | Leading
     | Trailing
     | Interior
-    | Nonbreaking
+    | Opaque
     | Return
     | Line
     | Broken
@@ -30,7 +34,7 @@ type Token =
     | K
     | SP
     | HT
-    | NBSP
+    | High
     | Invalid
     | Comma
     | Equals
@@ -50,13 +54,13 @@ impl Input {
     fn expand(self) -> Seq<Token> {
         let data = match self.sample {
             Blank => [],
-            Letter => [X],
+            Visible => [X],
             Space => [SP],
             Tab => [HT],
             Leading => [SP, X],
             Trailing => [X, HT],
             Interior => [X, SP, HT, X],
-            Nonbreaking => [NBSP],
+            Opaque => [High],
             Broken => [X, Invalid, X],
             _ => [Invalid],
         };
@@ -96,7 +100,8 @@ impl State {
         } else {
             value[0] in {SP, HT}
             || value[last] in {SP, HT}
-            || (input.sample in {Return, Line, Nul, Broken} && input.layout != Json)
+            || input.sample in {Delete, Wide}
+            || (input.sample in {Return, Line, Nul, Broken, Control} && input.layout != Json)
         };
         State {
             input: Some(input),
@@ -126,13 +131,13 @@ impl State {
         match self.input {
             None => self == State::initial(),
             Some(i) => {
-                let allowed = i.layout == Json
-                || match i.sample {
-                    Blank => i.layout in {Plain, First, Last, Exploded},
-                    Leading => i.layout in {Last, LastTab, Exploded},
-                    Trailing => i.layout in {First, FirstTab},
-                    Letter | Interior | Nonbreaking => true,
-                    _ => false,
+                let allowed = match i.sample {
+                    Blank => i.layout in {Plain, Json, First, Last, Exploded},
+                    Leading => i.layout in {Json, Last, LastTab, Exploded},
+                    Trailing => i.layout in {Json, First, FirstTab},
+                    Visible | Interior | Opaque => true,
+                    Delete | Wide => false,
+                    _ => i.layout == Json,
                 };
                 if allowed {
                     self.hooks == AuthorizeFetch && self.wire != None
@@ -156,7 +161,7 @@ impl State {
                         Interior => w[start + 1] == SP && w[start + 2] == HT,
                         Leading => w[start] == SP,
                         Trailing => w[start + 1] == HT,
-                        Nonbreaking => w[start] == NBSP,
+                        Opaque => w[start] == High,
                         _ => true,
                     }
                 },
