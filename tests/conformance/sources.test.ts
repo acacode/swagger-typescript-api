@@ -249,9 +249,15 @@ async function scalars(version: Version, trace: Observation[]) {
     for (const [sample, field] of Object.entries(samples)) {
       const input = { Scalar: [target, flag, required, sample] };
 
+      const queryRejection =
+        sample === "Missing"
+          ? "Missing query parameter v"
+          : "Invalid query parameter v";
+
       const { hooks, request } = await send(
         index,
-        media === null ? { query: field } : { body: field }
+        media === null ? { query: field } : { body: field },
+        media === null ? queryRejection : "Invalid request body"
       );
 
       if (request) {
@@ -375,9 +381,9 @@ describe("Parameter sources", () => {
     ]);
 
     for (const [index, v] of ["", "a", ""].entries()) {
-      await expect(send(index, { query: { v } })).resolves.toStrictEqual({
-        hooks: "",
-      });
+      await expect(
+        send(index, { query: { v } }, "Invalid query parameter v")
+      ).resolves.toStrictEqual({ hooks: "" });
     }
 
     const { request } = await send(3, { headers: { v: "" }, body: "" });

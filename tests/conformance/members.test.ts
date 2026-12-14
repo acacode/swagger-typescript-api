@@ -68,6 +68,16 @@ function operations(version: string) {
   );
 }
 
+function rejection(v: (typeof pairs)[number]["v"], group: string) {
+  const member = Object.entries(v).find(([, value]) => value === null);
+
+  if (member) {
+    return `Cannot encode null in ${member[0]} without JSON`;
+  }
+
+  return group === "path" ? "Missing path parameter v" : undefined;
+}
+
 const syntax = new Map([
   ["v", "Variable"],
   ["b", "KeyB"],
@@ -180,7 +190,11 @@ describe("object parameter members", () => {
               ? { query: { ...query, v } }
               : { query, [group]: { v } };
 
-          const { request, hooks, cookies } = await send(index, args);
+          const { request, hooks, cookies } = await send(
+            index,
+            args,
+            rejection(v, group)
+          );
 
           const wire = request
             ? observe(index, request, Object.entries(cookies ?? {}))

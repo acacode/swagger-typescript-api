@@ -79,10 +79,14 @@ describe("Swagger 2.0 Items Objects", () => {
 
       const invalid = { id: [[[1, 0]]] };
       await expect(
-        send(index, { query: { id }, body: invalid })
+        send(index, { query: { id }, body: invalid }, "Invalid request body")
       ).resolves.toStrictEqual({ hooks: "" });
       await expect(
-        send(index, { query: invalid, body: { id } })
+        send(
+          index,
+          { query: invalid, body: { id } },
+          "Invalid query parameter id"
+        )
       ).resolves.toStrictEqual({ hooks: "" });
 
       return request;
@@ -110,9 +114,9 @@ describe("Swagger 2.0 Items Objects", () => {
       },
     });
 
-    await expect(send(0, { query: { id: [[values]] } })).resolves.toStrictEqual(
-      { hooks: "" }
-    );
+    await expect(
+      send(0, { query: { id: [[values]] } }, "Invalid query parameter id")
+    ).resolves.toStrictEqual({ hooks: "" });
   });
 
   it("rejects an empty repeated multipart field before authorisation", async () => {
@@ -122,9 +126,13 @@ describe("Swagger 2.0 Items Objects", () => {
       { parameters, consumes: ["multipart/form-data"] },
     ]);
 
-    await expect(send(0, { body: { id: [] } })).resolves.toStrictEqual({
-      hooks: "",
-    });
+    await expect(
+      send(
+        0,
+        { body: { id: [] } },
+        "Expected at least one multipart value for id"
+      )
+    ).resolves.toStrictEqual({ hooks: "" });
   });
 
   const nested = { ...matrix, items: { ...row, collectionFormat: "multi" } };
