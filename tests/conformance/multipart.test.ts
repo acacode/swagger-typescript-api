@@ -169,6 +169,36 @@ function operation(
   };
 }
 
+function rejection(
+  legacy: boolean,
+  { sample, content, style }: (typeof rules)[number]
+) {
+  if (sample === "EmptyArray" && (legacy || style === "Absent")) {
+    return `Expected at least one multipart value for ${field}`;
+  }
+
+  if (sample === "NullValue") {
+    return `No multipart representation for ${field}`;
+  }
+
+  if (
+    sample === "Binary" &&
+    (content === "ImageRange" || content === "AnyFile")
+  ) {
+    return "Expected a concrete request content type";
+  }
+
+  if (
+    content === "Png" ||
+    content === "ImageList" ||
+    content === "ImageRange"
+  ) {
+    return `Expected a file of type ${types[content].contentType} for ${field}`;
+  }
+
+  return "Invalid request body";
+}
+
 function partKey(bytes: Uint8Array, name: string, filename?: string) {
   return JSON.stringify([name, filename, [...bytes]]);
 }
@@ -277,10 +307,13 @@ describe("Multipart Encoding Objects", () => {
 
       for (const [index, row] of rules.entries()) {
         const { sample, content, style } = row;
+        const body = { [field]: inputs[sample][1] };
 
-        const { hooks, request } = await send(index, {
-          body: { [field]: inputs[sample][1] },
-        });
+        const { hooks, request } = await send(
+          index,
+          { body },
+          rejection(dialect === "Oas30", row)
+        );
 
         const state = {
           dialect,

@@ -26,18 +26,35 @@ const alternatives = {
   Broken: 'text/plain;note="a,b',
 };
 
+// The JPEG is incompatible with these second choices. Diagnostics use
+// the canonical spelling of each alternative, including quoted commas.
+const incompatible = new Map([
+  ["Markdown", "text/markdown;charset=UTF-8"],
+  ["Latin", "text/plain;charset=iso-8859-1"],
+  ["Vendor", alternatives.Vendor],
+]);
+
 const overrides = {
   Form: { style: "form" },
   Compact: { explode: false },
   Forbid: { allowReserved: false },
 };
 
+function rejection(target: string, firstType: string, second: string) {
+  const other = incompatible.get(second);
+
+  return target === "File" && other !== undefined
+    ? `Expected a file of type ${firstType}, ${other} for v`
+    : undefined;
+}
+
 function* declarations() {
   for (const target of ["UrlEncoded", "Part", "File"]) {
     for (const [first, left] of Object.entries(primary)) {
       for (const [second, right] of Object.entries(alternatives)) {
         const contentType = `${left}, ${right}`;
-        const pair = { target, first, second };
+        const reason = rejection(target, left, second);
+        const pair = { target, first, second, reason };
         yield { ...pair, style: "Absent", encoding: { contentType } };
 
         if (
@@ -68,7 +85,7 @@ function cases(legacy: boolean) {
 
   const base64 = legacy ? "+/8=" : "-_8=";
 
-  return Array.from(declarations(), ({ encoding, ...fields }) => {
+  return Array.from(declarations(), ({ encoding, reason, ...fields }) => {
     const input = { dialect: legacy ? "V30" : "V31", ...fields };
     const binary = input.target === "File";
     const image = input.target === "UrlEncoded" && input.first === "Png";
@@ -84,7 +101,7 @@ function cases(legacy: boolean) {
     const requestBody = { required: true, content };
     const body = { v: binary ? jpeg : scalar.value };
 
-    return { input, requestBody, body, media };
+    return { input, requestBody, body, media, reason };
   });
 }
 
@@ -183,8 +200,8 @@ describe("Encoding Object alternatives", () => {
 
       const send = await transport(version, accepted);
 
-      for (const [index, { input, body }] of accepted.entries()) {
-        const { request, hooks } = await send(index, { body });
+      for (const [index, { input, body, reason }] of accepted.entries()) {
+        const { request, hooks } = await send(index, { body }, reason);
         expect(hooks).toBe(request ? "authorize,fetch" : "");
         record(
           input,
