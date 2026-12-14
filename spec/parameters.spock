@@ -1,5 +1,6 @@
 // OpenAPI 3.0.4 and 3.1.2 Parameter Object, Style Examples.
-// Bare locations omit style. Auto omits explode.
+// Bare locations omit style. Auto omits explode. Plain, Json and Vendor use content.
+// Client policy omits null outside JSON and never substitutes a blank for a missing value.
 type Rule =
     | Path
     | Header
@@ -15,12 +16,16 @@ type Rule =
     | Pipe
     | Deep
     | Reserved
-    | Json
 
-type Flag =
+type Mode =
     | Auto
     | Compact
     | Exploded
+    | AllowEmpty
+    | ForbidEmpty
+    | Plain
+    | Json
+    | Vendor
 
 type Sample =
     | Blank
@@ -29,12 +34,13 @@ type Sample =
     | RGB
     | EmptyList
     | EmptyMap
+    | NullValue
     | Missing
     | Special
 
 struct Input {
     rule: Rule,
-    flag: Flag,
+    mode: Mode,
     sample: Sample,
     required: Bool,
 }
@@ -52,8 +58,6 @@ type Token =
     | Repeated
     | Fields
     | Pairs
-    | NoItems
-    | NoKeys
     | Raw
     | Encoded
     | Expanded
@@ -61,6 +65,7 @@ type Token =
 type Wire =
     | Absent
     | Rendered(Rule, Token)
+    | Document(Rule, Sample)
 
 struct State {
     input: Option<Input>,
@@ -72,20 +77,28 @@ impl Input {
     fn covered(self) -> Bool {
         let rule = self.rule;
         let sample = self.sample;
-        let auto = self.flag == Auto;
-        if rule == Json {
-            auto && self.required && sample != Missing && sample != Special
-        } else if sample in {Missing, EmptyMap, EmptyList} {
-            auto && rule in {Path, Header, Query, Cookie} && (self.required || rule != Path)
+        let auto = self.mode == Auto;
+        let base = rule in {Path, Header, Query, Cookie} && (self.required || rule != Path);
+        if self.mode == Json {
+            base && sample != Special && (self.required || sample in {Missing, NullValue})
+        } else if self.mode == Vendor {
+            base && self.required && (sample == Special || rule == Query)
+        } else if self.mode == Plain {
+            base
+            && (sample in {Missing, NullValue} || (self.required && sample in {Blank, Special}))
+        } else if self.mode in {AllowEmpty, ForbidEmpty} {
+            rule == Query && !self.required && sample in {Blank, Missing}
+        } else if sample in {Missing, EmptyMap, EmptyList, NullValue} {
+            auto && base
         } else if sample == Special {
             auto && self.required && rule in {Path, Header, Query, Reserved}
         } else {
             self.required
             && match rule {
                 Reserved => false,
-                Pipe => self.flag != Exploded && sample in {Colours, RGB},
-                Space => self.flag != Exploded && sample in {Colours, RGB},
-                Deep => self.flag == Exploded && sample == RGB,
+                Pipe => self.mode != Exploded && sample in {Colours, RGB},
+                Space => self.mode != Exploded && sample in {Colours, RGB},
+                Deep => self.mode == Exploded && sample == RGB,
                 _ => true,
             }
         }
@@ -102,23 +115,29 @@ impl Input {
             _ => rule,
         };
         let form = style in {Query, Cookie};
-        let explode = self.flag == Exploded || (self.flag == Auto && form);
-        match self.sample {
-            Missing => Absent,
-            EmptyMap => if style == Json { Rendered(Json, NoKeys) } else { Absent },
-            EmptyList => if style == Json { Rendered(Json, NoItems) } else { Absent },
-            Blank => Rendered(style, EmptyText),
-            Blue => Rendered(style, Scalar),
-            Colours => {
-                let repeat = explode && (form || style in {Matrix, Label});
-                Rendered(style, if repeat { Repeated } else { Joined })
-            },
-            RGB => Rendered(style, if explode { Pairs } else { Fields }),
-            Special => match rule {
-                Header => Rendered(Header, Raw),
-                Reserved => Rendered(Query, Expanded),
-                _ => Rendered(style, Encoded),
-            },
+        let explode = self.mode == Exploded || (self.mode == Auto && form);
+        if self.mode in {Json, Vendor} && self.sample != Missing {
+            Document(rule, self.sample)
+        } else {
+            match self.sample {
+                Missing => Absent,
+                EmptyMap => Absent,
+                EmptyList => Absent,
+                NullValue => Absent,
+                Blank => Rendered(style, EmptyText),
+                Blue => Rendered(style, Scalar),
+                Colours => {
+                    let repeat = explode && (form || style in {Matrix, Label});
+                    Rendered(style, if repeat { Repeated } else { Joined })
+                },
+                RGB => Rendered(style, if explode { Pairs } else { Fields }),
+                Special => match rule {
+                    Header => Rendered(Header, Raw),
+                    Cookie => Rendered(Cookie, Raw),
+                    Reserved => Rendered(Query, Expanded),
+                    _ => Rendered(style, Encoded),
+                },
+            }
         }
     }
 }
@@ -155,10 +174,10 @@ impl State {
             {
                 require self.hooks == Idle;
                 any rule: Rule,
-                flag: Flag,
+                mode: Mode,
                 sample: Sample,
                 required: Bool {
-                    self.run(Input { rule, flag, sample, required })
+                    self.run(Input { rule, mode, sample, required })
                 }
             },
             self.reset(),
@@ -170,7 +189,8 @@ impl State {
         match self.input {
             None => self.hooks == Idle && self.wire == Absent,
             Some(i) => {
-                let empty = i.sample in {EmptyList, EmptyMap} && i.rule != Json;
+                let empty = i.sample in {EmptyList, EmptyMap, NullValue}
+                && !(i.mode in {Json, Vendor});
                 let missing = empty || i.sample == Missing;
                 self.hooks != Idle
                 && (self.hooks == Rejected) == (missing && i.required)
@@ -182,6 +202,7 @@ impl State {
     fn cookie_hook(self) -> Bool {
         match self.wire {
             Absent => self.hooks != WithCookies,
+            Document(location, sample) => (self.hooks == WithCookies) == (location == Cookie),
             Rendered(style, token) => (self.hooks == WithCookies) == (style == Cookie),
         }
     }
@@ -190,10 +211,13 @@ impl State {
         match self.input {
             None => true,
             Some(i) => match self.wire {
-                Absent => i.rule != Json,
-                Rendered(style, token) => (style == Json) == (i.rule == Json)
+                Absent => i.sample == Missing || !(i.mode in {Json, Vendor}),
+                Document(location, sample) => i.mode in {Json, Vendor}
+                && location == i.rule
+                && sample == i.sample,
+                Rendered(style, token) => !(i.mode in {Json, Vendor})
                 && (token == Expanded) == (i.rule == Reserved)
-                && (token == Raw) == (i.sample == Special && i.rule == Header),
+                && (token == Raw) == (i.sample == Special && i.rule in {Header, Cookie}),
             },
         }
     }
@@ -204,11 +228,15 @@ impl State {
             Some(i) => {
                 let repeated = i.sample == Colours
                 && (
-                    (i.rule in {Matrix, Label} && i.flag == Exploded)
-                    || (i.rule in {Query, Cookie, FormQuery, FormCookie} && i.flag != Compact)
+                    (i.rule in {Matrix, Label} && i.mode == Exploded)
+                    || (
+                        i.rule in {Query, Cookie, FormQuery, FormCookie}
+                        && i.mode in {Auto, Exploded}
+                    )
                 );
                 match self.wire {
                     Absent => !repeated,
+                    Document(location, sample) => !repeated,
                     Rendered(style, token) => (token == Repeated) == repeated,
                 }
             },
