@@ -9,6 +9,8 @@ import { isString } from "../src/input/values.ts";
 export async function listen(
   handle: (url: URL, request: IncomingMessage) => Response | Promise<Response>
 ) {
+  let failure: Error | undefined;
+
   const server = createServer((request, reply) => {
     async function respond() {
       try {
@@ -20,7 +22,8 @@ export async function listen(
         reply.writeHead(response.status, Object.fromEntries(response.headers));
         reply.end(Buffer.from(await response.arrayBuffer()));
       } catch (error) {
-        reply.destroy(new Error("HTTP fixture failed", { cause: error }));
+        failure ??= new Error("HTTP fixture failed", { cause: error });
+        reply.destroy();
       }
     }
 
@@ -32,6 +35,10 @@ export async function listen(
   onTestFinished(async () => {
     server.closeAllConnections();
     await server[Symbol.asyncDispose]();
+
+    if (failure) {
+      throw failure;
+    }
   });
   const address = server.address();
 
