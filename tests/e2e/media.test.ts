@@ -329,12 +329,14 @@ describe("Response representations", () => {
         }).reports;
         for (const contentType of ["application/octet-stream", "image/png"]) {
           await assert.rejects(exchange({ contentType, body: 1 }), /Invalid request body/);
+          await assert.rejects(exchange({ contentType, body: null }), /No request body representation/);
           const { body } = await exchange({ contentType, body: new Blob(["bytes"]) });
           assert.equal(await body.data.text(), "bytes");
         }
         const json = body => exchange({ contentType: "application/json", body });
         await assert.rejects(json(0), /Invalid request body/);
         assert.equal((await json(1)).body.data, 1);
+        assert.equal((await json(null)).body.data, null);
       `
     );
   });
