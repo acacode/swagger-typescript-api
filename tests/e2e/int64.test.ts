@@ -231,10 +231,15 @@ describe("Signed int64 wire values (#687)", () => {
     const save = await create(fetch);
     const path = { id: 1n };
 
-    for (const invalid of [{ choice: { id: 1n } }, { entries: [{ id: 1n }] }]) {
-      await expect(
-        save({ path, body: { ids: [], ...invalid } })
-      ).rejects.toThrow("Invalid request body");
+    for (const [field, value] of [
+      ["choice", { id: 1n }],
+      ["entries", [{ id: 1n }]],
+    ] as const) {
+      const body = { ids: [], [field]: value };
+      await expect(save({ path, body })).rejects.toMatchObject({
+        message: "Invalid request body",
+        cause: { issues: [{ path: [field] }] },
+      });
     }
 
     expect(fetch).not.toHaveBeenCalled();
@@ -260,15 +265,20 @@ describe("Signed int64 wire values (#687)", () => {
 
     const path = { id: 1n };
 
-    for (const measurement of [
-      { id: -9_007_199_254_740_993n },
-      { id: max, count: 1n },
-    ]) {
+    for (const [field, measurement] of [
+      ["id", { id: -9_007_199_254_740_993n }],
+      ["count", { id: max, count: 1n }],
+    ] as const) {
       const body = { ids: [], measurement };
-      expect(BatchSchema.safeParse(body).success).toBeFalsy();
-      await expect(save({ path, body })).rejects.toThrow(
-        "Invalid request body"
-      );
+      const issue = { path: ["measurement", field] };
+      expect(BatchSchema.safeParse(body)).toMatchObject({
+        success: false,
+        error: { issues: [issue] },
+      });
+      await expect(save({ path, body })).rejects.toMatchObject({
+        message: "Invalid request body",
+        cause: { issues: [issue] },
+      });
     }
 
     expect(fetch).not.toHaveBeenCalled();
