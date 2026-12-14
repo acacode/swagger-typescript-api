@@ -116,6 +116,12 @@ describe("Schema types", () => {
         properties: { id: { type: "integer", maximum: 10 } },
         required: ["id"],
       },
+      Nested: {
+        allOf: [
+          { properties: { item: ref("Entity") } },
+          { properties: { item: ref("Limits") } },
+        ],
+      },
     });
 
     const issues = await consumerDiagnostics(
@@ -125,6 +131,7 @@ describe("Schema types", () => {
       type Sibling = Assert<Equal<api.Sibling["id"], bigint>>;
       type Original = Assert<Equal<api.Limits["id"], number | undefined>>;
       const item: api.RecordItem = {id: 1n, count: 2};
+      const nested: api.Nested = {item};
       `
     );
 
