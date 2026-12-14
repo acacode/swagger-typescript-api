@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -93,6 +94,8 @@ function examples(explicit: boolean) {
     ([kind, { base, upper, lower, samples }]) =>
       rules.map((rule) => ({
         kind,
+        explicit,
+        expected: "type" in base ? base.type : "Blob",
         rule,
         samples,
         operation: operation(
@@ -103,6 +106,31 @@ function examples(explicit: boolean) {
         ),
       }))
   );
+}
+
+function inspect(
+  { rule, expected, explicit }: ReturnType<typeof examples>[number],
+  sample: string
+): ReturnType<typeof bodyIssues> | undefined {
+  if (rule === "Active" && sample === "Above") {
+    // File and inherited text/list limits use custom checks.
+    const tooBig = expected === "object" || (explicit && expected !== "Blob");
+
+    return bodyIssues(
+      objectUnion({ code: tooBig ? "too_big" : "custom", path: ["x"] })
+    );
+  }
+
+  if ((rule === "Active" || rule === "Inactive") && sample === "Wrong") {
+    const issue = invalidType(expected, "x");
+
+    // A typed upper bound checks the field type again in the active branch.
+    return rule === "Active" && (explicit || expected === "Blob")
+      ? bodyIssues(issue, objectUnion(issue))
+      : bodyIssues(issue);
+  }
+
+  return undefined;
 }
 
 // Invert complete observed parts. A plain Fetch string carries no Content-Type.
@@ -173,7 +201,9 @@ describe("Multipart field constraints in OpenAPI 3.1.2", () => {
         { action: "init", args: [], state: initial },
       ];
 
-      for (const [index, { kind, rule, samples }] of cases.entries()) {
+      for (const [index, entry] of cases.entries()) {
+        const { kind, rule, samples } = entry;
+
         for (const [sample, x] of Object.entries(samples)) {
           const input = { rule, kind, sample };
 
@@ -185,7 +215,8 @@ describe("Multipart field constraints in OpenAPI 3.1.2", () => {
           const { hooks, request } = await send(
             index,
             { body },
-            "Invalid request body"
+            "Invalid request body",
+            inspect(entry, sample)
           );
 
           const actual = request ? await parts(request) : [];
