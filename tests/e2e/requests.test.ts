@@ -114,7 +114,7 @@ describe("Request representations", () => {
           repeated: pair,
           filter: { tag: "level+1" },
           metadata: { tag: "nested" },
-          link: "https://a.test/?q=x+y&b=2",
+          link: "https://a.test/%20%/?q=x+y&b=2",
           json: "name",
         },
       });
@@ -125,11 +125,27 @@ describe("Request representations", () => {
         "repeated=a%20%26%20b",
         "filter%5Btag%5D=level%2B1",
         "metadata=%7B%22tag%22%3A%22nested%22%7D",
-        "link=https://a.test/?q%3Dx%2By%26b%3D2",
+        "link=https://a.test/%20%25/?q%3Dx%2By%26b%3D2",
         "json=%22name%22",
       ]);
     }
   );
+
+  it("rejects structured fields with an explicit non-JSON media type", async () => {
+    const schema = {
+      type: "object",
+      properties: { note: { type: ["object", "string"] } },
+    };
+    const encoding = { note: { contentType: "application/xml" } };
+    const content = { [form]: { schema, encoding } };
+    const { submit, sent } = await generate({ requestBody: { content } });
+
+    await expect(submit({ body: { note: { id: 1 } } })).rejects.toThrow(
+      TypeError
+    );
+    await submit({ body: { note: "<id/>" } });
+    expect(sent).toStrictEqual(["note=%3Cid%2F%3E"]);
+  });
 
   it("rejects structured XML before Fetch and sends raw text and scalars", async () => {
     const xml = "application/xml";
