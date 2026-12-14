@@ -1,0 +1,863 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+import type { GenerateOptions } from "../../../src/index.ts";
+import { generateApi } from "../../../src/index.ts";
+import type { Raw } from "../../../src/ir.ts";
+import { consumerDiagnostics } from "../../consumer.ts";
+import { contents, doc, success } from "../../support.ts";
+import { temporaryDirectory } from "../../temporary.ts";
+
+async function contracts(
+  schemas: Raw,
+  settings: Partial<Pick<GenerateOptions, "source" | "plugins">> = {},
+  openapi = "3.1.0"
+) {
+  return success(
+    await generateApi({
+      source: doc({ openapi, components: { schemas }, paths: {} }),
+      client: false,
+      ...settings,
+    })
+  );
+}
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+
+describe("Schema types", () => {
+  it("keeps recursive references bound when names collide with reserved names and suffixes", async () => {
+    const result = await contracts({
+      Foo_Bar: { properties: { a: ref("Foo_Bar") } },
+      FooBar: { properties: { b: { type: "integer" } } },
+      FooBar1: { properties: { c: { type: "boolean" } } },
+      Blob: true,
+      Client: true,
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const recursive: api.FooBar2 = {a:{a:{}}};
+      // @ts-expect-error The recursive field cannot point to FooBar.
+      const other: api.FooBar2 = {a:{b:1}};
+      type Reserved = [api.Blob1, api.Client1];
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("returns the right model for each operation after a name collision", async () => {
+    const result = await contracts(
+      {},
+      {
+        source: {
+          kind: "file",
+          path: "tests/spec/name-collision/schema-prenumbered.json",
+        },
+      }
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Data<T extends {body:unknown}> = Extract<T["body"],{kind:"decoded"}> extends {data:infer D} ? D : never;
+      type First = Assert<Equal<Data<api.GetAResult>, {a:string}>>;
+      type Second = Assert<Equal<Data<api.GetBResult>, {b:string}>>;
+      type Third = Assert<Equal<Data<api.GetCResult>, {c:string}>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("separates input and output transitively without duplicating shared models", async () => {
+    const result = await contracts({
+      Account: {
+        required: ["id", "password", "name"],
+        properties: {
+          id: { type: "integer", readOnly: true },
+          password: { type: "string", writeOnly: true },
+          name: ref("Name"),
+          children: { type: "array", items: ref("Account") },
+        },
+      },
+      Tree: { properties: { root: ref("Account") } },
+      Name: { type: "string" },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Hidden = Assert<"id" extends keyof api.AccountInput ? false : true>;
+      type Secret = Assert<"password" extends keyof api.Account ? false : true>;
+      const output: api.Tree = {root: {name:"Joe", id:2}};
+      const input: api.TreeInput = {root: {name:"Joe", password:"pass", children:[{name:"Pat",password:"x"}]}};
+      // @ts-expect-error A schema shared by both directions has no input variant.
+      type Duplicate = api.NameInput;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps sibling allOf fields when a base has only readOnly or writeOnly properties", async () => {
+    const result = await contracts({
+      Identity: { properties: { id: { type: "integer", readOnly: true } } },
+      Credentials: {
+        properties: { secret: { type: "string", writeOnly: true } },
+      },
+      Account: {
+        allOf: [
+          ref("Identity"),
+          ref("Credentials"),
+          { required: ["name"], properties: { name: { type: "string" } } },
+        ],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const input: api.AccountInput = {name:"Joe", secret:"key"};
+      const output: api.Account = {name:"Joe", id:1};
+      // @ts-expect-error A read-only value cannot be sent.
+      const badInput: api.AccountInput = {name:"Joe", id:1};
+      // @ts-expect-error A write-only value cannot be returned.
+      const badOutput: api.Account = {name:"Joe", secret:"key"};
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("applies inherited requirements only to the composed object and direction (#275)", async () => {
+    const result = await contracts({
+      Identity: { type: "integer", readOnly: true },
+      UserCreate: {
+        properties: {
+          image: { type: "string" },
+          id: { allOf: [ref("Identity")] },
+          secret: { type: "string", writeOnly: true },
+          parent: ref("UserCreate"),
+        },
+      },
+      RequiredFields: { required: ["secret", "id", "image"] },
+      UserResponse: {
+        allOf: [ref("RequiredFields"), { allOf: [ref("UserCreate")] }],
+      },
+      WithImage: { ...ref("UserCreate"), required: ["image"] },
+      Closed: {
+        additionalProperties: false,
+        properties: { name: { type: "string" } },
+      },
+      Impossible: { allOf: [ref("Closed"), { required: ["image"] }] },
+      Choice: {
+        allOf: [
+          ref("UserCreate"),
+          { anyOf: [{ required: ["image"] }, { required: ["other"] }] },
+        ],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const optional: api.UserCreate = {};
+      const output: api.UserResponse = { id: 1, image: "photo", parent: {} };
+      const input: api.UserResponseInput = { secret: "token", image: "photo" };
+      type Image = Assert<Equal<api.UserResponse["image"], string>>;
+      type Sibling = Assert<Equal<api.WithImage["image"], string>>;
+      type Secret = Assert<"secret" extends keyof api.UserResponse ? false : true>;
+      type Identity = Assert<"id" extends keyof api.UserResponseInput ? false : true>;
+      type Impossible = Assert<Equal<api.Impossible, never>>;
+      const alternative: api.Choice = { other: true };
+      // @ts-expect-error The response must include the image.
+      const missing: api.UserResponse = { id: 1 };
+      // @ts-expect-error The input must include the secret.
+      const missingSecret: api.UserResponseInput = { image: "photo" };
+      // @ts-expect-error A required image must be a string.
+      const invalid: api.WithImage = { image: undefined };
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("warns once at each incompatible enum and preserves nullable and false schemas (#524, #668)", async () => {
+    const values = ["RESOURCE", "ROUTE"];
+    const items = { type: "string", enum: values };
+    const parameter = { name: "kind", in: "query", type: "array", items };
+
+    const source = doc({
+      swagger: "2.0",
+      definitions: {
+        Impossible: { type: "object", enum: [false] },
+        Nullable: { type: "object", enum: [false], "x-nullable": true },
+        Flag: { type: "boolean", enum: [false] },
+        No: false,
+        Closed: { type: "object", additionalProperties: false },
+      },
+      paths: {
+        "/items": {
+          get: {
+            parameters: [
+              { ...parameter, enum: values },
+              {
+                ...parameter,
+                name: "bare",
+                items: { type: "string" },
+                enum: values,
+              },
+              { ...parameter, name: "valid" },
+            ],
+            responses: { 200: { description: "OK" } },
+          },
+        },
+      },
+    });
+
+    const result = await contracts({}, { source });
+    expect(result.diagnostics).toMatchObject([
+      {
+        code: "SCHEMA_NEVER",
+        severity: "warning",
+        source: { pointer: "/paths/~1items/get/parameters/0" },
+      },
+      {
+        code: "SCHEMA_NEVER",
+        severity: "warning",
+        source: { pointer: "/paths/~1items/get/parameters/1" },
+      },
+      {
+        code: "SCHEMA_NEVER",
+        severity: "warning",
+        source: { pointer: "/definitions/Impossible" },
+      },
+    ]);
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Query = NonNullable<api.GetItemsInput["query"]>;
+      const allowed: Query = { valid: ["ROUTE"] };
+      // @ts-expect-error No array equals either enum member.
+      const invalid: Query = { kind: ["RESOURCE"] };
+      type Empty = Assert<Equal<api.Impossible, never>>;
+      type Nullable = Assert<Equal<api.Nullable, null>>;
+      type Flag = Assert<Equal<api.Flag, false>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("resolves named discriminator mappings independently of root keys and file references", async () => {
+    const dir = await temporaryDirectory();
+    await writeFile(
+      join(dir, "models.Cat"),
+      "type: object\nrequired: [age]\nproperties: {age: {type: integer}}"
+    );
+
+    const value = {
+      openapi: "3.0.3",
+      info: { title: "Pets", version: "1" },
+      paths: {},
+      components: {
+        schemas: {
+          "models.Cat": {
+            required: ["lives"],
+            properties: { lives: { type: "integer" } },
+          },
+          info: {
+            required: ["breed"],
+            properties: { breed: { type: "string" } },
+          },
+          Imported: { $ref: "models.Cat" },
+          Pet: {
+            oneOf: [ref("models.Cat"), ref("info"), { $ref: "./models.Cat" }],
+            discriminator: {
+              propertyName: "kind",
+              mapping: {
+                cat: "models.Cat",
+                dog: "info",
+                other: "./models.Cat",
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const result = await contracts(
+      {},
+      {
+        source: {
+          kind: "document",
+          baseUri: pathToFileURL(join(dir, "api.yaml")).href,
+          value,
+        },
+      }
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const cat: api.Pet = {kind:"cat", lives:9};
+      const dog: api.Pet = {kind:"dog", breed:"Collie"};
+      const other: api.Pet = {kind:"other", age:3};
+      const imported: api.Imported = {age:3};
+      // @ts-expect-error The bare component name selects the local schema.
+      const wrong: api.Pet = {kind:"cat", age:3};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it.each([
+    ["x-enumnames", "x-enumdescriptions"],
+    ["xEnumNames", "xEnumDescriptions"],
+  ])(
+    "preserves %s labels after filtering out a member",
+    async (names, descriptions) => {
+      const result = await contracts({
+        State: {
+          type: "integer",
+          enum: [0, 1],
+          minimum: 1,
+          [names]: ["CLOSED", "READY"],
+          [descriptions]: ["No vacancies", "Now accepting"],
+        },
+      });
+
+      const code = contents(result);
+      expect(code).toContain("Now accepting");
+      expect(code).toContain("READY: 1");
+      expect(code).not.toContain("No vacancies");
+    }
+  );
+
+  it("exports named and inline enum objects with literal value types", async () => {
+    const result = await contracts({
+      Colour: {
+        type: ["string", "null"],
+        enum: ["red", null, 23, "green"],
+        "x-enumNames": ["Scarlet", "Absent", "Wrong", "Leaf"],
+        "x-enumDescriptions": [
+          "Red shade",
+          "No shade",
+          "Invalid",
+          "Green shade",
+        ],
+      },
+      Box: {
+        properties: {
+          colour: ref("Colour"),
+          code: { type: "integer", enum: [-1, 1] },
+        },
+      },
+    });
+
+    const code = contents(result);
+    expect(code).toContain("Green shade");
+    expect(code).toContain("Leaf");
+    expect(code).not.toContain("Wrong");
+    expect(code).not.toContain("Invalid");
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Keys = Assert<Equal<keyof typeof api.Colour, "Scarlet" | "Leaf">>;
+      type Colour = Assert<Equal<api.Colour, "red" | "green" | null>>;
+      type Code = Assert<Equal<api.BoxCodeEnum, -1 | 1>>;
+      const green: "green" = api.Colour.Leaf;
+      const negative: -1 = api.BoxCodeEnum.ValueNegative1;
+      const box: api.Box = {colour:green, code:negative};
+      const positive: api.Box = {colour:"red", code:api.BoxCodeEnum.Value1};
+      // @ts-expect-error enum members are readonly
+      api.Colour.Scarlet = "red";
+      const none: api.Box = {colour:null};
+      // @ts-expect-error incompatible schema type
+      const invalid: api.Box = {colour:23};
+      // @ts-expect-error not a declared value
+      const outside: api.Box = {code:0};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("intersects 3.1 enums across allOf while retaining 3.0 nullable semantics (#324)", async () => {
+    const schemas = {
+      Status: { type: "string", enum: ["up", "down"], nullable: true },
+      Online: {
+        allOf: [ref("Status"), { type: "string", enum: ["up", "starting"] }],
+      },
+      Limited: { type: ["string", "null"], enum: ["up"] },
+      Foreign: { type: "string", enum: [null, "ok"] },
+      NoValue: { type: "integer", enum: ["x"] },
+      Flag: { type: "boolean", enum: [true] },
+      Tuple: { enum: [["yes", 1], null] },
+    };
+
+    const modern = await contracts(schemas);
+
+    const modernIssues = await consumerDiagnostics(
+      modern,
+      `
+      type Values = Assert<Equal<api.Status, "up" | "down">>;
+      type Online = Assert<Equal<api.Online, "up">>;
+      type Limited = Assert<Equal<api.Limited, "up">>;
+      type Foreign = Assert<Equal<api.Foreign, "ok">>;
+      type NoValue = Assert<Equal<api.NoValue, never>>;
+      type Flag = Assert<Equal<api.Flag, true>>;
+      // @ts-expect-error boolean enums only export a type
+      const flag = api.Flag;
+      // @ts-expect-error composite enums only export a type
+      const tuple = api.Tuple;
+      type Tuple = Assert<Equal<api.Tuple, ["yes", 1] | null>>;
+    `
+    );
+
+    expect(modernIssues).toStrictEqual([]);
+    const legacy = await contracts(schemas, {}, "3.0.3");
+
+    const legacyIssues = await consumerDiagnostics(
+      legacy,
+      `
+      type Values = Assert<Equal<api.Status, "up" | "down" | null>>;
+    `
+    );
+
+    expect(legacyIssues).toStrictEqual([]);
+  });
+
+  it("reduces finite exclusions at the use site and warns for unrestricted ones", async () => {
+    const result = await contracts({
+      Status: { type: "string", enum: ["unknown", "active", "paused"] },
+      User: {
+        properties: {
+          status: ref("Status"),
+          limited: { ...ref("Status"), not: { enum: ["unknown"] } },
+          free: { type: "string", not: { const: "unknown" } },
+          forbidden: { not: {} },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const full: api.User = {status:"unknown", limited:"active", free:"open"};
+      // @ts-expect-error Only the limited field excludes this status.
+      const restricted: api.User = {limited:"unknown"};
+      // @ts-expect-error No value is allowed for this field.
+      const forbidden: api.User = {forbidden:null};
+      type Allowed = Assert<Equal<api.User["limited"], "active" | "paused" | undefined>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+    expect(result.diagnostics).toMatchObject([
+      {
+        code: "SCHEMA_APPROXIMATION",
+        source: { pointer: "/components/schemas/User/properties/free" },
+      },
+    ]);
+  });
+
+  it("emits object type aliases with unknown for unconstrained fields (#280, #526)", async () => {
+    const result = await contracts({
+      User: { properties: { username: { type: "string" }, metadata: {} } },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const user: api.User;
+      const record: Record<string, unknown> = user;
+      type Metadata = Assert<Equal<api.User["metadata"], unknown>>;
+      // @ts-expect-error Unconstrained data requires narrowing.
+      const text: string = user.metadata;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("preserves tuples with equal or distinct bounds, object constants and dictionaries (#489)", async () => {
+    const result = await contracts({
+      Point: {
+        type: "array",
+        items: { type: "number" },
+        minItems: 2,
+        maxItems: 2,
+      },
+      Fixed: {
+        type: "array",
+        items: { type: "integer" },
+        minItems: 2,
+        maxItems: 3,
+      },
+      Mixed: {
+        prefixItems: [{ type: "string" }, { type: "boolean" }],
+        minItems: 1,
+        items: { type: "integer" },
+      },
+      Closed: { prefixItems: [{ const: "a" }], items: false },
+      Impossible: { type: "array", items: false, minItems: 1 },
+      ObjectConst: { const: { "field-name": [true, 2] } },
+      Dictionary: { additionalProperties: { type: "string" } },
+      Keys: {
+        propertyNames: { enum: ["one", "two"] },
+        additionalProperties: { type: "number" },
+      },
+      Empty: { additionalProperties: false },
+      Yes: true,
+      No: false,
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Point = Assert<Equal<api.Point, [number, number]>>;
+      type RejectShort = Assert<[1] extends api.Fixed ? false : true>;
+      type RejectLong = Assert<[1,2,3,4] extends api.Fixed ? false : true>;
+      type RejectType = Assert<["x","y"] extends api.Mixed ? false : true>;
+      type RejectRest = Assert<["a",5] extends api.Closed ? false : true>;
+      type RejectExtra = Assert<{ extra:1 } extends api.Empty ? false : true>;
+      type Exact = Assert<Equal<keyof api.Keys, "one" | "two">>;
+      type Impossible = Assert<Equal<api.Impossible, never>>;
+      type Yes = Assert<Equal<api.Yes, unknown>>;
+      type No = Assert<Equal<api.No, never>>;
+      const fixed: api.Fixed = [1,2], tuple: api.Mixed = ["s",true,1,2], short: api.Mixed = ["s"], closed: api.Closed = [];
+      const dictionary: api.Dictionary = {free:"yes"};
+      const complex: api.ObjectConst = {"field-name":[true,2]};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("resolves pet_kind on an inline request discriminator (#685)", async () => {
+    const pet = {
+      type: "object",
+      properties: { name: { type: "string" }, breed: { type: "string" } },
+    };
+
+    const data = {
+      type: "object",
+      required: ["type", "payload"],
+      discriminator: {
+        propertyName: "type",
+        mapping: { CAT: ref("cat").$ref, DOG: ref("dog").$ref },
+      },
+      properties: {
+        type: ref("pet_kind"),
+        payload: { type: "object", oneOf: [ref("cat"), ref("dog")] },
+      },
+    };
+
+    const schema = { type: "object", required: ["data"], properties: { data } };
+
+    const source = doc({
+      openapi: "3.0.1",
+      components: {
+        schemas: {
+          cat: pet,
+          dog: pet,
+          pet_kind: { type: "string", enum: ["CAT", "DOG"] },
+        },
+      },
+      paths: {
+        "/pet": {
+          post: {
+            requestBody: { content: { "application/json": { schema } } },
+            responses: { "204": { description: "Created" } },
+          },
+        },
+      },
+    });
+
+    const result = success(await generateApi({ source }));
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Data = NonNullable<api.PostPetInput["body"]>["data"];
+      type Kind = Assert<Equal<Data["type"], api.PetKind>>;
+      const cat: Data = {type:api.PetKind.CAT, payload:{name:"Milo"}};
+      const dog: Data = {type:api.PetKind.DOG, payload:{breed:"Collie"}};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("maps recursive allOf branches without generic discriminator helpers (#677)", async () => {
+    const result = await contracts({
+      Pet: {
+        properties: { "@type": { type: "string" }, id: { type: "integer" } },
+        required: ["id"],
+        oneOf: [ref("Cat"), ref("Dog")],
+        discriminator: {
+          propertyName: "@type",
+          mapping: {
+            cat: "#/components/schemas/Cat",
+            dog: "#/components/schemas/Dog",
+          },
+        },
+      },
+      Cat: {
+        allOf: [ref("Pet"), { properties: { meows: { type: "boolean" } } }],
+      },
+      Dog: {
+        allOf: [ref("Pet"), { properties: { barks: { type: "boolean" } } }],
+      },
+    });
+
+    expect(contents(result)).not.toMatch(/type Pet\s*=[^;]*</u);
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type CatTag = Assert<Equal<api.Cat["@type"], "cat">>;
+      type DogTag = Assert<Equal<api.Dog["@type"], "dog">>;
+      const pet: api.Pet = {"@type":"cat", id:1, meows:true};
+      function speaks(value: api.Pet) {return value["@type"] === "dog" ? value.barks : value.meows}
+      // @ts-expect-error A cat must include the inherited id.
+      const missing: api.Pet = {"@type":"cat", meows:true};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("aliases imported types by module and keeps first plugin proposals", async () => {
+    const result = await contracts(
+      {
+        Identity: { type: "string", format: "identity" },
+        Currency: { type: "string", format: "currency" },
+        Mode: { enum: ["a", "b"] },
+      },
+      {
+        plugins: [
+          {
+            apiVersion: 1,
+            name: "first",
+            mapScalar: ({ format }) =>
+              format === undefined
+                ? undefined
+                : { name: "Identity", from: `@app/${format}` },
+            proposeName: ({ role }) =>
+              role === "enum-key" ? "Choice" : undefined,
+          },
+          {
+            apiVersion: 1,
+            name: "second",
+            mapScalar: () => "unknown",
+            proposeName: ({ role }) =>
+              role === "enum-key" ? "Ignored" : undefined,
+          },
+        ],
+      }
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Currency = Assert<Equal<api.Currency, "currency">>;
+      type Identity = Assert<Equal<api.Identity, "identity">>;
+      const mode: "b" = api.Mode.Choice1;
+      // @ts-expect-error The second plugin cannot override an earlier proposal.
+      const ignored = api.Mode.Ignored;
+    `,
+      `
+      declare module "@app/currency" {export type Identity = "currency";}
+      declare module "@app/identity" {export type Identity = "identity";}
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("comments, keys, and enum values cannot inject source text", async () => {
+    const result = await contracts({
+      Bad: {
+        description: "*/ export type Injected = true; /*",
+        properties: {
+          'key" \n */': {
+            type: "string",
+            enum: ['quote"; globalThis.x = true; /*'],
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Model = api.Bad;
+      // @ts-expect-error A comment must never introduce a new export.
+      type Unwanted = api.Injected;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("rejects unguarded recursion in composition", async () => {
+    const source = doc({
+      openapi: "3.1.0",
+      components: { schemas: { Loop: { allOf: [ref("Loop")] } } },
+    });
+
+    await expect(generateApi({ source })).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "SCHEMA_ALIAS_CYCLE",
+          source: { pointer: "/components/schemas/Loop" },
+        },
+      ],
+    });
+  });
+
+  it("branches with inline enum tags remain assignable to the discriminator's named enum", async () => {
+    const result = await contracts(
+      {},
+      {
+        source: { kind: "file", path: "tests/spec/discriminator/schema.json" },
+      }
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const csv: api.BlockDTOWithEnum = {type:api.BlockDTOEnum.Csv, title:"table", text:"header"};
+      const item: api.FileBlockWithEnumDTO = {type:api.BlockDTOEnum.File, title:"file", fileId:"id"};
+      function inspect(value: api.BlockDTOWithEnum) {
+        return value.type === api.BlockDTOEnum.Csv ? value.text : value.fileId;
+      }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("preserves usable named enum values when a reference excludes one member", async () => {
+    const result = await contracts({
+      State: { type: "string", enum: ["draft", "active", "closed"] },
+      Visible: { ...ref("State"), not: { enum: ["draft"] } },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      // @ts-expect-error Draft is excluded from the visible states.
+      const draft: api.Visible = api.State.Draft;
+      const visible: api.Visible = api.State.Active;
+      const closed: api.Visible = api.State.Closed;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("reserves exact schema names before suffixing runtime and plugin collisions", async () => {
+    const result = await contracts(
+      {
+        Client: { const: "runtime collision" },
+        Client1: { const: "exact" },
+        Alpha: { const: "proposed" },
+        Omega: { const: "original" },
+        Omega1: { const: "suffix" },
+      },
+      {
+        plugins: [
+          {
+            apiVersion: 1,
+            name: "rename",
+            proposeName: ({ suggested }) =>
+              suggested === "Alpha" ? "Omega" : undefined,
+          },
+        ],
+      }
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Original = Assert<Equal<api.Client1, "exact">>;
+      type Renamed = Assert<Equal<api.Client2, "runtime collision">>;
+      type Exact = Assert<Equal<api.Omega, "original">>;
+      type Suffix = Assert<Equal<api.Omega1, "suffix">>;
+      type Proposed = Assert<Equal<api.Omega2, "proposed">>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("supports finite negation through aliases, choices and intersections", async () => {
+    const result = await contracts({
+      Status: { type: "string", enum: ["up", "down"] },
+      Choice: { anyOf: [{ const: "up" }, { const: "down" }] },
+      Limited: { ...ref("Choice"), not: { const: "down" } },
+      One: { allOf: [ref("Status"), { not: { enum: ["up"] } }] },
+      Empty: { ...ref("Status"), not: ref("Status") },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Limited = Assert<Equal<api.Limited, "up">>;
+      type One = Assert<Equal<api.One, "down">>;
+      type Empty = Assert<Equal<api.Empty, never>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("scalar plugins can split request types without leaving unused imports", async () => {
+    const result = await contracts(
+      {
+        Token: { type: "string", format: "token" },
+        Opaque: { anyOf: [true, { type: "string", format: "unused" }] },
+        Payload: { properties: { token: ref("Token") } },
+      },
+      {
+        plugins: [
+          {
+            name: "input-only",
+            apiVersion: 1,
+            mapScalar: ({ direction, format }) =>
+              direction === "input" && format !== undefined
+                ? {
+                    from: "package",
+                    name: format === "token" ? "Token" : "Unused",
+                  }
+                : undefined,
+          },
+        ],
+      }
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Output = Assert<Equal<api.Token, string>>;
+      type Input = Assert<Equal<api.TokenInput, number>>;
+      const payload: api.PayloadInput = {token:123};
+    `,
+      'declare module "package" { export type Token = number; }'
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+});

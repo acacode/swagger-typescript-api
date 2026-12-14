@@ -1,0 +1,348 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { describe, expect, it, vi } from "vitest";
+import * as z from "zod/mini";
+
+import { writeFiles } from "../../src/index.ts";
+import type { JsonValue, Raw } from "../../src/ir.ts";
+import type { ClientOptions, HttpCase } from "../../src/runtime/fetch.ts";
+import { consumerDiagnostics } from "../consumer.ts";
+import { doc, pets } from "../support.ts";
+import { temporaryClientDirectory } from "../temporary.ts";
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const string = { type: "string" };
+const cat = { kind: "Cat", meow: 1 };
+
+const branch = (key: string) => ({
+  type: "object",
+  required: ["kind", key],
+  properties: { kind: string, [key]: { type: "integer" } },
+});
+
+interface ConstraintCase {
+  name: string;
+  schema: Raw;
+  valid: JsonValue;
+  invalid: JsonValue;
+  version?: string;
+  models?: Raw;
+}
+
+const cases: ConstraintCase[] = [
+  {
+    name: "additionalProperties restricted to one allOf branch",
+    schema: {
+      allOf: [
+        { properties: { name: string }, additionalProperties: false },
+        { properties: { extra: string } },
+      ],
+    },
+    valid: { name: "Joe" },
+    invalid: { name: "Joe", extra: "no" },
+  },
+  {
+    name: "JSON Schema produced by Zod Mini",
+    schema: z.record(z.string(), z.json()).parse(
+      z.toJSONSchema(
+        z.object({
+          tags: z.array(z.string().check(z.maxLength(3))),
+          rating: z.int().check(z.gte(2)),
+        })
+      )
+    ),
+    valid: { tags: ["abc"], rating: 2 },
+    invalid: { tags: ["abcd"], rating: 2 },
+  },
+  {
+    name: "nullable enums across a reference and an intersection",
+    version: "3.0.3",
+    models: { State: { ...string, enum: ["x", "y"], nullable: true } },
+    schema: { allOf: [ref("State"), { not: { enum: ["x"] } }] },
+    valid: null,
+    invalid: "x",
+  },
+  {
+    name: "structural restrictions on object enum values",
+    schema: {
+      enum: [{ x: 1 }, { x: 2 }],
+      not: { type: "object", properties: { x: { const: 1 } } },
+    },
+    valid: { x: 2 },
+    invalid: { x: 1 },
+  },
+  {
+    name: "a malformed excluded pattern with no enum",
+    schema: { ...string, maxLength: 1, not: { pattern: "[" } },
+    valid: "x",
+    invalid: "xx",
+  },
+  {
+    name: "valid constraints alongside an invalid pattern",
+    schema: { ...string, enum: ["x", "xx"], pattern: "[", maxLength: 1 },
+    valid: "x",
+    invalid: "xx",
+  },
+  {
+    name: "overlapping derived schemas even when allOf references the base discriminator",
+    schema: {
+      type: "object",
+      required: ["kind"],
+      properties: { kind: string },
+      oneOf: [ref("Cat"), ref("Dog")],
+      discriminator: { propertyName: "kind" },
+    },
+    models: {
+      Cat: { allOf: [ref("Model"), branch("meow")] },
+      Dog: { allOf: [ref("Model"), branch("bark")] },
+    },
+    valid: cat,
+    invalid: { ...cat, bark: 2 },
+  },
+  {
+    name: "a discriminator hint without restricting open string values",
+    schema: {
+      oneOf: [ref("Cat"), ref("Dog")],
+      discriminator: { propertyName: "kind" },
+    },
+    valid: { kind: "tabby", meow: 1 },
+    invalid: { ...cat, bark: 2 },
+  },
+  {
+    name: "negative constraints without a usable pattern",
+    schema: {
+      ...string,
+      enum: ["blue", "red"],
+      not: { type: "string", pattern: "[" },
+    },
+    valid: "blue",
+    invalid: "green",
+  },
+
+  {
+    name: "an enum with constraints in sibling branches",
+    schema: { enum: [1, 2], allOf: [{ minimum: 2 }] },
+    valid: 2,
+    invalid: 1,
+  },
+  {
+    name: "an enum with negated choices",
+    schema: {
+      enum: ["red", "blue", "yellow"],
+      not: { anyOf: [{ pattern: "^r" }, { pattern: "^y" }] },
+    },
+    valid: "blue",
+    invalid: "red",
+  },
+  {
+    name: "a reference restricting enum values",
+    schema: { ...ref("Name"), enum: [1, "yes"] },
+    valid: "yes",
+    invalid: 1,
+  },
+  {
+    name: "an enum with overlapping oneOf ranges",
+    schema: { enum: [2, 5, 10], oneOf: [{ minimum: 5 }, { maximum: 5 }] },
+    valid: 2,
+    invalid: 5,
+  },
+  {
+    name: "mixed values with constraints that apply only to numbers",
+    schema: { anyOf: [string, { type: "number" }], minimum: 2 },
+    valid: "1",
+    invalid: 1,
+  },
+
+  {
+    name: "pattern in a negated enum constraint",
+    schema: {
+      ...string,
+      enum: ["blue", "red"],
+      not: { ...string, pattern: "^r" },
+    },
+    valid: "blue",
+    invalid: "red",
+  },
+  {
+    name: "numeric exclusions through allOf",
+    schema: {
+      allOf: [
+        { type: "integer", enum: [1, 2] },
+        { not: { type: "integer", minimum: 2 } },
+      ],
+    },
+    valid: 1,
+    invalid: 2,
+  },
+  {
+    name: "nullable with a finite exclusion",
+    version: "3.0.3",
+    schema: { ...string, nullable: true, not: { enum: ["x"] } },
+    valid: null,
+    invalid: "x",
+  },
+  {
+    name: "a reference with a length constraint",
+    schema: { ...ref("Name"), maxLength: 1 },
+    valid: "a",
+    invalid: "abc",
+  },
+  {
+    name: "a length constraint in a separate allOf branch",
+    schema: { allOf: [string, { maxLength: 1 }] },
+    valid: "a",
+    invalid: "abc",
+  },
+  {
+    name: "a numeric constraint in a separate allOf branch",
+    schema: { allOf: [{ type: "number" }, { minimum: 2 }] },
+    valid: 2,
+    invalid: 1,
+  },
+  {
+    name: "bounds on an integer enum",
+    schema: { type: "integer", enum: [0, 1, 2], minimum: 1 },
+    valid: 1,
+    invalid: 0,
+  },
+  {
+    name: "constraints on string enum members",
+    schema: { ...string, enum: ["a", "bbb"], maxLength: 1 },
+    valid: "a",
+    invalid: "bbb",
+  },
+  {
+    name: "overlapping discriminated oneOf branches",
+    schema: {
+      oneOf: [ref("Cat"), ref("Dog")],
+      discriminator: { propertyName: "kind" },
+    },
+    valid: cat,
+    invalid: { ...cat, bark: 2 },
+  },
+  {
+    name: "a negation on unrestricted strings",
+    schema: { ...string, not: { pattern: "^z" } },
+    valid: "abc",
+    invalid: "zap",
+  },
+];
+
+describe("generated request and response constraints", () => {
+  it.each(cases)(
+    "checks $name",
+    async ({ schema, version, valid, invalid, models }) => {
+      const content = { "application/json": { schema: ref("Model") } };
+
+      const source = doc({
+        openapi: version ?? "3.1.0",
+        components: {
+          schemas: {
+            Name: string,
+            Cat: branch("meow"),
+            Dog: branch("bark"),
+            ...models,
+            Model: schema,
+          },
+        },
+        paths: {
+          "/data": {
+            post: {
+              operationId: "save",
+              requestBody: { required: true, content },
+              responses: { "200": { description: "OK", content } },
+            },
+          },
+        },
+      });
+
+      const directory = await temporaryClientDirectory();
+      await writeFiles(await pets({ source }), { directory });
+
+      const { createClient } = await vi.importActual<{
+        createClient: (config: ClientOptions) => {
+          data: {
+            save: (input: {
+              body: JsonValue;
+            }) => Promise<HttpCase<string, number, unknown>>;
+          };
+        };
+      }>(pathToFileURL(join(directory, "index.ts")).href);
+
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValueOnce(Response.json(valid))
+        .mockResolvedValueOnce(Response.json(invalid));
+
+      const { save } = createClient({
+        baseUrl: "https://api.example",
+        fetch,
+      }).data;
+
+      await expect(save({ body: valid })).resolves.toMatchObject({
+        body: { kind: "decoded", data: valid },
+      });
+      await expect(save({ body: invalid })).rejects.toThrow(TypeError);
+      expect(fetch).toHaveBeenCalledOnce();
+      await expect(save({ body: valid })).resolves.toMatchObject({
+        body: { kind: "invalid" },
+      });
+    }
+  );
+
+  it("does not import plugin types used only in a negative predicate", async () => {
+    const result = await pets({
+      client: false,
+      source: doc({
+        openapi: "3.1.0",
+        paths: {},
+        components: {
+          schemas: {
+            Name: { type: "string", not: { type: "string", format: "card" } },
+          },
+        },
+      }),
+      plugins: [
+        {
+          apiVersion: 1,
+          name: "plugin",
+          mapScalar: ({ format }) =>
+            format === "card" ? { name: "Card", from: "./card.ts" } : undefined,
+        },
+      ],
+    });
+
+    await expect(
+      consumerDiagnostics(result, "type Name = Assert<Equal<api.Name,string>>;")
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("narrows literal sets in TypeScript without removing nullable strings", async () => {
+    const schemas = {
+      Colour: {
+        ...string,
+        enum: ["blue", "red"],
+        not: { ...string, pattern: "^r" },
+      },
+      Score: { type: "integer", enum: [0, 1, 2], minimum: 1 },
+      Name: { ...string, nullable: true, not: { enum: ["x"] } },
+    };
+
+    const result = await pets({
+      client: false,
+      source: doc({ openapi: "3.0.3", paths: {}, components: { schemas } }),
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Colour = Assert<Equal<api.Colour,"blue">>;
+      type Score = Assert<Equal<api.Score,1 | 2>>;
+      type Name = Assert<Equal<api.Name,string | null>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+});

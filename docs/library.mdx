@@ -1,0 +1,78 @@
+---
+title: "Generate files from a script"
+sidebarTitle: "Library"
+description: "Run generation in memory, inspect warnings, and decide which files to write."
+---
+
+Use the library to generate files in memory, inspect diagnostics, or integrate with a build. Run the examples in an ES module project with the [generator installed](/#install-the-generator).
+
+| Where to pass settings | Options | CLI config equivalent |
+| --- | --- | --- |
+| `generateApi(options, access)`, first argument | `source` (required), `client`, `references`, `plugins` | Top-level fields |
+| `generateApi(options, access)`, optional second argument | `headers`, `signal`, `roots`, `origins` | `access` |
+| `writeFiles(result, options)`, second argument | `directory` (required), `clean` | `write` |
+
+## Read a specification
+
+Pass one `source` to `generateApi`. This example uses the [quickstart file](/) and prints the output paths without writing anything.
+
+```ts
+import { generateApi } from "swagger-typescript-api";
+
+const result = await generateApi({
+  source: { kind: "file", path: "./pets.yaml" },
+});
+
+for (const issue of result.diagnostics) {
+  console.error(issue.code, issue.message, issue.source?.pointer);
+}
+
+if (!result.ok) {
+  throw new Error("Could not generate the Pets client");
+}
+
+for (const file of result.files) {
+  console.log(file.path, file.content.length);
+}
+```
+
+Both outcomes include `diagnostics`. On success, `files` contains relative paths and file contents. On failure, `ok` is `false` and `files` is absent. Cancelling generation with `access.signal` returns an `ABORTED` diagnostic.
+
+Set `client: false` for [standalone contracts](/cli#choose-the-output). Choose one source.
+
+| Input | Source |
+| --- | --- |
+| JSON or YAML on disk | `{ kind: "file", path: "./pets.yaml" }` |
+| A remote document | `{ kind: "url", url: "https://api.example.com/openapi.json" }` |
+| A parsed object | `{ kind: "document", value: document }` |
+
+Use JSON-compatible values in an in-memory document. Represent recursive schemas with `$ref`. Cyclic JavaScript objects and `bigint` values produce an `INPUT_SHAPE` diagnostic.
+
+For an in-memory document with external references, add a `baseUri` such as `"https://api.example.com/openapi.json"`. See [loading referenced schemas](/references).
+
+## Write files safely
+
+After the success check above, pass the result to `writeFiles`. Start in a fresh directory when migrating an existing client.
+
+```ts
+import { writeFiles, WriteError } from "swagger-typescript-api";
+
+try {
+  const report = await writeFiles(result, {
+    directory: "./generated",
+    clean: true,
+  });
+  console.log(report.written, report.removed);
+} catch (error) {
+  if (error instanceof WriteError) {
+    console.error(error.message, error.report);
+  }
+  throw error;
+}
+```
+
+Keep `.sta-manifest.json` with the output, including when you commit generated files. The writer checks the recorded hashes before replacing files. It refuses to overwrite edited or unowned files.
+
+By default, obsolete files stay in place. With `clean: true`, the writer removes unchanged obsolete files. It leaves edited obsolete files on disk and stops tracking them.
+
+The writer replaces files one at a time. If writing fails, inspect `WriteError.report.written` and `WriteError.report.removed` before retrying. See [how to resolve a conflict](/troubleshooting#the-writer-refuses-to-overwrite-a-file).

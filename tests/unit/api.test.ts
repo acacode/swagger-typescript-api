@@ -1,0 +1,472 @@
+import {
+  mkdir,
+  readdir,
+  readFile,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+
+import { format } from "oxfmt";
+import { describe, expect, it } from "vitest";
+
+import type { Plugin, Success } from "../../src/index.ts";
+import { generateApi, writeFiles, WriteError } from "../../src/index.ts";
+import { consumerDiagnostics } from "../consumer.ts";
+import { contents, doc, petApi, pets, success } from "../support.ts";
+import { temporaryDirectory } from "../temporary.ts";
+
+const files = (...paths: string[]): Success => ({
+  ok: true,
+  diagnostics: [],
+  files: paths.map((path) => ({ path, content: path })),
+});
+
+const messageDeclaration = async (description: string) => {
+  const source = doc({
+    openapi: "3.1.0",
+    paths: {},
+    components: { schemas: { Message: { type: "string", description } } },
+  });
+
+  const result = await generateApi({ source, client: false });
+
+  return contents(success(result), "index.ts");
+};
+
+describe("Public API", () => {
+  it.each([true, false])(
+    "formats generated TypeScript with Oxfmt defaults (client: %s)",
+    async (client) => {
+      const result = await pets({ client });
+
+      await Promise.all(
+        result.files.map(async ({ path, content }) => {
+          const { code } = await format(path, content);
+          expect(content).toBe(code);
+        })
+      );
+    }
+  );
+
+  it("program views are immutable, transformations are ordered and proposals stop at the first match", async () => {
+    const first: Plugin = {
+      name: "first",
+      apiVersion: 1,
+      transformOperation: (op) => {
+        expect(Object.isFrozen(op.source)).toBeTruthy();
+        expect(Object.isFrozen(op.parameters)).toBeTruthy();
+
+        return op.method === "put" ? { ...op, operationId: "save" } : null;
+      },
+      proposeName: (symbol) =>
+        symbol.role === "method" ? "persist" : undefined,
+      mapScalar: (scalar) =>
+        scalar.type === "integer"
+          ? { from: "@app/ids", name: "Pet" }
+          : undefined,
+    };
+
+    const result = await pets({
+      plugins: [
+        first,
+        {
+          name: "second",
+          apiVersion: 1,
+          transformOperation: (op) => {
+            expect(op.operationId).toBe("save");
+
+            return { ...op, tags: ["public"] };
+          },
+          proposeName: (symbol) =>
+            symbol.role === "method" ? "ignored" : undefined,
+          emitExtra: (view) => {
+            expect(Object.isFrozen(view.files[0])).toBeTruthy();
+
+            return [
+              {
+                path: "custom/operations.txt",
+                content: view.operations.map((op) => op.operationId).join(","),
+              },
+            ];
+          },
+        },
+      ],
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const client = api.createClient();
+      const reply: Promise<api.PersistResult> = client.public.persist({path:{id:"pet"}});
+      // @ts-expect-error The scalar plugin changes the integer ID to an external type.
+      client.public.persist({path:{id:1}});
+      // @ts-expect-error The first plugin removed the other methods.
+      client.pets.listPets();
+    `,
+      'declare module "@app/ids" { export type Pet = string; }'
+    );
+
+    expect(issues).toStrictEqual([]);
+    expect(contents(result, "custom/operations.txt")).toBe("save");
+  });
+
+  it("exports contracts and the client together even when a tag is named index (#523)", async () => {
+    const source = doc({
+      openapi: "3.1.0",
+      paths: {
+        "/pets": {
+          get: { ...petApi.paths["/pets"].get, tags: ["index"] },
+        },
+      },
+      components: petApi.components,
+    });
+
+    const result = success(await generateApi({ source }));
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const state: api.Status = api.Status.Ok;
+      const client: api.Client = api.createClient();
+      const reply: Promise<api.ListPetsResult> = client.index.listPets();
+      type Pet = Assert<Equal<api.Pet["id"], number>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps both operation groups when tags have equivalent Unicode spellings", async () => {
+    const source = doc({
+      openapi: "3.1.0",
+      paths: {
+        "/menu": { get: { operationId: "menu", tags: ["Café"] } },
+        "/hours": { get: { operationId: "hours", tags: ["Cafe\u0301"] } },
+      },
+    });
+
+    const result = success(await generateApi({ source }));
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const client = api.createClient();
+      client.café.menu();
+      client.cafe\u0301.hours();
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps byte strings and separates PATCH input from the response (#1841, #468, #667)", async () => {
+    const content = {
+      "application/json": { schema: { $ref: "#/components/schemas/User" } },
+    };
+
+    const source = doc({
+      openapi: "3.0.3",
+      components: {
+        schemas: {
+          User: {
+            type: "object",
+            required: ["id", "password", "rowVersion"],
+            properties: {
+              id: { type: "integer", readOnly: true },
+              password: { type: "string", writeOnly: true },
+              rowVersion: { type: "string", format: "byte" },
+            },
+          },
+        },
+      },
+      paths: {
+        "/user": {
+          patch: {
+            operationId: "updateUser",
+            requestBody: { required: true, content },
+            responses: { "200": { description: "Updated", content } },
+          },
+        },
+      },
+    });
+
+    const result = success(await generateApi({ source }));
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Body = api.UpdateUserInput["body"];
+      type Response = Extract<api.UpdateUserResult, {match: "200"}>;
+      type Data = Extract<Response["body"], {kind: "decoded"}>["data"];
+      type Input = Assert<Equal<Body, {password: string; rowVersion: string}>>;
+      type Output = Assert<Equal<Data, {id: number; rowVersion: string}>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("broken and incompatible plugins cannot publish partial results", async () => {
+    for (const plugin of [
+      { apiVersion: 2 },
+      { proposeName: () => "bad; call()" },
+      { transformOperation: () => {} },
+      { emitExtra: () => [{ path: "INDEX.TS", content: "" }] },
+      { emitExtra: () => [{ path: "../bad", content: "" }] },
+      { emitExtra: () => [{ path: "C:/bad", content: "" }] },
+      { emitExtra: () => [{ path: "index.ts/child", content: "" }] },
+      { emitExtra: () => [{ path: ".sta-manifest.json", content: "" }] },
+      { emitExtra: () => [{ path: ".ſta-lock", content: "" }] },
+      {
+        emitExtra: () => {
+          throw new Error("oops");
+        },
+      },
+    ]) {
+      const config = {
+        source: doc(petApi),
+        plugins: [{ apiVersion: 1, name: "broken", ...plugin }],
+      };
+
+      // @ts-expect-error Exercise invalid plugins supplied by JavaScript callers.
+      const result = await generateApi(config);
+      expect(result).toMatchObject({ ok: false });
+      expect(result).not.toHaveProperty("files");
+      expect(result.diagnostics.at(-1)?.message).toContain("broken");
+    }
+  });
+
+  it.each([
+    [{ httpClientType: "fetch" }, "Remove the transport selector"],
+    [{ axios: true }, "Fetch is built in"],
+    [{ enumStyle: "const" }, "Unknown generation option enumStyle"],
+    [{ hooks: {} }, "Unknown generation option hooks"],
+    [{ layout: "single" }, "Unknown generation option layout"],
+    [{ name: "Api" }, "Unknown generation option name"],
+    [{ format: false }, "Unknown generation option format"],
+    [{ groupBy: { pathSegment: 0 } }, "Unknown generation option groupBy"],
+    [{ target: "js" }, "Unknown generation option target"],
+    [
+      { source: { ...doc(petApi), url: "https://example.test" } },
+      "Unknown source option url",
+    ],
+    [{ source: { kind: "document" } }, "Invalid source"],
+    [
+      { plugins: [{ name: "example", apiVersion: 1, emitExtra: 42 }] },
+      "Invalid emitExtra hook on plugin example",
+    ],
+  ])("explains invalid options %j", async (changes, message) => {
+    // @ts-expect-error Exercise invalid options supplied by JavaScript callers.
+    const result = await generateApi({ source: doc(petApi), ...changes });
+    expect(result.ok).toBeFalsy();
+    expect(result.diagnostics[0]?.code).toBe("INVALID_OPTION");
+    expect(result.diagnostics[0]?.message).toContain(message);
+    expect(result).not.toHaveProperty("files");
+  });
+
+  it("rejects invalid source access before trying to read a file", async () => {
+    const result = await generateApi(
+      { source: { kind: "file", path: "missing.yaml" } },
+      { roots: [""] }
+    );
+
+    expect(result.diagnostics[0]).toMatchObject({
+      code: "INVALID_OPTION",
+      message: "Expected a list of roots or origins",
+    });
+  });
+
+  it("rejects malformed generation results before creating output files", async () => {
+    const directory = await temporaryDirectory();
+
+    for (const invalid of [
+      { ...files("Api.ts"), ok: "false" },
+      { ...files("Api.ts"), files: [{ path: "Api.ts", content: 0 }] },
+    ]) {
+      // @ts-expect-error Invalid input from a JavaScript caller.
+      await expect(writeFiles(invalid, { directory })).rejects.toThrow(
+        "Expected a successful generation"
+      );
+    }
+
+    await expect(readFile(join(directory, "Api.ts"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
+  it("checks ownership and hashes for files named __proto__", async () => {
+    const directory = await temporaryDirectory();
+    const options = { directory, clean: true };
+    await writeFiles(files("__proto__"), options);
+    const report = await writeFiles(files("Api.ts"), options);
+    expect(report.removed).toStrictEqual(["__proto__"]);
+
+    await writeFile(
+      join(directory, ".sta-manifest.json"),
+      '{"version":1,"files":{"__proto__":"bad"}}'
+    );
+    await expect(writeFiles(files("other.ts"), options)).rejects.toThrow(
+      "Invalid manifest hash"
+    );
+  });
+
+  it.each([
+    ["petStore.ts", "petstore.ts"],
+    ["café.ts", "cafe\u0301.ts"],
+  ])(
+    "cleans up an unchanged alias when renaming %s to %s",
+    async (before, after) => {
+      const directory = await temporaryDirectory();
+      const options = { directory, clean: true };
+      await writeFiles(files(before), options);
+      await expect(
+        writeFiles(files(after), { directory })
+      ).rejects.toBeInstanceOf(WriteError);
+
+      const report = await writeFiles(files(after), options);
+      expect(report).toStrictEqual({ written: [after], removed: [before] });
+      const names = await readdir(directory);
+      expect(names.filter((name) => name.endsWith(".ts"))).toStrictEqual([
+        after,
+      ]);
+      await expect(readFile(join(directory, after), "utf-8")).resolves.toBe(
+        after
+      );
+      await expect(writeFiles(files(after), options)).resolves.toStrictEqual({
+        written: [after],
+        removed: [],
+      });
+    }
+  );
+
+  it("preserves a manually written destination in a case-only rename", async () => {
+    const directory = await temporaryDirectory();
+    const options = { directory, clean: true };
+    await writeFiles(files("Pet.ts"), options);
+    await writeFile(join(directory, "pet.ts"), "handmade");
+    await expect(writeFiles(files("pet.ts"), options)).rejects.toBeInstanceOf(
+      WriteError
+    );
+    await expect(readFile(join(directory, "pet.ts"), "utf-8")).resolves.toBe(
+      "handmade"
+    );
+  });
+
+  it.each([
+    ["ς.ts", "σ.ts"],
+    ["\u1FB3\u0301.ts", "\u1FB4.ts"],
+  ])("preserves unowned %s when generating %s", async (before, after) => {
+    const directory = await temporaryDirectory();
+    const original = join(directory, before);
+    await writeFile(original, "handmade");
+    await expect(
+      writeFiles(files(after), { directory, clean: true })
+    ).rejects.toBeInstanceOf(WriteError);
+    await expect(readFile(original, "utf-8")).resolves.toBe("handmade");
+  });
+
+  it("allows a missing stale spelling during clean", async () => {
+    const directory = await temporaryDirectory();
+    const options = { directory, clean: true };
+    await writeFiles(files("Pet.ts"), options);
+    await unlink(join(directory, "Pet.ts"));
+    await expect(writeFiles(files("pet.ts"), options)).resolves.toStrictEqual({
+      written: ["pet.ts"],
+      removed: [],
+    });
+  });
+
+  it("writing validates ownership of the entire set and removes only obsolete unchanged files", async () => {
+    const directory = await temporaryDirectory();
+    const options = { directory, clean: true };
+
+    const read = async (name: string) =>
+      await readFile(join(directory, name), "utf-8");
+
+    await writeFiles(files("a.ts", "nested/b.ts", "c.ts"), options);
+    await writeFile(join(directory, "a.ts"), "my changes");
+    await writeFile(join(directory, "mine.txt"), "handmade");
+
+    for (const path of ["a.ts", "mine.txt", "../evil", "A.ts"]) {
+      const write = writeFiles(files("new.ts", path), options);
+      await expect(write).rejects.toBeInstanceOf(WriteError);
+      await expect(read("new.ts")).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(read("c.ts")).resolves.toBe("c.ts");
+    }
+
+    await writeFiles(files("d.ts"), { directory });
+    const report = await writeFiles(files("d.ts"), options);
+    expect(report.removed.toSorted()).toStrictEqual(["c.ts", "nested/b.ts"]);
+    await expect(read("a.ts")).resolves.toBe("my changes");
+    await expect(read("mine.txt")).resolves.toBe("handmade");
+  });
+
+  it("rejects linked output paths and serialises concurrent writers", async () => {
+    const dir = await temporaryDirectory();
+    const directory = join(dir, "out");
+    await mkdir(directory);
+    await symlink(dir, join(directory, "link"), "dir");
+    await expect(
+      writeFiles(files("link/a.ts"), { directory })
+    ).rejects.toBeInstanceOf(WriteError);
+
+    const reports = await Promise.all(
+      ["a.ts", "b.ts", "c.ts"].map(
+        async (path) =>
+          await writeFiles(files(path), { directory, clean: true })
+      )
+    );
+
+    expect(reports.flatMap((r) => r.removed)).toHaveLength(2);
+  });
+
+  it("malformed document sections fail before any files can be written", async () => {
+    for (const invalid of [
+      { paths: [] },
+      { components: { schemas: 42 } },
+      { paths: null },
+      { components: "wrong" },
+    ]) {
+      const result = await generateApi({
+        source: doc({ openapi: "3.1.0", ...invalid }),
+      });
+
+      expect(result).toMatchObject({ ok: false });
+      expect(result.diagnostics[0]?.code).toBe("INPUT_SHAPE");
+      expect(result).not.toHaveProperty("files");
+    }
+  });
+
+  it("retains a usable empty client when plugins remove every operation", async () => {
+    const result = await pets({
+      plugins: [
+        { name: "empty", apiVersion: 1, transformOperation: () => null },
+      ],
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const options: api.ClientOptions = {};
+      const client = api.createClient(options);
+      type Empty = Assert<Equal<keyof typeof client, never>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("parallel generations keep type comments separate", async () => {
+    const [first, second] = await Promise.all([
+      messageDeclaration("First message"),
+      messageDeclaration("Second message"),
+    ]);
+
+    expect(first).toContain("First message");
+    expect(first).not.toContain("Second message");
+    expect(second).toContain("Second message");
+    expect(second).not.toContain("First message");
+  });
+});

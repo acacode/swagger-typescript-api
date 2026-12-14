@@ -1,0 +1,1371 @@
+import * as z from "zod/mini";
+
+export type SecurityRequirement = Readonly<Record<string, readonly string[]>>;
+
+export interface ParameterPlan {
+  name: string;
+  in: "path" | "query" | "header" | "cookie";
+  required: boolean;
+  style?: string;
+  explode?: boolean;
+  allowReserved?: boolean;
+  encoding?: "json";
+}
+
+type Part = Readonly<{
+  kind: "string" | "number" | "boolean" | "json" | "binary";
+  repeated?: boolean;
+  contentTypes?: readonly string[];
+  style?: string;
+  explode?: boolean;
+}>;
+
+export type MultipartPlan = Readonly<{
+  fields: Readonly<Record<string, Part>>;
+  additional?: Part;
+}>;
+
+interface ParsedPart {
+  readonly name: string | undefined;
+  readonly filename: string | undefined;
+  readonly headers: Readonly<Record<string, string | undefined>>;
+  readonly arrayBuffer: ArrayBuffer;
+}
+
+type MultipartParser = (
+  stream: ReadableStream<Uint8Array>,
+  options: { boundary: string }
+) => AsyncIterable<ParsedPart>;
+
+export interface RequestPlan<
+  Validator = z.ZodMiniType,
+  Parser = MultipartParser,
+> {
+  method: string;
+  path: string;
+  operationId: string;
+  server?: string;
+  parameters: readonly (ParameterPlan & { validator?: Validator })[];
+  security: readonly SecurityRequirement[];
+  body?: {
+    required: boolean;
+    media: readonly {
+      type: string;
+      validator?: Validator;
+      form?: MultipartPlan;
+    }[];
+  };
+  responses: readonly {
+    status: string;
+    media: readonly {
+      type: string;
+      binary?: boolean;
+      events?: "text" | "json";
+      form?: MultipartPlan & { parse: Parser };
+      validator?: Validator;
+    }[];
+  }[];
+}
+
+/** @public */
+export interface SecurityContext {
+  operationId: string;
+  method: string;
+  url: URL;
+  security: readonly SecurityRequirement[];
+}
+
+/** @public */
+export type Credentials = Readonly<
+  Record<
+    string,
+    {
+      headers?: Readonly<Record<string, string>>;
+      query?: Readonly<Record<string, string>>;
+      cookies?: Readonly<Record<string, string>>;
+    }
+  >
+>;
+
+/** @public */
+export interface ClientOptions {
+  baseUrl?: string;
+  fetch?: typeof globalThis.fetch;
+  authorize?: (context: SecurityContext) => Credentials | Promise<Credentials>;
+  applyCookies?: (
+    url: URL,
+    cookies: Readonly<Record<string, string>>,
+    headers: Headers
+  ) => void;
+}
+
+/** @public */
+export interface CallOptions {
+  signal?: AbortSignal;
+}
+
+/** @public */
+export interface ServerEvent<T> {
+  event: string;
+  id: string;
+  data: T;
+}
+
+/** @public */
+export interface Decoded<M extends string, T> {
+  kind: "decoded";
+  contentType: M;
+  data: T;
+}
+
+/** @public */
+export interface HttpCase<K extends string | null, S extends number, B> {
+  match: K;
+  status: S;
+  ok: boolean;
+  headers: Headers;
+  body:
+    | B
+    | { kind: "untyped"; data: unknown }
+    | { kind: "invalid"; cause: unknown };
+}
+
+interface RequestInput {
+  path?: object;
+  query?: object;
+  headers?: object;
+  cookies?: object;
+  body?: unknown;
+  contentType?: string;
+}
+
+const isString = (value: unknown): value is string => typeof value === "string";
+
+const isRecord = <T>(value: T): value is T & object =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const isNumber = <T>(value: T): value is T & number =>
+  typeof value === "number";
+
+const isBigInt = <T>(value: T): value is T & bigint =>
+  typeof value === "bigint";
+
+const supportsRawJson = (
+  json: JSON
+): json is JSON & { rawJSON: (text: string) => object } =>
+  "rawJSON" in json && typeof json.rawJSON === "function";
+
+// Keep the token until validation determines whether this field is an int64.
+class JsonNumber {
+  static readonly options = { int64: false };
+
+  // Exclusions and exclusive unions compare candidates against the same JSON token.
+  static token(value: RequestInput["body"]) {
+    return isBigInt(value)
+      ? new JsonNumber(Number(value), String(value))
+      : value;
+  }
+
+  static number<T>(value: T) {
+    return value instanceof JsonNumber ? value.value : value;
+  }
+
+  static int64(value: RequestInput["body"]) {
+    if (value instanceof JsonNumber) {
+      return value.integer();
+    }
+
+    return isNumber(value) && Number.isSafeInteger(value)
+      ? BigInt(value)
+      : value;
+  }
+
+  readonly value: number;
+  readonly source: string;
+
+  constructor(value: number, source: string) {
+    this.value = value;
+    this.source = source;
+  }
+
+  integer() {
+    const [mantissa = "", exponent = "0"] = this.source.split(/[Ee]/u);
+    const [whole = "", fraction = ""] = mantissa.split(".");
+    const negative = whole.startsWith("-");
+    const digits = (whole.replace("-", "") + fraction).replace(/^0+/u, "");
+
+    if (!digits) {
+      return 0n;
+    }
+
+    const end = digits.length + Number(exponent) - fraction.length;
+
+    // Reject fractions and bound the expansion before constructing a bigint.
+    if (end <= 0 || end > 19 || /[1-9]/u.test(digits.slice(end))) {
+      return null;
+    }
+
+    const magnitude = BigInt(digits.slice(0, end).padEnd(end, "0"));
+
+    return negative ? -magnitude : magnitude;
+  }
+}
+
+function reviveNumber(
+  _key: string,
+  value: DecodedBody["data"],
+  context?: { source?: string }
+) {
+  if (!isNumber(value) || !Number.isInteger(value)) {
+    return value;
+  }
+
+  const source = context?.source;
+
+  if (
+    source !== undefined &&
+    (!Number.isSafeInteger(value) || /[.Ee]/u.test(source))
+  ) {
+    return new JsonNumber(value, source);
+  }
+
+  return value;
+}
+
+function parseJson(text: string) {
+  const data: unknown = JSON.parse(
+    text,
+    JsonNumber.options.int64 ? reviveNumber : undefined
+  );
+
+  return data;
+}
+
+const stringifyJson = (value: RequestInput["body"]) =>
+  JSON.stringify(value, (_key: string, item: RequestInput["body"]) => {
+    if (item instanceof Blob) {
+      throw new TypeError("Cannot serialise a Blob as JSON");
+    }
+
+    if (!isBigInt(item)) {
+      return item;
+    }
+
+    if (!supportsRawJson(JSON)) {
+      throw new TypeError("Serialising bigint requires JSON.rawJSON");
+    }
+
+    return JSON.rawJSON(String(item));
+  });
+
+type WireField = [name: string, value: unknown];
+
+const expandField = (field: WireField): WireField[] => {
+  const [name, value] = field;
+
+  return Array.isArray(value)
+    ? value.map((item): WireField => [name, item])
+    : [field];
+};
+
+const textField = ([name, value]: WireField): [string, string] => [
+  name,
+  isString(value) || isBigInt(value)
+    ? String(value)
+    : (stringifyJson(value) ?? "undefined"),
+];
+
+const textFields = (fields: WireField[], omitUndefined: boolean) => {
+  const present = omitUndefined
+    ? fields.filter(([, value]) => value !== undefined)
+    : fields;
+
+  return present.map(textField);
+};
+
+const encodeValue = (text: string) =>
+  encodeURIComponent(text).replaceAll(
+    /[!'()*]/gu,
+    (char) => `%${char.codePointAt(0)?.toString(16).toUpperCase()}`
+  );
+
+const hasOwnKey = <T extends object>(
+  source: T,
+  key: string
+): key is keyof T & string => Object.hasOwn(source, key);
+
+function ownValue<T extends object, K extends string>(
+  source: T | undefined,
+  key: K
+): (K extends keyof T ? T[K] : unknown) | undefined;
+function ownValue<T extends object>(source: T | undefined, key: string) {
+  return source && hasOwnKey(source, key) ? source[key] : undefined;
+}
+
+// Zod strips undeclared fields. Apply only the int64 conversions it selected.
+function decodedData(
+  data: DecodedBody["data"],
+  parsed: DecodedBody["data"]
+): DecodedBody["data"] {
+  if (!JsonNumber.options.int64 || data instanceof Blob) {
+    return data;
+  }
+
+  if (isBigInt(parsed)) {
+    return parsed;
+  }
+
+  if (data instanceof JsonNumber) {
+    return data.value;
+  }
+
+  if (Array.isArray(data)) {
+    return data.map((item, index) =>
+      decodedData(item, Array.isArray(parsed) ? parsed[index] : undefined)
+    );
+  }
+
+  if (isRecord(data)) {
+    const fields = isRecord(parsed) ? parsed : undefined;
+
+    return Object.fromEntries(
+      Object.entries(data).map(([key, item]) => [
+        key,
+        decodedData(item, ownValue(fields, key)),
+      ])
+    );
+  }
+
+  return data;
+}
+
+function parseValue(
+  schema: z.ZodMiniType,
+  value: RequestInput["body"],
+  context: z.core.ParsePayload
+) {
+  const result = schema.safeParse(value);
+
+  if (result.success) {
+    return result.data;
+  }
+
+  for (const issue of result.error.issues) {
+    const payload = { input: issue.input };
+    context.issues.push(Object.assign(payload, { ...issue }));
+  }
+
+  return z.NEVER;
+}
+
+/** Public schemas keep the same additional fields and conversions as Fetch. @public */
+export function modelSchema<T>(schema: z.ZodMiniType): z.ZodMiniType<T>;
+export function modelSchema(schema: z.ZodMiniType) {
+  return z.transform((value, context) => {
+    const parsed = parseValue(schema, value, context);
+
+    return context.issues.length ? z.NEVER : decodedData(value, parsed);
+  });
+}
+
+/** Zod skips __proto__ in objects and dictionaries. Validate it as an own property. @public */
+export function withPrototypeField(
+  schema: z.ZodMiniType,
+  field: z.ZodMiniType,
+  required: boolean
+) {
+  return z.transform((value, context) => {
+    const parsed = parseValue(schema, value, context);
+
+    if (context.issues.length || !isRecord(value) || !isRecord(parsed)) {
+      return parsed;
+    }
+
+    const present = Object.hasOwn(value, "__proto__");
+
+    if (!present && !required) {
+      return parsed;
+    }
+
+    const item = ownValue(value, "__proto__");
+    const checked = field.safeParse(item);
+
+    if (!present || !checked.success) {
+      context.issues.push({ code: "custom", path: ["__proto__"], input: item });
+
+      return z.NEVER;
+    }
+
+    return { ...parsed, ["__proto__"]: checked.data };
+  });
+}
+
+const parameterFields = ([name, value]: WireField, omitUndefined: boolean) => {
+  const isObject = isRecord(value);
+  const fields = isObject ? Object.entries(value) : expandField([name, value]);
+
+  return { name, isObject, fields: textFields(fields, omitUndefined) };
+};
+
+const delimiter = (style = "simple", header = false) => {
+  switch (style) {
+    case "pipeDelimited": {
+      return "|";
+    }
+
+    case "spaceDelimited": {
+      return " ";
+    }
+
+    case "tabDelimited": {
+      return header ? "\t" : "%09";
+    }
+
+    default: {
+      return ",";
+    }
+  }
+};
+
+const simpleParameter = (
+  { in: location, style, explode = false }: ParameterPlan,
+  field: WireField
+) => {
+  const { name, isObject, fields } = parameterFields(field, false);
+
+  const encode = (text: string) =>
+    location === "path" ? encodeValue(text) : text;
+
+  const matrix = style === "matrix";
+  const label = style === "label";
+
+  if (matrix && explode) {
+    return fields
+      .map(([key, item]) => `;${encode(key)}=${encode(item)}`)
+      .join("");
+  }
+
+  const parts = isObject
+    ? fields.flatMap(([key, item]) =>
+        explode
+          ? [`${encode(key)}=${encode(item)}`]
+          : [encode(key), encode(item)]
+      )
+    : fields.map(([, item]) => encode(item));
+
+  const text = parts.join(
+    label && explode ? "." : delimiter(style, location === "header")
+  );
+
+  if (matrix) {
+    return `;${encode(name)}=${text}`;
+  }
+
+  return label ? `.${text}` : text;
+};
+
+const namedParameters = (
+  {
+    in: location,
+    style = "form",
+    explode = style === "form",
+    allowReserved = false,
+  }: Pick<ParameterPlan, "style" | "explode" | "allowReserved"> & {
+    in: ParameterPlan["in"] | "formData";
+  },
+  field: WireField
+): [string, string][] => {
+  const { name, isObject, fields } = parameterFields(field, true);
+
+  const encode = (item: string) => {
+    if (location === "cookie" || location === "formData") {
+      return item;
+    }
+
+    // Form decoders treat &, = and + as syntax even with allowReserved.
+    return allowReserved
+      ? item.replaceAll(/[^!$'()*,/:;?@]+/gu, encodeValue)
+      : encodeValue(item);
+  };
+
+  if (isObject) {
+    if (style === "deepObject") {
+      return fields.map(([key, item]) => [`${name}[${key}]`, encode(item)]);
+    }
+
+    if (explode) {
+      return fields.map(([key, item]) => [key, encode(item)]);
+    }
+
+    return [
+      [
+        name,
+        fields
+          .flatMap(([key, item]) => [encode(key), encode(item)])
+          .join(delimiter(style, location === "formData")),
+      ],
+    ];
+  }
+
+  const items = fields.map(([, item]) => encode(item));
+
+  if (location === "cookie" && explode && items.length) {
+    return [[name, items.join(`&${name}=`)]];
+  }
+
+  if (explode || !items.length) {
+    return items.map((item) => [name, item]);
+  }
+
+  return [[name, items.join(delimiter(style, location === "formData"))]];
+};
+
+const appendQuery = (url: URL, pairs: string[]) => {
+  if (pairs.length) {
+    url.search += (url.search ? "&" : "?") + pairs.join("&");
+  }
+};
+
+const validateInput = (
+  result: ReturnType<z.ZodMiniType["safeParse"]> | undefined,
+  label: string
+) => {
+  if (result && !result.success) {
+    throw new TypeError(`Invalid ${label}`, { cause: result.error });
+  }
+};
+
+const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
+  if (!/^https?:\/\//iu.test(base)) {
+    throw new TypeError(
+      "Provide an absolute HTTP(S) baseUrl for this operation"
+    );
+  }
+
+  const url = new URL(base);
+  const headers = new Headers();
+  const cookies = new Map<string, string>();
+  const query: string[] = [];
+
+  const fields = {
+    path: input.path,
+    header: input.headers,
+    query: input.query,
+    cookie: input.cookies,
+  };
+
+  let { path } = plan;
+
+  for (const parameter of plan.parameters) {
+    const { in: location, name } = parameter;
+    const value = ownValue(fields[location], name);
+
+    if (value === undefined) {
+      if (parameter.required || location === "path") {
+        throw new TypeError(`Missing ${location} parameter ${name}`);
+      }
+
+      continue;
+    }
+
+    validateInput(
+      parameter.validator?.safeParse(value),
+      `${location} parameter ${name}`
+    );
+
+    const field: WireField = [
+      name,
+      parameter.encoding === "json" ? stringifyJson(value) : value,
+    ];
+
+    if (location === "path") {
+      path = path.replaceAll(`{${name}}`, () =>
+        simpleParameter(parameter, field)
+      );
+    } else if (location === "header") {
+      headers.set(name, simpleParameter(parameter, field));
+    } else if (location === "cookie") {
+      for (const [key, text] of namedParameters(parameter, field)) {
+        cookies.set(key, text);
+      }
+    } else {
+      for (const [key, text] of namedParameters(parameter, field)) {
+        query.push(`${encodeValue(key)}=${text}`);
+      }
+    }
+  }
+
+  const suffix = path.replace(/^\//u, "").replaceAll("\\", "%5C");
+  url.pathname = `${url.pathname.replace(/\/$/u, "")}/${suffix}`;
+  appendQuery(url, query);
+
+  return { url, cookies, headers };
+};
+
+const awaitCredentials = async (
+  pending: Credentials | Promise<Credentials>,
+  signal?: AbortSignal
+) => {
+  if (!signal || !(pending instanceof Promise)) {
+    return await pending;
+  }
+
+  // oxlint-disable-next-line promise/avoid-new -- AbortSignal only exposes cancellation as an event.
+  const credentials = await new Promise<Credentials | undefined>(
+    (resolve, reject) => {
+      const abort = () => {
+        resolve(undefined);
+      };
+
+      if (signal.aborted) {
+        abort();
+      } else {
+        signal.addEventListener("abort", abort, { once: true });
+      }
+
+      pending
+        .finally(() => {
+          signal.removeEventListener("abort", abort);
+        })
+        .then(resolve)
+        .catch(reject);
+    }
+  );
+
+  signal.throwIfAborted();
+
+  return credentials ?? {};
+};
+
+const authorizeRequest = async (
+  config: ClientOptions,
+  context: SecurityContext,
+  headers: Headers,
+  cookies: Map<string, string>,
+  signal?: AbortSignal
+) => {
+  const alternatives = context.security.map((requirement) =>
+    Object.keys(requirement)
+  );
+
+  if (!alternatives.some((names) => names.length)) {
+    return;
+  }
+
+  const credentials = await awaitCredentials(
+    config.authorize?.(context) ?? {},
+    signal
+  );
+
+  for (const names of alternatives.filter((group) => group.length)) {
+    const schemes = names.map((name) => ownValue(credentials, name));
+
+    const complete = schemes.every(
+      (scheme) =>
+        scheme !== undefined &&
+        [scheme.headers, scheme.query, scheme.cookies].some((values) =>
+          Object.values(values ?? {}).some(Boolean)
+        )
+    );
+
+    if (!complete) {
+      continue;
+    }
+
+    const query: string[] = [];
+
+    for (const scheme of schemes) {
+      for (const [name, value] of Object.entries(scheme?.headers ?? {})) {
+        headers.set(name, value);
+      }
+
+      for (const [name, value] of Object.entries(scheme?.query ?? {})) {
+        query.push(`${encodeValue(name)}=${encodeValue(value)}`);
+      }
+
+      for (const [name, value] of Object.entries(scheme?.cookies ?? {})) {
+        cookies.set(name, value);
+      }
+    }
+
+    appendQuery(context.url, query);
+
+    return;
+  }
+
+  if (alternatives.every((names) => names.length)) {
+    throw new TypeError(`Missing credentials for ${context.operationId}`);
+  }
+};
+
+export const mediaType = (type: string) =>
+  type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+
+export const isJsonMediaType = (type: string) => {
+  const mime = mediaType(type);
+
+  return mime.endsWith("/json") || mime.endsWith("+json");
+};
+
+const textualApplication =
+  /[+/](?:json|xml|yaml|javascript|ecmascript|jwt|graphql|x-www-form-urlencoded|x-ndjson|x-yaml|csv|text)$/u;
+
+const binaryGroup = /^(?:application|image|audio|video|font|model)\//u;
+
+export const isBinaryMediaType = (type: string) => {
+  const mime = mediaType(type);
+
+  return (
+    binaryGroup.test(mime) &&
+    !mime.includes("*") &&
+    !textualApplication.test(mime)
+  );
+};
+
+const multipart = "multipart/form-data";
+
+const mediaParameter =
+  /;\s*(?<key>[^=;\s]+)\s*=\s*(?<value>"(?:[^"\\]|\\.)*"|[^;]*)/gu;
+
+const mediaParameters = (header: string) => {
+  const parameters = new Map<string, string>();
+
+  for (const [, key, raw] of header.matchAll(mediaParameter)) {
+    if (key === undefined || raw === undefined) {
+      continue;
+    }
+
+    const name = key.toLowerCase();
+
+    const value = raw.startsWith('"')
+      ? raw.slice(1, -1).replaceAll(/\\(?<char>.)/gu, "$<char>")
+      : raw.trim();
+
+    parameters.set(name, name === "charset" ? value.toLowerCase() : value);
+  }
+
+  return parameters;
+};
+
+type ResponseMedia = RequestPlan["responses"][number]["media"][number];
+
+function responseMedia(media: readonly ResponseMedia[], header: string) {
+  const type = mediaType(header);
+
+  if (!type) {
+    return null;
+  }
+
+  const actual = mediaParameters(header);
+  const patterns = [type, `${type.split("/", 1)[0]}/*`, "*/*"];
+
+  for (const pattern of patterns) {
+    let best;
+    let count = -1;
+
+    for (const item of media) {
+      if (mediaType(item.type) !== pattern) {
+        continue;
+      }
+
+      const required = mediaParameters(item.type);
+
+      if (
+        required.size > count &&
+        [...required].every(([key, value]) => actual.get(key) === value)
+      ) {
+        best = item;
+        count = required.size;
+      }
+    }
+
+    if (best) {
+      return { media: best, type };
+    }
+  }
+
+  return null;
+}
+
+const partFor = (plan: MultipartPlan, name: string) =>
+  Object.hasOwn(plan.fields, name) ? plan.fields[name] : plan.additional;
+
+function appendFile(
+  form: FormData,
+  name: string,
+  value: Blob,
+  types?: readonly string[]
+) {
+  if (
+    !types ||
+    (value.type &&
+      responseMedia(
+        types.map((type) => ({ type })),
+        value.type
+      ))
+  ) {
+    form.append(name, value);
+
+    return;
+  }
+
+  const [type] = types;
+
+  if (
+    value.type ||
+    type === undefined ||
+    types.length !== 1 ||
+    mediaType(type).includes("*")
+  ) {
+    throw new TypeError(
+      `Expected a file of type ${types.join(", ")} for ${name}`
+    );
+  }
+
+  const blob = value.slice(0, value.size, type);
+
+  if (value instanceof File) {
+    form.append(name, blob, value.name);
+  } else {
+    form.append(name, blob);
+  }
+}
+
+function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
+  if (value instanceof Blob && (!part || part.kind === "binary")) {
+    appendFile(form, name, value, part?.contentTypes);
+
+    return;
+  }
+
+  if (part?.kind === "json") {
+    const type = part.contentTypes?.[0] ?? "application/json";
+    form.append(name, new Blob([stringifyJson(value)], { type }), "");
+
+    return;
+  }
+
+  const primitive =
+    isNumber(value) || isBigInt(value) || value === true || value === false;
+
+  if (!isString(value) && !(part && primitive)) {
+    throw new TypeError(`No multipart representation for ${name}`);
+  }
+
+  const text = String(value);
+  const type = part?.contentTypes?.[0];
+
+  if (type !== undefined && type !== "text/plain") {
+    form.append(name, new Blob([text], { type }), "");
+  } else {
+    form.append(name, text);
+  }
+}
+
+function appendStyled(
+  form: FormData,
+  names: Set<string>,
+  part: Part,
+  field: WireField
+) {
+  const [name, value] = field;
+
+  const items =
+    isRecord(value) || Array.isArray(value) ? Object.values(value) : [value];
+
+  if (
+    value instanceof Blob ||
+    items.some((item) => item === null || Array.isArray(item) || isRecord(item))
+  ) {
+    throw new TypeError(`Expected flat multipart values for ${name}`);
+  }
+
+  for (const [key, item] of namedParameters(
+    { ...part, in: "formData" },
+    field
+  )) {
+    if (key !== name && (names.has(key) || form.has(key))) {
+      throw new TypeError(`Conflicting multipart field ${key}`);
+    }
+
+    form.append(key, item);
+  }
+}
+
+function multipartBody(plan: MultipartPlan, fields: WireField[]) {
+  const form = new FormData();
+  const names = new Set(fields.map(([name]) => name));
+
+  for (const field of fields) {
+    const [name, value] = field;
+
+    if (value === undefined) {
+      continue;
+    }
+
+    const part = partFor(plan, name);
+
+    if (part?.style !== undefined) {
+      appendStyled(form, names, part, field);
+    } else if (part?.repeated === true) {
+      if (!Array.isArray(value) || !value.length) {
+        throw new TypeError(
+          `Expected at least one multipart value for ${name}`
+        );
+      }
+
+      for (const item of value) {
+        appendValue(form, [name, item], part);
+      }
+    } else {
+      appendValue(form, field, part);
+    }
+  }
+
+  return form;
+}
+
+function decodePart(part: ParsedPart, field?: Part) {
+  const type = part.headers["content-type"] ?? "text/plain";
+  const { filename, arrayBuffer } = part;
+
+  if (field?.kind === "binary" || (!field && filename !== undefined)) {
+    return filename === undefined
+      ? new Blob([arrayBuffer], { type })
+      : new File([arrayBuffer], filename, { type });
+  }
+
+  const json = isJsonMediaType(type);
+
+  if (
+    !json &&
+    (!mediaType(type).startsWith("text/") || field?.kind === "json")
+  ) {
+    throw new TypeError(`Unexpected multipart content type ${type}`);
+  }
+
+  const charset = json ? "utf-8" : mediaParameters(type).get("charset");
+  const text = new TextDecoder(charset, { fatal: true }).decode(arrayBuffer);
+
+  if (json || field?.kind === "number" || field?.kind === "boolean") {
+    return parseJson(text);
+  }
+
+  return text;
+}
+
+async function readMultipart(
+  response: Response,
+  plan: MultipartPlan & { parse: MultipartParser }
+) {
+  const boundary = mediaParameters(
+    response.headers.get("content-type") ?? ""
+  ).get("boundary");
+
+  if (boundary === undefined || !response.body) {
+    throw new TypeError("Missing multipart body or boundary");
+  }
+
+  const fields = new Map<string, unknown>();
+
+  for await (const part of plan.parse(response.body, { boundary })) {
+    const { name, headers } = part;
+
+    if (
+      name === undefined ||
+      mediaType(headers["content-disposition"] ?? "") !== "form-data" ||
+      headers["content-transfer-encoding"] !== undefined
+    ) {
+      throw new TypeError("Invalid or unsupported form-data part headers");
+    }
+
+    const field = partFor(plan, name);
+    const value = decodePart(part, field);
+
+    if (field?.repeated === true) {
+      const items = fields.get(name);
+
+      if (Array.isArray(items)) {
+        items.push(value);
+      } else {
+        fields.set(name, [value]);
+      }
+    } else {
+      if (fields.has(name)) {
+        throw new TypeError(`Unexpected repeated multipart field ${name}`);
+      }
+
+      fields.set(name, value);
+    }
+  }
+
+  return Object.fromEntries(fields);
+}
+
+const selectMedia = (
+  plan: NonNullable<RequestPlan["body"]>,
+  contentType: string | undefined
+) => {
+  const selected =
+    plan.media.length === 1
+      ? plan.media[0]
+      : plan.media.find((item) => item.type === contentType);
+
+  if (!selected) {
+    throw new TypeError("Choose a declared request contentType");
+  }
+
+  return selected;
+};
+
+const requestBody = (
+  plan: RequestPlan["body"],
+  { body, contentType }: RequestInput
+) => {
+  if (!plan || body === undefined) {
+    if (plan?.required === true || contentType !== undefined) {
+      throw new TypeError("Missing request body");
+    }
+
+    return null;
+  }
+
+  const { type, validator, form } = selectMedia(plan, contentType);
+  const media = mediaType(type);
+  validateInput(validator?.safeParse(body), "request body");
+
+  if (media === multipart) {
+    if (
+      !form ||
+      !isRecord(body) ||
+      body instanceof FormData ||
+      body instanceof Blob
+    ) {
+      throw new TypeError(
+        "Invalid request body. Expected a multipart form object."
+      );
+    }
+
+    return { type: null, body: multipartBody(form, Object.entries(body)) };
+  }
+
+  if (isJsonMediaType(media)) {
+    return { type, body: stringifyJson(body) };
+  }
+
+  if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
+    const fields = Object.entries(body).flatMap(expandField);
+
+    const encoded = textFields(fields, true)
+      .map(([key, value]) => `${encodeValue(key)}=${encodeValue(value)}`)
+      .join("&");
+
+    return { type, body: encoded };
+  }
+
+  if (body instanceof Blob || isString(body)) {
+    return { type, body };
+  }
+
+  return { type, body: stringifyJson(body) ?? "undefined" };
+};
+
+type DecodedBody = Decoded<string, unknown>;
+
+type WireResult = HttpCase<
+  string | null,
+  number,
+  DecodedBody | { kind: "empty" }
+>;
+
+const discard = (
+  body: Response["body"] | ReadableStreamDefaultReader<Uint8Array>
+) => {
+  // Cancelling a cloned stream can wait for the other reader to finish.
+  void body?.cancel().catch(() => {
+    // Discarding an unused body is best effort.
+  });
+};
+
+const eventData = (media: ResponseMedia, text: string) => {
+  const data: unknown = media.events === "json" ? parseJson(text) : text;
+  const parsed = media.validator?.safeParse(data);
+
+  if (parsed && !parsed.success) {
+    throw parsed.error;
+  }
+
+  return decodedData(data, parsed?.data);
+};
+
+const eventParser = (media: ResponseMedia) => {
+  let id = "";
+  let event = "";
+  let data: string[] = [];
+
+  return (line: string): ServerEvent<unknown> | undefined => {
+    if (!line) {
+      const name = event || "message";
+      event = "";
+
+      if (!data.length) {
+        return undefined;
+      }
+
+      const text = data.join("\n");
+      data = [];
+
+      return { id, event: name, data: eventData(media, text) };
+    }
+
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /u, "");
+
+    if (field === "data") {
+      data.push(value);
+    } else if (field === "event") {
+      event = value;
+    } else if (field === "id" && !value.includes("\0")) {
+      id = value;
+    }
+
+    return undefined;
+  };
+};
+
+const serverEvents = (
+  body: Response["body"],
+  media: ResponseMedia,
+  signal?: AbortSignal
+) => {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+
+  const cancel = () => {
+    discard(reader ?? body);
+    reader?.releaseLock();
+  };
+
+  if (signal?.aborted === true) {
+    cancel();
+    signal.throwIfAborted();
+  }
+
+  if (body) {
+    signal?.addEventListener("abort", cancel, { once: true });
+  }
+
+  async function* events() {
+    signal?.throwIfAborted();
+
+    if (!body) {
+      return;
+    }
+
+    const decoder = new TextDecoder();
+    const parse = eventParser(media);
+    let line = "";
+    let cr = false;
+
+    try {
+      reader = body.getReader();
+
+      while (true) {
+        const { done, value } = await reader.read();
+        signal?.throwIfAborted();
+
+        if (done) {
+          return;
+        }
+
+        const chunk = decoder.decode(value, { stream: true });
+
+        if (!chunk) {
+          continue;
+        }
+
+        // Dispatch on CR immediately, even when its optional LF arrives later.
+        const text = cr && chunk.startsWith("\n") ? chunk.slice(1) : chunk;
+        cr = chunk.endsWith("\r");
+        let start = 0;
+
+        for (const end of text.matchAll(/\r\n?|\n/gu)) {
+          const item = parse(line + text.slice(start, end.index));
+          line = "";
+          start = end.index + end[0].length;
+
+          if (item) {
+            yield item;
+            signal?.throwIfAborted();
+          }
+        }
+
+        line += text.slice(start);
+      }
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+
+      if (signal?.aborted !== true) {
+        cancel();
+      }
+    }
+  }
+
+  return events();
+};
+
+async function decodeBody(
+  response: Response,
+  media: ResponseMedia,
+  type: string,
+  signal?: AbortSignal
+): Promise<WireResult["body"]> {
+  if (media.events) {
+    return {
+      kind: "decoded",
+      contentType: media.type,
+      data: serverEvents(response.body, media, signal),
+    };
+  }
+
+  let data: unknown;
+
+  if (
+    media.binary === true ||
+    (media.type.includes("*") && isBinaryMediaType(type))
+  ) {
+    data = await response.blob();
+  } else if (type === multipart) {
+    try {
+      data = media.form
+        ? await readMultipart(response, media.form)
+        : await response.formData();
+    } catch (error) {
+      discard(response.body);
+
+      return { kind: "invalid", cause: error };
+    }
+  } else if (isJsonMediaType(type)) {
+    const text = await response.text();
+
+    try {
+      data = parseJson(text);
+    } catch (error) {
+      return { kind: "invalid", cause: error };
+    }
+  } else {
+    data = await response.text();
+  }
+
+  const parsed = media.validator?.safeParse(data);
+
+  if (parsed && !parsed.success) {
+    return { kind: "invalid", cause: parsed.error };
+  }
+
+  return {
+    kind: "decoded",
+    contentType: media.type,
+    data:
+      isJsonMediaType(type) || media.form
+        ? decodedData(data, parsed?.data)
+        : data,
+  };
+}
+
+function decodeResponse<Result extends WireResult>(
+  plan: RequestPlan,
+  response: Response,
+  signal?: AbortSignal
+): Promise<Result>;
+async function decodeResponse(
+  plan: RequestPlan,
+  response: Response,
+  signal?: AbortSignal
+): Promise<WireResult> {
+  const { status, ok, headers } = response;
+  const keys = [String(status), `${Math.floor(status / 100)}XX`, "DEFAULT"];
+
+  const branch = keys
+    .map((key) =>
+      plan.responses.find((entry) => entry.status.toUpperCase() === key)
+    )
+    .find(Boolean);
+
+  const result = { status, ok, headers, match: branch?.status ?? null };
+
+  const noBody =
+    plan.method.toUpperCase() === "HEAD" || [204, 205, 304].includes(status);
+
+  if (noBody || branch?.media.length === 0 || (!branch && !response.body)) {
+    discard(response.body);
+
+    return { ...result, body: { kind: "empty" } };
+  }
+
+  const match =
+    branch && responseMedia(branch.media, headers.get("content-type") ?? "");
+
+  return {
+    ...result,
+    body: match
+      ? await decodeBody(response, match.media, match.type, signal)
+      : { kind: "untyped", data: await response.blob() },
+  };
+}
+
+/** @public */
+export const request = async <Result extends WireResult>(
+  config: ClientOptions,
+  plan: RequestPlan,
+  input: RequestInput,
+  call?: CallOptions
+): Promise<Result> => {
+  const signal = call?.signal;
+  signal?.throwIfAborted();
+  const method = plan.method.toUpperCase();
+
+  const { url, cookies, headers } = buildRequest(
+    config.baseUrl ?? plan.server ?? "",
+    plan,
+    input
+  );
+
+  const payload = requestBody(plan.body, input);
+
+  await authorizeRequest(
+    config,
+    { method, url, operationId: plan.operationId, security: plan.security },
+    headers,
+    cookies,
+    signal
+  );
+  signal?.throwIfAborted();
+
+  if (cookies.size) {
+    if (!config.applyCookies) {
+      throw new TypeError("Provide applyCookies to send cookie parameters");
+    }
+
+    config.applyCookies(url, Object.fromEntries(cookies), headers);
+  }
+
+  if (payload?.type === null) {
+    headers.delete("Content-Type");
+  } else if (payload) {
+    headers.set("Content-Type", payload.type);
+  }
+
+  const message = new Request(url, {
+    method,
+    headers,
+    body: payload?.body ?? null,
+    signal: signal ?? null,
+  });
+
+  const response = await (config.fetch ?? globalThis.fetch)(message);
+  const result = await decodeResponse<Result>(plan, response, signal);
+  signal?.throwIfAborted();
+
+  return result;
+};
