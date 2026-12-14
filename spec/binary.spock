@@ -1,10 +1,13 @@
 // OAS 3.0.4 and 3.1.2 §4.4.2 Working with Binary Data. A declared
 // maxLength counts octets of each raw value, excluding MIME framing.
+// JSON Schema Core §10.2.1-2. Equivalent applicators select the same
+// sets of lengths. Under not, a zero upper bound excludes empty files.
 // Rejecting before authorisation and reporting invalid replies are client policy.
 type Bound =
     | Unbounded
     | Zero
     | Two
+    | Nonempty
 
 type Place =
     | Body
@@ -43,12 +46,19 @@ impl Input {
                 Double => 2,
                 Triple => 3,
             };
-            self.bound == Unbounded || octets <= (if self.bound == Zero { 0 } else { 2 })
+            match self.bound {
+                Unbounded => true,
+                Zero => octets <= 0,
+                Two => octets <= 2,
+                Nonempty => octets > 0,
+            }
         }
     }
 
-    fn over(self, sample: Sample) -> Bool {
-        (self.bound == Zero && sample != Empty) || (self.bound == Two && sample == Triple)
+    fn excluded(self, sample: Sample) -> Bool {
+        (self.bound == Zero && sample != Empty)
+        || (self.bound == Two && sample == Triple)
+        || (self.bound == Nonempty && sample == Empty)
     }
 
     fn preserved(self, sample: Sample, values: Seq<Sample>) -> Bool {
@@ -121,7 +131,7 @@ impl State {
         match self.input {
             None => !self.auth && self.sent == [] && self.result == Idle,
             Some(i) => {
-                let reject = i.over(i.upload);
+                let reject = i.excluded(i.upload);
                 (self.auth == !reject)
                 && ((self.result == Rejected) == reject)
                 && (if reject { self.sent == [] } else { i.preserved(i.upload, self.sent) })
@@ -135,9 +145,9 @@ impl State {
             Some(i) => match self.result {
                 Idle => false,
                 Rejected => !self.auth,
-                Invalid => self.auth && i.over(i.download),
+                Invalid => self.auth && i.excluded(i.download),
                 Decoded(values) => self.auth
-                && !i.over(i.download)
+                && !i.excluded(i.download)
                 && i.preserved(i.download, values),
             },
         }
