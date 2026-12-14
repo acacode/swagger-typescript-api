@@ -44,6 +44,15 @@ function int64Type(layers: Iterable<{ schema: Raw }>) {
 export const usesInt64 = (graph: Graph, root: NodeRef) =>
   int64Type(conjuncts(graph, root));
 
+export const remainingItems = Symbol("items");
+export const otherProperties = Symbol("additionalProperties");
+
+type Position =
+  | string
+  | number
+  | typeof remainingItems
+  | typeof otherProperties;
+
 export interface Composition {
   key: string;
   sharedTargets: Set<string>;
@@ -52,7 +61,8 @@ export interface Composition {
   required: Set<string>;
   hidden: Set<string>;
   projections: Map<string, Expr | undefined>;
-  children: Map<string, Composition>;
+  prefixLength: number;
+  children: Map<Position, Composition>;
 }
 
 const restrictsKeys = (schema: Raw) =>
@@ -70,13 +80,19 @@ function hasSiblings(graph: Graph, schema: Raw) {
       "format",
       "properties",
       "required",
+      "prefixItems",
       "items",
       "additionalProperties",
     ].some((key) => schema[key] !== undefined) || restrictsKeys(schema)
   );
 }
 
-function sharedTargets(graph: Graph, layers: { node: NodeRef; schema: Raw }[]) {
+interface Layer {
+  node: NodeRef;
+  schema: Raw;
+}
+
+function sharedTargets(graph: Graph, layers: Layer[]) {
   const seen = new Set<string>();
   const shared = new Set<string>();
 
@@ -100,12 +116,47 @@ function sharedTargets(graph: Graph, layers: { node: NodeRef; schema: Raw }[]) {
   return shared;
 }
 
-function collect(
+function* childGroups(
   graph: Graph,
-  layers: { node: NodeRef; schema: Raw }[],
-  direction: Direction
-) {
+  layers: Layer[],
+  properties: Map<string, NodeRef[]>,
+  prefix: NodeRef[][]
+): Generator<[Position, NodeRef[]]> {
+  const extras: NodeRef[] = [];
+  const items: NodeRef[] = [];
+
+  for (const { node, schema } of layers) {
+    if (isRecord(schema["additionalProperties"])) {
+      const extra = graph.child(node, "additionalProperties");
+      const local = fields(graph.child(node, "properties"));
+      extras.push(extra);
+
+      for (const [name, group] of properties) {
+        if (!Object.hasOwn(local, name)) {
+          group.push(extra);
+        }
+      }
+    }
+
+    if (isRecord(schema["items"])) {
+      const item = graph.child(node, "items");
+      items.push(item);
+
+      for (const group of prefix.slice(list(schema["prefixItems"]).length)) {
+        group.push(item);
+      }
+    }
+  }
+
+  yield* properties;
+  yield* prefix.entries();
+  yield [otherProperties, extras];
+  yield [remainingItems, items];
+}
+
+function collect(graph: Graph, layers: Layer[], direction: Direction) {
   const properties = new Map<string, NodeRef[]>();
+  const prefix: NodeRef[][] = [];
   const required = new Set<string>();
   const excluded = new Set<string>();
   const shared = new Set<string>();
@@ -137,12 +188,13 @@ function collect(
         excluded.add(name);
       }
     }
-  }
 
-  const group = (key: string) =>
-    layers.flatMap(({ node, schema }) =>
-      isRecord(schema[key]) ? [graph.child(node, key)] : []
-    );
+    for (const index of list(part["prefixItems"]).keys()) {
+      const group = prefix[index] ?? [];
+      group.push(graph.child(node, "prefixItems", index));
+      prefix[index] = group;
+    }
+  }
 
   const overlap = [...required, ...excluded].some((name) => shared.has(name));
 
@@ -157,14 +209,11 @@ function collect(
       sharedTargets: sharedTargets(graph, layers),
       int64: int64Type(layers),
       declared: new Set(properties.keys()),
+      prefixLength: prefix.length,
       required,
       hidden: excluded,
     },
-    groups: [
-      ...properties.values(),
-      group("items"),
-      group("additionalProperties"),
-    ],
+    groups: childGroups(graph, layers, properties, prefix),
     projectKeys,
   };
 }
@@ -183,13 +232,13 @@ export function composition(
 
   const parents = new Map<
     Composition,
-    { parent: Composition; siblings: NodeRef[] }[]
+    { parent: Composition; position: Position }[]
   >();
 
   const needed = new Set<Composition>();
 
   function project(nodes: NodeRef[]): Composition {
-    const layers = new Map<string, { node: NodeRef; schema: Raw }>();
+    const layers = new Map<string, Layer>();
 
     for (const node of nodes) {
       for (const layer of conjuncts(graph, node)) {
@@ -235,14 +284,14 @@ export function composition(
       needed.add(result);
     }
 
-    for (const siblings of groups) {
+    for (const [position, siblings] of groups) {
       if (siblings.length < 2) {
         continue;
       }
 
       const child = project(siblings);
       const links = parents.get(child) ?? [];
-      links.push({ parent: result, siblings });
+      links.push({ parent: result, position });
       parents.set(child, links);
     }
 
@@ -253,11 +302,8 @@ export function composition(
 
   // Walk back from shared fields so recursive paths are retained only when needed.
   for (const child of needed) {
-    for (const { parent, siblings } of parents.get(child) ?? []) {
-      for (const sibling of siblings) {
-        parent.children.set(sibling.id, child);
-      }
-
+    for (const { parent, position } of parents.get(child) ?? []) {
+      parent.children.set(position, child);
       needed.add(parent);
     }
   }
