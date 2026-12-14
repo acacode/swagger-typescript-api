@@ -1,7 +1,9 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { MultipartParseError } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it, vi } from "vitest";
+import * as z from "zod/mini";
 
 import { writeFiles } from "../../src/index.ts";
 import type {
@@ -11,6 +13,7 @@ import type {
 } from "../../src/runtime/fetch.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 
@@ -201,12 +204,127 @@ const fileTypes = new Map([
   ['application/octet-stream; profile="a,b;c"', "WithQuote"],
 ]);
 
+const validation = [
+  ["MissingText", invalidType("string", "v")],
+  ["MissingList", invalidType("array", "v")],
+  ["InvalidId", invalidType("number", "meta", "id")],
+] as const;
+
+function validationReason(error: z.core.$ZodError) {
+  const [issue] = error.issues;
+
+  const match = validation.find(
+    ([, { expected }]) =>
+      issue?.code === "invalid_type" && issue.expected === expected
+  );
+
+  assert.isDefined(match);
+  expect(error.issues).toMatchObject([match[1]]);
+
+  return match[0];
+}
+
+const diagnostics = new Map([
+  ["Unexpected repeated multipart field v", "RepeatedScalar"],
+  ["Invalid or unsupported form-data part headers", "PartHeaders"],
+  ["Duplicate disposition parameter name", "DuplicateFieldName"],
+  ["Invalid multipart body or boundary", "InvalidBoundary"],
+  [
+    "Invalid multipart content type multipart/form-data; boundary=A:b",
+    "BoundarySyntax",
+  ],
+  ["Duplicate content type parameter boundary", "RepeatedBoundary"],
+  [
+    "Unexpected multipart content type application/xml; charset=iso-8859-1",
+    "UnsupportedMedia",
+  ],
+]);
+
+function partSyntax(message: string, bytes: Buffer) {
+  if (message === "Duplicate content type parameter profile") {
+    return "DuplicateParameter";
+  }
+
+  const prefix = "Invalid multipart content type ";
+  assert.isTrue(message.startsWith(prefix), message);
+  const type = message.slice(prefix.length);
+  // Duplicate headers appear folded in the diagnostic.
+  const raw = type.replace(", ", "\r\nContent-Type: ");
+  assert.include(bytes.toString("latin1"), `Content-Type: ${raw}\r\n`, message);
+
+  if (type.includes(", ")) {
+    return "DuplicateHeader";
+  }
+
+  if (type.endsWith('; profile="a')) {
+    return "Unclosed";
+  }
+
+  if (type.endsWith("; profile")) {
+    return "BareParameter";
+  }
+
+  const [essence] = type.split(";");
+  assert.isDefined(essence);
+
+  if (essence.endsWith("/")) {
+    return "EmptySubtype";
+  }
+
+  if (essence.endsWith("/*")) {
+    return "Wildcard";
+  }
+
+  assert.include(essence, "/no ", message);
+
+  return "Space";
+}
+
+function reason(
+  { cause }: Extract<Reply["body"], { kind: "invalid" }>,
+  bytes: Buffer
+) {
+  if (cause instanceof z.core.$ZodError) {
+    return validationReason(cause);
+  }
+
+  // External error text can vary between parser and engine versions.
+  if (cause instanceof MultipartParseError) {
+    assert.strictEqual(cause.constructor, MultipartParseError);
+
+    return "IncompleteStream";
+  }
+
+  if (cause instanceof SyntaxError) {
+    return "JsonSyntax";
+  }
+
+  if (cause instanceof RangeError) {
+    assert.propertyVal(cause, "code", "ERR_ENCODING_NOT_SUPPORTED");
+
+    return "UnsupportedCharset";
+  }
+
+  assert.instanceOf(cause, TypeError);
+
+  if ("code" in cause) {
+    assert.strictEqual(cause.code, "ERR_ENCODING_INVALID_ENCODED_DATA");
+
+    return "InvalidBytes";
+  }
+
+  return (
+    diagnostics.get(cause.message) ?? {
+      PartType: partSyntax(cause.message, bytes),
+    }
+  );
+}
+
 async function observe(body: Reply["body"], bytes: Buffer) {
   if (body.kind === "invalid") {
-    assert.isDefined(body.cause);
     assert.notProperty(body, "data");
 
-    return { body: "Invalid", file: "NoFile" };
+    return { body: { Invalid: reason(body, bytes) }, file: "NoFile" };
   }
 
   if (body.kind === "untyped") {
