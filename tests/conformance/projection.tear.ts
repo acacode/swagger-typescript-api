@@ -21,7 +21,7 @@ const client = host({
   async act(app, operation: Submission) {
     app.state = await app.submit(operation);
   },
-  observe: (app) => app.state,
+  observe: (app): App["state"] => app.state,
 });
 
 const choices = submissions.map((step) => choice({ client: step }));
@@ -41,7 +41,8 @@ const requests = withSpock(
   {
     spec: "spec/projection.spock",
     action: (step: { client: Submission }) => step.client,
-    observe: ({ snapshots }: { snapshots: Snapshots }) => snapshots.client,
+    observe: ({ snapshots }: { snapshots: Snapshots }): Snapshots["client"] =>
+      snapshots.client,
   }
 );
 
