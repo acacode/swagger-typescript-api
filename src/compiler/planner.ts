@@ -94,6 +94,10 @@ const literalUnion = (members: Member[]): Expr =>
 
 const binaryWire = (wire: Wire) => wire === "binary" || wire === "opaque";
 
+const shouldDeclareDictionary = ({ value }: NodeRef) =>
+  isRecord(value) &&
+  Object.values(value).some((item) => isRecord(item) || Array.isArray(item));
+
 const nullable = ({ graph, schema }: Context, result: Expr): Expr =>
   legacyNullable(graph, schema) ? union([result, literal(null)]) : result;
 
@@ -631,15 +635,7 @@ export class Planner {
         const name = hint + suffix;
         const childMode = childWire(wire, node, child);
 
-        // Repeating a nested dictionary in the index and named fields at every
-        // level would expand the generated type exponentially.
-        if (
-          scope === "dictionary" &&
-          isRecord(child.value) &&
-          Object.values(child.value).some(
-            (item) => isRecord(item) || Array.isArray(item)
-          )
-        ) {
+        if (scope === "dictionary" && shouldDeclareDictionary(child)) {
           return this.declare(child, name, "model", childMode);
         }
 
