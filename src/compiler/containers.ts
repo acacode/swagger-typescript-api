@@ -251,7 +251,7 @@ function compilePatterns({
 }
 
 // Without an in-place applicator, both keywords check the same remaining keys.
-function fallbackKeyword(schema: Raw) {
+export function fallbackKeyword(schema: Raw) {
   const composed = [
     "$ref",
     "$dynamicRef",
@@ -269,7 +269,11 @@ function fallbackKeyword(schema: Raw) {
     : "additionalProperties";
 }
 
-export function remainingProperties(base: Expr, context: Context): Expr {
+export function remainingProperties(
+  base: Expr,
+  context: Context,
+  branches?: ReadonlyMap<string, string>
+): Expr {
   const { schema, graph, node } = context;
 
   const type: Expr =
@@ -289,15 +293,16 @@ export function remainingProperties(base: Expr, context: Context): Expr {
     return type;
   }
 
+  const child = graph.child(node, "unevaluatedProperties");
+  const id = branches?.get(child.id);
+
   return {
     kind: "checked",
     type,
     constraint: {
       kind: "unevaluatedProperties",
-      schema: context.lower(
-        graph.child(node, "unevaluatedProperties"),
-        "Remaining"
-      ),
+      schema: context.lower(child, "Remaining"),
+      ...(id !== undefined && { id }),
     },
   };
 }

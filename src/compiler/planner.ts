@@ -709,25 +709,23 @@ export class Planner {
 
     const result = this.body(context, role === "base", reference);
 
-    const type = remainingProperties(
+    return this.wireConstraints(
       result === "unknown" ? unconstrained : result,
       context
     );
-
-    return this.wireConstraints(type, context);
   }
 
-  private wireConstraints(type: Expr, context: WireContext): Expr {
-    if (context.wire === "form" && context.direction === "input") {
-      const id = this.media.branches.get(context.node.id);
+  private wireConstraints(base: Expr, context: WireContext): Expr {
+    const branches =
+      context.wire === "form" && context.direction === "input"
+        ? this.media.branches
+        : undefined;
 
-      if (id !== undefined) {
-        return {
-          kind: "checked",
-          type,
-          constraint: { kind: "formBranch", id },
-        };
-      }
+    const type = remainingProperties(base, context, branches);
+    const id = branches?.get(context.node.id);
+
+    if (id !== undefined) {
+      return { kind: "checked", type, constraint: { kind: "formBranch", id } };
     }
 
     return withBinaryLimit(type, binaryMaxLength(context));

@@ -488,10 +488,12 @@ function ownValue<T extends object>(source: T | undefined, key: string) {
 // or repeated calls receive the same input object.
 const evaluated = Symbol("evaluated properties");
 
+type EvaluatedBranches = ReadonlyMap<string, ReadonlySet<string>>;
+
 interface ObjectEvaluation {
   data: object;
   [evaluated]: Set<string>;
-  branches?: ReadonlySet<string>;
+  branches?: EvaluatedBranches;
 }
 
 const hasEvaluation = (
@@ -507,7 +509,7 @@ function mergeEvaluations(
   }
 
   const keys = new Set<string>();
-  let branches: Set<string> | undefined;
+  let branches: Map<string, ReadonlySet<string>> | undefined;
 
   for (const projection of projections) {
     if (hasEvaluation(projection)) {
@@ -516,10 +518,10 @@ function mergeEvaluations(
       }
 
       if (projection.branches) {
-        branches ??= new Set();
+        branches ??= new Map();
 
-        for (const id of projection.branches) {
-          branches.add(id);
+        for (const [id, names] of projection.branches) {
+          branches.set(id, names);
         }
       }
     }
@@ -528,14 +530,20 @@ function mergeEvaluations(
   return { data, [evaluated]: keys, ...(branches && { branches }) };
 }
 
+function withBranch(
+  result: ObjectEvaluation,
+  id: string,
+  names: ReadonlySet<string>
+) {
+  return { ...result, branches: new Map(result.branches).set(id, names) };
+}
+
 /** Record which form branch succeeded during this parse. @public */
 export function formBranch(schema: z.ZodMiniType, id: string) {
   return z.pipe(
     schema,
     z.transform((result) =>
-      hasEvaluation(result)
-        ? { ...result, branches: new Set(result.branches).add(id) }
-        : result
+      hasEvaluation(result) ? withBranch(result, id, result[evaluated]) : result
     )
   );
 }
@@ -595,7 +603,8 @@ export function dependentSchema(name: string, schema: z.ZodMiniType) {
 /** @public */
 export function unevaluatedProperties(
   schema: z.ZodMiniType,
-  remaining: z.ZodMiniType
+  remaining: z.ZodMiniType,
+  id?: string
 ) {
   return z.transform((value, context) => {
     const result = parseValue(schema, value, context);
@@ -607,9 +616,11 @@ export function unevaluatedProperties(
     const data = hasEvaluation(result) ? { ...result.data } : {};
     const keys = hasEvaluation(result) ? result[evaluated] : new Set<string>();
     const names = Object.keys(value);
+    const matched = new Set<string>();
 
     for (const name of names) {
       if (!keys.has(name)) {
+        matched.add(name);
         const item = ownValue(value, name);
 
         Object.defineProperty(data, name, {
@@ -619,11 +630,13 @@ export function unevaluatedProperties(
       }
     }
 
-    return {
+    const evaluation = {
       ...(hasEvaluation(result) && result),
       data,
       [evaluated]: new Set(names),
     };
+
+    return id === undefined ? evaluation : withBranch(evaluation, id, matched);
   });
 }
 
@@ -1797,6 +1810,14 @@ export function matchesPart(selector: PartSelector, name: string) {
     : !selector.except.some(matches);
 }
 
+function commonPart(name: string, part: Part | undefined, other: Part) {
+  if (part && (part.kind !== other.kind || part.repeated !== other.repeated)) {
+    throw new TypeError(`Conflicting multipart representations for ${name}`);
+  }
+
+  return other;
+}
+
 function partFor(plan: MultipartFields, name: string) {
   if (Object.hasOwn(plan.fields, name)) {
     return plan.fields[name];
@@ -1809,11 +1830,7 @@ function partFor(plan: MultipartFields, name: string) {
       continue;
     }
 
-    if (part && (part.kind !== rule.kind || part.repeated !== rule.repeated)) {
-      throw new TypeError(`Conflicting multipart representations for ${name}`);
-    }
-
-    part = rule;
+    part = commonPart(name, part, rule);
   }
 
   return part;
@@ -1904,75 +1921,58 @@ function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
   return { body: encoded.join("&"), projected };
 }
 
-function requestParts(
+function requestPart(
   plan: MultipartPlan,
   [name, value]: WireField,
-  active: ReadonlySet<string> | undefined
+  active: EvaluatedBranches | undefined
 ) {
   const fixed = partFor(plan, name);
-  const choices = fixed ? [fixed] : [];
 
   if (!plan.branches) {
-    return choices;
+    return fixed;
   }
 
+  const choices = fixed ? [fixed] : [];
   const inactive: Part[] = [];
 
   for (const branch of plan.branches) {
-    if (active?.has(branch.id) === true) {
-      const part = partFor(branch, name);
+    const applies = active?.get(branch.id)?.has(name) === true;
 
-      if (part) {
-        choices.push(part);
-      }
-    } else {
-      const named = ownValue(branch.fields, name);
+    const part = applies
+      ? partFor(branch, name)
+      : ownValue(branch.fields, name);
 
-      if (named) {
-        inactive.push(named);
-      }
+    if (part) {
+      (applies ? choices : inactive).push(part);
     }
   }
 
-  const repeated = Array.isArray(value);
-  const compatible = (part: Part) => (part.repeated === true) === repeated;
-
   // Encoding Objects apply by field name, even when the only declaration
   // is in an inactive branch. Implicit defaults need a successful match.
+  const repeated = Array.isArray(value);
+
   const explicit = [...choices, ...inactive].filter(
     (part) => part.style !== undefined || part.contentTypes !== undefined
   );
 
-  const selected = explicit.find(compatible) ?? explicit[0];
+  const selected =
+    explicit.find((part) => (part.repeated === true) === repeated) ??
+    explicit[0];
 
-  return selected ? [{ ...selected, repeated }] : choices.filter(compatible);
+  if (selected) {
+    return { ...selected, repeated };
+  }
+
+  let result: Part | undefined;
+
+  for (const choice of choices) {
+    result = commonPart(name, result, choice);
+  }
+
+  return result;
 }
 
-// OAS 3.1.2 Encoding Object. The validated value determines the implicit
-// content type of each part, including each item of a repeated field.
-function implicitPart(choices: Part[], value: WireField[1]) {
-  if (choices.length < 2) {
-    return choices[0];
-  }
-
-  if (value instanceof Blob) {
-    return choices.find(({ kind }) => kind === "binary");
-  }
-
-  if (isJsonObject(value)) {
-    return choices.find(({ kind }) => kind === "json");
-  }
-
-  return choices.find(({ kind }) => kind !== "binary" && kind !== "json");
-}
-
-function appendValue(
-  form: FormData,
-  [name, value]: WireField,
-  choices: Part[]
-) {
-  const part = implicitPart(choices, value);
-
+function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
   if (value instanceof Blob && (!part || part.kind === "binary")) {
     appendFile(form, name, value, part?.contentTypes);
 
@@ -2038,7 +2038,7 @@ function appendStyled(
 function multipartBody(
   plan: MultipartPlan,
   fields: WireField[],
-  active: ReadonlySet<string> | undefined
+  active: EvaluatedBranches | undefined
 ) {
   const form = new FormData();
   const projected: WireField[] = [];
@@ -2066,8 +2066,7 @@ function multipartBody(
       continue;
     }
 
-    const choices = requestParts(plan, field, active);
-    const [part] = choices;
+    const part = requestPart(plan, field, active);
 
     if (part?.style !== undefined) {
       const result = appendStyled(form, reserve, part, field);
@@ -2085,11 +2084,11 @@ function multipartBody(
       }
 
       reserve(name);
-      const values = items.map((item) => appendValue(form, item, choices));
+      const values = items.map((item) => appendValue(form, item, part));
       projected.push([name, values]);
     } else {
       reserve(name);
-      projected.push([name, appendValue(form, field, choices)]);
+      projected.push([name, appendValue(form, field, part)]);
     }
   }
 

@@ -61,7 +61,7 @@ export type Constraint =
   | { kind: "propertyNames"; schema: ArrayExpr }
   | { kind: "dependent"; name: string; schema: Expr }
   | { kind: "if"; condition: Expr; consequent: Expr; alternative: Expr }
-  | { kind: "unevaluatedProperties"; schema: Expr };
+  | { kind: "unevaluatedProperties"; schema: Expr; id?: string };
 
 export interface ArrayBounds {
   kind: "array";

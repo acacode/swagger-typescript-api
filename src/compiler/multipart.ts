@@ -14,6 +14,7 @@ import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import { isJsonMediaType, matchesPart, mediaType } from "../runtime/fetch.ts";
 import type { MultipartPlan } from "../runtime/fetch.ts";
 import { propertyPatterns } from "./composition.ts";
+import { fallbackKeyword } from "./containers.ts";
 import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
 
 export type Wire =
@@ -386,7 +387,8 @@ function dynamicFields(
   graph: Graph,
   declarations: Layer[],
   properties: Map<string, NodeRef[]>,
-  field: (nodes: NodeRef[]) => Part
+  field: (nodes: NodeRef[]) => Part,
+  remaining?: NodeRef[]
 ) {
   const patterns = (node: NodeRef) =>
     graph.dialect === "3.1"
@@ -428,6 +430,17 @@ function dynamicFields(
     const extra = fallback(graph, layer);
 
     if (extra) {
+      // When an applicator is present, only validation can tell which keys
+      // reached unevaluatedProperties in this particular submission.
+      if (
+        remaining &&
+        layer.schema["additionalProperties"] === undefined &&
+        fallbackKeyword(layer.schema) !== "unevaluatedProperties"
+      ) {
+        remaining.push(extra.child);
+        continue;
+      }
+
       const names = new Set(
         extra.scope.flatMap(({ node }) =>
           Object.keys(fields(graph.child(node, "properties")))
@@ -491,6 +504,13 @@ export function multipartModels({ graph, operations }: ApiModel) {
         "A raw multipart dictionary also matches a typed field."
       );
     }
+  }
+
+  function mark(node: NodeRef, part: MultipartPlan) {
+    const id = branches.get(node.id) ?? String(branches.size);
+    branches.set(node.id, id);
+
+    return { id, ...part };
   }
 
   function plan(media: Media, root: NodeRef, request: boolean) {
@@ -577,6 +597,9 @@ export function multipartModels({ graph, operations }: ApiModel) {
       return result;
     }
 
+    const remaining: NodeRef[] | undefined =
+      request && graph.dialect === "3.1" ? [] : undefined;
+
     function scope(layers: Layer[]): MultipartPlan {
       const properties = new Map<string, NodeRef[]>();
 
@@ -590,7 +613,13 @@ export function multipartModels({ graph, operations }: ApiModel) {
         }
       }
 
-      const dynamic = dynamicFields(graph, layers, properties, field);
+      const dynamic = dynamicFields(
+        graph,
+        layers,
+        properties,
+        field,
+        remaining
+      );
 
       const declared = [...properties].map(
         ([name, roots]) =>
@@ -600,12 +629,21 @@ export function multipartModels({ graph, operations }: ApiModel) {
       return { fields: Object.fromEntries(declared), ...dynamic };
     }
 
-    const [fixed, ...choices] =
-      request && graph.dialect === "3.1" ? formScopes(graph, declarations) : [];
+    const [fixed, ...choices] = remaining
+      ? formScopes(graph, declarations)
+      : [];
 
     const base = scope(fixed?.layers ?? declarations);
 
-    if (!choices.length) {
+    const variants = choices.map(({ node, layers }) =>
+      mark(node, scope(layers))
+    );
+
+    for (const child of remaining ?? []) {
+      variants.push(mark(child, { fields: {}, additional: field([child]) }));
+    }
+
+    if (!variants.length) {
       plans.set(media, base);
 
       return;
@@ -616,13 +654,6 @@ export function multipartModels({ graph, operations }: ApiModel) {
     for (const { node } of declarations) {
       projected.add(node.id);
     }
-
-    const variants = choices.map(({ node, layers }) => {
-      const id = branches.get(node.id) ?? String(branches.size);
-      branches.set(node.id, id);
-
-      return { id, ...scope(layers) };
-    });
 
     plans.set(media, { ...base, branches: variants });
   }
