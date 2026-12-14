@@ -95,6 +95,38 @@ const source = doc({
             ],
             unevaluatedProperties: id,
           },
+          readings: {
+            type: "object",
+            allOf: [
+              {
+                patternProperties: {
+                  Total$: { type: "number", minimum: 1, multipleOf: 7 },
+                },
+              },
+              {
+                patternProperties: {
+                  "^count": id,
+                  "^name": { type: "string" },
+                },
+              },
+            ],
+            unevaluatedProperties: false,
+          },
+          groups: {
+            type: "object",
+            patternProperties: {
+              "^group": { allOf: [entry] },
+              Positive$: positiveEntry,
+            },
+            additionalProperties: false,
+          },
+          counts: {
+            type: "object",
+            allOf: [
+              { patternProperties: { "^count": positive } },
+              { patternProperties: { Local$: true }, additionalProperties: id },
+            ],
+          },
           labels: {
             type: "object",
             properties: { count: positive },
@@ -623,6 +655,66 @@ describe("Signed int64 wire values (#687)", () => {
     expect(
       BatchSchema.safeParse({ ids: [], labels: { count: 0n } }).success
     ).toBeFalsy();
+  });
+
+  it("shares int64 constraints only where dynamic keys overlap", async () => {
+    const { BatchSchema, createClient } = await generate();
+
+    const fetch = vi.fn<typeof globalThis.fetch>(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const { save } = createClient({
+      baseUrl: "https://api.example",
+      fetch,
+    }).batches;
+
+    const path = { id: 1n };
+
+    const body = {
+      ids: [],
+      readings: Object.freeze({
+        countTotal: max,
+        otherTotal: 7,
+        name: "active",
+      }),
+      groups: {
+        groupPositive: Object.freeze({ id: max }),
+        otherPositive: { id: 1 },
+      },
+      counts: { countRemote: max, countLocal: 1 },
+    };
+
+    expect(BatchSchema.parse(body)).toStrictEqual(body);
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+
+    for (const [field, key, value] of [
+      ["readings", "countTotal", max - 1n],
+      ["readings", "countTotal", -7n],
+      ["readings", "otherTotal", 7n],
+      ["readings", "name", 7n],
+      ["groups", "groupPositive", { id: 0n }],
+      ["groups", "otherPositive", { id: 1n }],
+      ["counts", "countLocal", 1n],
+    ] as const) {
+      const input = { ids: [], [field]: { [key]: value } };
+
+      const issue = {
+        path: field === "groups" ? [field, key, "id"] : [field, key],
+      };
+
+      expect(BatchSchema.safeParse(input)).toMatchObject({
+        success: false,
+        error: { issues: [issue] },
+      });
+      await expect(save({ path, body: input })).rejects.toMatchObject({
+        cause: { issues: [issue] },
+      });
+    }
+
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("fails safely when the runtime lacks the lossless JSON APIs", async () => {
