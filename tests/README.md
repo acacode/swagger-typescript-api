@@ -78,11 +78,13 @@ The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#par
 3. Check the public effect. For example, decoding a form before inspecting its bytes can hide a missing part header or an escaped separator. An empty array can satisfy the schema but cannot produce a required repeated part. Include a valid input that differs only in the field under test.
 4. In a temporary checkout, change the model transition while leaving its invariant intact. Confirm that exploration or proof fails. Restore the model and break only the implementation. The corresponding Vitest test should fail on a concrete observation. Replay after restoring the implementation.
 
-When a case can reject a request, pass the exact diagnostic to [`send`](conformance/transport.ts) as its third argument. An omitted or mismatched diagnostic lets the error escape. Validation errors also require a non-empty list of Zod issues. Use the fourth argument to inspect the issue code and path when several fields could fail. Check whether the request was sent and which hooks ran. An empty multipart message and a rejected upload can both yield an empty list of parts.
+When a case can reject a request, pass the exact diagnostic to [`send`](conformance/transport.ts) as its third argument. An omitted or mismatched diagnostic lets the error escape. Validation errors also require a non-empty list of Zod issues. When several fields could fail, pass [`bodyIssues`](conformance/issues.ts) as the fourth argument to check the expected issues, including root errors, union branches and item indices. Check whether the request was sent and which hooks ran. An empty multipart message and a rejected upload can both yield an empty list of parts.
 
 For a shared rule, compare the same input with the constraint written inline, referenced from another operation and reused under different conditions. Check values below, at and above the limit in each unit. For instance, `😀` is one Unicode code point and four UTF-8 bytes. Changing the order of operations must preserve both the request bytes and any rejection before authorisation.
 
-To investigate a missing example, run `bun run spock generate spec/isolation.spock --model isolation --search --json`. The search reports which guards and writes it can exercise. A missing example is inconclusive. Check the reachable states and transitions separately with the trace helper.
+The inventory also runs `spock generate --search` on models with comparison mutations. Each `boundary` or `flip` write must have a concrete example that distinguishes the changed comparison. For example, checking 200 and 404 alone misses a client that treats 300 as a success. These searches use `SPOCK_VM=1` in the child process to avoid compilation overhead.
+
+To investigate a missing example, run `bun run spock generate spec/replies.spock --model replies --search --json`. A missing example is inconclusive. Check the reachable states and transitions separately with the trace helper.
 
 ### Limits
 
