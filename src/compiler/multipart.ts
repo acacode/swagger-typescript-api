@@ -10,6 +10,7 @@ import { swaggerStyle } from "../dialects/parameters.ts";
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
 import { isRecord } from "../input/values.ts";
+import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import {
   isJsonMediaType,
@@ -541,6 +542,31 @@ function enclosingPart(context: FormContext | undefined, name: string) {
   return part;
 }
 
+type Encoding = ReturnType<typeof multipartEncoding>;
+
+// A rule may apply to an encoded name only for some submissions. Keep
+// unsupported combinations local to that match, including catch-all rules.
+function encodedMatch(
+  options: Encoding,
+  { kind, repeated, deferred }: Part
+): Part {
+  const part = {
+    kind,
+    ...(repeated === true && { repeated }),
+    ...(deferred === true && { deferred }),
+  };
+
+  try {
+    return encoded(options, part);
+  } catch (error) {
+    if (error instanceof GenerationError) {
+      return { ...part, unsupported: true };
+    }
+
+    throw error;
+  }
+}
+
 export function multipartModels({ graph, operations }: ApiModel) {
   const plans = new Map<Media, MultipartPlan>();
   const branches = new Map<string, string>();
@@ -559,6 +585,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
   function plan(media: Media, root: NodeRef, request: boolean) {
     const declarations = fieldLayers(graph, [root]);
     const { encoding } = media;
+    const encodings = new Map<string, Encoding>();
 
     if (fieldType(declarations) !== "object") {
       invalid(root, "A multipart form needs an object schema.");
@@ -576,11 +603,16 @@ export function multipartModels({ graph, operations }: ApiModel) {
       );
 
       for (const key of Object.keys(fields(encoding))) {
+        const entry = graph.child(encoding, key);
+
         if (!names.has(key)) {
-          invalid(
-            graph.child(encoding, key),
-            "A multipart encoding must name a declared property."
-          );
+          invalid(entry, "A multipart encoding must name a declared property.");
+        }
+
+        const options = multipartEncoding(graph, entry);
+
+        if (options) {
+          encodings.set(key, options);
         }
       }
     }
@@ -604,7 +636,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
 
     function field(
       roots: NodeRef[],
-      entry?: NodeRef,
+      options: Encoding = null,
       inherited?: Part,
       files = binary
     ): Part {
@@ -622,7 +654,6 @@ export function multipartModels({ graph, operations }: ApiModel) {
         requireTyped(roots);
       }
 
-      const options = multipartEncoding(graph, entry);
       const type = partType(graph, items, options);
       const source = items[0]?.node ?? root;
       const kind = representation(graph, items, type, source);
@@ -714,12 +745,9 @@ export function multipartModels({ graph, operations }: ApiModel) {
       );
 
       const declared = [...properties].map(([name, roots]) => {
-        const entry = encoding && graph.child(encoding, name);
+        const context = enclosingPart(enclosing, name);
 
-        return [
-          name,
-          field(roots, entry, enclosingPart(enclosing, name)),
-        ] as const;
+        return [name, field(roots, encodings.get(name), context)] as const;
       });
 
       const fieldsOfScope = {
@@ -768,7 +796,37 @@ export function multipartModels({ graph, operations }: ApiModel) {
       projected.add(node.id);
     }
 
-    plans.set(media, { ...base, branches: variants });
+    function applyEncodings<T extends MultipartPlan>(scopePlan: T) {
+      if (!encodings.size || !(scopePlan.additional || scopePlan.rules)) {
+        return scopePlan;
+      }
+
+      const overrides: [string, Part[]][] = [];
+
+      for (const [name, options] of encodings) {
+        if (Object.hasOwn(scopePlan.fields, name)) {
+          continue;
+        }
+
+        const matches = [...matchingParts(scopePlan, name)];
+
+        if (matches.length) {
+          overrides.push([
+            name,
+            matches.map((part) => encodedMatch(options, part)),
+          ]);
+        }
+      }
+
+      return overrides.length
+        ? { ...scopePlan, overrides: Object.fromEntries(overrides) }
+        : scopePlan;
+    }
+
+    plans.set(media, {
+      ...applyEncodings(base),
+      branches: variants.map(applyEncodings),
+    });
   }
 
   for (const op of operations) {
