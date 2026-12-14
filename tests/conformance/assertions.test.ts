@@ -9,6 +9,7 @@ import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, request } from "../../src/runtime/fetch.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { bodyIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -80,31 +81,121 @@ function observe({ name, bytes, headers, filename }: MultipartPart) {
   return payload;
 }
 
-const declarations = {
-  Raw: [{}, true],
-  Bounded: [{ allOf: [{}, { maxLength: 1 }] }],
-  Impossible: [
-    false,
-    { not: true },
-    { not: {} },
-    { allOf: [false] },
-    { anyOf: [false, false] },
-    { $ref: "#Never" },
+type Issue = ReturnType<typeof invalidType>;
+
+type Check = ReturnType<typeof bodyIssues>;
+
+type Sample = (typeof samples)[keyof typeof samples];
+
+type Value = Sample | Sample[];
+
+type Inspect = (value: Value) => Check;
+
+const literal = (...values: JsonValue[]): Issue => ({
+  code: "invalid_value",
+  path: [],
+  values,
+});
+
+const union = (...errors: Issue[][]): Issue => ({
+  code: "invalid_union",
+  path: [],
+  errors,
+});
+
+// Each union branch reports paths relative to its own value.
+const at = (key: string | number, ...issues: Issue[]) =>
+  issues.map((issue) => ({ ...issue, path: [key, ...issue.path] }));
+
+const field = (...issues: Issue[]) => bodyIssues(...at("v", ...issues));
+
+function perItem(failure: (value: Sample) => Issue[]): Inspect {
+  return (v) =>
+    Array.isArray(v)
+      ? field(...v.flatMap((item, index) => at(index, ...failure(item))))
+      : field(...failure(v));
+}
+
+const fixed = (...issues: Issue[]) => perItem(() => issues);
+const needsBlob = invalidType("Blob");
+const blob = (value: Sample) => (value instanceof File ? [] : [needsBlob]);
+
+const never = invalidType("never");
+const empty = { code: "too_big" as const, path: ["v"], maximum: 0 };
+const x = literal("x");
+const one = literal(1);
+
+// In ["y", "x"], a failed literal can leave the second item valid.
+const constantIssues = (value: Sample) => (value === "x" ? [] : [x]);
+
+const declarations = [
+  ["Raw", [{}, true], perItem(blob)],
+  [
+    "Bounded",
+    [{ allOf: [{}, { maxLength: 1 }] }],
+    perItem((value) =>
+      value instanceof File
+        ? [{ code: "custom", path: [] }]
+        : [needsBlob, needsBlob]
+    ),
   ],
-  Constant: [
-    constant,
-    { ...text, ...constant },
-    { $ref: "#Literal" },
-    { allOf: [letters, constant] },
-    { ...letters, not: { const: "y" } },
+  // A directly impossible field rules out the required object. Impossible
+  // items instead limit the array to zero entries.
+  [
+    "Impossible",
+    [false, { not: true }, { not: {} }, { allOf: [false] }],
+    (v) => bodyIssues(Array.isArray(v) ? empty : never),
   ],
-  Letters: [letters, { allOf: [{ $ref: "#Letters" }] }],
-  Mixed: [{ enum: ["x", 1, true] }],
-  Number: [{ const: 1 }],
-  Flag: [{ enum: [true, false] }],
-  Record: [{ const: { id: 1 } }],
-  NullOnly: [{ const: null }],
-} satisfies Record<string, JsonValue[]>;
+  [
+    "Impossible",
+    [{ anyOf: [false, false] }],
+    perItem((value) => [...blob(value), union([never], [never])]),
+  ],
+  [
+    "Impossible",
+    [{ $ref: "#Never" }],
+    perItem((value) => [...blob(value), never]),
+  ],
+  [
+    "Constant",
+    [
+      constant,
+      { ...text, ...constant },
+      { $ref: "#Literal" },
+      { ...letters, not: { const: "y" } },
+    ],
+    perItem(constantIssues),
+  ],
+  [
+    "Constant",
+    [{ allOf: [letters, constant] }],
+    perItem((value) =>
+      value === "x" || value === "y"
+        ? constantIssues(value)
+        : [literal("x", "y"), x]
+    ),
+  ],
+  [
+    "Letters",
+    [letters, { allOf: [{ $ref: "#Letters" }] }],
+    fixed(literal("x", "y")),
+  ],
+  [
+    "Mixed",
+    [{ enum: ["x", 1, true] }],
+    perItem((value) =>
+      value === "x" ? [] : [union([x], [one], [literal(true)])]
+    ),
+  ],
+  ["Number", [{ const: 1 }], fixed(one)],
+  [
+    "Flag",
+    [{ enum: [true, false] }],
+    fixed(union([literal(true)], [literal(false)])),
+  ],
+  ["Record", [{ const: { id: 1 } }], fixed(invalidType("object"))],
+  ["NullOnly", [{ const: null }], fixed(literal(null))],
+] satisfies [string, JsonValue[], Inspect][];
 
 const definitions = {
   Literal: { $anchor: "Literal", ...constant },
@@ -116,28 +207,39 @@ const definitions = {
   False: false,
 };
 
+// A tuple literal constrains the whole array. Report only the mismatched
+// positions in each alternative, including the second x in [x, x].
+const tuple = (v: Value, expected: string[]) =>
+  expected.flatMap((item, index) =>
+    Array.isArray(v) && v[index] === item ? [] : at(index, literal(item))
+  );
+
 function cases() {
-  const fields: { rule: string; repeated: boolean; value: JsonValue }[] =
-    Object.entries(declarations).flatMap(([rule, schemas]) =>
-      schemas.flatMap((value) => [
-        { rule, repeated: false, value },
-        { rule, repeated: true, value: array(value) },
-      ])
-    );
+  const fields = declarations.flatMap(([rule, schemas, inspect]) =>
+    schemas.flatMap((value) => [
+      { rule, repeated: false, value, inspect },
+      { rule, repeated: true, value: array(value), inspect },
+    ])
+  );
 
-  for (const value of [
-    { const: ["y", "x"] },
+  const first = ["y", "x"];
+  const last = ["x", "y"];
+
+  return [
+    ...fields,
     {
-      enum: [
-        ["y", "x"],
-        ["x", "y"],
-      ],
+      rule: "Ordered",
+      repeated: true,
+      value: { const: first },
+      inspect: (v: Value) => field(...tuple(v, first)),
     },
-  ]) {
-    fields.push({ rule: "Ordered", repeated: true, value });
-  }
-
-  return fields;
+    {
+      rule: "Ordered",
+      repeated: true,
+      value: { enum: [first, last] },
+      inspect: (v: Value) => field(union(tuple(v, first), tuple(v, last))),
+    },
+  ];
 }
 
 const initial = { input: "None", auth: false, sent: false, parts: [] };
@@ -155,7 +257,9 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
 
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
-    for (const [index, { rule, repeated }] of fields.entries()) {
+    expect(fields).toHaveLength(44);
+
+    for (const [index, { rule, repeated, inspect }] of fields.entries()) {
       for (const [sample, first] of Object.entries(samples)) {
         const input = { rule, repeated, sample };
         const v = repeated ? [first, first === "y" ? "x" : first] : first;
@@ -163,7 +267,8 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
         const { hooks, request } = await send(
           index,
           { body: { v } },
-          "Invalid request body"
+          "Invalid request body",
+          inspect(v)
         );
 
         const fieldsSent = request ? await parts(request) : [];
@@ -186,16 +291,42 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
   });
 
   it("discards alternatives excluded by an intersecting type", async () => {
-    const send = await transport("3.1.2", [
-      operation({ type: "array", anyOf: [text, array(integer)] }),
-      operation({ type: ["string", "array"], allOf: [text] }),
-      operation({ type: "integer", anyOf: [text, integer] }),
-      operation({ type: "array", enum: [["x", 1], "x"] }),
-    ]);
+    const list = invalidType("array");
+    const string = invalidType("string");
+    const number = invalidType("number");
+    const either = union([string], [list]);
 
-    for (const [index, v] of [[1, 2], "x", 1, ["x", 1]].entries()) {
+    const examples = [
+      [
+        { type: "array", anyOf: [text, array(integer)] },
+        [1, 2],
+        field(either, list),
+      ],
+      [
+        { type: ["string", "array"], allOf: [text] },
+        "x",
+        field(string, either),
+      ],
+      [
+        { type: "integer", anyOf: [text, integer] },
+        1,
+        field(union([string], [number]), number),
+      ],
+      [
+        { type: "array", enum: [["x", 1], "x"] },
+        ["x", 1],
+        field(union([invalidType("tuple")], [x]), list),
+      ],
+    ] satisfies [JsonValue, JsonValue, Check][];
+
+    const send = await transport(
+      "3.1.2",
+      examples.map(([schema]) => operation(schema))
+    );
+
+    for (const [index, [, v, inspect]] of examples.entries()) {
       await expect(
-        send(index, { body: { v: file(0) } }, "Invalid request body")
+        send(index, { body: { v: file(0) } }, "Invalid request body", inspect)
       ).resolves.toStrictEqual({ hooks: "" });
       const { request } = await send(index, { body: { v } });
       assert.isDefined(request);
@@ -220,25 +351,50 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
       const integers = array(integer);
       const choices = { enum: [[1], ["x"]] };
 
+      const number = field(invalidType("number", 0));
+      const single = field(...at(0, one));
+      const alternatives = union(at(0, one), at(0, x));
+      const either = field(alternatives);
+
+      // The last two columns describe the failures for ["x"] and [2].
       const schemas = [
-        { ...integers, ...choices },
-        { allOf: [choices, integers] },
-        { ...integers, oneOf: [{ const: ["x"] }, { const: [1] }] },
-        { ...integers, oneOf: [array(text), { const: [1] }] },
-        { ...integers, allOf: [{ items: { enum: ["x", 1] } }] },
-        { ...array({ enum: [1, "x"], not: constant }), ...choices },
-        { ...array({ anyOf: [integer, text] }), enum: [[1]] },
-      ];
+        [{ ...integers, ...choices }, number, either],
+        [{ allOf: [choices, integers] }, number, either],
+        [
+          { ...integers, oneOf: [{ const: ["x"] }, { const: [1] }] },
+          number,
+          field(union(at(0, x), at(0, one))),
+        ],
+        [
+          { ...integers, oneOf: [array(text), { const: [1] }] },
+          number,
+          field(union([invalidType("string", 0)], at(0, one))),
+        ],
+        [
+          { ...integers, allOf: [{ items: { enum: ["x", 1] } }] },
+          number,
+          field(...at(0, literal("x", 1))),
+        ],
+        [
+          { ...array({ enum: [1, "x"], not: constant }), ...choices },
+          single,
+          field(alternatives, ...at(0, one)),
+        ],
+        [{ ...array({ anyOf: [integer, text] }), enum: [[1]] }, single, single],
+      ] satisfies [JsonValue, Check, Check][];
 
       const send = await transport(
         "3.1.2",
-        schemas.map((schema) => operation(schema, mode))
+        schemas.map(([schema]) => operation(schema, mode))
       );
 
-      for (const index of schemas.keys()) {
-        for (const v of [["x"], [2]]) {
+      for (const [index, [, badText, badNumber]] of schemas.entries()) {
+        for (const [v, inspect] of [
+          [["x"], badText],
+          [[2], badNumber],
+        ] as const) {
           await expect(
-            send(index, { body: { v } }, "Invalid request body")
+            send(index, { body: { v } }, "Invalid request body", inspect)
           ).resolves.toStrictEqual({ hooks: "" });
         }
 
