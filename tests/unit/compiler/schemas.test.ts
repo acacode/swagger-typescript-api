@@ -483,6 +483,58 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("exports external discriminator targets once without narrowing the parent", async () => {
+    const dir = await temporaryDirectory();
+    const path = join(dir, "api.yaml");
+    await writeFile(
+      path,
+      `openapi: 3.1.1
+info: {title: Pets, version: "1"}
+paths: {}
+components:
+  schemas:
+    Pet:
+      type: object
+      required: [kind]
+      properties: {kind: {type: string}}
+      discriminator:
+        propertyName: kind
+        mapping: {cat: ./models.yaml#/Cat, lion: ./models.yaml#/Cat}
+    Dog:
+      allOf:
+        - $ref: '#/components/schemas/Pet'
+        - required: [bark]
+          properties: {bark: {type: integer}}
+`
+    );
+    await writeFile(
+      join(dir, "models.yaml"),
+      `Cat:
+  allOf:
+    - $ref: ./api.yaml#/components/schemas/Pet
+    - required: [meow]
+      properties: {meow: {type: integer}}
+`
+    );
+
+    const result = await contracts({}, { source: { kind: "file", path } });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const pet: api.Pet = {kind:"cat"};
+      const dog: api.Dog = {kind:"dog", bark:1};
+      const cat: api.Cat = {kind:"other", meow:1};
+      // @ts-expect-error Only the derived type requires meow.
+      const incomplete: api.Cat = pet;
+      // @ts-expect-error Both tags share one model.
+      type Duplicate = api.Cat1;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("resolves named discriminator mappings independently of root keys and file references", async () => {
     const dir = await temporaryDirectory();
     await writeFile(
