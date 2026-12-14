@@ -153,7 +153,7 @@ const compose = (
       lower(
         graph.child(node, key, index),
         `${modelName(key)}${index}`,
-        key === "allOf"
+        key === "allOf" ? key : undefined
       )
     );
 
@@ -568,15 +568,15 @@ export class Planner {
       warn: (message) => {
         this.warn(node, message);
       },
-      lower: (child, suffix, inherited) =>
+      lower: (child, suffix, scope) =>
         this.lower(
           child,
           direction,
           hint + suffix,
           childWire(wire, node, child),
           undefined,
-          inherited === true ? node : undefined,
-          inherited === true ? rules : rules?.children.get(child.id)
+          scope === "allOf" ? node : undefined,
+          scope === "allOf" ? rules : scope
         ),
     };
 

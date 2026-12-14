@@ -7,7 +7,7 @@ import {
 } from "../input/values.ts";
 import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import type { Composition } from "./composition.ts";
-import { hidden } from "./composition.ts";
+import { hidden, otherProperties, remainingItems } from "./composition.ts";
 import { finite } from "./literals.ts";
 import { modelName } from "./names.ts";
 import type { ArrayBounds, ArrayExpr, Expr, Field } from "./types.ts";
@@ -19,7 +19,11 @@ export interface Context {
   schema: Raw;
   direction: Direction;
   rules: Composition | undefined;
-  lower: (child: NodeRef, suffix: string, inherited?: boolean) => Expr;
+  lower: (
+    child: NodeRef,
+    suffix: string,
+    scope?: Composition | "allOf"
+  ) => Expr;
   warn: (message: string) => void;
 }
 
@@ -47,6 +51,7 @@ export const arrayType = ({
   schema,
   node,
   graph,
+  rules,
   lower,
   warn,
 }: Context): Expr => {
@@ -64,10 +69,15 @@ export const arrayType = ({
 
   const prefix: Expr[] = [];
 
-  for (let index = 0; index < count && index < max; index += 1) {
+  const slots = isRecord(schema["items"]) && rules ? rules.prefixLength : count;
+
+  for (let index = 0; index < slots && index < max; index += 1) {
     const element = lower(
-      graph.child(node, "prefixItems", index),
-      `Item${index}`
+      index < count
+        ? graph.child(node, "prefixItems", index)
+        : graph.child(node, "items"),
+      `Item${index}`,
+      rules?.children.get(index)
     );
 
     if (element === "never") {
@@ -79,7 +89,13 @@ export const arrayType = ({
   }
 
   const item =
-    max > prefix.length ? lower(graph.child(node, "items"), "Item") : "never";
+    max > prefix.length
+      ? lower(
+          graph.child(node, "items"),
+          "Item",
+          rules?.children.get(remainingItems)
+        )
+      : "never";
 
   if (item === "never") {
     max = prefix.length;
@@ -168,7 +184,28 @@ const objectKeys = ({ graph, node, schema, rules }: Context) => {
     (name) => rules?.declared.has(name) !== true
   );
 
-  return { properties, required, allowed, additional, missing, extraNames };
+  const projected = new Set<string>();
+
+  if (rules && isRecord(additional)) {
+    for (const name of rules.declared) {
+      if (
+        !Object.hasOwn(properties, name) &&
+        (rules.children.has(name) || rules.children.has(otherProperties))
+      ) {
+        projected.add(name);
+      }
+    }
+  }
+
+  return {
+    properties,
+    required,
+    allowed,
+    additional,
+    missing,
+    extraNames,
+    projected,
+  };
 };
 
 const propertyFields = (
@@ -180,16 +217,19 @@ const propertyFields = (
   const { properties, required, allowed, additional, extraNames } = keys;
   const fields: Field[] = [];
 
-  const names = new Set(Object.keys(properties));
+  const extras = extra === "never" ? [] : [...extraNames, ...(allowed ?? [])];
 
-  if (extra !== "never") {
-    for (const name of [...extraNames, ...(allowed ?? [])]) {
-      names.add(name);
-    }
-  }
+  const names = new Set([
+    ...Object.keys(properties),
+    ...keys.projected,
+    ...extras,
+  ]);
 
   for (const name of [...names].toSorted()) {
-    const child = graph.child(node, "properties", name);
+    const child = keys.projected.has(name)
+      ? graph.child(node, "additionalProperties")
+      : graph.child(node, "properties", name);
+
     const excluded = rules?.hidden.has(name) ?? hidden(child, graph, direction);
 
     if (excluded || (allowed && !allowed.has(name))) {
@@ -200,9 +240,10 @@ const propertyFields = (
       continue;
     }
 
-    const type = Object.hasOwn(properties, name)
-      ? lower(child, modelName(name))
-      : extra;
+    const type =
+      child.value === undefined
+        ? extra
+        : lower(child, modelName(name), rules?.children.get(name));
 
     if (type === "never" && required.has(name)) {
       return undefined;
@@ -241,7 +282,11 @@ export const objectType = (context: Context): Expr => {
   const extra =
     additional === false
       ? "never"
-      : lower(graph.child(node, "additionalProperties"), "Value");
+      : lower(
+          graph.child(node, "additionalProperties"),
+          "Value",
+          rules?.children.get(otherProperties)
+        );
 
   const fields = propertyFields(context, keys, extra);
 
