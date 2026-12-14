@@ -25,13 +25,13 @@ const names = {
 
 type Key = keyof typeof names;
 
-type Layout = "Files" | "Mixed" | "Members";
+type Layout = "Files" | "Mixed" | "Members" | "Packed";
 
 type Version = "3.0.4" | "3.1.2";
 
 function cases(version: Version) {
   const layouts: Layout[] =
-    version === "3.0.4" ? ["Files"] : ["Files", "Mixed", "Members"];
+    version === "3.0.4" ? ["Files"] : ["Files", "Mixed", "Members", "Packed"];
 
   return layouts.flatMap((layout) => {
     const pairs: [Key, Key][] = [
@@ -49,7 +49,11 @@ function cases(version: Version) {
       pairs.push(["Space", "Space"]);
     }
 
-    if (layout === "Members") {
+    if (layout === "Packed") {
+      pairs.push(["Cr", "Lf"], ["Cr", "CrLf"], ["Lf", "CrLf"]);
+    }
+
+    if (layout === "Members" || layout === "Packed") {
       pairs.push(["High", "Replacement"], ["Low", "Replacement"]);
     }
 
@@ -63,12 +67,12 @@ function operation(version: Version, { layout, a, b }: Sample) {
   const text = { type: "string" };
   const binary = version === "3.0.4" ? { ...text, format: "binary" } : {};
   const map = { type: "object", additionalProperties: text };
-  const style = { style: "form", explode: true };
+  const style = { style: "form", explode: layout !== "Packed" };
   const array = { type: "array", items: layout === "Files" ? binary : text };
   const properties: Raw = layout === "Files" ? { [names[b]]: text } : { map };
   const encoding: Raw = layout === "Files" ? {} : { map: style };
 
-  if (layout !== "Members") {
+  if (layout === "Files" || layout === "Mixed") {
     properties[names[a]] = array;
   }
 
@@ -89,6 +93,7 @@ const values = {
   ],
   Mixed: ["", "x\ry\nz\r\n"],
   Members: "",
+  Packed: "",
 };
 
 function submissions({ layout, a, b }: Sample) {
@@ -103,7 +108,8 @@ function submissions({ layout, a, b }: Sample) {
     Reverse: { ...right, ...left },
   }).map(([order, fields]) => ({
     order,
-    body: layout === "Members" ? { map: fields } : fields,
+    body:
+      layout === "Members" || layout === "Packed" ? { map: fields } : fields,
   }));
 }
 
@@ -124,9 +130,49 @@ const payloads = new Map([
   ['; filename="g%0D":0d01', "SecondFile"],
 ]);
 
-async function observe(request: Request, index: number) {
+const keys = new Map(
+  Object.entries(names).map(([token, name]) => [name, token])
+);
+
+// No sample contains a comma. Preserve the empty value after a trailing comma.
+function unpack(bytes: Uint8Array) {
+  const text = new TextDecoder("utf-8", {
+    fatal: true,
+    ignoreBOM: true,
+  }).decode(bytes);
+
+  const tokens = text.split(",");
+  assert.strictEqual(tokens.length % 2, 0);
+  const entries = [];
+
+  for (let i = 0; i < tokens.length; i += 2) {
+    const name = tokens[i];
+    const value = tokens[i + 1];
+    assert.isDefined(name);
+    const key = keys.get(name);
+    assert.isDefined(key, JSON.stringify(name));
+    assert.isTrue(value === "" || value === "end");
+    entries.push([key, value === "" ? "Blank" : "Text"]);
+  }
+
+  return entries;
+}
+
+async function observe(request: Request, index: number, layout: Layout) {
   expect(request.url).toBe(`https://wire.test/op${index}`);
   const fields = await parts(request);
+
+  if (layout === "Packed") {
+    assert.lengthOf(fields, 1);
+    const [part] = fields;
+    assert.isDefined(part);
+    assert.deepStrictEqual(
+      { ...part.headers },
+      { "content-disposition": 'form-data; name="map"' }
+    );
+
+    return unpack(part.bytes);
+  }
 
   return fields.map(({ headers, bytes }) => {
     const disposition = headers["content-disposition"];
@@ -148,7 +194,7 @@ async function observe(request: Request, index: number) {
   });
 }
 
-const initial = { input: "None", auth: false, sent: false, parts: [] };
+const initial = { input: "None", auth: false, sent: false, entries: [] };
 
 describe("Multipart field identity", () => {
   it("preserves repeated parts and rejects aliases before authorisation", async () => {
@@ -166,13 +212,19 @@ describe("Multipart field identity", () => {
         for (const { order, body } of submissions(row)) {
           const input = { ...row, order };
 
-          const { hooks, request } = await send(index, { body });
+          const { hooks, request } = await send(
+            index,
+            { body },
+            row.layout === "Packed"
+              ? "Conflicting multipart field map"
+              : undefined
+          );
 
           const state = {
             input: { Some: input },
             auth: hooks === "authorize,fetch",
             sent: request !== undefined,
-            parts: request ? await observe(request, index) : [],
+            entries: request ? await observe(request, index, row.layout) : [],
           };
 
           trace.push(
@@ -183,7 +235,7 @@ describe("Multipart field identity", () => {
       }
     }
 
-    expect(trace).toHaveLength(281);
-    await expect(checkAllTransitions("names", trace)).resolves.toBe(216);
+    expect(trace).toHaveLength(385);
+    await expect(checkAllTransitions("names", trace)).resolves.toBe(320);
   });
 });
