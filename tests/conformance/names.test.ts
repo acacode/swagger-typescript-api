@@ -1,0 +1,189 @@
+import { assert, describe, expect, it } from "vitest";
+
+import type { Raw } from "../../src/ir.ts";
+import { checkAllTransitions } from "./trace.ts";
+import type { Observation } from "./trace.ts";
+import { parts, transport } from "./transport.ts";
+
+const names = {
+  Quote: 'a"b',
+  PercentQuote: "a%22b",
+  Cr: "a\rb",
+  Lf: "a\nb",
+  CrLf: "a\r\nb",
+  PercentBreak: "a%0D%0Ab",
+  LowerBreak: "a%0d%0ab",
+  High: "a\uD800b",
+  Low: "a\uDC00b",
+  Replacement: "a\uFFFDb",
+  Astral: "a💯b",
+  Composed: "aéb",
+  Decomposed: "ae\u0301b",
+  Space: "a b",
+  PercentSpace: "a%20b",
+};
+
+type Key = keyof typeof names;
+
+type Layout = "Files" | "Mixed" | "Members";
+
+type Version = "3.0.4" | "3.1.2";
+
+function cases(version: Version) {
+  const layouts: Layout[] =
+    version === "3.0.4" ? ["Files"] : ["Files", "Mixed", "Members"];
+
+  return layouts.flatMap((layout) => {
+    const pairs: [Key, Key][] = [
+      ["Quote", "PercentQuote"],
+      ["Cr", "PercentBreak"],
+      ["Lf", "PercentBreak"],
+      ["CrLf", "PercentBreak"],
+      ["Lf", "LowerBreak"],
+      ["Space", "PercentSpace"],
+      ["Composed", "Decomposed"],
+      ["Astral", "Replacement"],
+    ];
+
+    if (layout === "Mixed") {
+      pairs.push(["Space", "Space"]);
+    }
+
+    if (layout === "Members") {
+      pairs.push(["High", "Replacement"], ["Low", "Replacement"]);
+    }
+
+    return pairs.map(([a, b]) => ({ layout, a, b }));
+  });
+}
+
+type Sample = ReturnType<typeof cases>[number];
+
+function operation(version: Version, { layout, a, b }: Sample) {
+  const text = { type: "string" };
+  const binary = version === "3.0.4" ? { ...text, format: "binary" } : {};
+  const map = { type: "object", additionalProperties: text };
+  const style = { style: "form", explode: true };
+  const array = { type: "array", items: layout === "Files" ? binary : text };
+  const properties: Raw = layout === "Files" ? { [names[b]]: text } : { map };
+  const encoding: Raw = layout === "Files" ? {} : { map: style };
+
+  if (layout !== "Members") {
+    properties[names[a]] = array;
+  }
+
+  if (layout === "Mixed") {
+    encoding[names[a]] = style;
+  }
+
+  const schema = { type: "object", properties };
+  const content = { "multipart/form-data": { schema, encoding } };
+
+  return { requestBody: { required: true, content } };
+}
+
+const values = {
+  Files: [
+    new File([Uint8Array.of(0, 10, 255)], 'f"\n'),
+    new File([Uint8Array.of(13, 1)], "g\r"),
+  ],
+  Mixed: ["", "x\ry\nz\r\n"],
+  Members: "",
+};
+
+function submissions({ layout, a, b }: Sample) {
+  const left = { [names[a]]: values[layout] };
+  const text = { [names[b]]: "end" };
+  const right = layout === "Mixed" ? { map: text } : text;
+
+  return Object.entries({
+    Left: left,
+    Right: right,
+    Forward: { ...left, ...right },
+    Reverse: { ...right, ...left },
+  }).map(([order, fields]) => ({
+    order,
+    body: layout === "Members" ? { map: fields } : fields,
+  }));
+}
+
+// Preserve literal percent sequences and Unicode spellings. File names escape
+// individual CR and LF bytes, while field names and text use CRLF line breaks.
+const dispositions = new Map(
+  Object.entries(names).map(([token, name]) => [
+    `form-data; name="${name}"`,
+    token,
+  ])
+);
+
+const payloads = new Map([
+  [":", "Blank"],
+  [":780d0a790d0a7a0d0a", "Lines"],
+  [":656e64", "Text"],
+  ['; filename="f%22%0A":000aff', "FirstFile"],
+  ['; filename="g%0D":0d01', "SecondFile"],
+]);
+
+async function observe(request: Request, index: number) {
+  expect(request.url).toBe(`https://wire.test/op${index}`);
+  const fields = await parts(request);
+
+  return fields.map(({ headers, bytes }) => {
+    const disposition = headers["content-disposition"];
+    assert.isDefined(disposition);
+    const [prefix, file = ""] = disposition.split(/(?=; filename=)/u);
+    assert.isDefined(prefix);
+    expect({ ...headers }).toStrictEqual({
+      "content-disposition": prefix + file,
+      ...(file && { "content-type": "application/octet-stream" }),
+    });
+
+    const name = dispositions.get(prefix);
+    const key = `${file}:${Buffer.from(bytes).toString("hex")}`;
+    const payload = payloads.get(key);
+    assert.isDefined(name, prefix);
+    assert.isDefined(payload, key);
+
+    return [name, payload];
+  });
+}
+
+const initial = { input: "None", auth: false, sent: false, parts: [] };
+
+describe("Multipart field identity", () => {
+  it("preserves repeated parts and rejects aliases before authorisation", async () => {
+    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+
+    for (const version of ["3.0.4", "3.1.2"] as const) {
+      const rows = cases(version);
+
+      const send = await transport(
+        version,
+        rows.map((row) => operation(version, row))
+      );
+
+      for (const [index, row] of rows.entries()) {
+        for (const { order, body } of submissions(row)) {
+          const input = { ...row, order };
+
+          const { hooks, request } = await send(index, { body });
+
+          const state = {
+            input: { Some: input },
+            auth: hooks === "authorize,fetch",
+            sent: request !== undefined,
+            parts: request ? await observe(request, index) : [],
+          };
+
+          trace.push(
+            { action: "run", args: [input], state },
+            { action: "reset", args: [], state: initial }
+          );
+        }
+      }
+    }
+
+    expect(trace).toHaveLength(281);
+    await expect(checkAllTransitions("names", trace)).resolves.toBe(216);
+  });
+});
