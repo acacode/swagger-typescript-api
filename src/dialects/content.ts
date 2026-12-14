@@ -58,6 +58,7 @@ const containerKeywords = [
   "patternProperties",
   "unevaluatedProperties",
   "additionalProperties",
+  "dependentSchemas",
   "propertyNames",
   "items",
   "prefixItems",
