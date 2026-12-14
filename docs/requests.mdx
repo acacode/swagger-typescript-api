@@ -128,6 +128,8 @@ For a field that accepts either a string or an integer, set `contentType: applic
 
 In OpenAPI 3.1, separate branches of the form schema can declare the same name differently. For example, if the selected branch declares `x` as an array of integers, `[1, 2]` sends two parts named `x`. If another branch declares `x` as an object, it sends one JSON part. An explicit JSON `contentType` applies to each part. A rule in `unevaluatedProperties` applies only to names left over after the successful branches have evaluated their fields.
 
+If a field's `toJSON()` changes which branch applies, the serialised value must still use the same part format and repetition rule. Otherwise the client rejects the request before calling `authorize`.
+
 Within a single field schema, alternatives must agree on whether to repeat the part. For dynamic names, check every matching `patternProperties` rule. A field cannot be both a file and a number. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
 
 ## Send large integers and dates
