@@ -6,7 +6,7 @@ import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
 
-const targets = ["Raw", "Text", "List"] as const;
+const targets = ["Raw", "Text", "List", "Choice"] as const;
 
 type Target = (typeof targets)[number];
 
@@ -41,6 +41,8 @@ const contexts = [
 
 type Context = (typeof contexts)[number];
 
+const branch = (key: "then" | "else", schema: Raw) => ({ [key]: schema });
+
 function form(target: Target, context: Context) {
   const base = { type: "object", required: ["x"] };
   const limit = { properties: { x: { maxLength: 2, maxItems: 2 } } };
@@ -53,12 +55,33 @@ function form(target: Target, context: Context) {
 
   const bound = context === "inline" ? limit : { $ref: "#Bound" };
 
+  const restriction =
+    context === "dependentSchemas"
+      ? { dependentSchemas: { x: bound } }
+      : { allOf: [bound] };
+
+  if (target === "Choice") {
+    const text = { properties: { x: types.Text } };
+    const reverse = context === "references first";
+    const choice = { anyOf: reverse ? [text, bound] : [bound, text] };
+
+    // No sample supplies off. Applying the bound to text in the inactive
+    // arm must not change either alternative of the active anyOf.
+    const off = { required: ["off"] };
+    const limited = { ...text, ...restriction };
+
+    return operation({
+      ...base,
+      if: reverse ? { not: off } : off,
+      ...branch("then", reverse ? choice : limited),
+      else: reverse ? limited : choice,
+    });
+  }
+
   return operation({
     ...base,
     properties: { x: types[target] },
-    ...(context === "dependentSchemas"
-      ? { dependentSchemas: { x: bound } }
-      : { allOf: [bound] }),
+    ...restriction,
   });
 }
 
@@ -71,7 +94,7 @@ type Size = "One" | "Two" | "Three";
 
 // A single supplementary code point occupies two UTF-16 units and four
 // UTF-8 octets. A three-byte file can encode just one code point.
-const samples: Record<Target, Record<Size, Value>> = {
+const samples: Record<Exclude<Target, "Choice">, Record<Size, Value>> = {
   Raw: {
     One: upload(255),
     Two: upload(195, 169),
@@ -164,7 +187,10 @@ describe("Multipart operation isolation in OpenAPI 3.1.2", () => {
         const alone = await transport("3.1.2", [form(target, "inline")]);
 
         for (const { value, body } of cases) {
-          const input = { target, value };
+          const input = {
+            target: target === "Choice" ? target : { Bounded: target },
+            value,
+          };
 
           const state = {
             input: { Some: input },
@@ -179,8 +205,8 @@ describe("Multipart operation isolation in OpenAPI 3.1.2", () => {
         }
       }
 
-      expect(trace).toHaveLength(61);
-      await expect(checkAllTransitions("isolation", trace)).resolves.toBe(60);
+      expect(trace).toHaveLength(81);
+      await expect(checkAllTransitions("isolation", trace)).resolves.toBe(80);
     }
   );
 });
