@@ -101,6 +101,7 @@ const source = doc({
               {
                 patternProperties: {
                   Total$: { type: "number", minimum: 1, multipleOf: 7 },
+                  Exact$: { enum: [7, 14] },
                 },
               },
               {
@@ -123,7 +124,10 @@ const source = doc({
           counts: {
             type: "object",
             allOf: [
-              { patternProperties: { "^count": positive } },
+              {
+                patternProperties: { "^count": positive },
+                additionalProperties: positive,
+              },
               { patternProperties: { Local$: true }, additionalProperties: id },
             ],
           },
@@ -474,7 +478,8 @@ describe("Signed int64 wire values (#687)", () => {
       type State = Assert<Equal<api.Batch["state"], -1n | 1n | undefined>>;
       type Version = Assert<Equal<api.Batch["version"], 2n | undefined>>;
       const batch: api.Batch = {
-        ids: [], row: [1n, 2n, 3], totals: { id: 1n, count: 2 }, counters: { id: 1n, count: 2 }
+        ids: [], row: [1n, 2n, 3], totals: { id: 1n, count: 2 }, counters: { id: 1n, count: 2 },
+        counts: { countRemote: 1n, countLocal: 2, otherRemote: 3n, otherLocal: 4 }
       };
       const save = api.createClient().batches.save;
       const reply = await save({
@@ -675,6 +680,7 @@ describe("Signed int64 wire values (#687)", () => {
       ids: [],
       readings: Object.freeze({
         countTotal: max,
+        countExact: 7n,
         otherTotal: 7,
         name: "active",
       }),
@@ -682,7 +688,12 @@ describe("Signed int64 wire values (#687)", () => {
         groupPositive: Object.freeze({ id: max }),
         otherPositive: { id: 1 },
       },
-      counts: { countRemote: max, countLocal: 1 },
+      counts: {
+        countRemote: max,
+        countLocal: 1,
+        otherRemote: max,
+        otherLocal: 2,
+      },
     };
 
     expect(BatchSchema.parse(body)).toStrictEqual(body);
@@ -693,11 +704,14 @@ describe("Signed int64 wire values (#687)", () => {
     for (const [field, key, value] of [
       ["readings", "countTotal", max - 1n],
       ["readings", "countTotal", -7n],
+      ["readings", "countTotal", 7 * 2 ** 51],
+      ["readings", "countExact", 21n],
       ["readings", "otherTotal", 7n],
       ["readings", "name", 7n],
       ["groups", "groupPositive", { id: 0n }],
       ["groups", "otherPositive", { id: 1n }],
       ["counts", "countLocal", 1n],
+      ["counts", "otherLocal", 2n],
     ] as const) {
       const input = { ids: [], [field]: { [key]: value } };
 
@@ -715,6 +729,12 @@ describe("Signed int64 wire values (#687)", () => {
     }
 
     expect(fetch).toHaveBeenCalledOnce();
+    fetch.mockResolvedValueOnce(
+      json('{"ids":[],"readings":{"countTotal":9223372036854775806}}')
+    );
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
   });
 
   it("fails safely when the runtime lacks the lossless JSON APIs", async () => {
@@ -781,12 +801,14 @@ describe("Signed int64 wire values (#687)", () => {
     );
 
     const values = gs.bigIntegers({ minValue: min, maxValue: max });
+    const totals = gs.bigIntegers({ minValue: 1n, maxValue: max / 7n });
 
     await new Hegel(async (tc) => {
       const samples = tc.draw(gs.arrays(values, { minSize: 1, maxSize: 6 }));
 
       const body = {
         ids: samples,
+        readings: { countTotal: tc.draw(totals) * 7n, otherTotal: 7 },
         even: samples
           .filter((value) => value % 2n === 0n)
           .map((value) => ({ id: value })),
