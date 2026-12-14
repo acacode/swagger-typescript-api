@@ -63,6 +63,8 @@ For formats such as `application/xml`, declare a string schema and supply the se
 
 ## Upload files
 
+For a raw upload such as `image/png`, pass a `Blob` as the body. In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data), the media type alone can describe the file. In OpenAPI 3.0, use `type: string` with `format: binary`.
+
 Pass a plain object for `multipart/form-data`. Use `File` to supply a filename or `Blob` for raw bytes. Let Fetch set the multipart boundary. A prebuilt `FormData` cannot preserve the original types for validation.
 
 For example, this OpenAPI 3.1 request accepts several PNG files and a JSON object.
