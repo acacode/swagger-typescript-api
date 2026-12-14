@@ -761,6 +761,51 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("applies untyped constraints to matching 3.1 type alternatives", async () => {
+    const integer = { type: "integer" };
+
+    const result = await contracts({
+      Values: { items: integer, properties: { x: integer }, required: ["x"] },
+      Mixed: { ...ref("Values"), type: ["object", "array"] },
+      RecordOrText: { type: ["object", "string"], allOf: [ref("Values")] },
+      List: { ...ref("Values"), type: ["array"] },
+      Pair: {
+        prefixItems: [integer, { type: "string" }],
+        items: false,
+        minItems: 1,
+      },
+      MaybePair: { ...ref("Pair"), type: ["array", "null"] },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const mixed: api.Mixed, record: api.RecordOrText, pair: api.MaybePair;
+      if (Array.isArray(mixed)) mixed.map(value => value.toFixed());
+      else mixed.x satisfies number;
+      if (typeof record !== "string") record.x satisfies number;
+      if (pair !== null) {
+        pair[0] satisfies number;
+        pair[1] satisfies string | undefined;
+        pair.length satisfies 1 | 2;
+      }
+      type Item = Assert<Equal<api.List[number], number>>;
+      declare const list: api.List;
+      // @ts-expect-error Array methods must also enforce the item type.
+      list.push("bad");
+      const alternatives: api.Mixed[] = [[1], { x: 2 }];
+      const text: api.RecordOrText = "ok";
+      const pairs: api.MaybePair[] = [null, [1], [2, "ok"]];
+      // @ts-expect-error Array elements must be integers.
+      const badList: api.Mixed = ["bad"];
+      // @ts-expect-error Objects must have a numeric x.
+      const badObject: api.Mixed = { x: "bad" };
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("keeps large allOf intersections of untyped constraints usable", async () => {
     const fields = Array.from({ length: 10 }, (_, index) => `key${index}`);
 
