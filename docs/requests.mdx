@@ -36,6 +36,8 @@ Pass raw path values so the client can encode them once. The client rejects a pa
 
 The client sends `0`, `false` and the empty string. It omits undefined query values and ordinary empty arrays.
 
+For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes such as `%2F`. A lone `%` still becomes `%25`.
+
 For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. Required fields reject it before sending the request. An explicit JSON encoding preserves `null` in either case.
 
 An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends a single JSON value. For example, `{ query: { q: [1, 2] } }` becomes `?q=%5B1%2C2%5D`, and an empty array becomes `?q=%5B%5D`. A regular array parameter with the default OpenAPI 3 form encoding sends `?q=1&q=2`. A [plugin](/plugins#encode-one-query-parameter-as-json) can override the encoding for a specific operation.
@@ -54,6 +56,8 @@ await client.pets.importPets({
 If the body is optional, omit both fields to send no body. JSON `null` is a value when the schema permits it.
 
 For `application/x-www-form-urlencoded`, Swagger 2.0 arrays use `collectionFormat`. The default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. In OpenAPI 3, use `encoding.ids` to choose the field's style. For example, `{ style: form, explode: false }` sends one comma-separated value.
+
+To send a form field as JSON, set its `contentType` to `application/json`. Use a single media type. Explicit `style`, `explode` or `allowReserved` settings take precedence over `contentType`.
 
 For formats such as `application/xml`, declare a string schema and supply the serialised text. The client rejects structured bodies when it has no serialiser for the media type.
 
