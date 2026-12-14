@@ -208,10 +208,11 @@ describe("Generated event streams (#1819)", () => {
     { patternProperties: { "^score": { type: "integer" } } },
     { unevaluatedProperties: { type: "integer" } },
   ])("decodes events constrained by %o as JSON", async (schema) => {
-    const data = { score: 4 };
-    const result = await events(`data: ${JSON.stringify(data)}\n\n`, { schema });
+    const result = await events('data: {"score":4}\n\n', { schema });
     const iterator = result[Symbol.asyncIterator]();
-    await expect(iterator.next()).resolves.toMatchObject({ value: { data } });
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { data: { score: 4 } },
+    });
     await expect(iterator.next()).resolves.toMatchObject({ done: true });
   });
 
