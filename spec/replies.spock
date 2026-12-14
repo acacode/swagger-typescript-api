@@ -7,7 +7,26 @@ type Value =
     | Plain
     | Latin
 
+// RFC 2045 §5.1 defines MIME tokens and quoted parameters. This client
+// also requires a concrete type and rejects ambiguous repeated parameters.
+type Part =
+    | Text
+    | Json
+    | File
+
+type Syntax =
+    | Token
+    | Quoted
+    | DuplicateParameter
+    | DuplicateHeader
+    | Unclosed
+    | BareParameter
+    | EmptySubtype
+    | Wildcard
+    | Space
+
 type Variant =
+    | ContentType(Part, Syntax)
     | Original
     | UpperCase
     | UpperFilename
@@ -28,6 +47,12 @@ type Variant =
     | BrokenJson
     | WrongSchema
     | OtherMedia
+
+type FileType =
+    | NoFile
+    | Octets
+    | WithToken
+    | WithQuote
 
 type Branch =
     | Idle
@@ -56,9 +81,14 @@ impl Input {
         let left = if self.first == Missing { [] } else { [self.first] };
         let right = if self.last == Missing { [] } else { [self.last] };
         let values = left ++ right;
+        let supported = match self.variant {
+            Original | UpperCase | UpperFilename => true,
+            ContentType(_, syntax) => syntax in {Token, Quoted},
+            _ => false,
+        };
         if self.variant == OtherMedia {
             Untyped
-        } else if !(self.variant in {Original, UpperCase, UpperFilename}) {
+        } else if !supported {
             Invalid
         } else if values == [] {
             if branch in {Status200, Status422} { Invalid } else { Omitted }
@@ -78,6 +108,7 @@ struct State {
     ok: Bool,
     branch: Branch,
     body: Body,
+    file: FileType,
 }
 
 impl State {
@@ -86,7 +117,7 @@ impl State {
     }
 
     fn initial() -> State {
-        State { input: None, status: 0, ok: false, branch: Idle, body: Pending }
+        State { input: None, status: 0, ok: false, branch: Idle, body: Pending, file: NoFile }
     }
 
     action receive(self, input: Input) -> State {
@@ -104,7 +135,17 @@ impl State {
         } else {
             Statusdefault
         };
-        State { input: Some(input), status, ok, branch, body: input.body(branch) }
+        let body = input.body(branch);
+        let file = if body in {Invalid, Untyped} {
+            NoFile
+        } else {
+            match input.variant {
+                ContentType(File, Token) => WithToken,
+                ContentType(File, Quoted) => WithQuote,
+                _ => Octets,
+            }
+        };
+        State { input: Some(input), status, ok, branch, body, file }
     }
 
     action reset(self) -> State {
@@ -139,6 +180,15 @@ impl State {
         }
     }
 
+    fn file_type(self) -> Bool {
+        match self.input {
+            None => self.file == NoFile,
+            Some(i) => (self.file == NoFile) == (self.body in {Invalid, Untyped})
+            && (self.file == WithToken) == (i.variant == ContentType(File, Token))
+            && (self.file == WithQuote) == (i.variant == ContentType(File, Quoted)),
+        }
+    }
+
     fn cardinality(self) -> Bool {
         match self.input {
             None => true,
@@ -147,7 +197,20 @@ impl State {
                 let absent = i.first == Missing && i.last == Missing;
                 let first = if i.first == Missing { i.last } else { i.first };
                 let repeated = i.status in {201, 422};
-                let valid = i.variant in {Original, UpperCase, UpperFilename};
+                let valid = match i.variant {
+                    ContentType(_, syntax) => !(
+                        syntax in {
+                            DuplicateParameter,
+                            DuplicateHeader,
+                            Unclosed,
+                            BareParameter,
+                            EmptySubtype,
+                            Wildcard,
+                            Space,
+                        }
+                    ),
+                    _ => i.variant in {Original, UpperCase, UpperFilename},
+                };
                 match self.body {
                     Pending => false,
                     Untyped => i.variant == OtherMedia,
@@ -172,6 +235,7 @@ model replies {
     next = State::next;
     invariants = [
         State::http,
+        State::file_type,
         State::cardinality,
     ];
     deadlock = false;
