@@ -40,6 +40,8 @@ In OpenAPI 3, [parameter styles](https://spec.openapis.org/oas/v3.1.2.html#style
 
 OpenAPI 3 ignores header parameters named `Accept`, `Content-Type` or `Authorization`. Choose the [request media type](#send-a-body) with `contentType` and supply credentials through [`authorize`](#authenticate-requests).
 
+The client checks the [complete header value](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5) before authorisation. It rejects leading or trailing spaces and tabs that [Fetch would strip](https://fetch.spec.whatwg.org/#concept-header-value-normalize), other control characters and characters above U+00FF. Interior spaces and tabs are preserved. For example, `"a b"` is valid and `" a"` is rejected.
+
 The client sends `0` and `false`. In [OpenAPI 3](https://spec.openapis.org/oas/v3.1.2.html#style-examples), an empty string is a value. In [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object), a scalar string in `query` or `formData` needs `allowEmptyValue: true` to accept `""`. Schema constraints still apply.
 
 An empty array or an object with no defined fields produces no value when expanded using a parameter style. The client omits optional parameters in that case and rejects missing required parameters before authorisation. Supply a value at every array index. Use JSON to preserve `null` inside a collection.
@@ -81,7 +83,7 @@ For formats such as `application/xml`, declare a string schema and supply the se
 
 For a raw upload such as `image/png`, pass a `Blob` as the body. A media range without a schema accepts a `Blob` of already encoded bytes. Use `new Blob()` for an empty file. Raw bytes have no representation for `null`, even when the schema allows it.
 
-In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data), the media type alone can describe the file. In OpenAPI 3.0, use `type: string` with `format: binary`. For raw binary data, `maxLength` limits the number of bytes per file. The client checks each file before authorisation.
+In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data), `image/png` requires a `Blob` even if you omit the schema or use `schema: {}`. In OpenAPI 3.0, use `type: string` with `format: binary`. For raw binary data, `maxLength` limits the number of bytes per file. The client checks each file before authorisation.
 
 Pass a plain object for `multipart/form-data`. Use `File` to supply a filename or `Blob` for raw bytes. Fetch sets the multipart boundary. The client preserves other media type parameters and rejects a caller-supplied boundary. A prebuilt `FormData` cannot preserve the original types for validation.
 
