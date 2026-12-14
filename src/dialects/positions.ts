@@ -13,6 +13,7 @@ const {
   positions,
   locations,
   statusPattern,
+  anchorPattern,
 } = dialectTables();
 
 // Accept the modern locations and ranges in legacy documents as well.
@@ -21,6 +22,7 @@ export const isParameterLocation = (
 ): value is Parameter["in"] => isString(value) && locations.includes(value);
 
 const responseCode = new RegExp(statusPattern, "u");
+export const schemaAnchor = new RegExp(anchorPattern, "u");
 
 export const isResponseKey = (key: string) =>
   key === "default" || responseCode.test(key);
@@ -119,6 +121,16 @@ function rootPositions(
     many(graph.child(node, "webhooks"), "pathItems", true);
   }
 }
+
+export const checkDepth = (node: NodeRef) => {
+  if (node.location.pointer.split("/").length - 1 > 512) {
+    throw new GenerationError(
+      "INPUT_DEPTH",
+      "Source nesting exceeds 512 levels.",
+      node.location
+    );
+  }
+};
 
 function children(
   graph: Graph,
