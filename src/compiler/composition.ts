@@ -1,5 +1,5 @@
 import { fields, schemaLayers } from "../dialects/positions.ts";
-import { isRecord, isString, strings } from "../input/values.ts";
+import { isRecord, isString, list, strings } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { Expr } from "./types.ts";
 
@@ -46,7 +46,7 @@ export const usesInt64 = (graph: Graph, root: NodeRef) =>
 
 export interface Composition {
   key: string;
-  shared: boolean;
+  sharedTargets: Set<string>;
   int64: boolean;
   declared: Set<string>;
   required: Set<string>;
@@ -74,6 +74,30 @@ function hasSiblings(graph: Graph, schema: Raw) {
       "additionalProperties",
     ].some((key) => schema[key] !== undefined) || restrictsKeys(schema)
   );
+}
+
+function sharedTargets(graph: Graph, layers: { node: NodeRef; schema: Raw }[]) {
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+
+  for (const { node, schema } of layers) {
+    for (const index of list(schema["allOf"]).keys()) {
+      let child = graph.child(node, "allOf", index);
+
+      while (isRecord(child.value) && isString(child.value["$ref"])) {
+        child = graph.resolve(child, child.value["$ref"]);
+
+        if (seen.has(child.id)) {
+          shared.add(child.id);
+          break;
+        }
+
+        seen.add(child.id);
+      }
+    }
+  }
+
+  return shared;
 }
 
 function collect(
@@ -130,6 +154,7 @@ function collect(
 
   return {
     rules: {
+      sharedTargets: sharedTargets(graph, layers),
       int64: int64Type(layers),
       declared: new Set(properties.keys()),
       required,
@@ -184,7 +209,9 @@ export function composition(
     const known = scopes.get(key);
 
     if (known) {
-      known.shared = true;
+      for (const id of layers.keys()) {
+        known.sharedTargets.add(id);
+      }
 
       return known;
     }
@@ -198,7 +225,6 @@ export function composition(
     const result: Composition = {
       ...rules,
       key,
-      shared: false,
       children: new Map(),
       projections: new Map(),
     };
