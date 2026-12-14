@@ -99,6 +99,26 @@ describe("client validation", () => {
   it.each([
     { path: { id: "1" } },
     { path, query: { notify: "false" } },
+    { path, body: { __proto__: { name: "A" }, secret: "s" } },
+    {
+      path,
+      body: Object.defineProperty({ secret: "s" }, "name", { value: "A" }),
+    },
+    {
+      path,
+      body: {
+        name: "A",
+        secret: "s",
+        friend: {
+          __proto__: {
+            get name() {
+              return "B";
+            },
+          },
+          secret: "s",
+        },
+      },
+    },
     { path, body: { name: "A", secret: "s", friend: { name: "B" } } },
   ])("rejects %j before authorisation or fetch", async (input) => {
     const createClient = await generate();
