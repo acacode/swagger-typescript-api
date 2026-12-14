@@ -146,6 +146,179 @@ describe("Form request validation", () => {
     expect(conversions).toBe(1);
   });
 
+  it.each(["form", "deepObject"])(
+    "validates %s member names before Content-Disposition escaping",
+    async (style) => {
+      const encoding = { v: { style, explode: true } };
+      const map = { type: "object", additionalProperties: text };
+
+      const send = await transport(
+        "3.1.2",
+        [
+          { ...map, propertyNames: { maxLength: 3 } },
+          { ...map, required: ["a\uD800b"] },
+          { ...map, propertyNames: { maxLength: 4 } },
+        ].map((entry) => requestBody({ ...field(entry), encoding }))
+      );
+
+      for (const [index, key] of ["a\nb", "a\uD800b"].entries()) {
+        const body = { v: { [key]: "ok" } };
+        await expect(
+          send(index, { body }, "Invalid request body")
+        ).resolves.toStrictEqual({ hooks: "" });
+      }
+
+      const body = { v: { "a\rb": "ok", 'a"b': "also" } };
+      const { request } = await send(2, { body });
+      assert.isDefined(request);
+      const fields = await parts(request);
+
+      const names = ["a%0D%0Ab", "a%22b"].map((key) =>
+        style === "form" ? key : `v[${key}]`
+      );
+
+      expect(
+        fields.map((part) => part.headers["content-disposition"])
+      ).toStrictEqual(names.map((key) => `form-data; name="${key}"`));
+    }
+  );
+
+  it("projects emitted multipart names and preserves hidden parents and JSON keys", async () => {
+    const name = "a\nb";
+    const map = { type: "object", additionalProperties: text };
+
+    const entry = {
+      type: "object",
+      required: [name],
+      properties: { [name]: map },
+    };
+
+    const style = (kind: string) => ({
+      [name]: { style: kind, explode: true },
+    });
+
+    const send = await transport("3.1.2", [
+      requestBody({ schema: { ...map, propertyNames: { maxLength: 3 } } }),
+      requestBody({
+        schema: {
+          ...map,
+          patternProperties: { "^a\\r\\nb$": { ...text, minLength: 2 } },
+        },
+      }),
+      requestBody({ schema: entry, encoding: style("deepObject") }),
+      requestBody({ schema: entry, encoding: style("form") }),
+      requestBody(field({ ...map, required: [name] })),
+    ]);
+
+    for (const index of [0, 1, 2]) {
+      const body = { [name]: index === 2 ? { x: "ok" } : "x" };
+      await expect(
+        send(index, { body }, "Invalid request body")
+      ).resolves.toStrictEqual({ hooks: "" });
+    }
+
+    const { request } = await send(3, { body: { [name]: { x: "ok" } } });
+    assert.isDefined(request);
+    const keys = await parts(request);
+    expect(keys.map((part) => part.name)).toStrictEqual(["x"]);
+
+    const v = { [name]: "ok" };
+    const json = await send(4, { body: { v } });
+    assert.isDefined(json.request);
+    const values = await parts(json.request);
+    expect(values.map((part) => part.text)).toStrictEqual([JSON.stringify(v)]);
+  });
+
+  it("rejects a normalised field that would overwrite an exploded parent", async () => {
+    const hidden = "a\r\nb";
+
+    const properties = {
+      [hidden]: { type: "object", additionalProperties: text },
+      "a\nb": text,
+    };
+
+    const encoding = { [hidden]: { style: "form", explode: true } };
+    const schema = { type: "object", properties };
+    const send = await transport("3.1.2", [requestBody({ schema, encoding })]);
+    const body = { [hidden]: { x: "one" }, "a\nb": "two" };
+    await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
+  });
+
+  it("checks the encoding selected by a normalised name, including undeclared input", async () => {
+    const name = "a\nb";
+    const target = "a\r\nb";
+
+    const schema = {
+      type: "object",
+      properties: { [name]: text, [target]: text },
+    };
+
+    const renamed = { [target]: { contentType: "application/json" } };
+
+    const encoding = {
+      ...renamed,
+      [name]: { contentType: "application/vnd.parts+json" },
+    };
+
+    const send = await transport("3.1.2", [
+      requestBody({ schema, encoding }),
+      requestBody({
+        schema: { type: "object", properties: { [target]: text } },
+        encoding: renamed,
+      }),
+      requestBody({
+        schema: { type: "object", properties: { [name]: text } },
+        encoding: { [name]: renamed[target] },
+      }),
+    ]);
+
+    const body = { [name]: "ok" };
+
+    for (const index of [0, 1]) {
+      await expect(
+        send(index, { body }, `Multipart representation changed for ${name}`)
+      ).resolves.toStrictEqual({ hooks: "" });
+    }
+
+    const { request } = await send(2, { body });
+    assert.isDefined(request);
+    const fields = await parts(request);
+    expect(fields.map((part) => part.text)).toStrictEqual(['"ok"']);
+  });
+
+  it("matches the file already written against the target name's media", async () => {
+    const name = "a\nb";
+    const target = "a\r\nb";
+    const schema = { type: "object", properties: { [target]: {} } };
+
+    const send = await transport(
+      "3.1.2",
+      ["image/*", "text/plain"].map((contentType) =>
+        requestBody({ schema, encoding: { [target]: { contentType } } })
+      )
+    );
+
+    let reads = 0;
+
+    const image = Object.defineProperty(new Blob(["png"]), "type", {
+      get() {
+        reads += 1;
+
+        return "image/png";
+      },
+    });
+
+    const body = { [name]: image };
+    const { request } = await send(0, { body });
+    assert.isDefined(request);
+    expect(reads).toBe(1);
+
+    await expect(
+      send(1, { body }, `Multipart representation changed for ${name}`)
+    ).resolves.toStrictEqual({ hooks: "" });
+    expect(reads).toBe(2);
+  });
+
   it("checks packed object keys before joining them into a multipart value", async () => {
     const record = { type: "object", additionalProperties: text };
     const encoding = { v: { style: "form", explode: false } };
