@@ -219,6 +219,11 @@ function checked(
     return `unevaluatedProperties(${emit(type)}, ${reference(constraint.schema)})`;
   }
 
+  if (constraint.kind === "binary") {
+    // Read the intrinsic size even when a Blob subclass overrides the getter.
+    return `${emit(type)}.check(z.refine(value => !(value instanceof Blob) || globalThis.Reflect.get(Blob.prototype, "size", value) <= ${constraint.max}))`;
+  }
+
   if (constraint.kind === "array") {
     const { min, max } = constraint;
     const upper = max === undefined ? "" : ` && value.length <= ${max}`;
