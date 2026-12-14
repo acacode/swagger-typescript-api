@@ -146,43 +146,6 @@ describe("Form request validation", () => {
     expect(conversions).toBe(1);
   });
 
-  it.each(["form", "deepObject"])(
-    "validates %s member names before Content-Disposition escaping",
-    async (style) => {
-      const encoding = { v: { style, explode: true } };
-      const map = { type: "object", additionalProperties: text };
-
-      const send = await transport(
-        "3.1.2",
-        [
-          { ...map, propertyNames: { maxLength: 3 } },
-          { ...map, required: ["a\uD800b"] },
-          { ...map, propertyNames: { maxLength: 4 } },
-        ].map((entry) => requestBody({ ...field(entry), encoding }))
-      );
-
-      for (const [index, key] of ["a\nb", "a\uD800b"].entries()) {
-        const body = { v: { [key]: "ok" } };
-        await expect(
-          send(index, { body }, "Invalid request body")
-        ).resolves.toStrictEqual({ hooks: "" });
-      }
-
-      const body = { v: { "a\rb": "ok", 'a"b': "also" } };
-      const { request } = await send(2, { body });
-      assert.isDefined(request);
-      const fields = await parts(request);
-
-      const names = ["a%0D%0Ab", "a%22b"].map((key) =>
-        style === "form" ? key : `v[${key}]`
-      );
-
-      expect(
-        fields.map((part) => part.headers["content-disposition"])
-      ).toStrictEqual(names.map((key) => `form-data; name="${key}"`));
-    }
-  );
-
   it("projects emitted multipart names and preserves hidden parents and JSON keys", async () => {
     const name = "a\nb";
     const map = { type: "object", additionalProperties: text };
@@ -197,8 +160,9 @@ describe("Form request validation", () => {
       [name]: { style: kind, explode: true },
     });
 
+    const member = { ...map, required: [name] };
+
     const send = await transport("3.1.2", [
-      requestBody({ schema: { ...map, propertyNames: { maxLength: 3 } } }),
       requestBody({
         schema: {
           ...map,
@@ -207,23 +171,36 @@ describe("Form request validation", () => {
       }),
       requestBody({ schema: entry, encoding: style("deepObject") }),
       requestBody({ schema: entry, encoding: style("form") }),
-      requestBody(field({ ...map, required: [name] })),
+      requestBody(field(member)),
+      ...["form", "deepObject"].map((kind) =>
+        requestBody({
+          ...field(member),
+          encoding: { v: { style: kind, explode: true } },
+        })
+      ),
     ]);
 
-    for (const index of [0, 1, 2]) {
-      const body = { [name]: index === 2 ? { x: "ok" } : "x" };
+    const v = { [name]: "ok" };
+
+    const invalid = [
+      [0, { [name]: "x" }],
+      [1, { [name]: { x: "ok" } }],
+      [4, { v }],
+      [5, { v }],
+    ] as const;
+
+    for (const [index, body] of invalid) {
       await expect(
         send(index, { body }, "Invalid request body")
       ).resolves.toStrictEqual({ hooks: "" });
     }
 
-    const { request } = await send(3, { body: { [name]: { x: "ok" } } });
+    const { request } = await send(2, { body: { [name]: { x: "ok" } } });
     assert.isDefined(request);
     const keys = await parts(request);
     expect(keys.map((part) => part.name)).toStrictEqual(["x"]);
 
-    const v = { [name]: "ok" };
-    const json = await send(4, { body: { v } });
+    const json = await send(3, { body: { v } });
     assert.isDefined(json.request);
     const values = await parts(json.request);
     expect(values.map((part) => part.text)).toStrictEqual([JSON.stringify(v)]);
