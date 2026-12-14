@@ -155,6 +155,25 @@ const supportsRawJson = (
 ): json is JSON & { rawJSON: (text: string) => object } =>
   "rawJSON" in json && typeof json.rawJSON === "function";
 
+function parseValue<T>(
+  schema: z.ZodMiniType<T>,
+  value: RequestInput["body"],
+  context: z.core.ParsePayload
+): T {
+  const result = schema.safeParse(value);
+
+  if (result.success) {
+    return result.data;
+  }
+
+  for (const issue of result.error.issues) {
+    const payload = { input: issue.input };
+    context.issues.push(Object.assign(payload, { ...issue }));
+  }
+
+  return z.NEVER;
+}
+
 // Keep the token until validation determines whether this field is an int64.
 class JsonNumber {
   static readonly options = { int64: false };
@@ -192,6 +211,30 @@ class JsonNumber {
     }
 
     return copy ?? value;
+  }
+
+  static oneOf(members: z.ZodMiniType[]) {
+    const choices = z.xor(
+      members.map((schema) =>
+        z.pipe(
+          schema,
+          z.transform((data) => ({ schema, data }))
+        )
+      )
+    );
+
+    return z.transform((value, context) => {
+      const token = JsonNumber.token(value);
+      const match = parseValue(choices, token, context);
+
+      if (context.issues.length) {
+        return z.NEVER;
+      }
+
+      return Object.is(value, token)
+        ? match.data
+        : parseValue(match.schema, value, context);
+    });
   }
 
   static number<T>(value: T) {
@@ -375,25 +418,6 @@ function decodedData(
   }
 
   return data;
-}
-
-function parseValue(
-  schema: z.ZodMiniType,
-  value: RequestInput["body"],
-  context: z.core.ParsePayload
-) {
-  const result = schema.safeParse(value);
-
-  if (result.success) {
-    return result.data;
-  }
-
-  for (const issue of result.error.issues) {
-    const payload = { input: issue.input };
-    context.issues.push(Object.assign(payload, { ...issue }));
-  }
-
-  return z.NEVER;
 }
 
 /** Public schemas keep the same additional fields and conversions as Fetch. @public */
