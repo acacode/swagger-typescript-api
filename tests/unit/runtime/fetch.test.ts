@@ -222,9 +222,30 @@ describe("Fetch client", () => {
     );
 
     expect(message.url).toBe(`https://example.test/api/search?${encoded}`);
-    await expect(message.text()).resolves.toBe(encoded);
+    await expect(message.text()).resolves.toBe(
+      "count=0&enabled=false&search=&tags=a+b&tags=x%26y"
+    );
     const empty = await capture({ parameters }, { query: { tags: [] } });
     expect(empty.url).toBe("https://example.test/api/search");
+  });
+
+  it("rejects lone surrogates in form names and values before authorisation", async () => {
+    const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>();
+    const media = [{ type: "application/x-www-form-urlencoded" }];
+
+    const plan = {
+      method: "post",
+      security: [{ key: [] }],
+      body: { required: true, media },
+    };
+
+    for (const body of [{ "a\uD800": "b" }, { a: ["b", "\uDC00"] }]) {
+      await expect(capture(plan, { body }, { authorize })).rejects.toThrow(
+        URIError
+      );
+    }
+
+    expect(authorize).not.toHaveBeenCalled();
   });
 
   const emptyCollections = [

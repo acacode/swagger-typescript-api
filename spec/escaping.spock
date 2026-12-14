@@ -1,10 +1,14 @@
 // OAS 3.0.4 and 3.1.2, Parameter and Encoding Objects, Appendices C and E.
 // RFC 3986 §§2.1–3 and RFC 6570 §3.2.3. The client protects form syntax
 // (& = +) and non-query characters (# [ ]) even during reserved expansion.
-// Swagger 2.0 uses the client's ordinary expansion only.
+// Both dialects use WHATWG URL §5.2 for whole form fields, including names.
+// Only OAS has a second field using reserved expansion.
 type Atom =
     | Unreserved
     | Reserved
+    | Space
+    | Star
+    | Tilde
     | Apostrophe
     | FormSyntax
     | QuerySyntax
@@ -16,7 +20,9 @@ type Atom =
 type Token =
     | Literal
     | Escaped
+    | Plus
     | PlainName
+    | ContentName
     | LinkName
     | Tail
 
@@ -26,24 +32,46 @@ struct Input {
     second: Option<Atom>,
 }
 
-fn spell(atom: Atom, expanded: Bool, query: Bool) -> Token {
-    // HTTPS uses the WHATWG special-query percent-encode set.
-    let pass = atom in {Reserved, Triplet} || (atom == Apostrophe && !query);
-    if atom == Unreserved || (expanded && pass) { Literal } else { Escaped }
+type Mode =
+    | Ordinary
+    | Content
+    | ExpandedQuery
+    | ExpandedForm
+
+fn spell(atom: Atom, mode: Mode) -> Token {
+    if mode == Content {
+        match atom {
+            Space => Plus,
+            _ => if atom in {Unreserved, Star} { Literal } else { Escaped },
+        }
+    } else {
+        // HTTPS uses the WHATWG special-query percent-encode set.
+        let pass = atom in {Reserved, Star, Triplet}
+        || (atom == Apostrophe && mode == ExpandedForm);
+        if atom in {Unreserved, Tilde} || (mode != Ordinary && pass) { Literal } else { Escaped }
+    }
 }
 
 impl Input {
-    fn value(self, expanded: Bool, query: Bool) -> Seq<Token> {
-        let left = spell(self.first, expanded, query);
+    fn value(self, mode: Mode) -> Seq<Token> {
+        let left = spell(self.first, mode);
         match self.second {
             None => [left],
-            Some(right) => [left, spell(right, expanded, query)],
+            Some(right) => [left, spell(right, mode)],
         }
     }
 
     fn fields(self, query: Bool) -> Seq<Token> {
-        let plain = [PlainName] ++ self.value(false, query);
-        let link = if self.legacy { [] } else { [LinkName] ++ self.value(true, query) };
+        let plain = if query {
+            [PlainName] ++ self.value(Ordinary)
+        } else {
+            [ContentName] ++ self.value(Content)
+        };
+        let link = if self.legacy {
+            []
+        } else {
+            [LinkName] ++ self.value(if query { ExpandedQuery } else { ExpandedForm })
+        };
         plain ++ link ++ [Tail]
     }
 }
@@ -68,7 +96,7 @@ impl State {
         require self.input == None;
         State {
             input: Some(input),
-            path: input.value(false, false),
+            path: input.value(Ordinary),
             query: input.fields(true),
             form: input.fields(false),
         }
@@ -101,7 +129,7 @@ impl State {
                 && self.query.len() == end + 1
                 && self.form.len() == end + 1
                 && self.query[0] == PlainName
-                && self.form[0] == PlainName
+                && self.form[0] == ContentName
                 && self.query[end] == Tail
                 && self.form[end] == Tail
                 && (
@@ -115,14 +143,20 @@ impl State {
     fn atom(self, atom: Atom, index: Int, legacy: Bool) -> Bool {
         let plain = self.path[index];
         let link = self.path.len() + 2 + index;
-        plain == (if atom == Unreserved { Literal } else { Escaped })
+        plain == (if atom in {Unreserved, Tilde} { Literal } else { Escaped })
         && self.query[index + 1] == plain
-        && self.form[index + 1] == plain
+        && self.form[index + 1] == match atom {
+            Star => Literal,
+            Tilde => Escaped,
+            Space => Plus,
+            _ => plain,
+        }
         && (
             !legacy
             ==> match atom {
                 Apostrophe => self.query[link] == Escaped && self.form[link] == Literal,
                 Reserved => self.query[link] == Literal && self.form[link] == Literal,
+                Star => self.query[link] == Literal && self.form[link] == Literal,
                 Triplet => self.query[link] == Literal && self.form[link] == Literal,
                 _ => self.query[link] == plain && self.form[link] == plain,
             }

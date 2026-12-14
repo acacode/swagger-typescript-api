@@ -37,6 +37,7 @@ type Separator =
     | Tab
     | Pipe
     | EncodedComma
+    | FormSpace
     | EncodedSpace
     | EncodedTab
     | EncodedPipe
@@ -53,13 +54,13 @@ fn separator(at: Location, format: Format) -> Separator {
     match format {
         multi => AbsentSeparator,
         pipes => if raw { Pipe } else { EncodedPipe },
-        ssv => if raw { Space } else { EncodedSpace },
+        ssv => if raw { Space } else if at == UrlEncoded { FormSpace } else { EncodedSpace },
         tsv => if raw { Tab } else { EncodedTab },
         _ => if at == UrlEncoded { EncodedComma } else { Comma },
     }
 }
 
-// Both spellings of each separator carry the same collection semantics.
+// All spellings of each separator carry the same collection semantics.
 fn represents(s: Separator, format: Format) -> Bool {
     match s {
         AbsentSeparator => format == multi,
@@ -67,6 +68,7 @@ fn represents(s: Separator, format: Format) -> Bool {
         EncodedComma => format == Default || format == csv,
         Space => format == ssv,
         EncodedSpace => format == ssv,
+        FormSpace => format == ssv,
         Tab => format == tsv,
         EncodedTab => format == tsv,
         _ => format == pipes,
@@ -202,6 +204,8 @@ impl State {
             AbsentSeparator => true,
             Comma => self.example.at != UrlEncoded,
             EncodedComma => self.example.at == UrlEncoded,
+            FormSpace => self.example.at == UrlEncoded,
+            EncodedSpace => self.example.at in {path, query},
             _ => (s == Space || s == Tab || s == Pipe) == (
                 self.example.at == header
                 || self.example.at == Multipart
