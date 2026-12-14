@@ -591,25 +591,47 @@ type Choice = ReturnType<typeof formScopes>[number];
 
 function childScopes(graph: Graph, choices: Choice[]) {
   const children = new Map<string, Choice[]>();
-  const names = new Set<string>();
+  const parents = new Map<string, Set<string>>();
+  const names = new Map<string, Set<string>>();
+  const pending: [string, string][] = [];
 
   for (const choice of choices) {
     if (!choice.parent) {
       continue;
     }
 
-    const siblings = children.get(choice.parent.id) ?? [];
+    const owner = choice.parent.id;
+    const siblings = children.get(owner) ?? [];
     siblings.push(choice);
-    children.set(choice.parent.id, siblings);
+    children.set(owner, siblings);
 
     for (const { node } of choice.layers) {
+      const enclosing = parents.get(node.id) ?? new Set<string>();
+      parents.set(node.id, enclosing.add(owner));
+
       for (const name of Object.keys(fields(graph.child(node, "properties")))) {
-        names.add(name);
+        pending.push([owner, name]);
       }
     }
   }
 
-  return { children, names: [...names].toSorted() };
+  // Only fields declared below a choice can consume an inherited type.
+  // Propagate each name once per schema, including through shared cycles.
+  for (const [id, name] of pending) {
+    const used = names.get(id) ?? new Set<string>();
+
+    if (used.has(name)) {
+      continue;
+    }
+
+    names.set(id, used.add(name));
+
+    for (const parent of parents.get(id) ?? []) {
+      pending.push([parent, name]);
+    }
+  }
+
+  return { children, names };
 }
 
 // A reference can introduce the same conditional under different field
@@ -643,7 +665,11 @@ function scopedForms(
       continue;
     }
 
-    const inherited = enclosingParts(context, names);
+    const relevant = new Set(
+      context.layers.flatMap(({ node }) => [...(names.get(node.id) ?? [])])
+    );
+
+    const inherited = enclosingParts(context, [...relevant].toSorted());
     const defaults = inherited.size ? JSON.stringify([...inherited]) : "";
     context.wire.defaults = defaults;
 
