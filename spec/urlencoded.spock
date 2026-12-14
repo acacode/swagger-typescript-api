@@ -41,6 +41,7 @@ type Style =
     | Deep
 
 type Field =
+    | ContentText
     | Escaped
     | Expanded
     | Quoted
@@ -90,6 +91,8 @@ impl Input {
         match self.sample {
             Text => if json {
                 [Quoted]
+            } else if self.style == Absent {
+                [ContentText]
             } else if self.style == Allow {
                 [Expanded]
             } else {
@@ -241,6 +244,10 @@ impl State {
             Some(i) => {
                 let json = i.style == Absent && i.content in {Json, Vendor};
                 (i.sample == Text ==> (self.fields == [Quoted]) == json)
+                && (
+                    i.sample == Text
+                    ==> (self.fields == [ContentText]) == (i.style == Absent && !json)
+                )
                 && (i.sample == Strings ==> (self.fields == [JsonList]) == json)
                 && (i.sample == Object ==> (self.fields == [JsonMap]) == (i.style == Absent))
                 && (i.sample == Text ==> (self.fields == [Expanded]) == (i.style == Allow))

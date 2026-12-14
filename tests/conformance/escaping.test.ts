@@ -5,7 +5,7 @@ import type { Observation } from "./trace.ts";
 import { transport } from "./transport.ts";
 
 const media = "application/x-www-form-urlencoded";
-const plain = "❤️&+=%";
+const plain = "❤️&+=% *~";
 const link = "link/%2b";
 const text = { type: "string" };
 
@@ -27,7 +27,7 @@ function operation(legacy: boolean) {
   }
 
   const encoding = {
-    [plain]: { allowReserved: false },
+    [plain]: {},
     [link]: { allowReserved: true },
     tail: {},
   };
@@ -57,8 +57,11 @@ const ascii = Array.from({ length: 128 }, (_, index) =>
 const hex = ascii.filter((char) => /[0-9A-Fa-f]/u.test(char));
 
 const syntax = {
-  Unreserved: ascii.filter((char) => /[a-zA-Z0-9._~-]/u.test(char)),
-  Reserved: ascii.filter((char) => "!$()*,/:;?@".includes(char)),
+  Unreserved: ascii.filter((char) => /[a-zA-Z0-9._-]/u.test(char)),
+  Reserved: ascii.filter((char) => "!$(),/:;?@".includes(char)),
+  Space: [" "],
+  Star: ["*"],
+  Tilde: ["~"],
   FormSyntax: ["&", "=", "+"],
   QuerySyntax: ["#", "[", "]"],
   Apostrophe: ["'"],
@@ -105,7 +108,7 @@ function samples() {
   ];
 }
 
-// Enumerate both possible spellings, without choosing an expansion mode.
+// Enumerate possible spellings, without choosing an expansion mode.
 // New escapes use uppercase UTF-8 octets. Existing triplets retain their case.
 function spellings(value: string): [string, string[]][] {
   if (!value) {
@@ -115,7 +118,7 @@ function spellings(value: string): [string, string[]][] {
   const encoded = Array.from(Buffer.from(value), (byte) => {
     const char = String.fromCodePoint(byte);
 
-    return /^[a-zA-Z0-9._~-]$/u.test(char)
+    return /^[a-zA-Z0-9._-]$/u.test(char)
       ? char
       : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
   }).join("");
@@ -126,6 +129,10 @@ function spellings(value: string): [string, string[]][] {
     choices.push([encoded, ["Escaped"]]);
   }
 
+  if (value === " ") {
+    choices.push(["+", ["Plus"]]);
+  }
+
   return choices;
 }
 
@@ -133,15 +140,15 @@ async function observe(request: Request, left: string, right: string) {
   const paths = new Map<string, string[]>();
   const fields = new Map<string, string[]>([["tail=%21", ["Tail"]]]);
 
+  const prefix = "%E2%9D%A4%EF%B8%8F%26%2B%3D%25";
+
   for (const [a, first] of spellings(left)) {
     for (const [b, second] of spellings(right)) {
       const value = a + b;
       const tokens = [...first, ...second];
       paths.set(`https://wire.test/op0${value}/y${value}`, tokens);
-      fields.set(`%E2%9D%A4%EF%B8%8F%26%2B%3D%25=${value}`, [
-        "PlainName",
-        ...tokens,
-      ]);
+      fields.set(`${prefix}%20%2A~=${value}`, ["PlainName", ...tokens]);
+      fields.set(`${prefix}+*%7E=${value}`, ["ContentName", ...tokens]);
       fields.set(`link%2F%252b=${value}`, ["LinkName", ...tokens]);
     }
   }
@@ -174,7 +181,7 @@ describe("URI escaping", () => {
   it("preserves escapes and field boundaries in generated requests", async () => {
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
     const cases = samples();
-    expect(cases).toHaveLength(706);
+    expect(cases).toHaveLength(769);
 
     for (const version of ["2.0", "3.0.4", "3.1.2"] as const) {
       const legacy = version === "2.0";
@@ -203,6 +210,6 @@ describe("URI escaping", () => {
       }
     }
 
-    await expect(checkAllTransitions("escaping", trace)).resolves.toBe(360);
+    await expect(checkAllTransitions("escaping", trace)).resolves.toBe(624);
   });
 });
