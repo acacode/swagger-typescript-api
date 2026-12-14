@@ -9,8 +9,8 @@ import { temporaryDirectory } from "../temporary.ts";
 import { objectCases, observe } from "./objects.ts";
 import { checkAllStates, checkTrace, modelReport } from "./trace.ts";
 
-// Keep the known comparisons even if a Spock update stops listing some.
-// New comparisons in any model must supply a witness too.
+// Require at least the current count per model and a witness for every
+// comparison listed by this version of Spock, including those in new models.
 const comparisonCounts = new Map([
   ["binary", 14],
   ["exchange", 4],
