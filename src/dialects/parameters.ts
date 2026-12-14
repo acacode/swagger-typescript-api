@@ -59,10 +59,9 @@ export function swaggerStyle(graph: Graph, node: NodeRef) {
   const { in: location, collectionFormat, type } = fields(node);
   const named = location === "query" || location === "formData";
   const style = collectionStyle(graph, node, named);
-  const explode = collectionFormat === "multi";
 
   if (type !== "array") {
-    return { style, explode };
+    return { style: named ? "form" : "simple", explode: named };
   }
 
   const itemStyles: string[] = [];
@@ -79,7 +78,7 @@ export function swaggerStyle(graph: Graph, node: NodeRef) {
     parent = item;
   }
 
-  return { style, explode, itemStyles };
+  return { style, explode: collectionFormat === "multi", itemStyles };
 }
 
 const schemaFor = (graph: Graph, node: NodeRef) => {
@@ -143,7 +142,7 @@ const parameterValue = (
   graph: Graph,
   node: NodeRef,
   location: Parameter["in"]
-) => {
+): Omit<Parameter, "name" | "in" | "required"> => {
   if (graph.dialect === "2.0") {
     return { schema: schemaFor(graph, node), ...swaggerStyle(graph, node) };
   }
@@ -183,12 +182,22 @@ const parameterValue = (
   }
 
   checkParameterFields(graph, node, location);
-  concreteParameters(graph.child(content, type), type, "parameter");
+  const source = graph.child(content, type);
+  const parameters = concreteParameters(source, type, "parameter");
 
-  return {
-    schema: graph.child(content, type, "schema"),
-    ...(isJsonMediaType(type) && { encoding: "json" as const }),
-  };
+  if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
+    throw new GenerationError(
+      "INPUT_PARAMETER",
+      "The client supports only UTF-8 for parameter content.",
+      source.location
+    );
+  }
+
+  const schema = graph.child(source, "schema");
+
+  return isJsonMediaType(type)
+    ? { schema, encoding: "json" }
+    : { schema, textContent: true };
 };
 
 const formBody = (
@@ -377,6 +386,10 @@ export const inputs = (
     if (swagger && location === "body") {
       bodies.push(node);
     } else if (swagger && location === "formData") {
+      if (data["type"] !== "array") {
+        collectionStyle(graph, node, true);
+      }
+
       form.set(name, node);
     } else if (isParameterLocation(location)) {
       parameters.push({

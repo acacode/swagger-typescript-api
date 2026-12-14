@@ -11,6 +11,7 @@ export interface ParameterPlan {
   itemStyles?: readonly string[];
   allowReserved?: boolean;
   encoding?: "json";
+  textContent?: boolean;
 }
 
 type ParameterStyle = Pick<
@@ -451,14 +452,6 @@ const stringifyJson = (value: RequestInput["body"]) =>
   });
 
 type WireField = [name: string, value: unknown];
-
-const expandField = (field: WireField): WireField[] => {
-  const [name, value] = field;
-
-  return Array.isArray(value)
-    ? value.map((item): WireField => [name, item])
-    : [field];
-};
 
 const encodeValue = (text: string) =>
   encodeURIComponent(text).replaceAll(
@@ -1221,10 +1214,34 @@ function checkStyleValues(
   }
 }
 
+const expandField = (field: WireField, allowGaps: boolean): WireField[] => {
+  const [name, value] = field;
+
+  if (!Array.isArray(value)) {
+    return [field];
+  }
+
+  if (allowGaps) {
+    return value.map((item): WireField => [name, item]);
+  }
+
+  // A missing member cannot count towards minItems and disappear on the wire.
+  return Array.from({ length: value.length }, (_, index): WireField => {
+    const item = ownValue(value, String(index));
+
+    if (item === undefined) {
+      throw new TypeError(`Missing array item for ${name}`);
+    }
+
+    return [name, item];
+  });
+};
+
 function parameterFields(
   field: WireField,
   encoding: ParameterStyle | Part | "text" | undefined,
-  location: ParameterPlan["in"] | "formData"
+  location: ParameterPlan["in"] | "formData",
+  allowGaps = false
 ) {
   const [name, value] = field;
   const styled = isRecord(encoding);
@@ -1232,7 +1249,7 @@ function parameterFields(
 
   const entries: WireField[] = isObject
     ? Object.entries(value)
-    : expandField(field);
+    : expandField(field, allowGaps);
 
   const itemStyles = styled ? encoding.itemStyles : undefined;
   const raw = location !== "query" && location !== "path";
@@ -1406,7 +1423,20 @@ function requestParameter(
       encoding === "json" ? requestJson(value, validator, label) : value;
 
     if (item !== null) {
-      const expanded = parameterFields([name, item], parameter, location);
+      if (
+        parameter.textContent === true &&
+        !isString(item) &&
+        !isTextScalar(item)
+      ) {
+        throw new TypeError(`Expected text for ${label}`);
+      }
+
+      const expanded = parameterFields(
+        [name, item],
+        parameter,
+        location,
+        validator === undefined
+      );
 
       if (isContainer(item)) {
         validateInput(
