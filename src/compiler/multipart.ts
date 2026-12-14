@@ -581,9 +581,12 @@ function enclosingParts(context: FormContext, names: string[]) {
   return parts;
 }
 
-function rememberRole(wire: FormWire, node: NodeRef, part: Part) {
+function rememberRole(wire: FormWire, roots: NodeRef[], part: Part) {
   if (part.deferred !== true) {
-    wire.inherited.push(JSON.stringify([node.id, part.kind, part.repeated]));
+    // Boolean schemas have a declaration site but no object layer.
+    for (const node of roots) {
+      wire.inherited.push(JSON.stringify([node.id, part.kind, part.repeated]));
+    }
   }
 }
 
@@ -841,7 +844,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
 
       if (context) {
         requireTyped(wire, values);
-        rememberRole(wire, source, context);
+        rememberRole(wire, roots, context);
 
         return encoded(options, context);
       }
