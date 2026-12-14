@@ -41,9 +41,7 @@ export async function checkTypes(name: string, events: Observation[]) {
     `${stdout}
 type Concrete<T> = T extends object ? { [K in keyof T]: Concrete<T[K]> } : NonNullable<T>;
 type Frame = { [K in ActionName]: { action: K; args: ActionArgs[K]; state: State } }[ActionName];
-[
-${[...lines].join(",\n")}
-] satisfies Concrete<Frame>[];
+${[...lines].map((line) => `(${line}) satisfies Concrete<Frame>;`).join("\n")}
 `
   );
 
