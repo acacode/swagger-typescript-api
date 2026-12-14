@@ -1484,22 +1484,36 @@ export const isBinaryMediaType = (type: string) => {
 
 const multipart = "multipart/form-data";
 
-const mediaName = /[\dA-Za-z][\dA-Za-z!#$&^_.+-]*/u.source;
-const parameterToken = /[\dA-Za-z!#$%&'*+.^_\u0060|~-]+/u.source;
+// RFC 9110 §5.6.2 and §5.6.4. A quoted-pair can escape a quote or backslash.
+const token = /[\dA-Za-z!#$%&'*+.^_\u0060|~-]+/u.source;
+const qdtext = /[\t !\u0023-\u005B\u005D-\u007E\u0080-\u00FF]/u.source;
+const quotedPair = /\\[\t\u0020-\u007E\u0080-\u00FF]/u.source;
+const quotedValue = `"(?:${qdtext}|${quotedPair})*"`;
 
-const quotedValue = /"(?:[\t !#-[\]-~\u0080-\u00FF]|\\[\t -~\u0080-\u00FF])*"/u
-  .source;
-
-const concreteMedia = new RegExp(
-  `^${mediaName}/${mediaName}(?:[ \\t]*;[ \\t]*${parameterToken}=(?:${parameterToken}|${quotedValue}))*$`,
+const requestMedia = new RegExp(
+  `^${token}/${token}(?:[ \\t]*;[ \\t]*${token}=(?:${token}|${quotedValue}))*$`,
   "u"
 );
+
+export function validMedia(header: string, mode: "request" | "range") {
+  if (!requestMedia.test(header)) {
+    return false;
+  }
+
+  const type = mediaType(header);
+
+  if (mode === "range" && type.endsWith("/*")) {
+    return type === "*/*" || !type.slice(0, -2).includes("*");
+  }
+
+  return !type.includes("*");
+}
 
 const mediaParameter =
   /;\s*(?<key>[^=;\s]+)\s*=\s*(?<value>"(?:[^"\\]|\\.)*"|[^;]*)/gu;
 
-const mediaParameters = (header: string, mode?: "request") => {
-  if (mode === "request" && !concreteMedia.test(header)) {
+export const mediaParameters = (header: string, mode?: "request" | "range") => {
+  if (mode && !validMedia(header, mode)) {
     throw new TypeError("Expected a concrete request content type");
   }
 
@@ -1512,7 +1526,7 @@ const mediaParameters = (header: string, mode?: "request") => {
 
     const name = key.toLowerCase();
 
-    if (mode === "request" && parameters.has(name)) {
+    if (mode && parameters.has(name)) {
       throw new TypeError(`Duplicate content type parameter ${name}`);
     }
 
