@@ -151,6 +151,43 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("keeps shared int64 fields and visibility through recursive references", async () => {
+    const result = await contracts({
+      Entity: {
+        properties: {
+          id: { type: "integer", format: "int64" },
+          child: ref("Entity"),
+          token: { type: "string", writeOnly: true },
+        },
+      },
+      Limits: {
+        properties: {
+          id: { type: "integer", minimum: 0 },
+          child: ref("Limits"),
+          token: { type: "string" },
+        },
+      },
+      Tree: {
+        allOf: [ref("Entity"), ref("Limits")],
+        properties: { once: { type: "string" } },
+        required: ["once"],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const tree: api.Tree = {once: "root", id: 1n, child: {id: 2n, child: {id: 3n}}};
+      const input: api.TreeInput = {once: "root", child: {child: {id: 3n, token: "secret"}}};
+      // @ts-expect-error The write-only field is hidden in both output branches.
+      const output: api.Tree = {once: "root", child: {child: {id: 3n, token: "secret"}}};
+      const original: api.Limits = {id: 1, child: {id: 2}};
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("keeps sibling allOf fields when a base has only readOnly or writeOnly properties", async () => {
     const result = await contracts({
       Identity: { properties: { id: { type: "integer", readOnly: true } } },
