@@ -69,7 +69,7 @@ The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#par
 | [Projected parts](../spec/representations.spock) | 90 | [JSON conversion](conformance/representations.test.ts) can change which branch applies. Check part counts, media types, bytes and rejection before authorisation. |
 | [Field assertions](../spec/assertions.spock) | 848 | [Single and repeated parts](conformance/assertions.test.ts) honour `const`, `enum` and negative schemas when `type` is absent. All 64 ordered pairs of eight values distinguish failures in either item and test both orders of an array literal. Across 44 declarations the client receives 1,640 submissions. |
 | [Binary values](../spec/binary.spock) | 320 | [Raw uploads](conformance/binary.test.ts) require a file even without a size limit. Check request and reply octet limits on whole bodies, single files and either position in a pair, including equivalent bounds under references, negation and conditional schemas. |
-| [Multipart replies](../spec/replies.spock) | 330 | [Six statuses across four response branches](conformance/replies.test.ts) cover part order, types and bytes. Check that failures preserve status and headers and distinguish 21 causes, including truncation, malformed headers, charset errors, repeated scalars and schema violations. |
+| [Multipart replies](../spec/replies.spock) | 696 | [Six statuses across four response branches](conformance/replies.test.ts) each receive 116 distinct messages. Vary legal headers across absent, single and repeated values. Isolate malformed inputs on a valid singleton. Check 21 failure causes and preserve the HTTP status and headers. |
 
 ### Check a new rule
 
