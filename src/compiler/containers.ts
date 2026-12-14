@@ -1,0 +1,248 @@
+import {
+  isNumber,
+  isRecord,
+  isString,
+  list,
+  strings,
+} from "../input/values.ts";
+import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
+import type { Composition } from "./composition.ts";
+import { hidden } from "./composition.ts";
+import { finite } from "./literals.ts";
+import { modelName } from "./names.ts";
+import type { ArrayBounds, ArrayExpr, Expr, Field } from "./types.ts";
+import { annotation, tupleLength, union } from "./types.ts";
+
+export interface Context {
+  node: NodeRef;
+  graph: Graph;
+  schema: Raw;
+  direction: Direction;
+  rules: Composition | undefined;
+  lower: (child: NodeRef, suffix: string, inherited?: boolean) => Expr;
+  warn: (message: string) => void;
+}
+
+const bound = (value: JsonValue | undefined, fallback: number): number =>
+  isNumber(value) && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : fallback;
+
+function arrayBounds(schema: Raw): ArrayBounds {
+  const min = bound(schema["minItems"], 0);
+  const max = bound(schema["maxItems"], Infinity);
+
+  return { kind: "array", min, ...(max !== Infinity && { max }) };
+}
+
+export function untypedArrayBounds(schema: Raw): Expr {
+  const constraint = arrayBounds(schema);
+
+  return constraint.min === 0 && constraint.max === undefined
+    ? "unknown"
+    : { kind: "checked", type: "unknown", constraint };
+}
+
+export const arrayType = ({
+  schema,
+  node,
+  graph,
+  lower,
+  warn,
+}: Context): Expr => {
+  const count = list(schema["prefixItems"]).length;
+  const { min, max: upper } = arrayBounds(schema);
+
+  let max = Math.min(
+    upper ?? Infinity,
+    schema["items"] === false ? count : Infinity
+  );
+
+  if (min > max) {
+    return "never";
+  }
+
+  const prefix: Expr[] = [];
+
+  for (let index = 0; index < count && index < max; index += 1) {
+    const element = lower(
+      graph.child(node, "prefixItems", index),
+      `Item${index}`
+    );
+
+    if (element === "never") {
+      max = index;
+      break;
+    }
+
+    prefix.push(element);
+  }
+
+  const item =
+    max > prefix.length ? lower(graph.child(node, "items"), "Item") : "never";
+
+  if (item === "never") {
+    max = prefix.length;
+  }
+
+  if (min > max) {
+    return "never";
+  }
+
+  const array: ArrayExpr = {
+    kind: "array",
+    prefix,
+    item,
+    min,
+    ...(max !== Infinity && { max }),
+  };
+
+  const length = tupleLength(array);
+
+  if (min > length || (max !== Infinity && max > length)) {
+    warn(
+      "Large array bounds cannot be represented by a finite TypeScript tuple."
+    );
+  }
+
+  return array;
+};
+
+const objectIndex = (
+  fields: Field[],
+  extra: Expr,
+  warn: Context["warn"]
+): Expr => {
+  const types = new Set<Expr>([extra]);
+
+  for (const field of fields) {
+    types.add(field.type);
+  }
+
+  if (extra !== "unknown" && types.size > 1) {
+    warn(
+      "The dictionary index also allows declared property types because TypeScript index signatures cover every key."
+    );
+  }
+
+  return union([...types]);
+};
+
+const objectKeys = ({ graph, node, schema, rules }: Context) => {
+  const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
+
+  const required = rules?.required ?? new Set(strings(schema["required"]));
+
+  const additional = schema["additionalProperties"];
+  const keys = finite(graph, graph.child(node, "propertyNames"));
+
+  const allowed = keys
+    ? new Set(keys.map(({ value }) => value).filter(isString))
+    : undefined;
+
+  const missing = [...required].filter(
+    (name) => !Object.hasOwn(properties, name)
+  );
+
+  const extraNames = missing.filter(
+    (name) => rules?.declared.has(name) !== true
+  );
+
+  return { properties, required, allowed, additional, missing, extraNames };
+};
+
+const propertyFields = (
+  context: Context,
+  keys: ReturnType<typeof objectKeys>,
+  extra: Expr
+): Field[] | undefined => {
+  const { graph, node, direction, lower, rules } = context;
+  const { properties, required, allowed, additional, extraNames } = keys;
+  const fields: Field[] = [];
+
+  const names = new Set(Object.keys(properties));
+
+  if (extra !== "never") {
+    for (const name of [...extraNames, ...(allowed ?? [])]) {
+      names.add(name);
+    }
+  }
+
+  for (const name of [...names].toSorted()) {
+    const child = graph.child(node, "properties", name);
+    const excluded = rules?.hidden.has(name) ?? hidden(child, graph, direction);
+
+    if (excluded || (allowed && !allowed.has(name))) {
+      if (additional !== undefined && additional !== false) {
+        fields.push({ name, type: "never", required: false });
+      }
+
+      continue;
+    }
+
+    const type = Object.hasOwn(properties, name)
+      ? lower(child, modelName(name))
+      : extra;
+
+    if (type === "never" && required.has(name)) {
+      return undefined;
+    }
+
+    fields.push({
+      name,
+      type,
+      required: required.has(name),
+      docs: annotation(child.value),
+    });
+  }
+
+  if (fields.length === 0 && additional === undefined && !allowed) {
+    // All fields are hidden in this direction. Other allOf branches may add keys.
+    for (const name of Object.keys(properties).toSorted()) {
+      fields.push({ name, type: "never", required: false });
+    }
+  }
+
+  return fields;
+};
+
+export const objectType = (context: Context): Expr => {
+  const { graph, node, lower, warn, rules } = context;
+  const keys = objectKeys(context);
+  const { properties, required, allowed, additional, missing } = keys;
+
+  if (
+    (additional === false && missing.length > 0) ||
+    (allowed && [...required].some((name) => !allowed.has(name)))
+  ) {
+    return "never";
+  }
+
+  const extra =
+    additional === false
+      ? "never"
+      : lower(graph.child(node, "additionalProperties"), "Value");
+
+  const fields = propertyFields(context, keys, extra);
+
+  if (!fields) {
+    return "never";
+  }
+
+  if (allowed || additional === false) {
+    return fields.length
+      ? { kind: "object", fields, additional: "never" }
+      : { fields, kind: "object", index: "never", additional: "never" };
+  }
+
+  if (additional === undefined && (rules || Object.keys(properties).length)) {
+    return fields.length ? { kind: "object", fields } : "unknown";
+  }
+
+  return {
+    fields,
+    kind: "object",
+    index: objectIndex(fields, extra, warn),
+    additional: extra,
+  };
+};

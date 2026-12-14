@@ -1,0 +1,337 @@
+import type { SourceAccess } from "../api/contracts.ts";
+import { dialectOf, fields, scan } from "../dialects/positions.ts";
+import type { Edge, Position, VirtualNode } from "../dialects/positions.ts";
+import { GenerationError } from "../ir.ts";
+import type { Graph, NodeRef, Options, Report } from "../ir.ts";
+import { openResources, resourceUri } from "./resources.ts";
+import { isBoolean, isRecord, isString } from "./values.ts";
+
+const arrayIndex = /^(?:0|[1-9]\d*)$/u;
+const invalidEscape = /~(?![01])/u;
+const bareName = /^[\w.-]+$/u;
+
+const encode = (part: string | number) =>
+  String(part).replaceAll("~", "~0").replaceAll("/", "~1");
+
+const property = (
+  { value }: NodeRef,
+  part: string | number
+): NodeRef["value"] => {
+  if (isRecord(value) && Object.hasOwn(value, part)) {
+    return value[part];
+  }
+
+  if (Array.isArray(value) && arrayIndex.test(String(part))) {
+    return value[Number(part)];
+  }
+
+  return undefined;
+};
+
+const child: Graph["child"] = (node, ...path) => {
+  let current: VirtualNode = node;
+
+  for (const part of path) {
+    const suffix = `/${encode(part)}`;
+    current = current.children?.get(String(part)) ?? {
+      id: current.id + suffix,
+      location: {
+        uri: current.location.uri,
+        pointer: current.location.pointer + suffix,
+      },
+      value: property(current, part),
+    };
+  }
+
+  return current;
+};
+
+const parseFragment = (fragment: string, source: NodeRef) => {
+  try {
+    const pointer = decodeURIComponent(fragment);
+
+    if (!invalidEscape.test(pointer)) {
+      return pointer;
+    }
+  } catch {
+    throw new GenerationError(
+      "REF_POINTER",
+      "Invalid percent encoding in reference fragment.",
+      source.location
+    );
+  }
+
+  throw new GenerationError(
+    "REF_POINTER",
+    "Invalid JSON Pointer escape.",
+    source.location
+  );
+};
+
+const pointerParts = (pointer: string) =>
+  (pointer.startsWith("/") ? pointer.slice(1) : pointer)
+    .split("/")
+    .map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+
+const locate = (
+  document: NodeRef,
+  fragment: string,
+  edge: Edge,
+  report: Report
+): NodeRef => {
+  const { source, section, mapping } = edge;
+
+  if (!fragment) {
+    return document;
+  }
+
+  const pointer = parseFragment(fragment, source);
+  const parts = pointerParts(pointer);
+
+  const target = child(document, ...parts);
+
+  if (pointer.startsWith("/") && target.value !== undefined) {
+    return target;
+  }
+
+  const candidates: NodeRef[] = [];
+
+  // Some legacy generators stored the URI-encoded spelling in the component key.
+  if (pointer !== fragment && fragment.startsWith("/")) {
+    candidates.push(child(document, ...pointerParts(fragment)));
+  }
+
+  if (!pointer.startsWith("/") && target.value !== undefined) {
+    candidates.push(target);
+  }
+
+  if (!pointer.includes("/")) {
+    candidates.push(
+      child(document, "components", section, ...parts),
+      child(document, section === "schemas" ? "definitions" : section, ...parts)
+    );
+  }
+
+  if (
+    section === "schemas" &&
+    parts[0] === "components" &&
+    parts[1] === "schemas" &&
+    fields(document)["swagger"] === "2.0"
+  ) {
+    candidates.push(child(document, "definitions", ...parts.slice(2)));
+  }
+
+  const found = candidates.filter((candidate) => candidate.value !== undefined);
+
+  if (found.length > 1) {
+    throw new GenerationError(
+      "REF_AMBIGUOUS",
+      "Reference matches multiple targets. Provide an explicit JSON Pointer.",
+      source.location
+    );
+  }
+
+  const [resolved] = found;
+
+  if (!resolved) {
+    throw new GenerationError(
+      "REF_NOT_FOUND",
+      `Cannot find the referenced ${section} target.`,
+      source.location
+    );
+  }
+
+  if (!mapping || edge.ref.includes("#")) {
+    report({
+      code: "REF_LEGACY",
+      severity: "warning",
+      message: `Legacy reference resolved to ${resolved.location.pointer}. Use a full JSON Pointer.`,
+      source: source.location,
+    });
+  }
+
+  return resolved;
+};
+
+const verifyAliases = (aliases: Map<string, NodeRef>) => {
+  const checked = new Set<string>();
+
+  for (const start of aliases.values()) {
+    const chain = new Set<string>();
+    let current: NodeRef | undefined = start;
+
+    while (current && !checked.has(current.id)) {
+      if (chain.has(current.id)) {
+        throw new GenerationError(
+          "REF_CYCLE",
+          "Reference cycle has no concrete target.",
+          current.location
+        );
+      }
+
+      chain.add(current.id);
+      current = aliases.get(current.id);
+    }
+
+    for (const id of chain) {
+      checked.add(id);
+    }
+  }
+};
+
+const keyOf = (node: NodeRef, ref: string, section: string) =>
+  JSON.stringify([resourceUri(node), section, ref]);
+
+const splitReference = (ref: string) => {
+  const separator = ref.indexOf("#");
+
+  if (separator === -1) {
+    return { address: ref, fragment: "" };
+  }
+
+  return {
+    address: ref.slice(0, separator),
+    fragment: ref.slice(separator + 1),
+  };
+};
+
+const checkDialect = (graph: Graph, document: NodeRef, source: NodeRef) => {
+  const data = fields(document);
+
+  if (
+    document !== graph.root &&
+    (isString(data["swagger"]) || isString(data["openapi"])) &&
+    dialectOf(document) !== graph.dialect
+  ) {
+    throw new GenerationError(
+      "INPUT_MIXED",
+      "Referenced document uses a different specification dialect.",
+      source.location
+    );
+  }
+};
+
+export const load = async (
+  options: Options,
+  access: SourceAccess,
+  report: Report
+): Promise<Graph> => {
+  const { root, lookup } = await openResources(
+    options.source,
+    access,
+    options.references
+  );
+
+  const targets = new Map<string, NodeRef>();
+  const byId = new Map<string, NodeRef>();
+
+  const graph: Graph = {
+    root,
+    child,
+    dialect: dialectOf(root),
+    resolve(node, ref, section = "schemas") {
+      const target = targets.get(keyOf(node, ref, section));
+
+      if (!target) {
+        throw new GenerationError(
+          "REF_NOT_FOUND",
+          "Unresolved reference.",
+          node.location
+        );
+      }
+
+      return target;
+    },
+  };
+
+  const seen = new Set<string>();
+  const queue: Position[] = [];
+
+  const enqueue = (position: Position) => {
+    const id = `${position.kind}:${position.node.id}`;
+
+    if (!seen.has(id)) {
+      if (position.node.location.pointer.split("/").length > 512) {
+        throw new GenerationError(
+          "INPUT_DEPTH",
+          "Source nesting exceeds 512 levels.",
+          position.node.location
+        );
+      }
+
+      seen.add(id);
+      queue.push(position);
+    }
+  };
+
+  const aliases = new Map<string, NodeRef>();
+  enqueue({ node: root, kind: "root" });
+
+  const resolveEdge = async (edge: Edge) => {
+    const { mapping, ref, source } = edge;
+
+    if (mapping && bareName.test(ref)) {
+      const parent = await lookup(source, "");
+
+      const named =
+        graph.dialect === "2.0"
+          ? child(parent, "definitions", ref)
+          : child(parent, "components", "schemas", ref);
+
+      if (named.value !== undefined) {
+        return named;
+      }
+
+      if (!ref.includes(".")) {
+        return locate(parent, ref, edge, report);
+      }
+    }
+
+    const { address, fragment } = splitReference(ref);
+    const document = await lookup(source, address);
+    checkDialect(graph, document, source);
+
+    return locate(document, fragment, edge, report);
+  };
+
+  for (const position of queue) {
+    const { node, kind } = position;
+
+    if (
+      kind === "schemas" &&
+      node.value !== undefined &&
+      !isRecord(node.value) &&
+      !isBoolean(node.value)
+    ) {
+      report({
+        code: "SCHEMA_INVALID",
+        severity: "warning",
+        message: "Expected an object or boolean schema. Using unknown.",
+        source: node.location,
+      });
+      continue;
+    }
+
+    for (const edge of scan(graph, position, enqueue)) {
+      const { source, ref, section, mapping } = edge;
+      const key = keyOf(source, ref, mapping ? "discriminator" : section);
+      let target = targets.get(key);
+
+      if (!target) {
+        const resolved = await resolveEdge(edge);
+        target = byId.get(resolved.id) ?? resolved;
+        byId.set(target.id, target);
+        targets.set(key, target);
+        enqueue({ node: target, kind: section });
+      }
+
+      if (!mapping) {
+        aliases.set(position.node.id, target);
+      }
+    }
+  }
+
+  verifyAliases(aliases);
+
+  return graph;
+};

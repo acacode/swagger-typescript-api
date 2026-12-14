@@ -1,0 +1,97 @@
+---
+title: "Customise a client with plugins"
+sidebarTitle: "Plugins"
+description: "Filter operations, adjust generated names or add companion files using a trusted TypeScript config."
+---
+
+To exclude operations tagged `internal` and list the remaining routes, save this TypeScript config beside [`pets.yaml`](/#describe-an-endpoint). Run `npx sta generate`.
+
+```ts swagger-typescript-api.config.ts
+import type { GenerateOptions, Plugin } from "swagger-typescript-api";
+
+const publicRoutes = {
+  apiVersion: 1,
+  name: "public-routes",
+  transformOperation: (op) => (op.tags.includes("internal") ? null : op),
+  emitExtra: ({ operations }) => [
+    {
+      path: "routes.json",
+      content:
+        JSON.stringify(
+          operations.map((op) => ({ method: op.method, path: op.path })),
+          null,
+          2
+        ) + "\n",
+    },
+  ],
+} satisfies Plugin;
+
+export default {
+  source: { kind: "file", path: "./pets.yaml" },
+  plugins: [publicRoutes],
+} satisfies GenerateOptions;
+```
+
+With the quickstart specification, `generated/routes.json` contains `[{"method":"get","path":"/pets/{id}"}]`.
+
+Filtering operations leaves named models available. Enforce access control on the server.
+
+## Group operations by path
+
+To group `/v1/pets` under `pets`, use the second path segment as the first tag. Add this plugin to the `plugins` array in your TypeScript config.
+
+```ts
+import type { Plugin } from "swagger-typescript-api";
+
+const byResource = {
+  apiVersion: 1,
+  name: "by-resource",
+  transformOperation(operation) {
+    const group = operation.path.split("/").filter(Boolean)[1] ?? "common";
+    return { ...operation, tags: [group] };
+  },
+} satisfies Plugin;
+```
+
+## Read operation metadata
+
+Use `operation.deprecated` and `operation.extensions` in `transformOperation` or `emitExtra`. The deprecation flag defaults to `false`. Extensions contain the operation's `x-*` entries. For example, return `null` when `operation.deprecated || operation.extensions["x-internal"] === true` to omit those operations.
+
+## Encode one query parameter as JSON
+
+If an external specification declares an ordinary array but the server expects a JSON array, set `encoding` on that parameter. This keeps the array type and validation while sending `?q=%5B1%2C2%5D` for `[1, 2]`. When you control the specification, declare `content` with `application/json` on the parameter instead.
+
+```ts
+import type { Plugin } from "swagger-typescript-api";
+
+const exportIds = {
+  apiVersion: 1,
+  name: "export-ids",
+  transformOperation(operation) {
+    if (operation.operationId !== "exportItems") return operation;
+    return {
+      ...operation,
+      parameters: operation.parameters.map((parameter) =>
+        parameter.in === "query" && parameter.name === "q"
+          ? { ...parameter, encoding: "json" as const }
+          : parameter
+      ),
+    };
+  },
+} satisfies Plugin;
+```
+
+## Choose a hook
+
+| Hook | Input | Return value |
+| --- | --- | --- |
+| `transformOperation` | `OperationView` includes the method, path, operation ID, tags, parameters, deprecation flag, extensions and source location. | A new operation view, the original view, or `null` to remove it. |
+| `mapScalar` | `ScalarView` gives the type, optional format, input or output direction and source location. | A compatible primitive, `unknown`, an imported type such as `{ from: "@app/ids", name: "PetId" }`, or `undefined`. |
+| `proposeName` | `SymbolView` gives the suggested name, role and source location for a model, group, method, input, result or enum member. | A valid identifier or `undefined`. The generator resolves collisions. |
+| `emitExtra` | `ProgramView` contains the operations, allocated names and generated files. | An array of relative paths and text contents. |
+
+Hooks are synchronous and receive read-only views. Apply these rules when combining plugins.
+
+- `transformOperation` runs in registration order. Return a copy to change the method, path, operation ID, tags, or parameter details. Keep the parameter count, order, and locations intact. Path parameters must stay required and match the placeholders in the path.
+- For `mapScalar` and `proposeName`, the first defined proposal wins. A type mapping does not convert runtime values. The client still validates the original schema.
+- Every `emitExtra` hook sees the same formatted built-in files. The writer saves extra files as supplied. Choose unique relative paths and follow the [ownership rules](/library#write-files-safely).

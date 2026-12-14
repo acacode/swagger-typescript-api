@@ -1,0 +1,319 @@
+import * as ts from "typescript/ast";
+
+import { proposeName, validIdentifier } from "../api/plugins.ts";
+import { isBoolean, isRecord, isString } from "../input/values.ts";
+import type { Direction, JsonValue, Options } from "../ir.ts";
+import * as compilerApi from "../typescript.ts";
+import type { Binding, Bindings } from "./names.ts";
+import { allocate, enumKey, sortedEntries } from "./names.ts";
+import type { Enumeration, Expr } from "./types.ts";
+import { annotation, isEnumeration, tupleLength } from "./types.ts";
+
+const f = compilerApi.factory;
+const exported = () => f.createModifier(ts.SyntaxKind.ExportKeyword);
+const optional = () => f.createToken(ts.SyntaxKind.QuestionToken);
+
+const key = (name: string): ts.PropertyName =>
+  validIdentifier.test(name)
+    ? f.createIdentifier(name)
+    : f.createStringLiteral(name);
+
+const documented = <T extends ts.Node>(node: T, text?: string): T => {
+  if (text === undefined || text === "") {
+    return node;
+  }
+
+  const escaped = text
+    .replaceAll("*/", "*\\/")
+    .replaceAll(/\r\n?|\n|\u2028|\u2029/gu, "\n * ");
+
+  return compilerApi.addSyntheticLeadingComment(
+    node,
+    ts.SyntaxKind.MultiLineCommentTrivia,
+    `* ${escaped} `,
+    true
+  );
+};
+
+const scalar = (value: string | number, int64 = false) => {
+  if (isString(value)) {
+    return f.createStringLiteral(value);
+  }
+
+  const magnitude = Math.abs(value);
+
+  const node = int64
+    ? f.createBigIntLiteral(`${magnitude}n`, ts.TokenFlags.None)
+    : f.createNumericLiteral(magnitude);
+
+  return value < 0
+    ? f.createPrefixUnaryExpression(ts.SyntaxKind.MinusToken, node)
+    : node;
+};
+
+const literalType = (value: JsonValue, int64 = false): ts.TypeNode => {
+  if (Array.isArray(value)) {
+    return f.createTupleTypeNode(value.map((item) => literalType(item)));
+  }
+
+  if (isRecord(value)) {
+    return f.createTypeLiteralNode(
+      sortedEntries(value).map(([name, item]) =>
+        f.createPropertySignature(
+          undefined,
+          key(name),
+          undefined,
+          literalType(item)
+        )
+      )
+    );
+  }
+
+  if (isBoolean(value)) {
+    return f.createLiteralTypeNode(value ? f.createTrue() : f.createFalse());
+  }
+
+  return f.createLiteralTypeNode(
+    value === null ? f.createNull() : scalar(value, int64)
+  );
+};
+
+const keywords = {
+  string: ts.SyntaxKind.StringKeyword,
+  number: ts.SyntaxKind.NumberKeyword,
+  integer: ts.SyntaxKind.NumberKeyword,
+  int64: ts.SyntaxKind.BigIntKeyword,
+  boolean: ts.SyntaxKind.BooleanKeyword,
+  never: ts.SyntaxKind.NeverKeyword,
+  unknown: ts.SyntaxKind.UnknownKeyword,
+} as const;
+
+export const emitType = (
+  expr: Expr,
+  direction: Direction,
+  bindings: Bindings
+): ts.TypeNode => {
+  if (isString(expr)) {
+    return expr === "Blob"
+      ? f.createTypeReferenceNode("Blob")
+      : f.createKeywordTypeNode(keywords[expr]);
+  }
+
+  const emit = (member: Expr) => emitType(member, direction, bindings);
+
+  switch (expr.kind) {
+    case "ref":
+    case "mapped": {
+      if (expr.id === undefined) {
+        return f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword);
+      }
+
+      const name = bindings.identifiers[direction].get(expr.id);
+
+      if (name === undefined) {
+        throw new Error("Unbound schema symbol");
+      }
+
+      return f.createTypeReferenceNode(name);
+    }
+
+    case "literal": {
+      return documented(literalType(expr.value, expr.int64), expr.docs);
+    }
+
+    case "checked": {
+      return emit(expr.type);
+    }
+
+    case "oneOf":
+    case "union": {
+      return f.createUnionTypeNode(expr.members.map(emit));
+    }
+
+    case "intersection": {
+      return f.createIntersectionTypeNode(expr.members.map(emit));
+    }
+
+    case "array": {
+      const length = tupleLength(expr);
+
+      if (length === 0 && expr.max !== 0) {
+        return f.createArrayTypeNode(emit(expr.item));
+      }
+
+      const items = Array.from({ length }, (_, index) => {
+        const type = emit(expr.prefix[index] ?? expr.item);
+
+        return index < expr.min ? type : f.createOptionalTypeNode(type);
+      });
+
+      if (length !== expr.max) {
+        items.push(
+          f.createRestTypeNode(f.createArrayTypeNode(emit(expr.item)))
+        );
+      }
+
+      return f.createTupleTypeNode(items);
+    }
+
+    case "object": {
+      const fields: ts.TypeElement[] = expr.fields.map((field) =>
+        documented(
+          f.createPropertySignature(
+            undefined,
+            key(field.name),
+            field.required ? undefined : optional(),
+            emit(field.type)
+          ),
+          field.docs
+        )
+      );
+
+      if (expr.index !== undefined) {
+        const index = f.createParameterDeclaration(
+          undefined,
+          undefined,
+          f.createIdentifier("key"),
+          undefined,
+          f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
+        );
+
+        const signature = f.createIndexSignature(
+          undefined,
+          [index],
+          emit(expr.index)
+        );
+
+        // Optional properties implicitly include undefined for some consumers.
+        // Keep that detail out of the index signature for other keys.
+        if (
+          expr.index !== "unknown" &&
+          expr.fields.some((field) => !field.required)
+        ) {
+          return f.createIntersectionTypeNode([
+            f.createTypeLiteralNode(fields),
+            f.createTypeLiteralNode([signature]),
+          ]);
+        }
+
+        fields.push(signature);
+      }
+
+      return f.createTypeLiteralNode(fields);
+    }
+
+    default: {
+      expr satisfies never;
+      throw new Error("Unknown schema expression");
+    }
+  }
+};
+
+const enumDeclarations = (
+  binding: Binding,
+  expr: Enumeration,
+  options: Options
+): ts.Statement[] => {
+  const { identifier, declaration } = binding;
+  const { location } = declaration.node;
+  const unique = allocate(["__proto__", "prototype", "constructor"]);
+
+  const properties = expr.members.map((member) => {
+    const name = unique(
+      proposeName(options.plugins, {
+        role: "enum-key",
+        suggested: enumKey(member),
+        source: {
+          uri: location.uri,
+          pointer: `${location.pointer}/enum/${member.index}`,
+        },
+      })
+    );
+
+    return documented(
+      f.createPropertyAssignment(
+        f.createIdentifier(name),
+        scalar(member.value, member.int64)
+      ),
+      member.description
+    );
+  });
+
+  const initializer = f.createAsExpression(
+    f.createObjectLiteralExpression(properties, true),
+    f.createTypeReferenceNode("const")
+  );
+
+  const variable = f.createVariableDeclaration(
+    f.createIdentifier(identifier),
+    undefined,
+    undefined,
+    initializer
+  );
+
+  const query = () => f.createTypeQueryNode(f.createIdentifier(identifier));
+
+  const type = f.createIndexedAccessTypeNode(
+    query(),
+    f.createTypeOperatorNode(ts.SyntaxKind.KeyOfKeyword, query())
+  );
+
+  return [
+    documented(
+      f.createVariableStatement(
+        [exported()],
+        f.createVariableDeclarationList([variable], ts.NodeFlags.Const)
+      ),
+      annotation(declaration.node.value)
+    ),
+    f.createTypeAliasDeclaration(
+      [exported()],
+      f.createIdentifier(identifier),
+      undefined,
+      expr.nullable ? f.createUnionTypeNode([type, literalType(null)]) : type
+    ),
+  ];
+};
+
+export const emitDeclarations = (
+  bindings: Bindings,
+  options: Options
+): ts.Statement[] =>
+  bindings.models.flatMap((binding) => {
+    const { identifier, declaration, direction } = binding;
+    const expr = declaration[direction];
+
+    if (isEnumeration(expr)) {
+      return enumDeclarations(binding, expr, options);
+    }
+
+    const alias = f.createTypeAliasDeclaration(
+      [exported()],
+      f.createIdentifier(identifier),
+      undefined,
+      emitType(expr, direction, bindings)
+    );
+
+    return [documented(alias, annotation(declaration.node.value))];
+  });
+
+export const emitImports = (bindings: Bindings): ts.ImportDeclaration[] =>
+  bindings.imports.map(({ name, local, from }) => {
+    const specifier = f.createImportSpecifier(
+      false,
+      name === local ? undefined : f.createIdentifier(name),
+      f.createIdentifier(local)
+    );
+
+    const clause = f.createImportClause(
+      ts.SyntaxKind.TypeKeyword,
+      undefined,
+      f.createNamedImports([specifier])
+    );
+
+    return f.createImportDeclaration(
+      undefined,
+      clause,
+      f.createStringLiteral(from)
+    );
+  });

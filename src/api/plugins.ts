@@ -1,0 +1,249 @@
+import * as ts from "typescript/ast";
+import * as z from "zod";
+
+import { GenerationError } from "../ir.ts";
+import type { Operation } from "../ir.ts";
+import type {
+  Plugin,
+  SymbolView,
+  OperationView,
+  GeneratedFile,
+} from "./contracts.ts";
+import { checkPaths, generatedFiles } from "./paths.ts";
+
+export function callPlugin<T>(plugin: Plugin, run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    throw new GenerationError(
+      "PLUGIN_ERROR",
+      `Plugin ${plugin.name} failed. ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+export const validIdentifier =
+  /^[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*$/u;
+
+const proposedName = z
+  .string()
+  .regex(validIdentifier, { abort: true })
+  .refine(
+    (name) =>
+      ts.createScanner(false, ts.LanguageVariant.Standard, name).scan() ===
+        ts.SyntaxKind.Identifier &&
+      !["arguments", "eval", "__proto__"].includes(name)
+  );
+
+export function proposeName(
+  plugins: readonly Plugin[],
+  symbol: SymbolView
+): string {
+  const view = Object.freeze({
+    ...symbol,
+    source: Object.freeze({ ...symbol.source }),
+  });
+
+  for (const plugin of plugins) {
+    const name = callPlugin(plugin, () => plugin.proposeName?.(view));
+
+    if (name === undefined) {
+      continue;
+    }
+
+    const parsed = proposedName.safeParse(name);
+
+    if (!parsed.success) {
+      throw new GenerationError(
+        "PLUGIN_NAME",
+        `Plugin ${plugin.name} proposed an invalid ${symbol.role} identifier`,
+        symbol.source
+      );
+    }
+
+    return parsed.data;
+  }
+
+  return symbol.suggested;
+}
+
+function operationView(op: Operation): OperationView {
+  const view = {
+    source: Object.freeze({ ...op.source }),
+    method: op.method,
+    path: op.path,
+    deprecated: op.deprecated,
+    extensions: op.extensions,
+    tags: Object.freeze([...op.tags]),
+    parameters: Object.freeze(
+      op.parameters.map(({ name, in: location, required, encoding }) =>
+        Object.freeze({
+          name,
+          in: location,
+          required,
+          ...(encoding && { encoding }),
+        })
+      )
+    ),
+  };
+
+  return Object.freeze(
+    op.operationId === undefined
+      ? view
+      : { ...view, operationId: op.operationId }
+  );
+}
+
+const invalidRoute = "Invalid operation path or method";
+const invalidMetadata = "Invalid operation ID or tags";
+const invalidParameter = "Invalid parameter name or location";
+const invalidTransformation = "Invalid parameter transformation";
+const invalidView = "Invalid operation view";
+
+const transformedParameter = z.object(
+  {
+    name: z.string(invalidParameter).min(1, invalidParameter),
+    in: z.enum(["path", "query", "header", "cookie"], invalidParameter),
+    required: z.boolean(invalidTransformation),
+    encoding: z.literal("json", invalidTransformation).optional(),
+  },
+  invalidParameter
+);
+
+const transformedOperation = z.object(
+  {
+    path: z.string(invalidRoute).startsWith("/", invalidRoute),
+    method: z.enum(
+      ["get", "post", "put", "delete", "patch", "head", "options", "trace"],
+      invalidRoute
+    ),
+    operationId: z.string(invalidMetadata).optional(),
+    tags: z.array(z.string(invalidMetadata), invalidMetadata),
+    parameters: z.array(transformedParameter, invalidView),
+  },
+  invalidRoute
+);
+
+function applyTransform(op: Operation, result: OperationView): Operation {
+  const parsed = transformedOperation.safeParse(result);
+
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message ?? invalidView);
+  }
+
+  const next = parsed.data;
+
+  if (next.parameters.length !== op.parameters.length) {
+    throw new Error(invalidView);
+  }
+
+  const { operationId: _, ...rest } = op;
+
+  const parameters = op.parameters.map((param, index) => {
+    const item = next.parameters[index];
+
+    if (item?.in !== param.in) {
+      throw new Error(invalidParameter);
+    }
+
+    if (
+      param.in === "path" &&
+      (!item.required || !next.path.includes(`{${item.name}}`))
+    ) {
+      throw new Error(invalidTransformation);
+    }
+
+    const { encoding, name, required } = item;
+    const { encoding: _encoding, ...base } = param;
+
+    return { ...base, name, required, ...(encoding && { encoding }) };
+  });
+
+  const updated: Operation = {
+    ...rest,
+    method: next.method,
+    path: next.path,
+    tags: next.tags,
+    parameters,
+  };
+
+  if (next.operationId !== undefined) {
+    updated.operationId = next.operationId;
+  }
+
+  return updated;
+}
+
+export function transformOperations(
+  operations: Operation[],
+  plugins: readonly Plugin[]
+): Operation[] {
+  return operations.flatMap((operation) => {
+    let op = operation;
+
+    for (const plugin of plugins) {
+      const transform = plugin.transformOperation?.bind(plugin);
+
+      if (!transform) {
+        continue;
+      }
+
+      const previous = op;
+
+      const updated = callPlugin(plugin, () => {
+        const result = transform(operationView(previous));
+
+        return result === null ? null : applyTransform(previous, result);
+      });
+
+      if (updated === null) {
+        return [];
+      }
+
+      op = updated;
+    }
+
+    return [op];
+  });
+}
+
+export function extendFiles(
+  files: GeneratedFile[],
+  names: string[],
+  operations: Operation[],
+  plugins: readonly Plugin[]
+) {
+  const view = Object.freeze({
+    operations: Object.freeze(operations.map(operationView)),
+    names: Object.freeze(names),
+    files: Object.freeze(files.map((file) => Object.freeze(file))),
+  });
+
+  const all = [...files];
+
+  for (const plugin of plugins) {
+    if (!plugin.emitExtra) {
+      continue;
+    }
+
+    callPlugin(plugin, () => {
+      const extra = generatedFiles.safeParse(plugin.emitExtra?.(view));
+
+      if (!extra.success) {
+        throw new TypeError(
+          extra.error.issues[0]?.path.length === 0
+            ? "Expected an array of extra files"
+            : "Expected a safe relative file path and text content"
+        );
+      }
+
+      for (const file of extra.data) {
+        all.push(file);
+      }
+
+      checkPaths(all);
+    });
+  }
+
+  return all;
+}

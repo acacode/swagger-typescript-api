@@ -1,0 +1,305 @@
+import * as z from "zod";
+
+import type { ExtensionValue } from "../api/contracts.ts";
+import { entriesOf, isRecord, isString, strings } from "../input/values.ts";
+import { GenerationError } from "../ir.ts";
+import type {
+  ApiModel,
+  Graph,
+  JsonValue,
+  NodeRef,
+  Operation,
+  Parameter,
+  Raw,
+  Report,
+  SecurityRequirement,
+} from "../ir.ts";
+import { description, responses } from "./content.ts";
+import { inputs } from "./parameters.ts";
+import { fields, methods, supportsMethod } from "./positions.ts";
+
+const securityRequirements = z.array(entriesOf(z.array(z.string())));
+
+function copyExtension(value: JsonValue): ExtensionValue {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(copyExtension));
+  }
+
+  if (isRecord(value)) {
+    return Object.freeze(
+      Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [key, copyExtension(item)])
+      )
+    );
+  }
+
+  return value;
+}
+
+const extensions = (operation: Raw) =>
+  Object.freeze(
+    Object.fromEntries(
+      Object.entries(operation)
+        .filter(([key]) => key.startsWith("x-"))
+        .map(([key, value]) => [key, copyExtension(value)])
+    )
+  );
+
+const securityFor = (
+  graph: Graph,
+  operation: NodeRef
+): SecurityRequirement[] => {
+  const owner =
+    fields(operation)["security"] === undefined ? graph.root : operation;
+
+  const { value, location } = graph.child(owner, "security");
+
+  if (value === undefined) {
+    return [];
+  }
+
+  const parsed = securityRequirements.safeParse(value);
+
+  if (!parsed.success) {
+    throw new GenerationError(
+      "INPUT_SECURITY",
+      "Expected security alternatives with a list of scopes per scheme.",
+      location
+    );
+  }
+
+  return parsed.data.map((entries) => Object.fromEntries(entries));
+};
+
+const placeholder = /\{(?<name>[\w.-]+)\}/gu;
+
+const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
+  for (const origin of [operation, pathItem, graph.root]) {
+    const node = graph.child(origin, "servers", 0);
+    const { url } = fields(node);
+
+    if (isString(url)) {
+      const server = url.replaceAll(placeholder, (_, key: string) => {
+        const fallback = graph.child(node, "variables", key, "default");
+
+        if (!isString(fallback.value)) {
+          throw new GenerationError(
+            "INPUT_SERVER",
+            "Server variables require string defaults.",
+            fallback.location
+          );
+        }
+
+        return fallback.value;
+      });
+
+      if (URL.canParse(server)) {
+        return { server };
+      }
+
+      const resolved = URL.parse(server, node.location.uri);
+
+      return {
+        server:
+          resolved &&
+          (resolved.protocol === "http:" || resolved.protocol === "https:")
+            ? resolved.href
+            : server,
+      };
+    }
+  }
+
+  return {};
+};
+
+const trimSlashes = (path: string) => {
+  let end = path.length;
+
+  while (end > 0 && path[end - 1] === "/") {
+    end -= 1;
+  }
+
+  return path.slice(0, end);
+};
+
+const swaggerServer = (graph: Graph, path: string, operation: NodeRef) => {
+  const { host, schemes, basePath } = fields(graph.root);
+
+  const base = isString(basePath) ? trimSlashes(basePath) : "";
+
+  if (!isString(host) || !host) {
+    return { path: base + path };
+  }
+
+  const [scheme] = strings(fields(operation)["schemes"] ?? schemes);
+
+  const protocol =
+    scheme ?? (graph.root.location.uri.startsWith("http:") ? "http" : "https");
+
+  return {
+    server: `${protocol}://${host}${base}`,
+    path,
+  };
+};
+
+const pathOwner = (graph: Graph, entry: NodeRef, key: string) => {
+  let current = entry;
+
+  while (fields(current)[key] === undefined) {
+    const ref = fields(current)["$ref"];
+
+    if (!isString(ref)) {
+      break;
+    }
+
+    current = graph.resolve(current, ref, "pathItems");
+  }
+
+  return current;
+};
+
+const colonSegment = /^:(?<name>[\w.-]+)(?<suffix>:.*)?$/u;
+
+const normalisePath = (
+  path: string,
+  operation: NodeRef,
+  parameters: Parameter[],
+  report: Report
+) =>
+  path
+    .split("/")
+    .map((segment) => {
+      const groups = colonSegment.exec(segment)?.groups;
+      const name = groups?.["name"];
+
+      if (name === undefined || name === "") {
+        return segment;
+      }
+
+      if (
+        !parameters.some(
+          (parameter) => parameter.in === "path" && parameter.name === name
+        )
+      ) {
+        const schema = {
+          ...operation,
+          id: `${operation.id}/@path/${name}`,
+          value: { type: "string" },
+        };
+
+        parameters.push({ name, schema, in: "path", required: true });
+        report({
+          code: "INPUT_IMPLICIT_PATH",
+          severity: "warning",
+          message: `Inferred a required string parameter for :${name}.`,
+          source: operation.location,
+        });
+      }
+
+      const suffix = groups?.["suffix"] ?? "";
+
+      return `{${name}}${suffix === ":" ? "" : suffix}`;
+    })
+    .join("/");
+
+const operationsFor = (
+  graph: Graph,
+  path: string,
+  entry: NodeRef,
+  report: Report
+): Operation[] => {
+  const result: Operation[] = [];
+  const pathParameters = pathOwner(graph, entry, "parameters");
+  const pathServers = pathOwner(graph, entry, "servers");
+
+  for (const method of methods) {
+    const owner = pathOwner(graph, entry, method);
+    const operation = graph.child(owner, method);
+
+    if (operation.value === undefined) {
+      continue;
+    }
+
+    if (!isRecord(operation.value)) {
+      throw new GenerationError(
+        "INPUT_OPERATION",
+        "Expected an operation object.",
+        operation.location
+      );
+    }
+
+    if (!supportsMethod(graph, method)) {
+      report({
+        code: "INPUT_LEGACY",
+        severity: "warning",
+        message: `Using ${method.toUpperCase()} outside its declared specification version.`,
+        source: operation.location,
+      });
+    }
+
+    const { operationId, deprecated, tags, summary } = operation.value;
+
+    const route =
+      graph.dialect === "2.0"
+        ? swaggerServer(graph, path, operation)
+        : { path, ...openApiServer(graph, pathServers, operation) };
+
+    const request = inputs(graph, pathParameters, operation, report);
+
+    result.push({
+      source: operation.location,
+      method,
+      ...route,
+      path: normalisePath(route.path, operation, request.parameters, report),
+      ...(isString(operationId) && { operationId }),
+      deprecated: deprecated === true,
+      extensions: extensions(operation.value),
+      ...(isString(summary) && { summary }),
+      ...description(operation.value),
+      tags: strings(tags),
+      ...request,
+      responses: responses(graph, operation, report),
+      security: securityFor(graph, operation),
+    });
+  }
+
+  return result;
+};
+
+export const normalise = (graph: Graph, report: Report): ApiModel => {
+  const { root } = graph;
+
+  const group =
+    graph.dialect === "2.0"
+      ? graph.child(root, "definitions")
+      : graph.child(root, "components", "schemas");
+
+  const schemas = new Map(
+    Object.keys(fields(group)).map((name) => [name, graph.child(group, name)])
+  );
+
+  const paths = graph.child(root, "paths");
+  const operations: Operation[] = [];
+
+  for (const key of Object.keys(fields(paths))) {
+    if (key.startsWith("x-")) {
+      continue;
+    }
+
+    const entry = graph.child(paths, key);
+    const path = key.startsWith("/") ? key : `/${key}`;
+
+    if (path !== key) {
+      report({
+        code: "INPUT_LEGACY",
+        severity: "warning",
+        message: `Added a missing leading slash to path "${key}".`,
+        source: entry.location,
+      });
+    }
+
+    operations.push(...operationsFor(graph, path, entry, report));
+  }
+
+  return { graph, schemas, operations };
+};

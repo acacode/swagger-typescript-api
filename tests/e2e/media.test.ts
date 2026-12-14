@@ -1,0 +1,188 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { writeFiles } from "../../src/index.ts";
+import type { JsonValue } from "../../src/ir.ts";
+import type {
+  ClientOptions,
+  Decoded,
+  HttpCase,
+} from "../../src/runtime/fetch.ts";
+import { doc, pets } from "../support.ts";
+import { temporaryClientDirectory } from "../temporary.ts";
+
+type Reply = HttpCase<string, number, Decoded<string, unknown>>;
+
+async function download(content: JsonValue, response: Response) {
+  const source = doc({
+    openapi: "3.1.0",
+    paths: {
+      "/reports": {
+        get: {
+          operationId: "download",
+          responses: { "200": { description: "Report", content } },
+        },
+      },
+    },
+  });
+
+  const directory = await temporaryClientDirectory();
+  await writeFiles(await pets({ source }), { directory });
+
+  const { createClient } = await vi.importActual<{
+    createClient: (options: ClientOptions) => {
+      reports: { download(): Promise<Reply> };
+    };
+  }>(pathToFileURL(join(directory, "index.ts")).href);
+
+  const client = createClient({
+    baseUrl: "https://reports.example",
+    fetch: vi.fn<typeof globalThis.fetch>().mockResolvedValue(response),
+  });
+
+  const reply = await client.reports.download();
+
+  return reply.body;
+}
+
+const textField = (name: string) => ({
+  schema: {
+    type: "object",
+    properties: { [name]: { type: "string" } },
+    required: [name],
+  },
+});
+
+describe("Response representations", () => {
+  it.each([
+    ["image/*", "image/png"],
+    ["*/*", "image/png"],
+    ["application/*", "application/octet-stream"],
+    ["model/gltf-binary", "model/gltf-binary"],
+  ])("preserves binary bytes for %s serving %s", async (key, type) => {
+    const bytes = Uint8Array.of(137, 80, 78, 71, 0, 255);
+
+    const body = await download(
+      { [key]: {} },
+      new Response(bytes, { headers: { "Content-Type": type } })
+    );
+
+    expect(body).toMatchObject({ kind: "decoded", contentType: key });
+
+    if (body.kind !== "decoded" || !(body.data instanceof Blob)) {
+      throw new Error("Expected a Blob");
+    }
+
+    await expect(body.data.arrayBuffer()).resolves.toStrictEqual(bytes.buffer);
+  });
+
+  it.each(["binary", "file"])(
+    "honours SVG format %s while retaining text for ordinary XML",
+    async (format) => {
+      const headers = { "Content-Type": "image/svg+xml" };
+      const xml = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+
+      const body = await download(
+        { "image/svg+xml": { schema: { type: "string", format } } },
+        new Response(xml, { headers })
+      );
+
+      if (body.kind !== "decoded" || !(body.data instanceof Blob)) {
+        throw new Error("Expected a binary SVG");
+      }
+
+      await expect(body.data.text()).resolves.toBe(xml);
+
+      const text = await download(
+        { "image/svg+xml": { schema: { type: "string" } } },
+        new Response(xml, { headers })
+      );
+
+      expect(text).toMatchObject({ kind: "decoded", data: xml });
+    }
+  );
+
+  it.each(["application/jwt", "application/ecmascript"])(
+    "keeps %s as text",
+    async (type) => {
+      const body = await download(
+        { [type]: { schema: { type: "string" } } },
+        new Response("example", { headers: { "Content-Type": type } })
+      );
+
+      expect(body).toMatchObject({ kind: "decoded", data: "example" });
+    }
+  );
+
+  it("validates multipart fields and preserves extra fields in the result", async () => {
+    const form = new FormData();
+    form.set("text", "A");
+    form.set("file", new Blob(["report"]), "report.pdf");
+    form.set("extra", "kept");
+    form.append("tags", "first");
+    form.append("tags", "second");
+
+    const content = {
+      "multipart/form-data": {
+        schema: {
+          type: "object",
+          required: ["text", "file"],
+          properties: {
+            text: { type: "string" },
+            file: {},
+            tags: { type: "array", items: { type: "string" } },
+          },
+        },
+      },
+    };
+
+    await expect(download(content, new Response(form))).resolves.toMatchObject({
+      kind: "decoded",
+      data: {
+        text: "A",
+        file: { name: "report.pdf" },
+        tags: ["first", "second"],
+        extra: "kept",
+      },
+    });
+    form.delete("text");
+    await expect(download(content, new Response(form))).resolves.toMatchObject({
+      kind: "invalid",
+    });
+  });
+
+  it("matches media parameters before a generic representation", async () => {
+    const content = {
+      "application/json": textField("fallback"),
+      "application/json;v=1": textField("author"),
+      "application/json;v=2": textField("text"),
+    };
+
+    const data = { text: "example" };
+
+    const headers = {
+      "Content-Type": 'Application/JSON; charset=utf-8; V="2"',
+    };
+
+    const body = await download(content, Response.json(data, { headers }));
+    expect(body).toStrictEqual({
+      kind: "decoded",
+      contentType: "application/json;v=2",
+      data,
+    });
+  });
+
+  it("does not treat an unknown version as a declared one", async () => {
+    const content = { "application/json;v=1": textField("author") };
+    const headers = { "Content-Type": "application/json;v=2" };
+
+    const body = await download(
+      content,
+      Response.json({ author: "A" }, { headers })
+    );
+
+    expect(body.kind).toBe("untyped");
+  });
+});

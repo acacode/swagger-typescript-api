@@ -1,0 +1,106 @@
+---
+title: "Handle a response"
+sidebarTitle: "Responses and errors"
+description: "Distinguish HTTP errors from failed requests and read a response without guessing its body type."
+---
+
+An HTTP status such as 404 or 500 does not reject the call. Missing credentials, network failures, cancellation, or a failure to read the body can reject it.
+
+## Read the declared response
+
+The [quickstart](/) declares a JSON body for `200` and no body for `404`. The generated `GetPetResult` type reflects those two cases. Check `match` and then `body.kind` before reading data.
+
+```ts
+import type { GetPetResult } from "./generated/index.ts";
+
+export function petName(reply: GetPetResult): string {
+  if (reply.match === "404") return "Pet not found";
+
+  if (reply.match === "200" && reply.body.kind === "decoded") {
+    return reply.body.data.name;
+  }
+
+  if (reply.body.kind === "invalid") {
+    throw new Error("Invalid response", { cause: reply.body.cause });
+  }
+
+  throw new Error(`Unexpected response (HTTP ${reply.status})`);
+}
+```
+
+For declared responses, including HTTP errors, the client validates decoded JSON, text, and multipart fields against the matching schema. It keeps additional JSON fields. Without a schema, the client only decodes the body.
+
+For example, `{"id":42}` lacks the required `name` in the quickstart. The client returns `body.kind === "invalid"` and preserves `status`, `match`, and `headers`.
+
+## Interpret the status
+
+`status` is the numeric HTTP status. `ok` is true for 200 through 299. For a 404, the client looks for `"404"`, then `"4XX"`, then `"default"`. The first matching key becomes `match`. If none matches, `match` is `null`.
+
+Use `ok` to distinguish success and failure when both use the `default` response.
+
+## Inspect the body
+
+| `body.kind` | What happened | What to read |
+| --- | --- | --- |
+| `decoded` | A declared media type matched and decoding succeeded. | `body.contentType` and `body.data`. Binary downloads return a `Blob`. |
+| `empty` | HEAD, status 204, 205 or 304, a matched response without declared content, or an unmatched status without a body. | Read `status` and `headers`. The client discards any payload. |
+| `untyped` | The server sent a body for an unmatched status, or the media type was missing or unmatched. | `body.data` has type `unknown`. Check `body.data instanceof Blob` before calling `body.data.text()`. |
+| `invalid` | Parsing or schema validation failed. A zero-byte body with a matching JSON media type fails parsing. | Inspect `body.cause` for the parse error or Zod issues. |
+
+In JSON, `int64` integers become `bigint` values. Quoted numbers fail integer validation. [Dates and timestamps](/requests#send-large-integers-and-dates) stay as strings. Both `application/text` and `text/plain` return text.
+
+When multiple media types are declared, the client checks the exact media type first, then a subtype wildcard such as `image/*`, then `*/*`. The matched key is available as `body.contentType` on a decoded body. Use `reply.headers.get("content-type")` to see the original header.
+
+Within each match, the client prefers the declaration with the most matching parameters. For example, a response with `application/json; v=2; charset=utf-8` matches `application/json;v=2` before `application/json`. It cannot match `application/json;v=1`.
+
+## Read multipart responses
+
+If any operation declares a `multipart/form-data` response with an object schema, install the parser in the application that uses the client.
+
+```sh
+npm install @remix-run/multipart-parser@^1.1.3
+```
+
+Read the fields from `body.data`. A declared array always yields an array, even for one part. Parts stay in wire order. Raw binary fields return a `Blob` or a `File` when a filename is present. The client decodes JSON parts by their media type and checks text against the declared scalar type. For example, `false` becomes a boolean only for a boolean field. The request's `encoding` settings do not apply to responses.
+
+A malformed message, a duplicate scalar field or a parser limit produces an `invalid` body. The [parser](https://github.com/remix-run/remix/tree/main/packages/multipart-parser) defaults to 2 MiB per part, 8 KiB per header block, 1,000 parts and 41 MiB of part content in total.
+
+Without a response schema, the client uses [Fetch](https://fetch.spec.whatwg.org/#dom-body-formdata) and returns `FormData`. Uploads and schema-free responses need no extra package.
+
+## Read server-sent events
+
+Declare `text/event-stream` explicitly to receive an async iterable when the headers arrive. A `text/*` wildcard reads the response as text. For a `watch` operation tagged `updates`, this loop reads the first event and closes the stream.
+
+```ts
+const reply = await client.updates.watch();
+if (
+  reply.match === "200" &&
+  reply.body.kind === "decoded" &&
+  reply.body.contentType === "text/event-stream"
+) {
+  for await (const event of reply.body.data) {
+    console.log(event.id, event.event, event.data);
+    break;
+  }
+}
+```
+
+Each event has an `event` name (default `"message"`), the latest `id` and its `data`. A string schema or an omitted schema gives you text. For an object payload, declare the schema of one event under `text/event-stream`. The client decodes the joined data lines as JSON and validates each event.
+
+Handle read, parse and validation errors around the `for await` loop. They occur after the initial request has resolved. Breaking out of the loop or aborting the call releases the stream. The client does not reconnect automatically.
+
+## Handle a cancelled call
+
+Use the signal and its reason to distinguish a timeout from another failure. This example uses the [Pets client](/requests) and `petName` above.
+
+```ts
+const signal = AbortSignal.timeout(5_000);
+
+try {
+  const reply = await client.pets.getPet({ path: { id: 42 } }, { signal });
+  console.log(petName(reply));
+} catch (error) {
+  if (!signal.aborted || error !== signal.reason) throw error;
+  console.log("The request timed out");
+}
+```

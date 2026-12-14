@@ -1,0 +1,165 @@
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import site from "../../docs/docs.json" with { type: "json" };
+import { temporaryClientDirectory } from "../temporary.ts";
+import { runCli, runExample } from "./process.ts";
+
+const page = async (name: string) =>
+  await readFile(join("docs", `${name}.mdx`), "utf-8");
+
+function snippet(source: string, fence: string) {
+  const start = `\`\`\`${fence}\n`;
+  const index = source.indexOf(start);
+  const end = source.indexOf("\n```", index + start.length);
+
+  if (index === -1 || end === -1) {
+    throw new Error(`Missing example ${fence}`);
+  }
+
+  return source.slice(index + start.length, end);
+}
+
+describe("Docs7 examples", () => {
+  it("documents every CLI option in the README and the linked guide (#1638)", async () => {
+    const readme = await readFile("README.md", "utf-8");
+    expect(readme).toContain("](docs/cli.mdx)");
+
+    const { stdout } = await runCli(process.cwd(), "generate", "--help");
+    const flags = stdout.match(/--[a-z-]+/gu) ?? [];
+    expect(flags).toContain("--path");
+
+    for (const guide of [readme, await page("cli")]) {
+      const options = guide.match(/^\|[^|]+/gmu)?.join("\n");
+
+      for (const flag of flags) {
+        expect(options).toContain(`\`${flag}\``);
+      }
+    }
+  });
+
+  it("Docs7 lists each guide once and internal links resolve", async () => {
+    const pages = site.navigation.groups.flatMap((group) => group.pages);
+    const files = await readdir("docs");
+    expect(pages.map((name) => `${name}.mdx`).toSorted()).toStrictEqual(
+      files.filter((name) => name.endsWith(".mdx")).toSorted()
+    );
+
+    for (const name of pages) {
+      const source = await page(name);
+      expect(source).toMatch(/^---\ntitle: "[^"]+"/u);
+
+      for (const link of source.matchAll(/\]\(\/(?<route>[^)#]*)/gu)) {
+        const route = link.groups?.["route"] ?? "";
+        expect(pages).toContain(route === "" ? "index" : route);
+      }
+    }
+  });
+
+  it("runs the documented multipart upload", async () => {
+    const requests = await page("requests");
+    const section = requests.slice(requests.indexOf("## Upload files"));
+    const body = snippet(section, "yaml").replaceAll(/^/gmu, "      ");
+    const cwd = await temporaryClientDirectory();
+    await writeFile(
+      join(cwd, "upload.yaml"),
+      `
+openapi: 3.1.2
+info: { title: Upload, version: "1" }
+paths:
+  /files:
+    post:
+      operationId: upload
+${body}
+      responses:
+        "204": { description: Uploaded }
+`
+    );
+    await runCli(cwd, "generate", "-p", "upload.yaml");
+
+    const { stdout } = await runExample(
+      cwd,
+      `
+      import {createClient} from "./generated/index.ts";
+      const front = new File(["front"],"front.png");
+      const back = new File(["back"],"back.png");
+      const client = createClient({baseUrl:"https://example.test",fetch:async request=>{
+        const fields=await request.formData();
+        const files=fields.getAll("images").map(f=>[f.name,f.type]);
+        const data=await new Response(fields.get("metadata")).json();
+        console.log(JSON.stringify({files,data}));
+        return new Response(null,{status:204});
+      }});
+      ${snippet(section, "ts")}
+    `
+    );
+
+    expect(JSON.parse(stdout)).toStrictEqual({
+      files: [
+        ["front.png", "image/png"],
+        ["back.png", "image/png"],
+      ],
+      data: { caption: "Cover" },
+    });
+  });
+
+  it("the Docs7 quickstart generates a runnable client", async () => {
+    const guide = await page("index");
+
+    const command = guide
+      .split("\n")
+      .find((line) => line.startsWith("npx sta generate "));
+
+    if (command === undefined) {
+      throw new Error("Missing quickstart command");
+    }
+
+    const args = command.split(" ").slice(2);
+    const cwd = await temporaryClientDirectory();
+
+    const save = async (name: string, content: string) => {
+      await writeFile(join(cwd, name), content);
+    };
+
+    await save("pets.yaml", snippet(guide, "yaml pets.yaml"));
+    await runCli(cwd, ...args);
+
+    const { stdout: output } = await runExample(
+      cwd,
+      snippet(guide, "ts demo.ts")
+    );
+
+    expect(output.trim()).toBe(snippet(guide, "text"));
+
+    const validation = await runExample(
+      cwd,
+      snippet(await page("cli"), "ts validate.ts")
+    );
+
+    expect(validation.stdout.trim()).toBe("Tama\nfalse");
+
+    const contracts = await readFile(
+      join(cwd, "generated/contracts.ts"),
+      "utf-8"
+    );
+
+    expect(contracts).toContain("GetPetInput");
+    expect(contracts).toContain("GetPetResult");
+
+    const plugin = snippet(
+      await page("plugins"),
+      "ts swagger-typescript-api.config.ts"
+    );
+
+    await save("swagger-typescript-api.config.ts", plugin);
+    await runCli(cwd, "generate");
+
+    const routes = await readFile(join(cwd, "generated/routes.json"), "utf-8");
+
+    expect(JSON.parse(routes)).toStrictEqual([
+      { method: "get", path: "/pets/{id}" },
+    ]);
+  });
+});

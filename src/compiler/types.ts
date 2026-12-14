@@ -1,0 +1,218 @@
+import { isRecord, isString } from "../input/values.ts";
+import type { JsonValue, NodeRef } from "../ir.ts";
+
+export interface Field {
+  name: string;
+  required: boolean;
+  type: Expr;
+  docs?: string;
+}
+
+export interface Member {
+  value: JsonValue;
+  int64?: boolean;
+  index: number;
+  label: string;
+  description: string;
+}
+
+export interface EnumMember extends Member {
+  value: string | number;
+}
+
+export interface Enumeration {
+  kind: "enum";
+  members: EnumMember[];
+  nullable: boolean;
+}
+
+export type Scalar =
+  | "string"
+  | "number"
+  | "integer"
+  | "int64"
+  | "boolean"
+  | "unknown"
+  | "Blob";
+
+export type StringRule =
+  | { kind: "minLength" | "maxLength"; value: number }
+  | { kind: "regex"; value: string };
+
+export interface NumberRule {
+  kind: "gt" | "gte" | "lt" | "lte" | "multipleOf";
+  value: number;
+}
+
+export type Constraint =
+  | { kind: "string"; rules: StringRule[] }
+  | { kind: "number"; rules: NumberRule[] }
+  | ArrayBounds
+  | { kind: "not" | "wire"; schema: Expr };
+
+export interface ArrayBounds {
+  kind: "array";
+  min: number;
+  max?: number;
+}
+
+export interface ArrayExpr extends ArrayBounds {
+  prefix: Expr[];
+  item: Expr;
+}
+
+// Only the TypeScript projection limits how many repeated items to spell out.
+export function tupleLength({ prefix, min, max }: ArrayExpr) {
+  const limit = Math.max(128, prefix.length);
+
+  return max !== undefined && max <= limit
+    ? max
+    : Math.min(limit, Math.max(min, prefix.length));
+}
+
+export type Expr =
+  | Scalar
+  | "never"
+  | { kind: "checked"; type: Expr; constraint: Constraint }
+  | { kind: "literal"; value: JsonValue; docs?: string; int64?: boolean }
+  | { kind: "ref"; id: string }
+  | { kind: "mapped"; id?: string; wire: Scalar }
+  | ArrayExpr
+  | { kind: "object"; fields: Field[]; index?: Expr; additional?: Expr }
+  | { kind: "union" | "intersection" | "oneOf"; members: Expr[] };
+
+export const isEnumeration = (expr: Expr | Enumeration): expr is Enumeration =>
+  !isString(expr) && expr.kind === "enum";
+
+export interface Declaration {
+  id: string;
+  node: NodeRef;
+  suggested: string;
+  exact: boolean;
+  output: Expr | Enumeration;
+  input: Expr | Enumeration;
+}
+
+export interface External {
+  from: string;
+  name: string;
+}
+
+export const getString = (value: JsonValue | undefined): string =>
+  isString(value) ? value : "";
+
+export const annotation = (value: JsonValue | undefined): string => {
+  if (!isRecord(value)) {
+    return "";
+  }
+
+  return [
+    getString(value["title"]),
+    getString(value["description"]),
+    value["deprecated"] === true ? "@deprecated" : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+};
+
+export const literal = (value: JsonValue): Expr => ({ kind: "literal", value });
+
+export const union = (expressions: Expr[]): Expr => {
+  const members = expressions.filter((value) => value !== "never");
+
+  if (members.includes("unknown")) {
+    return "unknown";
+  }
+
+  if (members.length < 2) {
+    return members[0] ?? "never";
+  }
+
+  return { kind: "union", members };
+};
+
+export const intersect = (expressions: Expr[]): Expr => {
+  const members = expressions.filter((value) => value !== "unknown");
+
+  if (members.includes("never")) {
+    return "never";
+  }
+
+  if (members.length < 2) {
+    return members[0] ?? "unknown";
+  }
+
+  return { kind: "intersection", members };
+};
+
+function nestedTypes(expr: Extract<Expr, { kind: "array" | "object" }>) {
+  switch (expr.kind) {
+    case "object": {
+      return [...expr.fields.map((field) => field.type), expr.index ?? "never"];
+    }
+
+    case "array": {
+      return [...expr.prefix, expr.item];
+    }
+
+    default: {
+      expr satisfies never;
+      throw new Error("Unknown container");
+    }
+  }
+}
+
+type Traversal = "all" | "aliases" | "types";
+
+export function references(
+  expr: Expr | Enumeration,
+  traversal: Traversal = "all"
+): string[] {
+  if (isString(expr)) {
+    return [];
+  }
+
+  const visit = (child: Expr) => references(child, traversal);
+
+  switch (expr.kind) {
+    case "mapped":
+    case "ref": {
+      return expr.id === undefined ? [] : [expr.id];
+    }
+
+    case "checked": {
+      const refs = visit(expr.type);
+
+      if (traversal !== "types" && "schema" in expr.constraint) {
+        refs.push(...visit(expr.constraint.schema));
+      }
+
+      return refs;
+    }
+
+    case "oneOf":
+    case "intersection":
+    case "union": {
+      return expr.members.flatMap(visit);
+    }
+
+    case "object":
+    case "array": {
+      if (traversal === "aliases") {
+        return [];
+      }
+
+      return nestedTypes(expr).flatMap(visit);
+    }
+
+    case "enum":
+    case "literal": {
+      return [];
+    }
+
+    default: {
+      expr satisfies never;
+      throw new Error("Unknown schema expression");
+    }
+  }
+}

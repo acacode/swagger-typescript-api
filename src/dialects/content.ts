@@ -1,0 +1,275 @@
+import { isString, list, strings } from "../input/values.ts";
+import { GenerationError } from "../ir.ts";
+import type {
+  Graph,
+  Media,
+  NodeRef,
+  Operation,
+  Raw,
+  Report,
+  ResponseInfo,
+} from "../ir.ts";
+import { isBinaryMediaType, mediaType } from "../runtime/fetch.ts";
+import { fields, isResponseKey } from "./positions.ts";
+
+export const description = ({ description: text }: Raw) =>
+  isString(text) ? { description: text } : {};
+
+export const follow = (graph: Graph, entry: NodeRef, section: string) => {
+  let node = entry;
+  let data = fields(node);
+  let local: Raw | undefined;
+
+  while (isString(data["$ref"])) {
+    if (graph.dialect === "3.1" && isString(data["description"])) {
+      local ??= data;
+    }
+
+    node = graph.resolve(node, data["$ref"], section);
+    data = fields(node);
+  }
+
+  return { node, ...description(local ?? data) };
+};
+
+export const mediaTypes = (
+  graph: Graph,
+  operation: NodeRef,
+  key: "consumes" | "produces",
+  fallback: string
+) => {
+  const choices = strings(fields(operation)[key] ?? fields(graph.root)[key]);
+
+  return choices.length > 0 ? choices : [fallback];
+};
+
+const hasBinaryFormat = (schema: Raw) =>
+  schema["type"] === "file" ||
+  schema["format"] === "binary" ||
+  schema["format"] === "file";
+
+export const media = (graph: Graph, type: string, schema?: NodeRef): Media => {
+  const data = schema ? fields(follow(graph, schema, "schemas").node) : {};
+  const binary = hasBinaryFormat(data) || isBinaryMediaType(type);
+
+  return { type, ...(schema && { schema }), ...(binary && { binary }) };
+};
+
+const containerKeywords = [
+  "properties",
+  "additionalProperties",
+  "propertyNames",
+  "items",
+  "prefixItems",
+  "required",
+];
+
+const declaresJson = (schema: Raw) => {
+  const { type, const: value } = schema;
+  const types = isString(type) ? [type] : strings(type);
+
+  if (types.length) {
+    return types.some((name) => name !== "string");
+  }
+
+  return (
+    (value !== undefined && !isString(value)) ||
+    list(schema["enum"]).some((member) => !isString(member)) ||
+    containerKeywords.some((key) => schema[key] !== undefined)
+  );
+};
+
+const jsonEvents = (graph: Graph, schema: NodeRef) => {
+  const queue = [schema];
+  const seen = new Set<string>();
+
+  for (const node of queue) {
+    if (seen.has(node.id)) {
+      continue;
+    }
+
+    seen.add(node.id);
+    const data = fields(node);
+    const ref = data["$ref"];
+
+    if (isString(ref)) {
+      queue.push(graph.resolve(node, ref));
+    }
+
+    const keywords = graph.dialect === "3.1" || !isString(ref) ? data : {};
+
+    if (declaresJson(keywords)) {
+      return true;
+    }
+
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      for (const index of list(keywords[key]).keys()) {
+        queue.push(graph.child(node, key, index));
+      }
+    }
+  }
+
+  return false;
+};
+
+const responseMedia = (graph: Graph, item: Media): Media => {
+  if (mediaType(item.type) !== "text/event-stream") {
+    return item;
+  }
+
+  const { type, schema } = item;
+
+  if (!schema || item.binary === true) {
+    return { type, events: "text" };
+  }
+
+  if (schema.value !== false && !Object.keys(fields(schema)).length) {
+    return { type, events: "text" };
+  }
+
+  return { type, schema, events: jsonEvents(graph, schema) ? "json" : "text" };
+};
+
+const contentOf = (graph: Graph, node: NodeRef, request = false) => {
+  const content = graph.child(node, "content");
+
+  return Object.keys(fields(content)).map((type) => {
+    const entry = graph.child(content, type);
+    const schema = graph.child(entry, "schema");
+
+    if (request && mediaType(type) === "multipart/form-data") {
+      if (schema.value === undefined) {
+        throw new GenerationError(
+          "INPUT_MULTIPART",
+          "A multipart request needs an object schema.",
+          entry.location
+        );
+      }
+
+      return { type, schema, encoding: graph.child(entry, "encoding") };
+    }
+
+    return media(graph, type, schema.value === undefined ? undefined : schema);
+  });
+};
+
+export const requestBody = (
+  graph: Graph,
+  operation: NodeRef
+): Operation["body"] => {
+  const request = graph.child(operation, "requestBody");
+
+  if (request.value === undefined) {
+    return undefined;
+  }
+
+  const { node, ...docs } = follow(graph, request, "requestBodies");
+  const content = contentOf(graph, node, true);
+
+  if (!content.length) {
+    throw new GenerationError(
+      "INPUT_BODY",
+      "A request body needs at least one media type.",
+      node.location
+    );
+  }
+
+  return {
+    required: fields(node)["required"] === true,
+    content,
+    ...docs,
+  };
+};
+
+const swaggerResponse = (graph: Graph, operation: NodeRef, node: NodeRef) => {
+  const schema = graph.child(node, "schema");
+
+  if (schema.value === undefined) {
+    return [];
+  }
+
+  const data = fields(follow(graph, schema, "schemas").node);
+
+  const fallback = hasBinaryFormat(data)
+    ? "application/octet-stream"
+    : "application/json";
+
+  return mediaTypes(graph, operation, "produces", fallback).map((type) =>
+    media(graph, type, schema)
+  );
+};
+
+const responseContent = (
+  graph: Graph,
+  operation: NodeRef,
+  node: NodeRef,
+  report: Report
+) => {
+  const { schema, content } = fields(node);
+
+  if (
+    schema !== undefined &&
+    (content !== undefined || graph.dialect !== "2.0")
+  ) {
+    throw new GenerationError(
+      "INPUT_MIXED",
+      "A Swagger response schema conflicts with the OpenAPI response definition.",
+      node.location
+    );
+  }
+
+  if (graph.dialect === "2.0") {
+    if (content === undefined) {
+      return swaggerResponse(graph, operation, node);
+    }
+
+    report({
+      code: "INPUT_LEGACY",
+      severity: "warning",
+      message: "Using OpenAPI response content in a Swagger document.",
+      source: node.location,
+    });
+  }
+
+  return contentOf(graph, node);
+};
+
+export const responses = (
+  graph: Graph,
+  operation: NodeRef,
+  report: Report
+): ResponseInfo[] => {
+  const group = graph.child(operation, "responses");
+
+  const result: ResponseInfo[] = [];
+
+  for (const status of Object.keys(fields(group))) {
+    if (status.startsWith("x-")) {
+      continue;
+    }
+
+    const entry = graph.child(group, status);
+
+    if (!isResponseKey(status)) {
+      throw new GenerationError(
+        "INPUT_STATUS",
+        "Expected an HTTP status, status range or default.",
+        entry.location
+      );
+    }
+
+    const { node, ...docs } = follow(graph, entry, "responses");
+    const links = Object.keys(fields(graph.child(node, "links")));
+
+    result.push({
+      status,
+      ...docs,
+      content: responseContent(graph, operation, node, report).map((item) =>
+        responseMedia(graph, item)
+      ),
+      ...(links.length && { links }),
+    });
+  }
+
+  return result;
+};

@@ -1,0 +1,260 @@
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, readdir, writeFile, cp } from "node:fs/promises";
+import { join, dirname } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import metadata from "../../package.json" with { type: "json" };
+import { temporaryDirectory } from "../temporary.ts";
+
+const npm = join(dirname(process.execPath), "npm");
+
+function install(cwd: string, dependency: string) {
+  execFileSync(
+    npm,
+    [
+      "install",
+      "--no-fund",
+      "--no-audit",
+      "--prefer-offline",
+      "--ignore-scripts",
+      dependency,
+    ],
+    { cwd }
+  );
+}
+
+const spec = {
+  openapi: "3.0.3",
+  info: { title: "Test", version: "1" },
+  paths: {
+    "/files": {
+      post: {
+        operationId: "upload",
+        requestBody: {
+          required: true,
+          content: {
+            "multipart/form-data": {
+              schema: {
+                type: "object",
+                required: ["files"],
+                properties: {
+                  files: {
+                    type: "array",
+                    items: { type: "string", format: "binary" },
+                  },
+                },
+              },
+            },
+          },
+        },
+        responses: { "204": { description: "Sent" } },
+      },
+    },
+  },
+};
+
+const smoke = [
+  'import assert from "node:assert/strict";',
+  'import {createRequire} from "node:module";',
+  'import {generateApi} from "swagger-typescript-api";',
+  'import pkg from "swagger-typescript-api/package.json" with {type:"json"};',
+  `assert.equal(pkg.version,${JSON.stringify(metadata.version)});`,
+  'const result=await generateApi({source:{kind:"file",path:"schema.json"}});',
+  "assert.equal(result.ok,true,JSON.stringify(result.diagnostics));",
+  "const require=createRequire(import.meta.url);",
+  'for (const entry of [pkg.name, pkg.name+"/cli"]) {',
+  '  assert.throws(()=>require.resolve(entry),{code:"ERR_PACKAGE_PATH_NOT_EXPORTED"});',
+  "}",
+].join("\n");
+
+const multipart = [
+  'import assert from "node:assert/strict";',
+  'import {createClient} from "./lib/index.js";',
+  "let sent=false;",
+  'const api=createClient({baseUrl:"https://example.test", fetch:async request=>{',
+  '  assert.equal(request.url,"https://example.test/files");',
+  "  const body=await request.text();",
+  '  assert.ok(body.includes(\'name="files"; filename="blob"\\r\\nContent-Type: text/plain\\r\\n\\r\\nfirst\'),body);',
+  '  assert.ok(body.includes(\'name="files"; filename="test.txt"\\r\\nContent-Type: text/plain\\r\\n\\r\\nsecond\'),body);',
+  "  sent=true;return new Response(null,{status:204});",
+  "}});",
+  'const reply=await api.files.upload({body:{files:[new Blob(["first"],{type:"text/plain"}),new File(["second"],"test.txt",{type:"text/plain"})]}});',
+  'assert.ok(sent);assert.equal(reply.match,"204");assert.equal(reply.body.kind,"empty");',
+].join("\n");
+
+describe("npm package", () => {
+  it(
+    "the published ESM package works in an isolated Node project",
+    { timeout: 120_000 },
+    async () => {
+      const root = await temporaryDirectory();
+      const cwd = join(root, "consumer");
+      execFileSync(npm, [
+        "pack",
+        "--silent",
+        "--ignore-scripts",
+        "--pack-destination",
+        root,
+      ]);
+      const archive = join(root, `${metadata.name}-${metadata.version}.tgz`);
+
+      execFileSync("./node_modules/.bin/publint", ["--strict", archive], {
+        stdio: "inherit",
+      });
+      execFileSync(
+        "./node_modules/.bin/attw",
+        [
+          "--profile",
+          "esm-only",
+          "--no-definitely-typed",
+          "--format",
+          "table",
+          archive,
+        ],
+        { stdio: "inherit" }
+      );
+
+      await mkdir(cwd);
+
+      const save = async (name: string, text: string) => {
+        await writeFile(join(cwd, name), text);
+      };
+
+      await save("package.json", '{"private":true,"type":"module"}');
+      await save("schema.json", JSON.stringify(spec));
+      install(cwd, archive);
+
+      const files = await readdir(
+        join(cwd, "node_modules", metadata.name, "dist"),
+        { recursive: true }
+      );
+
+      expect(
+        files.filter((file) => /\.[cm][jt]s(?:\.map)?$/u.test(file))
+      ).toStrictEqual([]);
+      expect(
+        files.filter((file) => file !== "src" && !file.startsWith("src/"))
+      ).toStrictEqual([]);
+      await cp("tests/pack/consumer.ts", join(cwd, "consumer.ts"));
+      await save(
+        "tsconfig.json",
+        JSON.stringify({
+          compilerOptions: {
+            target: "ES2022",
+            module: "NodeNext",
+            noEmit: true,
+            verbatimModuleSyntax: true,
+            erasableSyntaxOnly: true,
+            exactOptionalPropertyTypes: true,
+            noPropertyAccessFromIndexSignature: true,
+            noUncheckedIndexedAccess: true,
+          },
+        })
+      );
+      const tsc = join(cwd, "node_modules/typescript/bin/tsc");
+      execFileSync(process.execPath, [tsc], { cwd });
+      execFileSync(process.execPath, ["--input-type=module", "-e", smoke], {
+        cwd,
+      });
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          'import "swagger-typescript-api/cli"',
+          "--",
+          "generate",
+          "--help",
+        ],
+        { cwd }
+      );
+
+      for (const name of Object.keys(metadata.bin)) {
+        const bin = join(cwd, "node_modules", ".bin", name);
+
+        const version = execFileSync(bin, ["--version"], {
+          cwd,
+          encoding: "utf-8",
+        });
+
+        expect(version.trim()).toBe(metadata.version);
+        execFileSync(bin, ["generate", "-p", "schema.json", "-o", name], {
+          cwd,
+        });
+      }
+
+      const read = async (dir: string) =>
+        await readFile(join(cwd, dir, "index.ts"), "utf-8");
+
+      await expect(read("sta")).resolves.toBe(await read(metadata.name));
+      await cp(join(cwd, "sta"), join(root, "sdk"), { recursive: true });
+      await writeFile(join(root, "package.json"), '{"type":"module"}');
+      install(root, `zod@${metadata.peerDependencies.zod}`);
+
+      function compileClient() {
+        execFileSync(
+          process.execPath,
+          [
+            tsc,
+            "--module",
+            "NodeNext",
+            "--rewriteRelativeImportExtensions",
+            "--outDir",
+            "lib",
+            "sdk/index.ts",
+          ],
+          { cwd: root }
+        );
+      }
+
+      compileClient();
+      execFileSync(process.execPath, ["--input-type=module", "-e", multipart], {
+        cwd: root,
+      });
+
+      const { post } = spec.paths["/files"];
+
+      const response = {
+        description: "Uploaded",
+        content: post.requestBody.content,
+      };
+
+      const echo = { ...post, responses: { 200: response } };
+      await save(
+        "schema.json",
+        JSON.stringify({ ...spec, paths: { "/files": { post: echo } } })
+      );
+      const cli = join(cwd, "node_modules", ".bin", "sta");
+      execFileSync(
+        cli,
+        ["generate", "-p", "schema.json", "-o", join(root, "sdk")],
+        { cwd }
+      );
+      const parser = "@remix-run/multipart-parser";
+      install(root, `${parser}@${metadata.peerDependencies[parser]}`);
+      compileClient();
+      execFileSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `
+        import assert from "node:assert/strict";
+        import {createClient} from "./lib/index.js";
+        const api=createClient({baseUrl:"https://example.test",fetch:async request=>
+          new Response(request.body,{headers:request.headers})
+        });
+        const reply=await api.files.upload({body:{files:[new File(["file"],"a.txt")]}});
+        assert.equal(reply.body.kind,"decoded");
+        const {files}=reply.body.data;
+        assert.equal(files.length,1);
+        assert.equal(files[0].name,"a.txt");
+        assert.equal(await files[0].text(),"file");
+      `,
+        ],
+        { cwd: root }
+      );
+    }
+  );
+});

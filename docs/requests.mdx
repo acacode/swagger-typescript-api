@@ -1,0 +1,147 @@
+---
+title: "Send a request"
+sidebarTitle: "Requests and authentication"
+description: "Choose a server, pass typed inputs, send credentials and cancel a request."
+---
+
+Import `createClient` from the generated entry point. The [quickstart](/) generates a `pets` group with a `getPet` method.
+
+```ts
+import { createClient, type GetPetInput } from "./generated/index.ts";
+
+const client = createClient({ baseUrl: "https://pets.example.com" });
+const input: GetPetInput = { path: { id: 42 } };
+const reply = await client.pets.getPet(input, {
+  signal: AbortSignal.timeout(5_000),
+});
+```
+
+Set `baseUrl` to an absolute HTTP(S) URL to override the server. Otherwise, the client uses the first applicable OpenAPI server, checking the operation, path, then document. For local documents with relative server URLs, supply `baseUrl`.
+
+For Swagger 2.0, the client uses `host`, `schemes`, and `basePath`. Without `host`, the generated path already includes `basePath`. Omit that prefix from `baseUrl`.
+
+## Pass parameters by location
+
+Pass declared inputs in the first argument and a cancellation signal in the second. If every input is optional, call the method with no arguments or pass `{}` before the signal options.
+
+| OpenAPI location | Input field | Example                          |
+| ---------------- | ----------- | -------------------------------- |
+| Path             | `path`      | `{ id: 42 }`                     |
+| Query string     | `query`     | `{ limit: 10, archived: false }` |
+| Header           | `headers`   | `{ "X-Request-Id": "r123" }`     |
+| Cookie           | `cookies`   | `{ locale: "en-GB" }`            |
+| Request body     | `body`      | `{ name: "Tama" }`               |
+
+Pass raw path values so the client can encode them once. Query values such as `0`, `false` and the empty string are sent. The client omits undefined values and ordinary empty arrays.
+
+An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends a single JSON value. For example, `{ query: { q: [1, 2] } }` becomes `?q=%5B1%2C2%5D`, and an empty array becomes `?q=%5B%5D`. A regular array parameter with the default OpenAPI 3 form encoding sends `?q=1&q=2`. A [plugin](/plugins#encode-one-query-parameter-as-json) can override the encoding for a specific operation.
+
+## Send a body
+
+For a single media type, pass `body`. If the operation accepts several, include `contentType`. For example, choose JSON for an `importPets` operation that accepts JSON or plain text.
+
+```ts
+await client.pets.importPets({
+  contentType: "application/json",
+  body: [{ name: "Tama" }],
+});
+```
+
+If the body is optional, omit both fields to send no body. JSON `null` is a value when the schema permits it.
+
+## Upload files
+
+Pass a plain object for `multipart/form-data`. Use `File` to supply a filename or `Blob` for raw bytes. Let Fetch set the multipart boundary. A prebuilt `FormData` cannot preserve the original types for validation.
+
+For example, this OpenAPI 3.1 request accepts several PNG files and a JSON object.
+
+```yaml
+requestBody:
+  required: true
+  content:
+    multipart/form-data:
+      schema:
+        type: object
+        required: [images, metadata]
+        properties:
+          images:
+            type: array
+            minItems: 1
+            items: {}
+          metadata:
+            type: object
+            properties:
+              caption: { type: string }
+      encoding:
+        images: { contentType: image/png }
+```
+
+```ts
+await client.files.upload({
+  body: { images: [front, back], metadata: { caption: "Cover" } },
+});
+```
+
+Both files use the name `images`. The `metadata` part has type `application/json`. Declare files as separate fields. JSON cannot contain a `Blob`. To embed bytes in a JSON object, declare an encoded string and supply the encoded text.
+
+| Specification | Raw file schema | Arrays |
+| --- | --- | --- |
+| [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object) | `in: formData` with `type: file` | `collectionFormat` defaults to `csv`. Use `multi` for repeated names. |
+| [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.4.html#encoding-object) | `type: string` with `format: binary` | One part per item under the same name |
+| [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#encoding-object) | Omit `type`, as in `items: {}` above | Repeated names by default. Explicit `style`, `explode` or `allowReserved` selects query-style serialisation without percent-encoding. |
+
+In OpenAPI 3.1 a `string` stays text even when it has a `contentMediaType`. Set `encoding.<field>.contentType` to specify a part's media type. For a range such as `image/*`, supply a matching `Blob.type`.
+
+Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. An empty array cannot produce any repeated parts. Omit the field or send a non-empty array. Unsupported encodings produce [a diagnostic](/troubleshooting#the-cli-reports-a-warning-or-error).
+
+## Send large integers and dates
+
+Use `bigint` for `type: integer` with `format: int64`. For example, pass `{ id: 9223372036854775807n }` in a JSON body. The request contains an unquoted decimal number. Other integer fields use `number`.
+
+For lossless JSON, the runtime must support the source text argument of the [`JSON.parse` reviver](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse) and [`JSON.rawJSON`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/rawJSON). If you supply a custom Fetch implementation, pass through the original response bytes. Calling `response.json()` first can round a large number before the client sees it.
+
+Pass `date` and `date-time` as [RFC 3339 strings](https://www.rfc-editor.org/rfc/rfc3339.html#section-5.6). Your application and server are responsible for format compliance. The client preserves the original string. A calendar date has no time zone and a JavaScript `Date` cannot represent every valid timestamp, including leap seconds and fractions finer than milliseconds.
+
+## Handle invalid input
+
+Before calling `authorize` or Fetch, the client checks the declared parameters and the body for the selected media type. Pass values in their declared types. For example, use `42` for an integer path parameter. The client rejects `"42"` even though both values would produce the same URL.
+
+Missing required values and schema mismatches reject the promise with a `TypeError`. For a schema mismatch, the error's `cause` contains the Zod issues and their field paths. Validation preserves extra properties in JSON bodies unless the schema restricts them. The client reads only declared parameters from your input.
+
+## Authenticate requests
+
+For an operation secured by `bearerAuth`, return credentials under that exact scheme name. To authenticate a specification download, use [source headers](/references#read-a-protected-specification) instead.
+
+```ts
+import { createClient } from "./generated/index.ts";
+
+export function signedClient(token: string) {
+  return createClient({
+    baseUrl: "https://pets.example.com",
+    authorize: () => ({
+      bearerAuth: { headers: { Authorization: `Bearer ${token}` } },
+    }),
+  });
+}
+```
+
+`authorize` receives `operationId`, `method`, `url`, and the effective `security` requirements. It can return credentials or a promise. Each scheme can supply `headers`, `query`, or `cookies`.
+
+The client uses the first alternative with credentials for every scheme in it. An empty requirement (`{}`) permits anonymous access if no alternative is complete. Otherwise, missing credentials reject the call. An operation with `security: []` skips `authorize`.
+
+If parameters or credentials set cookies, provide `applyCookies(url, cookies, headers)` to apply them in your environment. Without a handler, the call rejects before Fetch.
+
+If your API needs a common header on every call, supply a Fetch wrapper. Preserve the incoming request and its signal when forwarding it.
+
+```ts
+const client = createClient({
+  baseUrl: "https://pets.example.com",
+  fetch: (input, init) => {
+    const request = new Request(input, init);
+    request.headers.set("X-Client-Version", "1.0");
+    return globalThis.fetch(request);
+  },
+});
+```
+
+See [handling responses](/responses) for HTTP errors, decoding and cancellation.

@@ -1,0 +1,81 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import * as ts from "typescript/ast";
+import * as nodes from "typescript/ast/factory";
+import { API } from "typescript/async";
+import type { EmitContext } from "typescript/async";
+
+// Each generation owns the compiler process and its synthetic comments until emission finishes.
+const scope = new AsyncLocalStorage<{ api: API; emitContext: EmitContext }>();
+
+export function active() {
+  const ctx = scope.getStore();
+
+  if (!ctx) {
+    throw new Error("Missing compiler scope");
+  }
+
+  return ctx;
+}
+
+export async function withCompiler<T>(execute: () => Promise<T>) {
+  const api = new API();
+
+  try {
+    return await scope.run(
+      { api, emitContext: api.printer.createEmitContext() },
+      execute
+    );
+  } finally {
+    await api.close();
+  }
+}
+
+export async function print(node: ts.Node) {
+  const { api, emitContext } = active();
+
+  return await api.printer.printNode(node, { emitContext });
+}
+
+export function addSyntheticLeadingComment<T extends ts.Node>(
+  node: T,
+  kind: ts.CommentKind,
+  text: string,
+  newLine: boolean
+) {
+  active().emitContext.addSyntheticLeadingComment(
+    node,
+    kind,
+    text,
+    newLine,
+    false
+  );
+
+  return node;
+}
+
+const id = nodes.createIdentifier;
+
+export const factory = {
+  ...nodes,
+  createPropertySignature: nodes.createPropertySignatureDeclaration,
+  createIndexSignature: nodes.createIndexSignatureDeclaration,
+  createModifier: nodes.createToken,
+  createTrue: () => nodes.createKeywordExpression(ts.SyntaxKind.TrueKeyword),
+  createFalse: () => nodes.createKeywordExpression(ts.SyntaxKind.FalseKeyword),
+  createNull: () => nodes.createKeywordExpression(ts.SyntaxKind.NullKeyword),
+  createStringLiteral: (value: string) =>
+    nodes.createStringLiteral(value, ts.TokenFlags.None),
+  createNumericLiteral: (value: number) =>
+    nodes.createNumericLiteral(String(value), ts.TokenFlags.None),
+  createTypeReferenceNode: (name: string, params?: ts.TypeNode[]) =>
+    nodes.createTypeReferenceNode(id(name), params),
+  createPropertyAssignment: (name: ts.PropertyName, value: ts.Expression) =>
+    nodes.createPropertyAssignment(
+      undefined,
+      name,
+      undefined,
+      undefined,
+      value
+    ),
+};

@@ -1,0 +1,146 @@
+import { describe, expect, it } from "vitest";
+
+import { generateApi } from "../../src/index.ts";
+import { contents, doc, petApi, pets } from "../support.ts";
+
+describe("Plugin return values", () => {
+  it("keeps the plugin instance as the receiver of prototype methods", async () => {
+    class Example {
+      readonly name = "example";
+      readonly apiVersion = 1;
+      readonly #label = "stateful";
+
+      emitExtra() {
+        return [{ path: "extra.txt", content: this.#label }];
+      }
+    }
+
+    const result = await pets({ plugins: [new Example()] });
+    expect(contents(result, "extra.txt")).toBe("stateful");
+  });
+
+  it.each([
+    ["proposeName", 42, "PLUGIN_NAME"],
+    ["proposeName", "class", "PLUGIN_NAME"],
+    ["proposeName", "__proto__", "PLUGIN_NAME"],
+    ["mapScalar", "Blob", "PLUGIN_SCALAR"],
+    ["mapScalar", { name: "Bad Name", from: "ids" }, "PLUGIN_SCALAR"],
+    ["mapScalar", { name: "Id", from: "   " }, "PLUGIN_SCALAR"],
+    ["mapScalar", { name: "Id", from: "a\0b" }, "PLUGIN_SCALAR"],
+    ["emitExtra", "extra", "PLUGIN_ERROR"],
+    ["emitExtra", [{ path: "extra.ts", content: false }], "PLUGIN_ERROR"],
+    ["emitExtra", [{ path: 42, content: "" }], "PLUGIN_ERROR"],
+  ])("rejects %s returning %j with %s", async (hook, value, code) => {
+    const result = await generateApi({
+      source: doc(petApi),
+      plugins: [{ name: "example", apiVersion: 1, [hook]: () => value }],
+    });
+
+    const diagnostic = result.diagnostics.at(-1);
+    expect(diagnostic?.code).toBe(code);
+    expect(diagnostic?.message).toContain("example");
+    expect(result).not.toHaveProperty("files");
+  });
+
+  it.each([
+    ["method", "connect", "Invalid operation path or method"],
+    ["tags", [null], "Invalid operation ID or tags"],
+    ["parameters", null, "Invalid operation view"],
+    ["path", "/pets/{other}", "Invalid parameter transformation"],
+  ])("rejects an invalid operation %s", async (key, value, reason) => {
+    const result = await generateApi({
+      source: doc(petApi),
+      plugins: [
+        {
+          name: "example",
+          apiVersion: 1,
+          transformOperation: (op) => ({ ...op, [key]: value }),
+        },
+      ],
+    });
+
+    expect(result.diagnostics.at(-1)).toMatchObject({
+      code: "PLUGIN_ERROR",
+      message: `Plugin example failed. ${reason}`,
+    });
+    expect(result).not.toHaveProperty("files");
+  });
+});
+
+describe("Operation metadata", () => {
+  it.each([{ swagger: "2.0" }, { openapi: "3.1.0" }])(
+    "preserves frozen extension data and deprecation across transforms (#529, #321) %j",
+    async (version) => {
+      const labels = [{ scope: "internal" }];
+
+      const extensions = {
+        "x-route": { labels, ["__proto__"]: null },
+        "x-current": false,
+      };
+
+      const source = doc({
+        ...version,
+        paths: {
+          "/v1": {
+            get: { deprecated: true, operationId: "old", ...extensions },
+            post: { operationId: "current" },
+          },
+        },
+      });
+
+      const result = await pets({
+        source,
+        plugins: [
+          {
+            apiVersion: 1,
+            name: "change",
+            transformOperation(op) {
+              if (!op.deprecated) {
+                return op;
+              }
+
+              expect(op.extensions).toStrictEqual(extensions);
+              expect(Object.isFrozen(op.extensions)).toBeTruthy();
+              const route = op.extensions["x-route"];
+              expect(Object.isFrozen(route)).toBeTruthy();
+              expect(route).not.toBe(extensions["x-route"]);
+              expect(Reflect.set(op.extensions, "x-current", true)).toBeFalsy();
+
+              return { ...op, operationId: "renamed" };
+            },
+            emitExtra({ operations }) {
+              const renamed = operations.find(
+                (op) => op.operationId === "renamed"
+              );
+
+              expect(renamed?.deprecated).toBeTruthy();
+              expect(
+                operations.find((op) => op.method === "post")
+              ).toMatchObject({ deprecated: false, extensions: {} });
+              expect(renamed?.extensions).toStrictEqual(extensions);
+              const route = renamed?.extensions["x-route"];
+
+              if (!(route instanceof Object) || !("labels" in route)) {
+                throw new Error("Missing labels");
+              }
+
+              const frozen = route["labels"];
+              expect(Object.isFrozen(frozen)).toBeTruthy();
+              expect(
+                Array.isArray(frozen) && Object.isFrozen(frozen[0])
+              ).toBeTruthy();
+
+              return [];
+            },
+          },
+        ],
+      });
+
+      expect(
+        result.files.some(({ content }) => content.includes("x-route"))
+      ).toBeFalsy();
+      expect(Object.isFrozen(labels)).toBeFalsy();
+      expect(Object.isFrozen(labels[0])).toBeFalsy();
+    }
+  );
+});

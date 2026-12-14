@@ -1,0 +1,35 @@
+{
+  "$schema": "https://context7.com/schema/docs7.json",
+  "name": "Swagger TypeScript API",
+  "description": "Generate a Fetch client or TypeScript contracts from Swagger and OpenAPI.",
+  "colors": {
+    "primary": "#087564",
+    "light": "#35D1AD",
+    "dark": "#075D51"
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "GitHub",
+        "href": "https://github.com/acacode/swagger-typescript-api"
+      },
+      {
+        "label": "Discussions",
+        "href": "https://github.com/acacode/swagger-typescript-api/discussions"
+      }
+    ]
+  },
+  "navigation": {
+    "groups": [
+      { "group": "Get started", "pages": ["index", "migration"] },
+      {
+        "group": "Generate code",
+        "pages": ["cli", "library", "references", "plugins"]
+      },
+      {
+        "group": "Use the client",
+        "pages": ["requests", "responses", "troubleshooting"]
+      }
+    ]
+  }
+}

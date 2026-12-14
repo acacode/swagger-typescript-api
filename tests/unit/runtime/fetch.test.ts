@@ -1,0 +1,1097 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
+
+import { parseMultipartStream } from "@remix-run/multipart-parser";
+import { describe, expect, it, vi } from "vitest";
+import * as z from "zod/mini";
+
+import type {
+  ClientOptions,
+  Decoded,
+  HttpCase,
+  RequestPlan,
+} from "../../../src/runtime/fetch.ts";
+import { request } from "../../../src/runtime/fetch.ts";
+
+const operation: RequestPlan = {
+  method: "get",
+  path: "/search",
+  operationId: "search",
+  server: "https://example.test/api/",
+  parameters: [],
+  security: [],
+  responses: [],
+};
+
+const usingFetch =
+  (handle: (message: Request) => Response | Promise<Response>) =>
+  async (message: RequestInfo | URL) => {
+    if (!(message instanceof Request)) {
+      throw new TypeError("Expected a serialised Request");
+    }
+
+    return await handle(message);
+  };
+
+const capture = async (
+  changes: Partial<RequestPlan>,
+  input: Parameters<typeof request>[2],
+  options: ClientOptions = {}
+) => {
+  const sent: Request[] = [];
+
+  const fetch = usingFetch((message) => {
+    sent.push(message);
+
+    return new Response(null, { status: 204 });
+  });
+
+  await request({ ...options, fetch }, { ...operation, ...changes }, input);
+  const [message] = sent;
+
+  if (!message || sent.length !== 1) {
+    throw new Error("Expected exactly one request");
+  }
+
+  return message;
+};
+
+const download = async (
+  response: Response,
+  changes: Partial<RequestPlan> = {}
+) =>
+  await request<
+    HttpCase<
+      string | null,
+      number,
+      Decoded<string, unknown> | { kind: "empty" }
+    >
+  >(
+    { fetch: usingFetch(() => response) },
+    {
+      ...operation,
+      responses: [
+        { status: "default", media: [{ type: "*/*" }] },
+        { status: "4XX", media: [{ type: "text/plain" }] },
+        { status: "400", media: [{ type: "application/problem+json" }] },
+        { status: "200", media: [{ type: "application/pdf", binary: true }] },
+      ],
+      ...changes,
+    },
+    {}
+  );
+
+describe("Fetch client", () => {
+  it("accepts query interfaces without a string index signature", async () => {
+    interface Search {
+      count: number;
+    }
+
+    const query: Search = { count: 3 };
+
+    const message = await capture(
+      { parameters: [{ name: "count", in: "query", required: true }] },
+      { query }
+    );
+
+    expect(new URL(message.url).searchParams.get("count")).toBe("3");
+  });
+
+  it("serialises mixed query items without reading undeclared getters", async () => {
+    const query = {
+      tags: ["first", { toJSON: () => ({ id: 3 }) }, [0, false]],
+      get unused() {
+        throw new Error("Undeclared query property was read");
+      },
+    };
+
+    const message = await capture(
+      { parameters: [{ name: "tags", in: "query", required: true }] },
+      { query }
+    );
+
+    expect(new URL(message.url).searchParams.getAll("tags")).toStrictEqual([
+      "first",
+      '{"id":3}',
+      "[0,false]",
+    ]);
+  });
+
+  it("reads the declared property through a proxy and preserves gaps in header lists", async () => {
+    const values = ["first"];
+    values[2] = "third";
+
+    const headers = new Proxy({ "X-List": ["raw"] }, { get: () => values });
+
+    const message = await capture(
+      { parameters: [{ name: "X-List", in: "header", required: true }] },
+      { headers }
+    );
+
+    expect(message.headers.get("X-List")).toBe("first,,third");
+  });
+
+  it("encodes only declared path values and preserves the server prefix", async () => {
+    const message = await capture(
+      {
+        path: `/truck/{truck.id}/\${unknown}/{truck.id}.json`,
+        parameters: [{ in: "path", name: "truck.id", required: true }],
+      },
+      { path: { "truck.id": "a/b ?#%=!()" } }
+    );
+
+    expect(message.method).toBe("GET");
+    expect(message.url).toBe(
+      "https://example.test/api/truck/a%2Fb%20%3F%23%25%3D%21%28%29/$%7Bunknown%7D/a%2Fb%20%3F%23%25%3D%21%28%29.json"
+    );
+    await expect(capture({ server: "/v1" }, {})).rejects.toThrow(/baseUrl/u);
+
+    const overridden = await capture(
+      { server: "/v1" },
+      {},
+      { baseUrl: "https://override.test" }
+    );
+
+    expect(overridden.url).toBe("https://override.test/search");
+  });
+
+  it("query and form values omit undefined and empty arrays while preserving false, zero and empty strings", async () => {
+    const fields = {
+      first: [],
+      count: 0,
+      enabled: false,
+      search: "",
+      tags: ["a b", "x&y"],
+      last: [],
+      omitted: new Map<string, string>().get("value"),
+    };
+
+    const encoded = "count=0&enabled=false&search=&tags=a%20b&tags=x%26y";
+
+    const parameters = Object.keys(fields).map((name) => ({
+      name,
+      in: "query" as const,
+      required: false,
+    }));
+
+    const message = await capture(
+      {
+        parameters,
+        method: "post",
+        body: {
+          required: true,
+          media: [{ type: "application/x-www-form-urlencoded" }],
+        },
+      },
+      { query: fields, body: fields }
+    );
+
+    expect(message.url).toBe(`https://example.test/api/search?${encoded}`);
+    await expect(message.text()).resolves.toBe(encoded);
+    const empty = await capture({ parameters }, { query: { tags: [] } });
+    expect(empty.url).toBe("https://example.test/api/search");
+  });
+
+  it("honours matrix, label, simple, form, deep object, reserved and delimited parameters", async () => {
+    const message = await capture(
+      {
+        path: "/pets{ids}/{label}",
+        parameters: [
+          {
+            in: "path",
+            name: "ids",
+            required: true,
+            style: "matrix",
+            explode: true,
+          },
+          {
+            in: "path",
+            name: "label",
+            required: true,
+            style: "label",
+            explode: true,
+          },
+          { in: "header", name: "X-Filter", required: true, explode: true },
+          { in: "query", name: "colour", required: true, explode: false },
+          { in: "query", name: "filter", required: true, style: "deepObject" },
+          { in: "query", name: "tags", required: true, style: "pipeDelimited" },
+          {
+            in: "query",
+            name: "size",
+            required: true,
+            style: "spaceDelimited",
+          },
+          { in: "query", name: "tuple", required: true, style: "tabDelimited" },
+          { in: "query", name: "link", required: true, allowReserved: true },
+        ],
+      },
+      {
+        path: { ids: [1, "a/b"], label: { name: "x,y", count: 0 } },
+        headers: { "X-Filter": { low: 1, high: 3 } },
+        query: {
+          colour: { red: 0, blue: 1 },
+          filter: { active: true },
+          tags: [1, 2],
+          size: [3, 4],
+          tuple: [5, 6],
+          link: "https://a.test/1",
+        },
+      }
+    );
+
+    expect(message.url).toBe(
+      "https://example.test/api/pets;ids=1;ids=a%2Fb/.name=x%2Cy.count=0?colour=red,0,blue,1&filter%5Bactive%5D=true&tags=1|2&size=3%204&tuple=5%096&link=https://a.test/1"
+    );
+    expect(message.headers.get("X-Filter")).toBe("low=1,high=3");
+  });
+
+  it("keeps query delimiters inside allowReserved values", async () => {
+    const url = "https://a.test/a/b?first=A+B&second=C=D#part";
+
+    const message = await capture(
+      {
+        parameters: [
+          { in: "query", name: "url", required: true, allowReserved: true },
+        ],
+      },
+      { query: { url } }
+    );
+
+    const sent = new URL(message.url);
+    expect([...sent.searchParams]).toStrictEqual([["url", url]]);
+    expect(sent.search).toBe(
+      "?url=https://a.test/a/b?first%3DA%2BB%26second%3DC%3DD%23part"
+    );
+  });
+
+  it("requires declared inputs without consulting inherited object properties", async () => {
+    const plan = {
+      ...operation,
+      parameters: [{ in: "query" as const, name: "toString", required: true }],
+    };
+
+    await expect(capture(plan, { query: {} })).rejects.toThrow(/toString/u);
+    const message = await capture(plan, { query: { toString: false } });
+    expect(message.url).toMatch(/\?toString=false$/u);
+  });
+
+  it("distinguishes an absent body from JSON null", async () => {
+    const method = "post";
+
+    const plan = {
+      method,
+      body: { required: false, media: [{ type: "application/json" }] },
+    };
+
+    const empty = await capture(plan, {});
+    const present = await capture(plan, { body: null });
+    expect(empty.headers.has("content-type")).toBeFalsy();
+    await expect(present.text()).resolves.toBe("null");
+  });
+
+  const representations = {
+    method: "post",
+    body: {
+      required: true,
+      media: [
+        { type: "application/problem+json", validator: z.string() },
+        { type: "text/plain", validator: z.literal("x") },
+        { type: "application/octet-stream" },
+      ],
+    },
+  };
+
+  it("rejects invalid inputs before authorisation or Fetch with the validation cause", async () => {
+    const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>(
+      () => ({})
+    );
+
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      usingFetch(() => new Response())
+    );
+
+    const plan: RequestPlan = {
+      ...operation,
+      ...representations,
+      security: [{ key: [] }],
+      parameters: [
+        { in: "query", name: "count", required: false, validator: z.number() },
+      ],
+    };
+
+    await expect(
+      request({ authorize, fetch }, plan, { query: { count: "1" } })
+    ).rejects.toMatchObject({
+      name: "TypeError",
+      message: "Invalid query parameter count",
+      cause: { issues: [{ code: "invalid_type" }] },
+    });
+    await expect(
+      request({ authorize, fetch }, plan, {
+        contentType: "text/plain",
+        body: "wrong",
+      })
+    ).rejects.toMatchObject({
+      name: "TypeError",
+      message: "Invalid request body",
+      cause: { issues: [{ code: "invalid_value" }] },
+    });
+    expect(authorize).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps additional object properties on the wire after validation", async () => {
+    const validator = z.object({ id: z.number() });
+    const value = { id: 1, extra: true };
+
+    const message = await capture(
+      {
+        method: "post",
+        parameters: [
+          { in: "query", name: "filter", required: true, validator },
+        ],
+        body: {
+          required: true,
+          media: [{ type: "application/json", validator }],
+        },
+        security: [{ key: [] }],
+      },
+      { query: { filter: value }, body: value },
+      {
+        authorize: () => ({
+          key: { headers: { "Content-Type": "text/plain" } },
+        }),
+      }
+    );
+
+    expect(message.headers.get("content-type")).toBe("application/json");
+    expect(message.url).toContain("?id=1&extra=true");
+    await expect(message.json()).resolves.toStrictEqual(value);
+  });
+
+  it("sends validated fields in order and leaves the boundary to Fetch", async () => {
+    const validator = z.object({
+      files: z.array(z.instanceof(Blob)),
+      name: z.string(),
+      tags: z.array(z.string()),
+    });
+
+    const media = [
+      {
+        type: "multipart/form-data",
+        validator,
+        form: {
+          fields: {
+            files: { kind: "binary", repeated: true },
+            name: { kind: "string" },
+            tags: { kind: "string", repeated: true },
+          },
+        },
+      },
+    ] satisfies NonNullable<RequestPlan["body"]>["media"];
+
+    const plan = { method: "post", body: { required: true, media } };
+    const files = [new File(["one"], "a.txt"), new File(["two"], "b.txt")];
+    const body = { files, name: "", tags: ["a", "b"] };
+
+    const message = await capture(plan, { body });
+    expect(message.headers.get("content-type")).toMatch(
+      /^multipart\/form-data; boundary=/u
+    );
+    const form = await message.formData();
+    expect([...form]).toMatchObject([
+      ["files", { name: "a.txt" }],
+      ["files", { name: "b.txt" }],
+      ["name", ""],
+      ["tags", "a"],
+      ["tags", "b"],
+    ]);
+
+    await expect(capture(plan, { body: form })).rejects.toThrow(
+      /Invalid request body/u
+    );
+    await expect(
+      capture(plan, { body: { ...body, files: ["x"] } })
+    ).rejects.toThrow(/Invalid request body/u);
+  });
+
+  it("keeps literal field names and rejects files embedded in JSON", async () => {
+    const plan: Partial<RequestPlan> = {
+      method: "post",
+      body: {
+        required: true,
+        media: [
+          {
+            type: "multipart/form-data",
+            form: {
+              fields: {
+                item: { kind: "json" },
+                "item[file]": { kind: "string" },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    const message = await capture(plan, {
+      body: { item: { name: "x" }, "item[file]": "literal" },
+    });
+
+    const form = await message.formData();
+    expect([...form.keys()]).toStrictEqual(["item", "item[file]"]);
+    expect(form.get("item[file]")).toBe("literal");
+    await expect(
+      capture(plan, { body: { item: { file: new Blob() } } })
+    ).rejects.toThrow(/Blob as JSON/u);
+  });
+
+  it("avoids inventing a representation for null or empty repeated fields (#485)", async () => {
+    const plan: Partial<RequestPlan> = {
+      method: "post",
+      body: {
+        required: true,
+        media: [
+          {
+            type: "multipart/form-data",
+            form: {
+              fields: {
+                title: { kind: "string" },
+                tags: { kind: "string", repeated: true },
+                meta: { kind: "json" },
+              },
+            },
+          },
+        ],
+      },
+    };
+
+    await expect(capture(plan, { body: { title: null } })).rejects.toThrow(
+      /title/u
+    );
+    await expect(capture(plan, { body: { tags: [] } })).rejects.toThrow(
+      /tags/u
+    );
+
+    const sent = await capture(plan, {
+      body: { title: new Map<string, string>().get("title"), meta: null },
+    });
+
+    const form = await sent.formData();
+    expect([...form.keys()]).toStrictEqual(["meta"]);
+    await expect(new Response(form.get("meta")).json()).resolves.toBeNull();
+  });
+
+  it("keeps single file arrays in a union without retrying validation", async () => {
+    const files = z.array(z.instanceof(Blob));
+
+    const validator = z.xor([
+      z.object({ files }),
+      z.object({ ref: z.string() }),
+    ]);
+
+    const validate = vi.spyOn(validator, "safeParse");
+
+    const media = [
+      {
+        type: "multipart/form-data",
+        validator,
+        form: {
+          parse: parseMultipartStream,
+          fields: {
+            files: { kind: "binary", repeated: true },
+            ref: { kind: "string" },
+          },
+        },
+      },
+    ] satisfies RequestPlan["responses"][number]["media"];
+
+    const form = new FormData();
+    form.set("files", new Blob(["image"]), "file.png");
+
+    const result = await download(new Response(form), {
+      responses: [{ status: "200", media }],
+    });
+
+    expect(result.body).toMatchObject({
+      kind: "decoded",
+      data: { files: [{ name: "file.png" }] },
+    });
+    expect(validate).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    "duplicate",
+    "array",
+    "boolean",
+    "truncated",
+    "missing name",
+    "json",
+    "transfer",
+  ])(
+    "rejects a malformed multipart response (%s) and keeps the HTTP status",
+    async (fault) => {
+      const media = [
+        {
+          type: "multipart/form-data",
+          validator: z.object({ field: z.boolean() }),
+          form: {
+            parse: parseMultipartStream,
+            fields: { field: { kind: "boolean" } },
+          },
+        },
+      ] satisfies RequestPlan["responses"][number]["media"];
+
+      const name = fault === "missing name" ? "" : '; name="field"';
+      const type = fault === "json" ? "application/json" : "text/plain";
+
+      const transfer =
+        fault === "transfer" ? "Content-Transfer-Encoding: base64\r\n" : "";
+
+      const values = new Map([
+        ["array", "[true]"],
+        ["boolean", "yes"],
+        ["json", "{"],
+      ]);
+
+      const part = `--b\r\nContent-Disposition: form-data${name}\r\nContent-Type: ${type}\r\n${transfer}\r\n${values.get(fault) ?? "true"}\r\n`;
+
+      const body =
+        part +
+        (fault === "duplicate" ? part : "") +
+        (fault === "truncated" ? "" : "--b--\r\n");
+
+      const response = new Response(body, {
+        status: 422,
+        headers: {
+          "content-type": "multipart/form-data; boundary=b",
+          "x-test": "test",
+        },
+      });
+
+      const result = await download(response, {
+        responses: [{ status: "422", media }],
+      });
+
+      expect(result).toMatchObject({
+        status: 422,
+        match: "422",
+        body: { kind: "invalid" },
+      });
+      expect(result.headers.get("x-test")).toBe("test");
+    }
+  );
+
+  it("requires a body and an explicit choice of representation", async () => {
+    await expect(capture(representations, {})).rejects.toThrow(/body/u);
+    await expect(capture(representations, { body: "x" })).rejects.toThrow(
+      /contentType/u
+    );
+  });
+
+  it.each([
+    { contentType: "application/problem+json", body: "x", encoded: '"x"' },
+    { contentType: "text/plain", body: "x", encoded: "x" },
+    {
+      contentType: "application/octet-stream",
+      body: new Blob(["bytes"]),
+      encoded: "bytes",
+    },
+  ])(
+    "encodes $contentType request bodies",
+    async ({ contentType, body, encoded }) => {
+      const message = await capture(representations, { contentType, body });
+      expect(message.headers.get("content-type")).toBe(contentType);
+      await expect(message.text()).resolves.toBe(encoded);
+    }
+  );
+
+  it("sends all schemes of one complete alternative and applies cookies once", async () => {
+    const security = [
+      { other: [], missing: [] },
+      { bearer: ["read"], api: [] },
+    ];
+
+    const message = await capture(
+      {
+        security,
+        parameters: [
+          { in: "cookie", name: "locale", required: true },
+          { in: "query", name: "q", required: true },
+        ],
+      },
+      { cookies: { locale: "ja" }, query: { q: "a b" } },
+      {
+        authorize(context) {
+          expect(context).toMatchObject({
+            operationId: "search",
+            method: "GET",
+            security,
+          });
+          expect(context.url.href).toBe(
+            "https://example.test/api/search?q=a%20b"
+          );
+
+          return {
+            other: { headers: { "X-Other": "unused" } },
+            bearer: { headers: { Authorization: "Bearer value" } },
+            api: { query: { token: "a&b" }, cookies: { id: "cookie" } },
+          };
+        },
+        applyCookies(url, cookies, headers) {
+          expect(url.search).toBe("?q=a%20b&token=a%26b");
+          expect(cookies).toStrictEqual({ locale: "ja", id: "cookie" });
+          headers.set(
+            "Cookie",
+            Object.entries(cookies)
+              .map(([k, v]) => `${k}=${v}`)
+              .join("; ")
+          );
+        },
+      }
+    );
+
+    expect(message.headers.get("authorization")).toBe("Bearer value");
+    expect(message.headers.get("cookie")).toBe("locale=ja; id=cookie");
+    expect(message.headers.has("x-other")).toBeFalsy();
+  });
+
+  it("rejects missing credentials, authorization errors and cookies without an adapter before Fetch", async () => {
+    const secured = { ...operation, security: [{ api: [], bearer: [] }] };
+
+    const fetch = usingFetch(() => {
+      throw new Error("unexpected fetch");
+    });
+
+    await expect(request({ fetch }, secured, {})).rejects.toThrow(
+      /credentials/u
+    );
+    await expect(
+      request(
+        {
+          fetch,
+          authorize: () => ({ api: { headers: { key: "one" } }, bearer: {} }),
+        },
+        secured,
+        {}
+      )
+    ).rejects.toThrow(/credentials/u);
+    await expect(
+      request(
+        {
+          fetch,
+          authorize: () => {
+            throw new Error("unavailable");
+          },
+        },
+        secured,
+        {}
+      )
+    ).rejects.toThrow(/unavailable/u);
+    await expect(
+      request(
+        { fetch },
+        {
+          ...operation,
+          parameters: [{ in: "cookie", name: "id", required: true }],
+        },
+        { cookies: { id: 1 } }
+      )
+    ).rejects.toThrow(/applyCookies/u);
+  });
+
+  it("allows anonymous alternatives and leaves operations without security alone", async () => {
+    const message = await capture({ security: [{ api: [] }, {}] }, {});
+    expect(message.headers.has("authorization")).toBeFalsy();
+
+    const open = await capture(
+      { security: [] },
+      {},
+      {
+        authorize: () => {
+          throw new Error("unexpected authorization");
+        },
+      }
+    );
+
+    expect(open.url).toBe(message.url);
+  });
+
+  it("propagates transport errors and aborts before, during and after sending", async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    const fetch = usingFetch(() => {
+      throw new Error("offline");
+    });
+
+    await expect(request({ fetch }, operation, {})).rejects.toThrow(/offline/u);
+
+    const stop = usingFetch((message) => {
+      controller.abort(new Error("stopped"));
+      expect(message.signal.aborted).toBeTruthy();
+
+      return new Response(null, { status: 204 });
+    });
+
+    await expect(
+      request({ fetch: stop }, operation, {}, { signal })
+    ).rejects.toThrow(/stopped/u);
+    await expect(request({ fetch }, operation, {}, { signal })).rejects.toThrow(
+      /stopped/u
+    );
+  });
+
+  it("rejects an abort while waiting for asynchronous credentials", async () => {
+    const controller = new AbortController();
+
+    const reply = request(
+      {
+        authorize: async () => {
+          await nextTurn();
+          throw new Error("late credential failure");
+        },
+      },
+      { ...operation, security: [{ api: [] }] },
+      {},
+      { signal: controller.signal }
+    );
+
+    controller.abort(new Error("stop waiting"));
+    await expect(reply).rejects.toThrow(/stop waiting/u);
+  });
+
+  it("returns binary responses as blobs", async () => {
+    const reply = await download(
+      new Response("file bytes", {
+        headers: { "Content-Type": "application/pdf" },
+      })
+    );
+
+    expect(reply).toMatchObject({
+      match: "200",
+      status: 200,
+      ok: true,
+      body: { kind: "decoded", contentType: "application/pdf" },
+    });
+
+    if (reply.body.kind !== "decoded" || !(reply.body.data instanceof Blob)) {
+      throw new Error("Expected PDF blob");
+    }
+
+    await expect(reply.body.data.text()).resolves.toBe("file bytes");
+  });
+
+  it("cancels the remaining stream when a typed part cannot be decoded", async () => {
+    const cancel = vi.fn<() => void>();
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          new TextEncoder().encode(
+            '--b\r\nContent-Disposition: form-data; name="field"\r\n\r\nbad\r\n--b\r\n'
+          )
+        );
+      },
+      cancel,
+    });
+
+    const response = new Response(stream, {
+      headers: { "content-type": "multipart/form-data; boundary=b" },
+    });
+
+    const result = await download(response, {
+      responses: [
+        {
+          status: "200",
+          media: [
+            {
+              type: "multipart/form-data",
+              form: {
+                parse: parseMultipartStream,
+                fields: { field: { kind: "number" } },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(result.body.kind).toBe("invalid");
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("returns schema-free multipart as FormData and keeps metadata if decoding fails", async () => {
+    const form = new FormData();
+    form.append("text", "A");
+    form.append("text", "B");
+
+    const responses = [
+      { status: "200", media: [{ type: "multipart/form-data" }] },
+    ];
+
+    const reply = await download(new Response(form), { responses });
+
+    if (
+      reply.body.kind !== "decoded" ||
+      !(reply.body.data instanceof FormData)
+    ) {
+      throw new Error("Expected FormData");
+    }
+
+    expect(reply.body.data.getAll("text")).toStrictEqual(["A", "B"]);
+
+    const missingBoundary = new Response("invalid", {
+      headers: { "Content-Type": "multipart/form-data" },
+    });
+
+    await expect(
+      download(missingBoundary, { responses })
+    ).resolves.toMatchObject({
+      status: 200,
+      match: "200",
+      body: { kind: "invalid" },
+    });
+  });
+
+  it("selects exact status before a range or default and preserves error details", async () => {
+    const problem = { title: "Invalid report", status: 400 };
+    const contentType = "Application/Problem+JSON; charset=utf-8";
+
+    const error = await download(
+      Response.json(problem, {
+        status: 400,
+        headers: { "Content-Type": contentType },
+      })
+    );
+
+    expect(error).toMatchObject({
+      match: "400",
+      status: 400,
+      ok: false,
+      body: {
+        kind: "decoded",
+        contentType: "application/problem+json",
+        data: problem,
+      },
+    });
+    expect(error.headers.get("content-type")).toBe(contentType);
+    await expect(
+      download(
+        new Response("missing", {
+          status: 404,
+          headers: { "content-type": "text/plain" },
+        })
+      )
+    ).resolves.toMatchObject({
+      match: "4XX",
+      status: 404,
+      ok: false,
+      body: { kind: "decoded", data: "missing" },
+    });
+    await expect(
+      download(
+        new Response("created", {
+          status: 201,
+          headers: { "content-type": "text/plain" },
+        })
+      )
+    ).resolves.toMatchObject({
+      match: "default",
+      status: 201,
+      ok: true,
+      body: { kind: "decoded", contentType: "*/*", data: "created" },
+    });
+    await expect(
+      download(new Response("bad gateway", { status: 502 }), {
+        responses: [],
+      })
+    ).resolves.toMatchObject({
+      match: null,
+      status: 502,
+      ok: false,
+      body: { kind: "untyped" },
+    });
+  });
+
+  it("matches exact media before subtype and full wildcards, keeping the declared key", async () => {
+    const responses = [
+      {
+        status: "200",
+        media: [
+          { type: "*/*" },
+          { type: "application/*" },
+          { type: "application/json", validator: z.object({}) },
+        ],
+      },
+    ];
+
+    const json = await download(Response.json({ a: true }), { responses });
+    expect(json).toMatchObject({
+      body: {
+        kind: "decoded",
+        contentType: "application/json",
+        data: { a: true },
+      },
+    });
+
+    const vendor = await download(
+      new Response("null", {
+        headers: { "Content-Type": "application/vnd.api+json" },
+      }),
+      { responses }
+    );
+
+    expect(vendor).toMatchObject({
+      body: { kind: "decoded", contentType: "application/*", data: null },
+    });
+    const missing = new Response("payload");
+    missing.headers.delete("content-type");
+    await expect(download(missing, { responses })).resolves.toMatchObject({
+      body: { kind: "untyped" },
+    });
+    await expect(download(Response.json({ a: 1 }))).resolves.toMatchObject({
+      match: "200",
+      body: { kind: "untyped" },
+    });
+  });
+
+  it.each([
+    ["text/plain; CHARSET=utf-8", "text/plain; charset=UTF-8"],
+    ["text/plain; charset=latin1", "text/plain"],
+    ['text/plain; profile="abc;v=2"', "text/plain"],
+    ["text/html; v=2", "text/*; v=2"],
+  ])(
+    "chooses the most specific matching declaration for %s",
+    async (header, expected) => {
+      const media = [
+        { type: "text/*; v=2" },
+        { type: "text/plain" },
+        { type: "text/plain; v=2" },
+        { type: "text/plain; charset=UTF-8" },
+      ];
+
+      const response = new Response("value", {
+        headers: { "Content-Type": header },
+      });
+
+      const reply = await download(response, {
+        responses: [{ status: "200", media }],
+      });
+
+      expect(reply.body).toStrictEqual({
+        kind: "decoded",
+        contentType: expected,
+        data: "value",
+      });
+    }
+  );
+
+  it.each([
+    Response.json({ id: "wrong" }, { status: 409 }),
+    new Response("wrong", { status: 409 }),
+  ])(
+    "preserves HTTP details when a matched response fails validation",
+    async (response) => {
+      const reply = await download(response, {
+        responses: [
+          {
+            status: "4XX",
+            media: [
+              {
+                type: "application/json",
+                validator: z.object({ id: z.number() }),
+              },
+              { type: "text/plain", validator: z.literal("missing") },
+            ],
+          },
+        ],
+      });
+
+      expect(reply).toMatchObject({
+        match: "4XX",
+        status: 409,
+        ok: false,
+        body: { kind: "invalid", cause: { issues: [expect.anything()] } },
+      });
+      expect(reply.headers).toBe(response.headers);
+    }
+  );
+
+  it.each(["", "{"])(
+    "reports invalid JSON %j with HTTP metadata and a cause",
+    async (payload) => {
+      const reply = await download(
+        new Response(payload, {
+          status: 400,
+          headers: { "Content-Type": "application/problem+json" },
+        })
+      );
+
+      expect(reply).toMatchObject({
+        match: "400",
+        status: 400,
+        ok: false,
+        body: { kind: "invalid" },
+      });
+
+      if (reply.body.kind !== "invalid") {
+        throw new Error("Expected a JSON decode error");
+      }
+
+      expect(reply.body.cause).toBeInstanceOf(SyntaxError);
+    }
+  );
+
+  it.each([204, 205, 304])(
+    "status %i overrides a declared representation",
+    async (status) => {
+      const reply = await download(
+        new Response(null, {
+          status,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+
+      expect(reply).toMatchObject({
+        status,
+        match: "default",
+        body: { kind: "empty" },
+      });
+    }
+  );
+
+  it("HEAD returns without waiting for another reader of a cloned response", async () => {
+    const original = new Response("data");
+    const copy = original.clone();
+
+    await expect(download(copy, { method: "head" })).resolves.toMatchObject({
+      match: "200",
+      body: { kind: "empty" },
+    });
+    expect(copy.bodyUsed).toBeTruthy();
+    await expect(original.text()).resolves.toBe("data");
+  });
+
+  it("ignores errors while discarding an undeclared response body", async () => {
+    const stream = new ReadableStream({
+      cancel() {
+        throw new Error("cleanup failed");
+      },
+    });
+
+    const message = new Response(stream);
+    await expect(
+      download(message, { responses: [{ status: "2XX", media: [] }] })
+    ).resolves.toMatchObject({ match: "2XX", body: { kind: "empty" } });
+    expect(message.bodyUsed).toBeTruthy();
+  });
+
+  it("returns an empty body for unmatched responses without content", async () => {
+    await expect(
+      download(new Response(null), { responses: [] })
+    ).resolves.toMatchObject({
+      match: null,
+      body: { kind: "empty" },
+    });
+  });
+});
