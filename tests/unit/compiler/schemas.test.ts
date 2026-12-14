@@ -323,7 +323,7 @@ describe("Schema types", () => {
     const result = success(await generateApi({ source }));
     const types = contents(result, "contracts.ts");
 
-    // One JSON declaration and one multipart declaration in each direction.
+    // Level1, Level1MultipartInput and Level1Multipart each declare flag1 once.
     expect(types.match(/flag1\?: boolean/gu) ?? []).toHaveLength(3);
     expect(types.match(/x\?: Blob/gu) ?? []).toHaveLength(1);
   });
