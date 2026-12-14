@@ -2014,10 +2014,23 @@ const boundaryValue = /^[\dA-Za-z'()+_,./:=? -]{0,69}[\dA-Za-z'()+_,./:=?-]$/u;
 const mimeToken = /[\dA-Za-z!#$%&'*+.^_\u0060{|}~-]+/u.source;
 const mimeQuoted = `"(?:${qdtext}|${quotedPair}|[\\u0100-\\u{10FFFF}])*"`;
 
-const formDisposition = new RegExp(
-  `^${mimeToken}(?:[ \\t]*;[ \\t]*${mimeToken}[ \\t]*=[ \\t]*(?:${mimeToken}|${mimeQuoted}))*$`,
+const mimeParameterList = `(?:[ \\t]*;[ \\t]*${mimeToken}[ \\t]*=[ \\t]*(?:${mimeToken}|${mimeQuoted}))*`;
+const formDisposition = new RegExp(`^${mimeToken}${mimeParameterList}$`, "u");
+
+const partMedia = new RegExp(
+  `^${mimeToken}/${mimeToken}${mimeParameterList}$`,
   "u"
 );
+
+// Require a concrete media type after applying the part default (RFC 7578
+// §4.4). The outer HTTP header and MIME part use different grammars.
+function multipartParameters(type: string, syntax: RegExp) {
+  if (!syntax.test(type) || mediaType(type).includes("*")) {
+    throw new TypeError(`Invalid multipart content type ${type}`);
+  }
+
+  return headerParameters(type, "content type");
+}
 
 function decodePart(
   part: ParsedPart,
@@ -2025,6 +2038,7 @@ function decodePart(
   field?: Part
 ) {
   const type = part.headers["content-type"] ?? "text/plain";
+  const parameters = multipartParameters(type, partMedia);
   const { arrayBuffer } = part;
 
   if (field?.kind === "binary" || (!field && filename !== undefined)) {
@@ -2042,7 +2056,7 @@ function decodePart(
     throw new TypeError(`Unexpected multipart content type ${type}`);
   }
 
-  const charset = json ? "utf-8" : mediaParameters(type).get("charset");
+  const charset = json ? "utf-8" : parameters.get("charset");
   const text = new TextDecoder(charset, { fatal: true }).decode(arrayBuffer);
 
   if (json || field?.kind === "number" || field?.kind === "boolean") {
@@ -2057,11 +2071,10 @@ async function readMultipart(
   plan: MultipartPlan & { parse: MultipartParser }
 ) {
   const header = response.headers.get("content-type") ?? "";
-  const boundary = headerParameters(header, "content type").get("boundary");
+  const boundary = multipartParameters(header, multipartHeader).get("boundary");
 
   if (
     !response.body ||
-    !multipartHeader.test(header) ||
     boundary === undefined ||
     !boundaryValue.test(boundary)
   ) {
