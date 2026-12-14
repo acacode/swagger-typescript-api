@@ -41,8 +41,6 @@ export type MultipartPlan = Readonly<{
 }>;
 
 interface ParsedPart {
-  readonly name: string | undefined;
-  readonly filename: string | undefined;
   readonly headers: Readonly<Record<string, string | undefined>>;
   readonly arrayBuffer: ArrayBuffer;
 }
@@ -1656,8 +1654,10 @@ const qdtext = /[\t !\u0023-\u005B\u005D-\u007E\u0080-\u00FF]/u.source;
 const quotedPair = /\\[\t\u0020-\u007E\u0080-\u00FF]/u.source;
 const quotedValue = `"(?:${qdtext}|${quotedPair})*"`;
 
+const httpParameter = `${token}=(?:${token}|${quotedValue})`;
+
 const requestMedia = new RegExp(
-  `^${token}/${token}(?:[ \\t]*;[ \\t]*${token}=(?:${token}|${quotedValue}))*$`,
+  `^${token}/${token}(?:[ \\t]*;[ \\t]*${httpParameter})*$`,
   "u"
 );
 
@@ -1678,11 +1678,10 @@ export function validMedia(header: string, mode: "request" | "range") {
 const mediaParameter =
   /;\s*(?<key>[^=;\s]+)\s*=\s*(?<value>"(?:[^"\\]|\\.)*"|[^;]*)/gu;
 
-export const mediaParameters = (header: string, mode?: "request" | "range") => {
-  if (mode && !validMedia(header, mode)) {
-    throw new TypeError("Expected a concrete request content type");
-  }
-
+function headerParameters(
+  header: string,
+  strict?: "content type" | "disposition"
+) {
   const parameters = new Map<string, string>();
 
   for (const [, key, raw] of header.matchAll(mediaParameter)) {
@@ -1692,8 +1691,8 @@ export const mediaParameters = (header: string, mode?: "request" | "range") => {
 
     const name = key.toLowerCase();
 
-    if (mode && parameters.has(name)) {
-      throw new TypeError(`Duplicate content type parameter ${name}`);
+    if (strict && parameters.has(name)) {
+      throw new TypeError(`Duplicate ${strict} parameter ${name}`);
     }
 
     const value = raw.startsWith('"')
@@ -1704,6 +1703,14 @@ export const mediaParameters = (header: string, mode?: "request" | "range") => {
   }
 
   return parameters;
+}
+
+export const mediaParameters = (header: string, mode?: "request" | "range") => {
+  if (mode && !validMedia(header, mode)) {
+    throw new TypeError("Expected a concrete request content type");
+  }
+
+  return headerParameters(header, mode ? "content type" : undefined);
 };
 
 type ResponseMedia = RequestPlan["responses"][number]["media"][number];
@@ -1993,9 +2000,32 @@ function multipartBody(plan: MultipartPlan, fields: WireField[]) {
   return { body: form, projected };
 }
 
-function decodePart(part: ParsedPart, field?: Part) {
+// RFC 9110 §5.6.6 permits empty parameters. RFC 2046 §5.1.1 also
+// constrains the boundary itself after removing quotes and escapes.
+const multipartHeader = new RegExp(
+  `^multipart/form-data(?:[ \\t]*;(?:[ \\t]*${httpParameter})?)*$`,
+  "iu"
+);
+
+const boundaryValue = /^[\dA-Za-z'()+_,./:=? -]{0,69}[\dA-Za-z'()+_,./:=?-]$/u;
+
+// RFC 2045 §5.1 and RFC 7578 §4.2. The parser has already decoded
+// UTF-8, so quoted field names and filenames can contain non-Latin text.
+const mimeToken = /[\dA-Za-z!#$%&'*+.^_\u0060{|}~-]+/u.source;
+const mimeQuoted = `"(?:${qdtext}|${quotedPair}|[\\u0100-\\u{10FFFF}])*"`;
+
+const formDisposition = new RegExp(
+  `^${mimeToken}(?:[ \\t]*;[ \\t]*${mimeToken}[ \\t]*=[ \\t]*(?:${mimeToken}|${mimeQuoted}))*$`,
+  "u"
+);
+
+function decodePart(
+  part: ParsedPart,
+  filename: string | undefined,
+  field?: Part
+) {
   const type = part.headers["content-type"] ?? "text/plain";
-  const { filename, arrayBuffer } = part;
+  const { arrayBuffer } = part;
 
   if (field?.kind === "binary" || (!field && filename !== undefined)) {
     return filename === undefined
@@ -2026,29 +2056,40 @@ async function readMultipart(
   response: Response,
   plan: MultipartPlan & { parse: MultipartParser }
 ) {
-  const boundary = mediaParameters(
-    response.headers.get("content-type") ?? ""
-  ).get("boundary");
+  const header = response.headers.get("content-type") ?? "";
+  const boundary = headerParameters(header, "content type").get("boundary");
 
-  if (boundary === undefined || !response.body) {
-    throw new TypeError("Missing multipart body or boundary");
+  if (
+    !response.body ||
+    !multipartHeader.test(header) ||
+    boundary === undefined ||
+    !boundaryValue.test(boundary)
+  ) {
+    throw new TypeError("Invalid multipart body or boundary");
   }
 
   const fields = new Map<string, unknown>();
 
   for await (const part of plan.parse(response.body, { boundary })) {
-    const { name, headers } = part;
+    const { headers } = part;
+    const disposition = headers["content-disposition"] ?? "";
+    const parameters = headerParameters(disposition, "disposition");
+    const name = parameters.get("name");
 
     if (
       name === undefined ||
-      mediaType(headers["content-disposition"] ?? "") !== "form-data" ||
+      mediaType(disposition) !== "form-data" ||
+      !formDisposition.test(disposition) ||
       headers["content-transfer-encoding"] !== undefined
     ) {
       throw new TypeError("Invalid or unsupported form-data part headers");
     }
 
     const field = partFor(plan, name);
-    const value = decodePart(part, field);
+
+    // RFC 7578 §4.2: ignore filename* and any directory components.
+    const filename = parameters.get("filename")?.split(/[\\/]/u).at(-1);
+    const value = decodePart(part, filename, field);
 
     if (field?.repeated === true) {
       const items = fields.get(name);
