@@ -34,7 +34,7 @@ Pass declared inputs in the first argument and a cancellation signal in the seco
 
 Pass raw path values so the client can encode them once. The client rejects a path segment that expands to `.` or `..` because URL normalisation would change the destination. Names such as `report.pdf` work as usual.
 
-The client sends `0`, `false` and the empty string. It omits undefined query values and ordinary empty arrays.
+The client sends `0`, `false` and the empty string. An empty array or an object with no defined fields produces no value when expanded using a parameter style. The client omits optional parameters in that case and rejects missing required parameters before authorisation.
 
 For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes such as `%2F`. A lone `%` still becomes `%25`.
 
@@ -44,7 +44,7 @@ An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends
 
 ## Send a body
 
-For a single media type, pass `body`. If the operation accepts several, include `contentType`. For example, choose JSON for an `importPets` operation that accepts JSON or plain text.
+For a single concrete media type, pass `body`. If the operation accepts several, include `contentType`. For example, choose JSON for an `importPets` operation that accepts JSON or plain text.
 
 ```ts
 await client.pets.importPets({
@@ -55,6 +55,8 @@ await client.pets.importPets({
 
 If the body is optional, omit both fields to send no body. JSON `null` is a value when the schema permits it.
 
+For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. If the range is the only choice, the client can infer it from `Blob.type`. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects wildcard headers and duplicate parameter names before authorisation.
+
 For `application/x-www-form-urlencoded`, Swagger 2.0 arrays use `collectionFormat`. The default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. In OpenAPI 3, use `encoding.ids` to choose the field's style. For example, `{ style: form, explode: false }` sends one comma-separated value.
 
 To send a form field as JSON, set its `contentType` to `application/json`. Use a single media type. Explicit `style`, `explode` or `allowReserved` settings take precedence over `contentType`.
@@ -63,11 +65,11 @@ For formats such as `application/xml`, declare a string schema and supply the se
 
 ## Upload files
 
-For a raw upload such as `image/png`, pass a `Blob` as the body. Use `new Blob()` for an empty file. Raw bytes have no representation for `null`, even when the schema allows it.
+For a raw upload such as `image/png`, pass a `Blob` as the body. A media range without a schema accepts a `Blob` of already encoded bytes. Use `new Blob()` for an empty file. Raw bytes have no representation for `null`, even when the schema allows it.
 
 In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data), the media type alone can describe the file. In OpenAPI 3.0, use `type: string` with `format: binary`.
 
-Pass a plain object for `multipart/form-data`. Use `File` to supply a filename or `Blob` for raw bytes. Let Fetch set the multipart boundary. A prebuilt `FormData` cannot preserve the original types for validation.
+Pass a plain object for `multipart/form-data`. Use `File` to supply a filename or `Blob` for raw bytes. Fetch sets the multipart boundary. The client preserves other media type parameters and rejects a caller-supplied boundary. A prebuilt `FormData` cannot preserve the original types for validation.
 
 For example, this OpenAPI 3.1 request accepts several PNG files and a JSON object.
 
@@ -122,7 +124,7 @@ Pass `date` and `date-time` as [RFC 3339 strings](https://www.rfc-editor.org/rfc
 
 Before calling `authorize` or Fetch, the client checks the declared parameters and the body for the selected media type. Pass values in their declared types. For example, use `42` for an integer path parameter. The client rejects `"42"` even though both values would produce the same URL.
 
-For a JSON body or a parameter declared with JSON content, both the supplied value and its serialised form must satisfy the schema. Required object fields must be own, enumerable properties. A getter on a class prototype cannot supply a required field. If `toJSON()` removes that field, the client rejects the request.
+For JSON bodies, parameters and form fields, both the supplied value and its serialised form must satisfy the schema. Required object fields must be own, enumerable properties. A getter on a class prototype cannot supply a required field. If `toJSON()` removes that field, the client rejects the request. For URL-encoded and multipart forms, the client also checks that every required field produces a value.
 
 Missing required values and schema mismatches reject the promise with a `TypeError`. For a schema mismatch, the error's `cause` contains the Zod issues and their field paths. Validation preserves extra properties in JSON bodies unless the schema restricts them. The client reads only declared parameters from your input.
 
