@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
@@ -221,9 +221,17 @@ describe("generated client conformance", () => {
         )
       );
 
-      await expect(checkAllTransitions("exchange", ...traces)).resolves.toBe(
-        201
-      );
+      const [first] = traces;
+      assert.isDefined(first);
+
+      const qualified = first.map((event) => ({
+        ...event,
+        action: `State::${event.action}`,
+      }));
+
+      await expect(
+        checkAllTransitions("exchange", ...traces, qualified)
+      ).resolves.toBe(201);
     }
   );
 });
