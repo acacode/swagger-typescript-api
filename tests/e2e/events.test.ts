@@ -170,7 +170,12 @@ describe("Generated event streams (#1819)", () => {
     expect(stream.locked).toBeFalsy();
   });
 
-  it.each([{}, { schema: { type: "string" } }])(
+  it.each([
+    {},
+    { schema: { type: "string" } },
+    { schema: { type: "string", minimum: 1 } },
+    { schema: { maxLength: 100 } },
+  ])(
     "preserves text and ignores comments, retry and incomplete events with %j",
     async (item) => {
       const body = new Response(
@@ -230,6 +235,33 @@ describe("Generated event streams (#1819)", () => {
       issues: [{ code: "invalid_union" }],
     });
   });
+
+  it.each<[string, number, JsonValue, JsonValue]>([
+    ["minItems", 1, [1], []],
+    ["maxItems", 0, [], [1]],
+    ["minProperties", 1, { a: 1 }, {}],
+    ["maxProperties", 0, {}, { a: 1 }],
+    ["minimum", 1, 1, 0],
+    ["maximum", 0, 0, 1],
+    ["exclusiveMinimum", 0, 1, 0],
+    ["exclusiveMaximum", 1, 0, 1],
+    ["multipleOf", 2, 4, 3],
+  ])(
+    "decodes and validates events constrained only by %s",
+    async (key, limit, valid, invalid) => {
+      const result = await events(
+        `data: ${JSON.stringify(valid)}\n\ndata: ${JSON.stringify(invalid)}\n\n`,
+        { schema: { [key]: limit } }
+      );
+
+      const iterator = result[Symbol.asyncIterator]();
+      await expect(iterator.next()).resolves.toHaveProperty(
+        "value.data",
+        valid
+      );
+      await expect(iterator.next()).rejects.toHaveProperty("issues");
+    }
+  );
 
   it("checks string constraints against each event", async () => {
     const result = await events("data: good\n\ndata: x\n\n", {
