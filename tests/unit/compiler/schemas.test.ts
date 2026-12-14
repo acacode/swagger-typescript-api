@@ -179,6 +179,33 @@ describe("Schema types", () => {
     ).toBeLessThanOrEqual(3);
   });
 
+  it("shares an allOf ancestor across distinct parents and removes duplicate intersections", async () => {
+    const result = await contracts({
+      Leaf: { properties: { label: { type: "string" } } },
+      Left: { allOf: [ref("Leaf")], properties: { left: { type: "string" } } },
+      Right: {
+        allOf: [ref("Leaf")],
+        properties: { right: { type: "string" } },
+      },
+      Pair: { allOf: [ref("Left"), ref("Right")], required: ["label"] },
+      Twice: { allOf: [ref("Leaf"), ref("Leaf")] },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const pair: api.Pair = {label: "sample", left: "x", right: "y"};
+      // @ts-expect-error The shared field remains required on the composed model.
+      const withoutLabel: api.Pair = {left: "x", right: "y"};
+      const separate: api.Twice = {};
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+    expect(contents(result).match(/label: string/gu)).toHaveLength(1);
+    expect(contents(result)).not.toContain("Leaf & Leaf");
+  });
+
   it("keeps directional keys on shared references without numeric fields", async () => {
     const result = await contracts({
       Profile: {
