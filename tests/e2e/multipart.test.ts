@@ -76,6 +76,38 @@ describe("Form request validation", () => {
     }
   });
 
+  it("checks packed object keys before joining them into a multipart value", async () => {
+    const record = { type: "object", additionalProperties: text };
+    const encoding = { v: { style: "form", explode: false } };
+
+    const send = await transport(
+      "3.1.2",
+      [
+        record,
+        { ...record, propertyNames: { maxLength: 3 } },
+        { ...record, required: ["a\uD800b"] },
+      ].map((schema) => requestBody({ ...field(schema), encoding }))
+    );
+
+    const body = { v: { "a\nb": "one", "a\rb": "two" } };
+
+    await expect(
+      send(0, { body }, "Conflicting multipart field v")
+    ).resolves.toStrictEqual({ hooks: "" });
+
+    for (const [index, key] of ["a\nb", "a\uD800b"].entries()) {
+      const v = { [key]: "ok" };
+      await expect(
+        send(index + 1, { body: { v } }, "Invalid request body")
+      ).resolves.toStrictEqual({ hooks: "" });
+    }
+
+    const { request } = await send(0, { body: { v: { "a\nb": "ok" } } });
+    assert.isDefined(request);
+    const fields = await parts(request);
+    expect(fields.map((part) => part.text)).toStrictEqual(["a\r\nb,ok"]);
+  });
+
   it("checks Swagger collection items before joining a multipart field", async () => {
     const items = {
       type: "array",
