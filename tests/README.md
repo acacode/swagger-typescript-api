@@ -43,7 +43,7 @@ The HTTP observer checks a JSON `bigint`, an object with `toJSON()`, a concrete 
 The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object) and the relevant rules in OpenAPI [3.0.4](https://spec.openapis.org/oas/v3.0.4.html#parameter-object) and [3.1.2](https://spec.openapis.org/oas/v3.1.2.html#parameter-object). Counts are distinct model inputs. A single input can have several concrete examples or run in both versions. Each input takes one transition to exercise and one to reset the observer. A reset makes no HTTP request.
 
 | Model | Inputs | What the observer checks |
-| --- | ---: | --- |
+| --- | --: | --- |
 | [Parameter lists](../spec/sources.spock) | 87 | [Parameter identity](conformance/sources.test.ts) within and across two lists, path requirements and the difference between an absent value and an empty string. |
 | [Style declarations](../spec/styles.spock) | 288 | [Generation and diagnostic locations](conformance/styles.test.ts) for four locations, seven styles plus omission, three settings for `explode` and three value shapes. |
 | [Parameter values](../spec/parameters.spock) | 237 | [URLs, headers, cookie arguments and hooks](conformance/parameters.test.ts), including omitted values and single JSON or text representations. |
@@ -64,13 +64,19 @@ The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#par
 | [Binary sizes](../spec/binary.spock) | 256 | [Octet limits](conformance/binary.test.ts) on requests and replies for whole bodies, single files and either position in a pair. Equivalent bounds use references, negation and conditional schemas. |
 | [Multipart replies](../spec/replies.spock) | 220 | [Four HTTP status branches](conformance/replies.test.ts) cover scalar and repeated parts, order, boundaries, MIME parameters, bytes and preservation of status and headers on failure. |
 
-For a new rule, add a `spec/<name>.spock` model or extend an existing one. Link each model here and provide a matching `tests/conformance/<name>.test.ts`. The [inventory test](conformance/trace.test.ts) checks that the guide, files and model names agree. Keep the expected results independent of the implementation. For example, decoding a form before inspecting the bytes can hide a missing part header or an escaped separator.
+### Check a new rule
+
+1. Identify the specification and dialect. Separate invalid declarations from undefined behaviour and client limitations. For example, of the 288 [style declarations](../spec/styles.spock) per version, 99 have defined expansions, 171 use a style in the wrong location and 18 have undefined combinations of shape and `explode`. The client rejects the latter two groups for different reasons.
+2. Extend an existing model or add `spec/<name>.spock` and `tests/conformance/<name>.test.ts`. Link the pair here. The [inventory test](conformance/trace.test.ts) compares this guide with the files and model names. Keep the expected results independent of production helpers.
+3. Check the public effect. For example, decoding a form before inspecting its bytes can hide a missing part header or an escaped separator. An empty array can satisfy the schema but cannot produce a required repeated part. Assert that this request stops before authorisation.
+4. In a temporary checkout, change the model transition while leaving its invariant intact. Confirm that exploration or proof fails. Restore the model and break only the implementation. The corresponding Vitest test should fail on a concrete observation. Replay after restoring the implementation.
 
 ### Limits
 
 - Check the actual value [before authorisation](conformance/parameter-boundaries.test.ts) when a schema admits multiple shapes. The declaration tests distinguish malformed input from undefined combinations such as `deepObject` with `explode: false`. Rejecting undefined forms, unsupported transfer encodings and ambiguous names is client policy.
 - Finite examples cover the listed combinations. They do not cover every Unicode sequence, nested object, combination of conditional schemas, equally specific media type tie or stream split. File bounds apply to decoded bytes and do not limit buffering.
 - The request observer checks the [Fetch request and callback order](conformance/transport.ts). The application supplies the final cookie encoding. Browser cookie policy, the server's interpretation of a request and a custom Fetch implementation are outside these models.
+- The JSON Schema comparison below covers the selected vocabularies and examples. Check `SCHEMA_APPROXIMATION` warnings for unsupported constraints such as `contains`, `uniqueItems` and `unevaluatedItems`.
 
 ### Replay and exhaustive runs
 
