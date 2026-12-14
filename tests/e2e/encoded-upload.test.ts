@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
+import { bodyIssues, invalidType, objectUnion } from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
@@ -175,7 +176,12 @@ describe("Encoded uploads", () => {
 
       const body = { flag: true, x: ["a", "b"] };
       await expect(
-        send(index, { body }, "Invalid request body")
+        send(
+          index,
+          { body },
+          "Invalid request body",
+          bodyIssues(objectUnion(invalidType("Blob", "x")))
+        )
       ).resolves.toStrictEqual({ hooks: "" });
     }
   });
