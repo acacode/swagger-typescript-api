@@ -90,7 +90,7 @@ const source = doc({
             properties: { label: { type: "string" } },
             allOf: [
               {
-                patternProperties: { "^count": id, Positive$: { minimum: 1 } },
+                patternProperties: { "^count": id, Positive$: positive },
               },
             ],
             unevaluatedProperties: id,
@@ -587,6 +587,7 @@ describe("Signed int64 wire values (#687)", () => {
     const metrics = Object.freeze({
       label: "ids",
       countPositive: max,
+      otherPositive: 2,
       ["__proto__"]: min,
     });
 
@@ -600,6 +601,7 @@ describe("Signed int64 wire values (#687)", () => {
 
     for (const invalid of [
       { countPositive: 0n },
+      { otherPositive: 2n },
       { ["__proto__"]: min - 1n },
     ]) {
       await expect(

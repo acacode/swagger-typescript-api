@@ -27,6 +27,15 @@ describe("Generated object key validation", () => {
         additionalProperties: false,
       },
       Extra: { type: "object", unevaluatedProperties: flag },
+      Counters: {
+        type: "object",
+        required: ["countPositive"],
+        patternProperties: {
+          "^count": { ...integer, format: "int64" },
+          Positive$: { ...integer, minimum: 1 },
+        },
+        additionalProperties: false,
+      },
       Nested: {
         type: "object",
         patternProperties: {
@@ -46,6 +55,7 @@ describe("Generated object key validation", () => {
       type Index = Assert<Equal<api.Data[string], number | string>>;
       type Required = Assert<{label: string} extends api.Data ? false : true>;
       type Remaining = Assert<Equal<api.Extra[string], boolean>>;
+      type Overlap = Assert<Equal<api.Counters["countPositive"], bigint>>;
       const nested: api.Nested = { child: { child1: {} } };
       // @ts-expect-error A nested value must be another object.
       const wrong: api.Nested = { child: 1 };
