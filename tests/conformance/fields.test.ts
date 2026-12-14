@@ -118,6 +118,8 @@ function observe({ name, bytes, filename, headers }: MultipartPart) {
   return [key, payload, header];
 }
 
+const transfer = { type: "string", contentEncoding: "base64" };
+
 const initial = { input: "None", auth: false, sent: false, parts: [] };
 
 describe("Multipart field schemas in OpenAPI 3.1.2", () => {
@@ -214,16 +216,29 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
 
   // Unsupported transfers are a client restriction. OAS 3.1.2, Encoding
   // multipart Media Types equates contentEncoding with Content-Transfer-Encoding.
-  it.each(["patternProperties", "unevaluatedProperties"])(
-    "diagnoses the transfer at the %s rule",
-    async (keyword) => {
-      const value = { type: "string", contentEncoding: "base64" };
-      const pattern = keyword === "patternProperties";
-
-      const schema = {
-        type: "object",
-        [keyword]: pattern ? { v: value } : value,
-      };
+  // A raw dictionary must not turn a typed field into e.g. number & Blob.
+  it.each([
+    ["patternProperties/v", { patternProperties: { v: transfer } }],
+    ["unevaluatedProperties", { unevaluatedProperties: transfer }],
+    [
+      "patternProperties/n",
+      { properties: { n: integer }, patternProperties: { n: {} } },
+    ],
+    [
+      "patternProperties/n/items",
+      {
+        properties: { n: array(integer) },
+        patternProperties: { n: array({}) },
+      },
+    ],
+    [
+      "allOf/0/additionalProperties",
+      { properties: { n: array({}) }, allOf: [{ additionalProperties: {} }] },
+    ],
+  ] satisfies [string, Raw][])(
+    "diagnoses an unsupported representation at %s",
+    async (path, rules) => {
+      const schema = { type: "object", ...rules };
 
       const post = {
         ...operation(schema),
@@ -232,7 +247,7 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
 
       const source = doc({ openapi: "3.1.2", paths: { "/p": { post } } });
       const result = await generateApi({ source });
-      const pointer = `/paths/~1p/post/requestBody/content/multipart~1form-data/schema/${keyword}${pattern ? "/v" : ""}`;
+      const pointer = `/paths/~1p/post/requestBody/content/multipart~1form-data/schema/${path}`;
       expect(result).toMatchObject({
         ok: false,
         diagnostics: [{ code: "INPUT_MULTIPART", source: { pointer } }],
