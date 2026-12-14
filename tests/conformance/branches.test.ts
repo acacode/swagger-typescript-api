@@ -195,6 +195,39 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     }
   });
 
+  it("distinguishes successful declarations from unrestricted evaluated keys", async () => {
+    const enabled = { properties: { flag: { const: true } } };
+    const selected = branch("then", { properties: { x: record } });
+
+    const policies = [
+      { additionalProperties: true },
+      { unevaluatedProperties: true },
+      { patternProperties: { "^x$": true } },
+    ];
+
+    const send = await transport(
+      "3.1.2",
+      policies.map((policy) =>
+        operation({ ...form, ...policy, if: enabled, ...selected })
+      )
+    );
+
+    for (const index of policies.keys()) {
+      for (const active of [false, true]) {
+        const body = { flag: active, x: active ? { id: 3 } : "hi" };
+        const { request } = await send(index, { body });
+        assert.isDefined(request);
+        const fields = await parts(request);
+        expect(fields.map(observe)).toStrictEqual(
+          active ? ["Enabled", "Json"] : ["Disabled", "Plain"]
+        );
+      }
+
+      const body = { flag: false, x: { id: 3 } };
+      await expect(send(index, { body })).resolves.toStrictEqual({ hooks: "" });
+    }
+  });
+
   it("uses the selected cardinality even with an explicit JSON media type", async () => {
     const contentType = "application/vnd.parts+json";
 
