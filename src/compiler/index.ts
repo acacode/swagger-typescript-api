@@ -61,14 +61,7 @@ export const createCompiler = (
       const expr = planner.lower(node, direction, hint, wire);
 
       if (options.client && expr !== "unknown") {
-        roots.push({
-          site: media ?? node,
-          direction,
-          expr,
-          collectProperties:
-            media !== undefined &&
-            planner.media.plans.get(media)?.branches !== undefined,
-        });
+        roots.push({ site: media ?? node, direction, expr });
       }
 
       for (const id of references(expr, "types")) {

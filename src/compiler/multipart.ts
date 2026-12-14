@@ -454,7 +454,7 @@ function dynamicFields(
 // Keep the remaining choices separate until the caller supplies the form.
 function formScopes(graph: Graph, layers: Layer[]) {
   const grouped = new Set<string>();
-  const scopes: Layer[][] = [];
+  const scopes = [];
 
   for (const { node } of layers) {
     if (grouped.has(node.id)) {
@@ -467,7 +467,7 @@ function formScopes(graph: Graph, layers: Layer[]) {
       grouped.add(layer.node.id);
     }
 
-    scopes.push(scope);
+    scopes.push({ node, layers: scope });
   }
 
   return scopes;
@@ -475,6 +475,7 @@ function formScopes(graph: Graph, layers: Layer[]) {
 
 export function multipartModels({ graph, operations }: ApiModel) {
   const plans = new Map<Media, MultipartPlan>();
+  const branches = new Map<string, string>();
   const binary = new Set<string>();
   const projected = new Set<string>();
   let usesMultipartParser = false;
@@ -600,15 +601,30 @@ export function multipartModels({ graph, operations }: ApiModel) {
     }
 
     const [fixed, ...choices] =
-      request && graph.dialect === "3.1"
-        ? formScopes(graph, declarations)
-        : [declarations];
+      request && graph.dialect === "3.1" ? formScopes(graph, declarations) : [];
 
-    const base = scope(fixed ?? []);
-    plans.set(
-      media,
-      choices.length ? { ...base, branches: choices.map(scope) } : base
-    );
+    const base = scope(fixed?.layers ?? declarations);
+
+    if (!choices.length) {
+      plans.set(media, base);
+
+      return;
+    }
+
+    // A referenced form can also be used as JSON. Only the form validator
+    // needs to identify successful alternatives for multipart submission.
+    for (const { node } of declarations) {
+      projected.add(node.id);
+    }
+
+    const variants = choices.map(({ node, layers }) => {
+      const id = branches.get(node.id) ?? String(branches.size);
+      branches.set(node.id, id);
+
+      return { id, ...scope(layers) };
+    });
+
+    plans.set(media, { ...base, branches: variants });
   }
 
   for (const op of operations) {
@@ -628,5 +644,5 @@ export function multipartModels({ graph, operations }: ApiModel) {
     }
   }
 
-  return { plans, binary, projected, usesMultipartParser };
+  return { plans, binary, projected, branches, usesMultipartParser };
 }
