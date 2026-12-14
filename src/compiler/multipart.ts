@@ -8,8 +8,9 @@ import { swaggerStyle } from "../dialects/parameters.ts";
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { isRecord } from "../input/values.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
-import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
+import { isJsonMediaType, matchesPart, mediaType } from "../runtime/fetch.ts";
 import type { MultipartPlan } from "../runtime/fetch.ts";
+import { propertyPatterns } from "./composition.ts";
 import { inferredType } from "./literals.ts";
 
 export type Wire = "form" | "part" | "json" | "binary" | "opaque";
@@ -28,7 +29,12 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
     return "json";
   }
 
-  if (path.startsWith("/properties/") || path === "/additionalProperties") {
+  if (
+    path.startsWith("/properties/") ||
+    path.startsWith("/patternProperties/") ||
+    path === "/additionalProperties" ||
+    path === "/unevaluatedProperties"
+  ) {
     return wire === "form" ? "part" : "json";
   }
 
@@ -188,16 +194,128 @@ function swaggerArray(graph: Graph, node: NodeRef, part: Part): Part {
   return { ...part, ...encoding };
 }
 
+// JSON Schema Core §10.3.2.3 excludes local declarations only. §11.3
+// also excludes keys evaluated by references and allOf at this location.
+function fallback(graph: Graph, layer: Layer) {
+  const { node, schema } = layer;
+
+  if (schema["additionalProperties"] !== undefined) {
+    return isRecord(schema["additionalProperties"])
+      ? { child: graph.child(node, "additionalProperties"), scope: [layer] }
+      : null;
+  }
+
+  if (graph.dialect !== "3.1" || !isRecord(schema["unevaluatedProperties"])) {
+    return null;
+  }
+
+  const scope = [...schemaLayers(graph, node, "allOf")];
+
+  // A nested catch-all evaluates every remaining key, even if it is true.
+  if (
+    scope.some(
+      ({ node: other, schema: value }) =>
+        other.id !== node.id &&
+        (value["additionalProperties"] !== undefined ||
+          value["unevaluatedProperties"] !== undefined)
+    )
+  ) {
+    return null;
+  }
+
+  return { child: graph.child(node, "unevaluatedProperties"), scope };
+}
+
+function dynamicFields(
+  graph: Graph,
+  declarations: Layer[],
+  properties: Map<string, NodeRef[]>,
+  field: (nodes: NodeRef[]) => Part
+) {
+  const patterns = (node: NodeRef) =>
+    graph.dialect === "3.1"
+      ? propertyPatterns(graph, node).flatMap(({ pattern, child }) =>
+          pattern ? [{ pattern: pattern.source, child }] : []
+        )
+      : [];
+
+  const additional: NodeRef[] = [];
+
+  type Selector = Parameters<typeof matchesPart>[0];
+
+  const rules: (Part & Selector)[] = [];
+
+  function add(child: NodeRef, selector: Selector, names?: Set<string>) {
+    // Fixed names can be resolved before applying their Encoding Objects.
+    for (const [name, roots] of properties) {
+      if (names?.has(name) !== true && matchesPart(selector, name)) {
+        roots.push(child);
+      }
+    }
+
+    if ("except" in selector && !selector.except.length) {
+      additional.push(child);
+    } else {
+      rules.push({ ...selector, ...field([child]) });
+    }
+  }
+
+  for (const layer of declarations) {
+    const local = patterns(layer.node);
+
+    for (const { pattern, child } of local) {
+      if (isRecord(child.value)) {
+        add(child, { pattern });
+      }
+    }
+
+    const extra = fallback(graph, layer);
+
+    if (extra) {
+      const names = new Set(
+        extra.scope.flatMap(({ node }) =>
+          Object.keys(fields(graph.child(node, "properties")))
+        )
+      );
+
+      const except = extra.scope.flatMap(({ node }) =>
+        (node.id === layer.node.id ? local : patterns(node)).map(
+          ({ pattern }) => pattern
+        )
+      );
+
+      add(extra.child, { except }, names);
+    }
+  }
+
+  return {
+    ...(additional.length && { additional: field(additional) }),
+    ...(rules.length && { rules }),
+  };
+}
+
 export function multipartModels({ graph, operations }: ApiModel) {
   const plans = new Map<Media, MultipartPlan>();
   const binary = new Set<string>();
   const projected = new Set<string>();
   let usesMultipartParser = false;
 
+  // A dictionary validator projects the same schema for every matching
+  // key. It cannot demand a Blob where a named field needs another type.
+  function requireTyped(nodes: NodeRef[]) {
+    const conflict = nodes.find((node) => binary.has(node.id));
+
+    if (conflict) {
+      invalid(
+        conflict,
+        "A raw multipart dictionary also matches a typed field."
+      );
+    }
+  }
+
   function plan(media: Media, root: NodeRef, request: boolean) {
     const form = layers(graph, [root]);
     const properties = new Map<string, NodeRef[]>();
-    const additional: NodeRef[] = [];
     const { encoding } = media;
 
     if (fieldType(form) !== "object") {
@@ -216,12 +334,6 @@ export function multipartModels({ graph, operations }: ApiModel) {
         const nodes = properties.get(name) ?? [];
         nodes.push(graph.child(node, "properties", name));
         properties.set(name, nodes);
-      }
-    }
-
-    for (const { node, schema } of form) {
-      if (isRecord(schema["additionalProperties"])) {
-        additional.push(graph.child(node, "additionalProperties"));
       }
     }
 
@@ -248,6 +360,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
       // All branches must agree on repetition before choosing a part encoding.
       if (repeated) {
         fieldType(fieldsOfValue);
+        requireTyped(roots);
       }
 
       const values = repeated ? arrays : roots;
@@ -258,7 +371,9 @@ export function multipartModels({ graph, operations }: ApiModel) {
       const kind = representation(graph, items, type, source);
       const part: Part = { kind, ...(repeated && { repeated }) };
 
-      if (graph.dialect === "3.1" && kind === "binary") {
+      if (kind !== "binary") {
+        requireTyped(values);
+      } else if (graph.dialect === "3.1") {
         for (const { node } of [...declarations, ...fieldsOfValue, ...items]) {
           projected.add(node.id);
         }
@@ -290,15 +405,16 @@ export function multipartModels({ graph, operations }: ApiModel) {
       return result;
     }
 
+    // A conditional declaration may name an Encoding Object, but its
+    // catch-all cannot be used for an unrelated submission.
+    const dynamic = dynamicFields(graph, form, properties, field);
+
     const declared = [...properties].map(
       ([name, roots]) =>
         [name, field(roots, encoding && graph.child(encoding, name))] as const
     );
 
-    plans.set(media, {
-      fields: Object.fromEntries(declared),
-      ...(additional.length && { additional: field(additional) }),
-    });
+    plans.set(media, { fields: Object.fromEntries(declared), ...dynamic });
   }
 
   for (const op of operations) {

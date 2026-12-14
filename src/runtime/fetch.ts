@@ -32,9 +32,12 @@ type Part = Readonly<{
   itemStyles?: readonly string[];
 }>;
 
+type PartSelector = { pattern: string } | { except: readonly string[] };
+
 export type MultipartPlan = Readonly<{
   fields: Readonly<Record<string, Part>>;
   additional?: Part;
+  rules?: readonly (PartSelector & Part)[];
 }>;
 
 interface ParsedPart {
@@ -1756,8 +1759,35 @@ function matchMedia<T extends { type: string }>(
   return null;
 }
 
-const partFor = (plan: MultipartPlan, name: string) =>
-  Object.hasOwn(plan.fields, name) ? plan.fields[name] : plan.additional;
+export function matchesPart(selector: PartSelector, name: string) {
+  const matches = (source: string) => new RegExp(source, "u").test(name);
+
+  return "pattern" in selector
+    ? matches(selector.pattern)
+    : !selector.except.some(matches);
+}
+
+function partFor(plan: MultipartPlan, name: string) {
+  if (Object.hasOwn(plan.fields, name)) {
+    return plan.fields[name];
+  }
+
+  let part = plan.additional;
+
+  for (const rule of plan.rules ?? []) {
+    if (!matchesPart(rule, name)) {
+      continue;
+    }
+
+    if (part && (part.kind !== rule.kind || part.repeated !== rule.repeated)) {
+      throw new TypeError(`Conflicting multipart representations for ${name}`);
+    }
+
+    part = rule;
+  }
+
+  return part;
+}
 
 function appendFile(
   form: FormData,
