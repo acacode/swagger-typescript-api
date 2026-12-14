@@ -53,6 +53,12 @@ interface Operation {
   type: string;
 }
 
+const formSchema = (v: Raw) => ({
+  type: "object",
+  required: ["v"],
+  properties: { v },
+});
+
 function api(openapi: string) {
   const modern = openapi === "3.1.2";
   const raw = modern ? {} : { type: "string", format: "binary" };
@@ -62,23 +68,31 @@ function api(openapi: string) {
   const paths: Raw = {};
   const operations: Operation[] = [];
 
+  function operation(
+    bound: string,
+    place: Place,
+    schema: Raw,
+    type = multipart
+  ) {
+    const id = `op${operations.length}`;
+    const content = { [type]: { schema } };
+    operations.push({ id, bound, place, type });
+    paths[`/${id}`] = {
+      post: {
+        operationId: id,
+        tags: ["files"],
+        requestBody: { required: true, content },
+        responses: { 200: { description: "File", content } },
+      },
+    };
+  }
+
   function add(bound: string, value: Raw, mime = octets) {
-    for (const place of ["Body", "Part", "First", "Last"] as const) {
-      const id = `op${operations.length}`;
-      const type = place === "Body" ? mime : multipart;
-      const v = place === "Part" ? value : { type: "array", items: value };
-      const form = { type: "object", required: ["v"], properties: { v } };
-      const content = { [type]: { schema: place === "Body" ? value : form } };
-      operations.push({ id, bound, place, type });
-      paths[`/${id}`] = {
-        post: {
-          operationId: id,
-          tags: ["files"],
-          requestBody: { required: true, content },
-          responses: { 200: { description: "File", content } },
-        },
-      };
-    }
+    const repeated = formSchema({ type: "array", items: value });
+    operation(bound, "Body", value, mime);
+    operation(bound, "Part", formSchema(value));
+    operation(bound, "First", repeated);
+    operation(bound, "Last", repeated);
   }
 
   add("Unbounded", raw);
@@ -108,6 +122,22 @@ function api(openapi: string) {
       ...branch("then", ref),
       else: false,
     });
+
+    // The form declares a file once. Predicates only constrain its size.
+    const file = formSchema(raw);
+    const blank = { properties: { v: empty } };
+    const guard = { $ref: "#/components/schemas/Guard" };
+    operation("Nonempty", "Part", { ...file, not: blank });
+    operation("Nonempty", "Part", {
+      ...file,
+      if: blank,
+      ...branch("then", false),
+    });
+    operation("Two", "Part", {
+      ...file,
+      if: { properties: { v: guard } },
+      else: false,
+    });
   }
 
   const source = doc({
@@ -115,7 +145,12 @@ function api(openapi: string) {
     info: { title: "Binary", version: "1" },
     paths,
     components: {
-      schemas: { Limited: limited, Raw: raw, Bound: { maxLength: 2 } },
+      schemas: {
+        Limited: limited,
+        Raw: raw,
+        Bound: { maxLength: 2 },
+        Guard: { maxLength: 2 },
+      },
       securitySchemes: {
         key: { type: "apiKey", name: "X-Auth", in: "header" },
       },
@@ -302,7 +337,38 @@ async function exchanges(
   }
 }
 
+async function uploads(type: string, schemas: Raw[]) {
+  return await transport(
+    "3.1.2",
+    schemas.map((schema) => ({
+      requestBody: { required: true, content: { [type]: { schema } } },
+    }))
+  );
+}
+
 describe("OpenAPI raw binary maxLength", () => {
+  it("counts text in a form predicate before UTF-8 encoding", async () => {
+    const text = formSchema({ type: "string" });
+    const short = { properties: { v: { maxLength: 1 } } };
+
+    const send = await uploads(multipart, [
+      { ...text, if: short, else: false },
+      { ...text, not: short },
+    ]);
+
+    for (const [index, v] of ["é", "ab"].entries()) {
+      const { request } = await send(index, { body: { v } });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(fields.map((field) => [field.name, field.text])).toStrictEqual([
+        ["v", v],
+      ]);
+      await expect(send(1 - index, { body: { v } })).resolves.toStrictEqual({
+        hooks: "",
+      });
+    }
+  });
+
   it("preserves a declared text upload under a conditional", async () => {
     const text = { type: "string", maxLength: 1 };
 
@@ -311,12 +377,7 @@ describe("OpenAPI raw binary maxLength", () => {
       { if: false, else: text },
     ];
 
-    const send = await transport(
-      "3.1.2",
-      schemas.map((schema) => ({
-        requestBody: { required: true, content: { [octets]: { schema } } },
-      }))
-    );
+    const send = await uploads(octets, schemas);
 
     for (const index of schemas.keys()) {
       const { request } = await send(index, { body: "é" });
@@ -348,7 +409,7 @@ describe("OpenAPI raw binary maxLength", () => {
         await exchanges(trace, createClient, operation);
       }
 
-      expect(trace).toHaveLength(version === "3.0.4" ? 1281 : 2305);
+      expect(trace).toHaveLength(version === "3.0.4" ? 1281 : 2401);
       await expect(checkAllTransitions("binary", trace)).resolves.toBe(512);
     }
   );
