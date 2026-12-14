@@ -403,7 +403,17 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       });
     });
 
-    const send = await transport("3.1.2", [operation(standalone), ...plans]);
+    const typed = operation({
+      type: "object",
+      properties: { flag, x: array },
+      allOf: [ref],
+    });
+
+    const send = await transport("3.1.2", [
+      operation(standalone),
+      ...plans,
+      typed,
+    ]);
 
     for (const index of [0, 1, 2, 3]) {
       const upload = (x: Blob | string) => (index ? { flag: false, x } : { x });
@@ -421,7 +431,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       }
     }
 
-    for (const index of [1, 2, 3]) {
+    for (const index of [1, 2, 3, 4]) {
       const body = { flag: true, x: [1, 2] };
       const { request } = await send(index, { body });
       assert.isDefined(request);
