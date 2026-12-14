@@ -126,6 +126,17 @@ const supportsFinite = (schema: Raw): boolean => {
   );
 };
 
+const intersectBranches = (members: Expr[]) => {
+  const unique = new Map<string | number, Expr>();
+
+  for (const [index, member] of members.entries()) {
+    const key = !isString(member) && member.kind === "ref" ? member.id : index;
+    unique.set(key, member);
+  }
+
+  return intersect([...unique.values()]);
+};
+
 const compose = (
   { graph, node, schema, lower, warn }: Context,
   base: boolean,
@@ -152,7 +163,7 @@ const compose = (
       );
       parts.push({ kind: "oneOf", members });
     } else {
-      parts.push(key === "allOf" ? intersect(members) : union(members));
+      parts.push(key === "allOf" ? intersectBranches(members) : union(members));
     }
   }
 
@@ -344,7 +355,7 @@ export class Planner {
       rules
     );
 
-    if (rules.shared) {
+    if (rules.sharedTargets.has(target.id)) {
       this.declare(target, `${name}Projected`, "model", wire, id);
     }
 
