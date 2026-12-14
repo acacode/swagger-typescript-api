@@ -171,6 +171,10 @@ export const openResources = async (
     directories.push(fileURLToPath(new URL(".", entry)));
   }
 
+  const roots = await Promise.allSettled(
+    directories.map(async (directory) => await realpath(directory))
+  );
+
   const remember = (url: URL, value: JsonValue) => {
     const location = locationOf(url);
     const node = { id: `${url.href}#`, location, value };
@@ -209,12 +213,13 @@ export const openResources = async (
   };
 
   const readFile = async (url: URL, from: SourceLocation) => {
-    const [file, ...roots] = await Promise.all([
-      realpath(fileURLToPath(url)),
-      ...directories.map(async (directory) => await realpath(directory)),
-    ]);
+    const file = await realpath(fileURLToPath(url));
 
-    if (!roots.some((directory) => isInside(directory, file))) {
+    if (
+      !roots.some(
+        (root) => root.status === "fulfilled" && isInside(root.value, file)
+      )
+    ) {
       throw new GenerationError(
         "REF_DENIED",
         "Referenced file is outside the permitted directories.",
