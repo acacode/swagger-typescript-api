@@ -3,6 +3,7 @@ import type { Section, Target } from "../assets.ts";
 import { isRecord, isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef, Parameter, Raw } from "../ir.ts";
+import { conditionalBranches } from "./predicate.ts";
 
 export const fields = (node: NodeRef): Raw =>
   isRecord(node.value) ? node.value : {};
@@ -202,9 +203,7 @@ const schemaPositions = {
   alternatives,
   declarations: [
     ...alternatives,
-    ...positions.schemas.filter(([key]) =>
-      ["then", "else", "dependentSchemas"].includes(key)
-    ),
+    ...positions.schemas.filter(([key]) => key === "dependentSchemas"),
   ],
   validation: positions.schemas.filter(
     ([key]) => key !== "$defs" && key !== "definitions"
@@ -241,6 +240,12 @@ export function* schemaLayers(
   root: NodeRef | NodeRef[],
   mode: keyof typeof schemaPositions
 ) {
+  const scope =
+    mode === "declarations" && graph.dialect !== "3.1" ? "alternatives" : mode;
+
+  const conditions =
+    scope === "declarations" ? new Map<string, boolean | null>() : null;
+
   const queue = Array.isArray(root) ? [...root] : [root];
   const seen = new Set<string>();
 
@@ -267,8 +272,12 @@ export function* schemaLayers(
         ({ node: child }) => {
           queue.push(child);
         },
-        schemaPositions[mode]
+        schemaPositions[scope]
       );
+
+      if (conditions) {
+        queue.push(...conditionalBranches(graph, node, schema, conditions));
+      }
     }
   }
 }

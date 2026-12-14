@@ -147,3 +147,67 @@ export function evaluateSchema(
 
   return results.get(root.id) ?? null;
 }
+
+export const jsonKeywords = [
+  "properties",
+  "patternProperties",
+  "unevaluatedProperties",
+  "additionalProperties",
+  "dependentSchemas",
+  "propertyNames",
+  "required",
+  "minProperties",
+  "maxProperties",
+  "items",
+  "prefixItems",
+  "minItems",
+  "maxItems",
+  "minimum",
+  "maximum",
+  "multipleOf",
+];
+
+const assertionKeywords = [
+  ...jsonKeywords,
+  "type",
+  "enum",
+  "const",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "dependentRequired",
+  "uniqueItems",
+  "contains",
+  "unevaluatedItems",
+];
+
+// JSON Schema Core §10.2.2. Only an adjacent if can activate a branch.
+// When its result depends on the instance, either branch may apply.
+export function* conditionalBranches(
+  graph: Graph,
+  node: NodeRef,
+  schema: Raw,
+  conditions: Map<string, boolean | null>
+) {
+  if (schema["if"] === undefined) {
+    return;
+  }
+
+  const condition = evaluateSchema(
+    graph,
+    graph.child(node, "if"),
+    (data) =>
+      assertionKeywords.some((key) => data[key] !== undefined) ? null : true,
+    conditions
+  );
+
+  if (condition !== false && schema["then"] !== undefined) {
+    yield graph.child(node, "then");
+  }
+
+  if (condition !== true && schema["else"] !== undefined) {
+    yield graph.child(node, "else");
+  }
+}

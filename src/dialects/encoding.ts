@@ -218,9 +218,8 @@ export function formEncodings(
   const entries: [string, FormEncodings[string]][] = [];
 
   const properties = new Set<string>();
-  const mode = graph.dialect === "3.1" ? "declarations" : "alternatives";
 
-  for (const layer of schemaLayers(graph, schema, mode)) {
+  for (const layer of schemaLayers(graph, schema, "declarations")) {
     const names = fields(graph.child(layer.node, "properties"));
 
     for (const key of Object.keys(names)) {
