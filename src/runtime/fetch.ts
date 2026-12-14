@@ -1253,6 +1253,23 @@ const validateInput = (
   }
 };
 
+function requestJson(
+  value: RequestInput["body"],
+  validator: z.ZodMiniType | undefined,
+  label: string
+) {
+  const text = stringifyJson(value);
+
+  if (text === undefined) {
+    throw new TypeError(`Invalid ${label}`);
+  }
+
+  // Getters and toJSON can change a value after input validation.
+  validateInput(validator?.safeParse(parseJson(text)), label);
+
+  return text;
+}
+
 function requestParameter(
   {
     name,
@@ -1264,10 +1281,11 @@ function requestParameter(
   value: WireField[1]
 ): WireField | undefined {
   if (value !== undefined) {
-    validateInput(validator?.safeParse(value), `${location} parameter ${name}`);
+    const label = `${location} parameter ${name}`;
+    validateInput(validator?.safeParse(value), label);
 
     if (encoding === "json") {
-      return [name, stringifyJson(value)];
+      return [name, requestJson(value, validator, label)];
     }
 
     if (value !== null) {
@@ -1771,7 +1789,8 @@ const requestBody = (
 
   const { type, validator, form, urlEncoded } = selectMedia(plan, contentType);
   const media = mediaType(type);
-  validateInput(validator?.safeParse(body), "request body");
+  const label = "request body";
+  validateInput(validator?.safeParse(body), label);
 
   if (media === multipart) {
     if (
@@ -1789,7 +1808,7 @@ const requestBody = (
   }
 
   if (isJsonMediaType(media)) {
-    return { type, body: stringifyJson(body) };
+    return { type, body: requestJson(body, validator, label) };
   }
 
   if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
@@ -1800,10 +1819,7 @@ const requestBody = (
     );
 
     if (included.length !== fields.length) {
-      validateInput(
-        validator?.safeParse(Object.fromEntries(included)),
-        "request body"
-      );
+      validateInput(validator?.safeParse(Object.fromEntries(included)), label);
     }
 
     const encoded = included
