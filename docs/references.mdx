@@ -4,7 +4,9 @@ sidebarTitle: "Sources and references"
 description: "Resolve local and remote $ref targets, authenticate downloads and limit which resources can be read."
 ---
 
-Resolve each `$ref` relative to the document that contains it. In `spec/openapi.yaml`, `./models/pet.yaml#/Pet` selects the `Pet` key in `spec/models/pet.yaml`. After a redirect, the final URL is the base for relative references.
+By default, a `$ref` resolves relative to the document that contains it. In `spec/openapi.yaml`, `./models/pet.yaml#/Pet` selects the `Pet` key in `spec/models/pet.yaml`. After a redirect, the final URL is the base for relative references.
+
+In OpenAPI 3.1, a schema's `$id` sets a new base for that schema and its children. With `$id: models/pet.json`, a reference to `owner.json` resolves beside `pet.json`. A fragment such as `#/$defs/Key` starts at the schema with that `$id`. Use `#pet` to refer to a schema with `$anchor: pet` in the same resource.
 
 ## Choose a boundary
 
@@ -14,7 +16,7 @@ Resolve each `$ref` relative to the document that contains it. In `spec/openapi.
 | `same-source` | The default. Local references must stay under the entry file's real directory. Remote references must stay on the entry URL's origin. |
 | `allow-list` | The default boundary plus the explicit file roots and HTTP(S) origins you provide. |
 
-Only `allow-list` uses `roots` and `origins`. Supply directory paths in `roots` and HTTP(S) origins without paths or queries in `origins`. A missing root grants no access and does not affect the other roots. Remote documents cannot load local files.
+Only `allow-list` uses `roots` and `origins`. Supply directory paths in `roots` and HTTP(S) origins without paths or queries in `origins`. A missing root grants no access and does not affect the other roots. A schema's `$id` grants no extra access. Remote documents cannot load local files.
 
 For an in-memory source with external references, set `baseUri` to an absolute URL. To use a local file as the base, import `pathToFileURL` from `node:url` and pass `pathToFileURL("./spec/openapi.yaml").href`.
 

@@ -16,7 +16,7 @@ const reply = await client.pets.getPet(input, {
 });
 ```
 
-Set `baseUrl` to an absolute HTTP(S) URL to override the server. Otherwise, the client uses the first applicable OpenAPI server, checking the operation, path, then document. For local documents with relative server URLs, supply `baseUrl`.
+Set `baseUrl` to an absolute HTTP(S) URL to override the server. Otherwise, the client checks the operation, path, then document for the first applicable OpenAPI server. If the document omits `servers` or sets it to `[]`, the default is `/`. For a remote specification at `https://api.example.com/spec/openapi.json`, that means `https://api.example.com/`. For local documents with relative or missing server URLs, supply `baseUrl`.
 
 For Swagger 2.0, the client uses `host`, `schemes`, and `basePath`. Without `host`, the generated path already includes `basePath`. Omit that prefix from `baseUrl`.
 
@@ -34,7 +34,9 @@ Pass declared inputs in the first argument and a cancellation signal in the seco
 
 Pass raw path values so the client can encode them once. The client rejects a path segment that expands to `.` or `..` because URL normalisation would change the destination. Names such as `report.pdf` work as usual.
 
-Query values such as `0`, `false` and the empty string are sent. The client omits undefined values and ordinary empty arrays.
+The client sends `0`, `false` and the empty string. It omits undefined query values and ordinary empty arrays.
+
+For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. Required fields reject it before sending the request. An explicit JSON encoding preserves `null` in either case.
 
 An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends a single JSON value. For example, `{ query: { q: [1, 2] } }` becomes `?q=%5B1%2C2%5D`, and an empty array becomes `?q=%5B%5D`. A regular array parameter with the default OpenAPI 3 form encoding sends `?q=1&q=2`. A [plugin](/plugins#encode-one-query-parameter-as-json) can override the encoding for a specific operation.
 
@@ -50,6 +52,10 @@ await client.pets.importPets({
 ```
 
 If the body is optional, omit both fields to send no body. JSON `null` is a value when the schema permits it.
+
+For `application/x-www-form-urlencoded`, Swagger 2.0 arrays use `collectionFormat`. The default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. In OpenAPI 3, use `encoding.ids` to choose the field's style. For example, `{ style: form, explode: false }` sends one comma-separated value.
+
+For formats such as `application/xml`, declare a string schema and supply the serialised text. The client rejects structured bodies when it has no serialiser for the media type.
 
 ## Upload files
 
