@@ -4,13 +4,47 @@ import { pathToFileURL } from "node:url";
 import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
+import type * as z from "zod/mini";
 
 import { writeFiles } from "../../src/index.ts";
 import openapi from "../../vendor/openapi/3.0.json" with { type: "json" };
 import { doc, pets } from "../support.ts";
-import { temporaryDirectory } from "../temporary.ts";
+import { temporaryClientDirectory, temporaryDirectory } from "../temporary.ts";
 
 const { type, minLength } = openapi.definitions.Schema.properties;
+
+describe("JSON Schema number constraints", () => {
+  it("checks multiples of 3e-20 across decimal exponents in patterned values", async () => {
+    const schemas = {
+      Model: {
+        patternProperties: { "^x": { type: "number", multipleOf: 3e-20 } },
+      },
+    };
+
+    const source = doc({ openapi: "3.1.1", components: { schemas } });
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source }), { directory });
+
+    const { ModelSchema } = await vi.importActual<{
+      ModelSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    await new Hegel((tc) => {
+      const coefficient = tc.draw(
+        gs.integers({ minValue: -9999, maxValue: 9999 })
+      );
+
+      const exponent = tc.draw(gs.integers({ minValue: -20, maxValue: 300 }));
+      const x = Number(`${coefficient}e${exponent}`);
+
+      // Powers of ten cannot introduce a factor of three.
+      expect(ModelSchema.safeParse({ x }).success).toBe(coefficient % 3 === 0);
+    })
+      .settings({ testCases: 100 })
+      .databaseKey("sta.pattern-multiple-of")
+      .run();
+  });
+});
 
 describe("OpenAPI 3.0 enum constraints", () => {
   it(
