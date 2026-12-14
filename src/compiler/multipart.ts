@@ -9,7 +9,7 @@ import type { MultipartPlan } from "../runtime/fetch.ts";
 import { conjuncts } from "./composition.ts";
 import { inferredType } from "./literals.ts";
 
-export type Wire = "form" | "part" | "json";
+export type Wire = "form" | "part" | "json" | "binary";
 
 export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
   if (wire === "json") {
@@ -17,6 +17,13 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
   }
 
   const path = child.location.pointer.slice(parent.location.pointer.length);
+
+  if (
+    wire === "binary" &&
+    (path.startsWith("/prefixItems/") || path === "/items")
+  ) {
+    return "json";
+  }
 
   if (path.startsWith("/properties/") || path === "/additionalProperties") {
     return wire === "form" ? "part" : "json";
