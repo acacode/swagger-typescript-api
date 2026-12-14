@@ -14,6 +14,7 @@ import { invalidPattern, withChecks } from "./constraints.ts";
 import type { Context } from "./containers.ts";
 import {
   arrayType,
+  objectChecks,
   remainingProperties,
   objectType,
   untypedArrayBounds,
@@ -526,6 +527,24 @@ export class Planner {
       } else {
         parts.push(union(types.map((type) => this.scalar(context, type))));
       }
+    }
+
+    parts.push(...objectChecks(context));
+
+    if (schema["if"] !== undefined) {
+      const branch = (keyword: string) =>
+        context.lower(graph.child(node, keyword), modelName(keyword));
+
+      parts.push({
+        kind: "checked",
+        type: "unknown",
+        constraint: {
+          kind: "if",
+          condition: branch("if"),
+          consequent: branch("then"),
+          alternative: branch("else"),
+        },
+      });
     }
 
     const result = intersect(parts);

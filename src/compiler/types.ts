@@ -55,6 +55,9 @@ export type Constraint =
   | { kind: "number"; rules: NumberRule[] }
   | ArrayBounds
   | { kind: "not"; schema: Expr }
+  | { kind: "propertyNames"; schema: ArrayExpr }
+  | { kind: "dependent"; name: string; schema: Expr }
+  | { kind: "if"; condition: Expr; consequent: Expr; alternative: Expr }
   | { kind: "unevaluatedProperties"; schema: Expr };
 
 export interface ArrayBounds {
@@ -256,9 +259,17 @@ function checkedReferences(
     return [];
   }
 
+  if (constraint.kind === "if") {
+    return [
+      constraint.condition,
+      constraint.consequent,
+      constraint.alternative,
+    ];
+  }
+
   if (
-    constraint.kind === "not" ||
-    (constraint.kind === "unevaluatedProperties" && traversal === "all")
+    "schema" in constraint &&
+    (traversal === "all" || constraint.kind !== "unevaluatedProperties")
   ) {
     return [constraint.schema];
   }

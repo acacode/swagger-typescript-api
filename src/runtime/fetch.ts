@@ -458,6 +458,29 @@ export function evaluatedProperties(
   );
 }
 
+const isJsonObject = (value: DecodedBody["data"]): value is object =>
+  isRecord(value) && !(value instanceof JsonNumber || value instanceof Blob);
+
+/** @public */
+export function propertyNames(schema: z.ZodMiniType) {
+  return z.transform((value, context) => {
+    if (isJsonObject(value)) {
+      parseValue(schema, Object.keys(value), context);
+    }
+
+    return value;
+  });
+}
+
+/** @public */
+export function dependentSchema(name: string, schema: z.ZodMiniType) {
+  return z.transform((value, context) =>
+    isJsonObject(value) && Object.hasOwn(value, name)
+      ? parseValue(schema, value, context)
+      : value
+  );
+}
+
 /** @public */
 export function unevaluatedProperties(
   schema: z.ZodMiniType,
@@ -466,12 +489,7 @@ export function unevaluatedProperties(
   return z.transform((value, context) => {
     const result = parseValue(schema, value, context);
 
-    if (
-      context.issues.length ||
-      !isRecord(value) ||
-      value instanceof JsonNumber ||
-      value instanceof Blob
-    ) {
+    if (context.issues.length || !isJsonObject(value)) {
       return result;
     }
 
@@ -558,6 +576,25 @@ function decodedData(
   }
 
   return data;
+}
+
+/** @public */
+export function conditionalSchema(
+  condition: z.ZodMiniType,
+  then: z.ZodMiniType,
+  otherwise: z.ZodMiniType
+) {
+  return z.transform((value, context) => {
+    const match = condition.safeParse(JsonNumber.token(value));
+
+    if (!match.success) {
+      return parseValue(otherwise, value, context);
+    }
+
+    const projections = [match.data, parseValue(then, value, context)];
+
+    return mergeEvaluations(decodedData(value, projections), projections);
+  });
 }
 
 const acceptanceOnlyInputs = new WeakSet<object>();
