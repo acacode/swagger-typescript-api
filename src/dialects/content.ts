@@ -1,6 +1,7 @@
 import { isNumber, isString, list, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type {
+  Direction,
   Graph,
   Media,
   NodeRef,
@@ -132,10 +133,53 @@ function matchesSchema(
   return false;
 }
 
-export const isOpaqueBinary = (graph: Graph, schema: NodeRef) =>
-  !matchesSchema(
+// OAS 3.1 §4.4.2 omits type and contentEncoding for raw binary data.
+// A type tested by not or if does not declare the representation.
+function constrainedFile(graph: Graph, root: NodeRef) {
+  let constrained = false;
+
+  for (const { schema } of schemaLayers(graph, root, "declarations")) {
+    const explicit = ["type", "contentEncoding", "enum", "const"].some(
+      (key) => schema[key] !== undefined
+    );
+
+    if (explicit) {
+      return false;
+    }
+
+    const conditional =
+      schema["if"] !== undefined &&
+      (schema["then"] !== undefined || schema["else"] !== undefined);
+
+    constrained ||=
+      isNumber(schema["maxLength"]) ||
+      schema["not"] !== undefined ||
+      conditional;
+  }
+
+  return constrained;
+}
+
+export function binaryProjection(
+  graph: Graph,
+  root: NodeRef,
+  direction: Direction
+) {
+  if (graph.dialect === "3.1") {
+    if (constrainedFile(graph, root)) {
+      return "raw";
+    }
+
+    // A binary response is opaque even if its schema describes a JSON
+    // value. An explicitly typed upload must still satisfy that schema.
+    if (direction === "input") {
+      return matchesSchema(graph, root, hasBinaryFormat) ? "binary" : "json";
+    }
+  }
+
+  const checked = matchesSchema(
     graph,
-    schema,
+    root,
     (data, node) =>
       node.value === false ||
       hasBinaryFormat(data) ||
@@ -143,29 +187,13 @@ export const isOpaqueBinary = (graph: Graph, schema: NodeRef) =>
       list(data["oneOf"]).length > 1
   );
 
-// OAS 3.1 §4.4.2 omits type and contentEncoding for raw binary data.
-function boundedBinary(graph: Graph, root: NodeRef) {
-  let bounded = false;
-
-  for (const { schema } of schemaLayers(graph, root, "alternatives")) {
-    const explicit = ["type", "contentEncoding", "enum", "const"].some(
-      (key) => schema[key] !== undefined
-    );
-
-    if (explicit || declaresJson(schema)) {
-      return false;
-    }
-
-    bounded ||= isNumber(schema["maxLength"]);
-  }
-
-  return bounded;
+  return checked ? "binary" : "opaque";
 }
 
 export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
   if (
     isBinaryMediaType(type) &&
-    (graph.dialect !== "3.1" || boundedBinary(graph, schema))
+    (graph.dialect !== "3.1" || schema.value !== undefined)
   ) {
     return { type, schema, binary: true };
   }

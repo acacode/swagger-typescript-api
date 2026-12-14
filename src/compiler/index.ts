@@ -1,6 +1,6 @@
 import type * as ts from "typescript/ast";
 
-import { isOpaqueBinary } from "../dialects/content.ts";
+import { binaryProjection } from "../dialects/content.ts";
 import type {
   ApiModel,
   Direction,
@@ -53,7 +53,7 @@ export const createCompiler = (
       let wire: Wire = "json";
 
       if (media?.binary === true) {
-        wire = isOpaqueBinary(model.graph, node) ? "opaque" : "binary";
+        wire = binaryProjection(model.graph, node, direction);
       } else if (media && planner.media.plans.has(media)) {
         wire = "form";
       }
