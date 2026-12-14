@@ -20,6 +20,8 @@ const form = { type: "object", properties: { flag } };
 const media = "multipart/form-data";
 const json = "application/json";
 const octets = "application/octet-stream";
+const invalidBody = "Invalid request body";
+const noRepresentation = "No multipart representation for x";
 const bytes = new Uint8Array([255, 0, 1]);
 const file = new File([bytes], "x.bin", { type: octets });
 
@@ -129,7 +131,10 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
             ? { flag: true, x }
             : { x, ...(guard === "Flag" && { flag: false }) };
 
-          const { hooks, request } = await send(index, { body });
+          const reason =
+            !active && fallback === "Omitted" ? noRepresentation : invalidBody;
+
+          const { hooks, request } = await send(index, { body }, reason);
           const fields = request ? await parts(request) : [];
 
           const state = {
@@ -191,7 +196,11 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       { flag: true, x: "hi" },
       { flag: true, x: { id: 3, toJSON: () => ({}) } },
     ]) {
-      await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
+      const reason = body.flag ? invalidBody : noRepresentation;
+
+      await expect(send(0, { body }, reason)).resolves.toStrictEqual({
+        hooks: "",
+      });
     }
   });
 
@@ -224,7 +233,9 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       }
 
       const body = { flag: false, x: { id: 3 } };
-      await expect(send(index, { body })).resolves.toStrictEqual({ hooks: "" });
+      await expect(
+        send(index, { body }, noRepresentation)
+      ).resolves.toStrictEqual({ hooks: "" });
     }
   });
 
@@ -282,7 +293,13 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     ]);
 
     const submit = async (index: number, x?: number[]) =>
-      await send(index, { body: { x } });
+      await send(
+        index,
+        { body: { x } },
+        x?.length === 0
+          ? "Expected at least one multipart value for x"
+          : invalidBody
+      );
 
     for (const index of [0, 1]) {
       const { request } = await submit(index, [1, 2]);
@@ -298,17 +315,13 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
         ["x", contentType, 49],
         ["x", contentType, 50],
       ]);
-      await expect(submit(index, [])).resolves.toStrictEqual({
-        hooks: "",
-      });
+      await expect(submit(index, [])).resolves.toStrictEqual({ hooks: "" });
     }
 
     const { request } = await submit(0);
     assert.isDefined(request);
     await expect(parts(request)).resolves.toStrictEqual([]);
-    await expect(submit(1)).resolves.toStrictEqual({
-      hooks: "",
-    });
+    await expect(submit(1)).resolves.toStrictEqual({ hooks: "" });
   });
 
   it("applies named and pattern limits to the type declared by the enclosing form", async () => {
@@ -338,9 +351,9 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     const send = await transport("3.1.2", plans);
 
     for (const index of plans.keys()) {
-      await expect(send(index, { body: { x: "a" } })).resolves.toStrictEqual({
-        hooks: "",
-      });
+      await expect(
+        send(index, { body: { x: "a" } }, invalidBody)
+      ).resolves.toStrictEqual({ hooks: "" });
 
       for (const x of ["", "abc"]) {
         const { request } = await send(index, { body: { x } });
@@ -375,7 +388,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     expect(fields.map(observe)).toStrictEqual(["Enabled", "First", "Second"]);
 
     await expect(
-      send(0, { body: { flag: true, x: [1, 2, 3] } })
+      send(0, { body: { flag: true, x: [1, 2, 3] } }, invalidBody)
     ).resolves.toStrictEqual({ hooks: "" });
   });
 
@@ -425,9 +438,9 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       );
 
       for (const x of [new Blob(["long"]), "hi"]) {
-        await expect(send(index, { body: upload(x) })).resolves.toStrictEqual({
-          hooks: "",
-        });
+        await expect(
+          send(index, { body: upload(x) }, invalidBody)
+        ).resolves.toStrictEqual({ hooks: "" });
       }
     }
 
@@ -438,7 +451,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       const fields = await parts(request);
       expect(fields.map(observe)).toStrictEqual(["Enabled", "First", "Second"]);
       await expect(
-        send(index, { body: { flag: true, x: [1, 2, 3] } })
+        send(index, { body: { flag: true, x: [1, 2, 3] } }, invalidBody)
       ).resolves.toStrictEqual({ hooks: "" });
     }
   });
@@ -468,7 +481,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
 
       for (const [index, plan] of plans.entries()) {
         const submit = async (x: string | Blob) =>
-          await send(index, { body: { x } });
+          await send(index, { body: { x } }, invalidBody);
 
         const { request } = await submit("hi");
         assert.isDefined(request);
@@ -524,7 +537,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
           const enabled = index % 2 === 0 ? active : !active;
 
           const submit = async (x: string | Blob) =>
-            await send(index, { body: { flag: enabled, x } });
+            await send(index, { body: { flag: enabled, x } }, invalidBody);
 
           const { request } = await submit("hi");
           assert.isDefined(request);
@@ -533,6 +546,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
           expect(fields.map(observe)).toStrictEqual([marker, "Plain"]);
 
           const upload = await submit(file);
+          expect(upload.hooks).toBe(active ? "authorize,fetch" : "");
           const result = upload.request ? await parts(upload.request) : [];
           expect(result.map(observe)).toStrictEqual(
             active ? [marker, "Bytes"] : []
@@ -644,8 +658,11 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       ["x2", "x.bin", ...bytes],
     ]);
 
-    for (const x2 of ["hi", new Blob(["long"])]) {
-      await expect(send(0, { body: { x2 } })).resolves.toStrictEqual({
+    for (const [x2, reason] of [
+      ["hi", "Expected a file for x2"],
+      [new Blob(["long"]), invalidBody],
+    ] as const) {
+      await expect(send(0, { body: { x2 } }, reason)).resolves.toStrictEqual({
         hooks: "",
       });
     }

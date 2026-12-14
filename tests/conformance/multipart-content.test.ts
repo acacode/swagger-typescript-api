@@ -82,7 +82,9 @@ describe("Multipart request property declarations", () => {
       { tag: "yes", v: [1], x: 0 },
       { w: [1] },
     ]) {
-      await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
+      await expect(
+        send(0, { body }, "Invalid request body")
+      ).resolves.toStrictEqual({ hooks: "" });
     }
 
     const body = { tag: "yes", v: ["a&b", "水"], x: 0 };
@@ -142,7 +144,14 @@ describe("Multipart JSON alternatives", () => {
         { v: "a", w: [1], file: "text" },
         { v: { id: 1, toJSON: () => ({}) }, w: [1] },
       ]) {
-        await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
+        const reason =
+          body.w.length === 0
+            ? "Expected at least one multipart value for w"
+            : "Invalid request body";
+
+        await expect(send(0, { body }, reason)).resolves.toStrictEqual({
+          hooks: "",
+        });
       }
 
       const body = { v: { id: 1 }, w: ["2", 2, "水", 2] };

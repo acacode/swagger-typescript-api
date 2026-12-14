@@ -181,7 +181,11 @@ async function exchange(
   index: number,
   body: { x?: Value }
 ) {
-  const { hooks, request } = await send(index, { body });
+  const { hooks, request } = await send(
+    index,
+    { body },
+    "Invalid request body"
+  );
 
   if (request) {
     assert.strictEqual(request.url, `https://wire.test/op${index}`);

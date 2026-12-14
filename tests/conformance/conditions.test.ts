@@ -157,7 +157,12 @@ describe("Conditional form declarations in OpenAPI 3.1.2", () => {
     const send = await transport("3.1.2", accepted);
 
     for (const [index, { input, body }] of accepted.entries()) {
-      const { hooks, request } = await send(index, { body });
+      const { hooks, request } = await send(
+        index,
+        { body },
+        "Invalid request body"
+      );
+
       expect(hooks).toBe(request ? "authorize,fetch" : "");
       record(input, request ? await observe(request) : "Rejected");
     }
