@@ -175,7 +175,6 @@ const assertionKeywords = [
   "uniqueItems",
   "contains",
   "unevaluatedItems",
-  "$dynamicRef",
 ];
 
 function eventCondition(
