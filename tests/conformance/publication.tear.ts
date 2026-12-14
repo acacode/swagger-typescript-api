@@ -19,7 +19,7 @@ const writer = host({
   async act(app, operation: Operation) {
     app.state = await run(app.directory, operation);
   },
-  observe: (app) => app.state,
+  observe: (app): Awaited<ReturnType<typeof run>> => app.state,
   close: async ({ directory }) => {
     await rm(directory, { recursive: true, force: true });
   },
@@ -44,7 +44,8 @@ const publication = withSpock(
   {
     spec: "spec/publication.spock",
     action: (step: { writer: Operation }) => step.writer,
-    observe: ({ snapshots }: { snapshots: Snapshots }) => snapshots.writer,
+    observe: ({ snapshots }: { snapshots: Snapshots }): Snapshots["writer"] =>
+      snapshots.writer,
   }
 );
 
