@@ -287,7 +287,7 @@ function schema(expr: Expr, context: ValidatorContext): string {
       const members = expr.members.map(emit).join(",");
 
       return expr.kind === "oneOf"
-        ? `z.pipe(z.transform(JsonNumber.token), z.xor([${members}]))`
+        ? `JsonNumber.oneOf([${members}])`
         : `z.union([${members}])`;
     }
 
