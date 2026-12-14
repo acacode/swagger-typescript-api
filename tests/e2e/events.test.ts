@@ -275,6 +275,19 @@ describe("Generated event streams (#1819)", () => {
       else: { type: "integer" },
     },
     {
+      $id: "outer",
+      $ref: "base",
+      $defs: {
+        override: { $dynamicAnchor: "rule" },
+        base: {
+          $id: "base",
+          $defs: { fallback: { $dynamicAnchor: "rule", not: true } },
+          if: { $dynamicRef: "#rule" },
+          ...branch("then", { type: "integer" }),
+        },
+      },
+    },
+    {
       anyOf: [
         {
           if: { type: "number" },
