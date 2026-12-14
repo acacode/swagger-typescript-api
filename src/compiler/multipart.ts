@@ -545,6 +545,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
   const plans = new Map<Media, MultipartPlan>();
   const branches = new Map<string, string>();
   const binary = new Set<string>();
+  const contextual = new Set<string>();
   const projected = new Set<string>();
   let usesMultipartParser = false;
 
@@ -621,6 +622,10 @@ export function multipartModels({ graph, operations }: ApiModel) {
       const context = inheritedPart(type, repeated, inherited);
 
       if (context) {
+        for (const value of values) {
+          contextual.add(value.id);
+        }
+
         return encoded(options, context);
       }
 
@@ -769,6 +774,12 @@ export function multipartModels({ graph, operations }: ApiModel) {
         }
       }
     }
+  }
+
+  // A shared constraint may refine a typed value in one form and be the
+  // only declaration in another. Only the latter plan can require a Blob.
+  for (const id of contextual) {
+    binary.delete(id);
   }
 
   return { plans, binary, projected, branches, usesMultipartParser };
