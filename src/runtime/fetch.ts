@@ -401,7 +401,8 @@ function ownValue<T extends object>(source: T | undefined, key: string) {
 // Zod strips undeclared fields. Apply only the int64 conversions it selected.
 function decodedData(
   data: DecodedBody["data"],
-  projections: DecodedBody["data"][]
+  projections: DecodedBody["data"][],
+  conflicts?: Set<number>
 ): DecodedBody["data"] {
   if (!JsonNumber.options.int64 || data instanceof Blob) {
     return data;
@@ -410,6 +411,14 @@ function decodedData(
   const integer = projections.find(isBigInt);
 
   if (integer !== undefined) {
+    if (conflicts) {
+      for (const [index, projection] of projections.entries()) {
+        if (isNumber(projection)) {
+          conflicts.add(index);
+        }
+      }
+    }
+
     return integer;
   }
 
@@ -418,31 +427,94 @@ function decodedData(
   }
 
   if (Array.isArray(data)) {
-    const arrays: DecodedBody["data"][][] = projections.filter(Array.isArray);
+    const arrays: (DecodedBody["data"][] | undefined)[] = projections.map(
+      (projection) => (Array.isArray(projection) ? projection : undefined)
+    );
 
     return data.map((item, index) =>
       decodedData(
         item,
-        arrays.map((array) => array[index])
+        arrays.map((array) => array?.[index]),
+        conflicts
       )
     );
   }
 
   if (isRecord(data)) {
-    const objects = projections.filter(isRecord);
+    const objects = projections.map((projection) =>
+      isRecord(projection) ? projection : undefined
+    );
 
     return Object.fromEntries(
       Object.entries(data).map(([key, item]) => [
         key,
         decodedData(
           item,
-          objects.map((object) => ownValue(object, key))
+          objects.map((object) => ownValue(object, key)),
+          conflicts
         ),
       ])
     );
   }
 
   return data;
+}
+
+/** Combine int64 conversions from matching anyOf branches. @public */
+export function anyOfSchema(members: z.ZodMiniType[]) {
+  if (!JsonNumber.options.int64) {
+    return z.union(members);
+  }
+
+  // Keep Zod's first success and union diagnostics. Only the remaining
+  // alternatives can contribute further conversions.
+  const choices = z.union(
+    members.map((schema, index) =>
+      z.pipe(
+        schema,
+        z.transform((data) => ({ index, data }))
+      )
+    )
+  );
+
+  return z.transform((value, context) => {
+    const match = parseValue(choices, value, context);
+
+    if (context.issues.length) {
+      return z.NEVER;
+    }
+
+    if (
+      isBigInt(match.data) ||
+      !(isNumber(value) || isRecord(value) || Array.isArray(value))
+    ) {
+      return match.data;
+    }
+
+    const projections = [match.data];
+
+    for (const schema of members.slice(match.index + 1)) {
+      const result = schema.safeParse(value);
+
+      if (result.success) {
+        projections.push(result.data);
+      }
+    }
+
+    if (projections.length === 1) {
+      return match.data;
+    }
+
+    const conflicts = new Set<number>();
+    const merged = decodedData(value, projections, conflicts);
+
+    // Opposing number and bigint fields can make the merged value invalid
+    // in every branch. In that case keep the first valid representation.
+    return conflicts.size < projections.length ||
+      choices.safeParse(merged).success
+      ? merged
+      : match.data;
+  });
 }
 
 /** Public schemas keep the same additional fields and conversions as Fetch. @public */
