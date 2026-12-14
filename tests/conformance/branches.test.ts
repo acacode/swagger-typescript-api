@@ -2,7 +2,12 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { validationIssues, invalidType, objectUnion } from "./issues.ts";
+import {
+  validationIssues,
+  invalidType,
+  objectUnion,
+  oneOfOverlap,
+} from "./issues.ts";
 import { checkAllTransitions, traceKey } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -412,7 +417,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
           index,
           { body: { x: "a" } },
           invalidBody,
-          validationIssues({ code: "invalid_union", path: [], errors: [] })
+          validationIssues(oneOfOverlap)
         )
       ).resolves.toStrictEqual({ hooks: "" });
 

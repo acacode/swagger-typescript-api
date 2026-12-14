@@ -9,10 +9,20 @@ export interface ExpectedIssue {
   minimum?: number;
   maximum?: number;
   inclusive?: boolean;
+  matches?: number[];
   divisor?: number;
   values?: unknown[];
   errors?: ExpectedIssue[][];
 }
+
+// Both oneOf branches match. An empty union also has no branch errors.
+export const oneOfOverlap: ExpectedIssue = {
+  code: "invalid_union",
+  path: [],
+  errors: [],
+  inclusive: false,
+  matches: [0, 1],
+};
 
 export function invalidType(
   expected: string,
@@ -38,7 +48,7 @@ export function objectUnion(...fields: ExpectedIssue[]): ExpectedIssue {
   };
 }
 
-export type ValidationCheck = (error: TypeError) => void;
+export type ValidationCheck = (failure: { cause?: unknown }) => void;
 
 export function validationIssues(
   ...expected: ExpectedIssue[]
