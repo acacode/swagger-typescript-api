@@ -215,7 +215,9 @@ function* propertyGroups(
   let dictionaries = 0;
 
   for (const { node, schema } of layers) {
-    const patterns = propertyPatterns(graph, node);
+    const patterns = propertyPatterns(graph, node).flatMap(
+      ({ pattern, child }) => (pattern === null ? [] : [{ pattern, child }])
+    );
 
     const extra = isRecord(schema["additionalProperties"])
       ? graph.child(node, "additionalProperties")
@@ -234,7 +236,7 @@ function* propertyGroups(
 
       for (const [name, group] of properties) {
         const matches = patterns.flatMap(({ pattern, child }) =>
-          pattern?.test(name) === true ? [child] : []
+          pattern.test(name) ? [child] : []
         );
 
         if (extra && !matches.length && !Object.hasOwn(local, name)) {
