@@ -14,6 +14,9 @@ const upload = (operationId: string, content: JsonValue) => ({
   responses: { "204": { description: "Uploaded" } },
 });
 
+const binary = (openapi: string) =>
+  openapi === "3.0.4" ? { type: "string", format: "binary" } : {};
+
 const generate = async (openapi: string) =>
   await pets({
     source: doc({
@@ -26,6 +29,24 @@ const generate = async (openapi: string) =>
       security: [{ key: [] }],
       paths: {
         "/image": { post: upload("image", { "image/*": {} }) },
+        "/parts": {
+          post: upload("parts", {
+            "multipart/form-data": {
+              schema: {
+                type: "object",
+                properties: {
+                  bare: binary(openapi),
+                  image: binary(openapi),
+                  png: binary(openapi),
+                },
+              },
+              encoding: {
+                image: { contentType: "image/*" },
+                png: { contentType: "image/png" },
+              },
+            },
+          }),
+        },
         "/file": {
           post: upload("file", {
             "*/*": {},
@@ -87,7 +108,7 @@ describe("Request media ranges", () => {
           await file({ body: "raw", contentType: "text/plain" });
           await file({ body: "text", contentType: "application/report+json" });
           await file({ body: 3, contentType: "application/json" });
-          const versioned = 'Application/JSON; charset=utf-8; V="2"';
+          const versioned = 'Application/JSON; charset=utf-8; note="a,b\\\\";v=1"; V="2"';
           await file({ body: false, contentType: versioned });
           assert.deepEqual(sent, [
             ["image/png", "PNG"],
@@ -111,6 +132,9 @@ describe("Request media ranges", () => {
           await assert.rejects(file({ body: "text", contentType: "image/png" }), TypeError);
           await assert.rejects(file({ body: "text", contentType: "application/json" }), TypeError);
           await assert.rejects(file({ body: 3, contentType: versioned }), TypeError);
+          for (const contentType of ["application/json;V=1;v=2", "application/json;v=2;v=2"]) {
+            await assert.rejects(file({ body: true, contentType }), TypeError);
+          }
           await assert.rejects(file({ body: {}, contentType: "text/plain" }), TypeError);
           assert.equal(authorised, 7);
           console.log(sent.length);
@@ -118,6 +142,49 @@ describe("Request media ranges", () => {
       );
 
       expect(stdout.trim()).toBe("7");
+    }
+  );
+
+  it.each(["3.0.4", "3.1.2"])(
+    "requires concrete file types before authorisation in %s",
+    async (version) => {
+      const directory = await temporaryClientDirectory();
+      await writeFiles(await generate(version), { directory });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+          import { createClient } from "./index.ts";
+          const events = [];
+          const { parts } = createClient({
+            baseUrl: "https://files.example",
+            authorize() {
+              events.push("auth");
+              return { key: { headers: { "X-Key": "secret" } } };
+            },
+            async fetch(request) {
+              const data = await request.formData();
+              events.push(data.get("image")?.type, data.get("png")?.type, data.get("bare")?.type);
+              return new Response(null, { status: 204 });
+            },
+          }).files;
+          const blob = type => new Blob(["bytes"], { type });
+          await parts({ body: { image: blob("image/jpeg"), png: blob(""), bare: blob("") } });
+          console.log(events.join(","));
+          events.length = 0;
+          for (const name of ["bare", "image", "png"]) {
+            for (const type of ["image/*", "image/", "image/png;bad", "image/png;v=1;V=2"]) {
+              await assert.rejects(parts({ body: { [name]: blob(type) } }), TypeError);
+            }
+          }
+          assert.deepEqual(events, []);
+        `
+      );
+
+      expect(stdout.trim()).toBe(
+        "auth,image/jpeg,image/png,application/octet-stream"
+      );
     }
   );
 });
