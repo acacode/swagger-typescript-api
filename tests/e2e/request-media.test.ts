@@ -219,7 +219,12 @@ describe.each(["3.0.4", "3.1.2"] as const)(
       expect(declared.request?.headers.get("Content-Type")).toBe(fixed);
 
       const check = async (contentType: string, valid: boolean) => {
-        const { hooks, request } = await send(0, { body, contentType });
+        const { hooks, request } = await send(
+          0,
+          { body, contentType },
+          valid ? undefined : "Expected a concrete request content type"
+        );
+
         assert.strictEqual(hooks, valid ? "authorize,fetch" : "", contentType);
         expect(request?.headers.get("Content-Type")).toBe(
           valid ? contentType : undefined
@@ -270,7 +275,8 @@ describe.each(["3.0.4", "3.1.2"] as const)(
 
     it("accepts case-insensitive charset and representable file alternatives", async () => {
       const text = content("Text/Plain; CHARSET=UTF-8", { type: "string" });
-      const types = content("image/png;note=Hi, image/gif");
+      const choices = "image/png;note=Hi, image/gif";
+      const types = content(choices);
 
       const send = await transport(openapi, [
         { requestBody: { content: text } },
@@ -291,8 +297,13 @@ describe.each(["3.0.4", "3.1.2"] as const)(
 
       for (const type of ["", "image/png;note=hi"]) {
         const file = new Blob(["data"], { type });
-        const { hooks } = await send(1, { body: { file } });
-        expect(hooks).toBe("");
+        await expect(
+          send(
+            1,
+            { body: { file } },
+            `Expected a file of type ${choices} for file`
+          )
+        ).resolves.toStrictEqual({ hooks: "" });
       }
     });
 

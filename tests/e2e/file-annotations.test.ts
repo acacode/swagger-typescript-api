@@ -181,7 +181,7 @@ describe("OpenAPI file annotations", () => {
       assert.isDefined(request);
       await expect(request.text()).resolves.toBe("x=a");
       await expect(
-        send(index, { body: { x: "a", y: "b" } })
+        send(index, { body: { x: "a", y: "b" } }, "Invalid request body")
       ).resolves.toStrictEqual({ hooks: "" });
     }
   });
@@ -202,9 +202,9 @@ describe("OpenAPI file annotations", () => {
       const { request } = await send(0, { contentType, body: new Blob(["x"]) });
       assert.isDefined(request);
       await expect(request.bytes()).resolves.toStrictEqual(Uint8Array.of(120));
-      await expect(send(0, { contentType, body: "x" })).resolves.toStrictEqual({
-        hooks: "",
-      });
+      await expect(
+        send(0, { contentType, body: "x" }, "Invalid request body")
+      ).resolves.toStrictEqual({ hooks: "" });
     }
   );
 });

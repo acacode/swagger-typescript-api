@@ -124,9 +124,9 @@ describe("Encoded uploads", () => {
     );
 
     for (const index of types.keys()) {
-      await expect(send(index, { body: { x: "hi" } })).resolves.toStrictEqual({
-        hooks: "",
-      });
+      await expect(
+        send(index, { body: { x: "hi" } }, "Expected a file for x")
+      ).resolves.toStrictEqual({ hooks: "" });
     }
   });
 
@@ -190,12 +190,15 @@ describe("Encoded uploads", () => {
     const fields = await parts(request);
     expect(fields.at(-1)?.filename).toBe("x.png");
 
-    for (const body of [
-      { x: "hi" },
-      { flag: true, x: new Blob([], { type: "text/plain" }) },
-    ]) {
-      await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
-    }
+    await expect(
+      send(0, { body: { x: "hi" } }, "Unsupported multipart encoding for x")
+    ).resolves.toStrictEqual({ hooks: "" });
+
+    const body = { flag: true, x: new Blob([], { type: "text/plain" }) };
+
+    await expect(
+      send(0, { body }, `Expected a file of type ${type} for x`)
+    ).resolves.toStrictEqual({ hooks: "" });
   });
 
   it.each(["3.0.4", "3.1.2"] as const)(
@@ -234,14 +237,18 @@ describe("Encoded uploads", () => {
         }
       }
 
-      const body = new Underreported(["é"]);
-      await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
-      await expect(send(1, { body: { file: body } })).resolves.toStrictEqual({
-        hooks: "",
-      });
-      await expect(send(2, { body: "YQ==" })).resolves.toStrictEqual({
-        hooks: "",
-      });
+      const fileValue = new Underreported(["é"]);
+
+      for (const [index, body] of [
+        fileValue,
+        { file: fileValue },
+        "YQ==",
+      ].entries()) {
+        await expect(
+          send(index, { body }, "Invalid request body")
+        ).resolves.toStrictEqual({ hooks: "" });
+      }
+
       const { request } = await send(3, { body: "é" });
       await expect(request?.text()).resolves.toBe("é");
     }
