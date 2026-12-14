@@ -106,6 +106,11 @@ describe("JSON parameters (#674)", () => {
               { name: "ordinary", in: "query", schema },
               { name: "legacy", in: "query", schema },
               {
+                name: "converted",
+                in: "query",
+                content: { "text/plain": { schema } },
+              },
+              {
                 name: "text",
                 in: "query",
                 content: { "application/json": { schema: { type: "string" } } },
@@ -126,7 +131,9 @@ describe("JSON parameters (#674)", () => {
           transformOperation: (op) => ({
             ...op,
             parameters: op.parameters.map((param) =>
-              param.name === "legacy" ? { ...param, encoding: "json" } : param
+              param.name === "legacy" || param.name === "converted"
+                ? { ...param, encoding: "json" }
+                : param
             ),
           }),
         },
@@ -145,13 +152,13 @@ describe("JSON parameters (#674)", () => {
         console.log(new URL(request.url).search);
         return new Response(null,{status:204});
       }});
-      await client.items.search({query:{q:[1,2],filter:{key:"a&b"},ordinary:[1,2],legacy:[],text:"a+b"}});
+      await client.items.search({query:{q:[1,2],filter:{key:"a&b"},ordinary:[1,2],legacy:[],converted:[3,4],text:"a+b"}});
       await assert.rejects(client.items.search({query:{q:["1"]}}),/Invalid query parameter q/);
     `
     );
 
     expect(stdout.trim()).toBe(
-      "?q=%5B1%2C2%5D&filter=%7B%22key%22%3A%22a%26b%22%7D&ordinary=1&ordinary=2&legacy=%5B%5D&text=%22a%2Bb%22"
+      "?q=%5B1%2C2%5D&filter=%7B%22key%22%3A%22a%26b%22%7D&ordinary=1&ordinary=2&legacy=%5B%5D&converted=%5B3%2C4%5D&text=%22a%2Bb%22"
     );
   });
 });
