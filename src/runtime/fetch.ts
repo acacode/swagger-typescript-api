@@ -1112,6 +1112,29 @@ const delimiter = (style = "simple", raw = false) => {
   }
 };
 
+const expandField = (field: WireField, allowGaps = false): WireField[] => {
+  const [name, value] = field;
+
+  if (!Array.isArray(value)) {
+    return [field];
+  }
+
+  if (allowGaps) {
+    return value.map((item): WireField => [name, item]);
+  }
+
+  // Ignore overridden iterators.
+  return Array.from({ length: value.length }, (_, index): WireField => {
+    const item = ownValue(value, String(index));
+
+    if (item === undefined) {
+      throw new TypeError(`Missing array item for ${name}`);
+    }
+
+    return [name, item];
+  });
+};
+
 interface CollectionItem {
   text: string;
   value: unknown;
@@ -1140,8 +1163,8 @@ function collectionItem(
     throw new TypeError(`Expected an array item for ${name}`);
   }
 
-  const members = Array.from(value, (item) =>
-    collectionItem([name, item], styles, raw, depth + 1)
+  const members = expandField([name, value]).map((entry) =>
+    collectionItem(entry, styles, raw, depth + 1)
   );
 
   return {
@@ -1213,29 +1236,6 @@ function checkStyleValues(
     throw new TypeError(`Expected flat ${style} values for ${name}`);
   }
 }
-
-const expandField = (field: WireField, allowGaps: boolean): WireField[] => {
-  const [name, value] = field;
-
-  if (!Array.isArray(value)) {
-    return [field];
-  }
-
-  if (allowGaps) {
-    return value.map((item): WireField => [name, item]);
-  }
-
-  // A missing member cannot count towards minItems and disappear on the wire.
-  return Array.from({ length: value.length }, (_, index): WireField => {
-    const item = ownValue(value, String(index));
-
-    if (item === undefined) {
-      throw new TypeError(`Missing array item for ${name}`);
-    }
-
-    return [name, item];
-  });
-};
 
 function parameterFields(
   field: WireField,
@@ -1943,17 +1943,17 @@ function multipartBody(plan: MultipartPlan, fields: WireField[]) {
         projected.push([name, result.value]);
       }
     } else if (part?.repeated === true) {
-      if (!Array.isArray(value) || !value.length) {
+      const items = expandField(field);
+
+      if (!Array.isArray(value) || !items.length) {
         throw new TypeError(
           `Expected at least one multipart value for ${name}`
         );
       }
 
       reserve(name);
-      projected.push([
-        name,
-        Array.from(value, (item) => appendValue(form, [name, item], part)),
-      ]);
+      const values = items.map((item) => appendValue(form, item, part));
+      projected.push([name, values]);
     } else {
       reserve(name);
       projected.push([name, appendValue(form, field, part)]);
