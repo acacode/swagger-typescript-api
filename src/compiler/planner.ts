@@ -126,7 +126,7 @@ const supportsFinite = (schema: Raw): boolean => {
   );
 };
 
-const intersectBranches = (members: Expr[]) => {
+const uniqueBranches = (members: Expr[]) => {
   const unique = new Map<string | number, Expr>();
 
   for (const [index, member] of members.entries()) {
@@ -134,7 +134,7 @@ const intersectBranches = (members: Expr[]) => {
     unique.set(key, member);
   }
 
-  return intersect([...unique.values()]);
+  return [...unique.values()];
 };
 
 function untypedContainer(context: Context): Expr {
@@ -177,7 +177,7 @@ const compose = (
       continue;
     }
 
-    const members = list(schema[key]).map((_, index) =>
+    const branches = list(schema[key]).map((_, index) =>
       lower(
         graph.child(node, key, index),
         `${modelName(key)}${index}`,
@@ -185,8 +185,11 @@ const compose = (
       )
     );
 
+    // Repeated references change the match count only for exclusive unions.
+    const members = key === "oneOf" ? branches : uniqueBranches(branches);
+
     if (key === "allOf") {
-      parts.push(intersectBranches(members));
+      parts.push(intersect(members));
     } else if (members.length < 2) {
       parts.push(members[0] ?? "never");
     } else {
