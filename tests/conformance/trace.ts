@@ -29,20 +29,28 @@ export interface Observation {
 }
 
 export async function checkTypes(name: string, events: Observation[]) {
+  if (events.length === 0) {
+    throw new Error(`No observations for ${name}`);
+  }
+
   const directory = await temporaryDirectory();
   const spec = `spec/${name}.spock`;
   const lines = new Set(events.map((event) => JSON.stringify(event)));
 
-  // Spock treats null as a wildcard. Its field coverage is per trace.
+  // Field coverage spans a trace. Each event must supply every nested field
+  // and use explicit option tags, keeping the other tags forbidden (?: never).
   const { stdout } = await execute("spock", ["types", spec]);
   const consumer = join(directory, "trace.ts");
 
   await writeFile(
     consumer,
     `${stdout}
-type Concrete<T> = T extends object ? { [K in keyof T]: Concrete<T[K]> } : NonNullable<T>;
-type CompleteArgs<T extends readonly unknown[]> = { [I in keyof T]: Required<T[I]> };
-type Frame = { [K in ActionName]: { action: K; args: CompleteArgs<ActionArgs[K]>; state: State } }[ActionName];
+type Concrete<T> = T extends readonly unknown[]
+  ? { [I in keyof T]: Concrete<T[I]> }
+  : T extends object
+    ? T & { [K in keyof T as T[K] extends undefined ? never : K]-?: Concrete<T[K]> }
+    : NonNullable<T>;
+type Frame = { [K in ActionName]: { action: K; args: ActionArgs[K]; state: State } }[ActionName];
 ${[...lines].map((line) => `(${line}) satisfies Concrete<Frame>;`).join("\n")}
 `
   );
@@ -66,9 +74,11 @@ export async function checkTrace(name: string, ...traces: Observation[][]) {
 }
 
 export async function modelReport(name: string) {
+  const spec = `spec/${name}.spock`;
+
   const { stdout } = await execute("spock", [
     "check",
-    `spec/${name}.spock`,
+    spec,
     "--exact",
     "--no-gpu",
     "--no-cache",
@@ -78,10 +88,13 @@ export async function modelReport(name: string) {
 
   return z
     .object({
+      spec: z.literal(spec),
+      model: z.literal(name),
+      expected: z.literal("ok"),
       outcome: z.object({ kind: z.literal("ok") }),
       unchecked: z.tuple([]),
       distinct: z.int().positive(),
-      generated: z.int().positive(),
+      generated: z.int().min(2),
     })
     .parse(JSON.parse(stdout));
 }
@@ -131,6 +144,8 @@ export async function checkAllTransitions(
     }
   }
 
+  // Exact BFS counts the initial state and every enabled successor, including
+  // revisits. A repeated observation cannot replace a missing transition.
   expect(steps.size).toBe(generated);
 
   return steps.size - 1;

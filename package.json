@@ -43,7 +43,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --exclude 'tests/pack/**' --exclude 'tests/exhaustive/**'",
     "test:exhaustive": "vitest run tests/exhaustive",
-    "test:models": "spock fmt --check && spock check --exact --no-gpu --no-cache --ignore-expect && spock prove --no-cache --ignore-expect",
+    "test:models": "spock fmt --check && spock check --exact --no-gpu --no-cache --ignore-expect && spock prove --no-cache",
     "test:pack": "vitest run tests/pack",
     "test:tear": "tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 1879 && tear test --host 'node tests/conformance/projection.tear.ts' --runs 16 --seed 1879",
     "docs": "docs7 dev ./docs"
