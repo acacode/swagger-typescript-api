@@ -6,6 +6,35 @@ import { read, withReference } from "./helpers.ts";
 const remote = (url: string) => ({ kind: "url", url }) as const;
 
 describe("remote sources", () => {
+  it("resolves an empty servers list against the final document URL", async () => {
+    const operation = { responses: { 204: { description: "Done" } } };
+
+    const api = await listen(() =>
+      Response.json({
+        openapi: "3.0.4",
+        servers: [],
+        paths: {
+          "/default": { get: operation },
+          "/explicit": { get: operation, servers: [{ url: "./v2" }] },
+        },
+      })
+    );
+
+    const entry = await listen(() =>
+      Response.redirect(new URL("/docs/schema?token=private", api))
+    );
+
+    const { operations } = await read(
+      { source: remote(entry.href), references: "allow-list" },
+      { origins: [api.origin] }
+    );
+
+    expect(operations.map((op) => op.server)).toStrictEqual([
+      api.href,
+      new URL("/docs/v2", api).href,
+    ]);
+  });
+
   it("partitions the cache per call and follows references against the final URL", async () => {
     const requests: string[] = [];
 
