@@ -1,5 +1,6 @@
 import { assert, describe, expect, it, vi } from "vitest";
 
+import type { JsonValue } from "../../src/ir.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -19,6 +20,7 @@ const text = { type: "string" };
 function examples(version: Version) {
   return targets.flatMap((target) => {
     const layouts: Layout[] = ["Repeated"];
+    const overrides: (JsonValue | undefined)[] = [undefined];
 
     if (version === "2.0") {
       layouts.push("Rows");
@@ -30,13 +32,28 @@ function examples(version: Version) {
       if (target === "Multipart") {
         layouts.push("Files");
       }
+
+      // OAS Parameter Object, Style Examples. Array expansion is the same
+      // under unconstrained schemas. Requiring own indices is a client policy.
+      if (target === "Query") {
+        overrides.push({});
+
+        if (version === "3.1.2") {
+          overrides.push(true);
+        }
+      }
     }
 
-    return layouts.map((layout) => ({ target, layout }));
+    return layouts.flatMap((layout) =>
+      overrides.map((querySchema) => ({ target, layout, querySchema }))
+    );
   });
 }
 
-function operation(version: Version, target: Target, layout: Layout) {
+function operation(
+  version: Version,
+  { target, layout, querySchema }: ReturnType<typeof examples>[number]
+) {
   const query = target === "Query";
   const media = target === "Multipart" ? multipart : url;
 
@@ -61,8 +78,9 @@ function operation(version: Version, target: Target, layout: Layout) {
 
   if (query) {
     const options = layout === "Joined" ? style : {};
+    const schema = querySchema ?? list;
 
-    return { parameters: [{ ...parameter, schema: list, ...options }] };
+    return { parameters: [{ ...parameter, schema, ...options }] };
   }
 
   const schema = { type: "object", required: ["v"], properties: { v: list } };
@@ -72,7 +90,7 @@ function operation(version: Version, target: Target, layout: Layout) {
   return { requestBody: { required: true, content } };
 }
 
-function samples(files: boolean) {
+function samples(files: boolean, validated: boolean) {
   // The first text value is present but empty. It must produce its own field.
   const first = files ? new File([Uint8Array.of(0, 255)], "a.bin") : "";
   const second = files ? new File([Uint8Array.of(1, 254)], "b.bin") : "b";
@@ -95,10 +113,13 @@ function samples(files: boolean) {
 
   return {
     Dense: [first, second],
+    Inherited: inherited,
     Hole: hole,
     Undefined: [undefined, second],
-    Inherited: inherited,
-    Lost: Object.defineProperty([first, second], 0, { get }),
+    // Only a validated input can lose a value between validation and expansion.
+    ...(validated && {
+      Lost: Object.defineProperty([first, second], 0, { get }),
+    }),
     EmptyIterator: iterate(),
     ReplacementIterator: iterate(second),
   };
@@ -180,11 +201,11 @@ async function record(version: Version, trace: Observation[]) {
 
   const send = await transport(
     version,
-    cases.map(({ target, layout }) => operation(version, target, layout))
+    cases.map((example) => operation(version, example))
   );
 
-  for (const [index, { target, layout }] of cases.entries()) {
-    const arrays = samples(layout === "Files");
+  for (const [index, { target, layout, querySchema }] of cases.entries()) {
+    const arrays = samples(layout === "Files", querySchema === undefined);
 
     for (const [sample, values] of Object.entries(arrays)) {
       const v = layout === "Rows" ? [values, ["c"]] : values;
@@ -218,7 +239,7 @@ describe("Array item projection", () => {
       await record(version, trace);
     }
 
-    expect(trace).toHaveLength(267);
+    expect(trace).toHaveLength(339);
     await expect(checkAllTransitions("items", trace)).resolves.toBe(140);
   });
 });
