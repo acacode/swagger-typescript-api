@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { OperationView, Plugin } from "../../src/index.ts";
 import { generateApi } from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { contents, doc, petApi, pets } from "../support.ts";
@@ -107,6 +108,47 @@ describe("Plugin return values", () => {
 });
 
 describe("Operation metadata", () => {
+  it("shares frozen extension copies across operations in a single generation", async () => {
+    const label = { name: "original" };
+    const pair = [label, label];
+
+    const source = doc({
+      openapi: "3.1.0",
+      paths: {
+        "/a": { get: { "x-pair": pair, "x-label": label } },
+        "/b": { get: { "x-pair": pair } },
+      },
+    });
+
+    const views: OperationView[] = [];
+
+    const plugin: Plugin = {
+      apiVersion: 1,
+      name: "labels",
+      emitExtra({ operations }) {
+        views.push(...operations);
+
+        return [];
+      },
+    };
+
+    await pets({ source, plugins: [plugin] });
+    const copy = views[0]?.extensions["x-pair"];
+    expect(copy).toBe(views[1]?.extensions["x-pair"]);
+
+    if (!Array.isArray(copy)) {
+      throw new TypeError("Expected a pair");
+    }
+
+    expect(copy[0]).toBe(copy[1]);
+    expect(copy[0]).toBe(views[0]?.extensions["x-label"]);
+
+    label.name = "changed";
+    await pets({ source, plugins: [plugin] });
+    expect(views[2]?.extensions["x-label"]).toStrictEqual(label);
+    expect(copy[0]).toStrictEqual({ name: "original" });
+  });
+
   it.each([{ swagger: "2.0" }, { openapi: "3.1.0" }])(
     "preserves frozen extension data and deprecation across transforms (#529, #321) %j",
     async (version) => {

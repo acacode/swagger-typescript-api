@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { generateApi } from "../../../src/index.ts";
-import type { Raw } from "../../../src/ir.ts";
+import type { JsonValue, Raw } from "../../../src/ir.ts";
 import { consumerDiagnostics } from "../../consumer.ts";
 import { success } from "../../support.ts";
 import { temporaryDirectory } from "../../temporary.ts";
@@ -83,6 +83,30 @@ describe("document references", () => {
 
     expect(model.schemas.get("__proto__")?.value).toStrictEqual(component);
     expect(model.operations[0]?.security).toStrictEqual(security);
+  });
+
+  it("checks each shared container once per document and rechecks later inputs", async () => {
+    let reads = 0;
+    let value = 1;
+
+    let shared: JsonValue = {
+      get id() {
+        reads += 1;
+
+        return value;
+      },
+    };
+
+    for (let i = 0; i < 12; i += 1) {
+      shared = [shared, shared];
+    }
+
+    const input = document({ openapi: "3.1.0", "x-data": shared });
+    await read(input);
+    expect(reads).toBe(1);
+
+    value = Number.POSITIVE_INFINITY;
+    await expect(read(input)).rejects.toMatchObject({ code: "INPUT_SHAPE" });
   });
 
   it("rejects cyclic and non-JSON document values at the input boundary", async () => {
