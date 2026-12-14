@@ -192,7 +192,7 @@ interface ServerReply {
 }
 
 function* replies() {
-  for (const status of [200, 201, 404]) {
+  for (const status of [200, 201, 299, 300, 404]) {
     for (const revision of ["First", "Second"]) {
       for (const value of amounts.keys()) {
         yield { status, revision, value };
@@ -307,7 +307,7 @@ async function exchanges(
       assert.instanceOf(reply.body.cause, z.core.$ZodError);
 
       const bound =
-        response.status === 201
+        response.status === 201 || response.status === 299
           ? { code: "too_small", minimum: 0 }
           : { code: "too_big", maximum: -1 };
 
@@ -370,7 +370,7 @@ describe("generated client conformance", () => {
 
       await expect(
         checkAllTransitions("exchange", ...traces, qualified)
-      ).resolves.toBe(201);
+      ).resolves.toBe(321);
     }
   );
 });
