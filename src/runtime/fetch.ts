@@ -1514,6 +1514,9 @@ function appendCookie(cookies: CookieMap, key: string, value: string) {
   }
 }
 
+// RFC 9110 §5.5 permits space and tab only inside an HTTP field value.
+const invalidHeaderValue = /^[ \t]|[ \t]$|[^\t\u0020-\u007E\u0080-\u00FF]/u;
+
 const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
   if (!/^https?:\/\//iu.test(base)) {
     throw new TypeError(
@@ -1549,12 +1552,12 @@ const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
       );
     } else if (location === "header") {
       const value = simpleParameter(parameter, field);
-      headers.set(name, value);
 
-      // Fetch strips outer whitespace, including exposed collection delimiters.
-      if (headers.get(name) !== value) {
-        throw new TypeError(`Fetch would change header parameter ${name}`);
+      if (invalidHeaderValue.test(value)) {
+        throw new TypeError(`Cannot encode header parameter ${name}`);
       }
+
+      headers.set(name, value);
     } else {
       for (const [key, text] of namedParameters(parameter, field)) {
         if (location === "cookie") {
