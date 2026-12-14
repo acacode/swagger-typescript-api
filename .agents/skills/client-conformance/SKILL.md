@@ -5,11 +5,11 @@ description: Checks the TypeScript implementation against the Spock models when 
 
 # Client conformance
 
-Last checked against `817d6712e16ee5c86d7a5b4317d835a3d94b0293`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
+Last checked against `57a0fdaf68e9f727bd132ef5e88f2055547d6f8b`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff 817d6712e16ee5c86d7a5b4317d835a3d94b0293 -- src spec tests package.json bun.lock tsconfig.json mise.toml .github/workflows/main.yml .gitmodules vendor/json-schema-test-suite
+git diff 57a0fdaf68e9f727bd132ef5e88f2055547d6f8b -- src spec tests package.json bun.lock tsconfig.json mise.toml .github/workflows/main.yml .gitmodules vendor/json-schema-test-suite
 ```
 
 ## Coverage
