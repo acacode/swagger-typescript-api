@@ -216,6 +216,21 @@ describe("Generated event streams (#1819)", () => {
     await expect(iterator.next()).resolves.toMatchObject({ done: true });
   });
 
+  it("decodes and validates events constrained only by dependentSchemas", async () => {
+    const result = await events(
+      'data: {"tag":"a","count":1}\n\ndata: {"tag":"b"}\n\n',
+      { schema: { dependentSchemas: { tag: { required: ["count"] } } } }
+    );
+
+    const iterator = result[Symbol.asyncIterator]();
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { data: { tag: "a", count: 1 } },
+    });
+    await expect(iterator.next()).rejects.toMatchObject({
+      issues: [{ code: "invalid_union" }],
+    });
+  });
+
   it("checks string constraints against each event", async () => {
     const result = await events("data: good\n\ndata: x\n\n", {
       schema: { type: "string", minLength: 2 },
