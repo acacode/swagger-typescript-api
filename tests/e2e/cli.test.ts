@@ -21,7 +21,7 @@ describe("Command line", () => {
     const seen: { path: string; method: string; body: unknown }[] = [];
 
     const server = await listen(async (url, request) => {
-      if (url.pathname === "/spec") {
+      if (url.pathname === "/docs/openapi.json") {
         return Response.json(petApi);
       }
 
@@ -37,12 +37,15 @@ describe("Command line", () => {
     const result = await run(
       cwd,
       "--path",
-      new URL("/spec", server).href,
+      new URL("/docs/openapi.json?token=private", server).href,
       "-o",
       "sdk"
     );
 
-    const written = await pets();
+    const written = await pets({
+      source: { kind: "document", value: petApi, baseUri: server.href },
+    });
+
     expect(result).toStrictEqual({
       stdout: written.files.map(({ path }) => `+ ${path}\n`).join(""),
       stderr: "",
@@ -56,7 +59,7 @@ describe("Command line", () => {
 
     const script = [
       'import { createClient } from "./sdk/index.ts";',
-      `const client = createClient({ baseUrl: ${JSON.stringify(server.origin)} });`,
+      "const client = createClient();",
       `const reply = await client.pets.updatePet(${JSON.stringify({ path: { id }, query: { notify: false }, body: { name, secret } })});`,
       "console.log(JSON.stringify({ match: reply.match, body:reply.body }));",
     ].join("\n");
