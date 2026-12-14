@@ -340,6 +340,8 @@ describe("generated request and response constraints", () => {
       type Colour = Assert<Equal<api.Colour,"blue">>;
       type Score = Assert<Equal<api.Score,1 | 2>>;
       type Name = Assert<Equal<api.Name,string | null>>;
+      type DefinedName = Assert<undefined extends api.Name ? false : true>;
+      type NonNullColour = Assert<null extends api.Colour ? false : true>;
     `
     );
 

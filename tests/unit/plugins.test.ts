@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { generateApi } from "../../src/index.ts";
+import { consumerDiagnostics } from "../consumer.ts";
 import { contents, doc, petApi, pets } from "../support.ts";
 
 describe("Plugin return values", () => {
@@ -19,9 +20,45 @@ describe("Plugin return values", () => {
     expect(contents(result, "extra.txt")).toBe("stateful");
   });
 
+  it("accepts contextual keywords as client method names", async () => {
+    const names = ["get", "set", "type", "from", "string", "async"];
+
+    const paths = Object.fromEntries(
+      names.map((name) => [
+        `/items/${name}`,
+        {
+          get: { operationId: name, responses: { 204: { description: "OK" } } },
+        },
+      ])
+    );
+
+    const result = await pets({
+      source: doc({ openapi: "3.1.0", paths }),
+      plugins: [
+        {
+          name: "identity",
+          apiVersion: 1,
+          proposeName: ({ suggested }) => suggested,
+        },
+      ],
+    });
+
+    const calls = names.map((name) => `client.items.${name}();`).join("\n");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `const client = api.createClient();\n${calls}`
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it.each([
     ["proposeName", 42, "PLUGIN_NAME"],
     ["proposeName", "class", "PLUGIN_NAME"],
+    ["proposeName", "implements", "PLUGIN_NAME"],
+    ["proposeName", "await", "PLUGIN_NAME"],
+    ["proposeName", "string", "PLUGIN_NAME"],
     ["proposeName", "__proto__", "PLUGIN_NAME"],
     ["mapScalar", "Blob", "PLUGIN_SCALAR"],
     ["mapScalar", { name: "Bad Name", from: "ids" }, "PLUGIN_SCALAR"],
@@ -47,6 +84,8 @@ describe("Plugin return values", () => {
     ["tags", [null], "Invalid operation ID or tags"],
     ["parameters", null, "Invalid operation view"],
     ["path", "/pets/{other}", "Invalid parameter transformation"],
+    ["path", "/pets/{id}/{extra}", "Invalid parameter transformation"],
+    ["path", "/pets/{id}/{notify}", "Invalid parameter transformation"],
   ])("rejects an invalid operation %s", async (key, value, reason) => {
     const result = await generateApi({
       source: doc(petApi),

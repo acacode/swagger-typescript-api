@@ -126,6 +126,12 @@ describe("Command line", () => {
       "stderr",
       expect.stringContaining("INVALID_OPTION")
     );
+    await expect(
+      run(cwd, ...config, "--path", "pets.json")
+    ).rejects.toHaveProperty(
+      "stderr",
+      expect.stringContaining("destination directory")
+    );
 
     await run(cwd, ...config, "--path", "pets.json", "--output", "sdk");
     await expect(
