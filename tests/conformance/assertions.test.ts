@@ -27,10 +27,15 @@ const form = (v: JsonValue) => ({
   properties: { v },
 });
 
-function operation(v: JsonValue, definitions?: Raw) {
+type Encoding = "default" | "json";
+
+function operation(v: JsonValue, mode: Encoding = "json", definitions?: Raw) {
   const schema = { ...form(v), ...(definitions && { $defs: definitions }) };
   const encoding = { v: { contentType: json } };
-  const content = { [multipart]: { schema, encoding } };
+
+  const content = {
+    [multipart]: { schema, ...(mode === "json" && { encoding }) },
+  };
 
   return { requestBody: { required: true, content } };
 }
@@ -144,7 +149,7 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
     const send = await transport(
       "3.1.2",
       fields.map(({ value }, index) =>
-        operation(value, index === 0 ? definitions : undefined)
+        operation(value, "json", index === 0 ? definitions : undefined)
       )
     );
 
@@ -201,6 +206,51 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
     }
   });
 
+  // OAS 3.1.2, Encoding Object. The default part type follows items.
+  // JSON Schema Validation §6.1.2 still constrains the complete array.
+  it.each(["default", "json"] as const)(
+    "uses the intersected item type with %s encoding",
+    async (mode) => {
+      const integers = array(integer);
+      const choices = { enum: [[1], ["x"]] };
+
+      const schemas = [
+        { ...integers, ...choices },
+        { allOf: [choices, integers] },
+        { ...integers, oneOf: [{ const: ["x"] }, { const: [1] }] },
+        { ...integers, oneOf: [array(text), { const: [1] }] },
+        { ...integers, allOf: [{ items: { enum: ["x", 1] } }] },
+      ];
+
+      const send = await transport(
+        "3.1.2",
+        schemas.map((schema) => operation(schema, mode))
+      );
+
+      for (const index of schemas.keys()) {
+        for (const v of [["x"], [2]]) {
+          await expect(send(index, { body: { v } })).resolves.toStrictEqual({
+            hooks: "",
+          });
+        }
+
+        const { request } = await send(index, { body: { v: [1] } });
+        assert.isDefined(request);
+        const actual = await parts(request);
+        expect(
+          actual.map(({ name, bytes, headers, filename }) => [
+            name,
+            [...bytes],
+            headers["content-type"],
+            filename,
+          ])
+        ).toStrictEqual([
+          ["v", [0x31], mode === "json" ? json : undefined, undefined],
+        ]);
+      }
+    }
+  );
+
   // OAS 3.1.2, Encoding multipart Media Types. Fetch cannot set
   // Content-Transfer-Encoding. A single field must also have known repetition.
   it.each([
@@ -209,11 +259,13 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
     ["", { ...array({}), contentEncoding: "base64" }],
     ["/allOf/0", { allOf: [{ contentEncoding: "base64" }, constant] }],
     ["", { enum: ["x", ["y"]] }],
-  ] satisfies [string, Raw][])(
+    ["", { enum: [[1], ["x"]] }, "default"],
+    ["/oneOf/1", { oneOf: [array(integer), { const: ["x"] }] }, "default"],
+  ] satisfies [string, Raw, Encoding?][])(
     "diagnoses unsupported fields at v%s (#%#)",
-    async (suffix, v) => {
+    async (suffix, v, mode: Encoding = "json") => {
       const post = {
-        ...operation(v),
+        ...operation(v, mode),
         responses: { 204: { description: "Sent" } },
       };
 
