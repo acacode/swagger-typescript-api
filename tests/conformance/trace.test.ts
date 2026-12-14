@@ -11,6 +11,7 @@ import {
   checkAllStates,
   checkCallTypes,
   checkTrace,
+  checkTypes,
   modelReport,
   traceKey,
 } from "./trace.ts";
@@ -274,6 +275,30 @@ model nested { init = State::init; next = State::next; }
 
     await expect(checkCallTypes(name, [record])).rejects.toThrow(missing);
     await expect(checkTrace(name, [init, frame])).rejects.toThrow(missing);
+  });
+
+  it("requires explicit options and mutually exclusive action tags", async () => {
+    const path = { Path: "Enabled" };
+    const lists = { Lists: ["Operation", "Same"] };
+    const run = { action: "run", args: [path] };
+    const result = { PathRequired: [true, false] };
+
+    await checkTypes("sources", [
+      { ...run, state: { input: { Some: path }, result } },
+      {
+        action: "run",
+        args: [lists],
+        state: { input: { Some: lists }, result: { Duplicate: "Operation" } },
+      },
+    ]);
+
+    for (const input of [null, {}]) {
+      const frame = { ...run, state: { input, result } };
+      await expect(checkTypes("sources", [frame])).rejects.toThrow(/TS2322/u);
+    }
+
+    const mixed = { ...run, args: [{ ...path, ...lists }] };
+    await expect(checkCallTypes("sources", [mixed])).rejects.toThrow(/TS2322/u);
   });
 
   it("counts a state once when nested fields change order", async () => {

@@ -44,8 +44,8 @@ async function checkModelTypes(
   const spec = `spec/${name}.spock`;
   const lines = new Set(events.map((event) => JSON.stringify(event)));
 
-  // Field coverage spans a trace. Each event must supply every nested field
-  // and use explicit option tags, keeping the other tags forbidden (?: never).
+  // Require every nested field. Intersect only the forbidden tags (?: never)
+  // to keep type checking fast for large unions.
   const { stdout } = await execute("spock", ["types", spec]);
   const consumer = join(directory, "trace.ts");
 
@@ -55,7 +55,8 @@ async function checkModelTypes(
 type Concrete<T> = T extends readonly unknown[]
   ? { [I in keyof T]: Concrete<T[I]> }
   : T extends object
-    ? T & { [K in keyof T as T[K] extends undefined ? never : K]-?: Concrete<T[K]> }
+    ? { [K in keyof T as T[K] extends undefined ? never : K]-?: Concrete<T[K]> }
+      & { [K in keyof T as T[K] extends undefined ? K : never]?: never }
     : NonNullable<T>;
 type Call = { [K in ActionName]: { action: K; args: ActionArgs[K] } }[ActionName];
 type Frame = Call & { state: State };
