@@ -13,7 +13,7 @@ import type {
   Media,
   Direction,
 } from "../ir.ts";
-import { mediaType } from "../runtime/fetch.ts";
+import { mediaType, validMedia } from "../runtime/fetch.ts";
 import * as compilerApi from "../typescript.ts";
 
 const f = compilerApi.factory;
@@ -91,7 +91,7 @@ function payload(
 function requestContentType(type: string) {
   const mime = mediaType(type);
 
-  if (!/^(?:[a-z\d!#$&^_.+-]+|\*)\/\*$/u.test(mime)) {
+  if (!mime.endsWith("/*") || !validMedia(mime, "range")) {
     return literal(type);
   }
 
@@ -117,7 +117,7 @@ function requestContentType(type: string) {
   );
 
   return f.createTemplateLiteralTypeNode(
-    f.createTemplateHead(head, head, flags),
+    f.createTemplateHead(head, head.replaceAll("`", "\\`"), flags),
     spans
   );
 }

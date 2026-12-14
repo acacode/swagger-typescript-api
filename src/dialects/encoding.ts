@@ -6,7 +6,11 @@ import { encodingFields } from "../assets.ts" with { type: "macro" };
 import { isBoolean, isRecord, isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Raw } from "../ir.ts";
-import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
+import {
+  isJsonMediaType,
+  mediaParameters,
+  mediaType,
+} from "../runtime/fetch.ts";
 import type { FormEncodings, MultipartPlan } from "../runtime/fetch.ts";
 import { fields } from "./positions.ts";
 
@@ -59,14 +63,10 @@ export const parameterStyle = ({ style, explode, allowReserved }: Raw) => ({
 });
 
 function isConcreteContentType(value: string) {
-  const unquoted = value.replaceAll(/"(?:[^"\\]|\\.)*"/gu, "");
-
-  if (/[",]/u.test(unquoted) || /[^\u0020-\u007E]/u.test(value)) {
-    return false;
-  }
-
   try {
-    return !new MIMEType(value).essence.includes("*");
+    mediaParameters(value, "request");
+
+    return true;
   } catch {
     return false;
   }
@@ -107,32 +107,32 @@ export function formEncodings(graph: Graph, node: NodeRef): FormEncodings {
 }
 
 function contentTypes(node: NodeRef, value: string) {
-  return value.split(",").map((part) => {
-    if (/[^\u0020-\u007E]/u.test(part)) {
+  // Blob discards a type containing anything outside printable ASCII.
+  if (/[^\u0020-\u007E]/u.test(value)) {
+    invalidMultipart(node, "Invalid multipart content type.");
+  }
+
+  const choices = [];
+  let start = 0;
+
+  for (const match of value.matchAll(/"(?:[^"\\]|\\.)*"|,|$/gu)) {
+    if (match[0].startsWith('"')) {
+      continue;
+    }
+
+    const type = value.slice(start, match.index).trim();
+
+    try {
+      mediaParameters(type, "range");
+      choices.push(new MIMEType(type).toString());
+    } catch {
       invalidMultipart(node, "Invalid multipart content type.");
     }
 
-    let mime: MIMEType;
+    start = match.index + 1;
+  }
 
-    try {
-      mime = new MIMEType(part.trim());
-    } catch {
-      return invalidMultipart(node, "Invalid multipart content type.");
-    }
-
-    const wildcard = mime.type === "*" && mime.subtype !== "*";
-
-    if (
-      wildcard ||
-      [mime.type, mime.subtype].some(
-        (token) => token !== "*" && token.includes("*")
-      )
-    ) {
-      invalidMultipart(node, "Expected a media type or a media range.");
-    }
-
-    return mime.toString();
-  });
+  return choices;
 }
 
 function supportsStyle(part: Part, style: string, explode: boolean) {
