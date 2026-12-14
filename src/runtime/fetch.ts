@@ -189,20 +189,17 @@ function parseValue<T>(
   return z.NEVER;
 }
 
+const validation = { int64: false, collectProperties: false };
+
 // Keep the token until validation determines whether this field is an int64.
 class JsonNumber {
-  static readonly options = { int64: false };
-
   // Exclusions and exclusive unions compare candidates against the same JSON token.
   static token(value: RequestInput["body"]): RequestInput["body"] {
     if (isBigInt(value)) {
       return new JsonNumber(Number(value), String(value));
     }
 
-    if (
-      !JsonNumber.options.int64 ||
-      !(Array.isArray(value) || isRecord(value))
-    ) {
+    if (!validation.int64 || !(Array.isArray(value) || isRecord(value))) {
       return value;
     }
 
@@ -321,7 +318,7 @@ function reviveNumber(
 function parseJson(text: string) {
   const data: unknown = JSON.parse(
     text,
-    JsonNumber.options.int64 ? reviveNumber : undefined
+    validation.int64 ? reviveNumber : undefined
   );
 
   return data;
@@ -400,13 +397,110 @@ function ownValue<T extends object>(source: T | undefined, key: string) {
   return source && hasOwnKey(source, key) ? source[key] : undefined;
 }
 
+// An annotation belongs to one successful parse, even when other branches
+// or repeated calls receive the same input object.
+const evaluated = Symbol("evaluated properties");
+
+interface ObjectEvaluation {
+  data: object;
+  [evaluated]: Set<string>;
+}
+
+const hasEvaluation = (
+  result: DecodedBody["data"]
+): result is ObjectEvaluation => isRecord(result) && evaluated in result;
+
+function mergeEvaluations(
+  data: DecodedBody["data"],
+  projections: DecodedBody["data"][]
+) {
+  if (!validation.collectProperties || !isRecord(data)) {
+    return data;
+  }
+
+  const keys = new Set<string>();
+
+  for (const projection of projections) {
+    if (hasEvaluation(projection)) {
+      for (const name of projection[evaluated]) {
+        keys.add(name);
+      }
+    }
+  }
+
+  return { data, [evaluated]: keys };
+}
+
+/** @public */
+export function evaluatedProperties(
+  schema: z.ZodMiniType,
+  ignored: string[] = []
+) {
+  if (!validation.collectProperties) {
+    return schema;
+  }
+
+  return z.pipe(
+    schema,
+    z.transform((data) => {
+      if (!isRecord(data)) {
+        return data;
+      }
+
+      const keys = new Set(Object.keys(data));
+
+      for (const name of ignored) {
+        keys.delete(name);
+      }
+
+      return { data, [evaluated]: keys };
+    })
+  );
+}
+
+/** @public */
+export function unevaluatedProperties(
+  schema: z.ZodMiniType,
+  remaining: z.ZodMiniType
+) {
+  return z.transform((value, context) => {
+    const result = parseValue(schema, value, context);
+
+    if (
+      context.issues.length ||
+      !isRecord(value) ||
+      value instanceof JsonNumber ||
+      value instanceof Blob
+    ) {
+      return result;
+    }
+
+    const data = hasEvaluation(result) ? { ...result.data } : {};
+    const keys = hasEvaluation(result) ? result[evaluated] : new Set<string>();
+    const names = Object.keys(value);
+
+    for (const name of names) {
+      if (!keys.has(name)) {
+        const item = ownValue(value, name);
+
+        Object.defineProperty(data, name, {
+          value: parseValue(remaining, item, context, name),
+          enumerable: true,
+        });
+      }
+    }
+
+    return { data, [evaluated]: new Set(names) };
+  });
+}
+
 // Zod strips undeclared fields. Apply only the int64 conversions it selected.
 function decodedData(
   data: DecodedBody["data"],
   projections: DecodedBody["data"][],
   conflicts?: Set<number>
 ): DecodedBody["data"] {
-  if (!JsonNumber.options.int64 || data instanceof Blob) {
+  if (!validation.int64 || data instanceof Blob) {
     return data;
   }
 
@@ -443,9 +537,13 @@ function decodedData(
   }
 
   if (isRecord(data)) {
-    const objects = projections.map((projection) =>
-      isRecord(projection) ? projection : undefined
-    );
+    const objects = projections.map((projection) => {
+      if (hasEvaluation(projection)) {
+        return projection.data;
+      }
+
+      return isRecord(projection) ? projection : undefined;
+    });
 
     return Object.fromEntries(
       Object.entries(data).map(([key, item]) => [
@@ -492,7 +590,7 @@ const rejectedMergeByFirstMatch = new WeakMap<object, DecodedBody["data"]>();
 
 /** Combine int64 conversions from matching anyOf branches. @public */
 export function anyOfSchema(members: z.ZodMiniType[]) {
-  if (!JsonNumber.options.int64) {
+  if (!validation.int64 && !validation.collectProperties) {
     return z.union(members);
   }
 
@@ -518,7 +616,11 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       return match.data;
     }
 
-    if (isContainer(value) && acceptanceOnlyInputs.has(value)) {
+    if (
+      !validation.collectProperties &&
+      isContainer(value) &&
+      acceptanceOnlyInputs.has(value)
+    ) {
       return match.data;
     }
 
@@ -544,10 +646,13 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       choices.safeParse(copyForAcceptanceCheck(merged)).success;
 
     if (mergedMatchesAnyBranch) {
-      return merged;
+      return mergeEvaluations(merged, projections);
     }
 
-    const first = decodedData(value, [match.data]);
+    const first = mergeEvaluations(
+      decodedData(value, [match.data]),
+      projections
+    );
 
     if (isContainer(first)) {
       rejectedMergeByFirstMatch.set(first, merged);
@@ -605,8 +710,15 @@ function restoreNumberAtIssuePath(
 }
 
 /** Public schemas keep the same additional fields and conversions as Fetch. @public */
-export function modelSchema<T>(...schemas: z.ZodMiniType[]): z.ZodMiniType<T>;
-export function modelSchema(...schemas: z.ZodMiniType[]) {
+export function modelSchema<T>(schema: z.ZodMiniType): z.ZodMiniType<T>;
+export function modelSchema(schema: z.ZodMiniType) {
+  return z.transform((value, context) =>
+    decodedData(value, [parseValue(schema, value, context)])
+  );
+}
+
+/** @public */
+export function allOfSchema(...schemas: z.ZodMiniType[]) {
   return z.transform((value, context) => {
     const projections = schemas.map((schema) =>
       parseValue(schema, value, context)
@@ -617,18 +729,16 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
     }
 
     if (isContainer(value) && acceptanceOnlyInputs.has(value)) {
-      return value;
+      return mergeEvaluations(value, projections);
     }
 
     const conflicts =
-      schemas.length > 1 && JsonNumber.options.int64
-        ? new Set<number>()
-        : undefined;
+      schemas.length > 1 && validation.int64 ? new Set<number>() : undefined;
 
     let merged = decodedData(value, projections, conflicts);
 
     if (!conflicts || conflicts.size === 0) {
-      return merged;
+      return mergeEvaluations(merged, projections);
     }
 
     const candidate = copyForAcceptanceCheck(merged);
@@ -638,7 +748,7 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
       .flatMap((schema) => schema.safeParse(candidate).error?.issues ?? []);
 
     if (!issues.length) {
-      return merged;
+      return mergeEvaluations(merged, projections);
     }
 
     const alternatives = projections
@@ -656,7 +766,7 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
       const input = copyForAcceptanceCheck(combined);
 
       if (schemas.every((schema) => schema.safeParse(input).success)) {
-        return combined;
+        return mergeEvaluations(combined, projections);
       }
     }
 
@@ -672,7 +782,9 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
       }
     }
 
-    return context.issues.length ? z.NEVER : merged;
+    return context.issues.length
+      ? z.NEVER
+      : mergeEvaluations(merged, projections);
   });
 }
 
@@ -743,7 +855,7 @@ export function patternProperties(
 
       const check =
         matches.length > 1
-          ? modelSchema(...matches)
+          ? allOfSchema(...matches)
           : (matches[0] ?? additional);
 
       if (check) {
