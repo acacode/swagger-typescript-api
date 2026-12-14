@@ -122,14 +122,11 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.input == None;
-                any bound: Bound,
-                place: Place,
-                upload: Upload,
-                download: Sample {
-                    self.exchange(Input { bound, place, upload, download })
-                }
+            any bound: Bound,
+            place: Place,
+            upload: Upload,
+            download: Sample {
+                self.exchange(Input { bound, place, upload, download })
             },
             self.reset(),
         }

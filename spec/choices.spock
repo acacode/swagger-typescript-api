@@ -114,17 +114,14 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.outcome == Idle;
-                any dialect: Dialect,
-                target: Target,
-                first: First,
-                second: Second,
-                style: Style {
-                    require style == Absent
-                    || (target != File && first == Json && second in {Vendor, Markdown, Duplicate});
-                    self.run(Input { dialect, target, first, second, style })
-                }
+            any dialect: Dialect,
+            target: Target,
+            first: First,
+            second: Second,
+            style: Style {
+                require style == Absent
+                || (target != File && first == Json && second in {Vendor, Markdown, Duplicate});
+                self.run(Input { dialect, target, first, second, style })
             },
             self.reset(),
         }

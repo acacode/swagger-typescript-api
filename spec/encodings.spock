@@ -191,34 +191,31 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.outcome == Idle;
-                any dialect: Dialect,
-                form: Form,
-                sample: Sample {
-                    let files = sample in {FileList, FileRange, StyledFile};
-                    let parts = sample in {
-                        ObjectXml,
-                        Nested,
-                        NestedJson,
-                        Base64Json,
-                        NullOnly,
-                        NullJson,
-                        DefaultChoice,
-                        DefaultItems,
-                        JsonChoice,
-                        JsonItems,
-                        JsonCardinality,
-                        JsonStyled,
-                        JsonTransfer,
-                        JsonBinary,
-                    };
-                    require dialect == V31 || !(sample in {Base64, Base64Json, NullOnly, NullJson});
-                    require dialect == V31 || !(sample in {Conditional, ConditionOnly});
-                    require dialect == V30 || sample != JsonBinary;
-                    require form == Multipart || !(files || parts);
-                    self.run(Input { dialect, form, sample })
-                }
+            any dialect: Dialect,
+            form: Form,
+            sample: Sample {
+                let files = sample in {FileList, FileRange, StyledFile};
+                let parts = sample in {
+                    ObjectXml,
+                    Nested,
+                    NestedJson,
+                    Base64Json,
+                    NullOnly,
+                    NullJson,
+                    DefaultChoice,
+                    DefaultItems,
+                    JsonChoice,
+                    JsonItems,
+                    JsonCardinality,
+                    JsonStyled,
+                    JsonTransfer,
+                    JsonBinary,
+                };
+                require dialect == V31 || !(sample in {Base64, Base64Json, NullOnly, NullJson});
+                require dialect == V31 || !(sample in {Conditional, ConditionOnly});
+                require dialect == V30 || sample != JsonBinary;
+                require form == Multipart || !(files || parts);
+                self.run(Input { dialect, form, sample })
             },
             self.reset(),
         }

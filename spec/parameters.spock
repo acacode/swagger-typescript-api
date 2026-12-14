@@ -171,14 +171,11 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.hooks == Idle;
-                any rule: Rule,
-                mode: Mode,
-                sample: Sample,
-                required: Bool {
-                    self.run(Input { rule, mode, sample, required })
-                }
+            any rule: Rule,
+            mode: Mode,
+            sample: Sample,
+            required: Bool {
+                self.run(Input { rule, mode, sample, required })
             },
             self.reset(),
         }

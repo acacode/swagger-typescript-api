@@ -82,13 +82,10 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.outcome == Idle;
-                any guard: Guard,
-                branch: Branch,
-                probe: Probe {
-                    self.run(Input { guard, branch, probe })
-                }
+            any guard: Guard,
+            branch: Branch,
+            probe: Probe {
+                self.run(Input { guard, branch, probe })
             },
             self.reset(),
         }

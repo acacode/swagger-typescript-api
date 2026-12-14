@@ -110,31 +110,25 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.input == None;
-                any changed: Bool,
-                pair: Bool,
-                styles in {
-                    (Default, Exploded),
-                    (Exploded, Default),
-                    (Default, Joined),
-                    (Joined, Exploded),
-                    (Json, Json),
-                    (Json, Vendor),
-                    (Vendor, Json),
-                    (Vendor, Vendor),
-                } {
-                    let (source, target) = styles;
-                    self.submit(Input { changed, sample: Text(pair, source, target) })
-                }
+            any changed: Bool,
+            pair: Bool,
+            styles in {
+                (Default, Exploded),
+                (Exploded, Default),
+                (Default, Joined),
+                (Joined, Exploded),
+                (Json, Json),
+                (Json, Vendor),
+                (Vendor, Json),
+                (Vendor, Vendor),
+            } {
+                let (source, target) = styles;
+                self.submit(Input { changed, sample: Text(pair, source, target) })
             },
-            {
-                require self.input == None;
-                any changed: Bool,
-                upload: Upload,
-                target in {Octets, Png} {
-                    self.submit(Input { changed, sample: Files(upload, target) })
-                }
+            any changed: Bool,
+            upload: Upload,
+            target in {Octets, Png} {
+                self.submit(Input { changed, sample: Files(upload, target) })
             },
             self.reset(),
         }
