@@ -251,7 +251,7 @@ export const load = async (
     const id = `${position.kind}:${position.node.id}`;
 
     if (!seen.has(id)) {
-      if (position.node.location.pointer.split("/").length > 512) {
+      if (position.node.location.pointer.split("/").length - 1 > 512) {
         throw new GenerationError(
           "INPUT_DEPTH",
           "Source nesting exceeds 512 levels.",
