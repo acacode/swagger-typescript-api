@@ -96,6 +96,24 @@ function possibleType(graph: Graph, root: NodeRef, type: string) {
   );
 }
 
+function narrowTypes(
+  layers: FieldLayer[],
+  possible: (type: string) => boolean
+) {
+  const options = new Set(layers.flatMap(({ types }) => types));
+
+  if (options.size < 2) {
+    return layers;
+  }
+
+  const allowed = new Set([...options].filter(possible));
+
+  return layers.map((entry) => ({
+    ...entry,
+    types: entry.types.filter((type) => allowed.has(type)),
+  }));
+}
+
 function fieldLayers(
   graph: Graph,
   roots: NodeRef[],
@@ -130,20 +148,9 @@ function fieldLayers(
       return { node, schema, types };
     });
 
-    const options = new Set(layers.flatMap(({ types }) => types));
-
-    if (!modern || known || options.size < 2) {
-      return layers;
-    }
-
-    const allowed = new Set(
-      [...options].filter((type) => possibleType(graph, root, type))
-    );
-
-    return layers.map((entry) => ({
-      ...entry,
-      types: entry.types.filter((type) => allowed.has(type)),
-    }));
+    return !modern || known
+      ? layers
+      : narrowTypes(layers, (type) => possibleType(graph, root, type));
   });
 }
 
@@ -258,6 +265,40 @@ function representation(
   }
 }
 
+function literalItemTypes(schema: Raw): string[] | undefined {
+  return literals(schema)?.flatMap(({ value }) =>
+    Array.isArray(value) ? value.map((item) => z.util.getParsedType(item)) : []
+  );
+}
+
+// A single incompatible item rules out its array branch. A compatible
+// item alone cannot establish a match, in particular under oneOf or not.
+function possibleItem(graph: Graph, root: NodeRef, type: string) {
+  return (
+    evaluateSchema(graph, root, (schema, node) => {
+      if (literalItemTypes(schema)?.includes(type) === false) {
+        return false;
+      }
+
+      if (
+        schema["items"] === undefined ||
+        schema["prefixItems"] !== undefined
+      ) {
+        return null;
+      }
+
+      const child = graph.child(node, "items");
+      const members = finite(graph, child);
+
+      const allowed = members
+        ? members.some(({ value }) => z.util.getParsedType(value) === type)
+        : possibleType(graph, child, type);
+
+      return allowed ? null : false;
+    }) !== false
+  );
+}
+
 function partValues(graph: Graph, roots: NodeRef[], entries: FieldLayer[]) {
   const nodes: NodeRef[] = [];
   const hints: FieldLayer[] = [];
@@ -273,14 +314,10 @@ function partValues(graph: Graph, roots: NodeRef[], entries: FieldLayer[]) {
 
     nodes.push(graph.child(node, "items"));
 
-    // A literal fixes the item representation even without an items keyword.
-    // Its original validator still checks the complete list, including order.
+    // Literal arrays can supply missing item types. The generated validator
+    // still checks the complete array, including order.
     if (graph.dialect === "3.1") {
-      const names = literals(schema)?.flatMap(({ value }) =>
-        Array.isArray(value)
-          ? value.map((item) => z.util.getParsedType(item))
-          : []
-      );
+      const names = literalItemTypes(schema);
 
       if (names) {
         hints.push({ node, schema, types: names });
@@ -292,15 +329,16 @@ function partValues(graph: Graph, roots: NodeRef[], entries: FieldLayer[]) {
     return { values: roots, items: entries, repeated: false };
   }
 
+  let items = fieldLayers(graph, nodes);
+
   if (graph.dialect === "3.1") {
     checkTransfer(graph, entries);
+    items = narrowTypes([...items, ...hints], (type) =>
+      roots.some((root) => possibleItem(graph, root, type))
+    );
   }
 
-  return {
-    values: nodes,
-    items: [...fieldLayers(graph, nodes), ...hints],
-    repeated: true,
-  };
+  return { values: nodes, items, repeated: true };
 }
 
 function swaggerArray(graph: Graph, node: NodeRef, part: Part): Part {
