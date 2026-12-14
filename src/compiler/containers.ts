@@ -7,17 +7,15 @@ import {
 } from "../input/values.ts";
 import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import type { Composition } from "./composition.ts";
-import { hidden, otherProperties, remainingItems } from "./composition.ts";
-import { patternSource } from "./constraints.ts";
+import {
+  hidden,
+  otherProperties,
+  propertyPatterns,
+  remainingItems,
+} from "./composition.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
-import type {
-  ArrayBounds,
-  ArrayExpr,
-  Expr,
-  Field,
-  PropertyPattern,
-} from "./types.ts";
+import type { ArrayBounds, ArrayExpr, Expr, Field } from "./types.ts";
 import { annotation, intersect, tupleLength, union } from "./types.ts";
 
 export interface Context {
@@ -173,30 +171,44 @@ const objectIndex = (
   return union([...types.values()]);
 };
 
-function propertyPatterns({ graph, node, schema, lower, warn }: Context) {
-  const entries = schema["patternProperties"];
-  const patterns: PropertyPattern[] = [];
-
-  if (isRecord(entries)) {
-    for (const [name] of sortedEntries(entries)) {
-      const source = patternSource(name);
-
-      if (source === null) {
+function compilePatterns({ graph, node, rules, lower, warn }: Context) {
+  const expressions = propertyPatterns(graph, node).flatMap(
+    ({ key, pattern, child }, index) => {
+      if (pattern === null) {
         warn(
-          `The patternProperties key ${JSON.stringify(name)} is not a valid Unicode regular expression. Runtime validation skips it.`
+          `The patternProperties key ${JSON.stringify(key)} is not a valid Unicode regular expression. Runtime validation skips it.`
         );
-        continue;
+
+        return [];
       }
 
-      const child = graph.child(node, "patternProperties", name);
-      patterns.push({
-        source,
-        type: lower(child, `Pattern${patterns.length}`),
-      });
-    }
-  }
+      const suffix = `Pattern${index}`;
 
-  return patterns;
+      return [{ pattern, child, type: lower(child, suffix), suffix }];
+    }
+  );
+
+  const patterns = expressions.map(({ pattern, type }) => ({
+    source: pattern.source,
+    type,
+  }));
+
+  const matches = (name: string) =>
+    expressions.some(({ pattern }) => pattern.test(name));
+
+  const types = (name: string) => {
+    const scope = rules?.children.get(name);
+
+    return expressions.flatMap(({ pattern, child, type, suffix }) => {
+      if (!pattern.test(name)) {
+        return [];
+      }
+
+      return [scope ? lower(child, suffix, scope) : type];
+    });
+  };
+
+  return { patterns, matches, types };
 }
 
 // Without an in-place applicator, both keywords check the same remaining keys.
@@ -289,17 +301,7 @@ export function objectChecks({ schema, node, graph, lower }: Context): Expr[] {
 const objectKeys = (context: Context) => {
   const { graph, node, schema, rules } = context;
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
-  const patterns = propertyPatterns(context);
-
-  const expressions = patterns.map(({ source, type }) => ({
-    pattern: new RegExp(source, "u"),
-    type,
-  }));
-
-  const matches = (name: string) =>
-    expressions.flatMap(({ pattern, type }) =>
-      pattern.test(name) ? [type] : []
-    );
+  const { patterns, matches, types } = compilePatterns(context);
 
   const required = rules?.required ?? new Set(strings(schema["required"]));
 
@@ -326,11 +328,18 @@ const objectKeys = (context: Context) => {
 
   const projected = new Set<string>();
 
-  if (rules && isRecord(additional)) {
+  if (rules) {
     for (const name of rules.declared) {
-      if (
-        !Object.hasOwn(properties, name) &&
-        !matches(name).length &&
+      if (Object.hasOwn(properties, name)) {
+        continue;
+      }
+
+      if (matches(name)) {
+        if (rules.children.has(name)) {
+          extraNames.push(name);
+        }
+      } else if (
+        isRecord(additional) &&
         (rules.children.has(name) || rules.children.has(otherProperties))
       ) {
         projected.add(name);
@@ -341,17 +350,16 @@ const objectKeys = (context: Context) => {
   return {
     properties,
     patterns,
-    matches,
+    types,
     required,
     allowed,
     additional,
     fallback,
     closed,
     catchall,
-    impossible:
-      additional === false && missing.some((name) => !matches(name).length),
+    impossible: additional === false && missing.some((name) => !matches(name)),
     extras: [...extraNames, ...(allowed ?? [])].filter(
-      (name) => additional !== false || matches(name).length > 0
+      (name) => additional !== false || matches(name)
     ),
     projected,
   };
@@ -387,7 +395,7 @@ const propertyFields = (
       continue;
     }
 
-    const matched = keys.matches(name);
+    const matched = keys.types(name);
 
     if (child.value !== undefined) {
       matched.unshift(lower(child, modelName(name), rules?.children.get(name)));

@@ -44,6 +44,26 @@ function int64Type(layers: Iterable<{ schema: Raw }>) {
 export const usesInt64 = (graph: Graph, root: NodeRef) =>
   int64Type(conjuncts(graph, root));
 
+export function unicodePattern(pattern: string) {
+  try {
+    return new RegExp(pattern, "u");
+  } catch {
+    return null;
+  }
+}
+
+export function propertyPatterns(graph: Graph, node: NodeRef) {
+  const patterns = graph.child(node, "patternProperties");
+
+  return Object.keys(fields(patterns))
+    .toSorted()
+    .map((key) => ({
+      key,
+      pattern: unicodePattern(key),
+      child: graph.child(patterns, key),
+    }));
+}
+
 export function containerHint(schema: Raw) {
   if (
     [
@@ -192,15 +212,29 @@ function* childGroups(
   const items: NodeRef[] = [];
 
   for (const { node, schema } of layers) {
-    if (isRecord(schema["additionalProperties"])) {
-      const extra = graph.child(node, "additionalProperties");
-      const local = fields(graph.child(node, "properties"));
+    const patterns = propertyPatterns(graph, node);
+
+    const extra = isRecord(schema["additionalProperties"])
+      ? graph.child(node, "additionalProperties")
+      : undefined;
+
+    if (extra) {
       extras.push(extra);
+    }
+
+    if (extra || patterns.length > 0) {
+      const local = fields(graph.child(node, "properties"));
 
       for (const [name, group] of properties) {
-        if (!Object.hasOwn(local, name)) {
-          group.push(extra);
+        const matches = patterns.flatMap(({ pattern, child }) =>
+          pattern?.test(name) === true ? [child] : []
+        );
+
+        if (extra && !matches.length && !Object.hasOwn(local, name)) {
+          matches.push(extra);
         }
+
+        group.push(...matches);
       }
     }
 
@@ -291,7 +325,15 @@ export function composition(
   schema: Raw,
   direction: Direction
 ): Composition | undefined {
-  if (!hasSiblings(graph, schema) && !Array.isArray(schema["allOf"])) {
+  const overlap =
+    schema["properties"] !== undefined &&
+    schema["patternProperties"] !== undefined;
+
+  if (
+    !overlap &&
+    !hasSiblings(graph, schema) &&
+    !Array.isArray(schema["allOf"])
+  ) {
     return undefined;
   }
 
