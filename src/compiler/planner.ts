@@ -627,16 +627,34 @@ export class Planner {
       warn: (message) => {
         this.warn(node, message);
       },
-      lower: (child, suffix, scope) =>
-        this.lower(
+      lower: (child, suffix, scope) => {
+        const name = hint + suffix;
+        const childMode = childWire(wire, node, child);
+
+        // Repeating a nested dictionary in the index and named fields at every
+        // level would expand the generated type exponentially.
+        if (
+          scope === "dictionary" &&
+          isRecord(child.value) &&
+          Object.values(child.value).some(
+            (item) => isRecord(item) || Array.isArray(item)
+          )
+        ) {
+          return this.declare(child, name, "model", childMode);
+        }
+
+        const projection = scope === "dictionary" ? undefined : scope;
+
+        return this.lower(
           child,
           direction,
-          hint + suffix,
-          childWire(wire, node, child),
+          name,
+          childMode,
           undefined,
-          scope === "allOf" ? node : undefined,
-          scope === "allOf" ? rules : scope
-        ),
+          projection === "allOf" ? node : undefined,
+          projection === "allOf" ? rules : projection
+        );
+      },
     };
 
     if (wire === "opaque") {
