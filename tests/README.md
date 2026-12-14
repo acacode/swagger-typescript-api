@@ -26,13 +26,16 @@ After [setting up the project](../README.md#development), run `mise run conforma
 
 | Model | Observations | Coverage |
 | --- | --- | --- |
-| [Object keys](../spec/objects.spock) | [Six generated schemas](conformance/objects.test.ts) check the same object, including overlapping patterns and keys evaluated by successful branches. | All 405 states for four keys and three policies for additional properties |
+| [Object keys](../spec/objects.spock) | [Six generated schemas](conformance/objects.ts) check the same object, including overlapping patterns and keys evaluated by successful branches. | All 405 states for four keys and three policies for additional properties |
 | [HTTP exchange](../spec/exchange.spock) | [A generated client](conformance/exchange.test.ts) validates an `int64`, obtains credentials, applies cookies, sends JSON and interprets the reply. | All 85 states and 201 transitions for three integers, two header values and statuses 200, 201 and 404 |
 | [File publication](../spec/publication.spock) | [A single writer](conformance/publication.test.ts) encounters an interrupted rename or removal, a replacement file and a retry. | Spock explores 639 states for two paths. In CI, Vitest and Tear sample histories on disk. |
 
 `bun run test:tear` uses `tear-spock` to check 24 histories of up to eight steps. On failure, run the printed replay command with `bun run` before `tear` and add `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 42`.
 
-Run `bun run test:exhaustive` after changing output ownership or recovery. This [slower Vitest suite](exhaustive/publication.test.ts) replays a shortest history for each observed state in a fresh directory and tries all 16 operations from there. It checks 10,224 transitions against Spock. The model assumes each replacement has a fresh file identity. It excludes concurrent writers, identity reuse and crashes inside a filesystem operation.
+Run `bun run test:exhaustive` after changing object evaluation or file ownership. This takes several minutes and runs separately from CI.
+
+- [Object evaluation](exhaustive/objects.test.ts) checks all 164,025 ordered pairs of inputs. Each trace reuses a mutable object so the next parse can expose stale annotations.
+- [File publication](exhaustive/publication.test.ts) replays a shortest history for each observed state in a fresh directory and tries all 16 operations from there. It checks 10,224 transitions. The model assumes each replacement has a fresh file identity. It excludes concurrent writers, identity reuse and crashes inside a filesystem operation.
 
 The [JSON Schema tests](conformance/json-schema.test.ts) run 977 Draft 2020-12 examples from 34 files in the [upstream suite](../vendor/json-schema-test-suite) through generated validators. References resolve from each test's supplied documents. When updating the submodule, review the draft selectors and example counts before changing the expected totals.
 
