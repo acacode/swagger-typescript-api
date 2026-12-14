@@ -185,6 +185,18 @@ function checked(
 ) {
   const { constraint, type } = expr;
 
+  if (constraint.kind === "propertyNames") {
+    return `propertyNames(${reference(constraint.schema)})`;
+  }
+
+  if (constraint.kind === "dependent") {
+    return `dependentSchema(${JSON.stringify(constraint.name)}, ${reference(constraint.schema)})`;
+  }
+
+  if (constraint.kind === "if") {
+    return `conditionalSchema(${reference(constraint.condition)}, ${reference(constraint.consequent)}, ${reference(constraint.alternative)})`;
+  }
+
   if (constraint.kind === "unevaluatedProperties") {
     return `unevaluatedProperties(${emit(type)}, ${reference(constraint.schema)})`;
   }

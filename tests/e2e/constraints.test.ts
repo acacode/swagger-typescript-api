@@ -15,6 +15,10 @@ const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const string = { type: "string" };
 const cat = { kind: "Cat", meow: 1 };
 
+const conditional = (keyword: "then" | "else", key: string) => ({
+  [keyword]: { properties: { [key]: string } },
+});
+
 const patterned = {
   properties: { foo: { type: "array", maxItems: 3 }, bar: { type: "array" } },
   patternProperties: { "f.o": { minItems: 2 } },
@@ -95,6 +99,50 @@ const cases: ConstraintCase[] = [
     },
     valid: { a: "ok", b: 1 },
     invalid: { a: false, b: 1 },
+  },
+  {
+    name: "a successful condition and only the selected branch",
+    schema: {
+      if: { properties: { mode: { const: "on" } }, required: ["mode"] },
+      ...conditional("then", "a"),
+      ...conditional("else", "b"),
+      unevaluatedProperties: false,
+    },
+    valid: { mode: "on", a: "ok" },
+    invalid: { mode: "off", b: "ok" },
+  },
+  {
+    name: "a dependent schema only when the trigger is present",
+    schema: {
+      properties: { trigger: true },
+      dependentSchemas: {
+        trigger: { minProperties: 2, properties: { value: string } },
+      },
+      unevaluatedProperties: false,
+    },
+    valid: { trigger: false, value: "ok" },
+    invalid: { value: "ok" },
+  },
+  {
+    name: "only the successful oneOf alternative",
+    schema: {
+      oneOf: [
+        { properties: { x: string }, required: ["x"] },
+        { properties: { y: string }, required: ["y"] },
+      ],
+      unevaluatedProperties: false,
+    },
+    valid: { x: "ok" },
+    invalid: { x: "ok", y: 1 },
+  },
+  {
+    name: "a negated schema without collecting its annotations",
+    schema: {
+      not: { not: { properties: { name: string } } },
+      unevaluatedProperties: false,
+    },
+    valid: {},
+    invalid: { name: "extra" },
   },
   {
     name: "properties only when the value is an object",

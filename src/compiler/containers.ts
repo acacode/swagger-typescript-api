@@ -242,6 +242,50 @@ export function remainingProperties(type: Expr, context: Context): Expr {
   };
 }
 
+export function objectChecks({ schema, node, graph, lower }: Context): Expr[] {
+  const parts: Expr[] = [];
+  const min = bound(schema["minProperties"], 0);
+  const max = bound(schema["maxProperties"], Infinity);
+
+  if (min || max !== Infinity || schema["propertyNames"] !== undefined) {
+    const item = lower(graph.child(node, "propertyNames"), "Key");
+
+    parts.push({
+      kind: "checked",
+      type: "unknown",
+      constraint: {
+        kind: "propertyNames",
+        schema: {
+          kind: "array",
+          prefix: [],
+          min,
+          ...(max !== Infinity && { max }),
+          item,
+        },
+      },
+    });
+  }
+
+  const dependencies = schema["dependentSchemas"];
+
+  if (isRecord(dependencies)) {
+    for (const [name] of sortedEntries(dependencies)) {
+      const child = graph.child(node, "dependentSchemas", name);
+      parts.push({
+        kind: "checked",
+        type: "unknown",
+        constraint: {
+          kind: "dependent",
+          name,
+          schema: lower(child, modelName(name)),
+        },
+      });
+    }
+  }
+
+  return parts;
+}
+
 const objectKeys = (context: Context) => {
   const { graph, node, schema, rules } = context;
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
