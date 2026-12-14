@@ -6,6 +6,22 @@ import { read, withReference } from "./helpers.ts";
 const remote = (url: string) => ({ kind: "url", url }) as const;
 
 describe("remote sources", () => {
+  it("does not replace a malformed server entry with the document origin", async () => {
+    const { operations } = await read({
+      source: {
+        kind: "document",
+        baseUri: "https://docs.example.com/openapi.json",
+        value: {
+          openapi: "3.1.0",
+          servers: [{}],
+          paths: { "/ping": { get: {} } },
+        },
+      },
+    });
+
+    expect(operations[0]?.server).toBeUndefined();
+  });
+
   it("resolves an empty servers list against the final document URL", async () => {
     const operation = { responses: { 204: { description: "Done" } } };
 
