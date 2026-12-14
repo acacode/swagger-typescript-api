@@ -75,7 +75,12 @@ describe("Response representations", () => {
           properties: { data: value },
         },
       },
-      "application/octet-stream": { schema: value },
+      "application/octet-stream": {
+        schema: { $ref: "#/components/schemas/Attachment" },
+      },
+      "image/svg+xml": {
+        schema: { allOf: [{ type: "string" }, { format: "binary" }] },
+      },
     };
 
     const source = doc({
@@ -83,6 +88,7 @@ describe("Response representations", () => {
       components: {
         schemas: {
           BinaryText: { type: "string", format: "binary", minLength: 3 },
+          Attachment: { anyOf: [{ allOf: [value] }, { type: "null" }] },
         },
       },
       paths: {
@@ -102,6 +108,9 @@ describe("Response representations", () => {
         result,
         `
           type Text = Assert<Equal<api.BinaryText, string>>;
+          type Attachment = Assert<Equal<api.Attachment, string | null>>;
+          type Raw = Extract<api.ExchangeInput, { contentType: "application/octet-stream" }>;
+          type Nullable = Assert<Equal<Raw["body"], Blob | null>>;
           const root: api.ExchangeInput = { contentType: "application/json", body: "data" };
           const nested: api.ExchangeInput = { contentType: "application/report+json", body: { data: "data" } };
           const bytes: api.ExchangeInput = { contentType: "application/octet-stream", body: new Blob() };
@@ -109,7 +118,8 @@ describe("Response representations", () => {
             if (body.kind !== "decoded") return;
             if (body.contentType === "application/json") body.data satisfies string;
             if (body.contentType === "application/report+json") body.data.data satisfies string;
-            if (body.contentType === "application/octet-stream") body.data satisfies Blob;
+            if (body.contentType === "application/octet-stream") body.data satisfies Blob | null;
+            if (body.contentType === "image/svg+xml") body.data satisfies Blob;
           }
         `
       )
@@ -139,11 +149,59 @@ describe("Response representations", () => {
         const nested = await exchange({contentType: "application/report+json", body});
         assert.deepEqual(nested.body.data, body);
         const file = new Blob([Uint8Array.of(0, 255)]);
-        const binary = await exchange({contentType: "application/octet-stream", body: file});
-        assert.deepEqual(await binary.body.data.arrayBuffer(), await file.arrayBuffer());
+        for (const contentType of ["application/octet-stream", "image/svg+xml"]) {
+          await assert.rejects(exchange({contentType, body: "data"}), TypeError);
+          const binary = await exchange({contentType, body: file});
+          assert.deepEqual(await binary.body.data.arrayBuffer(), await file.arrayBuffer());
+        }
       `
     );
   });
+
+  it.each([{ not: {} }, { allOf: [false] }])(
+    "checks raw requests and responses against %j",
+    async (constraint) => {
+      const schema = { type: "string", format: "binary", ...constraint };
+      const content = { "application/octet-stream": { schema } };
+
+      const source = doc({
+        openapi: "3.1.0",
+        paths: {
+          "/reports": {
+            post: {
+              operationId: "exchange",
+              requestBody: { content },
+              responses: { "200": { description: "Blocked", content } },
+            },
+          },
+        },
+      });
+
+      const directory = await temporaryClientDirectory();
+      await writeFiles(await pets({ source }), { directory });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+          import {createClient} from "./index.ts";
+          let sent = 0;
+          const {exchange} = createClient({
+            baseUrl: "https://example.test",
+            async fetch() {
+              sent++;
+              return new Response("bytes", {headers: {"Content-Type": "application/octet-stream"}});
+            },
+          }).reports;
+          await assert.rejects(exchange({body: new Blob()}), /Invalid request body/);
+          assert.equal(sent, 0);
+          console.log((await exchange({})).body.kind);
+        `
+      );
+
+      expect(stdout.trim()).toBe("invalid");
+    }
+  );
 
   it.each([
     ["image/*", "image/png"],
