@@ -286,16 +286,15 @@ describe("Parameter sources", () => {
     async (version) => {
       async function invalid(parameter: Raw, suffix: string) {
         const result = await inspect(version, parameter);
-        expect(result).toMatchObject({
-          ok: false,
-          diagnostics: [
-            {
-              code: "INPUT_PARAMETER",
-              severity: "error",
-              source: { pointer: reference(version) + suffix },
-            },
-          ],
-        });
+        const source = { pointer: reference(version) + suffix };
+        const error = { code: "INPUT_PARAMETER", severity: "error", source };
+        // The graph also reports non-schema values before reading parameters.
+        const warning = { code: "SCHEMA_INVALID", severity: "warning", source };
+
+        const diagnostics =
+          parameter["items"] === null ? [warning, error] : [error];
+
+        expect(result).toMatchObject({ ok: false, diagnostics });
       }
 
       const query = scalar(version, "query");
@@ -337,6 +336,28 @@ describe("Parameter sources", () => {
       }
     }
   );
+
+  it("reports only declared string bounds on referenced Swagger parameters", async () => {
+    for (const location of ["query", "formData"]) {
+      const field = { ...scalar("2.0", location), allowEmptyValue: false };
+      const implicit = await inspect("2.0", field);
+      expect(implicit).toMatchObject({ ok: true, diagnostics: [] });
+
+      for (const minLength of [0, 1, 2]) {
+        const explicit = await inspect("2.0", { ...field, minLength });
+        expect(explicit).toMatchObject({
+          ok: true,
+          diagnostics: [
+            {
+              code: "SCHEMA_APPROXIMATION",
+              severity: "warning",
+              source: { pointer: "/parameters/V" },
+            },
+          ],
+        });
+      }
+    }
+  });
 
   it("keeps stricter string bounds, body schemas and header values independent", async () => {
     const query = scalar("2.0", "query");
