@@ -269,6 +269,7 @@ describe("Generated event streams (#1819)", () => {
   it.each([
     { if: true, ...branch("then", { type: "integer" }) },
     { if: false, else: { type: "integer" } },
+    { if: { type: "string" }, else: { type: "integer" } },
     {
       anyOf: [
         {
