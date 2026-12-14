@@ -16,13 +16,15 @@ export const generatedFiles = z.array(
 const invalid =
   /[<>:"\\|?*\p{Cc}]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu;
 
+export const invalidSegment = (part: string) => !part || invalid.test(part);
+
 export function checkPaths(files: readonly GeneratedFile[]) {
   const seen = new Set([manifest, ".sta-lock"].map(pathKey));
 
   const dirs = new Map<string, string>();
 
   for (const { path } of files) {
-    if (path.split("/").some((part) => !part || invalid.test(part))) {
+    if (path.split("/").some(invalidSegment)) {
       throw new GenerationError(
         "INVALID_FILE",
         "Expected a safe relative file path and text content"

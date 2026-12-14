@@ -25,15 +25,36 @@ export function callPlugin<T>(plugin: Plugin, run: () => T): T {
 export const validIdentifier =
   /^[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*$/u;
 
-const proposedName = z
-  .string()
-  .regex(validIdentifier, { abort: true })
-  .refine(
-    (name) =>
-      ts.createScanner(false, ts.LanguageVariant.Standard, name).scan() ===
-        ts.SyntaxKind.Identifier &&
-      !["arguments", "eval", "__proto__"].includes(name)
+const proposedName = z.string().regex(validIdentifier);
+
+function allowedName(name: string, role: SymbolView["role"]) {
+  if (["arguments", "eval", "__proto__"].includes(name)) {
+    return false;
+  }
+
+  const kind = ts
+    .createScanner(false, ts.LanguageVariant.Standard, name)
+    .scan();
+
+  if (kind === ts.SyntaxKind.Identifier) {
+    return true;
+  }
+
+  if (
+    kind < ts.SyntaxKind.FirstContextualKeyword ||
+    kind === ts.SyntaxKind.AwaitKeyword
+  ) {
+    return false;
+  }
+
+  const type = role === "model" || role === "input" || role === "result";
+
+  return (
+    !type ||
+    !ts.isKeywordTypeKind(kind) ||
+    kind === ts.SyntaxKind.IntrinsicKeyword
   );
+}
 
 export function proposeName(
   plugins: readonly Plugin[],
@@ -53,7 +74,7 @@ export function proposeName(
 
     const parsed = proposedName.safeParse(name);
 
-    if (!parsed.success) {
+    if (!parsed.success || !allowedName(parsed.data, symbol.role)) {
       throw new GenerationError(
         "PLUGIN_NAME",
         `Plugin ${plugin.name} proposed an invalid ${symbol.role} identifier`,
@@ -139,6 +160,8 @@ function applyTransform(op: Operation, result: OperationView): Operation {
 
   const { operationId: _, ...rest } = op;
 
+  const placeholders = new Set(next.path.match(/\{[^{}]*\}/gu));
+
   const parameters = op.parameters.map((param, index) => {
     const item = next.parameters[index];
 
@@ -148,7 +171,7 @@ function applyTransform(op: Operation, result: OperationView): Operation {
 
     if (
       param.in === "path" &&
-      (!item.required || !next.path.includes(`{${item.name}}`))
+      (!item.required || !placeholders.delete(`{${item.name}}`))
     ) {
       throw new Error(invalidTransformation);
     }
@@ -158,6 +181,10 @@ function applyTransform(op: Operation, result: OperationView): Operation {
 
     return { ...base, name, required, ...(encoding && { encoding }) };
   });
+
+  if (placeholders.size > 0) {
+    throw new Error(invalidTransformation);
+  }
 
   const updated: Operation = {
     ...rest,
