@@ -1,4 +1,4 @@
-import { isString, list, strings } from "../input/values.ts";
+import { isNumber, isString, list, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type {
   Graph,
@@ -53,16 +53,23 @@ const hasBinaryFormat = (schema: Raw) =>
   schema["format"] === "binary" ||
   schema["format"] === "file";
 
-const containerKeywords = [
+const jsonKeywords = [
   "properties",
   "patternProperties",
   "unevaluatedProperties",
   "additionalProperties",
   "dependentSchemas",
   "propertyNames",
+  "required",
+  "minProperties",
+  "maxProperties",
   "items",
   "prefixItems",
-  "required",
+  "minItems",
+  "maxItems",
+  "minimum",
+  "maximum",
+  "multipleOf",
 ];
 
 const declaresJson = (schema: Raw) => {
@@ -73,10 +80,17 @@ const declaresJson = (schema: Raw) => {
     return types.some((name) => name !== "string");
   }
 
+  if (
+    isNumber(schema["exclusiveMinimum"]) ||
+    isNumber(schema["exclusiveMaximum"])
+  ) {
+    return true;
+  }
+
   return (
     (value !== undefined && !isString(value)) ||
     list(schema["enum"]).some((member) => !isString(member)) ||
-    containerKeywords.some((key) => schema[key] !== undefined)
+    jsonKeywords.some((key) => schema[key] !== undefined)
   );
 };
 
