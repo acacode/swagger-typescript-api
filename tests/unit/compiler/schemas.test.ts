@@ -547,10 +547,25 @@ describe("Schema types", () => {
     const value = { properties: { id: { type: "integer" } } };
 
     const result = await contracts({
-      Same: { properties: { first: value }, additionalProperties: value },
-      Different: {
-        properties: { first: { type: "string" } },
+      Same: {
+        properties: { first: { ...value, readOnly: true } },
         additionalProperties: value,
+      },
+      Documented: {
+        properties: {
+          first: {
+            properties: { id: { type: "integer", title: "Identifier" } },
+          },
+        },
+        additionalProperties: value,
+      },
+      Different: {
+        properties: { first: { const: { docs: "a" } } },
+        additionalProperties: { const: { docs: "b" } },
+      },
+      Checked: {
+        properties: { first: { type: "string", maxLength: 10 } },
+        additionalProperties: { type: "string" },
       },
     });
 
@@ -558,6 +573,10 @@ describe("Schema types", () => {
       {
         code: "SCHEMA_APPROXIMATION",
         source: { pointer: "/components/schemas/Different" },
+      },
+      {
+        code: "SCHEMA_APPROXIMATION",
+        source: { pointer: "/components/schemas/Checked/properties/first" },
       },
     ]);
   });
@@ -569,8 +588,13 @@ describe("Schema types", () => {
         oneOf: [
           { allOf: [{ properties: { kind: { const: "cat" } } }] },
           ref("Dog"),
+          {
+            ...ref("Named"),
+            allOf: [{ properties: { kind: { const: "bird" } } }],
+          },
         ],
       },
+      Named: { properties: { name: { type: "string" } } },
       Dog: { allOf: [ref("DogDetails")] },
       DogDetails: { properties: { kind: ref("DogKind") } },
       DogKind: { type: "string", enum: ["dog"] },
@@ -579,9 +603,10 @@ describe("Schema types", () => {
     const issues = await consumerDiagnostics(
       result,
       `
-      type Kind = Assert<Equal<api.Pet["kind"], "cat" | "dog">>;
+      type Kind = Assert<Equal<api.Pet["kind"], "cat" | "dog" | "bird">>;
       const cat: api.Pet = {kind: "cat"};
       const dog: api.Pet = {kind: "dog"};
+      const bird: api.Pet = {kind: "bird", name: "Ruby"};
     `
     );
 
@@ -687,6 +712,7 @@ describe("Schema types", () => {
       {
         Identity: { type: "string", format: "identity" },
         Currency: { type: "string", format: "currency" },
+        Entries: { additionalProperties: { type: "string", format: "entry" } },
         Mode: { enum: ["a", "b"] },
       },
       {
@@ -717,12 +743,14 @@ describe("Schema types", () => {
       `
       type Currency = Assert<Equal<api.Currency, "currency">>;
       type Identity = Assert<Equal<api.Identity, "identity">>;
+      type Entries = Assert<Equal<api.Entries[string], "entry">>;
       const mode: "b" = api.Mode.Choice1;
       // @ts-expect-error The second plugin cannot override an earlier proposal.
       const ignored = api.Mode.Ignored;
     `,
       `
       declare module "@app/currency" {export type Identity = "currency";}
+      declare module "@app/entry" {export type Identity = "entry";}
       declare module "@app/identity" {export type Identity = "identity";}
     `
     );
