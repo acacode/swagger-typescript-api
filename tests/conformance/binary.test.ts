@@ -1,0 +1,307 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { assert, describe, expect, it, vi } from "vitest";
+
+import { writeFiles } from "../../src/index.ts";
+import type { Raw } from "../../src/ir.ts";
+import type {
+  ClientOptions,
+  Decoded,
+  HttpCase,
+} from "../../src/runtime/fetch.ts";
+import { doc, pets } from "../support.ts";
+import { temporaryClientDirectory } from "../temporary.ts";
+import { checkAllTransitions } from "./trace.ts";
+import type { Observation } from "./trace.ts";
+import { parts } from "./transport.ts";
+
+const multipart = "multipart/form-data";
+const octets = "application/octet-stream";
+const image = "image/png";
+const filename = "sample.bin";
+
+// Ill-formed UTF-8, é and 中 distinguish octets from text length.
+const samples = {
+  Empty: Uint8Array.of(),
+  Byte: Uint8Array.of(255),
+  Double: Uint8Array.of(195, 169),
+  Triple: Uint8Array.of(228, 184, 173),
+};
+
+const names = new Map(
+  Object.entries(samples).map(([name, bytes]) => [String(bytes), name])
+);
+
+function sample(bytes: Uint8Array) {
+  const name = names.get(String(bytes));
+  assert.isDefined(name, `Unexpected bytes ${String(bytes)}`);
+
+  return name;
+}
+
+type Place = "Body" | "Part" | "First" | "Last";
+
+interface Operation {
+  id: string;
+  bound: string;
+  place: Place;
+  type: string;
+}
+
+function api(openapi: string) {
+  const modern = openapi === "3.1.2";
+  const raw = modern ? {} : { type: "string", format: "binary" };
+  const limited = { ...raw, maxLength: 2 };
+  const ref = { $ref: "#/components/schemas/Limited" };
+  const paths: Raw = {};
+  const operations: Operation[] = [];
+
+  function add(bound: string, value: Raw, mime = octets) {
+    for (const place of ["Body", "Part", "First", "Last"] as const) {
+      const id = `op${operations.length}`;
+      const type = place === "Body" ? mime : multipart;
+      const v = place === "Part" ? value : { type: "array", items: value };
+      const form = { type: "object", required: ["v"], properties: { v } };
+      const content = { [type]: { schema: place === "Body" ? value : form } };
+      operations.push({ id, bound, place, type });
+      paths[`/${id}`] = {
+        post: {
+          operationId: id,
+          tags: ["files"],
+          requestBody: { required: true, content },
+          responses: { 200: { description: "File", content } },
+        },
+      };
+    }
+  }
+
+  add("Unbounded", raw);
+  add("Zero", { ...raw, maxLength: 0 });
+  add("Two", limited);
+  add("Two", ref, image);
+  add("Two", { allOf: [raw, { maxLength: 2 }] });
+  add("Two", { allOf: [ref, { maxLength: 3 }] }, image);
+  add("Two", { allOf: [raw, { $ref: "#/components/schemas/Bound" }] });
+
+  if (modern) {
+    add("Two", { $ref: "#/components/schemas/Raw", maxLength: 2 }, image);
+  }
+
+  const source = doc({
+    openapi,
+    info: { title: "Binary", version: "1" },
+    paths,
+    components: {
+      schemas: { Limited: limited, Raw: raw, Bound: { maxLength: 2 } },
+      securitySchemes: {
+        key: { type: "apiKey", name: "X-Auth", in: "header" },
+      },
+    },
+    security: [{ key: [] }],
+  });
+
+  return { operations, source };
+}
+
+type Payload = Blob | { v: Blob | Blob[] };
+
+function payload(
+  { type, bound, place }: Operation,
+  bytes: Uint8Array<ArrayBuffer>
+): Payload {
+  const file = new File([bytes], filename, {
+    type: type === multipart ? octets : type,
+  });
+
+  if (place === "Body") {
+    return file;
+  }
+
+  if (place === "Part") {
+    return { v: file };
+  }
+
+  // The two valid files may together exceed the individual upper bound.
+  const other = new Blob([bound === "Zero" ? samples.Empty : samples.Byte], {
+    type: octets,
+  });
+
+  return { v: place === "First" ? [file, other] : [other, file] };
+}
+
+function response(body: Payload) {
+  if (body instanceof Blob) {
+    return new Response(body);
+  }
+
+  const form = new FormData();
+
+  for (const v of [body.v].flat()) {
+    form.append("v", v);
+  }
+
+  return new Response(form);
+}
+
+function checkFile(place: Place, index: number, name?: string, type?: string) {
+  const other =
+    (place === "First" && index === 1) || (place === "Last" && index === 0);
+
+  assert.strictEqual(name, other ? "blob" : filename);
+  assert.strictEqual(type, octets);
+}
+
+async function sent({ type, place, id }: Operation, request: Request) {
+  assert.strictEqual(request.method, "POST");
+  assert.strictEqual(request.url, `https://wire.test/${id}`);
+  assert.strictEqual(request.headers.get("X-Auth"), "ok");
+
+  if (place === "Body") {
+    assert.strictEqual(request.headers.get("Content-Type"), type);
+
+    return [sample(await request.bytes())];
+  }
+
+  const fields = await parts(request);
+
+  return fields.map((part, i) => {
+    assert.strictEqual(part.name, "v");
+    checkFile(place, i, part.filename, part.headers["content-type"]);
+
+    return sample(part.bytes);
+  });
+}
+
+type Reply = HttpCase<string, number, Decoded<string, Payload>>;
+
+type CreateClient = (options: ClientOptions) => {
+  files: Record<string, (input: { body: Payload }) => Promise<Reply>>;
+};
+
+async function result({ type, place }: Operation, reply: Reply) {
+  assert.strictEqual(reply.match, "200");
+  assert.strictEqual(reply.status, 200);
+  assert.isTrue(reply.ok);
+  const { body } = reply;
+
+  if (body.kind === "invalid") {
+    return "Invalid";
+  }
+
+  assert(body.kind === "decoded");
+  assert.strictEqual(body.contentType, type);
+  const { data } = body;
+
+  if (place === "Body") {
+    assert.instanceOf(data, Blob);
+    assert.strictEqual(data.type, type);
+
+    return { Decoded: [sample(await data.bytes())] };
+  }
+
+  assert(!(data instanceof Blob));
+  assert.deepEqual(Object.keys(data), ["v"]);
+  assert.strictEqual(Array.isArray(data.v), place !== "Part");
+  const decoded = [];
+
+  for (const [index, file] of [data.v].flat().entries()) {
+    assert.instanceOf(file, File);
+    checkFile(place, index, file.name, file.type);
+    decoded.push(sample(await file.bytes()));
+  }
+
+  return { Decoded: decoded };
+}
+
+const initial = { input: "None", auth: false, sent: [], result: "Idle" };
+
+async function exchanges(
+  trace: Observation[],
+  createClient: CreateClient,
+  operation: Operation
+) {
+  const { id, bound, place } = operation;
+  let downloadBody: Payload;
+  const hooks: string[] = [];
+  const requests: Request[] = [];
+
+  const send = createClient({
+    baseUrl: "https://wire.test",
+    authorize() {
+      hooks.push("authorize");
+
+      return { key: { headers: { "X-Auth": "ok" } } };
+    },
+    async fetch(request) {
+      hooks.push("fetch");
+      assert.instanceOf(request, Request);
+      requests.push(request);
+
+      return await Promise.resolve(response(downloadBody));
+    },
+  }).files[id];
+
+  assert.isDefined(send);
+
+  for (const [upload, bytes] of Object.entries(samples)) {
+    const body = payload(operation, bytes);
+
+    for (const [download, reply] of Object.entries(samples)) {
+      hooks.length = 0;
+      requests.length = 0;
+      downloadBody = payload(operation, reply);
+      const input = { bound, place, upload, download };
+      let received: Reply | undefined;
+
+      try {
+        received = await send({ body });
+        assert.isDefined(received);
+      } catch (error) {
+        assert.instanceOf(error, TypeError);
+        assert.isEmpty(hooks);
+      }
+
+      const [request] = requests;
+      assert.strictEqual(hooks.join(","), received ? "authorize,fetch" : "");
+
+      const state = {
+        input: { Some: input },
+        auth: hooks.includes("authorize"),
+        sent: request ? await sent(operation, request) : [],
+        result: received ? await result(operation, received) : "Rejected",
+      };
+
+      trace.push(
+        { action: "exchange", args: [input], state },
+        { action: "reset", args: [], state: initial }
+      );
+    }
+  }
+}
+
+describe("OpenAPI raw binary maxLength", () => {
+  it.each(["3.0.4", "3.1.2"])(
+    "bounds every request and response value in %s",
+    async (version) => {
+      const { source, operations } = api(version);
+      const directory = await temporaryClientDirectory();
+      await writeFiles(await pets({ source }), { directory });
+
+      const { createClient } = await vi.importActual<{
+        createClient: CreateClient;
+      }>(pathToFileURL(join(directory, "index.ts")).href);
+
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
+
+      for (const operation of operations) {
+        await exchanges(trace, createClient, operation);
+      }
+
+      expect(trace).toHaveLength(version === "3.0.4" ? 897 : 1025);
+      await expect(checkAllTransitions("binary", trace)).resolves.toBe(384);
+    }
+  );
+});
