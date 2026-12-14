@@ -193,9 +193,7 @@ function responseType(
   const canBeEmpty =
     !exact &&
     bodyless.some(
-      (code) =>
-        status.toLowerCase() === "default" ||
-        status.startsWith(String(code)[0] ?? "")
+      (code) => status === "default" || status.startsWith(String(code)[0] ?? "")
     );
 
   const media = noContent
@@ -328,7 +326,7 @@ export function planOperation(
     declarations(inputName: string, resultName: string) {
       const cases = responses.map((make) => make());
 
-      if (!op.responses.some((r) => r.status.toLowerCase() === "default")) {
+      if (!op.responses.some((r) => r.status === "default")) {
         cases.push(
           f.createTypeReferenceNode("HttpCase", [
             f.createLiteralTypeNode(f.createNull()),

@@ -1,5 +1,5 @@
 import type { Plugin } from "../api/contracts.ts";
-import { pathKey } from "../api/paths.ts";
+import { invalidSegment, pathKey } from "../api/paths.ts";
 import { proposeName } from "../api/plugins.ts";
 import { allocate, modelName } from "../compiler/names.ts";
 import type { Operation } from "../ir.ts";
@@ -58,16 +58,12 @@ export function groupOperations(
       return { op, method, hint: modelName(method, "Operation") };
     });
 
-    const stem = /^(?:con|prn|aux|nul|com\d|lpt\d)$/iu.test(name)
-      ? `group${name}`
-      : name;
-
-    let path = stem;
+    let path = name;
 
     let suffix = 1;
 
-    while (paths.has(pathKey(path))) {
-      path = stem + suffix;
+    while (invalidSegment(path) || paths.has(pathKey(path))) {
+      path = name + suffix;
       suffix += 1;
     }
 
