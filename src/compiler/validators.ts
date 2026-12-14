@@ -215,6 +215,7 @@ type Int64Validator = (schema: string) => string;
 
 interface ValidatorContext {
   reference: (expr: Expr) => string;
+  inclusive: (members: Expr[]) => Expr[];
   int64: Int64Validator;
 }
 
@@ -279,7 +280,12 @@ function schema(expr: Expr, context: ValidatorContext): string {
     }
 
     case "anyOf": {
-      return `anyOfSchema([${expr.members.map(emit).join(",")}])`;
+      const members = context.inclusive(expr.members);
+      const [only] = members;
+
+      return members.length === 1 && only !== undefined
+        ? emit(only)
+        : `anyOfSchema([${members.map(emit).join(",")}])`;
     }
 
     case "union":
@@ -375,6 +381,40 @@ export function emitValidators(
     return model;
   }
 
+  // An alias may reach the same alternatives in a different order. Keep the
+  // first occurrence and stop at oneOf or any additional constraint.
+  function inclusiveBranches(members: Expr[], direction: Direction) {
+    const seen = new Set<Binding>();
+
+    function contributes(part: Expr): boolean {
+      const target = resolve(part, direction);
+
+      if (isString(target) || !("declaration" in target)) {
+        return true;
+      }
+
+      if (seen.has(target)) {
+        return false;
+      }
+
+      seen.add(target);
+      const model = target.declaration[direction];
+
+      if (!isString(model) && model.kind === "ref") {
+        return contributes(model);
+      }
+
+      // Visit all descendants before considering the next sibling.
+      return (
+        isString(model) ||
+        model.kind !== "anyOf" ||
+        model.members.map(contributes).some(Boolean)
+      );
+    }
+
+    return members.filter(contributes);
+  }
+
   function register(target: Expr | Binding, direction: Direction) {
     const existing = entries.get(target);
 
@@ -414,7 +454,12 @@ export function emitValidators(
     const reference = (part: Expr) =>
       register(resolve(part, direction), direction).name;
 
-    const context = { reference, int64 };
+    const context = {
+      reference,
+      int64,
+      inclusive: (members: Expr[]) => inclusiveBranches(members, direction),
+    };
+
     let code: string;
 
     if (!isString(target) && "declaration" in target) {
