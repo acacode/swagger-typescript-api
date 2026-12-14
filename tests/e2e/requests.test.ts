@@ -11,9 +11,11 @@ import { temporaryClientDirectory } from "../temporary.ts";
 
 type Reply = HttpCase<"204", 204, { kind: "empty" }>;
 
-async function generate(post: Raw) {
+const form = "application/x-www-form-urlencoded";
+
+async function generate(post: Raw, version = "3.1.2") {
   const source = doc({
-    openapi: "3.1.2",
+    ...(version === "2.0" ? { swagger: version } : { openapi: version }),
     info: { title: "Requests", version: "1" },
     paths: {
       "/items": {
@@ -50,6 +52,85 @@ async function generate(post: Raw) {
 }
 
 describe("Request representations", () => {
+  it("sends one comma-separated form field by default in Swagger", async () => {
+    const { submit, sent } = await generate(
+      {
+        consumes: [form],
+        parameters: [
+          {
+            in: "formData",
+            name: "ids",
+            type: "array",
+            items: { type: "integer" },
+          },
+        ],
+      },
+      "2.0"
+    );
+
+    await submit({ body: { ids: [1, 2] } });
+    expect(sent).toStrictEqual(["ids=1%2C2"]);
+  });
+
+  it.each(["3.0.4", "3.1.2"])(
+    "uses the URL-encoded field settings in OpenAPI %s",
+    async (version) => {
+      const text = { type: "string" };
+      const list = { type: "array", items: text };
+      const object = { type: "object", properties: { tag: text } };
+
+      const properties = {
+        ids: list,
+        pipes: list,
+        repeated: list,
+        filter: object,
+        metadata: object,
+        link: text,
+        json: text,
+      };
+
+      const encoding = {
+        ids: { explode: false, contentType: "application/json" },
+        pipes: { style: "pipeDelimited" },
+        repeated: { style: "form", explode: true },
+        filter: { style: "deepObject", explode: true },
+        link: { allowReserved: true },
+        json: { contentType: "application/problem+json" },
+      };
+
+      const schema = { type: "object", properties };
+      const content = { [form]: { schema, encoding } };
+
+      const { submit, sent } = await generate(
+        { requestBody: { content } },
+        version
+      );
+
+      const pair = ["x+y", "a & b"];
+      await submit({
+        body: {
+          ids: pair,
+          pipes: pair,
+          repeated: pair,
+          filter: { tag: "level+1" },
+          metadata: { tag: "nested" },
+          link: "https://a.test/?q=x+y&b=2",
+          json: "name",
+        },
+      });
+      expect(sent[0]?.split("&")).toStrictEqual([
+        "ids=x%2By%2Ca%20%26%20b",
+        "pipes=x%2By%7Ca%20%26%20b",
+        "repeated=x%2By",
+        "repeated=a%20%26%20b",
+        "filter%5Btag%5D=level%2B1",
+        "metadata=%7B%22tag%22%3A%22nested%22%7D",
+        "link=https://a.test/?q%3Dx%2By%26b%3D2",
+        "json=%22name%22",
+      ]);
+    }
+  );
+
   it("rejects structured XML before Fetch and sends raw text and scalars", async () => {
     const xml = "application/xml";
     const text = "text/plain";

@@ -205,16 +205,18 @@ describe("Generated OpenAPI operations", () => {
       .run();
   });
 
-  it("serialises every Swagger query collection format without losing values", async () => {
+  it("preserves each Swagger collection format in both the query and the form", async () => {
     const formats = swagger.definitions.collectionFormatWithMulti.enum;
 
-    const fields = formats.map((format) => ({
-      name: format,
-      in: "query",
-      type: "array",
-      items: { type: "string" },
-      collectionFormat: format,
-    }));
+    const fields = formats.flatMap((format) =>
+      ["query", "formData"].map((location) => ({
+        name: format,
+        in: location,
+        type: "array",
+        items: { type: "string" },
+        collectionFormat: format,
+      }))
+    );
 
     const operation = {
       operationId: "read",
@@ -226,7 +228,7 @@ describe("Generated OpenAPI operations", () => {
       doc({
         swagger: "2.0",
         info: { title: "Items", version: "1" },
-        paths: { "/items": { get: operation } },
+        paths: { "/items": { post: operation } },
       })
     );
 
@@ -238,26 +240,30 @@ describe("Generated OpenAPI operations", () => {
         baseUrl: "https://api.example",
         async fetch(message) {
           const request = new Request(message);
-          await expect(request.text()).resolves.toBe("");
-          const { searchParams } = new URL(request.url);
+          const queryFields = new URL(request.url).searchParams;
+          const formFields = new URLSearchParams(await request.text());
 
-          const actual = Object.fromEntries(
-            formats.map((name) => [name, searchParams.getAll(name)])
-          );
+          for (const entries of [queryFields, formFields]) {
+            const actual = Object.fromEntries(
+              formats.map((name) => [name, entries.getAll(name)])
+            );
 
-          expect(actual).toStrictEqual({
-            csv: [values.join(",")],
-            ssv: [values.join(" ")],
-            tsv: [values.join("\t")],
-            pipes: [values.join("|")],
-            multi: values,
-          });
+            expect(actual).toStrictEqual({
+              csv: [values.join(",")],
+              ssv: [values.join(" ")],
+              tsv: [values.join("\t")],
+              pipes: [values.join("|")],
+              multi: values,
+            });
+          }
 
           return new Response(null, { status: 204 });
         },
       });
 
-      await expect(client.items.read({ query })).resolves.toMatchObject({
+      await expect(
+        client.items.read({ query, body: query })
+      ).resolves.toMatchObject({
         status: 204,
       });
     })
