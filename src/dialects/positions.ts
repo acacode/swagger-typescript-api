@@ -47,6 +47,7 @@ export interface Edge {
   section: Section;
   ref: string;
   mapping: boolean;
+  dynamic?: boolean;
 }
 
 const openApiVersion = /^3\.[01](?:\.\d+)?$/u;
@@ -285,6 +286,25 @@ export const scan = (
     ) {
       return edges;
     }
+  }
+
+  if (
+    kind === "schemas" &&
+    graph.dialect === "3.1" &&
+    Object.hasOwn(data, "$dynamicRef")
+  ) {
+    const source = graph.child(node, "$dynamicRef");
+    const ref = source.value;
+
+    if (!isString(ref)) {
+      throw new GenerationError(
+        "REF_INVALID",
+        "Expected a string reference.",
+        source.location
+      );
+    }
+
+    edges.push({ source, ref, section: kind, mapping: false, dynamic: true });
   }
 
   children(graph, position, enqueue);

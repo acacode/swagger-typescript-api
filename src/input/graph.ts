@@ -80,6 +80,37 @@ const pointerParts = (pointer: string) =>
     .split("/")
     .map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
 
+function directTarget(
+  document: NodeRef,
+  pointer: string,
+  edge: Edge,
+  anchors?: ReadonlyMap<string, NodeRef>
+) {
+  const anchor = anchors?.get(pointer);
+
+  if (anchor) {
+    return anchor;
+  }
+
+  if (pointer.startsWith("/")) {
+    const target = child(document, ...pointerParts(pointer));
+
+    if (target.value !== undefined) {
+      return target;
+    }
+  }
+
+  if (edge.dynamic === true) {
+    throw new GenerationError(
+      "REF_NOT_FOUND",
+      "Cannot find the dynamic reference target.",
+      edge.source.location
+    );
+  }
+
+  return null;
+}
+
 const locate = (
   document: NodeRef,
   fragment: string,
@@ -94,19 +125,13 @@ const locate = (
   }
 
   const pointer = parseFragment(fragment, source);
-  const anchor = anchors?.get(pointer);
+  const direct = directTarget(document, pointer, edge, anchors);
 
-  if (anchor) {
-    return anchor;
+  if (direct) {
+    return direct;
   }
 
   const parts = pointerParts(pointer);
-
-  const target = child(document, ...parts);
-
-  if (pointer.startsWith("/") && target.value !== undefined) {
-    return target;
-  }
 
   const candidates: NodeRef[] = [];
 
@@ -115,8 +140,8 @@ const locate = (
     candidates.push(child(document, ...pointerParts(fragment)));
   }
 
-  if (!pointer.startsWith("/") && target.value !== undefined) {
-    candidates.push(target);
+  if (!pointer.startsWith("/")) {
+    candidates.push(child(document, ...parts));
   }
 
   if (!pointer.includes("/")) {
@@ -255,8 +280,13 @@ export const load = async (
     },
   };
 
-  const { indexSchemaPositions, documentScope, scopeId, destination } =
-    schemaResources(graph);
+  const {
+    indexSchemaPositions,
+    documentScope,
+    scopeId,
+    destination,
+    bindDynamic,
+  } = schemaResources(graph);
 
   const keyOf = (node: NodeRef, ref: string, section: string) =>
     JSON.stringify([
@@ -279,6 +309,7 @@ export const load = async (
   };
 
   const aliases = new Map<string, NodeRef>();
+  let hasDynamic = false;
   const entry: Position = { node: root, kind: "root" };
   indexSchemaPositions(entry);
   enqueue(entry);
@@ -371,7 +402,7 @@ export const load = async (
       const key = keyOf(node, ref, mapping ? "discriminator" : section);
       let target = targets.get(key);
 
-      if (!target) {
+      if (!target || edge.dynamic === true) {
         const resolved = await resolveEdge(node, edge);
         target = byId.get(resolved.id) ?? resolved;
         byId.set(target.id, target);
@@ -379,7 +410,9 @@ export const load = async (
         enqueue({ node: target, kind: section });
       }
 
-      if (!mapping) {
+      if (edge.dynamic === true) {
+        hasDynamic = true;
+      } else if (!mapping) {
         aliases.set(position.node.id, target);
       }
     }
@@ -387,5 +420,5 @@ export const load = async (
 
   verifyAliases(aliases);
 
-  return graph;
+  return hasDynamic ? bindDynamic() : graph;
 };

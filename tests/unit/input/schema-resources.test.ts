@@ -2,16 +2,103 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type * as z from "zod/mini";
 
-import { generateApi } from "../../../src/index.ts";
+import { generateApi, writeFiles } from "../../../src/index.ts";
 import { consumerDiagnostics } from "../../consumer.ts";
 import { listen } from "../../http.ts";
 import { success } from "../../support.ts";
-import { temporaryDirectory } from "../../temporary.ts";
+import {
+  temporaryClientDirectory,
+  temporaryDirectory,
+} from "../../temporary.ts";
 import { document, read, withReference } from "./helpers.ts";
 
+const derived = (name: string, type: string) => ({
+  $id: name,
+  $ref: "alias",
+  $defs: { field: { $dynamicAnchor: "field", type } },
+});
+
 describe("OpenAPI 3.1 schema resources", () => {
+  it("binds dynamic references to the outermost resource for each use of a recursive base", async () => {
+    const schemas = {
+      Base: {
+        $id: "base",
+        type: "object",
+        properties: {
+          value: { $dynamicRef: "#field" },
+          fixed: { $dynamicRef: "#fixed" },
+          next: { $ref: "#" },
+        },
+        $defs: {
+          field: { $dynamicAnchor: "field", type: "boolean" },
+          fixed: { $anchor: "fixed", type: "boolean" },
+        },
+      },
+      Alias: { $id: "alias", $ref: "base" },
+      Text: {
+        ...derived("text", "string"),
+        properties: { other: { $dynamicAnchor: "fixed", type: "number" } },
+      },
+      Count: derived("count", "integer"),
+    };
+
+    const result = success(
+      await generateApi({
+        ...document({ openapi: "3.1.1", components: { schemas } }),
+        references: "document",
+      })
+    );
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+
+    const { BaseSchema, TextSchema, CountSchema } = await vi.importActual<{
+      BaseSchema: z.ZodMiniType;
+      TextSchema: z.ZodMiniType;
+      CountSchema: z.ZodMiniType;
+    }>(pathToFileURL(path.join(directory, "index.ts")).href);
+
+    expect([
+      TextSchema.safeParse({ value: "x", fixed: true, next: { value: "a" } })
+        .success,
+      TextSchema.safeParse({ fixed: 3 }).success,
+    ]).toStrictEqual([true, false]);
+    expect([
+      CountSchema.safeParse({ value: 1, next: { value: 2 } }).success,
+      CountSchema.safeParse({ next: { value: "x" } }).success,
+    ]).toStrictEqual([true, false]);
+    expect([
+      BaseSchema.safeParse({ value: true }).success,
+      BaseSchema.safeParse({ value: 1 }).success,
+    ]).toStrictEqual([true, false]);
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      const base: api.Base = {value: true};
+      const text: api.Text = {value: "x", fixed: false, next: {value: "a"}};
+      const count: api.Count = {value: 2};
+      type Bad = Assert<{value: string} extends api.Count ? false : true>;
+    `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("reports a missing dynamic anchor on its source keyword", async () => {
+    const schemas = { Missing: { $dynamicRef: "#absent" }, absent: true };
+
+    await expect(
+      read(document({ openapi: "3.1.1", components: { schemas } }))
+    ).rejects.toMatchObject({
+      code: "REF_NOT_FOUND",
+      source: { pointer: "/components/schemas/Missing/$dynamicRef" },
+    });
+  });
+
   it("resolves forward anchors before legacy names and ignores identifiers in data", async () => {
     const schemas = {
       Alias: { $ref: "#%70et" },
