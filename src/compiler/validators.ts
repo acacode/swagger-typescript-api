@@ -46,15 +46,11 @@ function objectSchema(fields: ValidationField[], additional?: string | false) {
     Object.hasOwn(Object.prototype, name)
   );
 
-  const input = inherited
-    ? "z.transform(value => isRecord(value) && !(value instanceof JsonNumber) ? { __proto__: null, ...value } : JsonNumber.number(value))"
-    : "z.transform(JsonNumber.number)";
-
   if (isString(rule)) {
     object = `withPrototypeField(${object},${rule},${proto?.required === true})`;
   }
 
-  return `z.pipe(${input}, ${object})`;
+  return `objectSchema(${object}${inherited ? ", true" : ""})`;
 }
 
 function constant(value: JsonValue): string {
