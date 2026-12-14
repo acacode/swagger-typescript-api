@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { assert, describe, expect, it, vi } from "vitest";
+import * as z from "zod/mini";
 
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
@@ -214,8 +215,9 @@ async function exchanges(
       return present ? { session: { cookies: { sid: "test" } } } : {};
     },
     applyCookies(_url, cookies, headers) {
-      step("applyCookies", { cookies: { Some: cookies["sid"] === "test" } });
-      headers.set("Cookie", `sid=${cookies["sid"]}`);
+      const sid = z.string().parse(cookies["sid"]);
+      step("applyCookies", { cookies: { Some: sid === "test" } });
+      headers.set("Cookie", `sid=${sid}`);
     },
     async fetch(message) {
       const { status, revision, value } = server;
