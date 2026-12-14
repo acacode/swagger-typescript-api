@@ -53,16 +53,6 @@ const hasBinaryFormat = (schema: Raw) =>
   schema["format"] === "binary" ||
   schema["format"] === "file";
 
-export const media = (graph: Graph, type: string, schema?: NodeRef): Media => {
-  const data = schema ? fields(follow(graph, schema, "schemas").node) : {};
-
-  const binary =
-    hasBinaryFormat(data) &&
-    (graph.dialect !== "3.1" || !isJsonMediaType(type));
-
-  return { type, ...(schema && { schema }), ...(binary && { binary }) };
-};
-
 const containerKeywords = [
   "properties",
   "additionalProperties",
@@ -87,7 +77,11 @@ const declaresJson = (schema: Raw) => {
   );
 };
 
-const jsonEvents = (graph: Graph, schema: NodeRef) => {
+function matchesSchema(
+  graph: Graph,
+  schema: NodeRef,
+  matches: (keywords: Raw) => boolean
+) {
   const queue = [schema];
   const seen = new Set<string>();
 
@@ -106,7 +100,7 @@ const jsonEvents = (graph: Graph, schema: NodeRef) => {
 
     const keywords = graph.dialect === "3.1" || !isString(ref) ? data : {};
 
-    if (declaresJson(keywords)) {
+    if (matches(keywords)) {
       return true;
     }
 
@@ -118,6 +112,16 @@ const jsonEvents = (graph: Graph, schema: NodeRef) => {
   }
 
   return false;
+}
+
+export const media = (graph: Graph, type: string, schema?: NodeRef): Media => {
+  const binary =
+    schema !== undefined &&
+    (graph.dialect === "3.1"
+      ? !isJsonMediaType(type) && matchesSchema(graph, schema, hasBinaryFormat)
+      : hasBinaryFormat(fields(follow(graph, schema, "schemas").node)));
+
+  return { type, ...(schema && { schema }), ...(binary && { binary }) };
 };
 
 const responseMedia = (graph: Graph, item: Media): Media => {
@@ -135,7 +139,11 @@ const responseMedia = (graph: Graph, item: Media): Media => {
     return { type, events: "text" };
   }
 
-  return { type, schema, events: jsonEvents(graph, schema) ? "json" : "text" };
+  return {
+    type,
+    schema,
+    events: matchesSchema(graph, schema, declaresJson) ? "json" : "text",
+  };
 };
 
 const contentOf = (graph: Graph, node: NodeRef, request = false) => {

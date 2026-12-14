@@ -81,6 +81,8 @@ describe("Response representations", () => {
       "image/svg+xml": {
         schema: { allOf: [{ type: "string" }, { format: "binary" }] },
       },
+      "image/png": { schema: { $ref: "#/components/schemas/Bytes" } },
+      "application/pdf": { schema: true },
     };
 
     const source = doc({
@@ -89,6 +91,7 @@ describe("Response representations", () => {
         schemas: {
           BinaryText: { type: "string", format: "binary", minLength: 3 },
           Attachment: { anyOf: [{ allOf: [value] }, { type: "null" }] },
+          Bytes: {},
         },
       },
       paths: {
@@ -120,6 +123,8 @@ describe("Response representations", () => {
             if (body.contentType === "application/report+json") body.data.data satisfies string;
             if (body.contentType === "application/octet-stream") body.data satisfies Blob | null;
             if (body.contentType === "image/svg+xml") body.data satisfies Blob;
+            if (body.contentType === "image/png") body.data satisfies Blob;
+            if (body.contentType === "application/pdf") body.data satisfies Blob;
           }
         `
       )
