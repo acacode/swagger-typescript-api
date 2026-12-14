@@ -5,11 +5,11 @@ description: Check changes to JSON Schema object evaluation, generated Fetch exc
 
 # Client conformance
 
-Last checked against `5ece0b56cc052eeff401ba85d6d75eacb7e0527a`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
+Last checked against `a172a89121c0cb91150ac472c8a4b341ea12420a`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff 5ece0b56cc052eeff401ba85d6d75eacb7e0527a -- src spec tests/conformance tests/exhaustive package.json bun.lock mise.toml .gitmodules vendor/json-schema-test-suite
+git diff a172a89121c0cb91150ac472c8a4b341ea12420a -- src spec tests/conformance tests/exhaustive package.json bun.lock mise.toml .gitmodules vendor/json-schema-test-suite
 ```
 
 ## Coverage
@@ -19,6 +19,8 @@ git diff 5ece0b56cc052eeff401ba85d6d75eacb7e0527a -- src spec tests/conformance 
 | `spec/objects.spock` and `tests/conformance/objects.ts` | `Planner.lower` in `src/compiler/planner.ts`, `compilePatterns` and `remainingProperties` in `src/compiler/containers.ts`, `fieldValidator` and `objectValidator` in `src/compiler/validators.ts`, `patternProperties`, `anyOfSchema` and `unevaluatedProperties` in `src/runtime/fetch.ts` | A required key must exist, every matching rule applies and only successful branches in the current parse contribute evaluated keys. A failed branch or a previous parse could otherwise admit an unexpected property. |
 | `spec/exchange.spock` and `tests/conformance/exchange.test.ts` | `request`, `requestBody`, `authorizeRequest` and `decodeResponse` in `src/runtime/fetch.ts` and the generated operation in `src/emit/operations.ts` | The client rejects invalid bodies before invoking hooks, sends exact integers and matches a response by status before range or default. A violation could invoke credentials for an invalid call or misreport an error as valid data. |
 | `spec/publication.spock` and `tests/conformance/publication.ts` | `fileId`, `readManifest`, `prepare`, `publish` and `writeFiles` in `src/api/writer.ts` | The manifest and the write report must agree with disk after an interruption. A retry must protect a replacement file, even one with identical bytes. A stale ownership claim can delete user work. |
+
+The object model uses valid patterns. For changes to `propertyGroups` in `src/compiler/composition.ts`, run `bun run test tests/property/object-keys.test.ts` to check diagnostics and generated types for invalid expressions. The HTTP model uses JSON requests and replies. For event decoding in `src/dialects/content.ts`, run `bun run test tests/e2e/events.test.ts`.
 
 ## Run the checks
 
