@@ -114,7 +114,9 @@ function perItem(failure: (value: Sample) => ExpectedIssue[]): Inspect {
       : field(...failure(v));
 }
 
-const fixed = (...issues: ExpectedIssue[]) => perItem(() => issues);
+const unlessAccepted = (accepted: Sample[], issue: ExpectedIssue) =>
+  perItem((value) => (accepted.includes(value) ? [] : [issue]));
+
 const needsBlob = invalidType("Blob");
 const blob = (value: Sample) => (value instanceof File ? [] : [needsBlob]);
 
@@ -123,7 +125,6 @@ const empty = { code: "too_big" as const, path: ["v"], maximum: 0 };
 const x = literal("x");
 const one = literal(1);
 
-// In ["y", "x"], a failed literal can leave the second item valid.
 const constantIssues = (value: Sample) => (value === "x" ? [] : [x]);
 
 const declarations = [
@@ -131,11 +132,13 @@ const declarations = [
   [
     "Bounded",
     [{ allOf: [{}, { maxLength: 1 }] }],
-    perItem((value) =>
-      value instanceof File
-        ? [{ code: "custom", path: [] }]
-        : [needsBlob, needsBlob]
-    ),
+    perItem((value) => {
+      if (!(value instanceof File)) {
+        return [needsBlob, needsBlob];
+      }
+
+      return value.size > 1 ? [{ code: "custom", path: [] }] : [];
+    }),
   ],
   // A directly impossible field rules out the required object. Impossible
   // items instead limit the array to zero entries.
@@ -176,23 +179,25 @@ const declarations = [
   [
     "Letters",
     [letters, { allOf: [{ $ref: "#Letters" }] }],
-    fixed(literal("x", "y")),
+    unlessAccepted(["x", "y"], literal("x", "y")),
   ],
   [
     "Mixed",
     [{ enum: ["x", 1, true] }],
-    perItem((value) =>
-      value === "x" ? [] : [union([x], [one], [literal(true)])]
-    ),
+    unlessAccepted(["x", 1, true], union([x], [one], [literal(true)])),
   ],
-  ["Number", [{ const: 1 }], fixed(one)],
+  ["Number", [{ const: 1 }], unlessAccepted([1], one)],
   [
     "Flag",
     [{ enum: [true, false] }],
-    fixed(union([literal(true)], [literal(false)])),
+    unlessAccepted([true, false], union([literal(true)], [literal(false)])),
   ],
-  ["Record", [{ const: { id: 1 } }], fixed(invalidType("object"))],
-  ["NullOnly", [{ const: null }], fixed(literal(null))],
+  [
+    "Record",
+    [{ const: { id: 1 } }],
+    unlessAccepted([samples.ObjectValue], invalidType("object")),
+  ],
+  ["NullOnly", [{ const: null }], unlessAccepted([null], literal(null))],
 ] satisfies [string, JsonValue[], Inspect][];
 
 const definitions = {
@@ -232,12 +237,26 @@ function cases() {
       inspect: (v: Value) => field(...tuple(v, first)),
     },
     {
-      rule: "Ordered",
+      rule: "EitherOrder",
       repeated: true,
       value: { enum: [first, last] },
       inspect: (v: Value) => field(union(tuple(v, first), tuple(v, last))),
     },
   ];
+}
+
+function* inputs(repeated: boolean) {
+  const entries = Object.entries(samples);
+
+  for (const [first, value] of entries) {
+    if (repeated) {
+      for (const [second, item] of entries) {
+        yield { first, second: { Some: second }, v: [value, item] };
+      }
+    } else {
+      yield { first, second: "None", v: value };
+    }
+  }
 }
 
 const initial = { input: "None", auth: false, sent: false, parts: [] };
@@ -258,9 +277,8 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
     expect(fields).toHaveLength(44);
 
     for (const [index, { rule, repeated, inspect }] of fields.entries()) {
-      for (const [sample, first] of Object.entries(samples)) {
-        const input = { rule, repeated, sample };
-        const v = repeated ? [first, first === "y" ? "x" : first] : first;
+      for (const { first, second, v } of inputs(repeated)) {
+        const input = { rule, first, second };
 
         const { hooks, request } = await send(
           index,
@@ -285,7 +303,8 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
       }
     }
 
-    await expect(checkAllTransitions("assertions", trace)).resolves.toBe(336);
+    expect(trace).toHaveLength(1 + 2 * 1640);
+    await expect(checkAllTransitions("assertions", trace)).resolves.toBe(1696);
   });
 
   it("discards alternatives excluded by an intersecting type", async () => {

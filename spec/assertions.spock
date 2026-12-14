@@ -14,6 +14,7 @@ type Rule =
     | Record
     | NullOnly
     | Ordered
+    | EitherOrder
 
 type Payload =
     | X
@@ -27,8 +28,8 @@ type Payload =
 
 struct Input {
     rule: Rule,
-    sample: Payload,
-    repeated: Bool,
+    first: Payload,
+    second: Option<Payload>,
 }
 
 fn permits(rule: Rule, value: Payload) -> Bool {
@@ -43,7 +44,22 @@ fn permits(rule: Rule, value: Payload) -> Bool {
         Flag => value == Truth,
         Record => value == ObjectValue,
         NullOnly => value == Nil,
-        Ordered => value in {X, Y},
+        Ordered => false,
+        EitherOrder => false,
+    }
+}
+
+// Check the item rules independently, starting from the supplied value.
+fn allowed(value: Payload, rule: Rule) -> Bool {
+    match value {
+        X => rule in {Constant, Letters, Mixed},
+        Y => rule == Letters,
+        One => rule in {Mixed, Number},
+        Truth => rule in {Mixed, Flag},
+        ObjectValue => rule == Record,
+        Nil => rule == NullOnly,
+        Byte => rule in {Raw, Bounded},
+        Double => rule == Raw,
     }
 }
 
@@ -67,15 +83,17 @@ impl State {
     // specifies application/json. Repeated names retain item order.
     action send(self, input: Input) -> State {
         require self.input == None;
-        let first = input.sample;
-        let second = if first == Y { X } else { first };
-        let values = if input.repeated { [first, second] } else { [first] };
-        let accepted = if input.rule == Ordered {
-            values == [Y, X]
-        } else {
-            all j in 0..values.len() {
+        require input.second != None || !(input.rule in {Ordered, EitherOrder});
+        let values = match input.second {
+            None => [input.first],
+            Some(second) => [input.first, second],
+        };
+        let accepted = match input.rule {
+            Ordered => values == [Y, X],
+            EitherOrder => values == [Y, X] || values == [X, Y],
+            _ => all j in 0..values.len() {
                 permits(input.rule, values[j])
-            }
+            },
         };
         State {
             input: Some(input),
@@ -92,14 +110,8 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.input == None;
-                any rule: Rule,
-                sample: Payload,
-                repeated: Bool {
-                    require rule != Ordered || repeated;
-                    self.send(Input { rule, sample, repeated })
-                }
+            any input: Input {
+                self.send(input)
             },
             self.reset(),
         }
@@ -109,18 +121,15 @@ impl State {
         self.auth == self.sent
         && match self.input {
             None => !self.auth,
-            Some(i) => {
-                let allowed = match i.sample {
-                    X => i.rule in {Constant, Letters, Mixed},
-                    Y => i.rule in {Letters, Ordered},
-                    One => i.rule in {Mixed, Number},
-                    Truth => i.rule in {Mixed, Flag},
-                    ObjectValue => i.rule == Record,
-                    Nil => i.rule == NullOnly,
-                    Byte => i.rule in {Raw, Bounded},
-                    Double => i.rule == Raw,
-                };
-                self.auth == allowed
+            Some(i) => self.auth == match i.rule {
+                Ordered => i.first == Y && i.second == Some(X),
+                EitherOrder => (i.first == Y && i.second == Some(X))
+                || (i.first == X && i.second == Some(Y)),
+                _ => allowed(i.first, i.rule)
+                && match i.second {
+                    None => true,
+                    Some(second) => allowed(second, i.rule),
+                },
             },
         }
     }
@@ -131,9 +140,11 @@ impl State {
         } else {
             match self.input {
                 None => false,
-                Some(i) => self.parts.len() == (if i.repeated { 2 } else { 1 })
-                && self.parts[0] == i.sample
-                && (i.repeated ==> self.parts[1] == (if i.sample == Y { X } else { i.sample })),
+                Some(i) => match i.second {
+                    None => self.parts.len() == 1,
+                    Some(second) => self.parts.len() == 2 && self.parts[1] == second,
+                }
+                && self.parts[0] == i.first,
             }
         }
     }
