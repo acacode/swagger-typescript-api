@@ -327,6 +327,22 @@ function predicate(graph: Graph, node: NodeRef, seen: Set<string>): Predicate {
     }
   }
 
+  if (schema["if"] !== undefined) {
+    const condition = predicate(graph, graph.child(node, "if"), ancestors);
+    const then = predicate(graph, graph.child(node, "then"), ancestors);
+    const otherwise = predicate(graph, graph.child(node, "else"), ancestors);
+
+    checks.push((value) => {
+      const matches = condition(value);
+
+      if (matches === null) {
+        return null;
+      }
+
+      return matches ? then(value) : otherwise(value);
+    });
+  }
+
   if (schema["not"] !== undefined) {
     const excluded = predicate(graph, graph.child(node, "not"), ancestors);
     checks.push((value) => {

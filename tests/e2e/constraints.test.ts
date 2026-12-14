@@ -530,6 +530,73 @@ describe("generated request and response constraints", () => {
     }
   );
 
+  it("keeps pattern references recursive and directional when a sibling pattern is invalid", async () => {
+    const schemas = {
+      Model: {
+        type: "object",
+        patternProperties: {
+          "^\\p{Letter}+$": ref("Entry"),
+          "[": false,
+        },
+        unevaluatedProperties: false,
+      },
+      Entry: {
+        type: "object",
+        required: ["id", "password"],
+        properties: {
+          id: { type: "integer", readOnly: true },
+          password: { ...string, writeOnly: true },
+          nested: ref("Model"),
+        },
+        unevaluatedProperties: false,
+      },
+    };
+
+    const source = doc({ openapi: "3.1.1", components: { schemas } });
+    const directory = await temporaryClientDirectory();
+    const result = await pets({ source });
+    expect(result.diagnostics.map(({ message }) => message)).toContainEqual(
+      expect.stringContaining("not a valid Unicode regular expression")
+    );
+    await writeFiles(result, { directory });
+
+    const { ModelSchema, ModelInputSchema } = await vi.importActual<{
+      ModelSchema: z.ZodMiniType;
+      ModelInputSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const input = { π: { password: "a", nested: { x: { password: "b" } } } };
+    const output = { π: { id: 1, nested: { x: { id: 2 } } } };
+    expect(ModelInputSchema.parse(input)).toStrictEqual(input);
+    expect(ModelSchema.parse(output)).toStrictEqual(output);
+    expect(ModelInputSchema.safeParse(output).success).toBeFalsy();
+    expect(ModelSchema.safeParse(input).success).toBeFalsy();
+  });
+
+  it("discards annotations from failed anyOf branches on each parse", async () => {
+    const schemas = {
+      Model: {
+        anyOf: [{ patternProperties: { "^x": { type: "integer" } } }, {}],
+        unevaluatedProperties: { type: "boolean" },
+      },
+    };
+
+    const source = doc({ openapi: "3.1.1", components: { schemas } });
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source }), { directory });
+
+    const { ModelSchema } = await vi.importActual<{
+      ModelSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const input: Raw = { x: 1 };
+    expect(ModelSchema.parse(input)).toStrictEqual({ x: 1 });
+    input["x"] = "a";
+    expect(ModelSchema.safeParse(input).success).toBeFalsy();
+    input["x"] = false;
+    expect(ModelSchema.parse(input)).toStrictEqual({ x: false });
+  });
+
   it("allows omitted tuple suffixes but rejects undefined prefix entries", async () => {
     const prefixItems = [string, { type: ["boolean", "null"] }];
 

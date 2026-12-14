@@ -55,6 +55,8 @@ const hasBinaryFormat = (schema: Raw) =>
 
 const containerKeywords = [
   "properties",
+  "patternProperties",
+  "unevaluatedProperties",
   "additionalProperties",
   "propertyNames",
   "items",
