@@ -2,7 +2,8 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { checkAllTransitions } from "./trace.ts";
+import { bodyIssues, invalidType, objectUnion } from "./issues.ts";
+import { checkAllTransitions, traceKey } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
 
@@ -74,10 +75,39 @@ function cases() {
       Object.entries(fallbacks).map(([fallback, extra]) => ({
         guard,
         fallback,
+        choice: "anyOf" in rule || "oneOf" in rule,
         ...operation({ ...form, ...rule, ...extra }),
       }))
     )
   );
+}
+
+function inspect(active: boolean, choice: boolean, fallback: string) {
+  if (!active) {
+    const type = fallback === "ObjectValue" ? "object" : "Blob";
+
+    return fallback === "Omitted"
+      ? undefined
+      : bodyIssues(invalidType(type, "x"));
+  }
+
+  const selected = objectUnion(invalidType("array", "x"));
+
+  if (!choice) {
+    return bodyIssues(selected);
+  }
+
+  const disabled = objectUnion({
+    code: "invalid_value",
+    values: [false],
+    path: ["flag"],
+  });
+
+  return bodyIssues({
+    code: "invalid_union",
+    path: [],
+    errors: [[selected], [disabled]],
+  });
 }
 
 const key = (
@@ -119,10 +149,13 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
   it("observes evaluated properties, fallbacks and the order of repeated parts", async () => {
     const plans = cases();
     expect(plans).toHaveLength(30);
+    const covered = new Set<string>();
     const send = await transport("3.1.2", plans);
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
-    for (const [index, { guard, fallback }] of plans.entries()) {
+    for (const [index, plan] of plans.entries()) {
+      const { guard, fallback, choice } = plan;
+
       for (const active of [false, true]) {
         for (const [value, x] of Object.entries(values)) {
           const input = { guard, active, fallback, value };
@@ -134,7 +167,14 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
           const reason =
             !active && fallback === "Omitted" ? noRepresentation : invalidBody;
 
-          const { hooks, request } = await send(index, { body }, reason);
+          const { hooks, request } = await send(
+            index,
+            { body },
+            reason,
+            inspect(active, choice, fallback)
+          );
+
+          covered.add(traceKey([plan.requestBody, active, value]));
           const fields = request ? await parts(request) : [];
 
           const state = {
@@ -152,6 +192,8 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       }
     }
 
+    // Several declarations share one model transition.
+    expect(covered.size).toBe(300);
     await expect(checkAllTransitions("branches", trace)).resolves.toBe(120);
   });
 
@@ -191,16 +233,19 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       expect(fields.map(observe)).toStrictEqual(expected);
     }
 
-    for (const body of [
-      { flag: false, x: { id: 3 } },
-      { flag: true, x: "hi" },
-      { flag: true, x: { id: 3, toJSON: () => ({}) } },
-    ]) {
-      const reason = body.flag ? invalidBody : noRepresentation;
+    const inactive = { flag: false, x: { id: 3 } };
 
-      await expect(send(0, { body }, reason)).resolves.toStrictEqual({
-        hooks: "",
-      });
+    await expect(
+      send(0, { body: inactive }, noRepresentation)
+    ).resolves.toStrictEqual({ hooks: "" });
+
+    for (const [x, issue] of [
+      ["hi", invalidType("object", "x")],
+      [{ id: 3, toJSON: () => ({}) }, invalidType("number", "x", "id")],
+    ] as const) {
+      await expect(
+        send(0, { body: { flag: true, x } }, invalidBody, bodyIssues(issue))
+      ).resolves.toStrictEqual({ hooks: "" });
     }
   });
 
@@ -388,7 +433,12 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     expect(fields.map(observe)).toStrictEqual(["Enabled", "First", "Second"]);
 
     await expect(
-      send(0, { body: { flag: true, x: [1, 2, 3] } }, invalidBody)
+      send(
+        0,
+        { body: { flag: true, x: [1, 2, 3] } },
+        invalidBody,
+        bodyIssues(objectUnion({ code: "custom", path: ["x"] }))
+      )
     ).resolves.toStrictEqual({ hooks: "" });
   });
 
@@ -422,36 +472,51 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       allOf: [ref],
     });
 
-    const send = await transport("3.1.2", [
-      operation(standalone),
-      ...plans,
-      typed,
-    ]);
+    const raw = operation(standalone);
+    const operations = [raw, ...plans, typed];
+    const send = await transport("3.1.2", operations);
+    const size = { code: "custom" as const, path: ["x"] };
+    const blob = invalidType("Blob", "x");
 
-    for (const index of [0, 1, 2, 3]) {
-      const upload = (x: Blob | string) => (index ? { flag: false, x } : { x });
+    for (const plan of [raw, ...plans]) {
+      const index = operations.indexOf(plan);
+      const guarded = plan !== raw;
+
+      const upload = (x: Blob | string) =>
+        guarded ? { flag: false, x } : { x };
+
       const { request } = await send(index, { body: upload(file) });
       assert.isDefined(request);
       const fields = await parts(request);
       expect(fields.map(observe)).toStrictEqual(
-        index ? ["Disabled", "Bytes"] : ["Bytes"]
+        guarded ? ["Disabled", "Bytes"] : ["Bytes"]
       );
 
-      for (const x of [new Blob(["long"]), "hi"]) {
+      // The conditional checks both the field and its dependent schema.
+      const wrongType = guarded
+        ? bodyIssues(objectUnion(blob), objectUnion(blob))
+        : bodyIssues(blob);
+
+      for (const [x, check] of [
+        [new Blob(["long"]), bodyIssues(guarded ? objectUnion(size) : size)],
+        ["hi", wrongType],
+      ] as const) {
         await expect(
-          send(index, { body: upload(x) }, invalidBody)
+          send(index, { body: upload(x) }, invalidBody, check)
         ).resolves.toStrictEqual({ hooks: "" });
       }
     }
 
-    for (const index of [1, 2, 3, 4]) {
+    for (const plan of [...plans, typed]) {
+      const index = operations.indexOf(plan);
       const body = { flag: true, x: [1, 2] };
       const { request } = await send(index, { body });
       assert.isDefined(request);
       const fields = await parts(request);
       expect(fields.map(observe)).toStrictEqual(["Enabled", "First", "Second"]);
+      const check = bodyIssues(plan === typed ? size : objectUnion(size));
       await expect(
-        send(index, { body: { flag: true, x: [1, 2, 3] } }, invalidBody)
+        send(index, { body: { flag: true, x: [1, 2, 3] } }, invalidBody, check)
       ).resolves.toStrictEqual({ hooks: "" });
     }
   });
@@ -537,7 +602,12 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
           const enabled = index % 2 === 0 ? active : !active;
 
           const submit = async (x: string | Blob) =>
-            await send(index, { body: { flag: enabled, x } }, invalidBody);
+            await send(
+              index,
+              { body: { flag: enabled, x } },
+              invalidBody,
+              bodyIssues(objectUnion(invalidType("string", "x")))
+            );
 
           const { request } = await submit("hi");
           assert.isDefined(request);
