@@ -41,6 +41,33 @@ describe("interrupted writes", () => {
     syncBuiltinESMExports();
   });
 
+  it("refuses to combine an edited file's identity with a replacement's contents", async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, "model.ts");
+    const replacement = join(directory, "replacement");
+    await writeFiles(output({ "model.ts": "old" }), { directory });
+    await fs.writeFile(path, "edited");
+    await fs.writeFile(replacement, "old");
+
+    const { lstat } = fs;
+
+    vi.spyOn(fs, "lstat").mockImplementation(async (name, options) => {
+      const info = await lstat(name, options);
+
+      if (name === path) {
+        await fs.rename(replacement, path);
+      }
+
+      return info;
+    });
+    syncBuiltinESMExports();
+
+    await expect(
+      writeFiles(output({ "model.ts": "new" }), { directory })
+    ).rejects.toThrow("model.ts");
+    await expect(fs.readFile(path, "utf-8")).resolves.toBe("old");
+  });
+
   it("recovers replaced, new and untouched files after a partial write", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
