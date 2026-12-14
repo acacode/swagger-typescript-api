@@ -42,7 +42,148 @@ function operation(content: Raw, response?: Raw, openapi = "3.1.0") {
   });
 }
 
+const requestBody = (entry: Raw, type = mediaType) => ({
+  requestBody: { content: { [type]: entry } },
+});
+
 describe("Form request validation", () => {
+  it("checks multipart text after line break conversion before authorisation", async () => {
+    const short = { ...text, maxLength: 3 };
+    const list = { type: "array", items: short };
+    const record = { type: "object", properties: { key: short } };
+    const encoding = { v: { style: "form", explode: false } };
+
+    const media = [
+      field(short),
+      field(list),
+      { ...field(list), encoding },
+      { ...field(record), encoding },
+    ];
+
+    const send = await transport(
+      "3.1.2",
+      media.map((entry) => requestBody(entry))
+    );
+
+    for (const value of ["a\nb", "a\rb"]) {
+      const fields = [value, ["ok", value], [value, "ok"], { key: value }];
+
+      for (const [index, v] of fields.entries()) {
+        await expect(
+          send(index, { body: { v } }, "Invalid request body")
+        ).resolves.toStrictEqual({ hooks: "" });
+      }
+    }
+  });
+
+  it("checks Swagger collection items before joining a multipart field", async () => {
+    const items = {
+      type: "array",
+      collectionFormat: "pipes",
+      items: { ...text, maxLength: 3 },
+    };
+
+    const parameter = {
+      name: "v",
+      in: "formData",
+      type: "array",
+      collectionFormat: "multi",
+      items,
+    };
+
+    const send = await transport("2.0", [
+      { parameters: [parameter], consumes: [mediaType] },
+    ]);
+
+    const body = { v: [["ok", "a\nb"]] };
+
+    await expect(
+      send(0, { body }, "Invalid request body")
+    ).resolves.toStrictEqual({ hooks: "" });
+  });
+
+  it("rechecks the enclosing multipart alternatives after line break conversion", async () => {
+    const schema = {
+      type: "object",
+      properties: { v: text },
+      if: { properties: { v: { const: "a\r\nb" } } },
+      else: { properties: { x: { type: "array", items: text } } },
+    };
+
+    const send = await transport("3.1.2", [requestBody({ schema })]);
+    const body = { v: "a\nb", x: ["x", "y"] };
+
+    await expect(
+      send(0, { body }, "Multipart representation changed for x")
+    ).resolves.toStrictEqual({ hooks: "" });
+  });
+
+  it("preserves valid text and converts only FormData strings to CRLF", async () => {
+    const short = { ...text, maxLength: 3 };
+
+    const properties = {
+      v: { ...text, maxLength: 4 },
+      csv: short,
+      json: short,
+      file: {},
+    };
+
+    const encoding = {
+      csv: { contentType: "text/csv" },
+      json: { contentType: "application/json" },
+    };
+
+    const schema = { type: "object", properties };
+    const send = await transport("3.1.2", [requestBody({ schema, encoding })]);
+
+    for (const value of ["a\nb", "a\rb", "a\r\nb"]) {
+      let reads = 0;
+
+      const body = {
+        get v() {
+          reads += 1;
+
+          return value;
+        },
+        csv: "a\nb",
+        json: "a\nb",
+        file: new Blob(["a\nb"]),
+      };
+
+      const { request } = await send(0, { body });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(fields.map((part) => part.text)).toStrictEqual([
+        "a\r\nb",
+        "a\nb",
+        '"a\\nb"',
+        "a\nb",
+      ]);
+      expect(reads).toBe(1);
+    }
+  });
+
+  it("validates the Unicode scalar values sent by Fetch and Blob", async () => {
+    const scalar = { ...text, not: { const: "\uFFFD" } };
+    const encoding = { v: { contentType: "text/csv" } };
+
+    const send = await transport("3.1.2", [
+      requestBody({ schema: scalar }, "text/plain"),
+      requestBody(field(scalar)),
+      requestBody({ ...field(scalar), encoding }),
+    ]);
+
+    for (const v of ["\uD800", "\uDC00"]) {
+      for (const index of [0, 1, 2]) {
+        const body = index === 0 ? v : { v };
+
+        await expect(
+          send(index, { body }, "Invalid request body")
+        ).resolves.toStrictEqual({ hooks: "" });
+      }
+    }
+  });
+
   it("checks only emitted names for conflicts with exploded multipart fields", async () => {
     const record = { type: "object", additionalProperties: text };
     const properties = { v: record, a: text };
