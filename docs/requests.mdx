@@ -77,13 +77,15 @@ Swagger 2.0 arrays use `collectionFormat`. For a URL-encoded form, the default s
 
 To send a URL-encoded field as JSON, set its `contentType` to `application/json`. Explicit `style`, `explode` or `allowReserved` settings take precedence. A URL-encoded field has no media type header, so a list must contain either only JSON types or only non-JSON types. For example, `image/png, image/jpeg` accepts an already encoded string. Supply the Base64 or Base64url text specified by your API.
 
-For formats such as `application/xml`, declare a string schema and supply the serialised text. The client rejects structured bodies when it has no serialiser for the media type. It encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `UTF-8`. For a raw `Blob`, supply bytes that match the declared media type.
+For formats such as `application/xml`, declare a string schema and supply the serialised text. The client treats unrecognised application subtypes as binary. For example, to send TOML as text, give `application/toml` a `schema: { type: string }`. The client rejects structured bodies when it has no serialiser for the media type.
+
+The client encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `UTF-8`. For a raw `Blob`, supply bytes that match the declared media type.
 
 ## Upload files
 
 For a raw upload such as `image/png`, pass a `Blob` as the body. A media range without a schema accepts a `Blob` of already encoded bytes. Use `new Blob()` for an empty file. Raw bytes have no representation for `null`, even when the schema allows it.
 
-In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data), `image/png` requires a `Blob` even if you omit the schema or use `schema: {}`. In OpenAPI 3.0, use `type: string` with `format: binary`. For raw binary data, `maxLength` limits the number of bytes per file. The client checks each file before authorisation.
+For [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data), the client expects a `Blob` for `image/png` even if you omit the schema or use `schema: {}`. In OpenAPI 3.0, use `type: string` with `format: binary`. For raw binary data, `maxLength` limits the number of bytes per file. The client checks each file before authorisation.
 
 Pass a plain object for `multipart/form-data`. Use `File` to supply a filename or `Blob` for raw bytes. Fetch sets the multipart boundary. The client preserves other media type parameters and rejects a caller-supplied boundary. A prebuilt `FormData` cannot preserve the original types for validation.
 
