@@ -542,6 +542,55 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     }
   );
 
+  it("inherits each containing field type through a reused conditional", async () => {
+    const limit = { properties: { x: { maxLength: 3, maxItems: 2 } } };
+
+    const guarded = {
+      $anchor: "Guarded",
+      if: { required: ["flag"] },
+      ...branch("then", limit),
+    };
+
+    const constrained = (x: Raw) => ({
+      allOf: [{ $ref: `#${guarded.$anchor}` }],
+      properties: { x },
+    });
+
+    const plans = [{}, { type: "string" }, array].map((value) =>
+      operation({
+        ...form,
+        required: ["flag", "x"],
+        if: { properties: { flag: { const: true } } },
+        ...branch("then", constrained(value)),
+        else: constrained({ type: "string" }),
+      })
+    );
+
+    const source = operation({ ...form, $defs: { guarded } });
+    const send = await transport("3.1.2", [...plans, source]);
+
+    const samples = [
+      [file, ["Bytes"]],
+      ["hi", ["Plain"]],
+      [
+        [1, 2],
+        ["First", "Second"],
+      ],
+    ] satisfies [Blob | string | number[], string[]][];
+
+    for (const [index, [value, expected]] of samples.entries()) {
+      for (const active of [false, true]) {
+        const body = { flag: active, x: active ? value : "hi" };
+        const { request } = await send(index, { body });
+        assert.isDefined(request);
+        const fields = await parts(request);
+        expect(fields.map(observe)).toStrictEqual(
+          active ? ["Enabled", ...expected] : ["Disabled", "Plain"]
+        );
+      }
+    }
+  });
+
   it("keeps the raw default for other keys matched by a shared limit", async () => {
     const schema = {
       type: "object",
