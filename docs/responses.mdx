@@ -47,11 +47,13 @@ Use `ok` to distinguish success and failure when both use the `default` response
 | `untyped` | The server sent a body for an unmatched status, or the media type was missing or unmatched. | `body.data` has type `unknown`. Check `body.data instanceof Blob` before calling `body.data.text()`. |
 | `invalid` | Parsing or schema validation failed. A zero-byte body with a matching JSON media type fails parsing. | Inspect `body.cause` for the parse error or Zod issues. |
 
-In JSON, `int64` integers become `bigint` values. Quoted numbers fail integer validation. [Dates and timestamps](/requests#send-large-integers-and-dates) stay as strings. Both `application/text` and `text/plain` return text.
+In JSON, `int64` integers become `bigint` values. Quoted numbers fail integer validation. [Dates and timestamps](/requests#send-large-integers-and-dates) stay as strings. In OpenAPI 3.1, JSON strings with `format: binary` also stay as strings. A raw binary response returns a `Blob`.
+
+For `text/plain` and `application/text`, the client preserves the text when the schema accepts a string. With an integer schema, `42` becomes a number. With a boolean schema, `false` becomes a boolean. Invalid values produce an `invalid` body.
 
 When multiple media types are declared, the client checks the exact media type first, then a subtype wildcard such as `image/*`, then `*/*`. The matched key is available as `body.contentType` on a decoded body. Use `reply.headers.get("content-type")` to see the original header.
 
-Within each match, the client prefers the declaration with the most matching parameters. For example, a response with `application/json; v=2; charset=utf-8` matches `application/json;v=2` before `application/json`. It cannot match `application/json;v=1`.
+Within each match, the client prefers the declaration with the most matching parameters. For example, a response with `application/json; v=2; charset=utf-8` matches `application/json;v=2` before `application/json`. It cannot match `application/json;v=1`. JSON responses can omit a declared `charset=utf-8`.
 
 ## Read multipart responses
 
