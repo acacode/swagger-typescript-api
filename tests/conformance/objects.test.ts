@@ -20,4 +20,23 @@ describe("Object evaluation", () => {
       await checkAllStates("objects", events);
     }
   );
+
+  it("uses only fields visible in JSON for every object state", async () => {
+    const cases = await objectCases();
+
+    const events = cases.map((sample, index) => {
+      const data = { ...sample.data };
+      Object.setPrototypeOf(data, { tag: "ok" });
+
+      if (!Object.hasOwn(data, "xid")) {
+        Object.defineProperty(data, "xid", { value: 2 });
+      }
+
+      expect(JSON.stringify(data)).toBe(JSON.stringify(sample.data));
+
+      return observe({ ...sample, data }, index === 0 ? "init" : "parse");
+    });
+
+    await checkAllStates("objects", events);
+  });
 });
