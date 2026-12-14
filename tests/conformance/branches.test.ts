@@ -46,6 +46,8 @@ function operation(schema: Raw, encoding: Raw = {}) {
   return { requestBody: { required: true, content } };
 }
 
+const listInput = (x?: number[]) => ({ body: { x } });
+
 const branch = (key: "then" | "else", layer: Raw) => ({ [key]: layer });
 
 function alternatives(layer: Raw) {
@@ -337,17 +339,8 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       operation({ ...conditional, required: ["x"] }, encoding),
     ]);
 
-    const submit = async (index: number, x?: number[]) =>
-      await send(
-        index,
-        { body: { x } },
-        x?.length === 0
-          ? "Expected at least one multipart value for x"
-          : invalidBody
-      );
-
     for (const index of [0, 1]) {
-      const { request } = await submit(index, [1, 2]);
+      const { request } = await send(index, listInput([1, 2]));
       assert.isDefined(request);
       const fields = await parts(request);
       expect(
@@ -360,13 +353,26 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
         ["x", contentType, 49],
         ["x", contentType, 50],
       ]);
-      await expect(submit(index, [])).resolves.toStrictEqual({ hooks: "" });
+      await expect(
+        send(
+          index,
+          listInput([]),
+          "Expected at least one multipart value for x"
+        )
+      ).resolves.toStrictEqual({ hooks: "" });
     }
 
-    const { request } = await submit(0);
+    const { request } = await send(0, listInput());
     assert.isDefined(request);
     await expect(parts(request)).resolves.toStrictEqual([]);
-    await expect(submit(1)).resolves.toStrictEqual({ hooks: "" });
+    await expect(
+      send(
+        1,
+        listInput(),
+        invalidBody,
+        bodyIssues(invalidType("nonoptional", "x"))
+      )
+    ).resolves.toStrictEqual({ hooks: "" });
   });
 
   it("applies named and pattern limits to the type declared by the enclosing form", async () => {
@@ -397,7 +403,12 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
 
     for (const index of plans.keys()) {
       await expect(
-        send(index, { body: { x: "a" } }, invalidBody)
+        send(
+          index,
+          { body: { x: "a" } },
+          invalidBody,
+          bodyIssues({ code: "invalid_union", path: [], errors: [] })
+        )
       ).resolves.toStrictEqual({ hooks: "" });
 
       for (const x of ["", "abc"]) {
@@ -544,18 +555,36 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
 
       const send = await transport("3.1.2", plans);
 
-      for (const [index, plan] of plans.entries()) {
-        const submit = async (x: string | Blob) =>
-          await send(index, { body: { x } }, invalidBody);
+      const size = { code: "custom" as const, path: ["x"] };
+      const type = invalidType("string", "x");
 
-        const { request } = await submit("hi");
+      const neither = bodyIssues({
+        code: "invalid_union",
+        path: [],
+        errors: [[objectUnion(size)], [objectUnion(type)]],
+      });
+
+      for (const [index, plan] of plans.entries()) {
+        const { request } = await send(index, { body: { x: "hi" } });
         assert.isDefined(request);
         const fields = await parts(request);
         expect(fields.map(observe)).toStrictEqual(["Plain"]);
-        await expect(submit(file)).resolves.toStrictEqual({ hooks: "" });
+        const check = plan === joined ? bodyIssues(size, type) : neither;
 
-        for (const x of ["long", new Blob(["hi"])]) {
-          const result = await submit(x);
+        await expect(
+          send(index, { body: { x: file } }, invalidBody, check)
+        ).resolves.toStrictEqual({ hooks: "" });
+
+        for (const [x, issue] of [
+          ["long", size],
+          [new Blob(["hi"]), type],
+        ] as const) {
+          const result = await send(
+            index,
+            { body: { x } },
+            plan === joined ? invalidBody : undefined,
+            bodyIssues(issue)
+          );
 
           const entries = result.request ? await parts(result.request) : [];
 
@@ -728,14 +757,17 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       ["x2", "x.bin", ...bytes],
     ]);
 
-    for (const [x2, reason] of [
-      ["hi", "Expected a file for x2"],
-      [new Blob(["long"]), invalidBody],
-    ] as const) {
-      await expect(send(0, { body: { x2 } }, reason)).resolves.toStrictEqual({
-        hooks: "",
-      });
-    }
+    await expect(
+      send(0, { body: { x2: "hi" } }, "Expected a file for x2")
+    ).resolves.toStrictEqual({ hooks: "" });
+    await expect(
+      send(
+        0,
+        { body: { x2: new Blob(["long"]) } },
+        invalidBody,
+        bodyIssues({ code: "custom", path: ["x2"] })
+      )
+    ).resolves.toStrictEqual({ hooks: "" });
   });
 
   it("encodes the same top-level values that selected the branch", async () => {

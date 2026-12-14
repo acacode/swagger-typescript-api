@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "vitest";
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc } from "../support.ts";
+import { bodyIssues, objectUnion } from "./issues.ts";
 import type { Observation } from "./trace.ts";
 import { checkAllTransitions } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -156,11 +157,16 @@ describe("Conditional form declarations in OpenAPI 3.1.2", () => {
 
     const send = await transport("3.1.2", accepted);
 
+    const constraint = bodyIssues(
+      objectUnion({ code: "invalid_value", values: ["no"], path: ["x"] })
+    );
+
     for (const [index, { input, body }] of accepted.entries()) {
       const { hooks, request } = await send(
         index,
         { body },
-        "Invalid request body"
+        input.probe === "Constraint" ? "Invalid request body" : undefined,
+        constraint
       );
 
       expect(hooks).toBe(request ? "authorize,fetch" : "");
