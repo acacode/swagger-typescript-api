@@ -205,13 +205,14 @@ describe("Generated OpenAPI operations", () => {
       .run();
   });
 
-  it("preserves each Swagger collection format in both the query and the form", async () => {
+  it("preserves required Swagger collections in both the query and the form", async () => {
     const formats = swagger.definitions.collectionFormatWithMulti.enum;
 
     const fields = formats.flatMap((format) =>
       ["query", "formData"].map((location) => ({
         name: format,
         in: location,
+        required: true,
         type: "array",
         items: { type: "string" },
         collectionFormat: format,
@@ -221,6 +222,7 @@ describe("Generated OpenAPI operations", () => {
     const operation = {
       operationId: "read",
       parameters: fields,
+      security: [{ key: [] }],
       responses: { 204: { description: "Done" } },
     };
 
@@ -228,6 +230,9 @@ describe("Generated OpenAPI operations", () => {
       doc({
         swagger: "2.0",
         info: { title: "Items", version: "1" },
+        securityDefinitions: {
+          key: { type: "apiKey", in: "header", name: "X-Key" },
+        },
         paths: { "/items": { post: operation } },
       })
     );
@@ -235,8 +240,14 @@ describe("Generated OpenAPI operations", () => {
     await new Hegel(async (tc) => {
       const values = tc.draw(gs.arrays(text, { minSize: 2, maxSize: 6 }));
       const query = Object.fromEntries(formats.map((name) => [name, values]));
+      const empty = { ...query, [tc.draw(gs.sampledFrom(formats))]: [] };
+
+      const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>(() => ({
+        key: { headers: { "X-Key": "token" } },
+      }));
 
       const client = createClient({
+        authorize,
         baseUrl: "https://api.example",
         async fetch(message) {
           const request = new Request(message);
@@ -261,11 +272,18 @@ describe("Generated OpenAPI operations", () => {
         },
       });
 
+      for (const input of [
+        { query: empty, body: query },
+        { query, body: empty },
+      ]) {
+        await expect(client.items.read(input)).rejects.toThrow(TypeError);
+      }
+
+      expect(authorize).not.toHaveBeenCalled();
       await expect(
         client.items.read({ query, body: query })
-      ).resolves.toMatchObject({
-        status: 204,
-      });
+      ).resolves.toMatchObject({ status: 204 });
+      expect(authorize).toHaveBeenCalledOnce();
     })
       .settings({ testCases: 100 })
       .databaseKey("sta.swagger-collections")
