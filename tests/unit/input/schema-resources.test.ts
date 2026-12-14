@@ -155,6 +155,109 @@ describe("OpenAPI 3.1 schema resources", () => {
     });
   });
 
+  it.each([
+    ["bundle.json#/x-path", "bundle.json#typed"],
+    ["bundle.json#/x-path", "bundle.json#/$defs/Id"],
+    ["path.json", "bundle.json#typed"],
+    ["path.json", "bundle.json#/$defs/Id"],
+  ])(
+    "keeps the schema base when a path uses %s and a schema uses %s",
+    async (pathRef, ref) => {
+      const requests: string[] = [];
+
+      const server = await listen(({ pathname }) => {
+        requests.push(pathname);
+
+        if (pathname === "/path.json") {
+          return Response.json({ $ref: "bundle.json#/x-path" });
+        }
+
+        if (pathname === "/bundle.json") {
+          return Response.json({
+            $schema: "https://json-schema.org/draft/2020-12/schema",
+            $id: "models/schema.json",
+            $defs: { Id: { $anchor: "typed", $ref: "id.json" } },
+            "x-path": { get: { responses: {} } },
+          });
+        }
+
+        return Response.json({
+          type: pathname === "/models/id.json" ? "integer" : "string",
+        });
+      });
+
+      const value = {
+        ...withReference(ref),
+        paths: { "/ping": { $ref: pathRef } },
+      };
+
+      const { graph, diagnostics } = await read({
+        source: { kind: "document", value, baseUri: server.href },
+      });
+
+      const model = graph.resolve(graph.root, ref);
+
+      expect(diagnostics).toStrictEqual([]);
+      expect(graph.resolve(model, "id.json").value).toStrictEqual({
+        type: "integer",
+      });
+      expect(requests).not.toContain("/id.json");
+    }
+  );
+
+  it("indexes a fragment as a schema even when it was first a path item", async () => {
+    const ref = "bundle.json#/part";
+
+    const server = await listen(({ pathname }) => {
+      if (pathname === "/bundle.json") {
+        return Response.json({
+          part: {
+            $id: "models/schema.json",
+            type: "object",
+            properties: { id: { $ref: "id.json" } },
+            get: { responses: {} },
+          },
+        });
+      }
+
+      return Response.json({ type: "integer" });
+    });
+
+    const value = {
+      ...withReference(ref),
+      paths: { "/ping": { $ref: ref } },
+    };
+
+    const { graph } = await read({
+      source: { kind: "document", value, baseUri: server.href },
+    });
+
+    const field = graph.child(
+      graph.resolve(graph.root, ref),
+      "properties",
+      "id"
+    );
+
+    expect(graph.resolve(field, "id.json").location.uri).toBe(
+      new URL("/models/id.json", server).href
+    );
+  });
+
+  it("allows an encoded schema identifier and preserves ordinary reference spelling", async () => {
+    const ref = "models/a b.json";
+
+    const schemas = {
+      Model: { $id: "models/a%20b.json", type: "string" },
+      Alias: { $ref: ref },
+    };
+
+    const { graph } = await read(
+      document({ openapi: "3.1.0", components: { schemas } })
+    );
+
+    expect(graph.resolve(graph.root, ref).value).toStrictEqual(schemas.Model);
+  });
+
   it.each([{ $anchor: "item" }, { $id: "item.json" }])(
     "rejects a duplicate identifier %j within a resource",
     async (id) => {
@@ -169,18 +272,28 @@ describe("OpenAPI 3.1 schema resources", () => {
     ["$anchor", "/components/schemas/Target"],
     ["$dynamicAnchor", "bad name"],
     ["$id", "schema.json#fragment"],
-  ])("diagnoses an invalid %s at its declaration", async (keyword, value) => {
-    const schemas = {
-      Alias: { $ref: "#/components/schemas/Target" },
-      Target: { type: "string" },
-      Other: { [keyword]: value, type: "number" },
-    };
+    ["$id", "v\t1.json"],
+    ["$id", "sibling\\schema.json"],
+    ["$id", "v\u00001.json"],
+    ["$id", "x%.json"],
+    ["$id", "x%AB%0g.json"],
+    ["$id", "x y.json"],
+    ["$id", "schema<1>.json"],
+  ])(
+    "diagnoses an invalid %s value %j at its declaration",
+    async (keyword, value) => {
+      const schemas = {
+        Alias: { $ref: "#/components/schemas/Target" },
+        Target: { type: "string" },
+        Other: { [keyword]: value, type: "number" },
+      };
 
-    await expect(
-      read(document({ openapi: "3.1.0", components: { schemas } }))
-    ).rejects.toMatchObject({
-      code: "REF_INVALID",
-      source: { pointer: `/components/schemas/Other/${keyword}` },
-    });
-  });
+      await expect(
+        read(document({ openapi: "3.1.0", components: { schemas } }))
+      ).rejects.toMatchObject({
+        code: "REF_INVALID",
+        source: { pointer: `/components/schemas/Other/${keyword}` },
+      });
+    }
+  );
 });
