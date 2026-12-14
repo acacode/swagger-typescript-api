@@ -32,13 +32,17 @@ Pass declared inputs in the first argument and a cancellation signal in the seco
 | Cookie           | `cookies`   | `{ locale: "en-GB" }`            |
 | Request body     | `body`      | `{ name: "Tama" }`               |
 
+An operation can override a parameter from its Path Item by using the same name and location. Give each parameter a unique name within its location in each list. Header names are case-insensitive. Path parameters are always required.
+
 Pass raw path values so the client can encode them once. The client rejects a path segment that expands to `.` or `..` because URL normalisation would change the destination. Names such as `report.pdf` work as usual.
 
 In OpenAPI 3, [parameter styles](https://spec.openapis.org/oas/v3.1.2.html#style-examples) depend on the location. The defaults are `simple` for paths and headers and `form` for queries and cookies. Only `form` defaults to `explode: true`. For a query object such as `filter: { colour: "blue" }`, use `style: deepObject` with `explode: true` to send `filter%5Bcolour%5D=blue`. Use `pipeDelimited` or `spaceDelimited` with `explode: false` for flat arrays or objects.
 
 OpenAPI 3 ignores header parameters named `Accept`, `Content-Type` or `Authorization`. Choose the [request media type](#send-a-body) with `contentType` and supply credentials through [`authorize`](#authenticate-requests).
 
-The client sends `0`, `false` and the empty string. An empty array or an object with no defined fields produces no value when expanded using a parameter style. The client omits optional parameters in that case and rejects missing required parameters before authorisation. Supply a value at every array index. Use JSON to preserve `null` inside a collection.
+The client sends `0` and `false`. In [OpenAPI 3](https://spec.openapis.org/oas/v3.1.2.html#style-examples), an empty string is a value. In [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object), a scalar string in `query` or `formData` needs `allowEmptyValue: true` to accept `""`. Schema constraints still apply.
+
+An empty array or an object with no defined fields produces no value when expanded using a parameter style. The client omits optional parameters in that case and rejects missing required parameters before authorisation. Supply a value at every array index. Use JSON to preserve `null` inside a collection.
 
 For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes such as `%2F`. A lone `%` still becomes `%25`. With reserved expansion, escape delimiters in the data yourself. For example, use `%2C` for a literal comma in a comma-separated list.
 
@@ -67,7 +71,7 @@ For `application/x-www-form-urlencoded`, each key in `encoding` must name a prop
 
 Swagger 2.0 arrays use `collectionFormat`. For a URL-encoded form, the default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. For nested arrays, set the inner delimiter on `items`. Only query and form parameters can use `multi` at the outer level.
 
-To send a form field as JSON, set its `contentType` to `application/json`. Use a single media type. Explicit `style`, `explode` or `allowReserved` settings take precedence over `contentType`.
+To send a URL-encoded field as JSON, set its `contentType` to `application/json`. Explicit `style`, `explode` or `allowReserved` settings take precedence. A URL-encoded field has no media type header, so every choice in a list must use the same encoding. For example, `image/png, image/jpeg` accepts an already encoded string. Supply the Base64 or Base64url text specified by your API. Mixing JSON and plain text in the list is ambiguous.
 
 For formats such as `application/xml`, declare a string schema and supply the serialised text. The client rejects structured bodies when it has no serialiser for the media type.
 
@@ -75,7 +79,7 @@ For formats such as `application/xml`, declare a string schema and supply the se
 
 For a raw upload such as `image/png`, pass a `Blob` as the body. A media range without a schema accepts a `Blob` of already encoded bytes. Use `new Blob()` for an empty file. Raw bytes have no representation for `null`, even when the schema allows it.
 
-In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data), the media type alone can describe the file. In OpenAPI 3.0, use `type: string` with `format: binary`.
+In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data), the media type alone can describe the file. In OpenAPI 3.0, use `type: string` with `format: binary`. For raw binary data, `maxLength` limits the number of bytes per file. The client checks each file before authorisation.
 
 Pass a plain object for `multipart/form-data`. Use `File` to supply a filename or `Blob` for raw bytes. Fetch sets the multipart boundary. The client preserves other media type parameters and rejects a caller-supplied boundary. A prebuilt `FormData` cannot preserve the original types for validation.
 
