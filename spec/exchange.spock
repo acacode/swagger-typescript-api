@@ -1,5 +1,3 @@
-// A secured JSON operation takes an int64. Its 200 reply accepts any int64,
-// 2XX accepts non-negative values and default accepts negative values.
 type Amount =
     | Minimum
     | Maximum
