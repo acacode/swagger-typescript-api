@@ -125,6 +125,11 @@ function containerScope(
 
     if (type === "object" || type === "array") {
       container = type;
+    } else if (
+      !container &&
+      strings(type).some((name) => name === "object" || name === "array")
+    ) {
+      container = "mixed";
     } else if (type === undefined && containerHint(schema) !== undefined) {
       untyped += 1;
     }
