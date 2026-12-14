@@ -263,6 +263,37 @@ describe("Form request validation", () => {
     expect(fields.map((part) => part.text)).toStrictEqual(['"ok"']);
   });
 
+  it("accepts equivalent repetitions and rejects a change to a joined field", async () => {
+    const source = "a\nb";
+    const target = "a\r\nb";
+    const array = { type: "array", items: text };
+
+    const schema = {
+      type: "object",
+      properties: { [source]: array, [target]: array },
+    };
+
+    const send = await transport(
+      "3.1.2",
+      [true, false].map((explode) =>
+        requestBody({
+          schema,
+          encoding: { [target]: { style: "form", explode } },
+        })
+      )
+    );
+
+    const body = { [source]: ["one", "two"] };
+
+    await expect(
+      send(1, { body }, `Multipart representation changed for ${source}`)
+    ).resolves.toStrictEqual({ hooks: "" });
+    const { request } = await send(0, { body });
+    assert.isDefined(request);
+    const fields = await parts(request);
+    expect(fields.map((part) => part.text)).toStrictEqual(["one", "two"]);
+  });
+
   it("matches the file already written against the target name's media", async () => {
     const name = "a\nb";
     const target = "a\r\nb";
@@ -270,7 +301,7 @@ describe("Form request validation", () => {
 
     const send = await transport(
       "3.1.2",
-      ["image/*", "text/plain"].map((contentType) =>
+      ["image/*", "text/plain", "application/octet-stream"].map((contentType) =>
         requestBody({ schema, encoding: { [target]: { contentType } } })
       )
     );
@@ -294,6 +325,9 @@ describe("Form request validation", () => {
       send(1, { body }, `Multipart representation changed for ${name}`)
     ).resolves.toStrictEqual({ hooks: "" });
     expect(reads).toBe(2);
+
+    const raw = await send(2, { body: { [name]: new Blob(["data"]) } });
+    assert.isDefined(raw.request);
   });
 
   it("checks packed object keys before joining them into a multipart value", async () => {
