@@ -674,6 +674,28 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
   });
 }
 
+/** Check supplied positions before a tuple with rest can pad its suffix. @public */
+export function tuplePrefix(min: number, prefixLength: number) {
+  return z.transform((value, context) => {
+    if (!Array.isArray(value)) {
+      return value;
+    }
+
+    const items: unknown[] = value;
+    const end = Math.min(items.length, prefixLength);
+
+    for (let index = min; index < end; index += 1) {
+      const item = items[index];
+
+      if (item === undefined) {
+        context.issues.push({ code: "custom", path: [index], input: item });
+      }
+    }
+
+    return items;
+  });
+}
+
 /** @public */
 export function objectSchema(schema: z.ZodMiniType, inherited = false) {
   const input = z.transform((value, context) => {
