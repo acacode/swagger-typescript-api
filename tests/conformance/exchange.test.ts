@@ -12,7 +12,7 @@ import type {
 } from "../../src/runtime/fetch.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
-import { checkAllStates } from "./trace.ts";
+import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 
 const int64 = { type: "integer", format: "int64" };
@@ -201,16 +201,6 @@ describe("generated client conformance", () => {
       )
     );
 
-    const { generated } = await checkAllStates("exchange", ...traces);
-
-    const steps = new Set(
-      traces.flatMap((trace) =>
-        trace.map((step, index) =>
-          JSON.stringify([trace[index - 1]?.state, step])
-        )
-      )
-    );
-
-    expect(steps.size).toBe(generated);
+    await expect(checkAllTransitions("exchange", ...traces)).resolves.toBe(201);
   });
 });
