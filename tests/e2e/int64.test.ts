@@ -88,6 +88,21 @@ const source = doc({
           version: { ...int64, const: 2 },
           ambiguous: { oneOf: [id, { type: "number" }] },
           choice: { oneOf: [entry, positiveEntry] },
+          measurement: {
+            oneOf: [
+              {
+                ...entry,
+                properties: {
+                  id: { ...int64, minimum: 0 },
+                  count: { type: "integer" },
+                },
+              },
+              {
+                ...entry,
+                properties: { id: { type: "integer", maximum: -1 } },
+              },
+            ],
+          },
           entries: {
             type: "array",
             items: entry,
@@ -118,6 +133,7 @@ async function generate() {
   await writeFiles(result, { directory });
 
   return await vi.importActual<{
+    BatchSchema: z.ZodMiniType;
     EntrySchema: z.ZodMiniType;
     createClient: (options: ClientOptions) => Client;
   }>(pathToFileURL(join(directory, "index.ts")).href);
@@ -228,6 +244,41 @@ describe("Signed int64 wire values (#687)", () => {
     await expect(save({ path, body })).resolves.toMatchObject({
       body: { kind: "decoded", data: body },
     });
+  });
+
+  it("checks the original types of fields in the matching oneOf branch", async () => {
+    const { BatchSchema, createClient } = await generate();
+
+    const fetch = vi.fn<typeof globalThis.fetch>(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const { save } = createClient({
+      baseUrl: "https://api.example",
+      fetch,
+    }).batches;
+    const path = { id: 1n };
+
+    for (const measurement of [
+      { id: -9_007_199_254_740_993n },
+      { id: max, count: 1n },
+    ]) {
+      const body = { ids: [], measurement };
+      expect(BatchSchema.safeParse(body).success).toBeFalsy();
+      await expect(save({ path, body })).rejects.toThrow(
+        "Invalid request body"
+      );
+    }
+
+    expect(fetch).not.toHaveBeenCalled();
+
+    for (const measurement of [{ id: -1 }, { id: max, count: 1 }]) {
+      const body = { ids: [], measurement };
+      expect(BatchSchema.parse(body)).toStrictEqual(body);
+      await expect(save({ path, body })).resolves.toMatchObject({
+        body: { kind: "decoded", data: body },
+      });
+    }
   });
 
   it("uses bigint throughout the generated contracts and client", async () => {
