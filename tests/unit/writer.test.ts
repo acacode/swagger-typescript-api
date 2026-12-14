@@ -64,7 +64,9 @@ describe("interrupted writes", () => {
 
     await expect(
       writeFiles(output({ "model.ts": "new" }), { directory })
-    ).rejects.toThrow("model.ts");
+    ).rejects.toThrow(
+      "Refusing to overwrite unowned or modified file model.ts"
+    );
     await expect(fs.readFile(path, "utf-8")).resolves.toBe("old");
   });
 

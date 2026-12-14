@@ -67,8 +67,14 @@ describe("Docs7 examples", () => {
         targets.add(`${route}#${slug}`);
       }
 
-      for (const link of source.match(/(?<=\]\()[#/][^)]*/gu) ?? []) {
-        links.add(link.startsWith("#") ? route + link : link);
+      const base = new URL(route, "https://docs.example");
+
+      for (const link of source.match(/(?<=\]\()[^)]*/gu) ?? []) {
+        const target = new URL(link, base);
+
+        if (target.origin === base.origin) {
+          links.add(decodeURI(target.pathname + target.hash));
+        }
       }
     }
 
