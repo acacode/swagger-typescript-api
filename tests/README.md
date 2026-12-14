@@ -69,7 +69,7 @@ The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#par
 | [Projected parts](../spec/representations.spock) | 90 | [JSON conversion](conformance/representations.test.ts) can change which branch applies. Check part counts, media types, bytes and rejection before authorisation. |
 | [Field assertions](../spec/assertions.spock) | 848 | [Single and repeated parts](conformance/assertions.test.ts) honour `const`, `enum` and negative schemas when `type` is absent. All 64 ordered pairs of eight values distinguish failures in either item and test both orders of an array literal. Across 44 declarations the client receives 1,640 submissions. |
 | [Binary values](../spec/binary.spock) | 320 | [Raw uploads](conformance/binary.test.ts) require a file even without a size limit. Check request and reply octet limits on whole bodies, single files and either position in a pair, including equivalent bounds under references, negation and conditional schemas. |
-| [Multipart replies](../spec/replies.spock) | 696 | [Six statuses across four response branches](conformance/replies.test.ts) each receive 116 distinct messages. Vary legal headers across absent, single and repeated values. Isolate malformed inputs on a valid singleton. Check 21 failure causes and preserve the HTTP status and headers. |
+| [Multipart replies](../spec/replies.spock) | 702 | [Six statuses across four response branches](conformance/replies.test.ts) each receive 117 distinct messages. Vary legal headers across absent, single and repeated values. Isolate malformed inputs on a valid singleton. Check 21 failure causes and preserve the HTTP status and headers. |
 
 ### Check a new rule
 
@@ -84,7 +84,9 @@ For every expected body or parameter validation failure, pass [`validationIssues
 
 For a shared rule, compare the same input with the constraint written inline, referenced from another operation and reused under different conditions. Check values below, at and above the limit in each unit. For instance, `😀` is one Unicode code point and four UTF-8 bytes. Changing the order of operations must preserve both the request bytes and any rejection before authorisation.
 
-The inventory runs `spock generate --search` on models with guards or comparison mutations. Each guard needs a concrete action that is refused when only that guard fails. Put the guard on the action. Repeating it in `next` can hide the very input that would exercise it. Each `boundary` or `flip` write needs an allowed example that distinguishes the changed comparison. For example, checking 200 and 404 alone misses a client that treats 300 as a success. These searches use `SPOCK_VM=1` in the child process to avoid compilation overhead.
+The inventory runs `spock generate --search` on models with guards or comparison mutations. Put each guard on the action. Repeating it in `next` can hide the very input that would exercise it. Each guard needs a distinct sequence ending in a call that is refused when only that guard fails.
+
+Each `boundary` or `flip` write needs an allowed example that distinguishes the changed comparison. For example, checking 200 and 404 alone misses a client that treats 300 as a success. Several comparisons can share an example. The inventory checks all arguments against `spock types` and runs the search with `SPOCK_VM=1` to avoid compilation overhead.
 
 To investigate a missing example, run `bun run spock generate spec/replies.spock --model replies --search --json`. A missing example is inconclusive. Check the reachable states and transitions separately with the trace helper.
 
@@ -93,7 +95,7 @@ To investigate a missing example, run `bun run spock generate spec/replies.spock
 - Check the actual value [before authorisation](conformance/parameter-boundaries.test.ts) when a schema admits multiple shapes. The declaration tests distinguish malformed input from undefined combinations such as `deepObject` with `explode: false`. Rejecting undefined forms, unsupported transfer encodings and ambiguous names is client policy.
 - Finite examples cover the listed combinations. They do not cover every Unicode sequence, nested object, combination of conditional schemas, equally specific media type tie or stream split. File bounds apply to decoded bytes and do not limit buffering.
 - The request observer checks the [Fetch request and callback order](conformance/transport.ts). The application supplies the final cookie encoding. Browser cookie policy, the server's interpretation of a request and a custom Fetch implementation are outside these models.
-- Multipart failures with the same public diagnostic share a cause. For example, a missing boundary and an empty one both produce the same error. When a diagnostic names a part's media type, the observer checks it against the original headers.
+- The multipart observer groups missing and malformed closing delimiters by the parser's error class. It ignores the parser's message text. When a client diagnostic names a part's media type, the observer checks it against the original headers.
 - The JSON Schema comparison below covers the selected vocabularies and examples. Check `SCHEMA_APPROXIMATION` warnings for unsupported constraints such as `contains`, `uniqueItems` and `unevaluatedItems`.
 
 ### Replay and exhaustive runs
