@@ -1,3 +1,11 @@
 [tools]
 bun = "1.4.5"
 node = "26"
+
+[tasks.models]
+tools = { uv = "0.13.15", "pypi:z3-solver" = "4.16.0.0" }
+run = ["bun run test:models", "bun run test:tear"]
+
+[tasks.conformance]
+depends = ["models"]
+run = "bun run test tests/conformance"
