@@ -245,13 +245,23 @@ describe("Encoded uploads", () => {
 
       const fileValue = new Underreported(["é"]);
 
-      for (const [index, body] of [
-        fileValue,
-        { file: fileValue },
-        "YQ==",
-      ].entries()) {
+      const encodedLength = {
+        code: "too_big" as const,
+        origin: "string",
+        maximum: 1,
+        inclusive: true,
+        path: [],
+      };
+
+      const invalid = [
+        [fileValue, bodyIssues({ code: "custom", path: [] })],
+        [{ file: fileValue }, bodyIssues({ code: "custom", path: ["file"] })],
+        ["YQ==", bodyIssues(encodedLength)],
+      ] as const;
+
+      for (const [index, [body, inspect]] of invalid.entries()) {
         await expect(
-          send(index, { body }, "Invalid request body")
+          send(index, { body }, "Invalid request body", inspect)
         ).resolves.toStrictEqual({ hooks: "" });
       }
 

@@ -1,8 +1,8 @@
 import { assert, describe, expect, it } from "vitest";
-import * as z from "zod/mini";
 
 import { generateApi, writeFiles } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
+import { bodyIssues, invalidType } from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
@@ -47,6 +47,22 @@ const requestBody = (entry: Raw, type = mediaType) => ({
   requestBody: { content: { [type]: entry } },
 });
 
+const tooLong = (maximum: number, ...path: (string | number)[]) => ({
+  code: "too_big" as const,
+  origin: "string",
+  maximum,
+  inclusive: true,
+  path,
+});
+
+const tooShort = (minimum: number, ...path: (string | number)[]) => ({
+  code: "too_small" as const,
+  origin: "string",
+  minimum,
+  inclusive: true,
+  path,
+});
+
 describe("Form request validation", () => {
   it("checks multipart text after line break conversion before authorisation", async () => {
     const short = { ...text, maxLength: 3 };
@@ -67,11 +83,21 @@ describe("Form request validation", () => {
     );
 
     for (const value of ["a\nb", "a\rb"]) {
-      const fields = [value, ["ok", value], [value, "ok"], { key: value }];
+      const fields = [
+        [value, tooLong(3, "v")],
+        [["ok", value], tooLong(3, "v", 1)],
+        [[value, "ok"], tooLong(3, "v", 0)],
+        [{ key: value }, tooLong(3, "v", "key")],
+      ] as const;
 
-      for (const [index, v] of fields.entries()) {
+      for (const [index, [v, issue]] of fields.entries()) {
         await expect(
-          send(index, { body: { v } }, "Invalid request body")
+          send(
+            index,
+            { body: { v } },
+            "Invalid request body",
+            bodyIssues(issue)
+          )
         ).resolves.toStrictEqual({ hooks: "" });
       }
     }
@@ -96,21 +122,24 @@ describe("Form request validation", () => {
     for (const index of [0, 1, 2, 3]) {
       let reads = 0;
 
-      const v = Object.defineProperty(
-        index === 0 ? [] : {},
-        index === 0 ? 0 : "key",
-        {
-          enumerable: true,
-          get() {
-            reads += 1;
+      const key = index === 0 ? 0 : "key";
 
-            return reads === 1 ? "aa" : "\n";
-          },
-        }
-      );
+      const v = Object.defineProperty(index === 0 ? [] : {}, key, {
+        enumerable: true,
+        get() {
+          reads += 1;
+
+          return reads === 1 ? "aa" : "\n";
+        },
+      });
 
       await expect(
-        send(index, { body: { v } }, "Invalid request body")
+        send(
+          index,
+          { body: { v } },
+          "Invalid request body",
+          bodyIssues(tooShort(2, "v", key))
+        )
       ).resolves.toStrictEqual({ hooks: "" });
       expect(reads).toBe(2);
     }
@@ -183,16 +212,18 @@ describe("Form request validation", () => {
 
     const v = { [name]: "ok" };
 
+    const missing = invalidType("string", "v", name);
+
     const invalid = [
-      [0, { [name]: "x" }],
-      [1, { [name]: { x: "ok" } }],
-      [4, { v }],
-      [5, { v }],
+      [0, { [name]: "x" }, tooShort(2, "a\r\nb")],
+      [1, { [name]: { x: "ok" } }, invalidType("object", name)],
+      [4, { v }, missing],
+      [5, { v }, missing],
     ] as const;
 
-    for (const [index, body] of invalid) {
+    for (const [index, body, issue] of invalid) {
       await expect(
-        send(index, { body }, "Invalid request body")
+        send(index, { body }, "Invalid request body", bodyIssues(issue))
       ).resolves.toStrictEqual({ hooks: "" });
     }
 
@@ -365,12 +396,12 @@ describe("Form request validation", () => {
     });
 
     await expect(
-      send(0, input("é"), "Invalid request body", (error) => {
-        assert.instanceOf(error.cause, z.core.$ZodError);
-        expect(error.cause.issues).toMatchObject([
-          { code: "custom", path: [target] },
-        ]);
-      })
+      send(
+        0,
+        input("é"),
+        "Invalid request body",
+        bodyIssues({ code: "custom", path: [target] })
+      )
     ).resolves.toStrictEqual({ hooks: "" });
 
     const { request } = await send(0, input("x"));
@@ -382,6 +413,7 @@ describe("Form request validation", () => {
   });
 
   it("checks packed object keys before joining them into a multipart value", async () => {
+    const requiredKey = "a\uD800b";
     const record = { type: "object", additionalProperties: text };
     const encoding = { v: { style: "form", explode: false } };
 
@@ -390,7 +422,7 @@ describe("Form request validation", () => {
       [
         record,
         { ...record, propertyNames: { maxLength: 3 } },
-        { ...record, required: ["a\uD800b"] },
+        { ...record, required: [requiredKey] },
       ].map((schema) => requestBody({ ...field(schema), encoding }))
     );
 
@@ -400,10 +432,13 @@ describe("Form request validation", () => {
       send(0, { body }, "Conflicting multipart field v")
     ).resolves.toStrictEqual({ hooks: "" });
 
-    for (const [index, key] of ["a\nb", "a\uD800b"].entries()) {
+    for (const [index, key, inspect] of [
+      [1, "a\nb", bodyIssues({ code: "custom", path: ["v", 0] })],
+      [2, requiredKey, bodyIssues(invalidType("string", "v", requiredKey))],
+    ] as const) {
       const v = { [key]: "ok" };
       await expect(
-        send(index + 1, { body: { v } }, "Invalid request body")
+        send(index, { body: { v } }, "Invalid request body", inspect)
       ).resolves.toStrictEqual({ hooks: "" });
     }
 
@@ -435,7 +470,12 @@ describe("Form request validation", () => {
     const body = { v: [["ok", "a\nb"]] };
 
     await expect(
-      send(0, { body }, "Invalid request body")
+      send(
+        0,
+        { body },
+        "Invalid request body",
+        bodyIssues(tooLong(3, "v", 0, 1))
+      )
     ).resolves.toStrictEqual({ hooks: "" });
   });
 
@@ -515,7 +555,12 @@ describe("Form request validation", () => {
         const body = index === 0 ? v : { v };
 
         await expect(
-          send(index, { body }, "Invalid request body")
+          send(
+            index,
+            { body },
+            "Invalid request body",
+            bodyIssues({ code: "custom", path: index === 0 ? [] : ["v"] })
+          )
         ).resolves.toStrictEqual({ hooks: "" });
       }
     }
