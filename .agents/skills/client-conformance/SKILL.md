@@ -5,11 +5,11 @@ description: Check JSON Schema validation, OpenAPI parameters, multipart message
 
 # Client conformance
 
-Last checked against `33851e1c7d32820ac1fd638c011ee250186c2ce5`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
+Last checked against `1a897cd0ddbd1711e0bdc039b58f28a7bb252cce`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff 33851e1c7d32820ac1fd638c011ee250186c2ce5 -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema-test-suite
+git diff 1a897cd0ddbd1711e0bdc039b58f28a7bb252cce -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema-test-suite
 ```
 
 ## Find the relevant property
@@ -38,7 +38,7 @@ In a new checkout, run `git submodule update --init`, `mise install` and `bun in
 
 For multipart names, check the original and converted keys before escaping header syntax. Compare collisions on the physical names as well. If the converted name selects another declaration, compare the actual media type and repetition rule for every part with both declarations. Test a compatible pair and a mismatch in the second file. Keep the parent of an exploded form object when only its members appear on the wire.
 
-For declarations, distinguish invalid input, undefined combinations and unsupported representations. For generated clients, use `tests/conformance/transport.ts` to check the raw URL, headers, cookie arguments, multipart metadata, bytes and order of effects. Check the expected diagnostic and, for validation failures, the Zod issue and its path. An unrelated `TypeError` must fail the test. Verify that rejected input causes no authorisation or Fetch call. Check the captured projection after conversion as well as the original input. Server behaviour and the application's final cookie encoding are outside this boundary.
+For declarations, distinguish invalid input, undefined combinations and unsupported representations. For generated clients, use `tests/conformance/transport.ts` to check the raw URL, headers, cookie arguments, multipart metadata, bytes and order of effects. Pass the exact permitted diagnostic as the third argument to `send`. Omitting it makes every rejection fail the test. For validation failures, inspect the Zod issue code and path with the fourth argument if several fields could fail. Verify that rejected input causes no authorisation or Fetch call. Check the captured projection after conversion as well as the original input. Server behaviour and the application's final cookie encoding are outside this boundary.
 
 The 26 parameter and form models take one step per input and one to reset. A reset makes no request. The isolation test repeats 40 pairs of observations under six placements of a shared field limit. `tests/conformance/projection.ts` checks 15 first submissions and all 225 ordered pairs with one mutable input. The 201 exchange transitions cover two signed 64-bit limits, overflow, cookie credentials, two header values and three statuses. Exercise each transition with a `bigint`, a `toJSON()` result, a concrete `+json` type selected from a range, a multipart JSON field and a URL-encoded JSON field.
 
