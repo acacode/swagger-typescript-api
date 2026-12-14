@@ -327,7 +327,7 @@ export class Planner {
       return projected;
     }
 
-    // Name only a back edge. Each branch must recurse through its own constraints.
+    // A cycle can also cross an inline array or dictionary before its first reference.
     if (rules.projections.has(id)) {
       return this.declare(target, `${name}Projected`, "model", wire, id);
     }
@@ -344,13 +344,17 @@ export class Planner {
       rules
     );
 
-    const recursive = this.pending.get(id);
-
-    if (recursive) {
-      recursive[direction] = type;
+    if (rules.shared) {
+      this.declare(target, `${name}Projected`, "model", wire, id);
     }
 
-    const result: Expr = recursive ? { kind: "ref", id } : type;
+    const declaration = this.pending.get(id);
+
+    if (declaration) {
+      declaration[direction] = type;
+    }
+
+    const result: Expr = declaration ? { kind: "ref", id } : type;
     rules.projections.set(id, result);
 
     return result;
