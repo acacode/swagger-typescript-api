@@ -61,6 +61,14 @@ export interface ArrayExpr extends ArrayBounds {
   item: Expr;
 }
 
+interface Untyped {
+  kind: "untyped";
+  text: Expr;
+  number: Expr;
+  array: Expr;
+  object: Expr;
+}
+
 // Only the TypeScript projection limits how many repeated items to spell out.
 export function tupleLength({ prefix, min, max }: ArrayExpr) {
   const limit = Math.max(128, prefix.length);
@@ -77,6 +85,7 @@ export type Expr =
   | { kind: "literal"; value: JsonValue; docs?: string; int64?: boolean }
   | { kind: "ref"; id: string }
   | { kind: "mapped"; id?: string; wire: Scalar }
+  | Untyped
   | ArrayExpr
   | { kind: "object"; fields: Field[]; index?: Expr; additional?: Expr }
   | { kind: "union" | "intersection" | "oneOf"; members: Expr[] };
@@ -117,6 +126,32 @@ export const annotation = (value: JsonValue | undefined): string => {
 
 export const literal = (value: JsonValue): Expr => ({ kind: "literal", value });
 
+const anyObject: Expr = { kind: "object", fields: [], index: "unknown" };
+const anyArray: Expr = { kind: "array", min: 0, prefix: [], item: "unknown" };
+
+export function alternatives(
+  type: Untyped,
+  traversal: Traversal = "all"
+): Expr[] {
+  let { object } = type;
+
+  if (object === "unknown") {
+    object = anyObject;
+  } else if (traversal === "types" && type.array !== "unknown") {
+    // Arrays can structurally match an object with a length property.
+    object = intersect([object, anyObject]);
+  }
+
+  return [
+    literal(null),
+    "boolean",
+    type.text,
+    type.number,
+    type.array === "unknown" ? anyArray : type.array,
+    object,
+  ];
+}
+
 export const union = (expressions: Expr[]): Expr => {
   const members = expressions.filter((value) => value !== "never");
 
@@ -132,7 +167,9 @@ export const union = (expressions: Expr[]): Expr => {
 };
 
 export const intersect = (expressions: Expr[]): Expr => {
-  const members = expressions.filter((value) => value !== "unknown");
+  const members = [...new Set(expressions)].filter(
+    (value) => value !== "unknown"
+  );
 
   if (members.includes("never")) {
     return "never";
@@ -140,6 +177,29 @@ export const intersect = (expressions: Expr[]): Expr => {
 
   if (members.length < 2) {
     return members[0] ?? "unknown";
+  }
+
+  // Intersect matching JSON types once. Distributing a six-way union per
+  // untyped allOf member quickly exceeds TypeScript's union size limit.
+  const untyped = members.filter(
+    (part): part is Untyped => !isString(part) && part.kind === "untyped"
+  );
+
+  if (untyped.length > 1) {
+    const rest = members.filter(
+      (part) => isString(part) || part.kind !== "untyped"
+    );
+
+    return intersect([
+      ...rest,
+      {
+        kind: "untyped",
+        text: intersect(untyped.map((part) => part.text)),
+        number: intersect(untyped.map((part) => part.number)),
+        array: intersect(untyped.map((part) => part.array)),
+        object: intersect(untyped.map((part) => part.object)),
+      },
+    ]);
   }
 
   return { kind: "intersection", members };
@@ -199,6 +259,10 @@ export function references(
     case "intersection":
     case "union": {
       return expr.members.flatMap(visit);
+    }
+
+    case "untyped": {
+      return alternatives(expr, traversal).flatMap(visit);
     }
 
     case "object":

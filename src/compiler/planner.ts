@@ -9,7 +9,7 @@ import type {
   Report,
 } from "../ir.ts";
 import type { Composition } from "./composition.ts";
-import { composition } from "./composition.ts";
+import { composition, containerHint } from "./composition.ts";
 import { invalidPattern, withChecks } from "./constraints.ts";
 import type { Context } from "./containers.ts";
 import { arrayType, objectType, untypedArrayBounds } from "./containers.ts";
@@ -135,6 +135,35 @@ const intersectBranches = (members: Expr[]) => {
 
   return intersect([...unique.values()]);
 };
+
+function untypedContainer(context: Context): Expr {
+  const { rules, schema } = context;
+
+  if (rules?.container === "object") {
+    return objectType(context);
+  }
+
+  if (rules?.container === "array") {
+    return arrayType(context);
+  }
+
+  const array = ["items", "prefixItems", "minItems", "maxItems"].some(
+    (key) => schema[key] !== undefined
+  );
+
+  return {
+    kind: "untyped",
+    text: withChecks("string", context, "string"),
+    number: withChecks(
+      rules?.int64 === true ? "int64" : "number",
+      context,
+      "number"
+    ),
+    array: array ? arrayType(context) : "unknown",
+    object:
+      containerHint(schema) === "object" ? objectType(context) : "unknown",
+  };
+}
 
 const compose = (
   { graph, node, schema, lower, warn }: Context,
@@ -314,6 +343,27 @@ export class Planner {
       return model;
     }
 
+    const { container } = rules;
+
+    const standalone =
+      !rules.int64 && !rules.projectKeys && !rules.children.size;
+
+    if (standalone && (container === "object" || container === "array")) {
+      if (!isRecord(target.value) || target.value["type"] !== undefined) {
+        return model;
+      }
+
+      // An enclosing type can narrow the same target at many use sites.
+      // Share one declaration while keeping sibling constraints at each site.
+      return this.declare(
+        { ...target, value: { ...target.value, type: container } },
+        `${name}Projected`,
+        "model",
+        wire,
+        `${target.id}\0${wire}\0${container}`
+      );
+    }
+
     const id = `${target.id}\0${wire}\0${rules.key}`;
     const projected = rules.projections.get(id);
 
@@ -405,10 +455,6 @@ export class Planner {
 
       const types = inferredType(schema);
 
-      if (types.length > 0) {
-        parts.push(union(types.map((type) => this.scalar(context, type))));
-      }
-
       if (!types.length) {
         // Untyped constraints apply only to values of the corresponding JSON type.
         parts.push(
@@ -416,6 +462,10 @@ export class Planner {
           withChecks("unknown", context, "number"),
           untypedArrayBounds(schema)
         );
+      } else if (graph.dialect === "3.1" && schema["type"] === undefined) {
+        parts.push(untypedContainer(context));
+      } else {
+        parts.push(union(types.map((type) => this.scalar(context, type))));
       }
     }
 

@@ -44,6 +44,21 @@ function int64Type(layers: Iterable<{ schema: Raw }>) {
 export const usesInt64 = (graph: Graph, root: NodeRef) =>
   int64Type(conjuncts(graph, root));
 
+export function containerHint(schema: Raw) {
+  if (
+    schema["properties"] !== undefined ||
+    schema["additionalProperties"] !== undefined ||
+    schema["propertyNames"] !== undefined ||
+    list(schema["required"]).length
+  ) {
+    return "object";
+  }
+
+  return schema["items"] !== undefined || schema["prefixItems"] !== undefined
+    ? "array"
+    : undefined;
+}
+
 export const remainingItems = Symbol("items");
 export const otherProperties = Symbol("additionalProperties");
 
@@ -57,6 +72,8 @@ export interface Composition {
   key: string;
   sharedTargets: Set<string>;
   int64: boolean;
+  projectKeys: boolean;
+  container: "array" | "object" | "mixed" | undefined;
   declared: Set<string>;
   required: Set<string>;
   hidden: Set<string>;
@@ -90,6 +107,46 @@ function hasSiblings(graph: Graph, schema: Raw) {
 interface Layer {
   node: NodeRef;
   schema: Raw;
+}
+
+function containerScope(
+  graph: Graph,
+  layers: Layer[]
+): Composition["container"] {
+  if (graph.dialect !== "3.1") {
+    return undefined;
+  }
+
+  let container: Composition["container"];
+  let untyped = 0;
+
+  for (const { schema } of layers) {
+    const { type } = schema;
+
+    if (type === "object" || type === "array") {
+      container = type;
+    } else if (type === undefined && containerHint(schema) !== undefined) {
+      untyped += 1;
+    }
+  }
+
+  if (!untyped) {
+    return undefined;
+  }
+
+  if (container || untyped === 1) {
+    return container;
+  }
+
+  // Inline constraints are already available to intersect. Only multiple
+  // referenced branches need projecting to expose their per-type constraints.
+  const references = layers.flatMap(({ schema }) =>
+    list(schema["allOf"]).filter(
+      (part) => isRecord(part) && isString(part["$ref"])
+    )
+  );
+
+  return references.length > 1 ? "mixed" : undefined;
 }
 
 function sharedTargets(graph: Graph, layers: Layer[]) {
@@ -208,13 +265,14 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
     rules: {
       sharedTargets: sharedTargets(graph, layers),
       int64: int64Type(layers),
+      projectKeys,
+      container: containerScope(graph, layers),
       declared: new Set(properties.keys()),
       prefixLength: prefix.length,
       required,
       hidden: excluded,
     },
     groups: childGroups(graph, layers, properties, prefix),
-    projectKeys,
   };
 }
 
@@ -265,11 +323,7 @@ export function composition(
       return known;
     }
 
-    const { rules, groups, projectKeys } = collect(
-      graph,
-      [...layers.values()],
-      direction
-    );
+    const { rules, groups } = collect(graph, [...layers.values()], direction);
 
     const result: Composition = {
       ...rules,
@@ -280,7 +334,7 @@ export function composition(
 
     scopes.set(key, result);
 
-    if (rules.int64 || projectKeys) {
+    if (rules.int64 || rules.projectKeys || rules.container !== undefined) {
       needed.add(result);
     }
 
