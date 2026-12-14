@@ -380,6 +380,53 @@ describe("generated request and response constraints", () => {
     }
   );
 
+  it("allows omitted tuple suffixes but rejects undefined prefix entries", async () => {
+    const prefixItems = [string, { type: ["boolean", "null"] }];
+
+    const schemas = {
+      Closed: { type: "array", prefixItems, items: false },
+      Open: { prefixItems },
+      Rest: {
+        type: "array",
+        prefixItems,
+        minItems: 1,
+        items: { type: "integer" },
+      },
+    };
+
+    const source = doc({
+      openapi: "3.1.1",
+      paths: {},
+      components: { schemas },
+    });
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source }), { directory });
+
+    const { ClosedSchema, OpenSchema, RestSchema } = await vi.importActual<{
+      ClosedSchema: z.ZodMiniType;
+      OpenSchema: z.ZodMiniType;
+      RestSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const sparse: boolean[] = [];
+    sparse[1] = true;
+
+    for (const schema of [ClosedSchema, OpenSchema, RestSchema]) {
+      expect(schema.safeParse(["x"]).success).toBeTruthy();
+      expect(schema.safeParse(["x", null]).success).toBeTruthy();
+      expect(schema.safeParse([undefined, true]).success).toBeFalsy();
+      expect(schema.safeParse(sparse).success).toBeFalsy();
+      expect(schema.safeParse(["x", undefined]).success).toBeFalsy();
+    }
+
+    expect(ClosedSchema.safeParse([]).success).toBeTruthy();
+    expect(ClosedSchema.safeParse(["x", true, 1]).success).toBeFalsy();
+    expect(RestSchema.safeParse([]).success).toBeFalsy();
+    expect(RestSchema.safeParse(["x", true, 1]).success).toBeTruthy();
+    expect(RestSchema.safeParse(["x", undefined, 1]).success).toBeFalsy();
+  });
+
   it("shares overlapping anyOf references without losing unique branches or oneOf matches", async () => {
     const integer = { type: "integer", format: "int64" };
 
