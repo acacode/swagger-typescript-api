@@ -53,15 +53,12 @@ export const createCompiler = (
       let wire: Wire = "json";
 
       if (media?.binary === true) {
-        wire = "binary";
+        wire = isOpaqueBinary(model.graph, node) ? "opaque" : "binary";
       } else if (media && planner.media.plans.has(media)) {
         wire = "form";
       }
 
-      const expr =
-        wire === "binary" && isOpaqueBinary(model.graph, node)
-          ? "Blob"
-          : planner.lower(node, direction, hint, wire);
+      const expr = planner.lower(node, direction, hint, wire);
 
       if (options.client && expr !== "unknown") {
         roots.push({ site: media ?? node, direction, expr });

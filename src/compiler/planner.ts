@@ -86,6 +86,11 @@ const literalUnion = (members: Member[]): Expr =>
     }))
   );
 
+const binaryWire = (wire: Wire) => wire === "binary" || wire === "opaque";
+
+const nullable = ({ graph, schema }: Context, result: Expr): Expr =>
+  legacyNullable(graph, schema) ? union([result, literal(null)]) : result;
+
 const constraints = [
   "pattern",
   "minimum",
@@ -234,13 +239,14 @@ export class Planner {
     wire: Wire = "json",
     projection?: string
   ): Expr {
+    const binary = binaryWire(wire);
+
     const split =
-      wire === "binary" ||
-      (wire !== "json" && this.media.projected.has(node.id));
+      binary || (wire !== "json" && this.media.projected.has(node.id));
 
     const suffix = split ? `:${wire}` : "";
     const id = projection ?? `${node.id}\0${role}${suffix}`;
-    const label = wire === "binary" ? "Binary" : "Multipart";
+    const label = binary ? "Binary" : "Multipart";
     const suggested = modelName(split ? `${name}${label}` : name);
 
     if (!this.pending.has(id)) {
@@ -280,11 +286,11 @@ export class Planner {
 
     switch (type) {
       case "object": {
-        return objectType(context);
+        return context.wire === "opaque" ? "Blob" : objectType(context);
       }
 
       case "array": {
-        return arrayType(context);
+        return context.wire === "opaque" ? "Blob" : arrayType(context);
       }
 
       case "null": {
@@ -308,11 +314,11 @@ export class Planner {
           format
         );
 
-        if (numeric) {
+        const wire = isString(scalar) ? scalar : scalar.wire;
+
+        if (numeric && wire !== "Blob") {
           return withChecks(scalar, context, "number");
         }
-
-        const wire = isString(scalar) ? scalar : scalar.wire;
 
         return wire === "string"
           ? withChecks(scalar, context, "string")
@@ -459,6 +465,21 @@ export class Planner {
     return members;
   }
 
+  private opaqueBody(context: WireContext, reference?: Expr): Expr {
+    const parts = compose(context, false);
+    const types = inferredType(context.schema);
+
+    if (reference !== undefined) {
+      parts.push(reference);
+    }
+
+    if (types.length) {
+      parts.push(union(types.map((type) => this.scalar(context, type))));
+    }
+
+    return nullable(context, parts.length ? intersect(parts) : "Blob");
+  }
+
   private body(context: WireContext, base: boolean, reference?: Expr): Expr {
     const { node, schema, graph, warn } = context;
 
@@ -508,9 +529,7 @@ export class Planner {
       return result;
     }
 
-    const type = legacyNullable(graph, schema)
-      ? union([result, literal(null)])
-      : result;
+    const type = nullable(context, result);
 
     if (schema["not"] === undefined || schema["not"] === false) {
       return type;
@@ -551,7 +570,7 @@ export class Planner {
       return "Blob";
     }
 
-    const unconstrained = wire === "binary" ? "Blob" : "unknown";
+    const unconstrained = binaryWire(wire) ? "Blob" : "unknown";
 
     if (!isRecord(schema)) {
       return schema === false ? "never" : unconstrained;
@@ -560,7 +579,11 @@ export class Planner {
     const { graph } = this.model;
 
     const ref = schema["$ref"];
-    const rules = inheritedRules ?? composition(graph, node, schema, direction);
+
+    const rules =
+      wire === "opaque"
+        ? undefined
+        : (inheritedRules ?? composition(graph, node, schema, direction));
 
     const reference = isString(ref)
       ? this.reference(node, ref, parent, wire, direction, rules)
@@ -568,28 +591,6 @@ export class Planner {
 
     if (reference !== undefined && graph.dialect !== "3.1") {
       return reference;
-    }
-
-    this.declareDiscriminatorTargets(node, schema);
-
-    if (acceptsAll(schema["not"])) {
-      return "never";
-    }
-
-    const unsupported = constraints.filter(
-      (key) => schema[key] !== undefined && schema[key] !== false
-    );
-
-    if (unsupported.length > 0) {
-      this.warn(node, `TypeScript cannot enforce ${unsupported.join(", ")}.`);
-    }
-
-    if (
-      role === undefined &&
-      rules?.int64 !== true &&
-      enumerationOf(graph, node)
-    ) {
-      return this.declare(node, `${hint}Enum`, "enum");
     }
 
     const context: WireContext = {
@@ -614,6 +615,32 @@ export class Planner {
         ),
     };
 
+    if (wire === "opaque") {
+      return this.opaqueBody(context, reference);
+    }
+
+    this.declareDiscriminatorTargets(node, schema);
+
+    if (acceptsAll(schema["not"])) {
+      return "never";
+    }
+
+    const unsupported = constraints.filter(
+      (key) => schema[key] !== undefined && schema[key] !== false
+    );
+
+    if (unsupported.length > 0) {
+      this.warn(node, `TypeScript cannot enforce ${unsupported.join(", ")}.`);
+    }
+
+    if (
+      role === undefined &&
+      rules?.int64 !== true &&
+      enumerationOf(graph, node)
+    ) {
+      return this.declare(node, `${hint}Enum`, "enum");
+    }
+
     const result = this.body(context, role === "base", reference);
 
     return result === "unknown" ? unconstrained : result;
@@ -625,7 +652,9 @@ export class Planner {
     // New external targets and extracted enums are interned while draining this queue.
     for (const [id, pending] of this.pending) {
       const { node, suggested, role, wire } = pending;
-      const enumeration = enumerationOf(this.model.graph, node);
+
+      const enumeration =
+        wire === "opaque" ? undefined : enumerationOf(this.model.graph, node);
 
       declarations.push({
         ...pending,
