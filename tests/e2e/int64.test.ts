@@ -103,6 +103,17 @@ const source = doc({
             items: { anyOf: alternatives.toReversed() },
           },
           unrestricted: { anyOf: [true, id] },
+          constrained: {
+            ...positive,
+            anyOf: [positive, id],
+          },
+          records: {
+            type: "array",
+            items: {
+              ...positiveEntry,
+              anyOf: [true, { properties: { id, total: id } }],
+            },
+          },
           opposing: {
             anyOf: [
               { ...entry, properties: { id, count: positive } },
@@ -259,6 +270,28 @@ describe("Signed int64 wire values (#687)", () => {
     await expect(save({ path: { id: 1n }, body })).resolves.toMatchObject({
       body: { kind: "decoded", data: body },
     });
+  });
+
+  it("respects sibling integer constraints when anyOf also matches int64", async () => {
+    const { BatchSchema, createClient } = await generate();
+    const client = createClient({
+      baseUrl: "https://api.example",
+      fetch: async () =>
+        json(
+          '{"ids":[],"constrained":42,"records":[{"id":1,"total":9223372036854775807}]}'
+        ),
+    });
+    const { body } = await client.batches.save({
+      path: { id: 1n },
+      body: { ids: [] },
+    });
+    const data = { ids: [], constrained: 42, records: [{ id: 1, total: max }] };
+    expect(body).toStrictEqual({
+      kind: "decoded",
+      contentType: "application/json",
+      data,
+    });
+    expect(BatchSchema.parse(data)).toStrictEqual(data);
   });
 
   it("keeps a valid anyOf representation when conversions conflict", async () => {
