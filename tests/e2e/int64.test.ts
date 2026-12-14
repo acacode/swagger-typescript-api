@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
+import type * as z from "zod/mini";
 
 import { generateApi, writeFiles } from "../../src/index.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/fetch.ts";
@@ -40,11 +41,24 @@ const source = doc({
   components: {
     schemas: {
       Id: int64,
+      Entry: {
+        allOf: [
+          { properties: { id } },
+          { properties: { id: { minimum: 0 }, label: { type: "string" } } },
+        ],
+      },
       Batch: {
         type: "object",
         required: ["ids"],
         properties: {
           ids,
+          entry: { $ref: "#/components/schemas/Entry" },
+          even: {
+            allOf: [
+              { items: { properties: { id: { multipleOf: 2 } } } },
+              { items: { properties: { id } } },
+            ],
+          },
           count: { type: "integer" },
           date: { type: "string", format: "date-time" },
           total: { type: "number", format: "int64" },
@@ -74,14 +88,19 @@ interface Client {
   };
 }
 
-async function create(fetch: typeof globalThis.fetch) {
+async function generate() {
   const directory = await temporaryClientDirectory();
   const result = await pets({ source });
   await writeFiles(result, { directory });
 
-  const { createClient } = await vi.importActual<{
+  return await vi.importActual<{
+    EntrySchema: z.ZodMiniType;
     createClient: (options: ClientOptions) => Client;
   }>(pathToFileURL(join(directory, "index.ts")).href);
+}
+
+async function create(fetch: typeof globalThis.fetch) {
+  const { createClient } = await generate();
 
   return createClient({ baseUrl: "https://api.example", fetch }).batches.save;
 }
@@ -90,6 +109,48 @@ const json = (text: string) =>
   new Response(text, { headers: { "content-type": "application/json" } });
 
 describe("Signed int64 wire values (#687)", () => {
+  it("combines int64 fields with constraints from other object branches", async () => {
+    const { EntrySchema } = await generate();
+    expect(
+      EntrySchema.parse({ id: 1, label: "ok", extra: true })
+    ).toStrictEqual({
+      id: 1n,
+      label: "ok",
+      extra: true,
+    });
+    expect(EntrySchema.safeParse({ id: -1 }).success).toBeFalsy();
+    expect(EntrySchema.safeParse({ id: 1, label: false }).success).toBeFalsy();
+  });
+
+  it("validates overlapping int64 conversions in requests and responses without rounding", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        json('{"ids":[],"entry":{"id":1},"even":[{"id":9223372036854775806}]}')
+      );
+
+    const save = await create(fetch);
+    const path = { id: 1n };
+    const body = { ids: [], entry: { id: 1n }, even: [{ id: max - 1n }] };
+    await expect(
+      save({ path, body: { ids: [], entry: { id: -1n } } })
+    ).rejects.toThrow("Invalid request body");
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+
+    for (const response of [
+      '{"ids":[],"entry":{"id":-1}}',
+      '{"ids":[],"even":[{"id":9223372036854775807}]}',
+    ]) {
+      fetch.mockResolvedValueOnce(json(response));
+      await expect(save({ path, body })).resolves.toMatchObject({
+        body: { kind: "invalid" },
+      });
+    }
+  });
+
   it("uses bigint throughout the generated contracts and client", async () => {
     const diagnostics = await consumerDiagnostics(
       await pets({ source }),
