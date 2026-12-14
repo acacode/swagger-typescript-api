@@ -5,18 +5,18 @@ description: Check changes to JSON Schema object evaluation, generated Fetch exc
 
 # Client conformance
 
-Last checked against `e59825cb8ada933c3660e2e3cbeee779e571280c`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
+Last checked against `5ece0b56cc052eeff401ba85d6d75eacb7e0527a`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff e59825cb8ada933c3660e2e3cbeee779e571280c -- src spec tests/conformance tests/exhaustive package.json bun.lock mise.toml .gitmodules vendor/json-schema-test-suite
+git diff 5ece0b56cc052eeff401ba85d6d75eacb7e0527a -- src spec tests/conformance tests/exhaustive package.json bun.lock mise.toml .gitmodules vendor/json-schema-test-suite
 ```
 
 ## Coverage
 
 | Model and observation | Code to compare | Promise and consequence of a failure |
 | --- | --- | --- |
-| `spec/objects.spock` and `tests/conformance/objects.test.ts` | `Planner.lower` in `src/compiler/planner.ts`, `compilePatterns` and `remainingProperties` in `src/compiler/containers.ts`, `fieldValidator` and `objectValidator` in `src/compiler/validators.ts`, `patternProperties`, `anyOfSchema` and `unevaluatedProperties` in `src/runtime/fetch.ts` | A required key must exist, every matching rule applies and only successful branches contribute evaluated keys. A failed branch could otherwise admit an unexpected property. |
+| `spec/objects.spock` and `tests/conformance/objects.ts` | `Planner.lower` in `src/compiler/planner.ts`, `compilePatterns` and `remainingProperties` in `src/compiler/containers.ts`, `fieldValidator` and `objectValidator` in `src/compiler/validators.ts`, `patternProperties`, `anyOfSchema` and `unevaluatedProperties` in `src/runtime/fetch.ts` | A required key must exist, every matching rule applies and only successful branches in the current parse contribute evaluated keys. A failed branch or a previous parse could otherwise admit an unexpected property. |
 | `spec/exchange.spock` and `tests/conformance/exchange.test.ts` | `request`, `requestBody`, `authorizeRequest` and `decodeResponse` in `src/runtime/fetch.ts` and the generated operation in `src/emit/operations.ts` | The client rejects invalid bodies before invoking hooks, sends exact integers and matches a response by status before range or default. A violation could invoke credentials for an invalid call or misreport an error as valid data. |
 | `spec/publication.spock` and `tests/conformance/publication.ts` | `fileId`, `readManifest`, `prepare`, `publish` and `writeFiles` in `src/api/writer.ts` | The manifest and the write report must agree with disk after an interruption. A retry must protect a replacement file, even one with identical bytes. A stale ownership claim can delete user work. |
 
@@ -25,9 +25,10 @@ git diff e59825cb8ada933c3660e2e3cbeee779e571280c -- src spec tests/conformance 
 Use `git submodule update --init`, `mise install` and `bun install --frozen-lockfile` in a new checkout. Run `mise run conformance`. The task installs Z3. Tool versions are pinned in `mise.toml` and `package.json`.
 
 - `bun run test:models` with Z3 on `PATH` checks formatting, explores the three finite state spaces and proves safety by induction. Inspect the summaries for all three models and any unchecked or unknown obligations.
-- `bun run test tests/conformance` checks concrete observations against `spock types` and `spock trace` through Vitest. Preserve full states and explicit option tags in `tests/conformance/trace.ts`. A null observation is a wildcard. The 405 object states cover four keys, representative values and three additional-property policies. The 85 HTTP states and 201 transitions cover the two signed 64-bit limits, one overflow, cookie credentials, two header values and three statuses.
+- `bun run test tests/conformance` checks concrete observations against `spock types` and `spock trace` through Vitest. Preserve full states and explicit option tags in `tests/conformance/trace.ts`. A null observation is a wildcard. Run all 405 object states with both frozen inputs and a reused object. The 85 HTTP states and 201 transitions cover the two signed 64-bit limits, one overflow, cookie credentials, two header values and three statuses.
 - `bun run test:tear` generates file histories. On failure, prefix the printed replay command with `bun run` and append `--twice`. Add the reduced steps to `tests/conformance/publication.test.ts`.
-- Run `bun run test:exhaustive` when changing publication or its observer. The test in `tests/exhaustive/publication.test.ts` checks all 10,224 transitions from 639 observed states, using one shortest history per state. A publish action observes one call with a possible failure before a manifest rename, file installation or stale-file removal. The model assumes one writer, two paths and fresh replacement identities. It excludes concurrent edits, aliases, identity reuse and failures inside an individual filesystem operation.
+- Run `bun run test:exhaustive` after changing object evaluation, file publication or either observer. The object test in `tests/exhaustive/objects.test.ts` reuses the input across 164,025 ordered pairs. Check for stale keys when a property changes from valid to invalid.
+- The test in `tests/exhaustive/publication.test.ts` checks all 10,224 transitions from 639 observed states, using one shortest history per state. A publish action observes one call with a possible failure before a manifest rename, file installation or stale-file removal. The model assumes one writer, two paths and fresh replacement identities. It excludes concurrent edits, aliases, identity reuse and failures inside an individual filesystem operation.
 
 ## Investigate a counterexample
 
