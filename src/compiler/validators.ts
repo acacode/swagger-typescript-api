@@ -147,7 +147,7 @@ function arrayValidator(
 function objectValidator(
   expr: Extract<Expr, { kind: "object" }>,
   emit: (expr: Expr) => string,
-  reference: (expr: Expr) => string
+  { reference, features }: ValidatorContext
 ) {
   const fields = expr.fields.map(({ name, required, type }) => ({
     name,
@@ -156,6 +156,10 @@ function objectValidator(
   }));
 
   if (expr.patterns) {
+    if (expr.patterns.length > 1) {
+      features.add("sharedInt64");
+    }
+
     const patterns = expr.patterns.map(
       ({ source, type }) =>
         `[new RegExp(${JSON.stringify(source)}, "u"), ${reference(type)}]`
@@ -191,11 +195,13 @@ function numericValidator(integer: boolean, rules: NumberRule[] = []) {
 function checked(
   expr: Extract<Expr, { kind: "checked" }>,
   emit: (expr: Expr) => string,
-  reference: (expr: Expr) => string
+  { reference, features }: ValidatorContext
 ) {
   const { constraint, type } = expr;
 
   if (constraint.kind === "shareRequiredInt64") {
+    features.add("sharedInt64");
+
     return `shareRequiredInt64(${emit(type)})`;
   }
 
@@ -212,6 +218,8 @@ function checked(
   }
 
   if (constraint.kind === "unevaluatedProperties") {
+    features.add("collectProperties");
+
     return `unevaluatedProperties(${emit(type)}, ${reference(constraint.schema)})`;
   }
 
@@ -264,7 +272,7 @@ interface ValidatorContext {
   reference: (expr: Expr) => string;
   inclusive: (members: Expr[]) => Expr[];
   int64: Int64Validator;
-  collectProperties: () => void;
+  features: Set<"int64" | "collectProperties" | "sharedInt64">;
 }
 
 function scalar(expr: Extract<Expr, string>, int64: Int64Validator) {
@@ -294,11 +302,7 @@ function schema(expr: Expr, context: ValidatorContext): string {
 
   switch (expr.kind) {
     case "checked": {
-      if (expr.constraint.kind === "unevaluatedProperties") {
-        context.collectProperties();
-      }
-
-      return checked(expr, emit, reference);
+      return checked(expr, emit, context);
     }
 
     case "ref": {
@@ -320,7 +324,7 @@ function schema(expr: Expr, context: ValidatorContext): string {
     }
 
     case "object": {
-      const object = objectValidator(expr, emit, reference);
+      const object = objectValidator(expr, emit, context);
 
       const ignored = expr.fields
         .filter((field) => field.evaluated === false)
@@ -512,15 +516,10 @@ export function emitValidators(
 
   const exposed = new Set([...refs.input.values(), ...refs.output.values()]);
   const declarations: string[] = [];
-  let preserveIntegers = false;
-  let collectProperties = false;
-
-  const collect = () => {
-    collectProperties = true;
-  };
+  const features: ValidatorContext["features"] = new Set();
 
   const int64: Int64Validator = (validator) => {
-    preserveIntegers = true;
+    features.add("int64");
 
     return `z.pipe(z.transform(JsonNumber.int64), ${validator})`;
   };
@@ -533,7 +532,7 @@ export function emitValidators(
     const context = {
       reference,
       int64,
-      collectProperties: collect,
+      features,
       inclusive: (members: Expr[]) => inclusiveBranches(members, direction),
     };
 
@@ -565,12 +564,8 @@ export function emitValidators(
     imports.push(`import { ${[...enums].join(", ")} } from "./contracts.ts";`);
   }
 
-  if (preserveIntegers) {
-    declarations.unshift("validation.int64 = true;");
-  }
-
-  if (collectProperties) {
-    declarations.unshift("validation.collectProperties = true;");
+  for (const feature of features) {
+    declarations.unshift(`validation.${feature} = true;`);
   }
 
   return { lookup, named, imports, source: declarations.join("\n") };

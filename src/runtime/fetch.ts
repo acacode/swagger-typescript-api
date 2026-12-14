@@ -189,7 +189,11 @@ function parseValue<T>(
   return z.NEVER;
 }
 
-const validation = { int64: false, collectProperties: false };
+const validation = {
+  int64: false,
+  collectProperties: false,
+  sharedInt64: false,
+};
 
 export function jsonDecimalRatio(value: number) {
   const [decimal = "", exponent = "0"] = String(value).split("e");
@@ -312,11 +316,14 @@ class JsonNumber {
     });
   }
 
-  static number<T>(value: T) {
-    return value instanceof JsonNumber ? value.value : value;
-  }
+  static readonly number = <T>(value: T) =>
+    value instanceof JsonNumber ? value.value : value;
 
   static numeric(ordinary: z.ZodMiniType, exact?: z.ZodMiniType) {
+    if (!validation.int64 || !validation.sharedInt64) {
+      return z.pipe(z.transform(JsonNumber.number), ordinary);
+    }
+
     return z.transform((value, context) => {
       if (value instanceof JsonNumber && value.shared !== undefined) {
         return exact ? parseValue(exact, value.shared, context) : value.shared;
