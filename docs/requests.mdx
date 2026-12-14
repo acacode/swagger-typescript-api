@@ -118,7 +118,9 @@ await client.files.upload({
 });
 ```
 
-Both files use the name `images`. The `metadata` part has type `application/json`. Declare files as separate fields. JSON cannot contain a `Blob`. To embed bytes in a JSON object, declare an encoded string and supply the encoded text.
+Both files use the name `images`. The `metadata` part has type `application/json`. Identify it by name and media type on the server. Fetch may omit `filename` or send `filename=""` for this part.
+
+Declare files as separate fields. JSON cannot contain a `Blob`. To embed bytes in a JSON object, declare an encoded string and supply the encoded text.
 
 | Specification | Raw file schema | Arrays |
 | --- | --- | --- |
