@@ -1232,38 +1232,6 @@ const namedParameters = (
   return [[name, items.join(delimiter(style, location === "formData"))]];
 };
 
-function formField(field: WireField, encoding?: FormEncodings[string]) {
-  const [name, value] = field;
-
-  if (value === undefined) {
-    return [];
-  }
-
-  if (encoding === "json") {
-    return [`${encodeValue(name)}=${encodeValue(stringifyJson(value))}`];
-  }
-
-  if (isRecord(encoding)) {
-    return namedParameters({ ...encoding, in: "formData" }, field).map(
-      ([key, item]) =>
-        `${encodeValue(key)}=${encodeParameter(item, encoding.allowReserved)}`
-    );
-  }
-
-  const fields = expandField(field);
-
-  if (
-    encoding === "text" &&
-    fields.some(([, item]) => isRecord(item) || Array.isArray(item))
-  ) {
-    throw new TypeError(`Expected text for form field ${name}`);
-  }
-
-  return textFields(fields, true).map(
-    ([key, item]) => `${encodeValue(key)}=${encodeValue(item)}`
-  );
-}
-
 const appendPath = (url: URL, path: string) => {
   const suffix = path.replace(/^\//u, "").replaceAll("\\", "%5C");
 
@@ -1633,18 +1601,112 @@ function appendFile(
   }
 }
 
+function formJson(value: WireField[1]) {
+  const text = requestJson(value, undefined, "request body");
+
+  return { text, value: parseJson(text) };
+}
+
+function formField(field: WireField, encoding?: FormEncodings[string] | Part) {
+  const [name, value] = field;
+  const pairs: [string, string][] = [];
+
+  if (encoding === "json") {
+    const json = formJson(value);
+
+    pairs.push([name, json.text]);
+
+    return { pairs, value: json.value };
+  }
+
+  const styled = isRecord(encoding);
+  const isObject = styled && isRecord(value);
+
+  const entries: WireField[] = isObject
+    ? Object.entries(value)
+    : expandField(field);
+
+  const projected: WireField[] = [];
+
+  for (const [key, item] of entries) {
+    if (item === undefined) {
+      continue;
+    }
+
+    if (isRecord(item) || Array.isArray(item)) {
+      if (encoding === "text" || (styled && "kind" in encoding)) {
+        throw new TypeError(`Expected text for form field ${name}`);
+      }
+
+      const json = formJson(item);
+      pairs.push([key, json.text]);
+      projected.push([key, json.value]);
+    } else {
+      pairs.push(textField([key, item]));
+      projected.push([key, item]);
+    }
+  }
+
+  const rebuild = (items: WireField[]) => {
+    if (isObject) {
+      return Object.fromEntries(items);
+    }
+
+    return Array.isArray(value) ? items.map(([, item]) => item) : items[0]?.[1];
+  };
+
+  return {
+    pairs: styled
+      ? namedParameters({ ...encoding, in: "formData" }, [name, rebuild(pairs)])
+      : pairs,
+    value: rebuild(projected),
+  };
+}
+
+function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
+  const encoded: string[] = [];
+  const projected: WireField[] = [];
+
+  for (const field of fields) {
+    const [name, value] = field;
+    const encoding = ownValue(encodings, name);
+
+    if (value === undefined || (value === null && encoding !== "json")) {
+      continue;
+    }
+
+    const result = formField(field, encoding);
+
+    if (result.pairs.length) {
+      projected.push([name, result.value]);
+    }
+
+    for (const [key, text] of result.pairs) {
+      const item = encodeParameter(
+        text,
+        isRecord(encoding) && encoding.allowReserved
+      );
+
+      encoded.push(`${encodeValue(key)}=${item}`);
+    }
+  }
+
+  return { body: encoded.join("&"), projected };
+}
+
 function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
   if (value instanceof Blob && (!part || part.kind === "binary")) {
     appendFile(form, name, value, part?.contentTypes);
 
-    return;
+    return value;
   }
 
   if (part?.kind === "json") {
     const type = part.contentTypes?.[0] ?? "application/json";
-    form.append(name, new Blob([stringifyJson(value)], { type }), "");
+    const json = formJson(value);
+    form.append(name, new Blob([json.text], { type }), "");
 
-    return;
+    return json.value;
   }
 
   if (!isString(value) && !(part && isTextScalar(value))) {
@@ -1659,6 +1721,8 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
   } else {
     form.append(name, text);
   }
+
+  return value;
 }
 
 function appendStyled(
@@ -1669,30 +1733,26 @@ function appendStyled(
 ) {
   const [name, value] = field;
 
-  const items =
-    isRecord(value) || Array.isArray(value) ? Object.values(value) : [value];
-
-  if (
-    value instanceof Blob ||
-    items.some((item) => item === null || Array.isArray(item) || isRecord(item))
-  ) {
+  if (value instanceof Blob) {
     throw new TypeError(`Expected flat multipart values for ${name}`);
   }
 
-  for (const [key, item] of namedParameters(
-    { ...part, in: "formData" },
-    field
-  )) {
+  const result = formField(field, part);
+
+  for (const [key, item] of result.pairs) {
     if (key !== name && (names.has(key) || form.has(key))) {
       throw new TypeError(`Conflicting multipart field ${key}`);
     }
 
     form.append(key, item);
   }
+
+  return result;
 }
 
 function multipartBody(plan: MultipartPlan, fields: WireField[]) {
   const form = new FormData();
+  const projected: WireField[] = [];
   const names = new Set(fields.map(([name]) => name));
 
   for (const field of fields) {
@@ -1705,7 +1765,11 @@ function multipartBody(plan: MultipartPlan, fields: WireField[]) {
     const part = partFor(plan, name);
 
     if (part?.style !== undefined) {
-      appendStyled(form, names, part, field);
+      const result = appendStyled(form, names, part, field);
+
+      if (result.pairs.length) {
+        projected.push([name, result.value]);
+      }
     } else if (part?.repeated === true) {
       if (!Array.isArray(value) || !value.length) {
         throw new TypeError(
@@ -1713,15 +1777,16 @@ function multipartBody(plan: MultipartPlan, fields: WireField[]) {
         );
       }
 
-      for (const item of value) {
-        appendValue(form, [name, item], part);
-      }
+      projected.push([
+        name,
+        Array.from(value, (item) => appendValue(form, [name, item], part)),
+      ]);
     } else {
-      appendValue(form, field, part);
+      projected.push([name, appendValue(form, field, part)]);
     }
   }
 
-  return form;
+  return { body: form, projected };
 }
 
 function decodePart(part: ParsedPart, field?: Part) {
@@ -1834,6 +1899,20 @@ const requestBody = (
   const label = "request body";
   validateInput(validator?.safeParse(body, jsonErrors), label);
 
+  // Validate the whole form so omitted fields and JSON conversions affect
+  // enclosing constraints as well as each field's own schema.
+  const checkedForm = (encoded: {
+    body: string | FormData;
+    projected: WireField[];
+  }) => {
+    validateInput(
+      validator?.safeParse(Object.fromEntries(encoded.projected), jsonErrors),
+      label
+    );
+
+    return encoded.body;
+  };
+
   if (media === multipart) {
     if (
       !form ||
@@ -1846,7 +1925,10 @@ const requestBody = (
       );
     }
 
-    return { type: null, body: multipartBody(form, Object.entries(body)) };
+    return {
+      type: null,
+      body: checkedForm(multipartBody(form, Object.entries(body))),
+    };
   }
 
   if (isJsonMediaType(media)) {
@@ -1854,24 +1936,10 @@ const requestBody = (
   }
 
   if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
-    const fields: WireField[] = Object.entries(body);
-
-    const included = fields.filter(
-      ([name, value]) => value !== null || ownValue(urlEncoded, name) === "json"
-    );
-
-    if (included.length !== fields.length) {
-      validateInput(
-        validator?.safeParse(Object.fromEntries(included), jsonErrors),
-        label
-      );
-    }
-
-    const encoded = included
-      .flatMap((field) => formField(field, ownValue(urlEncoded, field[0])))
-      .join("&");
-
-    return { type, body: encoded };
+    return {
+      type,
+      body: checkedForm(urlEncodedBody(Object.entries(body), urlEncoded)),
+    };
   }
 
   if (body instanceof Blob || isString(body)) {
