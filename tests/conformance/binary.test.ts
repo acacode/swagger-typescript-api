@@ -71,11 +71,11 @@ function api(openapi: string) {
   function operation(
     bound: string,
     place: Place,
-    schema: Raw,
+    schema: Raw | boolean | undefined,
     type = multipart
   ) {
     const id = `op${operations.length}`;
-    const content = { [type]: { schema } };
+    const content = { [type]: schema === undefined ? {} : { schema } };
     operations.push({ id, bound, place, type });
     paths[`/${id}`] = {
       post: {
@@ -107,6 +107,10 @@ function api(openapi: string) {
   add("Nonempty", { oneOf: [raw, empty] });
 
   if (modern) {
+    operation("Unbounded", "Body", undefined, octets);
+    operation("Unbounded", "Body", true, image);
+    operation("Unbounded", "Body", { description: "File" }, octets);
+    operation("Unbounded", "Body", { $ref: "#/components/schemas/Raw" }, image);
     add("Two", { $ref: "#/components/schemas/Raw", maxLength: 2 }, image);
     add("Two", { if: { maxLength: 1 }, else: ref });
     add("Zero", { if: false, ...branch("then", ref), else: empty });
@@ -170,16 +174,12 @@ function api(openapi: string) {
   return { operations, source };
 }
 
-type Payload = Blob | { v: Blob | Blob[] };
+type Payload<T = Blob> = T | { v: T | T[] };
 
-function payload(
-  { type, bound, place }: Operation,
-  bytes: Uint8Array<ArrayBuffer>
-): Payload {
-  const file = new File([bytes], filename, {
-    type: type === multipart ? octets : type,
-  });
-
+function payload<T extends Blob | string>(
+  { bound, place }: Operation,
+  file: T
+): Payload<T | Blob> {
   if (place === "Body") {
     return file;
   }
@@ -242,7 +242,10 @@ async function sent({ type, place, id }: Operation, request: Request) {
 type Reply = HttpCase<string, number, Decoded<string, Payload>>;
 
 type CreateClient = (options: ClientOptions) => {
-  files: Record<string, (input: { body: Payload }) => Promise<Reply>>;
+  files: Record<
+    string,
+    (input: { body: Payload<Blob | string> }) => Promise<Reply>
+  >;
 };
 
 async function result({ type, place }: Operation, reply: Reply) {
@@ -252,6 +255,8 @@ async function result({ type, place }: Operation, reply: Reply) {
   const { body } = reply;
 
   if (body.kind === "invalid") {
+    assert.nestedProperty(body, "cause.issues[0].code");
+
     return "Invalid";
   }
 
@@ -310,13 +315,23 @@ async function exchanges(
 
   assert.isDefined(send);
 
-  for (const [upload, bytes] of Object.entries(samples)) {
-    const body = payload(operation, bytes);
+  const type = operation.type === multipart ? octets : operation.type;
+
+  const file = (bytes: Uint8Array<ArrayBuffer>) =>
+    new File([bytes], filename, { type });
+
+  const files = Object.entries(samples).map(([name, bytes]) => ({
+    upload: { Bytes: name },
+    value: file(bytes),
+  }));
+
+  for (const { upload, value } of [...files, { upload: "Text", value: "é" }]) {
+    const body = payload(operation, value);
 
     for (const [download, reply] of Object.entries(samples)) {
       hooks.length = 0;
       requests.length = 0;
-      downloadBody = payload(operation, reply);
+      downloadBody = payload(operation, file(reply));
       const input = { bound, place, upload, download };
       let received: Reply | undefined;
 
@@ -325,6 +340,8 @@ async function exchanges(
         assert.isDefined(received);
       } catch (error) {
         assert.instanceOf(error, TypeError);
+        assert.strictEqual(error.message, "Invalid request body");
+        assert.nestedProperty(error, "cause.issues[0].code");
         assert.isEmpty(hooks);
       }
 
@@ -378,12 +395,14 @@ describe("OpenAPI raw binary maxLength", () => {
     }
   });
 
-  it("preserves a declared text upload under a conditional", async () => {
+  it("preserves declared text uploads through applicators", async () => {
     const text = { type: "string", maxLength: 1 };
 
     const schemas = [
       { if: true, ...branch("then", text) },
       { if: false, else: text },
+      { allOf: [{ const: "é" }] },
+      { anyOf: [{ enum: ["é"] }] },
     ];
 
     const send = await uploads(octets, schemas);
@@ -418,8 +437,8 @@ describe("OpenAPI raw binary maxLength", () => {
         await exchanges(trace, createClient, operation);
       }
 
-      expect(trace).toHaveLength(version === "3.0.4" ? 1281 : 2561);
-      await expect(checkAllTransitions("binary", trace)).resolves.toBe(512);
+      expect(trace).toHaveLength(version === "3.0.4" ? 1601 : 3361);
+      await expect(checkAllTransitions("binary", trace)).resolves.toBe(640);
     }
   );
 });

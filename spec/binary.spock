@@ -2,7 +2,8 @@
 // maxLength counts octets of each raw value, excluding MIME framing.
 // JSON Schema Core §10.2.1-2. Equivalent applicators select the same
 // sets of lengths. Under not, a zero upper bound excludes empty files.
-// Rejecting before authorisation and reporting invalid replies are client policy.
+// The client requires a Blob even when maxLength is absent. Rejecting
+// before authorisation and reporting invalid replies are client policy.
 type Bound =
     | Unbounded
     | Zero
@@ -21,10 +22,14 @@ type Sample =
     | Double
     | Triple
 
+type Upload =
+    | Bytes(Sample)
+    | Text
+
 struct Input {
     bound: Bound,
     place: Place,
-    upload: Sample,
+    upload: Upload,
     download: Sample,
 }
 
@@ -94,9 +99,12 @@ impl State {
 
     action exchange(self, input: Input) -> State {
         require self.input == None;
-        let request = input.values(input.upload);
+        let request = match input.upload {
+            Bytes(sample) => input.values(sample),
+            Text => [],
+        };
         let response = input.values(input.download);
-        let auth = input.permits(request);
+        let auth = request.len() > 0 && input.permits(request);
         let result = if !auth {
             Rejected
         } else if input.permits(response) {
@@ -118,7 +126,7 @@ impl State {
                 require self.input == None;
                 any bound: Bound,
                 place: Place,
-                upload: Sample,
+                upload: Upload,
                 download: Sample {
                     self.exchange(Input { bound, place, upload, download })
                 }
@@ -130,11 +138,14 @@ impl State {
     fn before_auth(self) -> Bool {
         match self.input {
             None => !self.auth && self.sent == [] && self.result == Idle,
-            Some(i) => {
-                let reject = i.excluded(i.upload);
-                (self.auth == !reject)
-                && ((self.result == Rejected) == reject)
-                && (if reject { self.sent == [] } else { i.preserved(i.upload, self.sent) })
+            Some(i) => match i.upload {
+                Text => !self.auth && self.sent == [] && self.result == Rejected,
+                Bytes(sample) => {
+                    let reject = i.excluded(sample);
+                    (self.auth == !reject)
+                    && ((self.result == Rejected) == reject)
+                    && (if reject { self.sent == [] } else { i.preserved(sample, self.sent) })
+                },
             },
         }
     }
