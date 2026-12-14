@@ -64,32 +64,64 @@ describe("Swagger 2.0 Items Objects", () => {
     ]);
   });
 
+  it("rejects a changed item before authorisation", async () => {
+    const parameters = [{ ...parameter, in: "query" }];
+    const send = await transport("2.0", [{ parameters }]);
+    let reads = 0;
+
+    const values = Object.defineProperty([1], 0, {
+      get() {
+        reads += 1;
+
+        return reads === 1 ? 1 : 0;
+      },
+    });
+
+    await expect(send(0, { query: { id: [[values]] } })).resolves.toStrictEqual(
+      { hooks: "" }
+    );
+  });
+
+  it("rejects an empty repeated multipart field before authorisation", async () => {
+    const parameters = [{ ...parameter, in: "formData", required: false }];
+
+    const send = await transport("2.0", [
+      { parameters, consumes: ["multipart/form-data"] },
+    ]);
+
+    await expect(send(0, { body: { id: [] } })).resolves.toStrictEqual({
+      hooks: "",
+    });
+  });
+
+  const nested = { ...matrix, items: { ...row, collectionFormat: "multi" } };
+
   it.each([
-    ["header", ""],
-    ["path", ""],
-    ["query", "/items/items"],
-    ["formData", "/items/items"],
+    ["header", "", matrix],
+    ["path", "", matrix],
+    ["query", "/items/items", nested],
+    ["formData", "/items/items", nested],
+    ["formData", "/items", { type: "integer", collectionFormat: "multi" }],
   ])(
-    "rejects multi in %s at the collectionFormat declaration %s",
-    async (location, path) => {
+    "rejects multi in %s at %s/collectionFormat",
+    async (location, path, items) => {
       const name = location === "path" ? "/{id}" : "/items";
-
-      const items = path
-        ? { ...matrix, items: { ...row, collectionFormat: "multi" } }
-        : matrix;
-
-      const parameters = [{ ...parameter, in: location, items }];
+      const parameters = [{ $ref: "#/parameters/id" }];
       const post = { parameters, responses: { 204: { description: "Sent" } } };
-      const source = doc({ swagger: "2.0", paths: { [name]: { post } } });
+
+      const source = doc({
+        swagger: "2.0",
+        parameters: { id: { ...parameter, in: location, items } },
+        paths: { [name]: { post } },
+      });
+
       const result = await generateApi({ source });
 
       expect(result.ok).toBeFalsy();
       expect(result.diagnostics).toMatchObject([
         {
           code: "INPUT_PARAMETER",
-          source: {
-            pointer: `/paths/~1${name.slice(1)}/post/parameters/0${path}/collectionFormat`,
-          },
+          source: { pointer: `/parameters/id${path}/collectionFormat` },
         },
       ]);
     }
