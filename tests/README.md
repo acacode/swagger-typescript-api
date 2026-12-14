@@ -59,7 +59,8 @@ The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#par
 | [Multipart forms](../spec/multipart.spock) | 178 | [Part names, filenames, media types, order and bytes](conformance/multipart.test.ts). [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.4.html#encoding-object) ignores style options here. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#encoding-object) gives explicit options precedence over `contentType`. |
 | [Field names](../spec/names.spock) | 108 | [Two logical fields](conformance/names.test.ts) retain order and legal repetitions. Distinct names can collide after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data-encoding-algorithm). |
 | [Field schemas](../spec/fields.spock) | 336 | [Named and dynamic fields](conformance/fields.test.ts) use applicable patterns, local fallbacks and unevaluated keys through references and `allOf`. |
-| [Field assertions](../spec/assertions.spock) | 168 | [Single and repeated parts](conformance/assertions.test.ts) honour `const`, `enum` and negative schemas when `type` is absent. |
+| [Conditional parts](../spec/branches.spock) | 60 | [Generated requests](conformance/branches.test.ts) apply defaults to keys evaluated by successful branches. Check repeated values, files, JSON and text against [JSON Schema Core section 11.3](https://json-schema.org/draft/2020-12/json-schema-core#section-11.3). |
+| [Field assertions](../spec/assertions.spock) | 168 | [Single and repeated parts](conformance/assertions.test.ts) honour `const`, `enum` and negative schemas when `type` is absent. Separate tests intersect array literals with item constraints. |
 | [Binary sizes](../spec/binary.spock) | 256 | [Octet limits](conformance/binary.test.ts) on requests and replies for whole bodies, single files and either position in a pair. Equivalent bounds use references, negation and conditional schemas. |
 | [Multipart replies](../spec/replies.spock) | 220 | [Four HTTP status branches](conformance/replies.test.ts) cover scalar and repeated parts, order, boundaries, MIME parameters, bytes and preservation of status and headers on failure. |
 
@@ -68,7 +69,7 @@ For a new rule, add a `spec/<name>.spock` model or extend an existing one. Link 
 ### Limits
 
 - Check the actual value [before authorisation](conformance/parameter-boundaries.test.ts) when a schema admits multiple shapes. The declaration tests distinguish malformed input from undefined combinations such as `deepObject` with `explode: false`. Rejecting undefined forms, unsupported transfer encodings and ambiguous names is client policy.
-- Finite examples cover the listed combinations. They do not cover every Unicode sequence, nested object, data-dependent choice of part encoding, equally specific media type tie or stream split. File bounds apply to decoded bytes and do not limit buffering.
+- Finite examples cover the listed combinations. They do not cover every Unicode sequence, nested object, combination of conditional schemas, equally specific media type tie or stream split. File bounds apply to decoded bytes and do not limit buffering.
 - The request observer checks the [Fetch request and callback order](conformance/transport.ts). The application supplies the final cookie encoding. Browser cookie policy, the server's interpretation of a request and a custom Fetch implementation are outside these models.
 
 ### Replay and exhaustive runs
