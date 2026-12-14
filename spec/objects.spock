@@ -1,5 +1,3 @@
-// x matches ^x. xid also matches id$ and has a named upper bound.
-// tag selects the other branch. Neither branch names extra.
 type Cell =
     | Missing
     | Integer

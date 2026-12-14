@@ -65,10 +65,13 @@ async function observe(directory: string) {
   const files = [];
 
   for (const path of paths.options) {
-    const saved = record.files[path] ?? "Absent";
+    const manifestDigest = record.files[path] ?? "Absent";
 
     if (!entries.includes(path)) {
-      files.push([path, { bytes: "Absent", saved, candidate: "Absent" }]);
+      files.push([
+        path,
+        { bytes: "Absent", manifestDigest, pendingDigest: "Absent" },
+      ]);
       continue;
     }
 
@@ -76,10 +79,10 @@ async function observe(directory: string) {
     const bytes = contents.parse(await fs.readFile(file, "utf-8"));
     const { dev, ino, mtimeNs } = await fs.lstat(file, { bigint: true });
 
-    const candidate =
+    const pendingDigest =
       record.pending?.[path]?.[`${dev}:${ino}:${mtimeNs}`] ?? "Absent";
 
-    files.push([path, { bytes, saved, candidate }]);
+    files.push([path, { bytes, manifestDigest, pendingDigest }]);
   }
 
   return { files, pending: record.pending !== undefined };
