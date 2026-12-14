@@ -61,9 +61,29 @@ type Branch =
     | Status422
     | Statusdefault
 
+// A duplicate parameter names only the parameter. An empty or wildcard
+// subtype can also erase the distinction between JSON and file parts.
+// Classify these by syntax and check any reported type against the wire.
+type Reason =
+    | PartType(Syntax)
+    | PartHeaders
+    | DuplicateFieldName
+    | InvalidBoundary
+    | BoundarySyntax
+    | RepeatedBoundary
+    | IncompleteStream
+    | InvalidBytes
+    | UnsupportedCharset
+    | UnsupportedMedia
+    | JsonSyntax
+    | InvalidId
+    | RepeatedScalar
+    | MissingText
+    | MissingList
+
 type Body =
     | Pending
-    | Invalid
+    | Invalid(Reason)
     | Untyped
     | Omitted
     | Scalar(Value)
@@ -77,27 +97,42 @@ struct Input {
 }
 
 impl Input {
-    fn body(self, branch: Branch) -> Body {
+    fn fields(self, branch: Branch) -> Body {
         let left = if self.first == Missing { [] } else { [self.first] };
         let right = if self.last == Missing { [] } else { [self.last] };
         let values = left ++ right;
-        let supported = match self.variant {
-            Original | UpperCase | UpperFilename => true,
-            ContentType(_, syntax) => syntax in {Token, Quoted},
-            _ => false,
-        };
-        if self.variant == OtherMedia {
-            Untyped
-        } else if !supported {
-            Invalid
-        } else if values == [] {
-            if branch in {Status200, Status422} { Invalid } else { Omitted }
+        if values == [] {
+            match branch {
+                Status200 => Invalid(MissingText),
+                Status422 => Invalid(MissingList),
+                _ => Omitted,
+            }
         } else if branch in {Status422, Status2XX} {
             Array(values)
         } else if values.len() == 1 {
             Scalar(values[0])
         } else {
-            Invalid
+            Invalid(RepeatedScalar)
+        }
+    }
+
+    fn body(self, branch: Branch) -> Body {
+        match self.variant {
+            Original | UpperCase | UpperFilename => self.fields(branch),
+            ContentType(_, Token) | ContentType(_, Quoted) => self.fields(branch),
+            ContentType(_, syntax) => Invalid(PartType(syntax)),
+            NoName | WrongDisposition | BrokenQuote | Transfer => Invalid(PartHeaders),
+            DuplicateName => Invalid(DuplicateFieldName),
+            EmptyBoundary | BadBoundary | MissingBoundary => Invalid(InvalidBoundary),
+            UnquotedBoundary => Invalid(BoundarySyntax),
+            DuplicateBoundary => Invalid(RepeatedBoundary),
+            Truncated => Invalid(IncompleteStream),
+            BadText => Invalid(InvalidBytes),
+            UnknownCharset => Invalid(UnsupportedCharset),
+            WrongMedia => Invalid(UnsupportedMedia),
+            BrokenJson => Invalid(JsonSyntax),
+            WrongSchema => Invalid(InvalidId),
+            OtherMedia => Untyped,
         }
     }
 }
@@ -136,14 +171,13 @@ impl State {
             Statusdefault
         };
         let body = input.body(branch);
-        let file = if body in {Invalid, Untyped} {
-            NoFile
-        } else {
-            match input.variant {
+        let file = match body {
+            Invalid(_) | Untyped => NoFile,
+            _ => match input.variant {
                 ContentType(File, Token) => WithToken,
                 ContentType(File, Quoted) => WithQuote,
                 _ => Octets,
-            }
+            },
         };
         State { input: Some(input), status, ok, branch, body, file }
     }
@@ -183,9 +217,45 @@ impl State {
     fn file_type(self) -> Bool {
         match self.input {
             None => self.file == NoFile,
-            Some(i) => (self.file == NoFile) == (self.body in {Invalid, Untyped})
+            Some(i) => (self.file == NoFile) == match self.body {
+                Invalid(_) | Untyped => true,
+                _ => false,
+            }
             && (self.file == WithToken) == (i.variant == ContentType(File, Token))
             && (self.file == WithQuote) == (i.variant == ContentType(File, Quoted)),
+        }
+    }
+
+    fn cause(self) -> Bool {
+        match self.body {
+            Invalid(reason) => match self.input {
+                None => false,
+                Some(i) => match reason {
+                    PartType(syntax) => i.variant in {
+                        ContentType(Text, syntax),
+                        ContentType(Json, syntax),
+                        ContentType(File, syntax),
+                    }
+                    && !(syntax in {Token, Quoted}),
+                    PartHeaders => i.variant in {NoName, WrongDisposition, BrokenQuote, Transfer},
+                    DuplicateFieldName => i.variant == DuplicateName,
+                    InvalidBoundary => i.variant in {EmptyBoundary, BadBoundary, MissingBoundary},
+                    BoundarySyntax => i.variant == UnquotedBoundary,
+                    RepeatedBoundary => i.variant == DuplicateBoundary,
+                    IncompleteStream => i.variant == Truncated,
+                    InvalidBytes => i.variant == BadText,
+                    UnsupportedCharset => i.variant == UnknownCharset,
+                    UnsupportedMedia => i.variant == WrongMedia,
+                    JsonSyntax => i.variant == BrokenJson,
+                    InvalidId => i.variant == WrongSchema,
+                    RepeatedScalar => i.first != Missing
+                    && i.last != Missing
+                    && i.status in {200, 300, 503},
+                    MissingText => i.first == Missing && i.last == Missing && i.status == 200,
+                    MissingList => i.first == Missing && i.last == Missing && i.status == 422,
+                },
+            },
+            _ => true,
         }
     }
 
@@ -214,7 +284,7 @@ impl State {
                 match self.body {
                     Pending => false,
                     Untyped => i.variant == OtherMedia,
-                    Invalid => i.variant != OtherMedia
+                    Invalid(_) => i.variant != OtherMedia
                     && (!valid || (pair && !repeated) || (absent && i.status in {200, 422})),
                     Omitted => valid && absent && !(i.status in {200, 422}),
                     Scalar(v) => valid && !repeated && !pair && !absent && v == first,
@@ -236,6 +306,7 @@ model replies {
     invariants = [
         State::http,
         State::file_type,
+        State::cause,
         State::cardinality,
     ];
     deadlock = false;
