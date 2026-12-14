@@ -28,6 +28,9 @@ interface FormWire {
   binary: Set<string>;
   projected: Set<string>;
   children: Map<string, FormWire>;
+  branches: Map<string, string>;
+  inherited: string[];
+  defaults: string;
   key: string;
 }
 
@@ -36,6 +39,9 @@ function formWire(projected: Set<string>): FormWire {
     kind: "form",
     binary: new Set(),
     children: new Map(),
+    branches: new Map(),
+    inherited: [],
+    defaults: "",
     projected,
     key: "",
   };
@@ -550,20 +556,113 @@ function formScopes(graph: Graph, layers: Layer[]) {
   return scopes;
 }
 
+type Defaults = ReadonlyMap<string, Part>;
+
 interface FormContext {
   wire: FormWire;
   plan: MultipartPlan;
-  parent: FormContext | undefined;
+  layers: Layer[];
+  inherited: Defaults;
 }
 
-function enclosingPart(context: FormContext | undefined, name: string) {
-  let part: Part | undefined;
+function enclosingParts(context: FormContext, names: string[]) {
+  const parts = new Map<string, Part>();
 
-  for (let scope = context; scope && !part; scope = scope.parent) {
-    part = [...matchingParts(scope.plan, name)].find(typedPart);
+  for (const name of names) {
+    const part =
+      [...matchingParts(context.plan, name)].find(typedPart) ??
+      context.inherited.get(name);
+
+    if (part) {
+      parts.set(name, part);
+    }
   }
 
-  return part;
+  return parts;
+}
+
+function rememberRole(wire: FormWire, node: NodeRef, part: Part) {
+  if (part.deferred !== true) {
+    wire.inherited.push(JSON.stringify([node.id, part.kind, part.repeated]));
+  }
+}
+
+type Choice = ReturnType<typeof formScopes>[number];
+
+function childScopes(graph: Graph, choices: Choice[]) {
+  const children = new Map<string, Choice[]>();
+  const names = new Set<string>();
+
+  for (const choice of choices) {
+    if (!choice.parent) {
+      continue;
+    }
+
+    const siblings = children.get(choice.parent.id) ?? [];
+    siblings.push(choice);
+    children.set(choice.parent.id, siblings);
+
+    for (const { node } of choice.layers) {
+      for (const name of Object.keys(fields(graph.child(node, "properties")))) {
+        names.add(name);
+      }
+    }
+  }
+
+  return { children, names: [...names].toSorted() };
+}
+
+// A reference can introduce the same conditional under different field
+// declarations. Reuse it exactly when the available defaults agree.
+function scopedForms(
+  graph: Graph,
+  root: FormContext,
+  choices: Choice[],
+  scope: (
+    layers: Layer[],
+    wire: FormWire,
+    inherited: Defaults
+  ) => MultipartPlan,
+  mark: (
+    wire: FormWire,
+    node: NodeRef,
+    plan: MultipartPlan
+  ) => MultipartPlan & { id: string }
+) {
+  const { children, names } = childScopes(graph, choices);
+  const compiled = new Map<string, FormWire>();
+  const variants = [];
+  const queue = [root];
+
+  for (const context of queue) {
+    const nested = context.layers.flatMap(
+      ({ node }) => children.get(node.id) ?? []
+    );
+
+    if (!nested.length) {
+      continue;
+    }
+
+    const inherited = enclosingParts(context, names);
+    const defaults = inherited.size ? JSON.stringify([...inherited]) : "";
+    context.wire.defaults = defaults;
+
+    for (const { node, layers } of nested) {
+      const key = JSON.stringify([node.id, defaults]);
+      const existing = compiled.get(key);
+      const wire = existing ?? formWire(root.wire.projected);
+      context.wire.children.set(node.id, wire);
+
+      if (!existing) {
+        compiled.set(key, wire);
+        const plan = scope(layers, wire, inherited);
+        variants.push(mark(wire, node, plan));
+        queue.push({ layers, wire, plan, inherited });
+      }
+    }
+  }
+
+  return variants;
 }
 
 type Encoding = ReturnType<typeof multipartEncoding>;
@@ -601,34 +700,26 @@ function projectFiles(wire: FormWire, values: NodeRef[], layers: Layer[]) {
   }
 }
 
-interface Projection {
-  files: string[];
-  children: [string, Projection][];
-}
+// Keep projection identities independent of traversal order. A cycle
+// through a reference reuses a scope already visited in this walk.
+function projectionKeys(forms: Map<Media, FormWire>, typed: Set<string>) {
+  const queue = new Set(forms.values());
 
-// A shared schema can represent different fields even in two arms of
-// the same form. Only mixed roles need to split an interned declaration.
-function projectionKey(wire: FormWire, typed: Set<string>): Projection | null {
-  const files = [...wire.binary].filter((id) => typed.has(id)).toSorted();
-  const children: [string, Projection][] = [];
+  for (const wire of queue) {
+    const files = [...wire.binary].filter((id) => typed.has(id)).toSorted();
 
-  for (const id of [...wire.children.keys()].toSorted()) {
-    const child = wire.children.get(id);
-    const nested = child && projectionKey(child, typed);
+    if (files.length || wire.inherited.length || wire.defaults) {
+      wire.key = JSON.stringify([
+        files,
+        wire.inherited.toSorted(),
+        wire.defaults,
+      ]);
+    }
 
-    if (nested) {
-      children.push([id, nested]);
+    for (const child of wire.children.values()) {
+      queue.add(child);
     }
   }
-
-  if (!files.length && !children.length) {
-    return null;
-  }
-
-  const projection = { files, children };
-  wire.key = JSON.stringify(projection);
-
-  return projection;
 }
 
 export function multipartModels({ graph, operations }: ApiModel) {
@@ -649,9 +740,11 @@ export function multipartModels({ graph, operations }: ApiModel) {
     }
   }
 
-  function mark(node: NodeRef, part: MultipartPlan) {
-    const id = branches.get(node.id) ?? String(branches.size);
-    branches.set(node.id, id);
+  function mark(wire: FormWire, node: NodeRef, part: MultipartPlan) {
+    const key = JSON.stringify([node.id, wire.inherited.toSorted()]);
+    const id = branches.get(key) ?? String(branches.size);
+    branches.set(key, id);
+    wire.branches.set(node.id, id);
 
     return { id, ...part };
   }
@@ -722,6 +815,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
 
       if (context) {
         requireTyped(wire, values);
+        rememberRole(wire, source, context);
 
         return encoded(options, context);
       }
@@ -760,13 +854,12 @@ export function multipartModels({ graph, operations }: ApiModel) {
 
     const scoped = request && graph.dialect === "3.1";
     const shared = scoped && canShareField(graph, declarations);
-    const contexts = new Map<string, FormContext>();
     const fallbacks: (MultipartPlan & { id: string })[] = [];
 
     function scope(
       layers: Layer[],
       wire: FormWire,
-      enclosing?: FormContext
+      inherited: Defaults
     ): MultipartPlan {
       const remaining: NodeRef[] | undefined = scoped ? [] : undefined;
 
@@ -805,12 +898,12 @@ export function multipartModels({ graph, operations }: ApiModel) {
 
       for (const child of remaining ?? []) {
         fallbacks.push(
-          mark(child, { fields: {}, additional: dictionary([child]) })
+          mark(wire, child, { fields: {}, additional: dictionary([child]) })
         );
       }
 
       const declared = [...properties].map(([name, roots]) => {
-        const context = enclosingPart(enclosing, name);
+        const context = inherited.get(name);
 
         return [
           name,
@@ -818,31 +911,22 @@ export function multipartModels({ graph, operations }: ApiModel) {
         ] as const;
       });
 
-      const fieldsOfScope = {
-        fields: Object.fromEntries(declared),
-        ...dynamic,
-      };
-
-      const context = { wire, plan: fieldsOfScope, parent: enclosing };
-
-      for (const { node } of layers) {
-        contexts.set(node.id, context);
-      }
-
-      return fieldsOfScope;
+      return { fields: Object.fromEntries(declared), ...dynamic };
     }
 
     const [fixed, ...choices] = scoped ? formScopes(graph, declarations) : [];
     const rootWire = formWire(projected);
-    const base = scope(fixed?.layers ?? declarations, rootWire);
+    const layers = fixed?.layers ?? declarations;
+    const inherited = new Map<string, Part>();
+    const base = scope(layers, rootWire, inherited);
 
-    const variants = choices.map(({ node, layers, parent }) => {
-      const enclosing = parent && contexts.get(parent.id);
-      const wire = formWire(projected);
-      (enclosing?.wire ?? rootWire).children.set(node.id, wire);
-
-      return mark(node, scope(layers, wire, enclosing));
-    });
+    const variants = scopedForms(
+      graph,
+      { plan: base, wire: rootWire, layers, inherited },
+      choices,
+      scope,
+      mark
+    );
 
     variants.push(...fallbacks);
     forms.set(media, rootWire);
@@ -909,9 +993,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
     }
   }
 
-  for (const form of forms.values()) {
-    projectionKey(form, typed);
-  }
+  projectionKeys(forms, typed);
 
-  return { plans, forms, branches, usesMultipartParser };
+  return { plans, forms, usesMultipartParser };
 }
