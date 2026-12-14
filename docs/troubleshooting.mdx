@@ -1,0 +1,43 @@
+---
+title: "Troubleshoot generation and requests"
+sidebarTitle: "Troubleshooting"
+description: "Find a missing reference, resolve an output conflict, or diagnose an unexpected response."
+---
+
+## The CLI reports a warning or error
+
+Read standard error for the diagnostic code and location. In library code, check `result.diagnostics` even on success. Use `source.uri` to find the document and `source.pointer` to find the field.
+
+| Diagnostic | What to check |
+| --- | --- |
+| `INVALID_OPTION` | Check [option names](/cli#options) and [replace obsolete settings](/migration#update-generation-settings). |
+| `INPUT_READ`, `INPUT_HTTP` | Check the file path and read permissions, or the HTTP status and [download credentials](/references#read-a-protected-specification). Use the raw specification URL. |
+| `INPUT_PARSE`, `INPUT_SHAPE` | Check JSON syntax or YAML indentation. Supply a JSON-compatible object for an in-memory source. |
+| `INPUT_DIALECT`, `INPUT_MIXED` | Use one version marker, such as `swagger: "2.0"` or `openapi: 3.1.0`. Keep the document and its references in the same dialect. |
+| `INPUT_MULTIPART` | Check that the [form schema](/requests#upload-files) is an object and each encoding names a field. Use one representation per field. Remove custom part headers and transfer encodings. |
+| `INPUT_PARAMETER` | Check the parameter name and location. For OpenAPI 3, use either `schema` or `content` with one media type. |
+| `INPUT_SCHEMA` | Check the reported `int64` constant, enum member, or bound. Use safe integer literals in the specification. Omit the standard signed 64-bit bounds because `int64` enforces them. |
+| `INPUT_SIZE`, `INPUT_LIMIT`, `INPUT_REDIRECT` | Check [size, resource, and redirect limits](/references#check-source-limits). |
+| `REF_NOT_FOUND` | Check the case and spelling of the target within the document. Swagger 2 uses `#/definitions/Pet`. OpenAPI 3 uses `#/components/schemas/Pet`. |
+| `REF_BASE` | Give an in-memory document an absolute `baseUri` for external references. |
+| `REF_DENIED`, `INPUT_ORIGIN` | Check each reference and redirect against the [allowed origins and directories](/references#choose-a-boundary). |
+| `REF_CYCLE`, `SCHEMA_ALIAS_CYCLE` | Break cycles of aliases. For a recursive model, put the reference inside an object property or array item. |
+| `SCHEMA_INVALID` | Replace an invalid schema such as `name: null` under `properties` with `name: { type: string }` or `{}` to allow any value. Generation continues with `unknown`. |
+| `SCHEMA_APPROXIMATION` | Review the constraint. The client checks large array bounds even when TypeScript omits them. Enforce unsupported keywords such as `uniqueItems` and `dependentRequired` separately. |
+| `SCHEMA_NEVER` | Check that `enum` or `const` matches the declared type. For an array of allowed strings, put the string enum under `items`. The generated type is `never`. |
+
+## The writer refuses to overwrite a file
+
+Generate into a fresh directory and compare the two versions. Move any manual edits into a wrapper or [plugin](/plugins) before switching. Keep `.sta-manifest.json` with the files. Deleting it removes the [ownership information](/library#write-files-safely) the writer needs.
+
+## The client asks for an absolute base URL
+
+Pass `createClient({ baseUrl: "https://api.example.com" })`. Include any common prefix unless the [generated path](/requests) already contains it.
+
+## A request fails before reaching the server
+
+Check required inputs and the selected `contentType`. For a validation error, inspect the `TypeError` and its `cause`. Check the scheme names returned by `authorize` and provide a [cookie handler](/requests#authenticate-requests) if needed.
+
+## A response has no typed data
+
+Check `reply.match` and `reply.headers.get("content-type")` against the response declaration. For a matched status without declared content, the client discards the payload. For a missing media type, it can return an untyped body. See [how to inspect each body kind](/responses#inspect-the-body).

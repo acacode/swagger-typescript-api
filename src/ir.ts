@@ -1,0 +1,89 @@
+import type { JSONType } from "zod";
+
+import type {
+  Diagnostic,
+  SourceLocation,
+  GenerateOptions,
+  OperationView,
+} from "./api/contracts.ts";
+import type { ParameterPlan, SecurityRequirement } from "./runtime/fetch.ts";
+
+export type JsonValue = JSONType;
+
+export type Raw = Record<string, JsonValue>;
+
+export type Direction = "input" | "output";
+
+export type Options = Required<GenerateOptions>;
+
+export interface NodeRef {
+  readonly id: string;
+  readonly location: SourceLocation;
+  readonly value: JsonValue | undefined;
+}
+
+export interface Graph {
+  readonly root: NodeRef;
+  readonly dialect: "2.0" | "3.0" | "3.1";
+  child(node: NodeRef, ...path: (string | number)[]): NodeRef;
+  resolve(node: NodeRef, ref: string, section?: string): NodeRef;
+}
+
+export type Report = (diagnostic: Diagnostic) => void;
+
+export class GenerationError extends Error {
+  readonly code: string;
+  readonly source: SourceLocation | undefined;
+
+  constructor(code: string, message: string, source?: SourceLocation) {
+    super(message);
+    this.name = "GenerationError";
+    this.code = code;
+    this.source = source;
+  }
+}
+
+export interface Parameter extends ParameterPlan {
+  schema: NodeRef;
+  description?: string;
+}
+
+export interface Media {
+  type: string;
+  schema?: NodeRef;
+  encoding?: NodeRef;
+  binary?: boolean;
+  events?: "text" | "json";
+}
+
+export interface ResponseInfo {
+  status: string;
+  description?: string;
+  content: Media[];
+  links?: string[];
+}
+
+export interface Operation {
+  source: SourceLocation;
+  method: string;
+  path: string;
+  operationId?: string;
+  tags: string[];
+  summary?: string;
+  description?: string;
+  deprecated: boolean;
+  extensions: OperationView["extensions"];
+  server?: string;
+  parameters: Parameter[];
+  body?: { required: boolean; content: Media[]; description?: string };
+  responses: ResponseInfo[];
+  security: SecurityRequirement[];
+}
+
+export interface ApiModel {
+  graph: Graph;
+  schemas: Map<string, NodeRef>;
+  operations: Operation[];
+}
+
+export type { SecurityRequirement, RequestPlan } from "./runtime/fetch.ts";

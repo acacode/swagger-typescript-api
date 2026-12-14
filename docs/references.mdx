@@ -1,0 +1,64 @@
+---
+title: "Load specifications and references"
+sidebarTitle: "Sources and references"
+description: "Resolve local and remote $ref targets, authenticate downloads and limit which resources can be read."
+---
+
+Resolve each `$ref` relative to the document that contains it. In `spec/openapi.yaml`, `./models/pet.yaml#/Pet` selects the `Pet` key in `spec/models/pet.yaml`. After a redirect, the final URL is the base for relative references.
+
+## Choose a boundary
+
+| Setting | Allowed reads |
+| --- | --- |
+| `document` | The entry document and references within it. |
+| `same-source` | The default. Local references must stay under the entry file's real directory. Remote references must stay on the entry URL's origin. |
+| `allow-list` | The default boundary plus the explicit file roots and HTTP(S) origins you provide. |
+
+Only `allow-list` uses `roots` and `origins`. Supply directory paths in `roots` and HTTP(S) origins without paths or queries in `origins`. Remote documents cannot load local files.
+
+For an in-memory source with external references, set `baseUri` to an absolute URL. To use a local file as the base, import `pathToFileURL` from `node:url` and pass `pathToFileURL("./spec/openapi.yaml").href`.
+
+## Read a protected specification
+
+Use the raw document URL. Pass headers to the generator and keep tokens out of the specification and committed configuration.
+
+```ts
+import { generateApi } from "swagger-typescript-api";
+
+const token = process.env["SPEC_TOKEN"];
+if (!token) throw new Error("Set SPEC_TOKEN before generating");
+
+const result = await generateApi(
+  {
+    source: { kind: "url", url: "https://api.example.com/openapi.yaml" },
+    references: "allow-list",
+  },
+  {
+    headers: { Authorization: `Bearer ${token}` },
+    origins: ["https://schemas.example.com"],
+    signal: AbortSignal.timeout(15_000),
+  }
+);
+
+if (!result.ok) console.error(result.diagnostics);
+```
+
+The generator sends the headers to the entry URL and other requests on that origin. The allowed host `schemas.example.com` receives no bearer token. Credentials for the generated client are [configured separately](/requests#authenticate-requests).
+
+## Share schemas between directories
+
+For a source under `spec/` that refers to `../shared/pet.yaml`, use a narrow extra root. In the CLI config, `access` holds the same settings as the second argument to `generateApi`.
+
+```json swagger-typescript-api.config.json
+{
+  "source": { "kind": "file", "path": "./spec/openapi.yaml" },
+  "references": "allow-list",
+  "access": { "roots": ["./shared"] }
+}
+```
+
+## Check source limits
+
+One generation can load up to 128 resources and read up to 32 MiB across files and downloads. Each download can follow up to five redirects. The generator checks each destination against the reference policy.
+
+For a failed read, check the diagnostic's URI and JSON Pointer. See [troubleshooting](/troubleshooting) for missing targets, denied reads, and HTTP errors.

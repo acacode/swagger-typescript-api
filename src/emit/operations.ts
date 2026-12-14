@@ -1,0 +1,347 @@
+import * as ts from "typescript/ast";
+
+import type { SchemaCompiler } from "../compiler/index.ts";
+import { RuntimeRef } from "../compiler/validators.ts";
+import type { ValidatorLookup } from "../compiler/validators.ts";
+import type {
+  Operation,
+  RequestPlan,
+  ResponseInfo,
+  Media,
+  NodeRef,
+  Direction,
+} from "../ir.ts";
+import { mediaType } from "../runtime/fetch.ts";
+import * as compilerApi from "../typescript.ts";
+
+const f = compilerApi.factory;
+
+type Deferred = () => ts.TypeNode;
+
+const literal = (s: string) =>
+  f.createLiteralTypeNode(f.createStringLiteral(s));
+
+const unknownType = () => f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword);
+const never = () => f.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword);
+
+const prop = (name: string, required: boolean, type: ts.TypeNode) =>
+  f.createPropertySignature(
+    undefined,
+    f.createStringLiteral(name),
+    required ? undefined : f.createToken(ts.SyntaxKind.QuestionToken),
+    type
+  );
+
+const object = (...fields: ts.PropertySignatureDeclaration[]) =>
+  f.createTypeLiteralNode(fields);
+
+const commentText = (description: string) =>
+  description
+    .replaceAll("*/", "*\\/")
+    .replaceAll(/[\r\n\u2028\u2029]+/gu, "\n * ");
+
+function describe<T extends ts.Node>(node: T, description?: string): T {
+  if (description === undefined || description === "") {
+    return node;
+  }
+
+  return compilerApi.addSyntheticLeadingComment(
+    node,
+    ts.SyntaxKind.MultiLineCommentTrivia,
+    `* ${commentText(description)} `,
+    true
+  );
+}
+
+function payload(
+  compiler: SchemaCompiler,
+  media: Media,
+  direction: "input" | "output",
+  hint: string
+): Deferred {
+  if (media.events && direction === "output") {
+    const data = media.schema
+      ? compiler.type(media.schema, direction, hint)
+      : () => f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
+
+    return () =>
+      f.createTypeReferenceNode("AsyncIterable", [
+        f.createTypeReferenceNode("ServerEvent", [data()]),
+      ]);
+  }
+
+  if (media.binary === true && direction === "output") {
+    return () => f.createTypeReferenceNode("Blob");
+  }
+
+  if (!media.schema && mediaType(media.type) === "multipart/form-data") {
+    return () => f.createTypeReferenceNode("FormData");
+  }
+
+  return media.schema
+    ? compiler.type(media.schema, direction, hint, compiler.forms.has(media))
+    : unknownType;
+}
+
+function requestType(
+  compiler: SchemaCompiler,
+  op: Operation,
+  hint: string
+): Deferred {
+  const fields: (() => ts.PropertySignatureDeclaration)[] = [];
+
+  for (const [location, key] of [
+    ["path", "path"],
+    ["query", "query"],
+    ["header", "headers"],
+    ["cookie", "cookies"],
+  ] as const) {
+    const params = op.parameters.filter((p) => p.in === location);
+
+    if (!params.length) {
+      continue;
+    }
+
+    const members = params.map((p) => {
+      const type = compiler.type(p.schema, "input", hint + key + p.name);
+
+      return () => describe(prop(p.name, p.required, type()), p.description);
+    });
+
+    fields.push(() =>
+      prop(
+        key,
+        params.some((p) => p.required),
+        object(...members.map((fn) => fn()))
+      )
+    );
+  }
+
+  const { body } = op;
+
+  if (body) {
+    const variants = body.content.map((m) => ({
+      type: m.type,
+      build: payload(compiler, m, "input", `${hint}Body`),
+    }));
+
+    const [single] = variants;
+
+    if (variants.length > 1) {
+      return () => {
+        const branches = variants.map((v) =>
+          object(
+            prop("contentType", true, literal(v.type)),
+            describe(prop("body", true, v.build()), body.description)
+          )
+        );
+
+        if (!body.required) {
+          branches.push(
+            object(
+              prop("contentType", false, never()),
+              prop("body", false, never())
+            )
+          );
+        }
+
+        const union = f.createUnionTypeNode(branches);
+
+        return fields.length
+          ? f.createIntersectionTypeNode([
+              object(...fields.map((fn) => fn())),
+              union,
+            ])
+          : union;
+      };
+    }
+
+    fields.push(() =>
+      describe(
+        prop("body", body.required, single ? single.build() : unknownType()),
+        body.description
+      )
+    );
+  }
+
+  return () =>
+    fields.length
+      ? object(...fields.map((fn) => fn()))
+      : f.createTypeReferenceNode("Record", [
+          f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+          never(),
+        ]);
+}
+
+const empty = () => object(prop("kind", true, literal("empty")));
+const bodyless = [204, 205, 304];
+
+function responseType(
+  compiler: SchemaCompiler,
+  info: ResponseInfo,
+  op: Operation,
+  hint: string
+): Deferred {
+  const { status } = info;
+  const exact = /^[1-5]\d\d$/u.test(status);
+
+  const noContent =
+    op.method === "head" ||
+    bodyless.includes(Number(status)) ||
+    !info.content.length;
+
+  const canBeEmpty =
+    !exact &&
+    bodyless.some(
+      (code) =>
+        status.toLowerCase() === "default" ||
+        status.startsWith(String(code)[0] ?? "")
+    );
+
+  const media = noContent
+    ? []
+    : info.content.map((m) => ({
+        type: m.type,
+        build: payload(compiler, m, "output", `${hint}Response${status}`),
+      }));
+
+  return () => {
+    const variants: ts.TypeNode[] = media.map((m) =>
+      f.createTypeReferenceNode("Decoded", [literal(m.type), m.build()])
+    );
+
+    if (noContent || canBeEmpty) {
+      variants.push(empty());
+    }
+
+    const node = f.createTypeReferenceNode("HttpCase", [
+      literal(status),
+      exact
+        ? f.createLiteralTypeNode(f.createNumericLiteral(Number(status)))
+        : f.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword),
+      f.createUnionTypeNode(variants),
+    ]);
+
+    return describe(
+      node,
+      [info.description, ...(info.links ?? [])].filter(Boolean).join("\n")
+    );
+  };
+}
+
+function requestPlan(
+  lookup: ValidatorLookup,
+  op: Operation,
+  method: string,
+  forms: SchemaCompiler["forms"]
+) {
+  const validation = (node: NodeRef | undefined, direction: Direction) => {
+    const validator = node && lookup(node, direction);
+
+    return validator ? { validator } : {};
+  };
+
+  return {
+    method: op.method.toUpperCase(),
+    path: op.path,
+    operationId: op.operationId ?? method,
+    ...(op.server !== undefined && { server: op.server }),
+    parameters: op.parameters.map(({ schema, description: _, ...wire }) => ({
+      ...wire,
+      ...validation(schema, "input"),
+    })),
+    security: op.security,
+    ...(op.body && {
+      body: {
+        required: op.body.required,
+        media: op.body.content.map((media) => {
+          const form = forms.get(media);
+
+          return {
+            type: media.type,
+            ...validation(media.schema, "input"),
+            ...(form && { form }),
+          };
+        }),
+      },
+    }),
+    responses: op.responses.map(({ status, content }) => ({
+      status,
+      media: content.map((media) => {
+        const { type, binary, schema, events } = media;
+        const form = forms.get(media);
+
+        return binary === true
+          ? { type, binary }
+          : {
+              type,
+              ...(events && { events }),
+              ...validation(schema, "output"),
+              ...(form && {
+                form: {
+                  ...form,
+                  parse: new RuntimeRef("parseMultipartStream"),
+                },
+              }),
+            };
+      }),
+    })),
+  } satisfies RequestPlan<RuntimeRef, RuntimeRef>;
+}
+
+const alias = (name: string, type: ts.TypeNode) =>
+  f.createTypeAliasDeclaration(
+    [f.createModifier(ts.SyntaxKind.ExportKeyword)],
+    f.createIdentifier(name),
+    undefined,
+    type
+  );
+
+export function planOperation(
+  compiler: SchemaCompiler,
+  op: Operation,
+  method: string,
+  hint: string
+) {
+  const input = requestType(compiler, op, hint);
+
+  const docs = [
+    op.summary,
+    op.description,
+    `@request ${op.method.toUpperCase()}:${op.path}`,
+    op.deprecated && "@deprecated",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const responses = op.responses.map((info) =>
+    responseType(compiler, info, op, hint)
+  );
+
+  return {
+    method,
+    comment: `/** ${commentText(docs)} */\n`,
+    wire: (lookup: ValidatorLookup) =>
+      requestPlan(lookup, op, method, compiler.forms),
+    required:
+      op.parameters.some((p) => p.required) || op.body?.required === true,
+    declarations(inputName: string, resultName: string) {
+      const cases = responses.map((make) => make());
+
+      if (!op.responses.some((r) => r.status.toLowerCase() === "default")) {
+        cases.push(
+          f.createTypeReferenceNode("HttpCase", [
+            f.createLiteralTypeNode(f.createNull()),
+            f.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword),
+            empty(),
+          ])
+        );
+      }
+
+      return [
+        describe(alias(inputName, input()), docs),
+        alias(resultName, f.createUnionTypeNode(cases)),
+      ];
+    },
+  };
+}

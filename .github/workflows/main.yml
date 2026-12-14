@@ -13,6 +13,8 @@ jobs:
       matrix:
         node-version: [26, 24, 22]
     runs-on: ubuntu-latest
+    env:
+      MISE_NODE_VERSION: ${{ matrix.node-version }}
     steps:
       - name: Checkout tree
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,11 +22,16 @@ jobs:
         uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
           cache: false
-          mise_toml: |
-            [tools]
-            bun = "latest"
-            node = "${{ matrix.node-version }}"
       - run: bun install --frozen-lockfile
-      - run: bun run format:check
+      - if: matrix.node-version == 26
+        run: bun run lint
+      - if: matrix.node-version == 26
+        run: bun run knip
+      - if: matrix.node-version == 26
+        run: bun run typecheck
+      - if: matrix.node-version == 26
+        run: bun run test
+        env:
+          CI: "true"
       - run: bun run build
-      - run: bun run test
+      - run: bun run test:pack

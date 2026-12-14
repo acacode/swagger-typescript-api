@@ -1,0 +1,97 @@
+---
+title: "Generate code from the command line"
+sidebarTitle: "CLI and configuration"
+description: "Select a specification, choose a Fetch client or standalone contracts and save repeatable settings in a config file."
+---
+
+Use `sta` or `swagger-typescript-api` with a Swagger 2.0, OpenAPI 3.0, or OpenAPI 3.1 document in JSON or YAML. With the [quickstart](/) project, run the following command.
+
+```sh
+npx sta generate -p ./pets.yaml -o ./generated
+```
+
+## Choose the output
+
+| What you want | Flags | Output |
+| --- | --- | --- |
+| TypeScript client | Defaults | `index.ts`, `contracts.ts`, `runtime.ts` and one file per operation group |
+| Contracts without a client | `--no-client` | A standalone `index.ts` with types and enum constants |
+
+Both modes use Oxfmt's default settings to format the generated TypeScript. The generator ignores your project's Oxfmt configuration.
+
+Import from `./generated/index.ts`. Give each API its own directory and keep the [ownership manifest](/library#write-files-safely) with the files.
+
+To generate contracts alone, run `npx sta generate -p ./pets.yaml --no-client -o ./contracts`. Import types such as `GetPetInput` and `GetPetResult` from `./contracts/index.ts`.
+
+## Find an operation
+
+The first tag names the group. Without a tag, the generator uses the first path segment or `common` for the root path. The method name comes from `operationId` or the HTTP method and path. A [plugin](/plugins#group-operations-by-path) can change the grouping.
+
+Hover over a method or its input type to see the route, such as `@request GET:/pets/{id}`. In OpenAPI 3.1, a local `description` beside a parameter, request body, or response `$ref` overrides the shared description.
+
+## Use enum values
+
+For a `Status` schema with `enum: [active, paused]`, the generator exports a constant and a type under the same name.
+
+```ts
+export const Status = { Active: "active", Paused: "paused" } as const;
+export type Status = (typeof Status)[keyof typeof Status];
+```
+
+Import `Status` as a value to use both exports. You can also pass the literal `"active"` wherever the client accepts a `Status`.
+
+```ts
+import { Status } from "./generated/index.ts";
+
+const current: Status = Status.Active;
+```
+
+The client uses `z.enum(Status)` to check requests and responses. Numeric enums keep their numeric values. For [`int64` enums](/requests#send-large-integers-and-dates), the object contains `bigint` values and the client checks those values with `z.literal`. If the schema allows `null`, the generated type includes `null` and the client accepts it without adding a key to the object.
+
+Enums containing booleans, arrays, or objects use literal types.
+
+## Validate a model
+
+The generated entry point exports a Zod Mini schema for each named model, including models that no operation uses. You can validate a value without creating a client. With the [quickstart](/) specification, save this as `validate.ts` and run `node validate.ts`.
+
+```ts validate.ts
+import { PetSchema, type Pet } from "./generated/index.ts";
+
+const pet: Pet = PetSchema.parse({ id: 42, name: "Tama" });
+console.log(pet.name);
+console.log(PetSchema.safeParse({ id: 42 }).success);
+```
+
+The output is `Tama` and then `false`. Use `safeParse` to inspect failures without throwing. The client uses these same schemas for matching model references.
+
+Import just the schemas you use. Bundlers with tree shaking can discard unrelated validators and enum values. Import a model with `import type` if you only need its TypeScript type.
+
+When input and output differ, use `PetInputSchema` for requests and `PetSchema` for responses. For example, a required read-only ID belongs to the response. The generator adds a numeric suffix if a name is already taken. `--no-client` omits all validators.
+
+## Save a configuration
+
+The CLI looks for `swagger-typescript-api.config.ts`, then `swagger-typescript-api.config.json` in the working directory. Save this JSON beside `pets.yaml`.
+
+```json swagger-typescript-api.config.json
+{
+  "source": { "kind": "file", "path": "./pets.yaml" },
+  "write": { "directory": "./generated", "clean": true }
+}
+```
+
+Run `npx sta generate` to use the config. Explicit flags take precedence. For example, `--path ./other.yaml` replaces the entire configured source. Resolve configured paths relative to the config file. CLI paths and the default output directory are relative to the working directory.
+
+TypeScript configs execute code. Only use trusted files. Choose TypeScript for [plugins](/plugins) or to read [download credentials](/references#read-a-protected-specification) from the environment.
+
+## Options
+
+| CLI | Configuration | Behaviour |
+| --- | --- | --- |
+| `-p`, `--path` | `source` | File or HTTP(S) URL. Required unless configured. |
+| `-o`, `--output` | `write.directory` | Defaults to `./generated`. |
+| `--no-client` | `client: false` | Skip the Fetch runtime and client factory. |
+| `--references` | `references` | `same-source` (default), `document` or `allow-list`. See [reference boundaries](/references). |
+| `--clean`, `--no-clean` | `write.clean` | Remove obsolete, unchanged files tracked by the manifest. Defaults to `false`. Use `--no-clean` to override `true`. |
+| `--config` | CLI only | Load a particular `.ts` or `.json` file. |
+
+Run `npx sta generate --help` for a flag summary. The CLI prints `+ path` for each file it writes and `- path` for each file it removes. It sends warnings and errors to standard error. A non-zero exit code means option parsing, generation or writing failed.

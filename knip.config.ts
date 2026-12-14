@@ -1,0 +1,38 @@
+import type { KnipConfig } from "knip";
+
+const modules = "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}";
+
+export default {
+  entry: ["tests/pack/consumer.ts"],
+  // Bun evaluates the asset macros while bundling the two entry points.
+  project: [`${modules}!`, `tests/${modules}`, "src/assets.ts"],
+  includeEntryExports: true,
+  includeSubpathExports: true,
+  ignoreGlobalBinaries: false,
+  // mise.toml supplies Bun outside node_modules.
+  ignoreBinaries: ["bun"],
+  include: [
+    "files",
+    "subpaths",
+    "dependencies",
+    "devDependencies",
+    "optionalPeerDependencies",
+    "unlisted",
+    "binaries",
+    "unresolved",
+    "exports",
+    "nsExports",
+    "types",
+    "nsTypes",
+    "enumMembers",
+    "namespaceMembers",
+    "duplicates",
+    "catalog",
+    "catalogReferences",
+    "cycles",
+  ],
+  cycles: { dynamicImports: true },
+  rules: { cycles: "error" },
+  treatConfigHintsAsErrors: true,
+  treatTagHintsAsErrors: true,
+} satisfies KnipConfig;
