@@ -54,6 +54,18 @@ const cases: ConstraintCase[] = [
     invalid: { other: [1, 2] },
   },
   {
+    name: "multiples close to zero under a property pattern",
+    schema: { patternProperties: { "^count": { multipleOf: 1 } } },
+    valid: { count: 0 },
+    invalid: { count: 1e-20 },
+  },
+  {
+    name: "decimal multiples when the quotient overflows",
+    schema: { unevaluatedProperties: { type: "number", multipleOf: 1e-8 } },
+    valid: { value: 1e308 },
+    invalid: { value: 1.5e-8 },
+  },
+  {
     name: "a referenced schema before its sibling properties",
     models: { Closed: { unevaluatedProperties: false } },
     schema: { ...ref("Closed"), properties: { prop1: string } },
@@ -789,6 +801,11 @@ describe("generated request and response constraints", () => {
         not: { ...string, pattern: "^r" },
       },
       Score: { type: "integer", enum: [0, 1, 2], minimum: 1 },
+      Price: {
+        type: "number",
+        enum: [0.3, 0.30000000000000004],
+        multipleOf: 0.1,
+      },
       Name: { ...string, nullable: true, not: { enum: ["x"] } },
     };
 
@@ -802,6 +819,7 @@ describe("generated request and response constraints", () => {
       `
       type Colour = Assert<Equal<api.Colour,"blue">>;
       type Score = Assert<Equal<api.Score,1 | 2>>;
+      type Price = Assert<Equal<api.Price,0.3>>;
       type Name = Assert<Equal<api.Name,string | null>>;
       type DefinedName = Assert<undefined extends api.Name ? false : true>;
       type NonNullColour = Assert<null extends api.Colour ? false : true>;
