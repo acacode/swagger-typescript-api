@@ -104,6 +104,33 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("shares int64 across overlapping fields without changing the referenced models", async () => {
+    const result = await contracts({
+      Id: { type: "integer", format: "int64" },
+      Positive: { type: "integer", minimum: 1 },
+      Entity: { properties: { id: ref("Id") } },
+      Limits: { properties: { id: ref("Positive"), count: ref("Positive") } },
+      RecordItem: { allOf: [ref("Limits"), ref("Entity")] },
+      Sibling: {
+        ...ref("Entity"),
+        properties: { id: { type: "integer", maximum: 10 } },
+        required: ["id"],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Composed = Assert<Equal<api.RecordItem["id"], bigint | undefined>>;
+      type Sibling = Assert<Equal<api.Sibling["id"], bigint>>;
+      type Original = Assert<Equal<api.Limits["id"], number | undefined>>;
+      const item: api.RecordItem = {id: 1n, count: 2};
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("keeps sibling allOf fields when a base has only readOnly or writeOnly properties", async () => {
     const result = await contracts({
       Identity: { properties: { id: { type: "integer", readOnly: true } } },
