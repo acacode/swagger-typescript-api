@@ -549,19 +549,6 @@ export function multipartModels({ graph, operations }: ApiModel) {
   const projected = new Set<string>();
   let usesMultipartParser = false;
 
-  // A dictionary validator projects the same schema for every matching
-  // key. It cannot demand a Blob where a named field needs another type.
-  function requireTyped(nodes: NodeRef[]) {
-    const conflict = nodes.find((node) => binary.has(node.id));
-
-    if (conflict) {
-      invalid(
-        conflict,
-        "A raw multipart dictionary also matches a typed field."
-      );
-    }
-  }
-
   function mark(node: NodeRef, part: MultipartPlan) {
     const id = branches.get(node.id) ?? String(branches.size);
     branches.set(node.id, id);
@@ -598,7 +585,29 @@ export function multipartModels({ graph, operations }: ApiModel) {
       }
     }
 
-    function field(roots: NodeRef[], entry?: NodeRef, inherited?: Part): Part {
+    const dictionaryFiles = new Set<string>();
+
+    function requireTyped(nodes: NodeRef[]) {
+      // Only a raw dictionary in this form can also match a named field.
+      // A different use of a shared property can have its own codec.
+      for (const node of nodes) {
+        if (dictionaryFiles.has(node.id)) {
+          invalid(
+            node,
+            "A raw multipart dictionary also matches a typed field."
+          );
+        }
+
+        contextual.add(node.id);
+      }
+    }
+
+    function field(
+      roots: NodeRef[],
+      entry?: NodeRef,
+      inherited?: Part,
+      files = binary
+    ): Part {
       const fieldsOfValue = fieldLayers(graph, roots);
 
       const { values, items, repeated } = partValues(
@@ -622,9 +631,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
       const context = inheritedPart(type, repeated, inherited);
 
       if (context) {
-        for (const value of values) {
-          contextual.add(value.id);
-        }
+        requireTyped(values);
 
         return encoded(options, context);
       }
@@ -637,7 +644,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
         }
 
         for (const node of values) {
-          binary.add(node.id);
+          files.add(node.id);
         }
       }
 
@@ -677,7 +684,8 @@ export function multipartModels({ graph, operations }: ApiModel) {
       return field(
         nodes,
         undefined,
-        defer ? { kind: "binary", deferred: true } : undefined
+        defer ? { kind: "binary", deferred: true } : undefined,
+        dictionaryFiles
       );
     };
 
@@ -742,6 +750,10 @@ export function multipartModels({ graph, operations }: ApiModel) {
       variants.push(
         mark(child, { fields: {}, additional: dictionary([child]) })
       );
+    }
+
+    for (const id of dictionaryFiles) {
+      binary.add(id);
     }
 
     if (!variants.length) {
