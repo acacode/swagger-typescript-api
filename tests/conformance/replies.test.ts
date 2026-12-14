@@ -72,35 +72,69 @@ const siblings =
 const end = "--A:b--\r\n";
 const contentType = `${media}; boundary="A:b"`;
 
-// Repeat each MIME parameter and type syntax on every decoding path.
 // A comma inside a quoted parameter is distinct from a second header.
-function* partTypes(wire: string) {
+function headersFor(type: string, includeMalformed: boolean) {
+  const profiles = {
+    Token: `${type.toUpperCase()}; profile={v}`,
+    Quoted: `${type}; profile="a,b;c"`,
+  };
+
+  if (!includeMalformed) {
+    return profiles;
+  }
+
+  return {
+    ...profiles,
+    DuplicateParameter: `${type}; profile=a; PROFILE=b`,
+    DuplicateHeader: `${type}\r\nContent-Type: ${type}`,
+    Unclosed: `${type}; profile="a`,
+    BareParameter: `${type}; profile`,
+    EmptySubtype: type.replace(/\/[^;]+/u, "/"),
+    Wildcard: type.replace(/\/[^;]+/u, "/*"),
+    Space: type.replace("/", "/no "),
+  };
+}
+
+function* variants(left: string, right: string) {
+  const wire = left + siblings + right + end;
+  yield { variant: "Original", wire };
+  yield {
+    variant: "UpperFilename",
+    wire: wire.replace("filename=", "FILENAME="),
+  };
+
+  // MIME parameter names are case-insensitive (RFC 2045 §5.1).
+  // Change only the first occurrence of v. Plain has no explicit type.
+  const text = left || right;
+
+  if (text) {
+    const upper = text.replace("form-data; name=", "FORM-DATA; NAME=");
+    yield { variant: "UpperCase", wire: wire.replace(text, upper) };
+  }
+
   const parts = {
-    Text: "text/plain; charset=iso-8859-1",
+    Text:
+      text === values.Plain ? "text/plain" : "text/plain; charset=iso-8859-1",
     Json: "application/vnd.test+json",
     File: "application/octet-stream",
   };
 
   for (const [part, type] of Object.entries(parts)) {
-    const headers = {
-      Token: `${type.toUpperCase()}; profile={v}`,
-      Quoted: `${type}; profile="a,b;c"`,
-      DuplicateParameter: `${type}; profile=a; PROFILE=b`,
-      DuplicateHeader: `${type}\r\nContent-Type: ${type}`,
-      Unclosed: `${type}; profile="a`,
-      BareParameter: `${type}; profile`,
-      EmptySubtype: type.replace(/\/[^;]+/u, "/"),
-      Wildcard: type.replace(/\/[^;]+/u, "/*"),
-      Space: type.replace("/", "/no "),
-    };
+    if (part === "Text" && !text) {
+      continue;
+    }
+
+    const labelled =
+      part === "Text" && text === values.Plain
+        ? wire.replace("name=v\r\n", "name=v\r\nContent-Type: text/plain\r\n")
+        : wire;
+
+    const headers = headersFor(type, !left && right === values.Latin);
 
     for (const [syntax, header] of Object.entries(headers)) {
       yield {
-        first: "Missing",
-        last: "Latin",
         variant: { ContentType: [part, syntax] },
-        type: contentType,
-        wire: wire.replace(type, header),
+        wire: labelled.replace(type, header),
       };
     }
   }
@@ -111,27 +145,18 @@ function* partTypes(wire: string) {
 function* messages() {
   for (const [first, left] of Object.entries(values)) {
     for (const [last, right] of Object.entries(values)) {
-      yield {
-        first,
-        last,
-        variant: "Original",
-        type: contentType,
-        wire: left + siblings + right + end,
-      };
+      for (const change of variants(left, right)) {
+        yield { first, last, type: contentType, ...change };
+      }
     }
   }
 
   const wire = siblings + values.Latin + end;
-  yield* partTypes(wire);
-
   const name = 'form-data; name="v"';
   const latin = "iso-8859-1";
 
-  // MIME parameter names are case-insensitive (RFC 2045 §5.1).
   // Rejecting duplicate parameters is a client choice to avoid ambiguity.
   const changes = {
-    UpperCase: wire.replace(name, 'FORM-DATA; NAME="v"'),
-    UpperFilename: wire.replace("filename=", "FILENAME="),
     NoName: wire.replace(name, "form-data"),
     WrongDisposition: wire.replace(name, 'attachment; name="v"'),
     BrokenQuote: wire.replace(name, 'form-data; name="v'),
@@ -392,8 +417,17 @@ describe("typed multipart replies", () => {
         { action: "init", args: [], state: initial },
       ];
 
+      // A missed replacement must not count as a different header variant.
+      const cases = [...messages()];
+
+      const wires = new Set(
+        cases.map(({ type, wire }) => JSON.stringify([type, wire]))
+      );
+
+      expect(wires.size).toBe(cases.length);
+
       for (const status of [200, 201, 299, 300, 422, 503]) {
-        for (const { first, last, variant, type, wire } of messages()) {
+        for (const { first, last, variant, type, wire } of cases) {
           const input = { status, first, last, variant };
           const bytes = Buffer.from(wire, "latin1");
 
@@ -421,8 +455,8 @@ describe("typed multipart replies", () => {
         }
       }
 
-      expect(trace).toHaveLength(1 + 2 * 330);
-      await expect(checkAllTransitions("replies", trace)).resolves.toBe(660);
+      expect(trace).toHaveLength(1 + 2 * 696);
+      await expect(checkAllTransitions("replies", trace)).resolves.toBe(1392);
     }
   );
 });
