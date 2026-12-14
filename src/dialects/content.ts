@@ -16,8 +16,7 @@ import {
 } from "../runtime/fetch.ts";
 import { formEncodings } from "./encoding.ts";
 import { fields, isResponseKey, schemaLayers } from "./positions.ts";
-import { schemaPredicate } from "./predicate.ts";
-import type { Predicate } from "./predicate.ts";
+import { evaluateSchema } from "./predicate.ts";
 
 export const description = ({ description: text }: Raw) =>
   isString(text) ? { description: text } : {};
@@ -177,47 +176,6 @@ const assertionKeywords = [
   "unevaluatedItems",
 ];
 
-function eventCondition(
-  graph: Graph,
-  root: NodeRef,
-  results: Map<string, boolean | null>
-) {
-  const pending: { node: NodeRef; check?: Predicate<undefined> }[] = [
-    { node: root },
-  ];
-
-  for (let frame = pending.pop(); frame; frame = pending.pop()) {
-    const { node, check } = frame;
-
-    if (results.has(node.id)) {
-      if (check) {
-        results.set(node.id, check(undefined));
-      }
-
-      continue;
-    }
-
-    // Back edges see an undecided result until all children have been evaluated.
-    results.set(node.id, null);
-    pending.push(frame);
-    frame.check = schemaPredicate(
-      graph,
-      node,
-      (schema) => () =>
-        assertionKeywords.some((key) => schema[key] !== undefined)
-          ? null
-          : true,
-      (child) => {
-        pending.push({ node: child });
-
-        return () => results.get(child.id) ?? null;
-      }
-    );
-  }
-
-  return results.get(root.id) ?? null;
-}
-
 function* eventBranches(
   graph: Graph,
   node: NodeRef,
@@ -234,7 +192,13 @@ function* eventBranches(
     return;
   }
 
-  const condition = eventCondition(graph, graph.child(node, "if"), conditions);
+  const condition = evaluateSchema(
+    graph,
+    graph.child(node, "if"),
+    (data) =>
+      assertionKeywords.some((key) => data[key] !== undefined) ? null : true,
+    conditions
+  );
 
   if (condition !== false && schema["then"] !== undefined) {
     yield graph.child(node, "then");
@@ -326,7 +290,11 @@ const contentOf = (graph: Graph, node: NodeRef, request = false) => {
       mediaType(type) === "application/x-www-form-urlencoded" &&
       fields(entry)["encoding"] !== undefined
     ) {
-      item.urlEncoded = formEncodings(graph, graph.child(entry, "encoding"));
+      item.urlEncoded = formEncodings(
+        graph,
+        graph.child(entry, "encoding"),
+        schema
+      );
     }
 
     return item;
