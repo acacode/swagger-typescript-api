@@ -177,6 +177,35 @@ components:
     ).rejects.toMatchObject({ code: "REF_DENIED" });
   });
 
+  it("isolates missing allow-list roots from the entry and other roots", async () => {
+    const dir = await temporaryDirectory();
+    const entry = path.join(dir, "spec", "api.json");
+    const shared = path.join(dir, "shared");
+    const missing = path.join(dir, "missing");
+    await mkdir(path.dirname(entry));
+    await mkdir(shared);
+    await writeFile(
+      entry,
+      JSON.stringify(withReference("../shared/model.yaml"))
+    );
+    await writeFile(path.join(shared, "model.yaml"), "type: string");
+
+    const input = {
+      source: { kind: "file", path: entry },
+      references: "allow-list",
+    } as const;
+
+    await expect(read(input, { roots: [missing] })).rejects.toMatchObject({
+      code: "REF_DENIED",
+    });
+    const { graph } = await read(input, { roots: [missing, shared] });
+    expect(
+      graph.resolve(graph.root, "../shared/model.yaml").value
+    ).toStrictEqual({
+      type: "string",
+    });
+  });
+
   it("enforces real roots for parent paths and symlink targets, including virtual entries", async () => {
     const dir = await temporaryDirectory();
     const outside = path.join(dir, "outside.yaml");
