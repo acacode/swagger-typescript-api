@@ -117,6 +117,8 @@ function api(openapi: string) {
     add("Two", { allOf: [{ not: text }, ref] });
     add("Two", { if: text, ...branch("then", false), else: ref }, image);
     add("Two", { ...limited, minimum: 3, minItems: 3, pattern: "^x" });
+    const compound = { ...limited, maxItems: 2 };
+    add("Two", compound);
     add("Two", {
       if: { required: ["key"] },
       ...branch("then", ref),
@@ -127,6 +129,13 @@ function api(openapi: string) {
     const file = formSchema(raw);
     const blank = { properties: { v: empty } };
     const guard = { $ref: "#/components/schemas/Guard" };
+    // Collecting evaluated properties for this form must leave the Blob
+    // intact for the shared validator's size check in every operation.
+    operation("Two", "Part", {
+      ...file,
+      if: { required: ["v"] },
+      ...branch("then", { properties: { v: compound } }),
+    });
     operation("Nonempty", "Part", { ...file, not: blank });
     operation("Nonempty", "Part", {
       ...file,
@@ -409,7 +418,7 @@ describe("OpenAPI raw binary maxLength", () => {
         await exchanges(trace, createClient, operation);
       }
 
-      expect(trace).toHaveLength(version === "3.0.4" ? 1281 : 2401);
+      expect(trace).toHaveLength(version === "3.0.4" ? 1281 : 2561);
       await expect(checkAllTransitions("binary", trace)).resolves.toBe(512);
     }
   );
