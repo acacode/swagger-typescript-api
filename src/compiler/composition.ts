@@ -45,11 +45,12 @@ export const usesInt64 = (graph: Graph, root: NodeRef) =>
   int64Type(conjuncts(graph, root));
 
 export interface Composition {
+  key: string;
   int64: boolean;
   declared: Set<string>;
   required: Set<string>;
   hidden: Set<string>;
-  projections: Map<string, Expr>;
+  projections: Map<string, Expr | undefined>;
   children: Map<string, Composition>;
 }
 
@@ -152,9 +153,16 @@ export function composition(
     return undefined;
   }
 
-  const scopes = new Map<string, Composition | undefined>();
+  const scopes = new Map<string, Composition>();
 
-  function project(nodes: NodeRef[]): Composition | undefined {
+  const parents = new Map<
+    Composition,
+    { parent: Composition; siblings: NodeRef[] }[]
+  >();
+
+  const needed = new Set<Composition>();
+
+  function project(nodes: NodeRef[]): Composition {
     const layers = new Map<string, { node: NodeRef; schema: Raw }>();
 
     for (const node of nodes) {
@@ -163,13 +171,12 @@ export function composition(
       }
     }
 
-    const key = JSON.stringify([...layers.keys()]);
+    const key = JSON.stringify([...layers.keys()].toSorted());
+    const known = scopes.get(key);
 
-    if (scopes.has(key)) {
-      return scopes.get(key);
+    if (known) {
+      return known;
     }
-
-    scopes.set(key, undefined);
 
     const { rules, groups, projectKeys } = collect(
       graph,
@@ -177,7 +184,18 @@ export function composition(
       direction
     );
 
-    const children = new Map<string, Composition>();
+    const result: Composition = {
+      ...rules,
+      key,
+      children: new Map(),
+      projections: new Map(),
+    };
+
+    scopes.set(key, result);
+
+    if (rules.int64 || (nodes.length === 1 && projectKeys)) {
+      needed.add(result);
+    }
 
     for (const siblings of groups) {
       if (siblings.length < 2) {
@@ -185,28 +203,26 @@ export function composition(
       }
 
       const child = project(siblings);
-
-      if (child && (child.int64 || child.children.size)) {
-        for (const sibling of siblings) {
-          children.set(sibling.id, child);
-        }
-      }
+      const links = parents.get(child) ?? [];
+      links.push({ parent: result, siblings });
+      parents.set(child, links);
     }
-
-    if (!rules.int64 && !projectKeys && !children.size) {
-      return undefined;
-    }
-
-    const result = {
-      ...rules,
-      children,
-      projections: new Map<string, Expr>(),
-    };
-
-    scopes.set(key, result);
 
     return result;
   }
 
-  return project([root]);
+  const initial = project([root]);
+
+  // Walk back from shared fields so recursive paths are retained only when needed.
+  for (const child of needed) {
+    for (const { parent, siblings } of parents.get(child) ?? []) {
+      for (const sibling of siblings) {
+        parent.children.set(sibling.id, child);
+      }
+
+      needed.add(parent);
+    }
+  }
+
+  return needed.has(initial) ? initial : undefined;
 }
