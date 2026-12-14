@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { BigIntStats } from "node:fs";
 import {
   lstat,
   mkdir,
@@ -40,6 +41,9 @@ const hash = (data: string | Buffer) =>
   createHash("sha256").update(data).digest("hex");
 
 const missing = z.object({ code: z.literal("ENOENT") });
+
+const fileId = ({ dev, ino, mtimeNs }: BigIntStats) =>
+  `${dev}:${ino}:${mtimeNs}`;
 
 // A volume can resolve aliases that Unicode case folding alone does not identify.
 async function nativeConflict(base: string, part: string, alias?: string) {
@@ -90,14 +94,19 @@ async function inspect(directory: string, path: string, previous?: string) {
     }
 
     base = join(base, part);
-    const info = await lstat(base);
+    const info = await lstat(base, { bigint: true });
+    const last = index === parts.length - 1;
 
-    if (index === parts.length - 1 ? !info.isFile() : !info.isDirectory()) {
+    if (last ? !info.isFile() : !info.isDirectory()) {
       throw new Error(`Unsafe output path ${path}`);
+    }
+
+    if (last) {
+      return { id: fileId(info), content: await readFile(base) };
     }
   }
 
-  return await readFile(base);
+  return null;
 }
 
 const successfulGeneration = z.object({
@@ -105,21 +114,25 @@ const successfulGeneration = z.object({
   files: generatedFiles,
 });
 
+const digestSchema = z.string().regex(/^[\da-f]{64}$/u);
+const candidates = z.record(z.string(), digestSchema);
+
 const ownership = z.object({
   version: z.literal(1),
-  files: entriesOf(z.string().regex(/^[\da-f]{64}$/u)),
+  files: entriesOf(digestSchema),
+  pending: entriesOf(candidates).optional(),
 });
 
 const busy = z.object({ code: z.literal("EEXIST") });
 
 async function readManifest(directory: string) {
-  const content = await inspect(directory, manifest);
+  const file = await inspect(directory, manifest);
 
-  if (!content) {
+  if (!file) {
     return new Map<string, string>();
   }
 
-  const parsed = ownership.safeParse(JSON.parse(content.toString()));
+  const parsed = ownership.safeParse(JSON.parse(file.content.toString()));
 
   if (!parsed.success) {
     const [issue] = parsed.error.issues;
@@ -133,15 +146,50 @@ async function readManifest(directory: string) {
   const owned = new Map(parsed.data.files);
   checkPaths([...owned.keys()].map((path) => ({ path, content: "" })));
 
+  const { pending } = parsed.data;
+
+  if (!pending) {
+    return owned;
+  }
+
+  checkPaths(pending.map(([path]) => ({ path, content: "" })));
+
+  const previous = new Map(
+    [...owned.keys()].map((path) => [pathKey(path), path])
+  );
+
+  for (const [path, hashes] of pending) {
+    const alias = previous.get(pathKey(path));
+    const existing = await inspect(directory, path, alias);
+
+    if (!existing) {
+      owned.delete(path);
+      continue;
+    }
+
+    if (alias !== undefined) {
+      owned.delete(alias);
+    }
+
+    const expected = hashes[existing.id];
+
+    if (expected !== undefined) {
+      owned.set(path, expected);
+    }
+  }
+
   return owned;
 }
 
-async function plan(
+async function prepare(
   directory: string,
+  stage: string,
   files: readonly GeneratedFile[],
   clean: boolean
 ) {
   const owned = await readManifest(directory);
+  const original = Object.fromEntries(owned);
+  const pending = new Map<string, z.infer<typeof candidates>>();
   const incoming = new Set(files.map((file) => file.path));
   const stale = new Map<string, string>();
   const renames = new Map<string, string>();
@@ -154,8 +202,9 @@ async function plan(
 
       const existing = await inspect(directory, path);
 
-      if (existing && hash(existing) === digest) {
+      if (existing && hash(existing.content) === digest) {
         stale.set(pathKey(path), path);
+        pending.set(path, { [existing.id]: digest });
       }
 
       owned.delete(path);
@@ -166,17 +215,35 @@ async function plan(
     const key = pathKey(path);
     const previous = stale.get(key);
     const existing = await inspect(directory, path, previous);
+    const hashes: z.infer<typeof candidates> = {};
 
-    if (existing && owned.get(path) !== hash(existing)) {
-      throw new Error(`Refusing to overwrite unowned or modified file ${path}`);
+    if (existing) {
+      const current = hash(existing.content);
+
+      if (owned.get(path) !== current) {
+        throw new Error(
+          `Refusing to overwrite unowned or modified file ${path}`
+        );
+      }
+
+      hashes[existing.id] = current;
     }
 
+    const target = join(stage, path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, content, { flag: "wx" });
+    const next = hash(content);
+    hashes[fileId(await lstat(target, { bigint: true }))] = next;
+
     if (previous !== undefined) {
+      Object.assign(hashes, pending.get(previous));
+      pending.delete(previous);
       renames.set(path, previous);
       stale.delete(key);
     }
 
-    owned.set(path, hash(content));
+    pending.set(path, hashes);
+    owned.set(path, next);
   }
 
   checkPaths([...owned.keys()].map((path) => ({ path, content: "" })));
@@ -184,7 +251,9 @@ async function plan(
   return {
     stale: stale.values(),
     renames,
-    content: `${JSON.stringify({ version: 1, files: Object.fromEntries(owned) }, null, 2)}\n`,
+    original,
+    pending: Object.fromEntries(pending),
+    next: Object.fromEntries(owned),
   };
 }
 
@@ -197,8 +266,15 @@ async function acquire(directory: string) {
 
       return lock;
     } catch (error) {
-      if (attempt >= 400 || !busy.safeParse(error).success) {
+      if (!busy.safeParse(error).success) {
         throw error;
+      }
+
+      if (attempt >= 400) {
+        throw new Error(
+          `Output directory is locked. If no writer is running, remove ${lock} and retry.`,
+          { cause: error }
+        );
       }
 
       await delay(25);
@@ -212,15 +288,29 @@ async function publish(
   clean: boolean,
   report: { written: string[]; removed: string[] }
 ) {
-  const { stale, renames, content } = await plan(directory, files, clean);
   const stage = await mkdtemp(join(directory, ".sta-stage-"));
 
+  const commit = async (
+    snapshot: Record<string, string>,
+    pending?: Record<string, z.infer<typeof candidates>>
+  ) => {
+    const data = { version: 1, files: snapshot, pending };
+    const target = join(stage, manifest);
+    await writeFile(target, `${JSON.stringify(data, null, 2)}\n`, {
+      flag: "wx",
+    });
+    await rename(target, join(directory, manifest));
+  };
+
   try {
-    for (const file of [...files, { path: manifest, content }]) {
-      const target = join(stage, file.path);
-      await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, file.content, { flag: "wx" });
-    }
+    const { stale, renames, original, pending, next } = await prepare(
+      directory,
+      stage,
+      files,
+      clean
+    );
+
+    await commit(original, pending);
 
     for (const { path } of files) {
       const dest = join(directory, path);
@@ -242,7 +332,7 @@ async function publish(
       report.removed.push(path);
     }
 
-    await rename(join(stage, manifest), join(directory, manifest));
+    await commit(next);
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
