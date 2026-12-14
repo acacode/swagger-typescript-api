@@ -182,7 +182,12 @@ describe("Multipart field constraints in OpenAPI 3.1.2", () => {
               ? { x, flag: rule === "Active" }
               : { x };
 
-          const { hooks, request } = await send(index, { body });
+          const { hooks, request } = await send(
+            index,
+            { body },
+            "Invalid request body"
+          );
+
           const actual = request ? await parts(request) : [];
 
           const state = {
