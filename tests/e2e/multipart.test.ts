@@ -330,6 +330,24 @@ describe("Form request validation", () => {
     assert.isDefined(raw.request);
   });
 
+  it("checks the captured bytes against a limit on the normalised name", async () => {
+    const name = "a\nb";
+
+    const schema = {
+      type: "object",
+      properties: { "a\r\nb": { maxLength: 1 } },
+    };
+
+    const send = await transport("3.1.2", [requestBody({ schema })]);
+
+    const file = Object.defineProperty(new Blob(["é"]), "size", { value: 1 });
+    const body = { [name]: file };
+
+    await expect(
+      send(0, { body }, "Invalid request body")
+    ).resolves.toStrictEqual({ hooks: "" });
+  });
+
   it("checks packed object keys before joining them into a multipart value", async () => {
     const record = { type: "object", additionalProperties: text };
     const encoding = { v: { style: "form", explode: false } };
