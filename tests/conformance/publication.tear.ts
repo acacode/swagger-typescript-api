@@ -6,15 +6,7 @@ import type { SnapshotOf } from "@anomaly/tear/host";
 import { withSpock } from "tear-spock";
 
 import type { Operation } from "./publication.ts";
-import {
-  contents,
-  faults,
-  init,
-  paths,
-  publish,
-  replace,
-  run,
-} from "./publication.ts";
+import { init, operations, run } from "./publication.ts";
 
 const writer = host({
   async open({ dataDir }) {
@@ -33,12 +25,9 @@ const writer = host({
   },
 });
 
-const choices = paths.options.flatMap((path) => [
-  ...faults.map((fault) =>
-    choice({ writer: publish(path, fault) }, fault === "NoFault" ? 4 : 1)
-  ),
-  ...contents.options.map((bytes) => choice({ writer: replace(path, bytes) })),
-]);
+const choices = operations.map((step) =>
+  choice({ writer: step }, step.args[1] === "NoFault" ? 4 : 1)
+);
 
 interface Snapshots {
   writer: SnapshotOf<typeof writer>;
