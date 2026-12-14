@@ -1,0 +1,103 @@
+import { isRecord, isString } from "../input/values.ts";
+import type { Graph, NodeRef, Raw } from "../ir.ts";
+
+// A null result leaves the match undecided.
+export type Predicate<T> = (value: T) => boolean | null;
+
+export function schemaPredicate<T>(
+  graph: Graph,
+  node: NodeRef,
+  local: (schema: Raw) => Predicate<T>,
+  visit: (child: NodeRef) => Predicate<T>
+): Predicate<T> {
+  const schema = node.value;
+
+  if (!isRecord(schema)) {
+    return () => schema !== false;
+  }
+
+  const checks: Predicate<T>[] = [];
+  const ref = schema["$ref"];
+
+  if (isString(ref)) {
+    const inherited = visit(graph.resolve(node, ref));
+
+    if (graph.dialect !== "3.1") {
+      return inherited;
+    }
+
+    checks.push(inherited);
+  }
+
+  checks.push(local(schema));
+
+  for (const key of ["allOf", "anyOf", "oneOf"]) {
+    if (!Array.isArray(schema[key])) {
+      continue;
+    }
+
+    const options = schema[key].map((_, index) =>
+      visit(graph.child(node, key, index))
+    );
+
+    if (key === "allOf") {
+      checks.push(...options);
+    } else if (key === "anyOf") {
+      checks.push((value) => {
+        const results = new Set(options.map((match) => match(value)));
+
+        return results.has(true) || (results.has(null) ? null : false);
+      });
+    } else {
+      checks.push((value) => {
+        const results = options.map((match) => match(value));
+        const count = results.filter((result) => result === true).length;
+
+        return count <= 1 && results.includes(null) ? null : count === 1;
+      });
+    }
+  }
+
+  if (schema["if"] !== undefined) {
+    const condition = visit(graph.child(node, "if"));
+    const then = visit(graph.child(node, "then"));
+    const otherwise = visit(graph.child(node, "else"));
+
+    checks.push((value) => {
+      const matches = condition(value);
+
+      if (matches === null) {
+        return null;
+      }
+
+      return matches ? then(value) : otherwise(value);
+    });
+  }
+
+  if (schema["not"] !== undefined) {
+    const excluded = visit(graph.child(node, "not"));
+    checks.push((value) => {
+      const result = excluded(value);
+
+      return result === null ? null : !result;
+    });
+  }
+
+  return (value) => {
+    let accepted = true;
+
+    for (const check of checks) {
+      const result = check(value);
+
+      if (result === false) {
+        return false;
+      }
+
+      if (result === null) {
+        accepted = false;
+      }
+    }
+
+    return accepted ? true : null;
+  };
+}

@@ -16,6 +16,7 @@ import {
 } from "../runtime/fetch.ts";
 import { formEncodings } from "./encoding.ts";
 import { fields, isResponseKey, schemaLayers } from "./positions.ts";
+import { schemaPredicate } from "./predicate.ts";
 
 export const description = ({ description: text }: Raw) =>
   isString(text) ? { description: text } : {};
@@ -159,7 +160,57 @@ export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
   return { type, schema, ...(binary && { binary }) };
 };
 
-function* eventBranches(graph: Graph, node: NodeRef, schema: Raw) {
+const assertionKeywords = [
+  ...jsonKeywords,
+  "type",
+  "enum",
+  "const",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "minLength",
+  "maxLength",
+  "pattern",
+  "dependentRequired",
+  "uniqueItems",
+  "contains",
+  "unevaluatedItems",
+  "$dynamicRef",
+];
+
+function eventCondition(
+  graph: Graph,
+  node: NodeRef,
+  results: Map<string, boolean | null>
+): boolean | null {
+  const known = results.get(node.id);
+
+  if (known !== undefined) {
+    return known;
+  }
+
+  // Recursive references cannot decide which event branch applies.
+  results.set(node.id, null);
+
+  const check = schemaPredicate(
+    graph,
+    node,
+    (schema) => () =>
+      assertionKeywords.some((key) => schema[key] !== undefined) ? null : true,
+    (child) => () => eventCondition(graph, child, results)
+  );
+
+  const result = check(undefined);
+  results.set(node.id, result);
+
+  return result;
+}
+
+function* eventBranches(
+  graph: Graph,
+  node: NodeRef,
+  schema: Raw,
+  conditions: Map<string, boolean | null>
+) {
   for (const key of ["anyOf", "oneOf"]) {
     for (const index of list(schema[key]).keys()) {
       yield graph.child(node, key, index);
@@ -170,22 +221,13 @@ function* eventBranches(graph: Graph, node: NodeRef, schema: Raw) {
     return;
   }
 
-  let condition = graph.child(node, "if");
-  let predicate = fields(condition);
+  const condition = eventCondition(graph, graph.child(node, "if"), conditions);
 
-  while (isString(predicate["$ref"]) && Object.keys(predicate).length === 1) {
-    condition = graph.resolve(condition, predicate["$ref"]);
-    predicate = fields(condition);
-  }
-
-  if (condition.value !== false && schema["then"] !== undefined) {
+  if (condition !== false && schema["then"] !== undefined) {
     yield graph.child(node, "then");
   }
 
-  if (
-    schema["else"] !== undefined &&
-    (condition.value === false || Object.keys(predicate).length)
-  ) {
+  if (condition !== true && schema["else"] !== undefined) {
     yield graph.child(node, "else");
   }
 }
@@ -195,6 +237,7 @@ function jsonEvents(graph: Graph, root: NodeRef) {
     return matchesSchema(graph, root, declaresJson);
   }
 
+  const conditions = new Map<string, boolean | null>();
   const queue = new Map([[root.id, root]]);
 
   for (const entry of queue.values()) {
@@ -213,7 +256,7 @@ function jsonEvents(graph: Graph, root: NodeRef) {
         return true;
       }
 
-      for (const branch of eventBranches(graph, node, schema)) {
+      for (const branch of eventBranches(graph, node, schema, conditions)) {
         queue.set(branch.id, branch);
       }
     }
