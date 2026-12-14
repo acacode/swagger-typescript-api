@@ -3,16 +3,17 @@ import { MIMEType } from "node:util";
 import * as z from "zod";
 
 import { encodingFields } from "../assets.ts" with { type: "macro" };
-import { isBoolean, isRecord, isString } from "../input/values.ts";
+import { isBoolean, isRecord, isString, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
-import type { Graph, NodeRef, Raw } from "../ir.ts";
+import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import {
   isJsonMediaType,
   mediaParameters,
   mediaType,
 } from "../runtime/fetch.ts";
 import type { FormEncodings, MultipartPlan } from "../runtime/fetch.ts";
-import { fields } from "./positions.ts";
+import { fields, schemaLayers } from "./positions.ts";
+import { evaluateSchema } from "./predicate.ts";
 
 export type Part = MultipartPlan["fields"][string];
 
@@ -62,17 +63,103 @@ export const parameterStyle = ({ style, explode, allowReserved }: Raw) => ({
   ...(isBoolean(allowReserved) && { allowReserved }),
 });
 
-function isConcreteContentType(value: string) {
+export function concreteParameters(
+  source: NodeRef,
+  value: string,
+  kind: "parameter" | "URL-encoded field"
+) {
   try {
-    mediaParameters(value, "request");
-
-    return true;
+    return mediaParameters(value, "request");
   } catch {
-    return false;
+    throw new GenerationError(
+      kind === "parameter" ? "INPUT_PARAMETER" : "INPUT_BODY",
+      `A ${kind} needs one concrete content type.`,
+      source.location
+    );
   }
 }
 
-export function formEncodings(graph: Graph, node: NodeRef): FormEncodings {
+function definedStyle(style: string, explode: boolean, type?: string) {
+  if (style === "deepObject") {
+    return explode && (type === undefined || type === "object");
+  }
+
+  if (style === "spaceDelimited" || style === "pipeDelimited") {
+    return (
+      !explode && (type === undefined || type === "array" || type === "object")
+    );
+  }
+
+  return style === "form";
+}
+
+export function supportsQueryStyle(
+  graph: Graph,
+  schema: NodeRef,
+  {
+    style = "form",
+    explode = style === "form",
+  }: ReturnType<typeof parameterStyle>,
+  property?: string
+) {
+  if (style === "form") {
+    return true;
+  }
+
+  if (!definedStyle(style, explode)) {
+    return false;
+  }
+
+  function literal(value: JsonValue) {
+    const type = Array.isArray(value) ? "array" : "scalar";
+
+    return definedStyle(style, explode, isRecord(value) ? "object" : type);
+  }
+
+  function check({ type, const: value, enum: values }: Raw) {
+    const types = isString(type) ? [type] : strings(type);
+
+    if (
+      types.length &&
+      types.every((name) => !definedStyle(style, explode, name))
+    ) {
+      return false;
+    }
+
+    if (graph.dialect === "3.1" && value !== undefined && !literal(value)) {
+      return false;
+    }
+
+    if (Array.isArray(values) && !values.some(literal)) {
+      return false;
+    }
+
+    // A compatible type alone cannot prove a match, especially inside oneOf.
+    return null;
+  }
+
+  if (property === undefined) {
+    return evaluateSchema(graph, schema, check) !== false;
+  }
+
+  const result = evaluateSchema(graph, schema, ({ properties }, node) => {
+    if (!isRecord(properties) || !Object.hasOwn(properties, property)) {
+      return null;
+    }
+
+    const field = graph.child(node, "properties", property);
+
+    return evaluateSchema(graph, field, check) === false ? false : null;
+  });
+
+  return result !== false;
+}
+
+export function formEncodings(
+  graph: Graph,
+  node: NodeRef,
+  schema: NodeRef
+): FormEncodings {
   if (!isRecord(node.value)) {
     throw new GenerationError(
       "INPUT_BODY",
@@ -83,19 +170,56 @@ export function formEncodings(graph: Graph, node: NodeRef): FormEncodings {
 
   const entries: [string, FormEncodings[string]][] = [];
 
+  const properties = new Set<string>();
+  const mode = graph.dialect === "3.1" ? "declarations" : "alternatives";
+
+  for (const layer of schemaLayers(graph, schema, mode)) {
+    const names = fields(graph.child(layer.node, "properties"));
+
+    for (const key of Object.keys(names)) {
+      properties.add(key);
+    }
+  }
+
   for (const name of Object.keys(node.value)) {
-    const data = checkedEncoding(graph, graph.child(node, name), "URL-encoded");
+    const source = graph.child(node, name);
+
+    if (!properties.has(name)) {
+      throw new GenerationError(
+        "INPUT_BODY",
+        "A URL-encoded field must name a declared property.",
+        source.location
+      );
+    }
+
+    const data = checkedEncoding(graph, source, "URL-encoded");
     const style = parameterStyle(data);
     const { contentType } = data;
 
     if (Object.keys(style).length) {
-      entries.push([name, style]);
-    } else if (isString(contentType)) {
-      if (!isConcreteContentType(contentType)) {
+      if (!supportsQueryStyle(graph, schema, style, name)) {
         throw new GenerationError(
           "INPUT_BODY",
-          "A URL-encoded field needs one concrete content type.",
-          graph.child(node, name, "contentType").location
+          `The ${style.style} style has no defined representation for this field and explode setting.`,
+          source.location
+        );
+      }
+
+      entries.push([name, style]);
+    } else if (isString(contentType)) {
+      const type = graph.child(source, "contentType");
+
+      const parameters = concreteParameters(
+        type,
+        contentType,
+        "URL-encoded field"
+      );
+
+      if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
+        throw new GenerationError(
+          "INPUT_BODY",
+          "The client supports only UTF-8 for URL-encoded fields.",
+          type.location
         );
       }
 
@@ -148,34 +272,6 @@ function contentTypes(node: NodeRef, value: string) {
   return choices;
 }
 
-function supportsStyle(part: Part, style: string, explode: boolean) {
-  const array = part.repeated === true;
-  const object = part.kind === "json";
-
-  if (part.kind === "binary" || (array && object)) {
-    return false;
-  }
-
-  switch (style) {
-    case "form": {
-      return true;
-    }
-
-    case "deepObject": {
-      return object && explode;
-    }
-
-    case "spaceDelimited":
-    case "pipeDelimited": {
-      return !explode && (array || object);
-    }
-
-    default: {
-      return false;
-    }
-  }
-}
-
 function withContentType(
   source: NodeRef,
   part: Part,
@@ -220,13 +316,43 @@ function withContentType(
   return { ...part, contentTypes: choices };
 }
 
+function styledPart(
+  node: NodeRef,
+  part: Part,
+  {
+    style = "form",
+    explode = style === "form",
+  }: ReturnType<typeof parameterStyle>
+): Part {
+  const repeated = part.repeated === true;
+
+  if (part.kind === "binary" || (repeated && part.kind === "json")) {
+    invalidMultipart(
+      node,
+      "The client cannot apply a multipart style to binary or repeated structured values."
+    );
+  }
+
+  const type = part.kind === "json" ? "object" : part.kind;
+
+  if (!definedStyle(style, explode, repeated ? "array" : type)) {
+    invalidMultipart(
+      node,
+      "This multipart style has no defined representation for the field."
+    );
+  }
+
+  return { ...part, style, explode };
+}
+
 export function encoded(graph: Graph, node: NodeRef, part: Part): Part {
   if (node.value === undefined) {
     return part;
   }
 
-  const { headers, style, explode, allowReserved, contentType } =
-    checkedEncoding(graph, node, "multipart");
+  const data = checkedEncoding(graph, node, "multipart");
+  const { headers, contentType } = data;
+  const style = parameterStyle(data);
 
   if (isRecord(headers)) {
     for (const name of Object.keys(headers)) {
@@ -240,21 +366,8 @@ export function encoded(graph: Graph, node: NodeRef, part: Part): Part {
   }
 
   // OAS 3.0 ignores query styles on multipart. In 3.1 explicit style fields win over contentType.
-  if (
-    graph.dialect === "3.1" &&
-    [style, explode, allowReserved].some((value) => value !== undefined)
-  ) {
-    const mode = isString(style) ? style : "form";
-    const expand = isBoolean(explode) ? explode : mode === "form";
-
-    if (!supportsStyle(part, mode, expand)) {
-      invalidMultipart(
-        node,
-        "This multipart style has no defined representation for the field."
-      );
-    }
-
-    return { ...part, style: mode, explode: expand };
+  if (graph.dialect === "3.1" && Object.keys(style).length) {
+    return styledPart(node, part, style);
   }
 
   if (!isString(contentType)) {

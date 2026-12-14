@@ -4,7 +4,7 @@ import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { Expr } from "./types.ts";
 
 // Only references and allOf constrain the same value unconditionally.
-export const conjuncts = (graph: Graph, root: NodeRef) =>
+const conjuncts = (graph: Graph, root: NodeRef) =>
   schemaLayers(graph, root, "allOf");
 
 export function hidden(node: NodeRef, graph: Graph, direction: Direction) {

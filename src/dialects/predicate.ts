@@ -108,3 +108,42 @@ export function schemaPredicate<T extends JsonValue | undefined>(
     return accepted ? true : null;
   };
 }
+
+export function evaluateSchema(
+  graph: Graph,
+  root: NodeRef,
+  local: (schema: Raw, node: NodeRef) => boolean | null,
+  results = new Map<string, boolean | null>()
+) {
+  const pending: { node: NodeRef; check?: Predicate<undefined> }[] = [
+    { node: root },
+  ];
+
+  for (let frame = pending.pop(); frame; frame = pending.pop()) {
+    const { node, check } = frame;
+
+    if (results.has(node.id)) {
+      if (check) {
+        results.set(node.id, check(undefined));
+      }
+
+      continue;
+    }
+
+    // Back edges see an undecided result until all children have been evaluated.
+    results.set(node.id, null);
+    pending.push(frame);
+    frame.check = schemaPredicate(
+      graph,
+      node,
+      (schema) => () => local(schema, node),
+      (child) => {
+        pending.push({ node: child });
+
+        return () => results.get(child.id) ?? null;
+      }
+    );
+  }
+
+  return results.get(root.id) ?? null;
+}

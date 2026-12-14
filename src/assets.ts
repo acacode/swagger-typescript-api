@@ -124,6 +124,15 @@ export function dialectTables() {
     securitySchemes: [],
   };
 
+  const styles = Object.values(defs.parameter.dependentSchemas.schema.$defs);
+
+  const parameterStyles = styles.map<[string, string[]]>((rule) => {
+    const location = rule.if.properties.in.const;
+    const { style } = rule.then.properties;
+
+    return [location, "enum" in style ? style.enum : [style.const]];
+  });
+
   const [statusPattern, other] = Object.keys(defs.responses.patternProperties);
 
   if (statusPattern === undefined || other !== undefined) {
@@ -135,7 +144,7 @@ export function dialectTables() {
     positions,
     statusPattern,
     anchorPattern: core.$defs.anchorString.pattern,
-    locations: defs.parameter.properties.in.enum,
+    parameterStyles,
     methods: {
       "2.0": operationNames(
         swagger.definitions.pathItem.properties,
