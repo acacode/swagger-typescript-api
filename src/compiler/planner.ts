@@ -232,6 +232,24 @@ const compose = (
   return parts;
 };
 
+function wireConstraints(base: Expr, context: WireContext): Expr {
+  const branches =
+    !isString(context.wire) &&
+    context.wire.kind === "form" &&
+    context.direction === "input"
+      ? context.wire.branches
+      : undefined;
+
+  const type = remainingProperties(base, context, branches);
+  const id = branches?.get(context.node.id);
+
+  if (id !== undefined) {
+    return { kind: "checked", type, constraint: { kind: "formBranch", id } };
+  }
+
+  return withBinaryLimit(type, binaryMaxLength(context));
+}
+
 export class Planner {
   readonly imports = new Map<string, External>();
   readonly media: ReturnType<typeof multipartModels>;
@@ -708,28 +726,10 @@ export class Planner {
 
     const result = this.body(context, role === "base", reference);
 
-    return this.wireConstraints(
+    return wireConstraints(
       result === "unknown" ? unconstrained : result,
       context
     );
-  }
-
-  private wireConstraints(base: Expr, context: WireContext): Expr {
-    const branches =
-      !isString(context.wire) &&
-      context.wire.kind === "form" &&
-      context.direction === "input"
-        ? this.media.branches
-        : undefined;
-
-    const type = remainingProperties(base, context, branches);
-    const id = branches?.get(context.node.id);
-
-    if (id !== undefined) {
-      return { kind: "checked", type, constraint: { kind: "formBranch", id } };
-    }
-
-    return withBinaryLimit(type, binaryMaxLength(context));
   }
 
   declarations(): Declaration[] {
