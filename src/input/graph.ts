@@ -1,9 +1,15 @@
 import type { SourceAccess } from "../api/contracts.ts";
-import { checkDepth, dialectOf, fields, scan } from "../dialects/positions.ts";
+import {
+  checkDepth,
+  dialectOf,
+  enclosingSchema,
+  fields,
+  scan,
+} from "../dialects/positions.ts";
 import type { Edge, Position, VirtualNode } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Options, Report } from "../ir.ts";
-import { openResources } from "./resources.ts";
+import { openResources, resourceUri } from "./resources.ts";
 import { schemaResources } from "./schema-resources.ts";
 import { isBoolean, isRecord, isString } from "./values.ts";
 
@@ -252,7 +258,11 @@ export const load = async (
   const { index, documentScope, scopeId, destination } = schemaResources(graph);
 
   const keyOf = (node: NodeRef, ref: string, section: string) =>
-    JSON.stringify([scopeId(node, section), section, ref]);
+    JSON.stringify([
+      scopeId(node, section) ?? `${resourceUri(node)}#`,
+      section,
+      ref,
+    ]);
 
   const seen = new Set<string>();
   const queue: Position[] = [];
@@ -313,7 +323,26 @@ export const load = async (
       edge.section === "schemas" ? resource?.anchors : undefined
     );
 
-    index({ node: target, kind: edge.section }, resource);
+    let start = target;
+
+    if (
+      edge.section === "schemas" &&
+      resource &&
+      scopeId(target, edge.section) === undefined
+    ) {
+      checkDepth(target);
+      const { root: origin } = resource;
+
+      const path = target.location.pointer.slice(
+        origin.location.pointer.length
+      );
+
+      if (path) {
+        start = enclosingSchema(graph, origin, pointerParts(path));
+      }
+    }
+
+    index({ node: start, kind: edge.section }, resource);
 
     return target;
   };

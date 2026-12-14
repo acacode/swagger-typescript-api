@@ -18,6 +18,14 @@ interface Resource {
 
 // WHATWG URL parsing can strip whitespace and turn backslashes into separators.
 const identifier = /^(?:[A-Za-z\d._~:/?[\]@!$&'()*+,;=-]|%[\dA-Fa-f]{2})*#?$/u;
+const invalidScheme = /^(?![A-Za-z][A-Za-z\d+.-]*:)[^:/?#]*:/u;
+const missingAuthority = /^https?:(?!\/\/[^/?#])/iu;
+
+const validIdentifier = (value: JsonValue): value is string =>
+  isString(value) &&
+  identifier.test(value) &&
+  !invalidScheme.test(value) &&
+  !missingAuthority.test(value);
 
 function absolute(value: string, base: string, source: NodeRef) {
   const url = URL.parse(value, base);
@@ -64,7 +72,7 @@ export function schemaResources(graph: Graph) {
     const base = parent?.uri ?? resourceUri(node);
     const source = graph.child(node, "$id");
 
-    if (id !== undefined && (!isString(id) || !identifier.test(id))) {
+    if (id !== undefined && !validIdentifier(id)) {
       throw new GenerationError(
         "REF_INVALID",
         "Expected a valid schema URI reference.",
@@ -173,7 +181,7 @@ export function schemaResources(graph: Graph) {
   }
 
   const scopeId = (node: NodeRef, section: string) =>
-    scopes.get(`${section}:${node.id}`)?.root.id ?? `${resourceUri(node)}#`;
+    scopes.get(`${section}:${node.id}`)?.root.id;
 
   return { index, documentScope, scopeId, destination };
 }
