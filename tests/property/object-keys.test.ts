@@ -73,6 +73,32 @@ describe("Generated object key validation", () => {
       .run();
   });
 
+  it("ignores invisible constructor getters when negating required keys", async () => {
+    const schemas = { Model: { not: { required: ["constructor"] } } };
+    const source = doc({ openapi: "3.1.0", components: { schemas } });
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source }), { directory });
+
+    const { ModelSchema } = await vi.importActual<{
+      ModelSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const get = vi.fn<() => number>(() => 1);
+
+    const prototype = Object.defineProperty({}, "constructor", {
+      enumerable: true,
+      get,
+    });
+
+    const input = { __proto__: prototype };
+
+    expect(ModelSchema.safeParse(input).success).toBeTruthy();
+    Object.defineProperty(input, "constructor", { get });
+    expect(ModelSchema.safeParse(input).success).toBeTruthy();
+    expect(get).not.toHaveBeenCalled();
+    expect(ModelSchema.safeParse({ constructor: 1 }).success).toBeFalsy();
+  });
+
   it("keeps required pattern keys and widens dictionary types for other keys", async () => {
     const schemas = {
       Data: {
