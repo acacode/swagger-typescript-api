@@ -32,6 +32,57 @@ interface ConstraintCase {
 
 const cases: ConstraintCase[] = [
   {
+    name: "properties only when the value is an object",
+    schema: { properties: { name: string } },
+    valid: 7,
+    invalid: { name: 7 },
+  },
+  {
+    name: "items only when the value is an array",
+    schema: { items: string },
+    valid: { id: 1 },
+    invalid: [1],
+  },
+  {
+    name: "both sets of container constraints without a declared type",
+    schema: { required: ["id"], items: false },
+    valid: [],
+    invalid: {},
+  },
+  {
+    name: "an explicit object type alongside an untyped closed shape",
+    schema: {
+      type: "object",
+      allOf: [
+        {
+          properties: { name: string },
+          required: ["name"],
+          additionalProperties: false,
+        },
+      ],
+    },
+    valid: { name: "cat" },
+    invalid: false,
+  },
+  {
+    name: "an untyped property constraint inside oneOf",
+    schema: { oneOf: [{ properties: { name: string } }, { type: "integer" }] },
+    valid: "x",
+    invalid: 1,
+  },
+  {
+    name: "an untyped array constraint inside not",
+    schema: { not: { prefixItems: [string] } },
+    valid: [1],
+    invalid: true,
+  },
+  {
+    name: "scalar constraints alongside untyped object and array keywords",
+    schema: { properties: { id: string }, items: string, minLength: 2 },
+    valid: "ok",
+    invalid: "x",
+  },
+  {
     name: "additionalProperties restricted to one allOf branch",
     schema: {
       allOf: [

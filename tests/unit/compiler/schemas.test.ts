@@ -87,6 +87,7 @@ describe("Schema types", () => {
   it("separates input and output transitively without duplicating shared models", async () => {
     const result = await contracts({
       Account: {
+        type: "object",
         required: ["id", "password", "name"],
         properties: {
           id: { type: "integer", readOnly: true },
@@ -118,8 +119,11 @@ describe("Schema types", () => {
     const result = await contracts({
       Id: { type: "integer", format: "int64" },
       Positive: { type: "integer", minimum: 1 },
-      Entity: { properties: { id: ref("Id") } },
-      Limits: { properties: { id: ref("Positive"), count: ref("Positive") } },
+      Entity: { type: "object", properties: { id: ref("Id") } },
+      Limits: {
+        type: "object",
+        properties: { id: ref("Positive"), count: ref("Positive") },
+      },
       RecordItem: { allOf: [ref("Limits"), ref("Entity")] },
       Sibling: {
         ...ref("Entity"),
@@ -182,6 +186,57 @@ describe("Schema types", () => {
     // Entity declares the field once, as do EntityProjected and LimitsProjected.
     expect(contents(result).match(/id\?: bigint/gu) ?? []).toHaveLength(3);
   });
+
+  it.each([
+    { model: { type: "object" }, sibling: {}, allOf: false, copies: 1 },
+    { model: {}, sibling: {}, allOf: false, copies: 1 },
+    { model: {}, sibling: { type: "object" }, allOf: false, copies: 2 },
+    { model: {}, sibling: {}, allOf: true, copies: 1 },
+  ])(
+    "shares referenced models across branches with distinct sibling properties in %j",
+    async ({ model, sibling, allOf, copies }) => {
+      const link = (name: string) =>
+        allOf ? { allOf: [ref(name)] } : ref(name);
+      const child = (name: string) => ({
+        ...model,
+        properties: {
+          left: {
+            ...link(name),
+            ...sibling,
+            properties: { note: { type: "string" } },
+          },
+          right: {
+            ...link(name),
+            ...sibling,
+            properties: { note: { type: "boolean" } },
+          },
+        },
+      });
+
+      const result = await contracts({
+        Root: child("Branch"),
+        Branch: child("Leaf"),
+        Leaf: {
+          ...model,
+          properties: { id: { type: "integer", format: "int64" } },
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        result,
+        `
+        const root: api.Root = {left: {note: "cat", right: {note: true, id: 1n}}};
+        // @ts-expect-error Only the right child can have a boolean note.
+        const wrong: api.Root = {left: {note: true}};
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+      expect(contents(result).match(/id\?: bigint/gu) ?? []).toHaveLength(
+        copies
+      );
+    }
+  );
 
   it("shares an allOf ancestor across distinct parents and removes duplicate intersections", async () => {
     const result = await contracts({
@@ -308,6 +363,7 @@ describe("Schema types", () => {
     const result = await contracts({
       Identity: { type: "integer", readOnly: true },
       UserCreate: {
+        type: "object",
         properties: {
           image: { type: "string" },
           id: { allOf: [ref("Identity")] },
@@ -321,6 +377,7 @@ describe("Schema types", () => {
       },
       WithImage: { ...ref("UserCreate"), required: ["image"] },
       Closed: {
+        type: "object",
         additionalProperties: false,
         properties: { name: { type: "string" } },
       },
@@ -610,6 +667,7 @@ describe("Schema types", () => {
     const result = await contracts({
       Status: { type: "string", enum: ["unknown", "active", "paused"] },
       User: {
+        type: "object",
         properties: {
           status: ref("Status"),
           limited: { ...ref("Status"), not: { enum: ["unknown"] } },
@@ -642,7 +700,10 @@ describe("Schema types", () => {
 
   it("emits object type aliases with unknown for unconstrained fields (#280, #526)", async () => {
     const result = await contracts({
-      User: { properties: { username: { type: "string" }, metadata: {} } },
+      User: {
+        type: "object",
+        properties: { username: { type: "string" }, metadata: {} },
+      },
     });
 
     const issues = await consumerDiagnostics(
@@ -653,6 +714,75 @@ describe("Schema types", () => {
       type Metadata = Assert<Equal<api.User["metadata"], unknown>>;
       // @ts-expect-error Unconstrained data requires narrowing.
       const text: string = user.metadata;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("applies untyped container keywords only to the corresponding JSON values", async () => {
+    const properties = { name: { type: "string" } };
+    const items = { type: "integer" };
+
+    const result = await contracts({
+      Named: { properties },
+      Values: { items },
+      Mixed: { properties, items, required: ["name"] },
+      Sized: { properties: { length: { type: "integer" } }, items },
+      NamedObject: {
+        type: "object",
+        allOf: [{ properties, required: ["name"] }],
+      },
+      NamedArray: { type: "array", ...ref("Values") },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const named: api.Named[] = [null, false, "ok", 7, [], {name: "cat"}];
+      const values: api.Values[] = [null, "ok", {}, {name: 3}, [1, 2]];
+      const mixed: api.Mixed[] = [null, 7, false, [], [2], {name: "cat"}];
+      // @ts-expect-error The property still has to be a string.
+      const wrong: api.Named = {name: false};
+      // @ts-expect-error The array still has to contain integers.
+      const invalid: api.Values = ["x"];
+      // @ts-expect-error The name is required for object values.
+      const missing: api.Mixed = {};
+      // @ts-expect-error An array's length cannot bypass its item constraints.
+      const bypass: api.Sized = ["x"];
+      // @ts-expect-error An explicit object constraint excludes primitives.
+      const excluded: api.NamedObject = 1;
+      type Name = Assert<Equal<api.NamedObject["name"], string>>;
+      type Item = Assert<Equal<api.NamedArray[number], number>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps large allOf intersections of untyped constraints usable", async () => {
+    const fields = Array.from({ length: 10 }, (_, index) => `key${index}`);
+
+    const schemas = Object.fromEntries(
+      fields.map((key) => [
+        key,
+        { properties: { [key]: { type: "string" } }, required: [key] },
+      ])
+    );
+
+    const result = await contracts({
+      ...schemas,
+      Inline: { allOf: Object.values(schemas) },
+      Linked: { allOf: fields.map(ref) },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const inline: api.Inline = false;
+      const linked: api.Linked = null;
+      // @ts-expect-error Objects must satisfy all ten constraints.
+      const sparse: api.Linked = {key0: "cat"};
     `
     );
 
@@ -683,6 +813,7 @@ describe("Schema types", () => {
       ObjectConst: { const: { "field-name": [true, 2] } },
       Dictionary: { additionalProperties: { type: "string" } },
       Keys: {
+        type: "object",
         propertyNames: { enum: ["one", "two"] },
         additionalProperties: { type: "number" },
       },
@@ -996,7 +1127,10 @@ describe("Schema types", () => {
       {
         Identity: { type: "string", format: "identity" },
         Currency: { type: "string", format: "currency" },
-        Entries: { additionalProperties: { type: "string", format: "entry" } },
+        Entries: {
+          type: "object",
+          additionalProperties: { type: "string", format: "entry" },
+        },
         Mode: { enum: ["a", "b"] },
       },
       {
