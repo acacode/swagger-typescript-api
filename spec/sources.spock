@@ -1,0 +1,157 @@
+// Swagger 2.0 and OpenAPI 3.0.4 / 3.1.2 Path Item, Operation and Parameter Objects.
+// The first parameter is required and the second optional. Only HTTP field names
+// fold case. References and inline definitions have the same identity.
+type Scope =
+    | PathItem
+    | Operation
+    | Across
+
+type Pair =
+    | Same
+    | HeaderCase
+    | QueryCase
+    | SeparateLocations
+
+type Flag =
+    | Default
+    | Disabled
+    | Enabled
+
+type Target =
+    | Query
+    | UrlEncoded
+    | Multipart
+    | ModernQuery
+
+type Sample =
+    | Missing
+    | Blank
+    | Text
+
+type Input =
+    | Lists(Scope, Pair)
+    | Path(Flag)
+    | Scalar(Target, Flag, Bool, Sample)
+
+type Result =
+    | Idle
+    | Duplicate(Scope)
+    | Bindings(Seq<Bool>)
+    | PathRequired(Bool, Bool)
+    | Rejected
+    | AuthorizeFetch(Sample)
+
+struct State {
+    input: Option<Input>,
+    result: Result,
+}
+
+impl Input {
+    fn outcome(self) -> Result {
+        match self {
+            Lists(scope, pair) => if pair in {QueryCase, SeparateLocations} {
+                Bindings([true, false])
+            } else if scope == Across {
+                Bindings([false])
+            } else {
+                Duplicate(scope)
+            },
+            // Compatibility policy: repair missing or false required and warn.
+            Path(flag) => PathRequired(true, flag != Enabled),
+            // In OAS 3 Style Examples an explicit empty string is unrelated to
+            // allowEmptyValue. Swagger 2 requires opt-in on query and formData.
+            Scalar(target, allow, required, value) => {
+                let forbidden = value == Blank && target != ModernQuery && allow != Enabled;
+                if forbidden || (required && value == Missing) {
+                    Rejected
+                } else {
+                    AuthorizeFetch(value)
+                }
+            },
+        }
+    }
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, result: Idle }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.result == Idle;
+        State { input: Some(input), result: input.outcome() }
+    }
+
+    action reset(self) -> State {
+        require self.result != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.result == Idle;
+                any input: Input {
+                    self.run(input)
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn declarations(self) -> Bool {
+        match self.input {
+            None => self.result == Idle,
+            Some(i) => match i {
+                Lists(scope, pair) => {
+                    let same = pair in {Same, HeaderCase};
+                    match self.result {
+                        Duplicate(at) => same && scope != Across && at == scope,
+                        Bindings(flags) => flags == [true, false]
+                        && !same
+                        || (flags == [false] && same && scope == Across),
+                        _ => false,
+                    }
+                },
+                Path(flag) => match self.result {
+                    PathRequired(required, warning) => required
+                    && (warning == (flag in {Default, Disabled})),
+                    _ => false,
+                },
+                _ => true,
+            },
+        }
+    }
+
+    fn before_authorisation(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => match i {
+                Scalar(target, allow, required, value) => {
+                    let permitted = match value {
+                        Missing => !required,
+                        Blank => allow == Enabled || target == ModernQuery,
+                        Text => true,
+                    };
+                    (self.result == Rejected) == !permitted
+                    && (permitted ==> self.result == AuthorizeFetch(value))
+                },
+                _ => true,
+            },
+        }
+    }
+}
+
+model sources {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::declarations,
+        State::before_authorisation,
+    ];
+    deadlock = false;
+}
