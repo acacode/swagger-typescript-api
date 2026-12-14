@@ -95,6 +95,22 @@ const source = doc({
             ],
             unevaluatedProperties: id,
           },
+          labels: {
+            type: "object",
+            properties: { count: positive },
+            patternProperties: { "^count": id },
+            additionalProperties: false,
+          },
+          measurements: {
+            type: "object",
+            allOf: [
+              { properties: { count: positive, label: positive } },
+              {
+                patternProperties: { "^count": id, "^label": true },
+                additionalProperties: id,
+              },
+            ],
+          },
           even: {
             allOf: [
               { items: { properties: { id: { multipleOf: 2 } } } },
@@ -567,11 +583,13 @@ describe("Signed int64 wire values (#687)", () => {
     );
 
     const path = { id: 1n };
+
     const metrics = Object.freeze({
       label: "ids",
       countPositive: max,
       ["__proto__"]: min,
     });
+
     const body = { ids: [], metrics };
     const reply = await save({ path, body });
     expect(reply.body).toStrictEqual({
@@ -588,6 +606,21 @@ describe("Signed int64 wire values (#687)", () => {
         save({ path, body: { ...body, metrics: invalid } })
       ).rejects.toThrow(TypeError);
     }
+  });
+
+  it("merges matching int64 patterns with declared keys and excludes the catchall", async () => {
+    const { BatchSchema } = await generate();
+
+    const body = {
+      ids: [],
+      labels: { count: max },
+      measurements: { count: max, label: 1, other: min },
+    };
+
+    expect(BatchSchema.parse(body)).toStrictEqual(body);
+    expect(
+      BatchSchema.safeParse({ ids: [], labels: { count: 0n } }).success
+    ).toBeFalsy();
   });
 
   it("fails safely when the runtime lacks the lossless JSON APIs", async () => {

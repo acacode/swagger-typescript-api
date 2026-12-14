@@ -4,7 +4,7 @@ import { schemaLayers } from "../dialects/positions.ts";
 import { isNumber, isString } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
-import { usesInt64 } from "./composition.ts";
+import { propertyPatterns, unicodePattern, usesInt64 } from "./composition.ts";
 import type { Context } from "./containers.ts";
 import type { Constraint, Expr, NumberRule, StringRule } from "./types.ts";
 
@@ -28,19 +28,14 @@ function numericChecks(schema: Raw): NumberRule[] {
   return checks;
 }
 
-export function patternSource(pattern: string) {
-  try {
-    return new RegExp(pattern, "u").source;
-  } catch {
-    return null;
-  }
-}
-
 export function invalidPattern(graph: Graph, root: NodeRef) {
-  for (const { schema } of schemaLayers(graph, root, "validation")) {
+  for (const { node, schema } of schemaLayers(graph, root, "validation")) {
     const { pattern } = schema;
 
-    if (isString(pattern) && patternSource(pattern) === null) {
+    if (
+      (isString(pattern) && unicodePattern(pattern) === null) ||
+      propertyPatterns(graph, node).some((entry) => entry.pattern === null)
+    ) {
       return true;
     }
   }
@@ -62,14 +57,14 @@ function stringChecks(schema: Raw, warn?: Context["warn"]): StringRule[] {
   const { pattern } = schema;
 
   if (isString(pattern)) {
-    const source = patternSource(pattern);
+    const source = unicodePattern(pattern);
 
     if (source === null) {
       warn?.(
         "The pattern is not a valid Unicode regular expression. Runtime validation skips it."
       );
     } else {
-      checks.push({ kind: "regex", value: source });
+      checks.push({ kind: "regex", value: source.source });
     }
   }
 
