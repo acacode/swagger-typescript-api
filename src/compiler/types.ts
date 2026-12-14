@@ -126,7 +126,7 @@ export const annotation = (value: JsonValue | undefined): string => {
 
 export const literal = (value: JsonValue): Expr => ({ kind: "literal", value });
 
-const anyObject: Expr = { kind: "object", fields: [], index: "unknown" };
+export const anyObject: Expr = { kind: "object", fields: [], index: "unknown" };
 const anyArray: Expr = { kind: "array", min: 0, prefix: [], item: "unknown" };
 
 export function alternatives(
