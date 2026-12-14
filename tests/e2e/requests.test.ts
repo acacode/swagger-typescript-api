@@ -148,6 +148,30 @@ describe("Request representations", () => {
     expect(sent).toStrictEqual(["id="]);
   });
 
+  it("preserves valid percent triplets only during reserved expansion", async () => {
+    const text = { type: "string" };
+    const schema = { type: "object", properties: { link: text, plain: text } };
+    const encoding = { link: { allowReserved: true } };
+
+    const parameters = [
+      { in: "query", name: "link", schema: text, allowReserved: true },
+      { in: "query", name: "plain", schema: text },
+    ];
+
+    const { submit, sent, urls } = await generate({
+      parameters,
+      requestBody: { content: { [form]: { schema, encoding } } },
+    });
+
+    const value = "%2F%25%zz%";
+    const fields = { link: value, plain: value };
+    await submit({ query: fields, body: fields });
+
+    const encoded = "link=%2F%25%25zz%25&plain=%252F%2525%25zz%25";
+    expect(urls).toStrictEqual([`https://example.test/items?${encoded}`]);
+    expect(sent).toStrictEqual([encoded]);
+  });
+
   it("sends one comma-separated form field by default in Swagger", async () => {
     const { submit, sent } = await generate(
       {
