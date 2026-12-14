@@ -76,6 +76,76 @@ describe("Form request validation", () => {
     }
   });
 
+  it("validates each captured multipart member before and after conversion", async () => {
+    const item = { ...text, minLength: 2 };
+    const list = { type: "array", items: item };
+    const record = { type: "object", properties: { key: item } };
+
+    const styles = [
+      { style: "form", explode: true },
+      { style: "form", explode: false },
+      { style: "deepObject", explode: true },
+    ];
+
+    const send = await transport("3.1.2", [
+      requestBody(field(list)),
+      ...styles.map((v) => requestBody({ ...field(record), encoding: { v } })),
+    ]);
+
+    for (const index of [0, 1, 2, 3]) {
+      let reads = 0;
+
+      const v = Object.defineProperty(
+        index === 0 ? [] : {},
+        index === 0 ? 0 : "key",
+        {
+          enumerable: true,
+          get() {
+            reads += 1;
+
+            return reads === 1 ? "aa" : "\n";
+          },
+        }
+      );
+
+      await expect(
+        send(index, { body: { v } }, "Invalid request body")
+      ).resolves.toStrictEqual({ hooks: "" });
+      expect(reads).toBe(2);
+    }
+  });
+
+  it("rejects a transient change in repetition before CRLF conversion", async () => {
+    const list = { type: "array", items: text };
+
+    const schema = {
+      type: "object",
+      properties: { meta: { type: "object" }, v: list },
+      if: { properties: { v: { const: ["\n"] } } },
+      else: { properties: { x: list } },
+    };
+
+    const send = await transport("3.1.2", [requestBody({ schema })]);
+    const v = ["\r\n"];
+    let conversions = 0;
+
+    const meta = {
+      toJSON() {
+        conversions += 1;
+        v[0] = "\n";
+
+        return {};
+      },
+    };
+
+    const body = { meta, v, x: ["ok"] };
+
+    await expect(
+      send(0, { body }, "Multipart representation changed for x")
+    ).resolves.toStrictEqual({ hooks: "" });
+    expect(conversions).toBe(1);
+  });
+
   it("checks packed object keys before joining them into a multipart value", async () => {
     const record = { type: "object", additionalProperties: text };
     const encoding = { v: { style: "form", explode: false } };
