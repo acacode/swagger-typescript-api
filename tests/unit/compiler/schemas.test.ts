@@ -423,7 +423,7 @@ describe("Schema types", () => {
     const dir = await temporaryDirectory();
     await writeFile(
       join(dir, "models.Cat"),
-      "type: object\nrequired: [age]\nproperties: {age: {type: integer}}"
+      "type: object\nrequired: [kind, age]\nproperties: {kind: {enum: [other]}, age: {type: integer}}"
     );
 
     const value = {
@@ -433,12 +433,12 @@ describe("Schema types", () => {
       components: {
         schemas: {
           "models.Cat": {
-            required: ["lives"],
-            properties: { lives: { type: "integer" } },
+            required: ["kind", "lives"],
+            properties: { kind: { enum: ["cat"] }, lives: { type: "integer" } },
           },
           info: {
-            required: ["breed"],
-            properties: { breed: { type: "string" } },
+            required: ["kind", "breed"],
+            properties: { kind: { enum: ["dog"] }, breed: { type: "string" } },
           },
           Imported: { $ref: "models.Cat" },
           Pet: {
@@ -473,8 +473,8 @@ describe("Schema types", () => {
       const cat: api.Pet = {kind:"cat", lives:9};
       const dog: api.Pet = {kind:"dog", breed:"Collie"};
       const other: api.Pet = {kind:"other", age:3};
-      const imported: api.Imported = {age:3};
-      // @ts-expect-error The bare component name selects the local schema.
+      const imported: api.Imported = {kind:"other", age:3};
+      // @ts-expect-error The cat schema requires lives.
       const wrong: api.Pet = {kind:"cat", age:3};
     `
     );
@@ -747,29 +747,82 @@ describe("Schema types", () => {
     expect(result.diagnostics[1]?.message).toContain("maxLength");
   });
 
-  it("infers discriminator tags through allOf and referenced properties", async () => {
+  it("keeps discriminator hints separate from the constraints on each branch", async () => {
+    const branch = (key: string) => ({
+      type: "object",
+      required: ["kind", key],
+      properties: { kind: { type: "string" }, [key]: { type: "integer" } },
+    });
+
+    const result = await contracts({
+      Cat: branch("meow"),
+      Dog: branch("bark"),
+      Pet: {
+        oneOf: [ref("Cat"), ref("Dog")],
+        discriminator: { propertyName: "kind" },
+      },
+      Mapped: {
+        anyOf: [ref("Cat"), ref("Dog")],
+        discriminator: {
+          propertyName: "kind",
+          mapping: { cat: ref("Cat").$ref, dog: ref("Dog").$ref },
+        },
+      },
+      Optional: {
+        oneOf: [
+          { type: "object", properties: { kind: { enum: ["cat", null] } } },
+          { type: "string" },
+        ],
+        discriminator: { propertyName: "kind" },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const mismatched: api.Pet = {kind: "Dog", meow: 1};
+      const named: api.Mapped = {kind: "dog", meow: 1};
+      const optional: api.Optional[] = [{}, {kind: null}, "untagged"];
+      function speak(pet: api.Pet) {
+        // @ts-expect-error Both branches allow any string as the kind.
+        if (pet.kind === "Dog") return pet.bark;
+        if ("meow" in pet) return pet.meow;
+      }
+      // @ts-expect-error The underlying branches still require a sound.
+      const missing: api.Pet = {kind: "Cat"};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("preserves optional discriminator tags through allOf and referenced properties", async () => {
     const result = await contracts({
       Pet: {
         discriminator: { propertyName: "kind" },
         oneOf: [
-          { allOf: [{ properties: { kind: { const: "cat" } } }] },
+          {
+            allOf: [{ type: "object", properties: { kind: { const: "cat" } } }],
+          },
           ref("Dog"),
           {
             ...ref("Named"),
-            allOf: [{ properties: { kind: { const: "bird" } } }],
+            allOf: [
+              { type: "object", properties: { kind: { const: "bird" } } },
+            ],
           },
         ],
       },
-      Named: { properties: { name: { type: "string" } } },
+      Named: { type: "object", properties: { name: { type: "string" } } },
       Dog: { allOf: [ref("DogDetails")] },
-      DogDetails: { properties: { kind: ref("DogKind") } },
+      DogDetails: { type: "object", properties: { kind: ref("DogKind") } },
       DogKind: { type: "string", enum: ["dog"] },
     });
 
     const issues = await consumerDiagnostics(
       result,
       `
-      type Kind = Assert<Equal<api.Pet["kind"], "cat" | "dog" | "bird">>;
+      type Kind = Assert<Equal<api.Pet["kind"], "cat" | "dog" | "bird" | undefined>>;
       const cat: api.Pet = {kind: "cat"};
       const dog: api.Pet = {kind: "dog"};
       const bird: api.Pet = {kind: "bird", name: "Ruby"};
@@ -784,7 +837,7 @@ describe("Schema types", () => {
     ["3.0.3", { type: "string", enum: ["dog"], nullable: true }],
     ["3.1.1", { type: ["string", "null"], enum: [null, "dog"] }],
   ])(
-    "infers a single non-null discriminator tag in %s",
+    "keeps the non-null discriminator constraint on the derived type in %s",
     async (version, kind) => {
       const swagger = version === "2.0";
       const base = swagger ? "#/definitions" : "#/components/schemas";
@@ -800,7 +853,7 @@ describe("Schema types", () => {
         Dog: {
           allOf: [
             { $ref: `${base}/Pet` },
-            { properties: { kind: { $ref: `${base}/Kind` } } },
+            { type: "object", properties: { kind: { $ref: `${base}/Kind` } } },
           ],
         },
       };
@@ -815,8 +868,9 @@ describe("Schema types", () => {
         result,
         `
         type Kind = Assert<Equal<api.Kind, "dog" | null>>;
-        type Tag = Assert<Equal<api.Pet["kind"], "dog">>;
-        const dog: api.Pet = {kind: "dog"};
+        type Tag = Assert<Equal<api.Dog["kind"], "dog">>;
+        const dog: api.Dog = {kind: "dog"};
+        const cat: api.Pet = {kind: "cat"};
       `
       );
 
@@ -882,8 +936,9 @@ describe("Schema types", () => {
   it("maps recursive allOf branches without generic discriminator helpers (#677)", async () => {
     const result = await contracts({
       Pet: {
+        type: "object",
         properties: { "@type": { type: "string" }, id: { type: "integer" } },
-        required: ["id"],
+        required: ["@type", "id"],
         oneOf: [ref("Cat"), ref("Dog")],
         discriminator: {
           propertyName: "@type",
@@ -894,10 +949,28 @@ describe("Schema types", () => {
         },
       },
       Cat: {
-        allOf: [ref("Pet"), { properties: { meows: { type: "boolean" } } }],
+        allOf: [
+          ref("Pet"),
+          {
+            type: "object",
+            properties: {
+              "@type": { const: "cat" },
+              meows: { type: "boolean" },
+            },
+          },
+        ],
       },
       Dog: {
-        allOf: [ref("Pet"), { properties: { barks: { type: "boolean" } } }],
+        allOf: [
+          ref("Pet"),
+          {
+            type: "object",
+            properties: {
+              "@type": { const: "dog" },
+              barks: { type: "boolean" },
+            },
+          },
+        ],
       },
     });
 
