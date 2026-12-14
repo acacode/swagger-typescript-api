@@ -162,7 +162,12 @@ export async function transport(
     },
   });
 
-  return async (index: number, input: Input, allowedRejection?: string) => {
+  return async (
+    index: number,
+    input: Input,
+    allowedRejection?: string,
+    inspectRejection?: (error: TypeError) => void
+  ) => {
     const send = client.wire[`op${index}`];
     assert.isDefined(send);
     hooks.length = 0;
@@ -178,6 +183,8 @@ export async function transport(
       ) {
         throw error;
       }
+
+      inspectRejection?.(error);
 
       return capture;
     }

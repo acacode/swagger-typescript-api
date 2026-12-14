@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from "vitest";
+import * as z from "zod/mini";
 
 import type { Raw } from "../../src/ir.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -25,7 +26,21 @@ const names = {
 
 type Key = keyof typeof names;
 
-type Layout = "Files" | "Mixed" | "Members" | "Packed";
+type Layout = "Files" | "Mixed" | "Members" | "Packed" | "Deep" | "Top";
+
+const limits = {
+  AtMost3: { maxLength: 3 },
+  AtMost4: { type: "string", maxLength: 4 },
+  AtLeast4: { type: "string", minLength: 4 },
+  NoReplacement: { type: "string", pattern: "^[^\uFFFD]+$" },
+};
+
+interface Sample {
+  layout: Layout;
+  rule: keyof typeof limits | "Open";
+  a: Key;
+  b: Key;
+}
 
 type Version = "3.0.4" | "3.1.2";
 
@@ -33,7 +48,7 @@ function cases(version: Version) {
   const layouts: Layout[] =
     version === "3.0.4" ? ["Files"] : ["Files", "Mixed", "Members", "Packed"];
 
-  return layouts.flatMap((layout) => {
+  const rows: Sample[] = layouts.flatMap((layout) => {
     const pairs: [Key, Key][] = [
       ["Quote", "PercentQuote"],
       ["Cr", "PercentBreak"],
@@ -57,17 +72,52 @@ function cases(version: Version) {
       pairs.push(["High", "Replacement"], ["Low", "Replacement"]);
     }
 
-    return pairs.map(([a, b]) => ({ layout, a, b }));
+    return pairs.map(([a, b]) => ({ layout, a, b, rule: "Open" as const }));
   });
+
+  if (version === "3.1.2") {
+    for (const layout of ["Members", "Deep", "Top", "Packed"] as const) {
+      rows.push(
+        { layout, rule: "AtMost3", a: "Lf", b: "Quote" },
+        { layout, rule: "AtMost3", a: "Cr", b: "PercentQuote" },
+        { layout, rule: "AtMost3", a: "CrLf", b: "Space" },
+        { layout, rule: "AtMost4", a: "Lf", b: "PercentBreak" },
+        { layout, rule: "AtLeast4", a: "Lf", b: "CrLf" },
+        { layout, rule: "NoReplacement", a: "High", b: "Replacement" },
+        { layout, rule: "NoReplacement", a: "Low", b: "Astral" }
+      );
+
+      if (layout !== "Packed") {
+        rows.push({ layout, rule: "Open", a: "Lf", b: "CrLf" });
+      }
+
+      if (layout === "Deep" || layout === "Top") {
+        rows.push(
+          { layout, rule: "Open", a: "High", b: "Replacement" },
+          { layout, rule: "Open", a: "Quote", b: "PercentQuote" }
+        );
+      }
+    }
+  }
+
+  return rows;
 }
 
-type Sample = ReturnType<typeof cases>[number];
-
-function operation(version: Version, { layout, a, b }: Sample) {
+function operation(version: Version, { layout, a, b, rule }: Sample) {
   const text = { type: "string" };
   const binary = version === "3.0.4" ? { ...text, format: "binary" } : {};
-  const map = { type: "object", additionalProperties: text };
-  const style = { style: "form", explode: layout !== "Packed" };
+
+  const map = {
+    type: "object",
+    additionalProperties: text,
+    ...(rule !== "Open" && { propertyNames: limits[rule] }),
+  };
+
+  const style = {
+    style: layout === "Deep" ? "deepObject" : "form",
+    explode: layout !== "Packed",
+  };
+
   const array = { type: "array", items: layout === "Files" ? binary : text };
   const properties: Raw = layout === "Files" ? { [names[b]]: text } : { map };
   const encoding: Raw = layout === "Files" ? {} : { map: style };
@@ -81,7 +131,8 @@ function operation(version: Version, { layout, a, b }: Sample) {
   }
 
   const schema = { type: "object", properties };
-  const content = { "multipart/form-data": { schema, encoding } };
+  const media = layout === "Top" ? { schema: map } : { schema, encoding };
+  const content = { "multipart/form-data": media };
 
   return { requestBody: { required: true, content } };
 }
@@ -94,9 +145,11 @@ const values = {
   Mixed: ["", "x\ry\nz\r\n"],
   Members: "",
   Packed: "",
+  Deep: "",
+  Top: "",
 };
 
-function submissions({ layout, a, b }: Sample) {
+function submissions({ layout, a, b, rule }: Sample) {
   const left = { [names[a]]: values[layout] };
   const text = { [names[b]]: "end" };
   const right = layout === "Mixed" ? { map: text } : text;
@@ -104,23 +157,33 @@ function submissions({ layout, a, b }: Sample) {
   return Object.entries({
     Left: left,
     Right: right,
-    Forward: { ...left, ...right },
-    Reverse: { ...right, ...left },
+    ...(rule === "Open" && {
+      Forward: { ...left, ...right },
+      Reverse: { ...right, ...left },
+    }),
   }).map(([order, fields]) => ({
     order,
     body:
-      layout === "Members" || layout === "Packed" ? { map: fields } : fields,
+      layout === "Members" || layout === "Packed" || layout === "Deep"
+        ? { map: fields }
+        : fields,
   }));
 }
 
 // Preserve literal percent sequences and Unicode spellings. File names escape
 // individual CR and LF bytes, while field names and text use CRLF line breaks.
-const dispositions = new Map(
-  Object.entries(names).map(([token, name]) => [
-    `form-data; name="${name}"`,
-    token,
-  ])
-);
+function dispositions(deep: boolean) {
+  return new Map(
+    Object.entries(names).map(([token, name]) => {
+      const key = deep ? `map[${name}]` : name;
+
+      return [`form-data; name="${key}"`, token];
+    })
+  );
+}
+
+const directNames = dispositions(false);
+const deepNames = dispositions(true);
 
 const payloads = new Map([
   [":", "Blank"],
@@ -184,7 +247,7 @@ async function observe(request: Request, index: number, layout: Layout) {
       ...(file && { "content-type": "application/octet-stream" }),
     });
 
-    const name = dispositions.get(prefix);
+    const name = (layout === "Deep" ? deepNames : directNames).get(prefix);
     const key = `${file}:${Buffer.from(bytes).toString("hex")}`;
     const payload = payloads.get(key);
     assert.isDefined(name, prefix);
@@ -194,10 +257,45 @@ async function observe(request: Request, index: number, layout: Layout) {
   });
 }
 
+function rejection({ layout, a, b, rule }: Sample, order: string) {
+  if (rule !== "Open") {
+    return "Invalid request body";
+  }
+
+  if (layout === "Packed") {
+    return "Conflicting multipart field map";
+  }
+
+  const key = names[order === "Reverse" ? a : b];
+
+  return layout === "Deep"
+    ? `Conflicting multipart field map[${key}]`
+    : `Conflicting multipart field ${key}`;
+}
+
+// A maxLength without an explicit type is a conditional string check.
+// propertyNames validates Object.keys, so the path ends with the key index.
+const issues = {
+  AtMost3: { code: "custom" },
+  AtMost4: { code: "too_big", maximum: 4 },
+  AtLeast4: { code: "too_small", minimum: 4 },
+  NoReplacement: { code: "invalid_format", format: "regex" },
+};
+
+function inspect({ layout, rule }: Sample, error: TypeError) {
+  if (rule === "Open") {
+    return;
+  }
+
+  assert.instanceOf(error.cause, z.core.$ZodError);
+  const path = layout === "Top" ? [0] : ["map", 0];
+  expect(error.cause.issues).toMatchObject([{ ...issues[rule], path }]);
+}
+
 const initial = { input: "None", auth: false, sent: false, entries: [] };
 
 describe("Multipart field identity", () => {
-  it("preserves repeated parts and rejects aliases before authorisation", async () => {
+  it("checks logical names and rejects aliases before authorisation", async () => {
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
     for (const version of ["3.0.4", "3.1.2"] as const) {
@@ -215,9 +313,10 @@ describe("Multipart field identity", () => {
           const { hooks, request } = await send(
             index,
             { body },
-            row.layout === "Packed"
-              ? "Conflicting multipart field map"
-              : undefined
+            rejection(row, order),
+            (error) => {
+              inspect(row, error);
+            }
           );
 
           const state = {
@@ -235,7 +334,7 @@ describe("Multipart field identity", () => {
       }
     }
 
-    expect(trace).toHaveLength(385);
-    await expect(checkAllTransitions("names", trace)).resolves.toBe(320);
+    expect(trace).toHaveLength(553);
+    await expect(checkAllTransitions("names", trace)).resolves.toBe(488);
   });
 });
