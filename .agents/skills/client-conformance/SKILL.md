@@ -5,11 +5,11 @@ description: Checks the TypeScript implementation against the Spock models when 
 
 # Client conformance
 
-Last checked against `57a0fdaf68e9f727bd132ef5e88f2055547d6f8b`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
+Last checked against `691eb907ebb1258aa99080dc83e38205c3a97c7f`. Start at the repository root. Review changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff 57a0fdaf68e9f727bd132ef5e88f2055547d6f8b -- src spec tests package.json bun.lock tsconfig.json mise.toml .github/workflows/main.yml .gitmodules vendor/json-schema-test-suite
+git diff 691eb907ebb1258aa99080dc83e38205c3a97c7f -- src spec tests package.json bun.lock tsconfig.json mise.toml .github/workflows/main.yml .gitmodules vendor/json-schema-test-suite
 ```
 
 ## Coverage
@@ -27,9 +27,10 @@ The object model uses valid patterns. For changes to `propertyGroups` in `src/co
 In a new checkout, run `git submodule update --init`, `mise install` and `bun install --frozen-lockfile`. Run `mise run conformance` to install Z3 and run the models, Tear and the Vitest conformance suite. Tool versions are pinned in `mise.toml` and `package.json`.
 
 - `bun run test:models` with Z3 on `PATH` checks formatting, explores the three finite state spaces and proves safety by induction. Inspect the summaries for all three models and any unchecked or unknown obligations.
-- `bun run test tests/conformance` checks concrete observations against `spock types` and `spock trace` through Vitest. Preserve full states and explicit option tags in `tests/conformance/trace.ts`. A null observation is a wildcard. Run all 405 object states with frozen inputs, a reused object and an object with hidden or inherited keys. The 85 HTTP states and 201 transitions cover the two signed 64-bit limits, one overflow, cookie credentials, two header values and three statuses. Exercise each transition with both a `bigint` and an object whose `toJSON()` returns that integer.
+- `bun run test tests/conformance` checks concrete observations against `spock types` and `spock trace` through Vitest. Require complete action arguments, states and explicit option tags in `tests/conformance/trace.ts`. A null observation is a wildcard. For coverage changes, run `bun run test tests/conformance/trace.test.ts tests/conformance/exchange.test.ts`. Reordering object fields and qualifying action names must preserve the count. Preserve array and argument order.
+- Run all 405 object states with frozen inputs, a reused object and an object with hidden or inherited keys. The 85 HTTP states and 201 transitions cover the two signed 64-bit limits, one overflow, cookie credentials, two header values and three statuses. Exercise each transition with both a `bigint` and an object whose `toJSON()` returns that integer.
 - `bun run test:tear` generates file histories. On failure, prefix the printed replay command with `bun run` and append `--twice`. Add the reduced steps to `tests/conformance/publication.test.ts`.
-- Run `bun run test:exhaustive` separately after changing object evaluation, file publication or either observer. The object test in `tests/exhaustive/objects.test.ts` reuses the input across 164,025 ordered pairs. Check for stale keys when a property changes from valid to invalid.
+- Run `bun run test:exhaustive` separately after changing object evaluation, file publication, either observer or the trace helper. The object test in `tests/exhaustive/objects.test.ts` reuses the input across 164,025 ordered pairs. Check for stale keys when a property changes from valid to invalid.
 - The test in `tests/exhaustive/publication.test.ts` checks all 10,224 transitions from 639 observed states, using one shortest history per state. A publish action observes one call with a possible failure before a manifest rename, file installation or stale-file removal. The model assumes one writer, two paths and fresh replacement identities. It excludes concurrent edits, aliases, identity reuse and failures inside an individual filesystem operation.
 
 ## Investigate a counterexample
