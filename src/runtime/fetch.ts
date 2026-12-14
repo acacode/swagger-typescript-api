@@ -1113,15 +1113,11 @@ const delimiter = (style = "simple", raw = false) => {
   }
 };
 
-const expandField = (field: WireField, allowGaps = false): WireField[] => {
+const expandField = (field: WireField): WireField[] => {
   const [name, value] = field;
 
   if (!Array.isArray(value)) {
     return [field];
-  }
-
-  if (allowGaps) {
-    return value.map((item): WireField => [name, item]);
   }
 
   // Ignore overridden iterators.
@@ -1241,8 +1237,7 @@ function checkStyleValues(
 function parameterFields(
   field: WireField,
   encoding: ParameterStyle | Part | "text" | undefined,
-  location: ParameterPlan["in"] | "formData",
-  allowGaps = false
+  location: ParameterPlan["in"] | "formData"
 ) {
   const [name, value] = field;
   const styled = isRecord(encoding);
@@ -1250,7 +1245,7 @@ function parameterFields(
 
   const entries: WireField[] = isObject
     ? Object.entries(value)
-    : expandField(field, allowGaps);
+    : expandField(field);
 
   const itemStyles = styled ? encoding.itemStyles : undefined;
   const raw = location !== "query" && location !== "path";
@@ -1433,12 +1428,7 @@ function requestParameter(
         throw new TypeError(`Expected text for ${label}`);
       }
 
-      const expanded = parameterFields(
-        [name, item],
-        parameter,
-        location,
-        validator === undefined
-      );
+      const expanded = parameterFields([name, item], parameter, location);
 
       if (isContainer(item)) {
         validateInput(
