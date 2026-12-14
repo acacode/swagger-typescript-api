@@ -8,13 +8,14 @@ export interface ParameterPlan {
   required: boolean;
   style?: string;
   explode?: boolean;
+  itemStyles?: readonly string[];
   allowReserved?: boolean;
   encoding?: "json";
 }
 
 type ParameterStyle = Pick<
   ParameterPlan,
-  "style" | "explode" | "allowReserved"
+  "style" | "explode" | "allowReserved" | "itemStyles"
 >;
 
 export type FormEncodings = Readonly<
@@ -27,6 +28,7 @@ type Part = Readonly<{
   contentTypes?: readonly string[];
   style?: string;
   explode?: boolean;
+  itemStyles?: readonly string[];
 }>;
 
 export type MultipartPlan = Readonly<{
@@ -1118,17 +1120,6 @@ export function withPrototypeField(
   });
 }
 
-const parameterFields = ([name, value]: WireField, omitUndefined: boolean) => {
-  const isObject = isRecord(value);
-  const fields = isObject ? Object.entries(value) : expandField([name, value]);
-
-  return {
-    name,
-    isObject,
-    fields: textFields(fields, isObject || omitUndefined),
-  };
-};
-
 const delimiter = (style = "simple", raw = false) => {
   switch (style) {
     case "pipeDelimited": {
@@ -1149,15 +1140,84 @@ const delimiter = (style = "simple", raw = false) => {
   }
 };
 
+interface CollectionItem {
+  text: string;
+  value: unknown;
+}
+
+// Escape URI leaves before joining them. Keep the same values for form validation.
+function collectionItem(
+  [name, value]: WireField,
+  styles: readonly string[],
+  raw: boolean,
+  depth = 0
+): CollectionItem {
+  const style = styles[depth];
+
+  if (style === undefined) {
+    if (!isString(value) && !isTextScalar(value)) {
+      throw new TypeError(`Expected a scalar item for ${name}`);
+    }
+
+    const text = String(value);
+
+    return { text: raw ? text : encodeValue(text), value };
+  }
+
+  if (!Array.isArray(value)) {
+    throw new TypeError(`Expected an array item for ${name}`);
+  }
+
+  const members = Array.from(value, (item) =>
+    collectionItem([name, item], styles, raw, depth + 1)
+  );
+
+  return {
+    text: members.map((member) => member.text).join(delimiter(style, raw)),
+    value: members.map((member) => member.value),
+  };
+}
+
+function parameterFields(
+  [name, value]: WireField,
+  { in: location, itemStyles }: ParameterPlan
+) {
+  const isObject = isRecord(value);
+  const fields = isObject ? Object.entries(value) : expandField([name, value]);
+
+  if (itemStyles && itemStyles.length > 0) {
+    const raw = location === "header" || location === "cookie";
+
+    const items = fields.map((entry) => collectionItem(entry, itemStyles, raw));
+
+    return {
+      name,
+      isObject,
+      escaped: !raw,
+      projected: items.map((item) => item.value),
+      fields: items.map((item): [string, string] => [name, item.text]),
+    };
+  }
+
+  const omit = isObject || location === "query" || location === "cookie";
+
+  return { name, isObject, fields: textFields(fields, omit) };
+}
+
 const matrixField = (name: string, text: string) =>
   text === "" ? `;${name}` : `;${name}=${text}`;
 
 const simpleParameter = (
   { in: location, style, explode = false }: ParameterPlan,
-  { name, isObject, fields }: ReturnType<typeof parameterFields>
+  {
+    name,
+    isObject,
+    fields,
+    escaped = false,
+  }: ReturnType<typeof parameterFields>
 ) => {
   const encode = (text: string) =>
-    location === "path" ? encodeValue(text) : text;
+    location === "path" && !escaped ? encodeValue(text) : text;
 
   const matrix = style === "matrix";
   const label = style === "label";
@@ -1196,12 +1256,17 @@ const namedParameters = (
   }: ParameterStyle & {
     in: ParameterPlan["in"] | "formData";
   },
-  { name, isObject, fields }: ReturnType<typeof parameterFields>
+  {
+    name,
+    isObject,
+    fields,
+    escaped = false,
+  }: ReturnType<typeof parameterFields>
 ): [string, string][] => {
   const raw = location === "cookie" || location === "formData";
 
   const encode = (item: string) =>
-    raw ? item : encodeParameter(item, allowReserved);
+    raw || escaped ? item : encodeParameter(item, allowReserved);
 
   if (isObject) {
     if (style === "deepObject") {
@@ -1274,15 +1339,11 @@ function requestJson(
 }
 
 function requestParameter(
-  {
-    name,
-    in: location,
-    required,
-    encoding,
-    validator,
-  }: RequestPlan["parameters"][number],
+  parameter: RequestPlan["parameters"][number],
   value: WireField[1]
 ): ReturnType<typeof parameterFields> | undefined {
+  const { name, in: location, required, encoding, validator } = parameter;
+
   if (value !== undefined) {
     const label = `${location} parameter ${name}`;
     validateInput(validator?.safeParse(value, jsonErrors), label);
@@ -1291,10 +1352,14 @@ function requestParameter(
       encoding === "json" ? requestJson(value, validator, label) : value;
 
     if (item !== null) {
-      const expanded = parameterFields(
-        [name, item],
-        location === "query" || location === "cookie"
-      );
+      const expanded = parameterFields([name, item], parameter);
+
+      if (expanded.projected) {
+        validateInput(
+          validator?.safeParse(expanded.projected, jsonErrors),
+          label
+        );
+      }
 
       if (expanded.fields.length) {
         return expanded;
@@ -1683,7 +1748,11 @@ function formField(field: WireField, encoding?: FormEncodings[string] | Part) {
       continue;
     }
 
-    if (isRecord(item) || Array.isArray(item)) {
+    if (styled && encoding.itemStyles?.[0] !== undefined) {
+      const member = collectionItem([key, item], encoding.itemStyles, true);
+      pairs.push([key, member.text]);
+      projected.push([key, member.value]);
+    } else if (isRecord(item) || Array.isArray(item)) {
       if (encoding === "text" || (styled && "kind" in encoding)) {
         throw new TypeError(`Expected text for form field ${name}`);
       }
@@ -1749,6 +1818,13 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
     appendFile(form, name, value, part?.contentTypes);
 
     return value;
+  }
+
+  if (part?.itemStyles?.[0] !== undefined) {
+    const item = collectionItem([name, value], part.itemStyles, true);
+    form.append(name, item.text);
+
+    return item.value;
   }
 
   if (part?.kind === "json") {
