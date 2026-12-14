@@ -460,27 +460,6 @@ const expandField = (field: WireField): WireField[] => {
     : [field];
 };
 
-const textField = ([name, value]: WireField): [string, string] => {
-  if (value === null) {
-    throw new TypeError(`Cannot encode null in ${name} without JSON`);
-  }
-
-  return [
-    name,
-    isString(value) || isBigInt(value)
-      ? String(value)
-      : (stringifyJson(value) ?? "undefined"),
-  ];
-};
-
-const textFields = (fields: WireField[], omitUndefined: boolean) => {
-  const present = omitUndefined
-    ? fields.filter(([, value]) => value !== undefined)
-    : fields;
-
-  return present.map(textField);
-};
-
 const encodeValue = (text: string) =>
   encodeURIComponent(text).replaceAll(
     /[!'()*]/gu,
@@ -1178,30 +1157,119 @@ function collectionItem(
   };
 }
 
-function parameterFields(
-  [name, value]: WireField,
-  { in: location, itemStyles }: ParameterPlan
-) {
-  const isObject = isRecord(value);
-  const fields = isObject ? Object.entries(value) : expandField([name, value]);
+function jsonText(value: WireField[1], label: string) {
+  const text = stringifyJson(value);
 
-  if (itemStyles && itemStyles.length > 0) {
-    const raw = location === "header" || location === "cookie";
-
-    const items = fields.map((entry) => collectionItem(entry, itemStyles, raw));
-
-    return {
-      name,
-      isObject,
-      escaped: !raw,
-      projected: items.map((item) => item.value),
-      fields: items.map((item): [string, string] => [name, item.text]),
-    };
+  if (text === undefined) {
+    throw new TypeError(`Invalid ${label}`);
   }
 
-  const omit = isObject || location === "query" || location === "cookie";
+  return text;
+}
 
-  return { name, isObject, fields: textFields(fields, omit) };
+function jsonField(value: WireField[1], label = "request body") {
+  const text = jsonText(value, label);
+
+  return { text, value: parseJson(text) };
+}
+
+function textField(
+  [name, value]: WireField,
+  textOnly: boolean
+): CollectionItem {
+  if (value === null) {
+    throw new TypeError(`Cannot encode null in ${name} without JSON`);
+  }
+
+  if (isContainer(value)) {
+    if (textOnly) {
+      throw new TypeError(`Expected text for form field ${name}`);
+    }
+
+    return jsonField(value, `field ${name}`);
+  }
+
+  return {
+    text:
+      isString(value) || isBigInt(value)
+        ? String(value)
+        : (stringifyJson(value) ?? "undefined"),
+    value,
+  };
+}
+
+function checkStyleValues(
+  [name, value]: WireField,
+  style: string | undefined,
+  entries: WireField[]
+) {
+  if (
+    style !== "deepObject" &&
+    style !== "spaceDelimited" &&
+    style !== "pipeDelimited"
+  ) {
+    return;
+  }
+
+  if (
+    !(isRecord(value) || (style !== "deepObject" && Array.isArray(value))) ||
+    entries.some(
+      ([, item]) => item !== undefined && !isString(item) && !isTextScalar(item)
+    )
+  ) {
+    throw new TypeError(`Expected flat ${style} values for ${name}`);
+  }
+}
+
+function parameterFields(
+  field: WireField,
+  encoding: ParameterStyle | Part | "text" | undefined,
+  location: ParameterPlan["in"] | "formData"
+) {
+  const [name, value] = field;
+  const styled = isRecord(encoding);
+  const isObject = styled && isRecord(value);
+
+  const entries: WireField[] = isObject
+    ? Object.entries(value)
+    : expandField(field);
+
+  const itemStyles = styled ? encoding.itemStyles : undefined;
+  const raw = location !== "query" && location !== "path";
+  const omit = isObject || (location !== "path" && location !== "header");
+  const textOnly = encoding === "text" || (styled && "kind" in encoding);
+
+  if (styled && !itemStyles) {
+    checkStyleValues(field, encoding.style, entries);
+  }
+
+  // Read each member once for both the wire and the second validation.
+  const members = entries.map((entry) => {
+    const item =
+      itemStyles?.[0] === undefined
+        ? textField(entry, textOnly)
+        : collectionItem(entry, itemStyles, raw);
+
+    return { key: entry[0], ...item };
+  });
+
+  const present = omit
+    ? members.filter((item) => item.value !== undefined)
+    : members;
+
+  const projected = Array.isArray(value)
+    ? members.map((item) => item.value)
+    : members[0]?.value;
+
+  return {
+    name,
+    isObject,
+    escaped: !raw && itemStyles?.[0] !== undefined,
+    fields: present.map(({ key, text }): [string, string] => [key, text]),
+    projected: isObject
+      ? Object.fromEntries(present.map((item) => [item.key, item.value]))
+      : projected,
+  };
 }
 
 const matrixField = (name: string, text: string) =>
@@ -1209,12 +1277,7 @@ const matrixField = (name: string, text: string) =>
 
 const simpleParameter = (
   { in: location, style, explode = false }: ParameterPlan,
-  {
-    name,
-    isObject,
-    fields,
-    escaped = false,
-  }: ReturnType<typeof parameterFields>
+  { name, isObject, fields, escaped }: ReturnType<typeof parameterFields>
 ) => {
   const encode = (text: string) =>
     location === "path" && !escaped ? encodeValue(text) : text;
@@ -1256,12 +1319,7 @@ const namedParameters = (
   }: ParameterStyle & {
     in: ParameterPlan["in"] | "formData";
   },
-  {
-    name,
-    isObject,
-    fields,
-    escaped = false,
-  }: ReturnType<typeof parameterFields>
+  { name, isObject, fields, escaped }: ReturnType<typeof parameterFields>
 ): [string, string][] => {
   const raw = location === "cookie" || location === "formData";
 
@@ -1326,11 +1384,7 @@ function requestJson(
   validator: z.ZodMiniType | undefined,
   label: string
 ) {
-  const text = stringifyJson(value);
-
-  if (text === undefined) {
-    throw new TypeError(`Invalid ${label}`);
-  }
+  const text = jsonText(value, label);
 
   // Getters and toJSON can change a value after input validation.
   validateInput(validator?.safeParse(parseJson(text)), label);
@@ -1352,9 +1406,9 @@ function requestParameter(
       encoding === "json" ? requestJson(value, validator, label) : value;
 
     if (item !== null) {
-      const expanded = parameterFields([name, item], parameter);
+      const expanded = parameterFields([name, item], parameter, location);
 
-      if (expanded.projected) {
+      if (isContainer(item)) {
         validateInput(
           validator?.safeParse(expanded.projected, jsonErrors),
           label
@@ -1716,73 +1770,26 @@ function appendFile(
   }
 }
 
-function formJson(value: WireField[1]) {
-  const text = requestJson(value, undefined, "request body");
-
-  return { text, value: parseJson(text) };
-}
-
 function formField(
   field: WireField,
   target: "query" | "formData",
   encoding?: FormEncodings[string] | Part
 ) {
-  const [name, value] = field;
-  const pairs: [string, string][] = [];
-
   if (encoding === "json") {
-    const json = formJson(value);
-
-    pairs.push([name, json.text]);
+    const json = jsonField(field[1]);
+    const pairs: [string, string][] = [[field[0], json.text]];
 
     return { pairs, value: json.value };
   }
 
-  const styled = isRecord(encoding);
-  const isObject = styled && isRecord(value);
-
-  const entries: WireField[] = isObject
-    ? Object.entries(value)
-    : expandField(field);
-
-  const projected: WireField[] = [];
-
-  for (const [key, item] of entries) {
-    if (item === undefined) {
-      continue;
-    }
-
-    if (styled && encoding.itemStyles?.[0] !== undefined) {
-      const member = collectionItem([key, item], encoding.itemStyles, true);
-      pairs.push([key, member.text]);
-      projected.push([key, member.value]);
-    } else if (isRecord(item) || Array.isArray(item)) {
-      if (encoding === "text" || (styled && "kind" in encoding)) {
-        throw new TypeError(`Expected text for form field ${name}`);
-      }
-
-      const json = formJson(item);
-      pairs.push([key, json.text]);
-      projected.push([key, json.value]);
-    } else {
-      pairs.push(textField([key, item]));
-      projected.push([key, item]);
-    }
-  }
-
-  const members = Array.isArray(value)
-    ? projected.map(([, item]) => item)
-    : projected[0]?.[1];
+  const expanded = parameterFields(field, encoding, "formData");
 
   return {
     pairs:
-      styled && pairs.length
-        ? namedParameters(
-            { ...encoding, in: target },
-            { name, isObject, fields: pairs }
-          )
-        : pairs,
-    value: isObject ? Object.fromEntries(projected) : members,
+      isRecord(encoding) && expanded.fields.length
+        ? namedParameters({ ...encoding, in: target }, expanded)
+        : expanded.fields,
+    value: expanded.projected,
   };
 }
 
@@ -1835,7 +1842,7 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
 
   if (part?.kind === "json") {
     const type = part.contentTypes?.[0] ?? "application/json";
-    const json = formJson(value);
+    const json = jsonField(value);
     form.append(name, new Blob([json.text], { type }), "");
 
     return json.value;
