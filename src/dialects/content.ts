@@ -121,7 +121,8 @@ export const isOpaqueBinary = (graph: Graph, schema: NodeRef) =>
     (data, node) =>
       node.value === false ||
       hasBinaryFormat(data) ||
-      ["not", "allOf", "anyOf", "oneOf"].some((key) => data[key] !== undefined)
+      data["not"] !== undefined ||
+      list(data["oneOf"]).length > 1
   );
 
 export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
