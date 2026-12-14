@@ -60,6 +60,7 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
 interface Layer {
   node: NodeRef;
   schema: Raw;
+  parent?: NodeRef | undefined;
 }
 
 const explicitJson = Symbol("json");
@@ -139,7 +140,7 @@ function fieldLayers(graph: Graph, roots: NodeRef[]): FieldLayer[] {
       ...new Set(members.map(({ value }) => z.util.getParsedType(value))),
     ];
 
-    const layers = entries.map(({ node, schema }) => {
+    const layers = entries.map(({ node, schema, parent }) => {
       const types =
         known ??
         (modern
@@ -147,7 +148,7 @@ function fieldLayers(graph: Graph, roots: NodeRef[]): FieldLayer[] {
           : undefined) ??
         inferredType(schema).map(normalise);
 
-      return { node, schema, types };
+      return { node, schema, parent, types };
     });
 
     return !modern || known
@@ -388,6 +389,25 @@ function fallback(graph: Graph, layer: Layer) {
   return { child: graph.child(node, "unevaluatedProperties"), scope };
 }
 
+// A lone dictionary has no other declaration to supply its type. Keep
+// its Blob projection in the validator and the generated TypeScript.
+function canShareField(graph: Graph, layers: Layer[]) {
+  let count = 0;
+
+  for (const { node, schema } of layers) {
+    count += Object.keys(fields(graph.child(node, "properties"))).length;
+    count += Object.keys(fields(graph.child(node, "patternProperties"))).length;
+    count += Number(isRecord(schema["additionalProperties"]));
+    count += Number(isRecord(schema["unevaluatedProperties"]));
+
+    if (count > 1) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 const hasConstraint = (node: NodeRef) => !acceptsAll(node.value);
 
 const typedPart = ({ kind, repeated }: Part) =>
@@ -489,7 +509,7 @@ function formScopes(graph: Graph, layers: Layer[]) {
   const grouped = new Set<string>();
   const scopes = [];
 
-  for (const { node } of layers) {
+  for (const { node, parent } of layers) {
     if (grouped.has(node.id)) {
       continue;
     }
@@ -500,10 +520,25 @@ function formScopes(graph: Graph, layers: Layer[]) {
       grouped.add(layer.node.id);
     }
 
-    scopes.push({ node, layers: scope });
+    scopes.push({ node, parent, layers: scope });
   }
 
   return scopes;
+}
+
+interface FormContext {
+  plan: MultipartPlan;
+  parent: FormContext | undefined;
+}
+
+function enclosingPart(context: FormContext | undefined, name: string) {
+  let part: Part | undefined;
+
+  for (let scope = context; scope && !part; scope = scope.parent) {
+    part = [...matchingParts(scope.plan, name)].find(typedPart);
+  }
+
+  return part;
 }
 
 export function multipartModels({ graph, operations }: ApiModel) {
@@ -626,7 +661,25 @@ export function multipartModels({ graph, operations }: ApiModel) {
     const remaining: NodeRef[] | undefined =
       request && graph.dialect === "3.1" ? [] : undefined;
 
-    function scope(layers: Layer[], enclosing?: MultipartPlan): MultipartPlan {
+    const shared =
+      remaining !== undefined && canShareField(graph, declarations);
+
+    // An untyped limit can apply to several differently typed names.
+    // Decide whether a raw file is needed once the matching rules are known.
+    const dictionary = (nodes: NodeRef[]) => {
+      const defer = shared && nodes.some(hasConstraint);
+
+      return field(
+        nodes,
+        undefined,
+        defer ? { kind: "binary", deferred: true } : undefined
+      );
+    };
+
+    const contexts = new Map<string, FormContext>();
+
+    function scope(layers: Layer[], parent?: NodeRef): MultipartPlan {
+      const enclosing = parent && contexts.get(parent.id);
       const properties = new Map<string, NodeRef[]>();
 
       for (const { node } of layers) {
@@ -639,18 +692,6 @@ export function multipartModels({ graph, operations }: ApiModel) {
         }
       }
 
-      // An untyped limit can apply to several differently typed names.
-      // Decide whether a raw file is needed once the matching rules are known.
-      const dictionary = (nodes: NodeRef[]) => {
-        const defer = remaining !== undefined && nodes.some(hasConstraint);
-
-        return field(
-          nodes,
-          undefined,
-          defer ? { kind: "binary", deferred: true } : undefined
-        );
-      };
-
       const dynamic = dynamicFields(
         graph,
         layers,
@@ -662,13 +703,24 @@ export function multipartModels({ graph, operations }: ApiModel) {
       const declared = [...properties].map(([name, roots]) => {
         const entry = encoding && graph.child(encoding, name);
 
-        const context =
-          enclosing && [...matchingParts(enclosing, name)].find(typedPart);
-
-        return [name, field(roots, entry, context)] as const;
+        return [
+          name,
+          field(roots, entry, enclosingPart(enclosing, name)),
+        ] as const;
       });
 
-      return { fields: Object.fromEntries(declared), ...dynamic };
+      const fieldsOfScope = {
+        fields: Object.fromEntries(declared),
+        ...dynamic,
+      };
+
+      const context = { plan: fieldsOfScope, parent: enclosing };
+
+      for (const { node } of layers) {
+        contexts.set(node.id, context);
+      }
+
+      return fieldsOfScope;
     }
 
     const [fixed, ...choices] = remaining
@@ -677,12 +729,14 @@ export function multipartModels({ graph, operations }: ApiModel) {
 
     const base = scope(fixed?.layers ?? declarations);
 
-    const variants = choices.map(({ node, layers }) =>
-      mark(node, scope(layers, base))
+    const variants = choices.map(({ node, layers, parent }) =>
+      mark(node, scope(layers, parent))
     );
 
     for (const child of remaining ?? []) {
-      variants.push(mark(child, { fields: {}, additional: field([child]) }));
+      variants.push(
+        mark(child, { fields: {}, additional: dictionary([child]) })
+      );
     }
 
     if (!variants.length) {
