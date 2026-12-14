@@ -162,7 +162,8 @@ interface RequestInput {
   contentType?: string;
 }
 
-const isString = (value: unknown): value is string => typeof value === "string";
+const isString = <T>(value: T): value is T & string =>
+  typeof value === "string";
 
 const isRecord = <T>(value: T): value is T & object =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -1180,14 +1181,6 @@ const expandField = (field: WireField): WireField[] => {
   });
 };
 
-// Fetch and Blob convert strings to Unicode scalar values. HTML multipart
-// serialisation also normalises line breaks in non-file entries.
-const scalarString = (text: string) =>
-  text.replaceAll(/\p{Surrogate}/gu, "\uFFFD");
-
-const multipartText = (text: string) =>
-  scalarString(text).replaceAll(/\r\n?|\n/gu, "\r\n");
-
 interface CollectionItem {
   text: string;
   value: unknown;
@@ -1197,7 +1190,7 @@ interface CollectionItem {
 function collectionItem(
   [name, value]: WireField,
   styles: readonly string[],
-  mode: "raw" | "uri" | "multipart",
+  raw: boolean,
   depth = 0
 ): CollectionItem {
   const style = styles[depth];
@@ -1207,12 +1200,9 @@ function collectionItem(
       throw new TypeError(`Expected a scalar item for ${name}`);
     }
 
-    const item =
-      mode === "multipart" && isString(value) ? multipartText(value) : value;
+    const text = String(value);
 
-    const text = String(item);
-
-    return { text: mode === "uri" ? encodeValue(text) : text, value: item };
+    return { text: raw ? text : encodeValue(text), value };
   }
 
   if (!Array.isArray(value)) {
@@ -1220,13 +1210,11 @@ function collectionItem(
   }
 
   const members = expandField([name, value]).map((entry) =>
-    collectionItem(entry, styles, mode, depth + 1)
+    collectionItem(entry, styles, raw, depth + 1)
   );
 
   return {
-    text: members
-      .map((member) => member.text)
-      .join(delimiter(style, mode !== "uri")),
+    text: members.map((member) => member.text).join(delimiter(style, raw)),
     value: members.map((member) => member.value),
   };
 }
@@ -1297,33 +1285,6 @@ function checkStyleValues(
   }
 }
 
-function normaliseMultipartMembers(
-  name: string,
-  members: (CollectionItem & { key: string })[],
-  packed: boolean
-) {
-  // Packed objects include keys inside the text. Check for collisions
-  // before Object.fromEntries can discard a member.
-  const keys = packed ? new Set<string>() : undefined;
-
-  for (const member of members) {
-    if (isString(member.value)) {
-      member.text = multipartText(member.value);
-      member.value = member.text;
-    }
-
-    if (keys && member.value !== undefined) {
-      member.key = multipartText(member.key);
-
-      if (keys.has(member.key)) {
-        throw new TypeError(`Conflicting multipart field ${name}`);
-      }
-
-      keys.add(member.key);
-    }
-  }
-}
-
 function parameterFields(
   field: WireField,
   encoding: ParameterStyle | Part | "text" | undefined,
@@ -1340,9 +1301,7 @@ function parameterFields(
   const itemStyles = styled ? encoding.itemStyles : undefined;
   const raw = location !== "query" && location !== "path";
   const omit = isObject || (location !== "path" && location !== "header");
-  const multipartPart = styled && "kind" in encoding;
-  const textOnly = encoding === "text" || multipartPart;
-  const mode = raw ? "raw" : "uri";
+  const textOnly = encoding === "text" || (styled && "kind" in encoding);
 
   if (styled && !itemStyles) {
     checkStyleValues(field, encoding.style, entries);
@@ -1353,18 +1312,10 @@ function parameterFields(
     const item =
       itemStyles?.[0] === undefined
         ? textField(entry, textOnly)
-        : collectionItem(entry, itemStyles, multipartPart ? "multipart" : mode);
+        : collectionItem(entry, itemStyles, raw);
 
     return { key: entry[0], ...item };
   });
-
-  if (multipartPart) {
-    normaliseMultipartMembers(
-      name,
-      members,
-      isObject && encoding.explode === false
-    );
-  }
 
   const present = omit
     ? members.filter((item) => item.value !== undefined)
@@ -2127,20 +2078,98 @@ function wireKind(part: Part | undefined, value: WireField[1]) {
   return part?.kind ?? "string";
 }
 
-function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
+// Fetch and Blob convert strings to Unicode scalar values. HTML multipart
+// serialisation also normalises line breaks in non-file entries.
+const scalarString = (text: string) =>
+  text.replaceAll(/\p{Surrogate}/gu, "\uFFFD");
+
+const multipartText = (text: string) =>
+  scalarString(text).replaceAll(/\r\n?|\n/gu, "\r\n");
+
+// Only walk values captured by the serialiser. Reading the caller's
+// collections again could observe different getters or run toJSON twice.
+function textProjection(value: WireField[1]): WireField[1] {
+  if (isString(value)) {
+    return multipartText(value);
+  }
+
+  if (!Array.isArray(value)) {
+    return value;
+  }
+
+  const items: WireField[1][] = value;
+  let changed: WireField[1][] | undefined;
+
+  for (const [index, item] of items.entries()) {
+    const next = textProjection(item);
+
+    if (!Object.is(next, item)) {
+      changed ??= [...items];
+      changed[index] = next;
+    }
+  }
+
+  return changed ?? items;
+}
+
+function styledProjection(
+  name: string,
+  value: WireField[1],
+  part: Part
+): WireField[1] {
+  if (!isRecord(value)) {
+    return textProjection(value);
+  }
+
+  // Packed keys are part of the text. Check for collisions before
+  // Object.fromEntries can discard a member.
+  const keys = part.explode === false ? new Set<string>() : undefined;
+  const members: WireField[] = Object.entries(value);
+  let changed = false;
+
+  for (const entry of members) {
+    const [key, item] = entry;
+
+    if (keys) {
+      entry[0] = multipartText(key);
+
+      if (keys.has(entry[0])) {
+        throw new TypeError(`Conflicting multipart field ${name}`);
+      }
+
+      keys.add(entry[0]);
+    }
+
+    entry[1] = textProjection(item);
+    changed ||= key !== entry[0] || !Object.is(item, entry[1]);
+  }
+
+  return changed ? Object.fromEntries(members) : value;
+}
+
+interface PartValue {
+  value: WireField[1];
+  wire: WireField[1];
+}
+
+function appendValue(
+  form: FormData,
+  [name, value]: WireField,
+  part?: Part
+): PartValue {
   const kind = wireKind(part, value);
 
   if (kind === "binary") {
     appendFile(form, [name, value], part?.contentTypes);
 
-    return value;
+    return { value, wire: value };
   }
 
   if (part?.itemStyles?.[0] !== undefined) {
-    const item = collectionItem([name, value], part.itemStyles, "multipart");
+    const item = collectionItem([name, value], part.itemStyles, true);
     form.append(name, item.text);
 
-    return item.value;
+    return { value: item.value, wire: textProjection(item.value) };
   }
 
   if (kind === "json") {
@@ -2148,7 +2177,7 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
     const json = jsonField(value);
     form.append(name, new Blob([json.text], { type }), "");
 
-    return json.value;
+    return { value: json.value, wire: json.value };
   }
 
   if (!isString(value) && !(part && isTextScalar(value))) {
@@ -2168,7 +2197,7 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
     form.append(name, text);
   }
 
-  return isString(value) ? text : value;
+  return { value, wire: isString(value) ? text : value };
 }
 
 function appendStyled(
@@ -2203,6 +2232,7 @@ function multipartBody(
 ) {
   const form = new FormData();
   const projected: WireField[] = [];
+  let normalised: WireField[] | undefined;
   const names = new Set<string>();
 
   const selected = plan.branches
@@ -2223,6 +2253,15 @@ function multipartBody(
     names.add(escaped);
   };
 
+  const capture = (name: string, { value, wire }: PartValue) => {
+    if (!Object.is(value, wire)) {
+      normalised ??= [...projected];
+    }
+
+    projected.push([name, value]);
+    normalised?.push([name, wire]);
+  };
+
   for (const field of fields) {
     const [name, value] = field;
 
@@ -2237,7 +2276,10 @@ function multipartBody(
       const result = appendStyled(form, reserve, part, field);
 
       if (result.pairs.length) {
-        projected.push([name, result.value]);
+        capture(name, {
+          value: result.value,
+          wire: styledProjection(name, result.value, part),
+        });
       }
     } else if (part?.repeated === true) {
       const items = expandField(field);
@@ -2249,15 +2291,21 @@ function multipartBody(
       }
 
       reserve(name);
-      const values = items.map((item) => appendValue(form, item, part));
-      projected.push([name, values]);
+      const parts = items.map((item) => appendValue(form, item, part));
+      const values = parts.map((item) => item.value);
+      const changed = parts.some((item) => !Object.is(item.value, item.wire));
+
+      capture(name, {
+        value: values,
+        wire: changed ? parts.map((item) => item.wire) : values,
+      });
     } else {
       reserve(name);
-      projected.push([name, appendValue(form, field, part)]);
+      capture(name, appendValue(form, field, part));
     }
   }
 
-  return { body: form, projected, selected };
+  return { body: form, projected, normalised, selected };
 }
 
 // RFC 9110 §5.6.6 permits empty parameters. RFC 2046 §5.1.1 also
@@ -2518,34 +2566,44 @@ const requestBody = (
   const checkedForm = (fieldSet: {
     body: string | FormData;
     projected: WireField[];
+    normalised?: WireField[] | undefined;
     selected?: ReadonlyMap<string, Part | undefined> | undefined;
   }) => {
-    const current = validatedBranches(
-      validator?.safeParse(Object.fromEntries(fieldSet.projected), jsonErrors)
-    );
+    const check = (projection: WireField[]) => {
+      const current = validatedBranches(
+        validator?.safeParse(Object.fromEntries(projection), jsonErrors)
+      );
 
-    // Serialisation can change which branches apply. Each field has
-    // one Encoding Object, but the default codec and repetition can vary.
-    if (form && fieldSet.selected) {
-      for (const field of fieldSet.projected) {
-        const [name, value] = field;
-        const before = fieldSet.selected.get(name);
-        const after = requestPart(form, field, current);
+      // Serialisation can change which branches apply. Each field has
+      // one Encoding Object, but the default codec and repetition can vary.
+      if (form && fieldSet.selected) {
+        for (const field of projection) {
+          const [name, value] = field;
+          const before = fieldSet.selected.get(name);
+          const after = requestPart(form, field, current);
 
-        // Unrestricted arrays can mix files and typed values. Compare
-        // their projected items without reading the caller's array again.
-        const changed = (item: WireField[1]) =>
-          wireKind(before, item) !== wireKind(after, item);
+          // Unrestricted arrays can mix files and typed values. Compare
+          // their projected items without reading the caller's array again.
+          const changed = (item: WireField[1]) =>
+            wireKind(before, item) !== wireKind(after, item);
 
-        if (
-          (before?.repeated === true) !== (after?.repeated === true) ||
-          (Array.isArray(value) && before?.unrestricted !== after?.unrestricted
-            ? value.some(changed)
-            : changed(value))
-        ) {
-          throw new TypeError(`Multipart representation changed for ${name}`);
+          if (
+            (before?.repeated === true) !== (after?.repeated === true) ||
+            (Array.isArray(value) &&
+            before?.unrestricted !== after?.unrestricted
+              ? value.some(changed)
+              : changed(value))
+          ) {
+            throw new TypeError(`Multipart representation changed for ${name}`);
+          }
         }
       }
+    };
+
+    check(fieldSet.projected);
+
+    if (fieldSet.normalised) {
+      check(fieldSet.normalised);
     }
 
     return fieldSet.body;
