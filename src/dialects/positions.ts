@@ -20,10 +20,10 @@ export const isParameterLocation = (
   value: JsonValue | undefined
 ): value is Parameter["in"] => isString(value) && locations.includes(value);
 
-const responseCode = new RegExp(statusPattern, "iu");
+const responseCode = new RegExp(statusPattern, "u");
 
 export const isResponseKey = (key: string) =>
-  key.toLowerCase() === "default" || responseCode.test(key);
+  key === "default" || responseCode.test(key);
 
 export const methods = [...new Set(Object.values(dialectMethods).flat())];
 
