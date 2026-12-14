@@ -2044,6 +2044,10 @@ function multipartBody(
   const projected: WireField[] = [];
   const names = new Set<string>();
 
+  const selected = plan.branches
+    ? new Map<string, Part | undefined>()
+    : undefined;
+
   // Compare the names Fetch writes in Content-Disposition without changing
   // the original names passed to FormData.
   const reserve = (key: string) => {
@@ -2067,6 +2071,7 @@ function multipartBody(
     }
 
     const part = requestPart(plan, field, active);
+    selected?.set(name, part);
 
     if (part?.style !== undefined) {
       const result = appendStyled(form, reserve, part, field);
@@ -2092,7 +2097,7 @@ function multipartBody(
     }
   }
 
-  return { body: form, projected };
+  return { body: form, projected, selected };
 }
 
 // RFC 9110 §5.6.6 permits empty parameters. RFC 2046 §5.1.1 also
@@ -2298,6 +2303,14 @@ function encodedBody(
   return null;
 }
 
+function validatedBranches(
+  result: ReturnType<z.ZodMiniType["safeParse"]> | undefined
+) {
+  validateInput(result, requestBodyLabel);
+
+  return hasEvaluation(result?.data) ? result.data.branches : undefined;
+}
+
 function validateBody(
   body: RequestInput["body"],
   { form, validator }: ReturnType<typeof selectMedia>["media"]
@@ -2308,10 +2321,7 @@ function validateBody(
     form?.branches && isRecord(body) ? Object.entries(body) : undefined;
 
   const input = fields ? Object.fromEntries(fields) : body;
-  const result = validator?.safeParse(input, jsonErrors);
-  validateInput(result, requestBodyLabel);
-
-  const active = hasEvaluation(result?.data) ? result.data.branches : undefined;
+  const active = validatedBranches(validator?.safeParse(input, jsonErrors));
 
   return { fields, active };
 }
@@ -2350,11 +2360,29 @@ const requestBody = (
   const checkedForm = (fieldSet: {
     body: string | FormData;
     projected: WireField[];
+    selected?: ReadonlyMap<string, Part | undefined> | undefined;
   }) => {
-    validateInput(
-      validator?.safeParse(Object.fromEntries(fieldSet.projected), jsonErrors),
-      requestBodyLabel
+    const current = validatedBranches(
+      validator?.safeParse(Object.fromEntries(fieldSet.projected), jsonErrors)
     );
+
+    // JSON projection can change which branches apply. Each field has
+    // one Encoding Object, but the default codec and repetition can vary.
+    if (form && fieldSet.selected) {
+      for (const field of fieldSet.projected) {
+        const [name, value] = field;
+        const before = fieldSet.selected.get(name);
+        const after = requestPart(form, field, current);
+        const fallback = value instanceof Blob ? "binary" : "string";
+
+        if (
+          (before?.kind ?? fallback) !== (after?.kind ?? fallback) ||
+          (before?.repeated === true) !== (after?.repeated === true)
+        ) {
+          throw new TypeError(`Multipart representation changed for ${name}`);
+        }
+      }
+    }
 
     return fieldSet.body;
   };
