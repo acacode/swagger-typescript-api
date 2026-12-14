@@ -127,6 +127,15 @@ function amount(value: bigint) {
   return name;
 }
 
+const overflow = { code: "too_big", maximum: 9_223_372_036_854_775_807n };
+
+function isForm(type: string) {
+  return (
+    type === "multipart/form-data" ||
+    type === "application/x-www-form-urlencoded"
+  );
+}
+
 async function observeAmount(request: Request, type: string) {
   const header = request.headers.get("Content-Type");
   const multipart = type === "multipart/form-data";
@@ -135,7 +144,7 @@ async function observeAmount(request: Request, type: string) {
     ? header?.startsWith(`${type}; boundary=`) === true
     : header === type;
 
-  const field = multipart || type === "application/x-www-form-urlencoded";
+  const field = isForm(type);
   let bytes;
 
   if (multipart) {
@@ -195,7 +204,7 @@ function* replies() {
 async function exchanges(
   createClient: CreateClient,
   nextBody: bigint,
-  { encode, type }: Format
+  { encode, type, name }: Format
 ) {
   const events: Observation[] = [{ action: "init", args: [], state: initial }];
   let state: State = initial;
@@ -251,28 +260,75 @@ async function exchanges(
     const input = amount(body);
     step("submit", { input: { Some: input } }, input);
 
+    let reply: Result;
+
     try {
-      const reply = await client.totals.save(encode(body));
-
-      const result = {
-        status: reply.status,
-        ok: reply.ok,
-        branch: `Status${reply.match}`,
-        revision: reply.headers.get("X-Revision"),
-        body:
-          reply.body.kind === "decoded"
-            ? { decoded: amount(reply.body.data) }
-            : reply.body.kind,
-      };
-
-      step("resolve", { outcome: { Reply: result } });
+      reply = await client.totals.save(encode(body));
     } catch (error) {
-      if (!(error instanceof TypeError)) {
+      if (
+        !(error instanceof TypeError) ||
+        (credentials && input !== "Overflow")
+      ) {
         throw error;
       }
 
+      if (input === "Overflow") {
+        expect(events.at(-1)?.action).toBe("submit");
+        expect(error.message).toBe("Invalid request body");
+        assert.instanceOf(error.cause, z.core.$ZodError);
+        const path = isForm(type) ? ["payment", "amount"] : [];
+        const limit = { ...overflow, path };
+
+        // The toJSON example declares int64 as the first anyOf branch.
+        const issue =
+          name === "toJSON"
+            ? {
+                code: "invalid_union",
+                path,
+                errors: [
+                  [limit],
+                  [{ code: "invalid_type", expected: "object" }],
+                ],
+              }
+            : limit;
+
+        expect(error.cause.issues).toMatchObject([issue]);
+      } else {
+        expect(events.at(-1)?.action).toBe("authorize");
+        expect(error.message).toBe("Missing credentials for save");
+      }
+
       step("reject", { outcome: error.name });
+
+      return;
     }
+
+    if (reply.body.kind === "invalid") {
+      assert.instanceOf(reply.body.cause, z.core.$ZodError);
+
+      const bound =
+        response.status === 201
+          ? { code: "too_small", minimum: 0 }
+          : { code: "too_big", maximum: -1 };
+
+      const issue = amount(response.value) === "Overflow" ? overflow : bound;
+      expect(reply.body.cause.issues).toContainEqual(
+        expect.objectContaining({ ...issue, path: [] })
+      );
+    }
+
+    const result = {
+      status: reply.status,
+      ok: reply.ok,
+      branch: `Status${reply.match}`,
+      revision: reply.headers.get("X-Revision"),
+      body:
+        reply.body.kind === "decoded"
+          ? { decoded: amount(reply.body.data) }
+          : reply.body.kind,
+    };
+
+    step("resolve", { outcome: { Reply: result } });
   }
 
   for (const reply of replies()) {
