@@ -78,6 +78,20 @@ function isRejection(error: TypeError, allowed?: string) {
   return true;
 }
 
+// A sibling can fail validation instead of the intended field. Inspect
+// only the descriptor and keys, since getters may return different values.
+function needsIssueCheck(input: Input) {
+  const descriptor = Object.getOwnPropertyDescriptor(input, "body");
+
+  if (!descriptor || !("value" in descriptor)) {
+    return true;
+  }
+
+  const body: unknown = descriptor.value;
+
+  return z.util.isObject(body) && Object.keys(body).length > 1;
+}
+
 type CreateClient = (options: ClientOptions) => {
   wire: Record<string, (input: Input) => ReturnType<typeof request>>;
 };
@@ -138,6 +152,16 @@ export async function transport(
         !isRejection(error, allowedRejection)
       ) {
         throw error;
+      }
+
+      if (
+        allowedRejection === "Invalid request body" &&
+        !inspectRejection &&
+        needsIssueCheck(input)
+      ) {
+        throw new Error("Provide inspectRejection to check the failing field", {
+          cause: error,
+        });
       }
 
       inspectRejection?.(error);
