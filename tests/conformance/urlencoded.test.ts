@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
 import type { ValidationCheck } from "./issues.ts";
@@ -143,10 +143,22 @@ const rules = [
   ),
 ];
 
-function operation(
-  { content, style, required }: (typeof rules)[number],
-  property: JsonValue
-) {
+type Rule = (typeof rules)[number];
+
+function expectedRejection({ sample, content, style, required }: Rule) {
+  // With no explicit style, JSON preserves [], {} and null.
+  // An object also defaults to JSON without a declared content type.
+  const json = content === "Json" || content === "Vendor";
+
+  const preserved =
+    style === "Absent" &&
+    possiblyOmitted.includes(sample) &&
+    (json || sample === "EmptyMap");
+
+  return required && !preserved ? invalidBodies.get(sample) : undefined;
+}
+
+function operation({ content, style, required }: Rule, property: JsonValue) {
   const schema = {
     type: "object",
     properties: { [name]: property },
@@ -244,9 +256,7 @@ describe("generated URL-encoded request bodies", () => {
         const [, value] = cases[input.sample];
         const body = value === undefined ? {} : { [name]: value };
 
-        const inspect = input.required
-          ? invalidBodies.get(input.sample)
-          : undefined;
+        const inspect = expectedRejection(input);
 
         const { hooks, request } = await send(
           index,
@@ -255,7 +265,12 @@ describe("generated URL-encoded request bodies", () => {
           inspect
         );
 
-        expect(hooks).toBe(request ? "authorize,fetch" : "");
+        assert.strictEqual(
+          hooks,
+          inspect ? "" : "authorize,fetch",
+          JSON.stringify(input)
+        );
+
         const raw = request ? await observe(index, request) : [];
         const tokens = raw.map((field) => fields.get(field));
 
