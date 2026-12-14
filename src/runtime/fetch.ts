@@ -520,6 +520,16 @@ const namedParameters = (
   return [[name, items.join(delimiter(style, location === "formData"))]];
 };
 
+const appendPath = (url: URL, path: string) => {
+  const suffix = path.replace(/^\//u, "").replaceAll("\\", "%5C");
+
+  if (/(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/iu.test(suffix)) {
+    throw new TypeError("A dot segment would change the request path");
+  }
+
+  url.pathname = `${url.pathname.replace(/\/$/u, "")}/${suffix}`;
+};
+
 const appendQuery = (url: URL, pairs: string[]) => {
   if (pairs.length) {
     url.search += (url.search ? "&" : "?") + pairs.join("&");
@@ -595,8 +605,7 @@ const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
     }
   }
 
-  const suffix = path.replace(/^\//u, "").replaceAll("\\", "%5C");
-  url.pathname = `${url.pathname.replace(/\/$/u, "")}/${suffix}`;
+  appendPath(url, path);
   appendQuery(url, query);
 
   return { url, cookies, headers };
@@ -1214,6 +1223,28 @@ const serverEvents = (
   return events();
 };
 
+function multipartResponse(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  headers: Headers
+) {
+  const body = new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const chunk = await reader.read();
+
+        if (chunk.done) {
+          controller.close();
+        } else {
+          controller.enqueue(chunk.value);
+        }
+      },
+    },
+    { highWaterMark: 0 }
+  );
+
+  return new Response(body, { headers });
+}
+
 async function decodeBody(
   response: Response,
   media: ResponseMedia,
@@ -1236,14 +1267,25 @@ async function decodeBody(
   ) {
     data = await response.blob();
   } else if (type === multipart) {
+    const reader = response.body?.getReader();
+
+    const source = reader
+      ? multipartResponse(reader, response.headers)
+      : response;
+
     try {
       data = media.form
-        ? await readMultipart(response, media.form)
-        : await response.formData();
+        ? await readMultipart(source, media.form)
+        : await source.formData();
     } catch (error) {
-      discard(response.body);
+      if (reader) {
+        discard(reader);
+        await reader.closed;
+      }
 
       return { kind: "invalid", cause: error };
+    } finally {
+      reader?.releaseLock();
     }
   } else if (isJsonMediaType(type)) {
     const text = await response.text();
@@ -1284,12 +1326,10 @@ async function decodeResponse(
   signal?: AbortSignal
 ): Promise<WireResult> {
   const { status, ok, headers } = response;
-  const keys = [String(status), `${Math.floor(status / 100)}XX`, "DEFAULT"];
+  const keys = [String(status), `${Math.floor(status / 100)}XX`, "default"];
 
   const branch = keys
-    .map((key) =>
-      plan.responses.find((entry) => entry.status.toUpperCase() === key)
-    )
+    .map((key) => plan.responses.find((entry) => entry.status === key))
     .find(Boolean);
 
   const result = { status, ok, headers, match: branch?.status ?? null };
