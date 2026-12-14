@@ -4,6 +4,7 @@ import { assert, describe, expect, it } from "vitest";
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc } from "../support.ts";
+import { bodyIssues, invalidType } from "./issues.ts";
 import type { Observation } from "./trace.ts";
 import { checkAllTransitions } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -89,6 +90,54 @@ function operation(schema: Raw) {
   return { requestBody: { required: true, content: { [media]: { schema } } } };
 }
 
+function fieldType(name: string, scope: string) {
+  if (name === "n" || name === "i" || (name === "x" && scope === "Local")) {
+    return "number";
+  }
+
+  if (name === "b" || (name === "x" && scope === "Remaining")) {
+    return "Blob";
+  }
+
+  return "object";
+}
+
+// Each record sample violates at most one rule. The second id is always 2.
+const constraints = {
+  Record0: { code: "too_small", minimum: 1, inclusive: true },
+  Record1: { code: "not_multiple_of", divisor: 2 },
+  Record4: { code: "too_big", maximum: 2, inclusive: true },
+} as const;
+
+function inspect(
+  { scope, repeated }: ReturnType<typeof operations>[number],
+  name: string,
+  sample: string,
+  pair: boolean
+) {
+  const below = sample === "Record0" && name.startsWith("p");
+  const odd = sample === "Record1" && name === "pn";
+  const above = sample === "Record4" && name === "pq";
+
+  if (repeated === pair && (below || odd || above)) {
+    const path = repeated ? [name, 0, "id"] : [name, "id"];
+
+    return bodyIssues({ ...constraints[sample], path });
+  }
+
+  const expected = repeated && !pair ? "array" : fieldType(name, scope);
+
+  const issues =
+    repeated && pair
+      ? [invalidType(expected, name, 0), invalidType(expected, name, 1)]
+      : [invalidType(expected, name)];
+
+  // Both matching schemas report a shape mismatch independently.
+  return name === "pq" || name === "pn"
+    ? bodyIssues(...issues, ...issues)
+    : bodyIssues(...issues);
+}
+
 const id = (bytes: Uint8Array, filename?: string) =>
   JSON.stringify([filename, ...bytes]);
 
@@ -142,7 +191,9 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
       { action: "init", args: [], state: initial },
     ];
 
-    for (const [index, { scope, repeated }] of cases.entries()) {
+    for (const [index, entry] of cases.entries()) {
+      const { scope, repeated } = entry;
+
       for (const [key, name] of Object.entries(names)) {
         for (const [sample, values] of Object.entries(samples)) {
           for (const pair of multiplicities) {
@@ -152,7 +203,8 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
             const { hooks, request } = await send(
               index,
               { body },
-              "Invalid request body"
+              "Invalid request body",
+              inspect(entry, name, sample, pair)
             );
 
             const fields = request ? await parts(request) : [];

@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import { generateApi } from "../../src/index.ts";
 import { doc } from "../support.ts";
+import { bodyIssues } from "./issues.ts";
 import { parts, transport } from "./transport.ts";
 
 const row = {
@@ -11,6 +12,12 @@ const row = {
 };
 
 const matrix = { type: "array", collectionFormat: "tsv", items: row };
+
+const belowMinimum = {
+  code: "too_small",
+  minimum: 1,
+  inclusive: true,
+} as const;
 
 const id = [
   [[1, 2], [3]],
@@ -79,13 +86,19 @@ describe("Swagger 2.0 Items Objects", () => {
 
       const invalid = { id: [[[1, 0]]] };
       await expect(
-        send(index, { query: { id }, body: invalid }, "Invalid request body")
+        send(
+          index,
+          { query: { id }, body: invalid },
+          "Invalid request body",
+          bodyIssues({ ...belowMinimum, path: ["id", 0, 0, 1] })
+        )
       ).resolves.toStrictEqual({ hooks: "" });
       await expect(
         send(
           index,
           { query: invalid, body: { id } },
-          "Invalid query parameter id"
+          "Invalid query parameter id",
+          bodyIssues({ ...belowMinimum, path: [0, 0, 1] })
         )
       ).resolves.toStrictEqual({ hooks: "" });
 
@@ -115,7 +128,12 @@ describe("Swagger 2.0 Items Objects", () => {
     });
 
     await expect(
-      send(0, { query: { id: [[values]] } }, "Invalid query parameter id")
+      send(
+        0,
+        { query: { id: [[values]] } },
+        "Invalid query parameter id",
+        bodyIssues({ ...belowMinimum, path: [0, 0, 0] })
+      )
     ).resolves.toStrictEqual({ hooks: "" });
   });
 

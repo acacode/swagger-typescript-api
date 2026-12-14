@@ -170,6 +170,13 @@ function operation(
   };
 }
 
+const invalidBodies = new Map<Sample, ReturnType<typeof bodyIssues>>([
+  ["Missing", bodyIssues(invalidType("string", field))],
+  ["ChangedItem", bodyIssues(invalidType("string", field, 1, "x+"))],
+  ["EmptyObject", bodyIssues(invalidType("object", field))],
+  ["EmptyArray", bodyIssues(invalidType("array", field))],
+]);
+
 function rejection(
   legacy: boolean,
   { sample, content, style }: (typeof rules)[number]
@@ -197,7 +204,7 @@ function rejection(
     return `Expected a file of type ${types[content].contentType} for ${field}`;
   }
 
-  return "Invalid request body";
+  return invalidBodies.has(sample) ? "Invalid request body" : undefined;
 }
 
 function partKey(bytes: Uint8Array, name: string, filename?: string) {
@@ -309,13 +316,14 @@ describe("Multipart Encoding Objects", () => {
       for (const [index, row] of rules.entries()) {
         const { sample, content, style } = row;
         const body = { [field]: inputs[sample][1] };
+        const reason = rejection(dialect === "Oas30", row);
 
         const { hooks, request } = await send(
           index,
           { body },
-          rejection(dialect === "Oas30", row),
-          sample === "ChangedItem"
-            ? bodyIssues(invalidType("string", field, 1, "x+"))
+          reason,
+          reason === "Invalid request body"
+            ? invalidBodies.get(sample)
             : undefined
         );
 

@@ -82,6 +82,24 @@ function rows(
 
 const possiblyOmitted: Sample[] = ["EmptyList", "EmptyMap", "NullValue"];
 
+const invalidBodies = new Map<Sample, ReturnType<typeof bodyIssues>>([
+  ["Missing", bodyIssues(invalidType("string", name))],
+  ["LostKey", bodyIssues(invalidType("string", name, "x+"))],
+  ["EmptyMap", bodyIssues(invalidType("object", name))],
+  ["EmptyList", bodyIssues(invalidType("array", name))],
+  [
+    "NullValue",
+    bodyIssues({
+      code: "invalid_union",
+      path: [name],
+      errors: [
+        [invalidType("string")],
+        [{ code: "invalid_value", values: [null], path: [] }],
+      ],
+    }),
+  ],
+]);
+
 const structured: Sample[] = [
   "Strings",
   "Object",
@@ -225,13 +243,15 @@ describe("generated URL-encoded request bodies", () => {
         const [, value] = cases[input.sample];
         const body = value === undefined ? {} : { [name]: value };
 
+        const inspect = input.required
+          ? invalidBodies.get(input.sample)
+          : undefined;
+
         const { hooks, request } = await send(
           index,
           { body },
-          "Invalid request body",
-          input.sample === "LostKey"
-            ? bodyIssues(invalidType("string", name, "x+"))
-            : undefined
+          inspect ? "Invalid request body" : undefined,
+          inspect
         );
 
         expect(hooks).toBe(request ? "authorize,fetch" : "");
