@@ -22,7 +22,7 @@ import {
   literals,
 } from "./literals.ts";
 import type { Wire } from "./multipart.ts";
-import { childWire, legacyFileFormat, multipartModels } from "./multipart.ts";
+import { childWire, multipartModels } from "./multipart.ts";
 import { modelName } from "./names.ts";
 import { mapScalar } from "./scalars.ts";
 import type {
@@ -234,7 +234,7 @@ export class Planner {
   }
 
   private scalar(context: Context, type: string): Expr {
-    const { node, direction, warn, schema } = context;
+    const { warn, schema } = context;
 
     switch (type) {
       case "object": {
@@ -261,17 +261,18 @@ export class Planner {
         const scalar = mapScalar(
           this.options.plugins,
           this.imports,
-          node,
+          context,
           int64 ? "integer" : type,
-          format,
-          direction
+          format
         );
 
         if (numeric) {
           return withChecks(scalar, context, "number");
         }
 
-        return type === "string" && format !== "binary" && format !== "file"
+        const wire = isString(scalar) ? scalar : scalar.wire;
+
+        return wire === "string"
           ? withChecks(scalar, context, "string")
           : scalar;
       }
@@ -506,10 +507,7 @@ export class Planner {
 
     const context: Context = {
       node,
-      schema:
-        wire === "part" && legacyFileFormat(graph, schema)
-          ? { ...schema, format: "" }
-          : schema,
+      schema,
       graph,
       direction,
       rules,
