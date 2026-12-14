@@ -161,8 +161,6 @@ function objectValidator(
     validator: name === "__proto__" ? reference(type) : emit(type),
   }));
 
-  // Zod intersections can discard strictObject's unknown-key issues. A lazy
-  // never catchall rejects each extra value in the branch that forbids it.
   const additional =
     expr.additional === undefined || expr.additional === "unknown"
       ? undefined
@@ -212,95 +210,19 @@ function checked(
         ? `typeof value === "bigint" ? z.bigint().check(${constraint.rules.map((rule) => check(rule, true)).join(",")}).safeParse(value).success : ${guard}`
         : guard;
 
-    return `z.transform(JsonNumber.number).check(z.refine(value => ${condition}))`;
+    return `z.unknown().check(z.refine(input => {
+      const value = input instanceof JsonNumber ? input.integer() ?? input.value : input;
+      return ${condition};
+    }))`;
   }
 
   return `${emit(type)}.check(${rules})`;
-}
-
-// Bounds can sit in a nested allOf or in a separate component. Such branches
-// validate the result without contributing a second copy of the raw array.
-function checksOnly(
-  expr: Expr | Enumeration,
-  isCheck: (part: Expr) => boolean
-): boolean {
-  if (isString(expr)) {
-    return expr === "unknown";
-  }
-
-  switch (expr.kind) {
-    case "checked": {
-      return expr.type === "unknown";
-    }
-
-    case "array": {
-      return (
-        expr.prefix.length === 0 && (expr.item === "unknown" || expr.max === 0)
-      );
-    }
-
-    case "literal": {
-      return expr.value === null;
-    }
-
-    case "intersection":
-    case "union":
-    case "oneOf": {
-      return expr.members.every(isCheck);
-    }
-
-    case "ref": {
-      return isCheck(expr);
-    }
-
-    case "enum":
-    case "mapped":
-    case "object": {
-      return false;
-    }
-
-    default: {
-      expr satisfies never;
-      throw new Error("Unknown validation expression");
-    }
-  }
-}
-
-function intersection(
-  members: Expr[],
-  emit: (expr: Expr) => string,
-  isCheck: (expr: Expr) => boolean
-) {
-  let combined = "";
-  const checks: Expr[] = [];
-
-  for (const member of members) {
-    if (isCheck(member)) {
-      checks.push(member);
-      continue;
-    }
-
-    const part = emit(member);
-    combined = combined ? `z.intersection(${combined},${part})` : part;
-  }
-
-  // Validate constraints on the resolved value. Zod cannot merge a transformed
-  // bigint with the original number returned by an untyped sibling.
-  for (const constraint of checks) {
-    const part = emit(constraint);
-    combined = combined
-      ? `${combined}.check(z.refine(value => ${part}.safeParse(value).success))`
-      : part;
-  }
-
-  return combined || "z.unknown()";
 }
 
 type Int64Validator = (schema: string) => string;
 
 interface ValidatorContext {
   reference: (expr: Expr) => string;
-  isCheck: (expr: Expr) => boolean;
   int64: Int64Validator;
 }
 
@@ -325,7 +247,7 @@ function scalar(expr: Extract<Expr, string>, int64: Int64Validator) {
 }
 
 function schema(expr: Expr, context: ValidatorContext): string {
-  const { reference, int64, isCheck } = context;
+  const { reference, int64 } = context;
 
   if (isString(expr)) {
     return scalar(expr, int64);
@@ -370,7 +292,7 @@ function schema(expr: Expr, context: ValidatorContext): string {
     }
 
     case "intersection": {
-      return intersection(expr.members, emit, isCheck);
+      return `modelSchema(${expr.members.map(emit).join(",")})`;
     }
 
     default: {
@@ -487,30 +409,12 @@ export function emitValidators(
     return `z.pipe(z.transform(JsonNumber.int64), ${validator})`;
   };
 
-  const refinements = new Map<Binding, boolean>();
-
   // Direct references let bundlers drop unrelated schemas. Lazy callbacks defer cycles.
   for (const [target, { ref, direction }] of entries) {
     const reference = (part: Expr) =>
       register(resolve(part, direction), direction).name;
 
-    const isCheck = (part: Expr): boolean => {
-      const resolved = resolve(part, direction);
-
-      if (isString(resolved) || !("declaration" in resolved)) {
-        return checksOnly(resolved, isCheck);
-      }
-
-      const result =
-        refinements.get(resolved) ??
-        checksOnly(resolved.declaration[direction], isCheck);
-
-      refinements.set(resolved, result);
-
-      return result;
-    };
-
-    const context = { reference, int64, isCheck };
+    const context = { reference, int64 };
     let code: string;
 
     if (!isString(target) && "declaration" in target) {
