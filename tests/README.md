@@ -12,6 +12,7 @@ Run `bun run typecheck` to check the source, tests, and tool configuration toget
 | Generated types | [Schema tests](unit/compiler/schemas.test.ts) | A consumer can import and use the generated types. Include a rejected use with `@ts-expect-error` when the types must exclude a value. |
 | Fetch behaviour | [Transport tests](unit/runtime/fetch.test.ts) | The URL, headers, and body sent over HTTP, or the result the caller receives |
 | Generated validation | [Client validation tests](e2e/validation.test.ts) | Invalid inputs fail before authorisation. Invalid responses retain their status and headers. |
+| Request encoding | [Parameters and forms](e2e/requests.test.ts), [media ranges](e2e/request-media.test.ts) and [encoded uploads](e2e/encoded-upload.test.ts) | Check which fields, bytes and media type reach Fetch. Missing required fields and ambiguous media types must fail before authorisation. |
 | Plugins and output files | [Public API tests](unit/api.test.ts) | Plugin effects, diagnostics, and files left on disk after success or failure |
 | Invariants across many inputs | [Hegel properties](property) | Reordering schemas preserves output. Path and query values survive URL encoding. Keep each property's database key stable for replay. |
 | CLI and documentation | [End-to-end tests](e2e) | Run the generated TypeScript directly in Node.js and check the request and response. The Docs7 tests run examples directly from the guides. |
@@ -29,8 +30,10 @@ After [setting up the project](../README.md#development), run `mise run conforma
 | Model | Observations | Coverage |
 | --- | --- | --- |
 | [Object keys](../spec/objects.spock) | [Six generated schemas](conformance/objects.ts) check overlapping patterns and keys evaluated by successful branches. | All 405 states for four keys and three policies for additional properties. Run each state with frozen inputs, a reused object and an object with hidden or inherited keys. |
-| [HTTP exchange](../spec/exchange.spock) | [Generated clients](conformance/exchange.test.ts) validate an `int64`, obtain credentials, apply cookies, send JSON and interpret the reply. | All 85 states and 201 transitions for three integers, two header values and statuses 200, 201 and 404. Run each transition with a `bigint` and an object whose `toJSON()` returns that integer. |
+| [HTTP exchange](../spec/exchange.spock) | [Generated clients](conformance/exchange.test.ts) validate an `int64`, obtain credentials, apply cookies, send a request and interpret the reply. | All 85 states and 201 transitions for three integers, two header values and statuses 200, 201 and 404. Repeat every transition for each of the five request representations below. |
 | [File publication](../spec/publication.spock) | [A single writer](conformance/publication.test.ts) encounters an interrupted rename or removal, a replacement file and a retry. | Spock explores 639 states for two paths. In CI, Vitest and Tear sample histories on disk. |
+
+The HTTP observer reads the request that reaches Fetch. It checks a JSON `bigint`, an object with `toJSON()`, a concrete `+json` type selected from `application/*` and JSON fields in both multipart and URL-encoded forms. An overflow introduced during serialisation must stop the call before authorisation.
 
 `bun run test:tear` uses `tear-spock` to check 24 histories of up to eight steps. On failure, run the printed replay command with `bun run` before `tear` and add `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 42`.
 
