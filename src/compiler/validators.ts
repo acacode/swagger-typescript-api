@@ -229,7 +229,7 @@ function checked(
   if (constraint.kind === "not") {
     const excluded = reference(constraint.schema);
 
-    return `z.pipe(z.unknown().check(z.refine(value => isInt64Probe(value) || !${excluded}.safeParse(JsonNumber.token(value)).success)), ${emit(type)})`;
+    return `z.pipe(z.unknown().check(z.refine(value => isInt64Probe(value) || !${excluded}.safeParse(JsonNumber.token(value), jsonErrors).success)), ${emit(type)})`;
   }
 
   if (type === "unknown") {
