@@ -483,6 +483,10 @@ function validationInput(value: DecodedBody["data"]): DecodedBody["data"] {
   return copy;
 }
 
+// Keep the discarded conversions with the private first match. A sibling
+// may rule out that match while allowing another branch's int64 fields.
+const alternativeConversions = new WeakMap<object, DecodedBody["data"]>();
+
 /** Combine int64 conversions from matching anyOf branches. @public */
 export function anyOfSchema(members: z.ZodMiniType[]) {
   if (!JsonNumber.options.int64) {
@@ -536,7 +540,17 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       conflicts.size < projections.length ||
       choices.safeParse(validationInput(merged)).success;
 
-    return mergedMatchesAnyBranch ? merged : match.data;
+    if (mergedMatchesAnyBranch) {
+      return merged;
+    }
+
+    const first = decodedData(value, [match.data]);
+
+    if (isContainer(first)) {
+      alternativeConversions.set(first, merged);
+    }
+
+    return first;
   });
 }
 
@@ -621,6 +635,25 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
 
     if (!issues.length) {
       return merged;
+    }
+
+    const alternatives = projections
+      .filter(isContainer)
+      .map((projection) => alternativeConversions.get(projection))
+      .filter(isContainer);
+
+    if (alternatives.length) {
+      const combined = decodedData(value, [merged, ...alternatives]);
+
+      for (const issue of issues) {
+        restoreNumber(combined, value, issue);
+      }
+
+      const input = validationInput(combined);
+
+      if (schemas.every((schema) => schema.safeParse(input).success)) {
+        return combined;
+      }
     }
 
     for (const issue of issues) {
