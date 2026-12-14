@@ -73,7 +73,7 @@ Swagger 2.0 arrays use `collectionFormat`. For a URL-encoded form, the default s
 
 To send a URL-encoded field as JSON, set its `contentType` to `application/json`. Explicit `style`, `explode` or `allowReserved` settings take precedence. A URL-encoded field has no media type header, so every choice in a list must use the same encoding. For example, `image/png, image/jpeg` accepts an already encoded string. Supply the Base64 or Base64url text specified by your API. Mixing JSON and plain text in the list is ambiguous.
 
-For formats such as `application/xml`, declare a string schema and supply the serialised text. The client rejects structured bodies when it has no serialiser for the media type.
+For formats such as `application/xml`, declare a string schema and supply the serialised text. The client rejects structured bodies when it has no serialiser for the media type. It encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `UTF-8`. For a raw `Blob`, supply bytes that match the declared media type.
 
 ## Upload files
 
@@ -124,7 +124,9 @@ In OpenAPI 3.1 a `string` stays text even when it has a `contentMediaType`. Set 
 
 Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. An empty array cannot produce any repeated parts. Omit the field or send a non-empty array. Give distinct fields names that stay distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
 
-For a field that accepts either a string or an integer, set `contentType: application/json` to preserve the choice. A field that accepts an array of these values sends one JSON part per item. The alternatives must agree on whether to repeat the part. Unsupported encodings produce [a diagnostic](/troubleshooting#the-cli-reports-a-warning-or-error).
+For a field that accepts either a string or an integer, set `contentType: application/json` to preserve the choice. An array of these values sends one JSON part per item. In OpenAPI 3.1, `const` and `enum` can constrain the value even when `type` is absent. For example, a field with `const: "draft"` takes the string `"draft"`.
+
+Declare the same representation for each possible value of a field. Alternatives must agree on whether to repeat the part. For dynamic names, check every matching `patternProperties` rule. A field cannot be both a file and a number. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
 
 ## Send large integers and dates
 
@@ -164,6 +166,8 @@ export function signedClient(token: string) {
 The client uses the first alternative with credentials for every scheme in it. An empty requirement (`{}`) permits anonymous access if no alternative is complete. Otherwise, missing credentials reject the call. An operation with `security: []` skips `authorize`.
 
 If parameters or credentials set cookies, provide `applyCookies(url, cookies, headers)` to apply them in your environment. A name with one value maps to a string. Repeated names map to an ordered array of strings. For example, an exploded `colour` array gives the handler `{ colour: ["blue", "black"] }`. A credential replaces any parameter values with the same name. Without a handler, the call rejects before Fetch.
+
+The handler receives the original values. It is responsible for [quoting and encoding cookies](https://spec.openapis.org/oas/v3.1.2.html#appendix-d-serializing-headers-and-cookies) for your server. Use values that Fetch can represent for HTTP headers.
 
 If your API needs a common header on every call, supply a Fetch wrapper. Preserve the incoming request and its signal when forwarding it.
 
