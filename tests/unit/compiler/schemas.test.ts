@@ -613,6 +613,51 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it.each([
+    ["2.0", { type: "string", enum: ["dog"], "x-nullable": true }],
+    ["3.0.3", { type: "string", enum: ["dog"], nullable: true }],
+    ["3.1.1", { type: ["string", "null"], enum: [null, "dog"] }],
+  ])(
+    "infers a single non-null discriminator tag in %s",
+    async (version, kind) => {
+      const swagger = version === "2.0";
+      const base = swagger ? "#/definitions" : "#/components/schemas";
+
+      const schemas = {
+        Kind: kind,
+        Pet: {
+          type: "object",
+          required: ["kind"],
+          properties: { kind: { type: "string" } },
+          discriminator: swagger ? "kind" : { propertyName: "kind" },
+        },
+        Dog: {
+          allOf: [
+            { $ref: `${base}/Pet` },
+            { properties: { kind: { $ref: `${base}/Kind` } } },
+          ],
+        },
+      };
+
+      const source = swagger
+        ? doc({ swagger: version, definitions: schemas })
+        : doc({ openapi: version, components: { schemas } });
+
+      const result = success(await generateApi({ source, client: false }));
+
+      const issues = await consumerDiagnostics(
+        result,
+        `
+        type Kind = Assert<Equal<api.Kind, "dog" | null>>;
+        type Tag = Assert<Equal<api.Pet["kind"], "dog">>;
+        const dog: api.Pet = {kind: "dog"};
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("resolves pet_kind on an inline request discriminator (#685)", async () => {
     const pet = {
       type: "object",
