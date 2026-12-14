@@ -18,7 +18,7 @@ import type { Observation } from "./trace.ts";
 const int64 = { type: "integer", format: "int64" };
 const content = (schema: JsonValue) => ({ "application/json": { schema } });
 
-const totalsApi = (schema: JsonValue) =>
+const totalsApi = (request: JsonValue) =>
   doc({
     openapi: "3.1.0",
     components: {
@@ -31,7 +31,7 @@ const totalsApi = (schema: JsonValue) =>
         post: {
           operationId: "save",
           security: [{ session: [] }],
-          requestBody: { required: true, content: content(schema) },
+          requestBody: { required: true, content: request },
           responses: {
             200: { description: "Saved", content: content(int64) },
             "2XX": {
@@ -50,10 +50,63 @@ const totalsApi = (schema: JsonValue) =>
 
 type Result = HttpCase<string, number, Decoded<string, bigint>>;
 
-type Body = bigint | { toJSON: () => bigint };
+const form = (name: string) => {
+  const payment = {
+    type: "object",
+    required: ["amount"],
+    properties: { amount: int64 },
+  };
+
+  const schema = {
+    type: "object",
+    required: ["payment"],
+    properties: { payment },
+  };
+
+  const encoding = { payment: { contentType: "application/json" } };
+
+  return {
+    name,
+    type: name,
+    request: { [name]: { schema, encoding } },
+    encode: (value: bigint) => ({
+      body: { payment: { amount: 0n, toJSON: () => ({ amount: value }) } },
+    }),
+  };
+};
+
+const formats = [
+  {
+    name: "bigint",
+    type: "application/json",
+    request: content(int64),
+    encode: (body: bigint) => ({ body }),
+  },
+  {
+    name: "toJSON",
+    type: "application/json",
+    request: content({ anyOf: [int64, { type: "object" }] }),
+    encode: (value: bigint) => ({ body: { toJSON: () => value } }),
+  },
+  {
+    name: "application/*",
+    type: "application/vnd.invoice+json",
+    request: { "application/*": { schema: int64 } },
+    encode: (body: bigint) => ({
+      body,
+      contentType: "application/vnd.invoice+json",
+    }),
+  },
+  form("multipart/form-data"),
+  form("application/x-www-form-urlencoded"),
+] as const;
+
+type Format = (typeof formats)[number];
+
+type Submission = ReturnType<Format["encode"]>;
 
 type CreateClient = (options: ClientOptions) => {
-  totals: { save(input: { body: Body }): Promise<Result> };
+  totals: { save(input: Submission): Promise<Result> };
 };
 
 const amounts = new Map([
@@ -70,6 +123,34 @@ function amount(value: bigint) {
   }
 
   return name;
+}
+
+async function observeAmount(request: Request, type: string) {
+  const header = request.headers.get("Content-Type");
+  const multipart = type === "multipart/form-data";
+
+  const json = multipart
+    ? header?.startsWith(`${type}; boundary=`) === true
+    : header === type;
+
+  const field = multipart || type === "application/x-www-form-urlencoded";
+  let text;
+
+  if (field) {
+    const fields = await request.formData();
+    expect([...fields.keys()]).toStrictEqual(["payment"]);
+    text = await new Response(fields.get("payment")).text();
+  } else {
+    text = await request.text();
+  }
+
+  for (const [value, sent] of amounts) {
+    if (text === (field ? `{"amount":${value}}` : String(value))) {
+      return { sent, json };
+    }
+  }
+
+  throw new Error(`Unexpected serialised amount ${text}`);
 }
 
 const initial = {
@@ -101,7 +182,7 @@ function* replies() {
 async function exchanges(
   createClient: CreateClient,
   nextBody: bigint,
-  encode: (value: bigint) => Body
+  { encode, type }: Format
 ) {
   const events: Observation[] = [{ action: "init", args: [], state: initial }];
   let state: State = initial;
@@ -127,14 +208,9 @@ async function exchanges(
     async fetch(message) {
       const { status, revision, value } = server;
       const request = new Request(message);
-      const text = await request.text();
-      const sent = BigInt(text);
 
       const wire = {
-        sent: amount(sent),
-        json:
-          request.headers.get("Content-Type") === "application/json" &&
-          text === String(sent),
+        ...(await observeAmount(request, type)),
         authenticated: request.headers.get("Cookie") === "sid=test",
         status,
         revision,
@@ -162,7 +238,7 @@ async function exchanges(
     step("submit", { input: { Some: input } }, input);
 
     try {
-      const reply = await client.totals.save({ body: encode(body) });
+      const reply = await client.totals.save(encode(body));
 
       const result = {
         status: reply.status,
@@ -196,18 +272,11 @@ async function exchanges(
 }
 
 describe("generated client conformance", () => {
-  it.each([
-    { name: "bigint", schema: int64, encode: (value: bigint) => value },
-    {
-      name: "toJSON",
-      schema: { anyOf: [int64, { type: "object" }] },
-      encode: (value: bigint) => ({ toJSON: () => value }),
-    },
-  ])(
+  it.each(formats)(
     "covers every int64 exchange transition with $name on a reused client",
-    async ({ schema, encode }) => {
+    async (format) => {
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source: totalsApi(schema) }), {
+      await writeFiles(await pets({ source: totalsApi(format.request) }), {
         directory,
       });
 
@@ -217,7 +286,7 @@ describe("generated client conformance", () => {
 
       const traces = await Promise.all(
         [...amounts.keys()].map(
-          async (nextBody) => await exchanges(createClient, nextBody, encode)
+          async (nextBody) => await exchanges(createClient, nextBody, format)
         )
       );
 
