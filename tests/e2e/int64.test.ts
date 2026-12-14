@@ -15,6 +15,7 @@ import { temporaryClientDirectory } from "../temporary.ts";
 const int64 = { type: "integer", format: "int64" };
 const id = { $ref: "#/components/schemas/Id" };
 const ids = { type: "array", items: id };
+const positive = { type: "integer", minimum: 1 };
 const min = -9_223_372_036_854_775_808n;
 const max = 9_223_372_036_854_775_807n;
 
@@ -53,6 +54,21 @@ const source = doc({
         properties: {
           ids,
           entry: { $ref: "#/components/schemas/Entry" },
+          row: {
+            allOf: [
+              { prefixItems: [id, id] },
+              { prefixItems: [positive], items: positive },
+            ],
+          },
+          totals: {
+            allOf: [{ additionalProperties: positive }, { properties: { id } }],
+          },
+          counters: {
+            allOf: [
+              { properties: { count: positive }, additionalProperties: id },
+              { additionalProperties: positive },
+            ],
+          },
           even: {
             allOf: [
               { items: { properties: { id: { multipleOf: 2 } } } },
@@ -152,6 +168,34 @@ describe("Signed int64 wire values (#687)", () => {
     }
   });
 
+  it("applies int64 only where tuple and dictionary constraints overlap", async () => {
+    const save = await create(async (message) =>
+      json(await new Request(message).text())
+    );
+    const path = { id: 1n };
+    const body = {
+      ids: [],
+      row: [1n, max, 3],
+      totals: { id: max, count: 2 },
+      counters: { id: max, count: 2 },
+    };
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+
+    for (const invalid of [
+      { row: [1n, 0n] },
+      { row: [1n, 2n, 3n] },
+      { totals: { id: 0n } },
+      { totals: { count: 2n } },
+      { counters: { count: 2n } },
+    ]) {
+      await expect(
+        save({ path, body: { ids: [], ...invalid } })
+      ).rejects.toThrow("Invalid request body");
+    }
+  });
+
   it("uses bigint throughout the generated contracts and client", async () => {
     const diagnostics = await consumerDiagnostics(
       await pets({ source }),
@@ -163,6 +207,9 @@ describe("Signed int64 wire values (#687)", () => {
       type Revision = Assert<Equal<api.Batch["revision"], 7n | undefined>>;
       type State = Assert<Equal<api.Batch["state"], -1n | 1n | undefined>>;
       type Version = Assert<Equal<api.Batch["version"], 2n | undefined>>;
+      const batch: api.Batch = {
+        ids: [], row: [1n, 2n, 3], totals: { id: 1n, count: 2 }, counters: { id: 1n, count: 2 }
+      };
       const save = api.createClient().batches.save;
       const reply = await save({
         path: { id: 1n }, query: { ids: [2n] }, headers: { "x-owner": 3n },
