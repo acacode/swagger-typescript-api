@@ -60,37 +60,8 @@ interface Capture {
 
 type Input = Parameters<typeof request>[2];
 
-function isRejection(error: TypeError, allowed?: string) {
-  if (allowed === undefined || error.message !== allowed) {
-    return false;
-  }
-
-  if (
-    /^Invalid (?:request body|(?:path|header|query|cookie) parameter .*)$/su.test(
-      allowed
-    )
-  ) {
-    const { cause } = error;
-
-    return cause instanceof z.core.$ZodError && cause.issues.length > 0;
-  }
-
-  return true;
-}
-
-// A sibling can fail validation instead of the intended field. Inspect
-// only the descriptor and keys, since getters may return different values.
-function needsIssueCheck(input: Input) {
-  const descriptor = Object.getOwnPropertyDescriptor(input, "body");
-
-  if (!descriptor || !("value" in descriptor)) {
-    return true;
-  }
-
-  const body: unknown = descriptor.value;
-
-  return z.util.isObject(body) && Object.keys(body).length > 1;
-}
+const validationDiagnostic =
+  /^Invalid (?:request body|(?:path|header|query|cookie) parameter .*)$/su;
 
 type CreateClient = (options: ClientOptions) => {
   wire: Record<string, (input: Input) => ReturnType<typeof request>>;
@@ -136,7 +107,7 @@ export async function transport(
     index: number,
     input: Input,
     allowedRejection?: string,
-    inspectRejection?: (error: TypeError) => void
+    inspectRejection?: (error: TypeError) => void | Promise<void>
   ) => {
     const send = client.wire[`op${index}`];
     assert.isDefined(send);
@@ -149,22 +120,27 @@ export async function transport(
       if (
         !(error instanceof TypeError) ||
         hooks.length > 0 ||
-        !isRejection(error, allowedRejection)
+        allowedRejection === undefined ||
+        error.message !== allowedRejection
       ) {
         throw error;
       }
 
-      if (
-        allowedRejection === "Invalid request body" &&
-        !inspectRejection &&
-        needsIssueCheck(input)
-      ) {
-        throw new Error("Provide inspectRejection to check the failing field", {
-          cause: error,
-        });
+      if (validationDiagnostic.test(allowedRejection)) {
+        const { cause } = error;
+
+        if (!(cause instanceof z.core.$ZodError) || cause.issues.length === 0) {
+          throw error;
+        }
+
+        if (!inspectRejection) {
+          throw new Error(`Missing inspectRejection for ${allowedRejection}`, {
+            cause: error,
+          });
+        }
       }
 
-      inspectRejection?.(error);
+      await inspectRejection?.(error);
 
       return capture;
     }
