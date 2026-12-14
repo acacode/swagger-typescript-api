@@ -460,32 +460,33 @@ function decodedData(
   return data;
 }
 
-// Rechecking a candidate only needs acceptance. Mark its private copies so
-// nested models do not recursively select and recheck the same conversions.
-const validationInputs = new WeakSet<object>();
+const acceptanceOnlyInputs = new WeakSet<object>();
 
 const isContainer = (value: DecodedBody["data"]): value is object =>
   Array.isArray(value) || isRecord(value);
 
-function validationInput(value: DecodedBody["data"]): DecodedBody["data"] {
+function copyForAcceptanceCheck(
+  value: DecodedBody["data"]
+): DecodedBody["data"] {
   if (!isContainer(value) || value instanceof Blob) {
     return value;
   }
 
   const copy = Array.isArray(value)
-    ? value.map(validationInput)
+    ? value.map(copyForAcceptanceCheck)
     : Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [key, validationInput(item)])
+        Object.entries(value).map(([key, item]) => [
+          key,
+          copyForAcceptanceCheck(item),
+        ])
       );
 
-  validationInputs.add(copy);
+  acceptanceOnlyInputs.add(copy);
 
   return copy;
 }
 
-// Keep the discarded conversions with the private first match. A sibling
-// may rule out that match while allowing another branch's int64 fields.
-const alternativeConversions = new WeakMap<object, DecodedBody["data"]>();
+const rejectedMergeByFirstMatch = new WeakMap<object, DecodedBody["data"]>();
 
 /** Combine int64 conversions from matching anyOf branches. @public */
 export function anyOfSchema(members: z.ZodMiniType[]) {
@@ -515,7 +516,7 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       return match.data;
     }
 
-    if (isContainer(value) && validationInputs.has(value)) {
+    if (isContainer(value) && acceptanceOnlyInputs.has(value)) {
       return match.data;
     }
 
@@ -538,7 +539,7 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
 
     const mergedMatchesAnyBranch =
       conflicts.size < projections.length ||
-      choices.safeParse(validationInput(merged)).success;
+      choices.safeParse(copyForAcceptanceCheck(merged)).success;
 
     if (mergedMatchesAnyBranch) {
       return merged;
@@ -547,16 +548,14 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
     const first = decodedData(value, [match.data]);
 
     if (isContainer(first)) {
-      alternativeConversions.set(first, merged);
+      rejectedMergeByFirstMatch.set(first, merged);
     }
 
     return first;
   });
 }
 
-// The merge owns its objects and arrays. Only undo conversions at paths
-// rejected by another sibling, leaving independent int64 fields intact.
-function restoreNumber(
+function restoreNumberAtIssuePath(
   merged: DecodedBody["data"],
   value: DecodedBody["data"],
   issue: z.core.$ZodIssue,
@@ -565,16 +564,14 @@ function restoreNumber(
   const [key, ...rest] = path;
 
   if (key === undefined) {
-    // For an untyped object or array, only its matching shape reports
-    // errors below the union itself.
     if (issue.code === "invalid_union" && isContainer(merged)) {
-      const branches = issue.errors.filter((errors) =>
+      const branchesWithNestedIssues = issue.errors.filter((errors) =>
         errors.some((error) => error.path.length > 0)
       );
 
-      if (branches.length === 1) {
-        for (const child of branches.flat()) {
-          restoreNumber(merged, value, child);
+      if (branchesWithNestedIssues.length === 1) {
+        for (const child of branchesWithNestedIssues.flat()) {
+          restoreNumberAtIssuePath(merged, value, child);
         }
       }
     }
@@ -592,7 +589,12 @@ function restoreNumber(
     isContainer(value) &&
     hasOwnKey(value, name)
   ) {
-    const item = restoreNumber(merged[name], value[name], issue, rest);
+    const item = restoreNumberAtIssuePath(
+      merged[name],
+      value[name],
+      issue,
+      rest
+    );
 
     Object.defineProperty(merged, name, { value: item });
   }
@@ -612,7 +614,7 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
       return z.NEVER;
     }
 
-    if (isContainer(value) && validationInputs.has(value)) {
+    if (isContainer(value) && acceptanceOnlyInputs.has(value)) {
       return value;
     }
 
@@ -627,7 +629,7 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
       return merged;
     }
 
-    const candidate = validationInput(merged);
+    const candidate = copyForAcceptanceCheck(merged);
 
     const issues = schemas
       .filter((_, index) => conflicts.has(index))
@@ -639,17 +641,17 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
 
     const alternatives = projections
       .filter(isContainer)
-      .map((projection) => alternativeConversions.get(projection))
+      .map((projection) => rejectedMergeByFirstMatch.get(projection))
       .filter(isContainer);
 
     if (alternatives.length) {
       const combined = decodedData(value, [merged, ...alternatives]);
 
       for (const issue of issues) {
-        restoreNumber(combined, value, issue);
+        restoreNumberAtIssuePath(combined, value, issue);
       }
 
-      const input = validationInput(combined);
+      const input = copyForAcceptanceCheck(combined);
 
       if (schemas.every((schema) => schema.safeParse(input).success)) {
         return combined;
@@ -657,11 +659,11 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
     }
 
     for (const issue of issues) {
-      merged = restoreNumber(merged, value, issue);
+      merged = restoreNumberAtIssuePath(merged, value, issue);
     }
 
     if (!Object.is(merged, value)) {
-      const replacement = validationInput(merged);
+      const replacement = copyForAcceptanceCheck(merged);
 
       for (const schema of schemas) {
         parseValue(schema, replacement, context);
