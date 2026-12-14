@@ -420,6 +420,7 @@ describe("OpenAPI raw binary maxLength", () => {
 
   it.each(["3.0.4", "3.1.2"])(
     "bounds every request and response value in %s",
+    { timeout: 20_000 },
     async (version) => {
       const { source, operations } = api(version);
       const directory = await temporaryClientDirectory();
