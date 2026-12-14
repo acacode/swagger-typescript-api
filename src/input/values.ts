@@ -27,10 +27,9 @@ export const entriesOf = <T extends z.ZodType>(schema: T) =>
     z.array(z.tuple([z.string(), schema]))
   );
 
-// YAML aliases can share nodes. Only a reference to an ancestor is a cycle.
 function isJsonValue(
   value: unknown,
-  ancestors = new Set<object>()
+  validated = new WeakMap<object, boolean>()
 ): value is JsonValue {
   if (value === null || isString(value) || isBoolean(value)) {
     return true;
@@ -40,22 +39,26 @@ function isJsonValue(
     return Number.isFinite(value);
   }
 
-  if (
-    !(Array.isArray(value) || z.util.isPlainObject(value)) ||
-    ancestors.has(value)
-  ) {
+  if (!(Array.isArray(value) || z.util.isPlainObject(value))) {
     return false;
   }
 
-  ancestors.add(value);
+  const known = validated.get(value);
+
+  if (known !== undefined) {
+    return known;
+  }
+
+  // An alias can reuse a completed container. A link to an ancestor is a cycle.
+  validated.set(value, false);
 
   for (const child of Array.isArray(value) ? value : Object.values(value)) {
-    if (!isJsonValue(child, ancestors)) {
+    if (!isJsonValue(child, validated)) {
       return false;
     }
   }
 
-  ancestors.delete(value);
+  validated.set(value, true);
 
   return true;
 }
