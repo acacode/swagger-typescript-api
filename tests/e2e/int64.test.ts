@@ -142,6 +142,7 @@ describe("Signed int64 wire values (#687)", () => {
 
     for (const response of [
       '{"ids":[],"entry":{"id":-1}}',
+      '{"ids":[],"weight":9007199254740991}',
       '{"ids":[],"even":[{"id":9223372036854775807}]}',
     ]) {
       fetch.mockResolvedValueOnce(json(response));
