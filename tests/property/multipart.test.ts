@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
@@ -12,6 +12,7 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/fetch.ts";
+import { parts, transport } from "../conformance/transport.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 
@@ -49,6 +50,50 @@ type Submit = (input: {
 }) => Promise<HttpCase<string, number, Decoded<string, { file: Blob }>>>;
 
 describe("Generated multipart operations", () => {
+  it("distinguishes repeated names from collisions after FormData escaping", async () => {
+    const additionalProperties = { type: "array", items: { type: "string" } };
+    const dictionary = { type: "object", additionalProperties };
+    const media = { "multipart/form-data": { schema: dictionary } };
+
+    const send = await transport("3.1.2", [
+      { requestBody: { content: media } },
+    ]);
+
+    const fragment = gs.text({ alphabet: "ab%09+é水", maxSize: 10 });
+
+    const aliases = gs.sampledFrom([
+      ['"', "%22"],
+      ["\n", "%0D%0A"],
+      ["\r", "\n"],
+      ["\r\n", "\r"],
+      ["\uD800", "\uFFFD"],
+    ] satisfies [string, string][]);
+
+    await new Hegel(async (tc) => {
+      const prefix = tc.draw(fragment);
+      const suffix = tc.draw(fragment);
+      const key = (middle: string) => prefix + middle + suffix;
+      const [left, right] = tc.draw(aliases);
+      const conflict = { [key(left)]: ["x"], [key(right)]: ["y"] };
+      await expect(send(0, { body: conflict })).resolves.toStrictEqual({
+        hooks: "",
+      });
+
+      const body = { [key(" ")]: ["x", "y"], [key("%20")]: ["z"] };
+      const { request } = await send(0, { body });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(fields.map((part) => [part.name, part.text])).toStrictEqual([
+        [key(" "), "x"],
+        [key(" "), "y"],
+        [key("%20"), "z"],
+      ]);
+    })
+      .settings({ testCases: 50 })
+      .databaseKey("sta.multipart.names")
+      .run();
+  });
+
   it("round-trips repeated text, numbers, booleans, JSON and arbitrary bytes", async () => {
     const source = doc({ openapi: "3.1.0", paths: { "/items": { post } } });
     const directory = await temporaryClientDirectory();
