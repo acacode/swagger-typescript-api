@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
+import { bodyIssues, invalidType } from "./issues.ts";
 import { transport } from "./transport.ts";
 
 describe("Transport failures before authorisation", () => {
@@ -27,6 +28,57 @@ describe("Transport failures before authorisation", () => {
       };
 
       await expect(send(0, { body }, allowed)).rejects.toBe(failure);
+    }
+  });
+
+  it("requires issue inspection for multiple fields or an opaque body without re-reading getters", async () => {
+    const integer = { type: "integer" };
+    const schema = { type: "object", properties: { x: integer, y: integer } };
+    const content = { "application/json": { schema } };
+    const send = await transport("3.1.2", [{ requestBody: { content } }]);
+    const invalid = "Invalid request body";
+
+    const inspect = vi.fn<ReturnType<typeof bodyIssues>>(
+      bodyIssues(invalidType("number", "x"))
+    );
+
+    let fieldReads = 0;
+    let bodyReads = 0;
+
+    const body = {
+      get x() {
+        fieldReads += 1;
+
+        return "bad";
+      },
+      y: 1,
+    };
+
+    const opaque = {
+      get body() {
+        bodyReads += 1;
+
+        return { x: "bad" };
+      },
+    };
+
+    for (const input of [{ body }, opaque]) {
+      await expect(send(0, input, invalid)).rejects.toThrow(
+        /inspectRejection/u
+      );
+      await expect(send(0, input, invalid, inspect)).resolves.toStrictEqual({
+        hooks: "",
+      });
+    }
+
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(fieldReads).toBe(2);
+    expect(bodyReads).toBe(2);
+
+    for (const value of [{ x: "bad" }, [1, 2], "bad"]) {
+      await expect(send(0, { body: value }, invalid)).resolves.toStrictEqual({
+        hooks: "",
+      });
     }
   });
 
