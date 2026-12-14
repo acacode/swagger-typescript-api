@@ -1874,16 +1874,15 @@ function partFor(plan: MultipartFields, name: string) {
 }
 
 function matchesFile(type: string, types?: readonly string[]) {
-  const actual = type ? mediaParameters(type, "request") : undefined;
+  const actual = mediaParameters(type, "request");
 
   return (
     !types ||
-    (actual !== undefined &&
-      matchMedia(
-        types.map((item) => ({ type: item })),
-        type,
-        actual
-      ) !== null)
+    matchMedia(
+      types.map((item) => ({ type: item })),
+      type,
+      actual
+    ) !== null
   );
 }
 
@@ -1904,7 +1903,7 @@ function appendFile(
   // through the native slice so validation sees the length Fetch sends.
   const bytes = Blob.prototype.slice.call(value);
   const file = new File([bytes], filename, { type });
-  const accepted = matchesFile(file.type, types);
+  const accepted = type !== "" && matchesFile(file.type, types);
 
   if (types && !accepted) {
     throw new TypeError(
@@ -2590,9 +2589,13 @@ function partChanged(
     if (kind === "binary" && item instanceof Blob) {
       const types = after?.contentTypes;
 
+      if (!types) {
+        return false;
+      }
+
       // Fetch defaults an untyped file to application/octet-stream.
       // Ranges and choices still require a concrete type from the caller.
-      if (!item.type && types) {
+      if (!item.type) {
         return types.length !== 1 || types[0] !== "application/octet-stream";
       }
 
