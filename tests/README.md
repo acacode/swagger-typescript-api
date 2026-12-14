@@ -107,6 +107,7 @@ Run `bun run test tests/property`. The tests use local copies of the [OpenAPI sc
 - [Constraints](property/constraints.test.ts) compares the enum values exported by a generated module with the values allowed by the chosen bounds and exclusions.
 - [Object keys](property/object-keys.test.ts) combines named fields, overlapping patterns and fallbacks, including keys such as `__proto__`.
 - [Multipart](property/multipart.test.ts) checks names that collide after Fetch escapes them. It also sends text, numbers, booleans, JSON and arbitrary file bytes through Fetch and decodes the original bytes with the generated client.
+- [Shared multipart fields](property/multipart-isolation.test.ts) swaps which name takes a list and which takes text. The same condition written inline or through a reference must produce identical part names, order, headers and bytes.
 - [URL-encoded forms](property/form-encoding.test.ts) checks raw field names, separators and escaped values with repeated names, reserved characters and non-ASCII text.
 - [Operations](property/operations.test.ts) checks the actual Fetch request for Swagger collection formats and OpenAPI parameter locations. It also checks status matching and response validation.
 

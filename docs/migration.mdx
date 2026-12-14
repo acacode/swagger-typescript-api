@@ -69,6 +69,8 @@ HTTP errors now resolve with a typed result. Handle `body.kind === "invalid"` fo
 
 Move Axios interceptors for common headers, tracing, or retries into a [Fetch wrapper](/requests#authenticate-requests). Use `authorize` for security schemes. Check whether your application relies on Axios features such as upload progress.
 
+If your API uses [cookie parameters](/requests#authenticate-requests), provide `applyCookies`. Handle both a single string and an ordered array of strings for a repeated name.
+
 ## Check the generated models
 
 - Check required properties across `allOf` branches. The type can come from one branch and the requirement from another.
