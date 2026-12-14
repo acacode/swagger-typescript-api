@@ -345,9 +345,9 @@ function styledPart(
   return { ...part, style, explode };
 }
 
-export function encoded(graph: Graph, node: NodeRef, part: Part): Part {
-  if (node.value === undefined) {
-    return part;
+export function multipartEncoding(graph: Graph, node?: NodeRef) {
+  if (node?.value === undefined) {
+    return null;
   }
 
   const data = checkedEncoding(graph, node, "multipart");
@@ -367,14 +367,25 @@ export function encoded(graph: Graph, node: NodeRef, part: Part): Part {
 
   // OAS 3.0 ignores query styles on multipart. In 3.1 explicit style fields win over contentType.
   if (graph.dialect === "3.1" && Object.keys(style).length) {
-    return styledPart(node, part, style);
+    return { source: node, style };
   }
 
-  if (!isString(contentType)) {
+  return isString(contentType)
+    ? { source: graph.child(node, "contentType"), contentType }
+    : null;
+}
+
+export function encoded(
+  options: ReturnType<typeof multipartEncoding>,
+  part: Part
+): Part {
+  if (!options) {
     return part;
   }
 
-  const source = graph.child(node, "contentType");
+  const { source, style, contentType } = options;
 
-  return withContentType(source, part, contentType);
+  return style
+    ? styledPart(source, part, style)
+    : withContentType(source, part, contentType);
 }
