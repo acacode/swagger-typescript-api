@@ -96,3 +96,21 @@ export async function checkAllStates(name: string, ...traces: Observation[][]) {
 
   return report;
 }
+
+export async function checkAllTransitions(
+  name: string,
+  ...traces: Observation[][]
+) {
+  const { generated } = await checkAllStates(name, ...traces);
+  const steps = new Set<string>();
+
+  for (const trace of traces) {
+    for (const [index, step] of trace.entries()) {
+      steps.add(JSON.stringify([trace[index - 1]?.state, step]));
+    }
+  }
+
+  expect(steps.size).toBe(generated);
+
+  return steps.size - 1;
+}
