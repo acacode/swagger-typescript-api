@@ -21,6 +21,10 @@ const octets = "application/octet-stream";
 const image = "image/png";
 const filename = "sample.bin";
 
+const branch = (key: "then" | "else", schema: Raw | boolean) => ({
+  [key]: schema,
+});
+
 // Ill-formed UTF-8, é and 中 distinguish octets from text length.
 const samples = {
   Empty: Uint8Array.of(),
@@ -52,6 +56,7 @@ interface Operation {
 function api(openapi: string) {
   const modern = openapi === "3.1.2";
   const raw = modern ? {} : { type: "string", format: "binary" };
+  const empty = { ...raw, maxLength: 0 };
   const limited = { ...raw, maxLength: 2 };
   const ref = { $ref: "#/components/schemas/Limited" };
   const paths: Raw = {};
@@ -77,15 +82,26 @@ function api(openapi: string) {
   }
 
   add("Unbounded", raw);
-  add("Zero", { ...raw, maxLength: 0 });
+  add("Zero", empty);
   add("Two", limited);
   add("Two", ref, image);
   add("Two", { allOf: [raw, { maxLength: 2 }] });
   add("Two", { allOf: [ref, { maxLength: 3 }] }, image);
   add("Two", { allOf: [raw, { $ref: "#/components/schemas/Bound" }] });
+  add("Two", { allOf: [raw, { not: { not: ref } }] });
+  add("Nonempty", { allOf: [raw, { not: empty }] });
+  add("Nonempty", { oneOf: [raw, empty] });
 
   if (modern) {
     add("Two", { $ref: "#/components/schemas/Raw", maxLength: 2 }, image);
+    add("Two", { if: { maxLength: 1 }, else: ref });
+    add("Zero", { if: false, ...branch("then", ref), else: empty });
+    add("Nonempty", { if: empty, ...branch("then", false) });
+
+    // OAS 3.1 raw data is outside the JSON type system.
+    const text = { type: "string" };
+    add("Two", { allOf: [{ not: text }, ref] });
+    add("Two", { if: text, ...branch("then", false), else: ref }, image);
   }
 
   const source = doc({
@@ -300,8 +316,8 @@ describe("OpenAPI raw binary maxLength", () => {
         await exchanges(trace, createClient, operation);
       }
 
-      expect(trace).toHaveLength(version === "3.0.4" ? 897 : 1025);
-      await expect(checkAllTransitions("binary", trace)).resolves.toBe(384);
+      expect(trace).toHaveLength(version === "3.0.4" ? 1281 : 2049);
+      await expect(checkAllTransitions("binary", trace)).resolves.toBe(512);
     }
   );
 });
