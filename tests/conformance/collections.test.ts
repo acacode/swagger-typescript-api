@@ -166,7 +166,7 @@ function named(fields: string) {
   }
 
   return fields.split("&").map((field) => {
-    expect(field.startsWith("id=")).toBeTruthy();
+    expect(field).toMatch(/^id=/u);
 
     return field.slice(3);
   });
