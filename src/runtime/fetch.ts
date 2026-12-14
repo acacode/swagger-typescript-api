@@ -529,6 +529,27 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
   });
 }
 
+/** @public */
+export function objectSchema(schema: z.ZodMiniType, inherited = false) {
+  const input = z.transform((value, context) => {
+    if (value instanceof Blob) {
+      context.issues.push({
+        code: "invalid_type",
+        expected: "object",
+        input: value,
+      });
+
+      return z.NEVER;
+    }
+
+    const data = JsonNumber.number(value);
+
+    return inherited && isRecord(data) ? { __proto__: null, ...data } : data;
+  });
+
+  return z.pipe(input, schema);
+}
+
 /** Zod skips __proto__ in objects and dictionaries. Validate it as an own property. @public */
 export function withPrototypeField(
   schema: z.ZodMiniType,
