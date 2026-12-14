@@ -18,6 +18,7 @@ import { temporaryClientDirectory } from "../temporary.ts";
 
 const textMedia = { "application/text": { schema: { type: "string" } } };
 const eventType = "text/event-stream";
+const branch = (key: "then" | "else", schema: JsonValue) => ({ [key]: schema });
 const message = { schema: { $ref: "#/components/schemas/Message" } };
 const headers = { "Content-Type": "Text/Event-Stream; charset=UTF-8" };
 
@@ -27,6 +28,8 @@ const source = (content: JsonValue) =>
     components: {
       schemas: {
         Any: {},
+        Integer: { type: "integer" },
+        Text: { type: "string" },
         Message: {
           type: "object",
           required: ["name"],
@@ -262,6 +265,48 @@ describe("Generated event streams (#1819)", () => {
       await expect(iterator.next()).rejects.toHaveProperty("issues");
     }
   );
+
+  it.each([
+    { if: true, ...branch("then", { type: "integer" }) },
+    { if: false, else: { type: "integer" } },
+    {
+      anyOf: [
+        {
+          if: { type: "number" },
+          ...branch("then", {
+            allOf: [{ $ref: "#/components/schemas/Integer" }],
+          }),
+          else: false,
+        },
+      ],
+    },
+  ])(
+    "decodes and validates conditional JSON events with %o",
+    async (schema) => {
+      const result = await events("data: 42\n\ndata: 1.5\n\n", { schema });
+      const iterator = result[Symbol.asyncIterator]();
+      await expect(iterator.next()).resolves.toHaveProperty("value.data", 42);
+      await expect(iterator.next()).rejects.toHaveProperty("issues");
+    }
+  );
+
+  it.each([
+    { if: { type: "integer" }, ...branch("then", { type: "string" }) },
+    branch("then", { type: "integer" }),
+    { if: false, ...branch("then", { type: "integer" }) },
+    { if: true, else: { type: "integer" } },
+    { if: {}, else: { type: "integer" } },
+    { if: { $ref: "#/components/schemas/Any" }, else: { type: "integer" } },
+    { type: "string", if: true, ...branch("then", { minimum: 1 }) },
+    {
+      $ref: "#/components/schemas/Text",
+      allOf: [{ if: true, ...branch("then", { minimum: 1 }) }],
+    },
+  ])("keeps conditional events as text with %o", async (schema) => {
+    const result = await events("data: 42\n\n", { schema });
+    const iterator = result[Symbol.asyncIterator]();
+    await expect(iterator.next()).resolves.toHaveProperty("value.data", "42");
+  });
 
   it("checks string constraints against each event", async () => {
     const result = await events("data: good\n\ndata: x\n\n", {
