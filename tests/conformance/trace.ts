@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 
 import { expect } from "vitest";
 import "vitest-spock/node/setup";
+import * as z from "zod";
 
 import { execute } from "../e2e/process.ts";
 import { temporaryDirectory } from "../temporary.ts";
@@ -56,4 +57,29 @@ ${lines.join(",\n")}
   ]);
 
   await expect(events).toConformTo(spec, coverage);
+}
+
+export async function checkAllStates(
+  name: string,
+  events: readonly Observation[]
+) {
+  await checkTrace(name, events);
+
+  const { stdout } = await execute("spock", [
+    "check",
+    `spec/${name}.spock`,
+    "--exact",
+    "--no-gpu",
+    "--no-cache",
+    "--ignore-expect",
+    "--json",
+  ]);
+
+  const report = z
+    .object({ distinct: z.int().positive() })
+    .parse(JSON.parse(stdout));
+
+  const observed = new Set(events.map(({ state }) => JSON.stringify(state)));
+
+  expect(observed.size).toBe(report.distinct);
 }

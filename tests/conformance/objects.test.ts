@@ -9,7 +9,7 @@ import type { Raw } from "../../src/ir.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import type { Observation } from "./trace.ts";
-import { checkTrace } from "./trace.ts";
+import { checkAllStates } from "./trace.ts";
 
 const policies = {
   Implicit: {},
@@ -120,6 +120,6 @@ describe("Object evaluation", () => {
     }
 
     expect(events).toHaveLength(405);
-    await checkTrace("objects", events);
+    await checkAllStates("objects", events);
   });
 });
