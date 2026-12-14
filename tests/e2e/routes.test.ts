@@ -1,9 +1,33 @@
 import { describe, expect, it } from "vitest";
 
 import { writeFiles } from "../../src/index.ts";
+import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
+
+describe("Operation groups", () => {
+  it("skips device names when disambiguating group filenames", async () => {
+    const result = await pets({
+      source: doc({
+        openapi: "3.1.0",
+        paths: {
+          "/one": { get: { operationId: "one", tags: ["COM"] } },
+          "/two": { get: { operationId: "two", tags: ["Com"] } },
+        },
+      }),
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `const client = api.createClient();
+       client.cOM.one();
+       client.com.two();`
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+});
 
 describe("Swagger routing", () => {
   it.each([true, false])(
