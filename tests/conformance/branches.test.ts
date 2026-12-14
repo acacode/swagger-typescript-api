@@ -353,6 +353,57 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     }
   });
 
+  it("retains a typed field inside a conditional when a nested branch adds a limit", async () => {
+    const limited = { properties: { x: { maxItems: 2 } } };
+
+    const selected = {
+      allOf: [{ properties: { x: array } }],
+      dependentSchemas: { flag: limited },
+    };
+
+    const schema = {
+      ...form,
+      if: { required: ["flag"] },
+      ...branch("then", selected),
+    };
+
+    const send = await transport("3.1.2", [operation(schema)]);
+    const body = { flag: true, x: [1, 2] };
+    const { request } = await send(0, { body });
+    assert.isDefined(request);
+    const fields = await parts(request);
+    expect(fields.map(observe)).toStrictEqual(["Enabled", "First", "Second"]);
+
+    await expect(
+      send(0, { body: { flag: true, x: [1, 2, 3] } })
+    ).resolves.toStrictEqual({ hooks: "" });
+  });
+
+  it("keeps the raw default for other keys matched by a shared limit", async () => {
+    const schema = {
+      type: "object",
+      properties: { x: { type: "string" } },
+      patternProperties: { "^x": { maxLength: 3 } },
+    };
+
+    const send = await transport("3.1.2", [operation(schema)]);
+    const { request } = await send(0, { body: { x: "hi", x2: file } });
+    assert.isDefined(request);
+    const fields = await parts(request);
+    expect(
+      fields.map(({ name, filename, bytes: data }) => [name, filename, ...data])
+    ).toStrictEqual([
+      ["x", undefined, 104, 105],
+      ["x2", "x.bin", ...bytes],
+    ]);
+
+    for (const x2 of ["hi", new Blob(["long"])]) {
+      await expect(send(0, { body: { x2 } })).resolves.toStrictEqual({
+        hooks: "",
+      });
+    }
+  });
+
   it("encodes the same top-level values that selected the branch", async () => {
     const schema = {
       ...form,
