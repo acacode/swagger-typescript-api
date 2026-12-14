@@ -186,12 +186,12 @@ describe("Request representations", () => {
       };
 
       const encoding = {
-        ids: { explode: false, contentType: "application/json" },
+        ids: { explode: false, contentType: "text/plain, application/json" },
         pipes: { style: "pipeDelimited" },
         repeated: { style: "form", explode: true },
         filter: { style: "deepObject", explode: true },
         link: { allowReserved: true },
-        json: { contentType: "application/problem+json" },
+        json: { contentType: 'application/problem+json; mode="a,b"' },
       };
 
       const schema = { type: "object", properties };

@@ -34,6 +34,41 @@ describe("Swagger and OpenAPI dialects", () => {
     });
   });
 
+  it.each([
+    "text/plain, application/json",
+    "application/json, text/plain",
+    "text/plain; charset=utf-8, application/json",
+    "application/*",
+    "invalid",
+  ])(
+    "rejects a URL-encoded field with content type %s",
+    async (contentType) => {
+      const schema = {
+        type: "object",
+        properties: { value: { type: "string" } },
+      };
+
+      const encoding = { value: { contentType } };
+
+      const content = {
+        "application/x-www-form-urlencoded": { schema, encoding },
+      };
+
+      const source = {
+        openapi: "3.1.0",
+        paths: { "/items": { post: { requestBody: { content } } } },
+      };
+
+      await expect(read(document(source))).rejects.toMatchObject({
+        code: "INPUT_BODY",
+        source: {
+          pointer:
+            "/paths/~1items/post/requestBody/content/application~1x-www-form-urlencoded/encoding/value/contentType",
+        },
+      });
+    }
+  );
+
   it("reads Swagger bodies, form fields and operation media overrides without changing source schemas", async () => {
     const value = {
       swagger: "2.0",
