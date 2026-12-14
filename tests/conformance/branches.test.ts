@@ -1,0 +1,197 @@
+import type { MultipartPart } from "@remix-run/multipart-parser";
+import { assert, describe, expect, it } from "vitest";
+
+import type { Raw } from "../../src/ir.ts";
+import { checkAllTransitions } from "./trace.ts";
+import type { Observation } from "./trace.ts";
+import { parts, transport } from "./transport.ts";
+
+const integer = { type: "integer" };
+const array = { type: "array", items: integer };
+
+const record = {
+  type: "object",
+  properties: { id: integer },
+  required: ["id"],
+};
+
+const flag = { type: "boolean" };
+const form = { type: "object", properties: { flag } };
+const media = "multipart/form-data";
+const json = "application/json";
+const octets = "application/octet-stream";
+const bytes = new Uint8Array([255, 0, 1]);
+const file = new File([bytes], "x.bin", { type: octets });
+
+const values = {
+  Pair: [1, 2],
+  Record: { id: 3 },
+  File: file,
+  Text: "hi",
+  Nil: null,
+};
+
+const fallbacks = {
+  Omitted: {},
+  ObjectValue: { unevaluatedProperties: record },
+  Raw: { unevaluatedProperties: {} },
+};
+
+function operation(schema: Raw, encoding: Raw = {}) {
+  const content = { [media]: { schema, encoding } };
+
+  return { requestBody: { required: true, content } };
+}
+
+const branch = (key: "then" | "else", layer: Raw) => ({ [key]: layer });
+
+function alternatives(layer: Raw) {
+  const present = { required: ["flag"] };
+  const enabled = { ...present, properties: { flag: { const: true } } };
+  const disabled = { ...present, properties: { flag: { const: false } } };
+  const options = [{ allOf: [enabled, layer] }, disabled];
+  const chosen = branch("then", layer);
+
+  return [
+    { guard: "Flag", rule: { if: enabled, ...chosen } },
+    { guard: "Flag", rule: { anyOf: options } },
+    { guard: "Flag", rule: { oneOf: options } },
+    { guard: "Presence", rule: { dependentSchemas: { flag: layer } } },
+    { guard: "Presence", rule: { if: present, ...chosen } },
+  ];
+}
+
+function cases() {
+  const layers = [
+    { properties: { x: array } },
+    { patternProperties: { "^x$": array } },
+  ];
+
+  return layers.flatMap((layer) =>
+    alternatives(layer).flatMap(({ guard, rule }) =>
+      Object.entries(fallbacks).map(([fallback, extra]) => ({
+        guard,
+        fallback,
+        ...operation({ ...form, ...rule, ...extra }),
+      }))
+    )
+  );
+}
+
+const key = (
+  name: string,
+  value: string | Uint8Array,
+  type?: string,
+  filename?: string
+) =>
+  JSON.stringify([
+    name,
+    type,
+    filename,
+    ...(value instanceof Uint8Array ? value : new TextEncoder().encode(value)),
+  ]);
+
+const payloads = new Map([
+  [key("flag", "true"), "Enabled"],
+  [key("flag", "false"), "Disabled"],
+  [key("x", "1"), "First"],
+  [key("x", "2"), "Second"],
+  [key("x", '{"id":3}', json), "Json"],
+  [key("x", bytes, octets, "x.bin"), "Bytes"],
+  [key("x", "hi"), "Plain"],
+  [key("x", '"hi"', json), "Quoted"],
+]);
+
+function observe({ name, bytes: data, headers, filename }: MultipartPart) {
+  assert.isDefined(name);
+  const result = key(name, data, headers["content-type"], filename);
+  const payload = payloads.get(result);
+  assert.isDefined(payload, result);
+
+  return payload;
+}
+
+const initial = { input: "None", auth: false, sent: false, parts: [] };
+
+describe("Multipart defaults in OpenAPI 3.1.2", () => {
+  it("observes evaluated properties, fallbacks and the order of repeated parts", async () => {
+    const plans = cases();
+    expect(plans).toHaveLength(30);
+    const send = await transport("3.1.2", plans);
+    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+
+    for (const [index, { guard, fallback }] of plans.entries()) {
+      for (const active of [false, true]) {
+        for (const [value, x] of Object.entries(values)) {
+          const input = { guard, active, fallback, value };
+
+          const body = active
+            ? { flag: true, x }
+            : { x, ...(guard === "Flag" && { flag: false }) };
+
+          const { hooks, request } = await send(index, { body });
+          const fields = request ? await parts(request) : [];
+
+          const state = {
+            input: { Some: input },
+            auth: hooks === "authorize,fetch",
+            sent: request !== undefined,
+            parts: fields.map(observe),
+          };
+
+          trace.push(
+            { action: "run", args: [input], state },
+            { action: "reset", args: [], state: initial }
+          );
+        }
+      }
+    }
+
+    await expect(checkAllTransitions("branches", trace)).resolves.toBe(120);
+  });
+
+  it("keeps explicit encodings and applies overrides only to evaluated values", async () => {
+    const enabled = { properties: { flag: { const: true } } };
+    const object = { type: "object", properties: { x: record } };
+    const guarded = { ...form, if: enabled, ...branch("then", object) };
+
+    const conditional = {
+      ...form,
+      if: enabled,
+      ...branch("then", { ...form, additionalProperties: record }),
+    };
+
+    const send = await transport("3.1.2", [
+      operation(guarded),
+      operation(guarded, { x: { contentType: json } }),
+      operation({ if: true, ...branch("then", object) }),
+      operation(conditional),
+    ]);
+
+    const off = { flag: false, x: "hi" };
+    const on = { flag: true, x: { id: 3 } };
+
+    const calls = [
+      [0, off, ["Disabled", "Plain"]],
+      [0, on, ["Enabled", "Json"]],
+      [1, off, ["Disabled", "Quoted"]],
+      [2, { x: { id: 3 } }, ["Json"]],
+      [3, on, ["Enabled", "Json"]],
+    ] satisfies [number, object, string[]][];
+
+    for (const [index, body, expected] of calls) {
+      const { request } = await send(index, { body });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(fields.map(observe)).toStrictEqual(expected);
+    }
+
+    for (const body of [
+      { flag: false, x: { id: 3 } },
+      { flag: true, x: "hi" },
+      { flag: true, x: { id: 3, toJSON: () => ({}) } },
+    ]) {
+      await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
+    }
+  });
+});
