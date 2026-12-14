@@ -95,23 +95,35 @@ describe("Swagger 2.0 Items Objects", () => {
   });
 
   const nested = { ...matrix, items: { ...row, collectionFormat: "multi" } };
+  const unknown = { collectionFormat: "commas" };
+  const multipart = "multipart/form-data";
+  const urlEncoded = "application/x-www-form-urlencoded";
 
   it.each([
-    ["header", "", matrix],
-    ["path", "", matrix],
-    ["query", "/items/items", nested],
-    ["formData", "/items/items", nested],
-    ["formData", "/items", { type: "integer", collectionFormat: "multi" }],
+    ["header", "", {}, undefined],
+    ["path", "", {}, undefined],
+    ["query", "/items/items", { items: nested }, undefined],
+    ["formData", "/items/items", { items: nested }, urlEncoded],
+    [
+      "formData",
+      "/items",
+      { items: { type: "integer", collectionFormat: "multi" } },
+      multipart,
+    ],
+    ["query", "", unknown, undefined],
+    ["formData", "", unknown, urlEncoded],
+    ["formData", "/items", { items: { ...matrix, ...unknown } }, multipart],
   ])(
-    "rejects multi in %s at %s/collectionFormat",
-    async (location, path, items) => {
+    "rejects invalid %s formats at %s/collectionFormat for %j",
+    async (location, path, format, media) => {
       const name = location === "path" ? "/{id}" : "/items";
       const parameters = [{ $ref: "#/parameters/id" }];
       const post = { parameters, responses: { 204: { description: "Sent" } } };
 
       const source = doc({
         swagger: "2.0",
-        parameters: { id: { ...parameter, in: location, items } },
+        ...(media !== undefined && { consumes: [media] }),
+        parameters: { id: { ...parameter, in: location, ...format } },
         paths: { [name]: { post } },
       });
 
