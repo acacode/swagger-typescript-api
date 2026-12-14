@@ -85,6 +85,16 @@ const source = doc({
               { additionalProperties: positive },
             ],
           },
+          metrics: {
+            type: "object",
+            properties: { label: { type: "string" } },
+            allOf: [
+              {
+                patternProperties: { "^count": id, Positive$: { minimum: 1 } },
+              },
+            ],
+            unevaluatedProperties: id,
+          },
           even: {
             allOf: [
               { items: { properties: { id: { multipleOf: 2 } } } },
@@ -549,6 +559,35 @@ describe("Signed int64 wire values (#687)", () => {
       contentType: "application/json",
       data: body,
     });
+  });
+
+  it("round-trips int64 values from matching patterns and the remaining keys", async () => {
+    const save = await create(async (message) =>
+      json(await new Request(message).text())
+    );
+
+    const path = { id: 1n };
+    const metrics = Object.freeze({
+      label: "ids",
+      countPositive: max,
+      ["__proto__"]: min,
+    });
+    const body = { ids: [], metrics };
+    const reply = await save({ path, body });
+    expect(reply.body).toStrictEqual({
+      kind: "decoded",
+      contentType: "application/json",
+      data: body,
+    });
+
+    for (const invalid of [
+      { countPositive: 0n },
+      { ["__proto__"]: min - 1n },
+    ]) {
+      await expect(
+        save({ path, body: { ...body, metrics: invalid } })
+      ).rejects.toThrow(TypeError);
+    }
   });
 
   it("fails safely when the runtime lacks the lossless JSON APIs", async () => {
