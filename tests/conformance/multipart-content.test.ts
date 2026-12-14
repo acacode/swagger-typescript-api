@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from "vitest";
+import * as z from "zod/mini";
 
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
@@ -25,6 +26,26 @@ function operation(schema: Raw, encoding: Raw) {
   const content = { [multipart]: { schema, encoding } };
 
   return { requestBody: { required: true, content } };
+}
+
+function fieldIssue(
+  code: "invalid_type" | "invalid_union",
+  ...path: (string | number)[]
+) {
+  return ({ cause }: TypeError) => {
+    assert.instanceOf(cause, z.core.$ZodError);
+
+    // Conditional declarations can wrap the field error in a root union.
+    const issues = cause.issues.flatMap((issue) =>
+      issue.code === "invalid_union" && issue.path.length === 0
+        ? issue.errors.flat()
+        : [issue]
+    );
+
+    expect(issues.filter((issue) => issue.path.length > 0)).toMatchObject([
+      { code, path },
+    ]);
+  };
 }
 
 function part(name: string, value: string, type?: string) {
@@ -77,13 +98,13 @@ describe("Multipart request property declarations", () => {
       operation(schema, { v: { style: "form" }, w: json, x: json }),
     ]);
 
-    for (const body of [
-      { tag: "yes", v: ["a"] },
-      { tag: "yes", v: [1], x: 0 },
-      { w: [1] },
-    ]) {
+    for (const [body, inspect] of [
+      [{ tag: "yes", v: ["a"] }, fieldIssue("invalid_type", "x")],
+      [{ tag: "yes", v: [1], x: 0 }, fieldIssue("invalid_type", "v", 0)],
+      [{ w: [1] }, fieldIssue("invalid_type", "w", 0)],
+    ] as const) {
       await expect(
-        send(0, { body }, "Invalid request body")
+        send(0, { body }, "Invalid request body", inspect)
       ).resolves.toStrictEqual({ hooks: "" });
     }
 
@@ -137,22 +158,27 @@ describe("Multipart JSON alternatives", () => {
         operation(schema, { v: json, w: { contentType: type }, file: json }),
       ]);
 
-      for (const body of [
-        { v: true, w: [1] },
-        { v: "a", w: [1, false] },
-        { v: "a", w: [] },
-        { v: "a", w: [1], file: "text" },
-        { v: { id: 1, toJSON: () => ({}) }, w: [1] },
-      ]) {
-        const reason =
-          body.w.length === 0
-            ? "Expected at least one multipart value for w"
-            : "Invalid request body";
-
-        await expect(send(0, { body }, reason)).resolves.toStrictEqual({
-          hooks: "",
-        });
+      for (const [body, inspect] of [
+        [{ v: true, w: [1] }, fieldIssue("invalid_union", "v")],
+        [{ v: "a", w: [1, false] }, fieldIssue("invalid_union", "w", 1)],
+        [{ v: "a", w: [1], file: "text" }, fieldIssue("invalid_type", "file")],
+        [
+          { v: { id: 1, toJSON: () => ({}) }, w: [1] },
+          fieldIssue("invalid_union", "v"),
+        ],
+      ] as const) {
+        await expect(
+          send(0, { body }, "Invalid request body", inspect)
+        ).resolves.toStrictEqual({ hooks: "" });
       }
+
+      await expect(
+        send(
+          0,
+          { body: { v: "a", w: [] } },
+          "Expected at least one multipart value for w"
+        )
+      ).resolves.toStrictEqual({ hooks: "" });
 
       const body = { v: { id: 1 }, w: ["2", 2, "水", 2] };
       await expect(observe(await send(0, { body }))).resolves.toStrictEqual([
