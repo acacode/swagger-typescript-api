@@ -22,6 +22,46 @@ const derived = (name: string, type: string) => ({
 });
 
 describe("OpenAPI 3.1 schema resources", () => {
+  it("keeps a public base schema distinct from its recursively specialised form", async () => {
+    const schemas = {
+      Tree: {
+        $id: "tree",
+        $dynamicAnchor: "node",
+        type: "object",
+        properties: { next: { $dynamicRef: "#node" } },
+      },
+      Strict: {
+        $id: "strict",
+        $dynamicAnchor: "node",
+        $ref: "tree",
+        required: ["label"],
+        properties: { label: { type: "string" } },
+      },
+    };
+
+    const result = success(
+      await generateApi({
+        ...document({ openapi: "3.1.1", components: { schemas } }),
+        references: "document",
+      })
+    );
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+
+    const { TreeSchema, StrictSchema } = await vi.importActual<{
+      TreeSchema: z.ZodMiniType;
+      StrictSchema: z.ZodMiniType;
+    }>(pathToFileURL(path.join(directory, "index.ts")).href);
+
+    const tree = { label: "root", next: {} };
+    expect(TreeSchema.safeParse(tree).success).toBeTruthy();
+    expect(StrictSchema.safeParse(tree).success).toBeFalsy();
+    expect(
+      StrictSchema.safeParse({ label: "root", next: { label: "leaf" } }).success
+    ).toBeTruthy();
+  });
+
   it("binds dynamic references to the outermost resource for each use of a recursive base", async () => {
     const schemas = {
       Base: {
