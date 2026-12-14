@@ -73,7 +73,7 @@ By default, the client uses [form encoding](https://url.spec.whatwg.org/#concept
 
 Swagger 2.0 arrays use `collectionFormat`. For a URL-encoded form, the default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. For nested arrays, set the inner delimiter on `items`. Only query and form parameters can use `multi` at the outer level.
 
-To send a URL-encoded field as JSON, set its `contentType` to `application/json`. Explicit `style`, `explode` or `allowReserved` settings take precedence. A URL-encoded field has no media type header, so every choice in a list must use the same encoding. For example, `image/png, image/jpeg` accepts an already encoded string. Supply the Base64 or Base64url text specified by your API. Mixing JSON and plain text in the list is ambiguous.
+To send a URL-encoded field as JSON, set its `contentType` to `application/json`. Explicit `style`, `explode` or `allowReserved` settings take precedence. A URL-encoded field has no media type header, so a list must contain either only JSON types or only non-JSON types. For example, `image/png, image/jpeg` accepts an already encoded string. Supply the Base64 or Base64url text specified by your API.
 
 For formats such as `application/xml`, declare a string schema and supply the serialised text. The client rejects structured bodies when it has no serialiser for the media type. It encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `UTF-8`. For a raw `Blob`, supply bytes that match the declared media type.
 
@@ -123,6 +123,8 @@ Both files use the name `images`. The `metadata` part has type `application/json
 | [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#encoding-object) | Omit `type`, as in `items: {}` above | Repeated names by default. Explicit `style`, `explode` or `allowReserved` selects query-style serialisation without percent-encoding. |
 
 In OpenAPI 3.1 a `string` stays text even when it has a `contentMediaType`. Set `encoding.<field>.contentType` to specify a part's media type. For a range such as `image/*` or a list such as `image/png, image/jpeg`, supply a matching `Blob.type`. Use UTF-8 for text and JSON. Fetch sets each part's headers. Custom part headers and transfer encodings are unsupported.
+
+`Blob` lowercases the entire media type, including parameter values. Given `image/png;note=Hi, image/gif`, choose `image/gif`. The client rejects `image/png;note=hi` before authorisation because `note` is case-sensitive.
 
 Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. An empty array cannot produce any repeated parts. Omit the field or send a non-empty array. Give distinct fields names that stay distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
 
