@@ -381,12 +381,10 @@ export function emitValidators(
     return model;
   }
 
-  // An alias may reach the same alternatives in a different order. Keep the
-  // first occurrence and stop at oneOf or any additional constraint.
   function inclusiveBranches(members: Expr[], direction: Direction) {
     const seen = new Set<Binding>();
 
-    function contributes(part: Expr): boolean {
+    function visit(part: Expr): boolean {
       const target = resolve(part, direction);
 
       if (isString(target) || !("declaration" in target)) {
@@ -401,18 +399,25 @@ export function emitValidators(
       const model = target.declaration[direction];
 
       if (!isString(model) && model.kind === "ref") {
-        return contributes(model);
+        return visit(model);
       }
 
-      // Visit all descendants before considering the next sibling.
-      return (
-        isString(model) ||
-        model.kind !== "anyOf" ||
-        model.members.map(contributes).some(Boolean)
-      );
+      if (isString(model) || model.kind !== "anyOf") {
+        return true;
+      }
+
+      let hasNewAlternative = false;
+
+      for (const branch of model.members) {
+        if (visit(branch)) {
+          hasNewAlternative = true;
+        }
+      }
+
+      return hasNewAlternative;
     }
 
-    return members.filter(contributes);
+    return members.filter(visit);
   }
 
   function register(target: Expr | Binding, direction: Direction) {
