@@ -305,14 +305,16 @@ function ownValue<T extends object>(source: T | undefined, key: string) {
 // Zod strips undeclared fields. Apply only the int64 conversions it selected.
 function decodedData(
   data: DecodedBody["data"],
-  parsed: DecodedBody["data"]
+  projections: DecodedBody["data"][]
 ): DecodedBody["data"] {
   if (!JsonNumber.options.int64 || data instanceof Blob) {
     return data;
   }
 
-  if (isBigInt(parsed)) {
-    return parsed;
+  const integer = projections.find(isBigInt);
+
+  if (integer !== undefined) {
+    return integer;
   }
 
   if (data instanceof JsonNumber) {
@@ -320,18 +322,26 @@ function decodedData(
   }
 
   if (Array.isArray(data)) {
+    const arrays: DecodedBody["data"][][] = projections.filter(Array.isArray);
+
     return data.map((item, index) =>
-      decodedData(item, Array.isArray(parsed) ? parsed[index] : undefined)
+      decodedData(
+        item,
+        arrays.map((array) => array[index])
+      )
     );
   }
 
   if (isRecord(data)) {
-    const fields = isRecord(parsed) ? parsed : undefined;
+    const objects = projections.filter(isRecord);
 
     return Object.fromEntries(
       Object.entries(data).map(([key, item]) => [
         key,
-        decodedData(item, ownValue(fields, key)),
+        decodedData(
+          item,
+          objects.map((object) => ownValue(object, key))
+        ),
       ])
     );
   }
@@ -359,12 +369,14 @@ function parseValue(
 }
 
 /** Public schemas keep the same additional fields and conversions as Fetch. @public */
-export function modelSchema<T>(schema: z.ZodMiniType): z.ZodMiniType<T>;
-export function modelSchema(schema: z.ZodMiniType) {
+export function modelSchema<T>(...schemas: z.ZodMiniType[]): z.ZodMiniType<T>;
+export function modelSchema(...schemas: z.ZodMiniType[]) {
   return z.transform((value, context) => {
-    const parsed = parseValue(schema, value, context);
+    const projections = schemas.map((schema) =>
+      parseValue(schema, value, context)
+    );
 
-    return context.issues.length ? z.NEVER : decodedData(value, parsed);
+    return context.issues.length ? z.NEVER : decodedData(value, projections);
   });
 }
 
@@ -1104,7 +1116,7 @@ const eventData = (media: ResponseMedia, text: string) => {
     throw parsed.error;
   }
 
-  return decodedData(data, parsed?.data);
+  return decodedData(data, [parsed?.data]);
 };
 
 const eventParser = (media: ResponseMedia) => {
@@ -1310,7 +1322,7 @@ async function decodeBody(
     contentType: media.type,
     data:
       isJsonMediaType(type) || media.form
-        ? decodedData(data, parsed?.data)
+        ? decodedData(data, [parsed?.data])
         : data,
   };
 }
