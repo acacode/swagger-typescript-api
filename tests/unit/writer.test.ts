@@ -108,20 +108,56 @@ describe("interrupted writes", () => {
     ).resolves.toBe("");
   });
 
-  it("recovers a change of spelling interrupted before replacement", async () => {
+  it("leaves manually restored names alone after an interrupted clean", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
-    await writeFiles(output({ "Pet.ts": "old" }), options);
+    const originals = {
+      "Pet.ts": "pet1",
+      "missing.ts": "old",
+      "edited.ts": "old",
+    };
+    await writeFiles(output(originals), options);
+    await fs.unlink(join(directory, "missing.ts"));
+    await fs.writeFile(join(directory, "edited.ts"), "mine");
 
-    const next = output({ "pet.ts": "new" });
-    await interrupt(directory, next, "pet.ts");
-    await expect(writeFiles(next, options)).resolves.toMatchObject({
-      written: ["pet.ts"],
-    });
-    await expect(fs.readFile(join(directory, "pet.ts"), "utf-8")).resolves.toBe(
-      "new"
+    await interrupt(
+      directory,
+      output({ "pet.ts": "pet2", "later.ts": "" }),
+      "later.ts"
     );
+    await fs.unlink(join(directory, "pet.ts"));
+
+    for (const [name, content] of Object.entries(originals)) {
+      await fs.writeFile(join(directory, name), content);
+    }
+
+    const report = await writeFiles(output({ "new.ts": "" }), options);
+    expect(report.removed).toStrictEqual([]);
+
+    for (const [name, content] of Object.entries(originals)) {
+      await expect(fs.readFile(join(directory, name), "utf-8")).resolves.toBe(
+        content
+      );
+    }
   });
+
+  it.each(["first.ts", "pet.ts"])(
+    "recovers a change of spelling interrupted at %s",
+    async (target) => {
+      const directory = await temporaryDirectory();
+      const options = { directory, clean: true };
+      await writeFiles(output({ "Pet.ts": "old" }), options);
+
+      const next = output({ "first.ts": "", "pet.ts": "new" });
+      await interrupt(directory, next, target);
+      await expect(writeFiles(next, options)).resolves.toMatchObject({
+        written: ["first.ts", "pet.ts"],
+      });
+      await expect(
+        fs.readFile(join(directory, "pet.ts"), "utf-8")
+      ).resolves.toBe("new");
+    }
+  );
 
   it("explains how to recover a stale lock without removing a live lock", async () => {
     const directory = await temporaryDirectory();
