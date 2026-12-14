@@ -1,9 +1,10 @@
 import type { SourceAccess } from "../api/contracts.ts";
-import { dialectOf, fields, scan } from "../dialects/positions.ts";
+import { checkDepth, dialectOf, fields, scan } from "../dialects/positions.ts";
 import type { Edge, Position, VirtualNode } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Options, Report } from "../ir.ts";
-import { openResources, resourceUri } from "./resources.ts";
+import { openResources } from "./resources.ts";
+import { schemaResources } from "./schema-resources.ts";
 import { isBoolean, isRecord, isString } from "./values.ts";
 
 const arrayIndex = /^(?:0|[1-9]\d*)$/u;
@@ -77,7 +78,8 @@ const locate = (
   document: NodeRef,
   fragment: string,
   edge: Edge,
-  report: Report
+  report: Report,
+  anchors?: ReadonlyMap<string, NodeRef>
 ): NodeRef => {
   const { source, section, mapping } = edge;
 
@@ -86,6 +88,12 @@ const locate = (
   }
 
   const pointer = parseFragment(fragment, source);
+  const anchor = anchors?.get(pointer);
+
+  if (anchor) {
+    return anchor;
+  }
+
   const parts = pointerParts(pointer);
 
   const target = child(document, ...parts);
@@ -179,9 +187,6 @@ const verifyAliases = (aliases: Map<string, NodeRef>) => {
   }
 };
 
-const keyOf = (node: NodeRef, ref: string, section: string) =>
-  JSON.stringify([resourceUri(node), section, ref]);
-
 const splitReference = (ref: string) => {
   const separator = ref.indexOf("#");
 
@@ -244,6 +249,11 @@ export const load = async (
     },
   };
 
+  const { index, scopeId, destination } = schemaResources(graph);
+
+  const keyOf = (node: NodeRef, ref: string, section: string) =>
+    JSON.stringify([scopeId(node), section, ref]);
+
   const seen = new Set<string>();
   const queue: Position[] = [];
 
@@ -251,23 +261,18 @@ export const load = async (
     const id = `${position.kind}:${position.node.id}`;
 
     if (!seen.has(id)) {
-      if (position.node.location.pointer.split("/").length - 1 > 512) {
-        throw new GenerationError(
-          "INPUT_DEPTH",
-          "Source nesting exceeds 512 levels.",
-          position.node.location
-        );
-      }
-
+      checkDepth(position.node);
       seen.add(id);
       queue.push(position);
     }
   };
 
   const aliases = new Map<string, NodeRef>();
-  enqueue({ node: root, kind: "root" });
+  const entry: Position = { node: root, kind: "root" };
+  index(entry);
+  enqueue(entry);
 
-  const resolveEdge = async (edge: Edge) => {
+  const resolveEdge = async (owner: NodeRef, edge: Edge) => {
     const { mapping, ref, source } = edge;
 
     if (mapping && bareName.test(ref)) {
@@ -288,10 +293,29 @@ export const load = async (
     }
 
     const { address, fragment } = splitReference(ref);
-    const document = await lookup(source, address);
+
+    const resolved =
+      edge.section === "schemas" && !mapping
+        ? destination(owner, address, source)
+        : { address };
+
+    const document = await lookup(source, resolved.address);
     checkDialect(graph, document, source);
 
-    return locate(document, fragment, edge, report);
+    const kind = isString(fields(document)["openapi"]) ? "root" : edge.section;
+    const resource = resolved.resource ?? index({ node: document, kind });
+
+    const target = locate(
+      resource?.root ?? document,
+      fragment,
+      edge,
+      report,
+      edge.section === "schemas" ? resource?.anchors : undefined
+    );
+
+    index({ node: target, kind: edge.section }, resource);
+
+    return target;
   };
 
   for (const position of queue) {
@@ -313,12 +337,12 @@ export const load = async (
     }
 
     for (const edge of scan(graph, position, enqueue)) {
-      const { source, ref, section, mapping } = edge;
-      const key = keyOf(source, ref, mapping ? "discriminator" : section);
+      const { ref, section, mapping } = edge;
+      const key = keyOf(node, ref, mapping ? "discriminator" : section);
       let target = targets.get(key);
 
       if (!target) {
-        const resolved = await resolveEdge(edge);
+        const resolved = await resolveEdge(node, edge);
         target = byId.get(resolved.id) ?? resolved;
         byId.set(target.id, target);
         targets.set(key, target);

@@ -134,6 +134,7 @@ export function dialectTables() {
     traversedSections,
     positions,
     statusPattern,
+    anchorPattern: core.$defs.anchorString.pattern,
     locations: defs.parameter.properties.in.enum,
     methods: {
       "2.0": operationNames(
