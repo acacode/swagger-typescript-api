@@ -85,6 +85,14 @@ const securityFor = (
 
 const placeholder = /\{(?<name>[\w.-]+)\}/gu;
 
+const remoteServer = (path: string, node: NodeRef) => {
+  const url = URL.parse(path, node.location.uri);
+
+  return url && (url.protocol === "http:" || url.protocol === "https:")
+    ? url.href
+    : undefined;
+};
+
 const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
   for (const origin of [operation, pathItem, graph.root]) {
     const node = graph.child(origin, "servers", 0);
@@ -109,19 +117,19 @@ const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
         return { server };
       }
 
-      const resolved = URL.parse(server, node.location.uri);
-
-      return {
-        server:
-          resolved &&
-          (resolved.protocol === "http:" || resolved.protocol === "https:")
-            ? resolved.href
-            : server,
-      };
+      return { server: remoteServer(server, node) ?? server };
     }
   }
 
-  return {};
+  const { servers } = fields(graph.root);
+
+  if (servers !== undefined && (!Array.isArray(servers) || servers.length)) {
+    return {};
+  }
+
+  const server = remoteServer("/", graph.root);
+
+  return server === undefined ? {} : { server };
 };
 
 const trimSlashes = (path: string) => {
