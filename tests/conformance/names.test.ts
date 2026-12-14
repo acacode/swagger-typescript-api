@@ -17,6 +17,7 @@ const names = {
   High: "a\uD800b",
   Low: "a\uDC00b",
   Replacement: "a\uFFFDb",
+  Short: "💯b",
   Astral: "a💯b",
   Composed: "aéb",
   Decomposed: "ae\u0301b",
@@ -78,10 +79,14 @@ function cases(version: Version) {
   if (version === "3.1.2") {
     for (const layout of ["Members", "Deep", "Top", "Packed"] as const) {
       rows.push(
+        { layout, rule: "AtMost3", a: "Short", b: "Astral" },
         { layout, rule: "AtMost3", a: "Lf", b: "Quote" },
         { layout, rule: "AtMost3", a: "Cr", b: "PercentQuote" },
         { layout, rule: "AtMost3", a: "CrLf", b: "Space" },
+        { layout, rule: "AtMost4", a: "Short", b: "Astral" },
+        { layout, rule: "AtMost4", a: "Decomposed", b: "PercentQuote" },
         { layout, rule: "AtMost4", a: "Lf", b: "PercentBreak" },
+        { layout, rule: "AtLeast4", a: "Astral", b: "PercentQuote" },
         { layout, rule: "AtLeast4", a: "Lf", b: "CrLf" },
         { layout, rule: "NoReplacement", a: "High", b: "Replacement" },
         { layout, rule: "NoReplacement", a: "Low", b: "Astral" }
@@ -341,7 +346,7 @@ describe("Multipart field identity", () => {
       }
     }
 
-    expect(trace).toHaveLength(553);
-    await expect(checkAllTransitions("names", trace)).resolves.toBe(488);
+    expect(trace).toHaveLength(617);
+    await expect(checkAllTransitions("names", trace)).resolves.toBe(552);
   });
 });
