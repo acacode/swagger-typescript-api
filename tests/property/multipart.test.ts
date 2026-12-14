@@ -50,6 +50,57 @@ type Submit = (input: {
 }) => Promise<HttpCase<string, number, Decoded<string, { file: Blob }>>>;
 
 describe("Generated multipart operations", () => {
+  it("checks text lengths before and after Fetch normalises line breaks", async () => {
+    const item = { type: "string", minLength: 2, maxLength: 4 };
+    const properties = { caption: item, tags: { type: "array", items: item } };
+
+    const media = {
+      "multipart/form-data": { schema: { type: "object", properties } },
+    };
+
+    const send = await transport("3.1.2", [
+      { requestBody: { content: media } },
+    ]);
+
+    const fragment = gs.text({ alphabet: "\r\na水😀", minSize: 1, maxSize: 5 });
+
+    const inBounds = (value: string) => {
+      const length = value.match(/./gsu)?.length ?? 0;
+
+      return length >= item.minLength && length <= item.maxLength;
+    };
+
+    await new Hegel(async (tc) => {
+      const values = tc.draw(gs.arrays(fragment, { minSize: 1, maxSize: 3 }));
+      const single = values.length === 1;
+      const name = single ? "caption" : "tags";
+      const body = { [name]: single ? values[0] : values };
+
+      const control = new FormData();
+
+      for (const value of values) {
+        control.append(name, value);
+      }
+
+      // Let Fetch supply the expected text without duplicating its normalisation.
+      const encoded = await new Response(control).formData();
+
+      const projected = encoded.getAll(name).map(String);
+      const valid = values.every(inBounds) && projected.every(inBounds);
+
+      const result = await send(0, { body }, "Invalid request body");
+      expect(result.hooks).toBe(valid ? "authorize,fetch" : "");
+
+      const sent = result.request ? await parts(result.request) : [];
+      expect(sent.map((part) => [part.name, part.text])).toStrictEqual(
+        valid ? [...encoded] : []
+      );
+    })
+      .settings({ testCases: 100 })
+      .databaseKey("sta.multipart.line-breaks")
+      .run();
+  });
+
   it("distinguishes repeated names from collisions after FormData escaping", async () => {
     const additionalProperties = { type: "array", items: { type: "string" } };
     const dictionary = { type: "object", additionalProperties };
