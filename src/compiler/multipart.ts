@@ -1,3 +1,5 @@
+import * as z from "zod/mini";
+
 import {
   encoded,
   invalidMultipart as invalid,
@@ -6,14 +8,15 @@ import {
 import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
 import { fields, schemaLayers } from "../dialects/positions.ts";
+import { evaluateSchema } from "../dialects/predicate.ts";
 import { isRecord } from "../input/values.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import { isJsonMediaType, matchesPart, mediaType } from "../runtime/fetch.ts";
 import type { MultipartPlan } from "../runtime/fetch.ts";
 import { propertyPatterns } from "./composition.ts";
-import { inferredType } from "./literals.ts";
+import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
 
-export type Wire = "form" | "part" | "json" | "binary" | "opaque";
+export type Wire = "form" | "part" | "file" | "json" | "binary" | "opaque";
 
 export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
   if (wire === "json") {
@@ -23,7 +26,7 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
   const path = child.location.pointer.slice(parent.location.pointer.length);
 
   if (
-    wire === "binary" &&
+    (wire === "binary" || wire === "file") &&
     (path.startsWith("/prefixItems/") || path === "/items")
   ) {
     return "json";
@@ -46,26 +49,111 @@ interface Layer {
   schema: Raw;
 }
 
-const layers = (graph: Graph, roots: NodeRef[]) => [
-  ...schemaLayers(graph, roots, "alternatives"),
-];
-
 const explicitJson = Symbol("json");
 const jsonTypes = new Set(["string", "number", "boolean", "object", "array"]);
 
-function fieldType(entries: Layer[], json = false) {
+interface FieldLayer extends Layer {
+  types: string[];
+}
+
+const normalise = (type: string) => (type === "integer" ? "number" : type);
+
+// Discard only types ruled out by the whole applicator, leaving undecided
+// assertions to the generated validator. Integer and number share a codec.
+function possibleType(graph: Graph, root: NodeRef, type: string) {
+  return (
+    evaluateSchema(graph, root, (schema) => {
+      if (schema["type"] !== undefined) {
+        const declared = inferredType(schema);
+
+        if (!declared.some((name) => normalise(name) === type)) {
+          return false;
+        }
+
+        if (Object.keys(schema).length === 1 && declared.includes(type)) {
+          return true;
+        }
+      }
+
+      const values = literals(schema);
+
+      if (
+        values &&
+        !values.some(({ value }) => z.util.getParsedType(value) === type)
+      ) {
+        return false;
+      }
+
+      return acceptsAll(schema) ? true : null;
+    }) !== false
+  );
+}
+
+function fieldLayers(
+  graph: Graph,
+  roots: NodeRef[],
+  mode: "alternatives" | "declarations" = "declarations"
+): FieldLayer[] {
+  const modern = graph.dialect === "3.1";
+
+  return roots.flatMap((root) => {
+    const entries = [
+      ...schemaLayers(graph, root, modern ? mode : "alternatives"),
+    ];
+
+    const bounded =
+      modern &&
+      entries.some(
+        ({ schema }) =>
+          schema["enum"] !== undefined || schema["const"] !== undefined
+      );
+
+    const members = bounded ? finite(graph, root) : undefined;
+
+    const known = members && [
+      ...new Set(members.map(({ value }) => z.util.getParsedType(value))),
+    ];
+
+    const layers = entries.map(({ node, schema }) => {
+      const types =
+        known ??
+        (modern
+          ? literals(schema)?.map(({ value }) => z.util.getParsedType(value))
+          : undefined) ??
+        inferredType(schema).map(normalise);
+
+      return { node, schema, types };
+    });
+
+    const options = new Set(layers.flatMap(({ types }) => types));
+
+    if (!modern || known || options.size < 2) {
+      return layers;
+    }
+
+    const allowed = new Set(
+      [...options].filter((type) => possibleType(graph, root, type))
+    );
+
+    return layers.map((entry) => ({
+      ...entry,
+      types: entry.types.filter((type) => allowed.has(type)),
+    }));
+  });
+}
+
+function fieldType(entries: FieldLayer[], json = false) {
   let type: string | typeof explicitJson | undefined;
   let nullable = false;
 
-  for (const { node, schema } of entries) {
-    for (const member of inferredType(schema)) {
+  for (const { node, types } of entries) {
+    for (const member of types) {
       if (member === "null") {
         nullable = true;
         continue;
       }
 
-      const typeName = member === "integer" ? "number" : member;
-      const next = json && jsonTypes.has(typeName) ? explicitJson : typeName;
+      const next = json && jsonTypes.has(member) ? explicitJson : member;
 
       if (type !== undefined && type !== next) {
         invalid(
@@ -102,7 +190,7 @@ const binaryString = (graph: Graph, parts: Layer[]) =>
 
 function partType(
   graph: Graph,
-  items: Layer[],
+  items: FieldLayer[],
   options: ReturnType<typeof multipartEncoding>
 ) {
   const contentType = options?.contentType;
@@ -117,24 +205,24 @@ function partType(
 
 function representation(
   graph: Graph,
-  parts: Layer[],
+  parts: FieldLayer[],
   type: ReturnType<typeof fieldType>,
   source: NodeRef
 ): Part["kind"] {
+  if (
+    graph.dialect === "3.1" ||
+    parts.some(({ types }) => types.includes("string"))
+  ) {
+    checkTransfer(graph, parts);
+  }
+
   switch (type) {
     case "number":
     case "boolean": {
       return type;
     }
 
-    case explicitJson: {
-      if (parts.some(({ schema }) => inferredType(schema).includes("string"))) {
-        checkTransfer(graph, parts);
-      }
-
-      return "json";
-    }
-
+    case explicitJson:
     case "object":
     case "array":
     case "null": {
@@ -142,8 +230,6 @@ function representation(
     }
 
     case "string": {
-      checkTransfer(graph, parts);
-
       return binaryString(graph, parts) ? "binary" : "string";
     }
 
@@ -167,18 +253,49 @@ function representation(
   }
 }
 
-function arrayItems(graph: Graph, entries: Layer[]) {
-  return entries.flatMap(({ node, schema }) => {
-    if (!inferredType(schema).includes("array")) {
-      return [];
+function partValues(graph: Graph, roots: NodeRef[], entries: FieldLayer[]) {
+  const nodes: NodeRef[] = [];
+  const hints: FieldLayer[] = [];
+
+  for (const { node, schema, types } of entries) {
+    if (!types.includes("array")) {
+      continue;
     }
 
     if (schema["prefixItems"] !== undefined) {
       invalid(node, "Multipart arrays need a single item schema.");
     }
 
-    return [graph.child(node, "items")];
-  });
+    nodes.push(graph.child(node, "items"));
+
+    // A literal fixes the item representation even without an items keyword.
+    // Its original validator still checks the complete list, including order.
+    if (graph.dialect === "3.1") {
+      const names = literals(schema)?.flatMap(({ value }) =>
+        Array.isArray(value)
+          ? value.map((item) => z.util.getParsedType(item))
+          : []
+      );
+
+      if (names) {
+        hints.push({ node, schema, types: names });
+      }
+    }
+  }
+
+  if (!nodes.length) {
+    return { values: roots, items: entries, repeated: false };
+  }
+
+  if (graph.dialect === "3.1") {
+    checkTransfer(graph, entries);
+  }
+
+  return {
+    values: nodes,
+    items: [...fieldLayers(graph, nodes), ...hints],
+    repeated: true,
+  };
 }
 
 function swaggerArray(graph: Graph, node: NodeRef, part: Part): Part {
@@ -314,7 +431,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
   }
 
   function plan(media: Media, root: NodeRef, request: boolean) {
-    const form = layers(graph, [root]);
+    const form = fieldLayers(graph, [root], "alternatives");
     const properties = new Map<string, NodeRef[]>();
     const { encoding } = media;
 
@@ -353,9 +470,13 @@ export function multipartModels({ graph, operations }: ApiModel) {
     }
 
     function field(roots: NodeRef[], entry?: NodeRef): Part {
-      const fieldsOfValue = layers(graph, roots);
-      const arrays = arrayItems(graph, fieldsOfValue);
-      const repeated = arrays.length > 0;
+      const fieldsOfValue = fieldLayers(graph, roots);
+
+      const { values, items, repeated } = partValues(
+        graph,
+        roots,
+        fieldsOfValue
+      );
 
       // All branches must agree on repetition before choosing a part encoding.
       if (repeated) {
@@ -363,8 +484,6 @@ export function multipartModels({ graph, operations }: ApiModel) {
         requireTyped(roots);
       }
 
-      const values = repeated ? arrays : roots;
-      const items = repeated ? layers(graph, values) : fieldsOfValue;
       const options = multipartEncoding(graph, entry);
       const type = partType(graph, items, options);
       const source = items[0]?.node ?? root;
