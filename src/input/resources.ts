@@ -130,7 +130,7 @@ const isInside = (directory: string, file: string) => {
   );
 };
 
-const missing = z.object({ code: z.literal("ENOENT") });
+const missing = z.object({ code: z.enum(["ENOENT", "ENOTDIR"]) });
 
 async function existingParent(file: string) {
   let current = path.resolve(file);
