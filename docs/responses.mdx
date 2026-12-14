@@ -89,7 +89,9 @@ if (
 }
 ```
 
-Each event has an `event` name (default `"message"`), the latest `id` and its `data`. A string schema or an omitted schema gives you text. For an object payload, declare the schema of one event under `text/event-stream`. The client decodes the joined data lines as JSON and validates each event.
+Each event has an `event` name (default `"message"`), the latest `id` and its `data`. Declare the schema of one event under `text/event-stream`. Omit the schema or use `type: string` for text. For JSON events, the client joins the data lines, parses the JSON and validates each event.
+
+When the schema omits `type`, object, array and numeric constraints such as `dependentSchemas`, `minItems` or `minimum` also select JSON decoding. A string constraint such as `maxLength` alone keeps the data as text.
 
 Handle read, parse and validation errors around the `for await` loop. They occur after the initial request has resolved. Breaking out of the loop or aborting the call releases the stream. The client does not reconnect automatically.
 
