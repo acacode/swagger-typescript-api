@@ -25,9 +25,20 @@ import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
 
 interface FormWire {
   kind: "form" | "part";
-  binary: ReadonlySet<string>;
-  projected: ReadonlySet<string>;
+  binary: Set<string>;
+  projected: Set<string>;
+  children: Map<string, FormWire>;
   key: string;
+}
+
+function formWire(projected: Set<string>): FormWire {
+  return {
+    kind: "form",
+    binary: new Set(),
+    children: new Map(),
+    projected,
+    key: "",
+  };
 }
 
 export type Wire = FormWire | "raw" | "file" | "json" | "binary" | "opaque";
@@ -65,7 +76,9 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
       : "json";
   }
 
-  return wire;
+  return !isString(wire) && wire.kind === "form"
+    ? (wire.children.get(child.id) ?? wire)
+    : wire;
 }
 
 interface Layer {
@@ -538,6 +551,7 @@ function formScopes(graph: Graph, layers: Layer[]) {
 }
 
 interface FormContext {
+  wire: FormWire;
   plan: MultipartPlan;
   parent: FormContext | undefined;
 }
@@ -577,12 +591,63 @@ function encodedMatch(
   }
 }
 
+function projectFiles(wire: FormWire, values: NodeRef[], layers: Layer[]) {
+  for (const { node } of layers) {
+    wire.projected.add(node.id);
+  }
+
+  for (const node of values) {
+    wire.binary.add(node.id);
+  }
+}
+
+interface Projection {
+  files: string[];
+  children: [string, Projection][];
+}
+
+// A shared schema can represent different fields even in two arms of
+// the same form. Only mixed roles need to split an interned declaration.
+function projectionKey(wire: FormWire, typed: Set<string>): Projection | null {
+  const files = [...wire.binary].filter((id) => typed.has(id)).toSorted();
+  const children: [string, Projection][] = [];
+
+  for (const id of [...wire.children.keys()].toSorted()) {
+    const child = wire.children.get(id);
+    const nested = child && projectionKey(child, typed);
+
+    if (nested) {
+      children.push([id, nested]);
+    }
+  }
+
+  if (!files.length && !children.length) {
+    return null;
+  }
+
+  const projection = { files, children };
+  wire.key = JSON.stringify(projection);
+
+  return projection;
+}
+
 export function multipartModels({ graph, operations }: ApiModel) {
   const plans = new Map<Media, MultipartPlan>();
   const branches = new Map<string, string>();
   const forms = new Map<Media, FormWire>();
-  const typed = new Map<string, number>();
+  const typed = new Set<string>();
   let usesMultipartParser = false;
+
+  function requireTyped(wire: FormWire, nodes: NodeRef[]) {
+    // Only dictionaries in this scope can overlap a named field.
+    for (const node of nodes) {
+      if (wire.binary.has(node.id)) {
+        invalid(node, "A raw multipart dictionary also matches a typed field.");
+      }
+
+      typed.add(node.id);
+    }
+  }
 
   function mark(node: NodeRef, part: MultipartPlan) {
     const id = branches.get(node.id) ?? String(branches.size);
@@ -626,60 +691,13 @@ export function multipartModels({ graph, operations }: ApiModel) {
       }
     }
 
-    const binary = new Set<string>();
-    const contextual = new Set<string>();
     const projected = new Set<string>();
-    const dictionaryFiles = new Set<string>();
-
-    function formWire(): FormWire {
-      for (const id of dictionaryFiles) {
-        binary.add(id);
-      }
-
-      // Within this form a shared constraint may refine a typed value. Its
-      // validator must then leave any file requirement to the selected part.
-      for (const id of contextual) {
-        binary.delete(id);
-        typed.set(id, typed.get(id) ?? typed.size);
-      }
-
-      return { kind: "form", binary, projected, key: "" };
-    }
-
-    function requireTyped(nodes: NodeRef[]) {
-      // Only a raw dictionary in this form can also match a named field.
-      // A different use of a shared property can have its own codec.
-      for (const node of nodes) {
-        if (dictionaryFiles.has(node.id)) {
-          invalid(
-            node,
-            "A raw multipart dictionary also matches a typed field."
-          );
-        }
-
-        contextual.add(node.id);
-      }
-    }
-
-    function projectFiles(
-      files: Set<string>,
-      values: NodeRef[],
-      layers: Layer[]
-    ) {
-      for (const { node } of layers) {
-        projected.add(node.id);
-      }
-
-      for (const node of values) {
-        files.add(node.id);
-      }
-    }
 
     function field(
+      wire: FormWire,
       roots: NodeRef[],
       options: Encoding = null,
-      inherited?: Part,
-      files = binary
+      inherited?: Part
     ): Part {
       const fieldsOfValue = fieldLayers(graph, roots);
 
@@ -692,7 +710,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
       // All branches must agree on repetition before choosing a part encoding.
       if (repeated) {
         fieldType(fieldsOfValue);
-        requireTyped(roots);
+        requireTyped(wire, roots);
       }
 
       const type = partType(graph, items, options);
@@ -703,15 +721,15 @@ export function multipartModels({ graph, operations }: ApiModel) {
       const context = inheritedPart(type, repeated, inherited);
 
       if (context) {
-        requireTyped(values);
+        requireTyped(wire, values);
 
         return encoded(options, context);
       }
 
       if (kind !== "binary") {
-        requireTyped(values);
+        requireTyped(wire, values);
       } else if (graph.dialect === "3.1") {
-        projectFiles(files, values, [
+        projectFiles(wire, values, [
           ...declarations,
           ...fieldsOfValue,
           ...items,
@@ -740,29 +758,31 @@ export function multipartModels({ graph, operations }: ApiModel) {
       return result;
     }
 
-    const remaining: NodeRef[] | undefined =
-      request && graph.dialect === "3.1" ? [] : undefined;
-
-    const shared =
-      remaining !== undefined && canShareField(graph, declarations);
-
-    // An untyped limit can apply to several differently typed names.
-    // Decide whether a raw file is needed once the matching rules are known.
-    const dictionary = (nodes: NodeRef[]) => {
-      const defer = shared && nodes.some(hasConstraint);
-
-      return field(
-        nodes,
-        undefined,
-        defer ? { kind: "binary", deferred: true } : undefined,
-        dictionaryFiles
-      );
-    };
-
+    const scoped = request && graph.dialect === "3.1";
+    const shared = scoped && canShareField(graph, declarations);
     const contexts = new Map<string, FormContext>();
+    const fallbacks: (MultipartPlan & { id: string })[] = [];
 
-    function scope(layers: Layer[], parent?: NodeRef): MultipartPlan {
-      const enclosing = parent && contexts.get(parent.id);
+    function scope(
+      layers: Layer[],
+      wire: FormWire,
+      enclosing?: FormContext
+    ): MultipartPlan {
+      const remaining: NodeRef[] | undefined = scoped ? [] : undefined;
+
+      // An untyped limit can apply to several differently typed names.
+      // Decide whether a raw file is needed once the matching rules are known.
+      const dictionary = (nodes: NodeRef[]) => {
+        const defer = shared && nodes.some(hasConstraint);
+
+        return field(
+          wire,
+          nodes,
+          undefined,
+          defer ? { kind: "binary", deferred: true } : undefined
+        );
+      };
+
       const properties = new Map<string, NodeRef[]>();
 
       for (const { node } of layers) {
@@ -783,10 +803,19 @@ export function multipartModels({ graph, operations }: ApiModel) {
         remaining
       );
 
+      for (const child of remaining ?? []) {
+        fallbacks.push(
+          mark(child, { fields: {}, additional: dictionary([child]) })
+        );
+      }
+
       const declared = [...properties].map(([name, roots]) => {
         const context = enclosingPart(enclosing, name);
 
-        return [name, field(roots, encodings.get(name), context)] as const;
+        return [
+          name,
+          field(wire, roots, encodings.get(name), context),
+        ] as const;
       });
 
       const fieldsOfScope = {
@@ -794,7 +823,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
         ...dynamic,
       };
 
-      const context = { plan: fieldsOfScope, parent: enclosing };
+      const context = { wire, plan: fieldsOfScope, parent: enclosing };
 
       for (const { node } of layers) {
         contexts.set(node.id, context);
@@ -803,23 +832,20 @@ export function multipartModels({ graph, operations }: ApiModel) {
       return fieldsOfScope;
     }
 
-    const [fixed, ...choices] = remaining
-      ? formScopes(graph, declarations)
-      : [];
+    const [fixed, ...choices] = scoped ? formScopes(graph, declarations) : [];
+    const rootWire = formWire(projected);
+    const base = scope(fixed?.layers ?? declarations, rootWire);
 
-    const base = scope(fixed?.layers ?? declarations);
+    const variants = choices.map(({ node, layers, parent }) => {
+      const enclosing = parent && contexts.get(parent.id);
+      const wire = formWire(projected);
+      (enclosing?.wire ?? rootWire).children.set(node.id, wire);
 
-    const variants = choices.map(({ node, layers, parent }) =>
-      mark(node, scope(layers, parent))
-    );
+      return mark(node, scope(layers, wire, enclosing));
+    });
 
-    for (const child of remaining ?? []) {
-      variants.push(
-        mark(child, { fields: {}, additional: dictionary([child]) })
-      );
-    }
-
-    forms.set(media, formWire());
+    variants.push(...fallbacks);
+    forms.set(media, rootWire);
 
     if (!variants.length) {
       plans.set(media, base);
@@ -883,12 +909,8 @@ export function multipartModels({ graph, operations }: ApiModel) {
     }
   }
 
-  // Only a field used both as a file and as a typed constraint can
-  // distinguish the projections of a shared reference. Keep other
-  // declarations interned under their usual wire identity.
   for (const form of forms.values()) {
-    const ids = [...form.binary].flatMap((id) => typed.get(id) ?? []);
-    form.key = ids.toSorted((left, right) => left - right).join(",");
+    projectionKey(form, typed);
   }
 
   return { plans, forms, branches, usesMultipartParser };
