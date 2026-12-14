@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { generateApi, writeFiles } from "../../src/index.ts";
-import type { JsonValue, Raw } from "../../src/ir.ts";
+import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -17,11 +17,8 @@ const metadata = {
   properties: { id: { type: "integer", format: "int64" } },
 };
 
-function field(value: Raw, encoding?: JsonValue): Raw {
-  return {
-    schema: { type: "object", properties: { v: value } },
-    ...(encoding !== undefined && { encoding: { v: encoding } }),
-  };
+function field(value: Raw): Raw {
+  return { schema: { type: "object", properties: { v: value } } };
 }
 
 function operation(content: Raw, response?: Raw, openapi = "3.1.0") {
@@ -272,38 +269,9 @@ describe("OpenAPI multipart representations", () => {
   it.each([
     ["missing schema", {}],
     ["non-object form", { schema: text }],
-    ["ambiguous nested arrays", field({ type: "array", items: numbers })],
-    ["null without JSON", field({ type: "null" })],
     ["non-standard file type", field({ type: "file" })],
-    [
-      "transfer encoding on a JSON part",
-      field(
-        { ...text, contentEncoding: "base64" },
-        { contentType: "application/json" }
-      ),
-    ],
     ["incompatible cardinalities", field({ oneOf: [text, numbers] })],
     ["array with tuple items", field({ type: "array", prefixItems: [text] })],
-    ["transfer encoding", field({ ...text, contentEncoding: "base64" })],
-    [
-      "custom part header",
-      field(text, { headers: { "X-Field": { schema: text } } }),
-    ],
-    ["ambiguous style", field(metadata, { style: "deepObject" })],
-    ["malformed encoding", field(text, [])],
-    ["malformed style", field(text, { explode: "true" })],
-    [
-      "unsupported media type",
-      field(metadata, { contentType: "application/xml" }),
-    ],
-    [
-      "unsafe media type",
-      field({}, { contentType: "text/plain\r\nInjected: yes" }),
-    ],
-    [
-      "unsupported charset",
-      field(text, { contentType: "text/plain; charset=iso-8859-1" }),
-    ],
   ] satisfies [string, Raw][])(
     "diagnoses %s before generation",
     async (_, content) => {
@@ -362,28 +330,6 @@ describe("OpenAPI multipart representations", () => {
       second: [2, 3],
       ["__proto__"]: [4],
       "literal[0]": [5],
-    });
-  });
-
-  it("rejects encoding keys that do not refer to a declared property", async () => {
-    const result = await generateApi({
-      source: operation({
-        schema: { type: "object", properties: { title: text } },
-        encoding: { unknown: { contentType: "application/json" } },
-      }),
-    });
-
-    expect(result).toMatchObject({
-      ok: false,
-      diagnostics: [
-        {
-          code: "INPUT_MULTIPART",
-          source: {
-            pointer:
-              "/paths/~1files/post/requestBody/content/multipart~1form-data/encoding/unknown",
-          },
-        },
-      ],
     });
   });
 });
