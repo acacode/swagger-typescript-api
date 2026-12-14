@@ -37,6 +37,7 @@ type Name =
     | High
     | Low
     | Replacement
+    | Short
     | Astral
     | Composed
     | Decomposed
@@ -88,6 +89,7 @@ fn accepts(rule: Rule, key: Name) -> Bool {
         PercentBreak | LowerBreak => 8,
         PercentQuote | PercentSpace => 5,
         CrLf | Decomposed => 4,
+        Short => 2,
         _ => 3,
     };
     match rule {
@@ -209,10 +211,14 @@ impl State {
                 any layout in {Top, Deep, Members, Packed},
                 order in {Left, Right},
                 pair in {
+                    (AtMost3, Short, Astral),
                     (AtMost3, Lf, Quote),
                     (AtMost3, Cr, PercentQuote),
                     (AtMost3, CrLf, Space),
+                    (AtMost4, Short, Astral),
+                    (AtMost4, Decomposed, PercentQuote),
                     (AtMost4, Lf, PercentBreak),
+                    (AtLeast4, Astral, PercentQuote),
                     (AtLeast4, Lf, CrLf),
                     (NoReplacement, High, Replacement),
                     (NoReplacement, Low, Astral),
