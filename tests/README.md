@@ -71,9 +71,13 @@ The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#par
 ### Check a new rule
 
 1. Identify the specification and dialect. Separate invalid declarations from undefined behaviour and client limitations. For example, of the 288 [style declarations](../spec/styles.spock) per version, 99 have defined expansions, 171 use a style in the wrong location and 18 have undefined combinations of shape and `explode`. The client rejects the latter two groups for different reasons.
-2. Extend an existing model or add `spec/<name>.spock` and `tests/conformance/<name>.test.ts`. Link the pair here. The [inventory test](conformance/trace.test.ts) compares this guide with the files and model names. Keep the expected results independent of production helpers.
+2. Extend an existing model or add `spec/<name>.spock` and `tests/conformance/<name>.test.ts`. Link the pair here. Keep the expected results independent of production helpers. The [inventory test](conformance/trace.test.ts) checks model names, files and input counts for models with a reset action. It runs `spock generate` and fails if an action is hidden or candidate generation is truncated.
 3. Check the public effect. For example, decoding a form before inspecting its bytes can hide a missing part header or an escaped separator. An empty array can satisfy the schema but cannot produce a required repeated part. Assert that this request stops before authorisation.
 4. In a temporary checkout, change the model transition while leaving its invariant intact. Confirm that exploration or proof fails. Restore the model and break only the implementation. The corresponding Vitest test should fail on a concrete observation. Replay after restoring the implementation.
+
+For a shared rule, compare the same input with the constraint written inline, referenced from another operation and reused under different conditions. Check values below, at and above the limit in each unit. For instance, `😀` is one Unicode code point and four UTF-8 bytes. Changing the order of operations must preserve both the request bytes and any rejection before authorisation.
+
+To investigate a missing example, run `bun run spock generate spec/isolation.spock --model isolation --search --json`. The search reports which guards and writes it can exercise. A missing example is inconclusive. Check the reachable states and transitions separately with the trace helper.
 
 ### Limits
 
