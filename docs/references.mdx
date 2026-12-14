@@ -14,7 +14,7 @@ Resolve each `$ref` relative to the document that contains it. In `spec/openapi.
 | `same-source` | The default. Local references must stay under the entry file's real directory. Remote references must stay on the entry URL's origin. |
 | `allow-list` | The default boundary plus the explicit file roots and HTTP(S) origins you provide. |
 
-Only `allow-list` uses `roots` and `origins`. Supply directory paths in `roots` and HTTP(S) origins without paths or queries in `origins`. Remote documents cannot load local files.
+Only `allow-list` uses `roots` and `origins`. Supply directory paths in `roots` and HTTP(S) origins without paths or queries in `origins`. A missing root grants no access and does not affect the other roots. Remote documents cannot load local files.
 
 For an in-memory source with external references, set `baseUri` to an absolute URL. To use a local file as the base, import `pathToFileURL` from `node:url` and pass `pathToFileURL("./spec/openapi.yaml").href`.
 
@@ -59,6 +59,6 @@ For a source under `spec/` that refers to `../shared/pet.yaml`, use a narrow ext
 
 ## Check source limits
 
-One generation can load up to 128 resources and read up to 32 MiB across files and downloads. Each download can follow up to five redirects. The generator checks each destination against the reference policy.
+One generation can load up to 128 resources and read up to 32 MiB across files and downloads. Limit nesting to 512 levels. Each download can follow up to five redirects. The generator checks each destination against the reference policy.
 
 For a failed read, check the diagnostic's URI and JSON Pointer. See [troubleshooting](/troubleshooting) for missing targets, denied reads, and HTTP errors.
