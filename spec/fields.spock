@@ -117,15 +117,12 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.input == None;
-                any scope: Scope,
-                key: Key,
-                repeated: Bool,
-                sample: Sample,
-                pair: Bool {
-                    self.run(Input { scope, key, repeated, sample, pair })
-                }
+            any scope: Scope,
+            key: Key,
+            repeated: Bool,
+            sample: Sample,
+            pair: Bool {
+                self.run(Input { scope, key, repeated, sample, pair })
             },
             self.reset(),
         }

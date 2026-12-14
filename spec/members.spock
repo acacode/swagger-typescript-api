@@ -125,11 +125,8 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.hooks == Idle;
-                any input: Input {
-                    self.run(input)
-                }
+            any input: Input {
+                self.run(input)
             },
             self.reset(),
         }

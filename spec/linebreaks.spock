@@ -99,11 +99,8 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.hooks == Idle;
-                any input: Input {
-                    self.submit(input)
-                }
+            any input: Input {
+                self.submit(input)
             },
             self.reset(),
         }

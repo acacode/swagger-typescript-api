@@ -91,14 +91,11 @@ impl State {
 
     action next(self) -> State {
         any {
-            {
-                require self.result == Idle;
-                any location: Location,
-                style: Style,
-                explode: Explode,
-                kind: SchemaType {
-                    self.run(Input { location, style, explode, kind })
-                }
+            any location: Location,
+            style: Style,
+            explode: Explode,
+            kind: SchemaType {
+                self.run(Input { location, style, explode, kind })
             },
             self.reset(),
         }
