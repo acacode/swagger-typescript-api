@@ -226,6 +226,7 @@ components:
       "./parent/present.yaml",
       "./parent/missing.yaml",
       "./broken",
+      "./broken/",
     ]) {
       await expect(load(ref)).rejects.toMatchObject({
         code: "REF_DENIED",
