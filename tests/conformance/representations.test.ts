@@ -1,0 +1,198 @@
+import type { MultipartPart } from "@remix-run/multipart-parser";
+import { assert, describe, expect, it } from "vitest";
+
+import type { JsonValue, Raw } from "../../src/ir.ts";
+import { checkAllTransitions } from "./trace.ts";
+import type { Observation } from "./trace.ts";
+import { parts, transport } from "./transport.ts";
+
+const json = "application/json";
+const vendor = "application/vnd.parts+json";
+const integer = { type: "integer" };
+
+const record = {
+  type: "object",
+  properties: { id: integer },
+  required: ["id"],
+};
+
+const alternatives = {
+  Record: { schema: record, value: { id: 2 } },
+  Text: { schema: { type: "string" }, value: "ok" },
+  Pair: { schema: { type: "array", items: integer }, value: [1, 2] },
+};
+
+const encodings = {
+  Default: {},
+  Json: { x: { contentType: json } },
+  Vendor: { x: { contentType: vendor } },
+};
+
+const layer = (keyword: "then" | "else", x: Raw) => ({
+  [keyword]: { properties: { x } },
+});
+
+function operation(other: Raw, encoding: Raw) {
+  const meta = { type: "object", properties: { flag: { type: "boolean" } } };
+
+  const schema = {
+    type: "object",
+    required: ["meta", "x"],
+    properties: { meta },
+    if: { properties: { meta: { properties: { flag: { const: true } } } } },
+    ...layer("then", record),
+    ...layer("else", other),
+  };
+
+  const content = { "multipart/form-data": { schema, encoding } };
+
+  return { requestBody: { required: true, content } };
+}
+
+const bytes = (text: string) => String(new TextEncoder().encode(text));
+
+const tokens = new Map([
+  [bytes('{"id":2}'), "ObjectBytes"],
+  [bytes("ok"), "Plain"],
+  [bytes('"ok"'), "Quoted"],
+  [bytes("1"), "First"],
+  [bytes("2"), "Second"],
+  [bytes("[1,2]"), "Packed"],
+]);
+
+const media = new Map([
+  [undefined, "Default"],
+  [json, "Json"],
+  [vendor, "Vendor"],
+]);
+
+function observe({ name, bytes: data, headers, filename }: MultipartPart) {
+  assert.isUndefined(filename);
+  assert.strictEqual(
+    headers["content-disposition"],
+    `form-data; name="${name}"`
+  );
+  const type = headers["content-type"];
+  const key = String(data);
+
+  if (name === "meta") {
+    assert.strictEqual(type, json);
+    const flag = key === bytes('{"flag":true}');
+    assert.strictEqual(key, bytes(JSON.stringify({ flag })));
+
+    return { Metadata: flag };
+  }
+
+  assert.strictEqual(name, "x");
+  const token = tokens.get(key);
+  const encoding = media.get(type);
+  assert.isDefined(token, key);
+  assert.isDefined(encoding, type);
+
+  return { Field: [encoding, token] };
+}
+
+const initial = { input: "None", auth: false, sent: false, parts: [] };
+
+function samples(flag: boolean, alternative: JsonValue) {
+  return [
+    { source: "Direct", value: flag ? alternatives.Record.value : alternative },
+    { source: "Malformed", value: { id: "invalid" } },
+    ...Object.entries(alternatives).map(([name, { value }]) => ({
+      source: { Projected: name },
+      value,
+    })),
+  ];
+}
+
+function submission(
+  flag: boolean,
+  { source, value }: ReturnType<typeof samples>[number]
+) {
+  const reads = { meta: 0, x: 0, flag: 0, value: 0 };
+  const direct = source === "Direct";
+
+  const meta = {
+    flag: true,
+    toJSON() {
+      reads.flag += 1;
+
+      return { flag };
+    },
+  };
+
+  const x = {
+    id: 1,
+    toJSON() {
+      reads.value += 1;
+
+      return value;
+    },
+  };
+
+  const body = {
+    get meta() {
+      reads.meta += 1;
+
+      return direct ? { flag } : meta;
+    },
+    get x() {
+      reads.x += 1;
+
+      return direct ? value : x;
+    },
+  };
+
+  return { body, reads, calls: direct ? 0 : 1 };
+}
+
+describe("Multipart representations after JSON serialisation", () => {
+  it("checks part counts, media types and bytes before authorisation", async () => {
+    const plans = Object.entries(alternatives).flatMap(
+      ([alternative, { schema, value }]) =>
+        Object.entries(encodings).map(([encoding, options]) => ({
+          alternative,
+          value,
+          encoding,
+          ...operation(schema, options),
+        }))
+    );
+
+    expect(plans).toHaveLength(9);
+    const send = await transport("3.1.2", plans);
+    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+
+    for (const [index, { alternative, value, encoding }] of plans.entries()) {
+      for (const flag of [true, false]) {
+        for (const sample of samples(flag, value)) {
+          const input = { alternative, encoding, flag, source: sample.source };
+          const { body, reads, calls } = submission(flag, sample);
+          const { hooks, request } = await send(index, { body });
+          expect(reads).toStrictEqual({
+            meta: 1,
+            x: 1,
+            flag: calls,
+            value: calls,
+          });
+          const fields = request ? await parts(request) : [];
+
+          const state = {
+            input: { Some: input },
+            auth: hooks === "authorize,fetch",
+            sent: request !== undefined,
+            parts: fields.map(observe),
+          };
+
+          trace.push(
+            { action: "submit", args: [input], state },
+            { action: "reset", args: [], state: initial }
+          );
+        }
+      }
+    }
+
+    await expect(checkAllTransitions("representations", trace)).resolves.toBe(
+      180
+    );
+  });
+});
