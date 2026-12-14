@@ -14,7 +14,7 @@ import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
-import { parts } from "./transport.ts";
+import { parts, transport } from "./transport.ts";
 
 const multipart = "multipart/form-data";
 const octets = "application/octet-stream";
@@ -102,6 +102,12 @@ function api(openapi: string) {
     const text = { type: "string" };
     add("Two", { allOf: [{ not: text }, ref] });
     add("Two", { if: text, ...branch("then", false), else: ref }, image);
+    add("Two", { ...limited, minimum: 3, minItems: 3, pattern: "^x" });
+    add("Two", {
+      if: { required: ["key"] },
+      ...branch("then", ref),
+      else: false,
+    });
   }
 
   const source = doc({
@@ -297,6 +303,32 @@ async function exchanges(
 }
 
 describe("OpenAPI raw binary maxLength", () => {
+  it("preserves a declared text upload under a conditional", async () => {
+    const text = { type: "string", maxLength: 1 };
+
+    const schemas = [
+      { if: true, ...branch("then", text) },
+      { if: false, else: text },
+    ];
+
+    const send = await transport(
+      "3.1.2",
+      schemas.map((schema) => ({
+        requestBody: { required: true, content: { [octets]: { schema } } },
+      }))
+    );
+
+    for (const index of schemas.keys()) {
+      const { request } = await send(index, { body: "é" });
+      assert.isDefined(request);
+      expect(request.headers.get("Content-Type")).toBe(octets);
+      await expect(request.bytes()).resolves.toStrictEqual(samples.Double);
+      await expect(send(index, { body: new Blob() })).resolves.toStrictEqual({
+        hooks: "",
+      });
+    }
+  });
+
   it.each(["3.0.4", "3.1.2"])(
     "bounds every request and response value in %s",
     async (version) => {
@@ -316,7 +348,7 @@ describe("OpenAPI raw binary maxLength", () => {
         await exchanges(trace, createClient, operation);
       }
 
-      expect(trace).toHaveLength(version === "3.0.4" ? 1281 : 2049);
+      expect(trace).toHaveLength(version === "3.0.4" ? 1281 : 2305);
       await expect(checkAllTransitions("binary", trace)).resolves.toBe(512);
     }
   );
