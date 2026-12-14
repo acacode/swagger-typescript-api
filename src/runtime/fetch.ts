@@ -1899,8 +1899,11 @@ function appendFile(
   const fallback = types?.length === 1 ? types[0] : undefined;
   const type = value.type || (fallback ?? "");
   const filename = value instanceof File ? value.name : "blob";
-  const file = new File([value], filename, { type });
 
+  // File can inherit an overridden size from a Blob. Capture its bytes
+  // through the native slice so validation sees the length Fetch sends.
+  const bytes = Blob.prototype.slice.call(value);
+  const file = new File([bytes], filename, { type });
   const accepted = matchesFile(file.type, types);
 
   if (types && !accepted) {
