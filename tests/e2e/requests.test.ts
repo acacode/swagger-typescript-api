@@ -157,16 +157,33 @@ describe("Request representations", () => {
     const parameters = ["query", "cookie"].flatMap((location) => [
       { in: location, name: "ids", schema: list, required: true },
       { in: location, name: "filter", schema: filter, required: true },
+      {
+        in: location,
+        name: "compact",
+        schema: filter,
+        required: true,
+        explode: false,
+      },
       { in: location, name: "data", content, required: true },
       { in: location, name: "optional", schema: list },
+      { in: location, name: "unused", schema: filter, explode: false },
     ]);
 
     const { submit, urls, applyCookies } = await generate({ parameters });
-    const values = { ids: [0], filter: { id: 1 }, data: [], optional: [] };
+
+    const values = {
+      ids: [0],
+      filter: { id: 1 },
+      compact: { id: 2 },
+      data: [],
+      optional: [],
+      unused: {},
+    };
+
     const input = { query: values, cookies: values };
 
     for (const key of ["query", "cookies"]) {
-      for (const change of [{ ids: [] }, { filter: {} }]) {
+      for (const change of [{ ids: [] }, { filter: {} }, { compact: {} }]) {
         await expect(
           submit({ ...input, [key]: { ...values, ...change } })
         ).rejects.toThrow(TypeError);
@@ -178,14 +195,39 @@ describe("Request representations", () => {
 
     await submit(input);
     expect(urls).toStrictEqual([
-      "https://example.test/items?ids=0&id=1&data=%5B%5D",
+      "https://example.test/items?ids=0&id=1&compact=id,2&data=%5B%5D",
     ]);
     expect(applyCookies.mock.calls[0]?.[1]).toStrictEqual({
       ids: "0",
       id: "1",
+      compact: "id,2",
       data: "[]",
     });
   });
+
+  it.each([form, "multipart/form-data"])(
+    "rejects a required object with no fields in %s",
+    async (type) => {
+      const filter = { type: "object", properties: { id: { type: "string" } } };
+
+      const schema = {
+        type: "object",
+        properties: { filter },
+        required: ["filter"],
+      };
+
+      const encoding = { filter: { style: "form", explode: false } };
+
+      const { submit, sent } = await generate({
+        requestBody: { content: { [type]: { schema, encoding } } },
+      });
+
+      await expect(submit({ body: { filter: {} } })).rejects.toThrow(TypeError);
+      expect(sent).toHaveLength(0);
+      await submit({ body: { filter: { id: "" } } });
+      expect(sent).toHaveLength(1);
+    }
+  );
 
   it("preserves valid percent triplets only during reserved expansion", async () => {
     const text = { type: "string" };
