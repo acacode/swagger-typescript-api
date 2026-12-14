@@ -1,0 +1,145 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { Hegel } from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+import { describe, expect, it, vi } from "vitest";
+import type * as z from "zod/mini";
+
+import { writeFiles } from "../../src/index.ts";
+import { isBoolean, isNumber, isString } from "../../src/input/values.ts";
+import { consumerDiagnostics } from "../consumer.ts";
+import { doc, pets } from "../support.ts";
+import { temporaryClientDirectory } from "../temporary.ts";
+
+const integer = { type: "integer" };
+const text = { type: "string" };
+const flag = { type: "boolean" };
+
+describe("Generated object key validation", () => {
+  it("keeps required pattern keys and widens dictionary types for other keys", async () => {
+    const schemas = {
+      Data: {
+        type: "object",
+        required: ["x-id", "label"],
+        properties: { label: text },
+        patternProperties: { "^x-": integer },
+        additionalProperties: false,
+      },
+      Extra: { type: "object", unevaluatedProperties: flag },
+      Nested: {
+        type: "object",
+        patternProperties: {
+          "^child": { $ref: "#/components/schemas/Nested" },
+        },
+        unevaluatedProperties: false,
+      },
+    };
+
+    const source = doc({ openapi: "3.1.0", components: { schemas } });
+    const result = await pets({ source, client: false });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Known = Assert<Equal<api.Data["x-id"], number>>;
+      type Index = Assert<Equal<api.Data[string], number | string>>;
+      type Required = Assert<{label: string} extends api.Data ? false : true>;
+      type Remaining = Assert<Equal<api.Extra[string], boolean>>;
+      const nested: api.Nested = { child: { child1: {} } };
+      // @ts-expect-error A nested value must be another object.
+      const wrong: api.Nested = { child: 1 };
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("combines patterns per name and discards all names from a failed branch", async () => {
+    const schemas = {
+      Patterns: {
+        type: "object",
+        properties: { xyz: { minimum: 1 } },
+        patternProperties: { x: integer, z$: { ...integer, maximum: 3 } },
+        additionalProperties: flag,
+      },
+      Choices: {
+        type: "object",
+        anyOf: [
+          true,
+          { patternProperties: { "^x": integer } },
+          { patternProperties: { z$: text } },
+        ],
+        unevaluatedProperties: flag,
+      },
+    };
+
+    const source = doc({ openapi: "3.1.0", components: { schemas } });
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source }), { directory });
+
+    const { PatternsSchema, ChoicesSchema } = await vi.importActual<{
+      PatternsSchema: z.ZodMiniType;
+      ChoicesSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const names = gs.sampledFrom([
+      "x",
+      "xx",
+      "水x",
+      "xyz",
+      "zz",
+      "xz",
+      "",
+      "constructor",
+      "__proto__",
+    ]);
+
+    const values = gs.sampledFrom([0, 2, 4, false, "a", null]);
+
+    await new Hegel((tc) => {
+      const keys = tc.draw(gs.arrays(names, { minSize: 1, maxSize: 6 }));
+
+      const input = Object.freeze(
+        Object.fromEntries(keys.map((key) => [key, tc.draw(values)]))
+      );
+
+      const entries = Object.entries(input);
+
+      const patterns = entries.every(([key, item]) => {
+        if (!(key.includes("x") || key.endsWith("z"))) {
+          return isBoolean(item);
+        }
+
+        if (!isNumber(item)) {
+          return false;
+        }
+
+        return (
+          (key !== "xyz" || item >= 1) && (!key.endsWith("z") || item <= 3)
+        );
+      });
+
+      const prefix = entries.every(
+        ([key, item]) => !key.startsWith("x") || isNumber(item)
+      );
+
+      const suffix = entries.every(
+        ([key, item]) => !key.endsWith("z") || isString(item)
+      );
+
+      const choices = entries.every(([key, item]) => {
+        const matched =
+          (prefix && key.startsWith("x")) || (suffix && key.endsWith("z"));
+
+        return isBoolean(item) || matched;
+      });
+
+      expect(PatternsSchema.safeParse(input).success).toBe(patterns);
+      expect(ChoicesSchema.safeParse(input).success).toBe(choices);
+    })
+      .settings({ testCases: 150 })
+      .databaseKey("sta.object-keys")
+      .run();
+  });
+});
