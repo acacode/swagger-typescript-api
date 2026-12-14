@@ -44,6 +44,96 @@ function operation(content: Raw, response?: Raw, openapi = "3.1.0") {
   });
 }
 
+describe("Form request validation", () => {
+  it.each([mediaType, "application/x-www-form-urlencoded"])(
+    "validates the fields sent as %s before authorisation",
+    async (type) => {
+      const schema = {
+        type: "object",
+        required: ["meta", "tags", "filter"],
+        properties: {
+          meta: metadata,
+          items: { type: "array", items: metadata },
+          tags: numbers,
+          filter: { type: "object", properties: { tag: text } },
+          note: { type: ["string", "null"] },
+        },
+        additionalProperties: metadata,
+      };
+
+      const json = { contentType: "application/json" };
+
+      const encoding = {
+        meta: json,
+        note: json,
+        filter: { style: "form", explode: true },
+      };
+
+      const content = { [type]: { schema, encoding } };
+
+      const source = doc({
+        openapi: "3.1.2",
+        paths: {
+          "/files": {
+            post: {
+              operationId: "submit",
+              security: [{ key: [] }],
+              requestBody: { required: true, content },
+              responses: { 204: { description: "Done" } },
+            },
+          },
+        },
+        components: {
+          securitySchemes: {
+            key: { type: "apiKey", in: "cookie", name: "key" },
+          },
+        },
+      });
+
+      const directory = await temporaryClientDirectory();
+      await writeFiles(await pets({ source }), { directory });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+      import assert from "node:assert/strict";
+      import {createClient} from "./index.ts";
+      const calls=[];
+      let fields;
+      const client=createClient({
+        baseUrl:"https://example.test",
+        authorize(){calls.push("authorize");return {key:{cookies:{key:"test"}}}},
+        applyCookies(){calls.push("cookies")},
+        async fetch(request){
+          calls.push("fetch");
+          fields=await request.formData();
+          return new Response(null,{status:204});
+        }
+      });
+      const send=patch=>client.files.submit({body:{meta:{id:1n},tags:[0],filter:{tag:""},...patch}});
+      const bad={id:1n,toJSON:()=>({})};
+      for(const patch of [
+        {meta:bad}, {meta:{id:1n,toJSON:()=>undefined}}, {meta:{toJSON:()=>({id:1n})}},
+        {items:[{id:1n},bad]}, {["__proto__"]:bad}, {tags:[]}, {filter:{}}
+      ]) await assert.rejects(send(patch),TypeError);
+      assert.deepEqual(calls,[]);
+      let serialised=0;
+      const meta={id:1n,toJSON(){serialised++;return {id:9223372036854775807n}}};
+      await send({meta,note:null,items:[{id:1n},{id:2n}]});
+      assert.equal(serialised,1);
+      const read=async v=>typeof v==="string"?v:await v.text();
+      assert.equal(await read(fields.get("meta")),'{"id":9223372036854775807}');
+      assert.equal(await read(fields.get("note")),"null");
+      assert.deepEqual(await Promise.all(fields.getAll("items").map(read)),['{"id":1}','{"id":2}']);
+      console.log(calls.join(","));
+      `
+      );
+
+      expect(stdout.trim()).toBe("authorize,cookies,fetch");
+    }
+  );
+});
+
 describe("OpenAPI multipart representations", () => {
   it("preserves typed fields, repeated names and binary content without a filename in both directions", async () => {
     const schema = {
