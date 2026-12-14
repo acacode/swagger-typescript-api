@@ -55,7 +55,7 @@ await client.pets.importPets({
 
 If the body is optional, omit both fields to send no body. JSON `null` is a value when the schema permits it.
 
-For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. If the range is the only choice, the client can infer it from `Blob.type`. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects wildcard headers and duplicate parameter names before authorisation.
+For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. If the range is the only choice, the client can infer the type from `Blob.type`. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects a wildcard `contentType` such as `"image/*"` or a repeated media type parameter such as two `charset` values before authorisation.
 
 For `application/x-www-form-urlencoded`, Swagger 2.0 arrays use `collectionFormat`. The default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. In OpenAPI 3, use `encoding.ids` to choose the field's style. For example, `{ style: form, explode: false }` sends one comma-separated value.
 
