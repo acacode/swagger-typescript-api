@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import openapi30 from "../../vendor/openapi/3.0.json" with { type: "json" };
+import openapi31 from "../../vendor/openapi/3.1.json" with { type: "json" };
 import { checkAllTransitions, traceKey } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { transport } from "./transport.ts";
@@ -8,17 +10,26 @@ const text = { type: "string" };
 const list = { type: "array", items: text };
 const rgb = { type: "object", additionalProperties: { type: "integer" } };
 
-const samples = {
-  Blue: { schema: text, value: "blue" },
-  Blank: { schema: text, value: "" },
-  Colours: { schema: list, value: ["blue", "black", "brown"] },
-  RGB: { schema: rgb, value: { R: 100, G: 200, B: 150 } },
-  Missing: { schema: text, value: null },
-  EmptyList: { schema: list, value: [] },
-  EmptyMap: { schema: rgb, value: {} },
-  // Pre-escape form delimiters before reserved expansion (Appendix C).
-  Special: { schema: text, value: "/?%2F%2b%23%26%3D%zz ^" },
-};
+function samples(legacy: boolean) {
+  const nullable = legacy
+    ? { ...text, nullable: true }
+    : { type: ["string", "null"] };
+
+  return {
+    Blue: { schema: text, value: "blue" },
+    Blank: { schema: nullable, value: "" },
+    Colours: { schema: list, value: ["blue", "black", "brown"] },
+    RGB: { schema: rgb, value: { R: 100, G: 200, B: 150 } },
+    Missing: { schema: nullable },
+    NullValue: { schema: nullable, value: null },
+    EmptyList: { schema: list, value: [] },
+    EmptyMap: { schema: rgb, value: {} },
+    // Pre-escape form delimiters before reserved expansion (Appendix C).
+    Special: { schema: text, value: '/?%2F%2b%23%26%3D%zz ^"' },
+  };
+}
+
+const defaults = ["Path", "Header", "Query", "Cookie"] as const;
 
 const rules = {
   Path: { in: "path" },
@@ -35,13 +46,20 @@ const rules = {
   Space: { in: "query", style: "spaceDelimited" },
   Deep: { in: "query", style: "deepObject" },
   Reserved: { in: "query", allowReserved: true },
-  Json: { in: "query" },
 } as const;
 
-const flags = {
+const options = {
   Auto: {},
   Compact: { explode: false },
   Exploded: { explode: true },
+  AllowEmpty: { allowEmptyValue: true },
+  ForbidEmpty: { allowEmptyValue: false },
+};
+
+const media = {
+  Json: "application/json",
+  Vendor: "application/vnd.colour+json",
+  Plain: "text/plain",
 };
 
 const inputs = {
@@ -53,36 +71,42 @@ const inputs = {
 
 function row(
   rule: keyof typeof rules,
-  flag: keyof typeof flags,
-  sample: keyof typeof samples,
+  mode: keyof typeof options | keyof typeof media,
+  sample: keyof ReturnType<typeof samples>,
   required = true
 ) {
-  const { schema, value } = samples[sample];
+  return { rule, mode, sample, required };
+}
+
+function example(
+  data: ReturnType<typeof row>,
+  values: ReturnType<typeof samples>
+) {
+  const { rule, mode, sample, required } = data;
+  const item = values[sample];
+  const { schema } = item;
   const parameter = rules[rule];
 
   const body =
-    rule === "Json"
-      ? { content: { "application/json": { schema } } }
-      : { schema };
+    mode === "Json" || mode === "Vendor" || mode === "Plain"
+      ? { content: { [media[mode]]: { schema } } }
+      : { schema, ...options[mode] };
 
   const field = inputs[parameter.in];
 
   return {
-    data: { rule, flag, sample, required },
+    data,
     operation: {
       suffix: parameter.in === "path" ? "{color}/end" : "",
-      parameters: [
-        { ...parameter, ...flags[flag], name: "color", required, ...body },
-      ],
+      parameters: [{ ...parameter, name: "color", required, ...body }],
     },
-    input: value === null ? {} : { [field]: { color: value } },
+    input: "value" in item ? { [field]: { color: item.value } } : {},
   };
 }
 
-function* rows() {
-  const examples = ["Blue", "Blank", "Colours", "RGB"] as const;
-  const defaults = ["Path", "Header", "Query", "Cookie"] as const;
+const examples = ["Blue", "Blank", "Colours", "RGB"] as const;
 
+function* styleRows() {
   const styles = [
     ...defaults,
     "SimplePath",
@@ -94,38 +118,68 @@ function* rows() {
   ] as const;
 
   for (const rule of styles) {
-    for (const flag of ["Auto", "Compact", "Exploded"] as const) {
+    for (const mode of ["Auto", "Compact", "Exploded"] as const) {
       for (const sample of examples) {
-        yield row(rule, flag, sample);
+        yield row(rule, mode, sample);
       }
     }
   }
 
   for (const rule of ["Pipe", "Space"] as const) {
-    for (const flag of ["Auto", "Compact"] as const) {
-      yield row(rule, flag, "Colours");
-      yield row(rule, flag, "RGB");
+    for (const mode of ["Auto", "Compact"] as const) {
+      yield row(rule, mode, "Colours");
+      yield row(rule, mode, "RGB");
     }
   }
 
   yield row("Deep", "Exploded", "RGB");
 
+  for (const rule of ["Path", "Header", "Query", "Reserved"] as const) {
+    yield row(rule, "Auto", "Special");
+  }
+}
+
+function* rows() {
+  yield* styleRows();
+
+  const empty = ["Missing", "NullValue", "EmptyList", "EmptyMap"] as const;
+
   for (const rule of defaults) {
-    for (const sample of ["Missing", "EmptyList", "EmptyMap"] as const) {
+    for (const sample of empty) {
       yield row(rule, "Auto", sample);
 
       if (rule !== "Path") {
         yield row(rule, "Auto", sample, false);
       }
     }
+
+    for (const sample of [...examples, ...empty]) {
+      yield row(rule, "Json", sample);
+    }
+
+    yield row(rule, "Vendor", "Special");
+    yield row(rule, "Plain", "Special");
+    yield row(rule, "Plain", "Blank");
+    yield row(rule, "Plain", "NullValue");
+    yield row(rule, "Plain", "Missing");
+
+    if (rule !== "Path") {
+      yield row(rule, "Plain", "NullValue", false);
+      yield row(rule, "Plain", "Missing", false);
+      yield row(rule, "Json", "NullValue", false);
+      yield row(rule, "Json", "Missing", false);
+    }
   }
 
-  for (const rule of ["Path", "Header", "Query", "Reserved"] as const) {
-    yield row(rule, "Auto", "Special");
+  // Exercise the full +json sample set once, and its escaping at every location.
+  for (const sample of [...examples, ...empty]) {
+    yield row("Query", "Vendor", sample);
   }
 
-  for (const sample of [...examples, "EmptyList", "EmptyMap"] as const) {
-    yield row("Json", "Auto", sample);
+  // The client omits missing values even when allowEmptyValue permits a blank.
+  for (const mode of ["AllowEmpty", "ForbidEmpty"] as const) {
+    yield row("Query", mode, "Blank", false);
+    yield row("Query", mode, "Missing", false);
   }
 }
 
@@ -138,7 +192,7 @@ const addresses = {
     Joined: "blue,black,brown/end",
     Fields: "R,100,G,200,B,150/end",
     Pairs: "R=100,G=200,B=150/end",
-    Encoded: "%2F%3F%252F%252b%2523%2526%253D%25zz%20%5E/end",
+    Encoded: "%2F%3F%252F%252b%2523%2526%253D%25zz%20%5E%22/end",
   },
   Matrix: {
     EmptyText: ";color/end",
@@ -163,8 +217,8 @@ const addresses = {
     Fields: "?color=R,100,G,200,B,150",
     Repeated: "?color=blue&color=black&color=brown",
     Pairs: "?R=100&G=200&B=150",
-    Encoded: "?color=%2F%3F%252F%252b%2523%2526%253D%25zz%20%5E",
-    Expanded: "?color=/?%2F%2b%23%26%3D%25zz%20%5E",
+    Encoded: "?color=%2F%3F%252F%252b%2523%2526%253D%25zz%20%5E%22",
+    Expanded: "?color=/?%2F%2b%23%26%3D%25zz%20%5E%22",
   },
   Space: {
     Joined: "?color=blue%20black%20brown",
@@ -175,14 +229,28 @@ const addresses = {
     Fields: "?color=R%7C100%7CG%7C200%7CB%7C150",
   },
   Deep: { Pairs: "?color%5BR%5D=100&color%5BG%5D=200&color%5BB%5D=150" },
-  Json: {
-    EmptyText: "?color=%22%22",
-    Scalar: "?color=%22blue%22",
-    Joined: "?color=%5B%22blue%22%2C%22black%22%2C%22brown%22%5D",
-    Fields: "?color=%7B%22R%22%3A100%2C%22G%22%3A200%2C%22B%22%3A150%7D",
-    NoItems: "?color=%5B%5D",
-    NoKeys: "?color=%7B%7D",
-  },
+};
+
+const encodedJson = {
+  Blank: "%22%22",
+  Blue: "%22blue%22",
+  Colours: "%5B%22blue%22%2C%22black%22%2C%22brown%22%5D",
+  RGB: "%7B%22R%22%3A100%2C%22G%22%3A200%2C%22B%22%3A150%7D",
+  EmptyList: "%5B%5D",
+  EmptyMap: "%7B%7D",
+  NullValue: "null",
+  Special: "%22%2F%3F%252F%252b%2523%2526%253D%25zz%20%5E%5C%22%22",
+};
+
+const rawJson = {
+  Blank: '""',
+  Blue: '"blue"',
+  Colours: '["blue","black","brown"]',
+  RGB: '{"R":100,"G":200,"B":150}',
+  EmptyList: "[]",
+  EmptyMap: "{}",
+  NullValue: "null",
+  Special: '"/?%2F%2b%23%26%3D%zz ^\\""',
 };
 
 const headers = {
@@ -191,7 +259,7 @@ const headers = {
   Joined: "blue,black,brown",
   Fields: "R,100,G,200,B,150",
   Pairs: "R=100,G=200,B=150",
-  Raw: "/?%2F%2b%23%26%3D%zz ^",
+  Raw: '/?%2F%2b%23%26%3D%zz ^"',
 };
 
 // The hook receives separate values. The application owns the Cookie header.
@@ -200,6 +268,7 @@ const cookies = {
   Scalar: { color: "blue" },
   Joined: { color: "blue,black,brown" },
   Fields: { color: "R,100,G,200,B,150" },
+  Raw: { color: '/?%2F%2b%23%26%3D%zz ^"' },
   Repeated: { color: ["blue", "black", "brown"] },
   Pairs: { R: "100", G: "200", B: "150" },
 };
@@ -207,11 +276,12 @@ const cookies = {
 function dictionary<T>(
   style: string,
   values: Record<string, T>,
-  capture: (value: T) => object
+  capture: (value: T) => object,
+  kind: "Rendered" | "Document" = "Rendered"
 ) {
   return Object.entries(values).map(
     ([token, value]) =>
-      [traceKey(capture(value)), { Rendered: [style, token] }] as const
+      [traceKey(capture(value)), { [kind]: [style, token] }] as const
   );
 }
 
@@ -220,6 +290,20 @@ const tokens = new Map<string, object | string>([
   ...Object.entries(addresses).flatMap(([style, values]) =>
     dictionary(style, values, (suffix) => [suffix, {}, {}])
   ),
+  ...dictionary(
+    "Path",
+    encodedJson,
+    (value) => [`${value}/end`, {}, {}],
+    "Document"
+  ),
+  ...dictionary(
+    "Query",
+    encodedJson,
+    (value) => [`?color=${value}`, {}, {}],
+    "Document"
+  ),
+  ...dictionary("Header", rawJson, (color) => ["", { color }, {}], "Document"),
+  ...dictionary("Cookie", rawJson, (color) => ["", {}, { color }], "Document"),
   ...dictionary("Header", headers, (color) => ["", { color }, {}]),
   ...dictionary("Cookie", cookies, (values) => ["", {}, values]),
 ]);
@@ -243,12 +327,34 @@ const effects = new Map([
 ]);
 
 describe("generated parameter serialisation", () => {
+  it("covers the styles for every location in both OpenAPI schemas", () => {
+    const styles = openapi31.$defs.parameter.dependentSchemas.schema.$defs;
+
+    for (const name of defaults) {
+      const location = rules[name].in;
+      const v30 = openapi30.definitions[`${name}Parameter`].properties.style;
+      const v31 = styles[`styles-for-${location}`].then.properties.style;
+
+      const actual = Object.values(rules)
+        .flatMap((rule) =>
+          rule.in === location && "style" in rule ? [rule.style] : []
+        )
+        .toSorted();
+
+      expect(actual).toStrictEqual(v30.enum.toSorted());
+      expect(actual).toStrictEqual(
+        "enum" in v31 ? v31.enum.toSorted() : [v31.const]
+      );
+    }
+  });
+
   it.each(["3.0.4", "3.1.2"] as const)(
     "checks every modelled expansion and reset in OpenAPI %s",
     async (version) => {
-      const cases = [...rows()];
-      expect(new Set(cases.map(({ data }) => data.rule)).size).toBe(15);
-      expect(cases).toHaveLength(160);
+      const fixtures = samples(version === "3.0.4");
+      const cases = [...rows()].map((data) => example(data, fixtures));
+      expect(new Set(cases.map(({ data }) => data.rule)).size).toBe(14);
+      expect(cases).toHaveLength(237);
 
       const send = await transport(
         version,
@@ -286,7 +392,7 @@ describe("generated parameter serialisation", () => {
       }
 
       expect(unknown).toStrictEqual([]);
-      await expect(checkAllTransitions("parameters", trace)).resolves.toBe(320);
+      await expect(checkAllTransitions("parameters", trace)).resolves.toBe(474);
     }
   );
 });
