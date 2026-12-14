@@ -262,10 +262,15 @@ export function* schemaLayers(
       ? new Map<string, boolean | null>()
       : null;
 
-  const queue = Array.isArray(root) ? [...root] : [root];
+  const roots = Array.isArray(root) ? root : [root];
+
+  const queue: { node: NodeRef; parent?: NodeRef }[] = roots.map((node) => ({
+    node,
+  }));
+
   const seen = new Set<string>();
 
-  for (const node of queue) {
+  for (const { node, parent } of queue) {
     const schema = node.value;
 
     if (!isRecord(schema) || seen.has(node.id)) {
@@ -275,28 +280,34 @@ export function* schemaLayers(
     seen.add(node.id);
     const ref = schema["$ref"];
 
+    const enqueue = (...nodes: NodeRef[]) => {
+      for (const child of nodes) {
+        queue.push({ node: child, parent: node });
+      }
+    };
+
     if (isString(ref)) {
-      queue.push(graph.resolve(node, ref));
+      enqueue(graph.resolve(node, ref));
     }
 
     if (graph.dialect === "3.1" || !isString(ref)) {
-      yield { node, schema };
+      yield { node, schema, parent };
 
       children(
         graph,
         { node, kind: "schemas" },
         ({ node: child }) => {
-          queue.push(child);
+          enqueue(child);
         },
         schemaPositions[scope]
       );
 
       if (required) {
-        queue.push(...singleChoices(graph, node, schema));
+        enqueue(...singleChoices(graph, node, schema));
       }
 
       if (conditions) {
-        queue.push(
+        enqueue(
           ...conditionalBranches(graph, node, schema, conditions, required)
         );
       }
