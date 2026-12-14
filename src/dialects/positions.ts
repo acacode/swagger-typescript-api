@@ -120,7 +120,12 @@ function rootPositions(
   }
 }
 
-function children(graph: Graph, { node, kind }: Position, enqueue: Enqueue) {
+function children(
+  graph: Graph,
+  { node, kind }: Position,
+  enqueue: Enqueue,
+  slots?: typeof positions.schemas
+) {
   const many = (group: NodeRef, target: Target, skipExtensions = false) => {
     if (!Array.isArray(group.value) && !isRecord(group.value)) {
       return;
@@ -147,7 +152,7 @@ function children(graph: Graph, { node, kind }: Position, enqueue: Enqueue) {
 
   const data = fields(node);
 
-  for (const [key, target, mode] of positions[kind]) {
+  for (const [key, target, mode] of slots ?? positions[kind]) {
     const value = data[key];
 
     if (value === undefined || (mode === "list" && !Array.isArray(value))) {
@@ -161,6 +166,50 @@ function children(graph: Graph, { node, kind }: Position, enqueue: Enqueue) {
       enqueue({ kind: target, node: child });
     } else {
       many(child, target, target === "responses");
+    }
+  }
+}
+
+const schemaPositions = {
+  allOf: positions.schemas.filter(([key]) => key === "allOf"),
+  validation: positions.schemas.filter(
+    ([key]) => key !== "$defs" && key !== "definitions"
+  ),
+};
+
+export function* schemaLayers(
+  graph: Graph,
+  root: NodeRef,
+  mode: keyof typeof schemaPositions
+) {
+  const queue = [root];
+  const seen = new Set<string>();
+
+  for (const node of queue) {
+    const schema = node.value;
+
+    if (!isRecord(schema) || seen.has(node.id)) {
+      continue;
+    }
+
+    seen.add(node.id);
+    const ref = schema["$ref"];
+
+    if (isString(ref)) {
+      queue.push(graph.resolve(node, ref));
+    }
+
+    if (graph.dialect === "3.1" || !isString(ref)) {
+      yield { node, schema };
+
+      children(
+        graph,
+        { node, kind: "schemas" },
+        ({ node: child }) => {
+          queue.push(child);
+        },
+        schemaPositions[mode]
+      );
     }
   }
 }

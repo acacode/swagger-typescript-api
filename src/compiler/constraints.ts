@@ -1,7 +1,8 @@
 import * as z from "zod/mini";
 
-import { isNumber, isRecord, isString } from "../input/values.ts";
-import type { JsonValue, Raw } from "../ir.ts";
+import { schemaLayers } from "../dialects/positions.ts";
+import { isNumber, isString } from "../input/values.ts";
+import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import { usesInt64 } from "./composition.ts";
 import type { Context } from "./containers.ts";
@@ -35,12 +36,16 @@ function patternSource(pattern: string) {
   }
 }
 
-export function invalidPattern(value: JsonValue) {
-  return (
-    isRecord(value) &&
-    isString(value["pattern"]) &&
-    patternSource(value["pattern"]) === null
-  );
+export function invalidPattern(graph: Graph, root: NodeRef) {
+  for (const { schema } of schemaLayers(graph, root, "validation")) {
+    const { pattern } = schema;
+
+    if (isString(pattern) && patternSource(pattern) === null) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 function stringChecks(schema: Raw, warn?: Context["warn"]): StringRule[] {

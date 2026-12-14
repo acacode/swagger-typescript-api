@@ -453,7 +453,9 @@ export class Planner {
       return type;
     }
 
-    if (invalidPattern(schema["not"])) {
+    const negated = graph.child(node, "not");
+
+    if (invalidPattern(graph, negated)) {
       warn(
         "Runtime validation skips a negated schema with an invalid pattern."
       );
@@ -462,7 +464,7 @@ export class Planner {
     }
 
     warn("This not constraint cannot be excluded from an unrestricted type.");
-    const excluded = context.lower(graph.child(node, "not"), "Excluded");
+    const excluded = context.lower(negated, "Excluded");
 
     return {
       kind: "checked",

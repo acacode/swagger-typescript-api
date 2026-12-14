@@ -108,24 +108,44 @@ export const arrayType = ({
   return array;
 };
 
+function indexKey(type: Expr) {
+  return JSON.stringify(type, (key, part: JsonValue) => {
+    if (key === "value") {
+      return JSON.stringify(part);
+    }
+
+    if (isRecord(part) && part["kind"] === "checked") {
+      return part["type"];
+    }
+
+    return key === "docs" || key === "additional" ? undefined : part;
+  });
+}
+
 const objectIndex = (
   fields: Field[],
   extra: Expr,
   warn: Context["warn"]
 ): Expr => {
-  const types = new Set<Expr>([extra]);
-
-  for (const field of fields) {
-    types.add(field.type);
+  if (extra === "unknown") {
+    return extra;
   }
 
-  if (extra !== "unknown" && types.size > 1) {
+  const types = new Map<string, Expr>([[indexKey(extra), extra]]);
+
+  for (const field of fields) {
+    if (field.type !== "never") {
+      types.set(indexKey(field.type), field.type);
+    }
+  }
+
+  if (types.size > 1) {
     warn(
       "The dictionary index also allows declared property types because TypeScript index signatures cover every key."
     );
   }
 
-  return union([...types]);
+  return union([...types.values()]);
 };
 
 const objectKeys = ({ graph, node, schema, rules }: Context) => {

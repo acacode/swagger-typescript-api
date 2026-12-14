@@ -145,10 +145,17 @@ export const intersect = (expressions: Expr[]): Expr => {
   return { kind: "intersection", members };
 };
 
-function nestedTypes(expr: Extract<Expr, { kind: "array" | "object" }>) {
+type Traversal = "all" | "aliases" | "types";
+
+function nestedTypes(
+  expr: Extract<Expr, { kind: "array" | "object" }>,
+  traversal: Traversal
+) {
   switch (expr.kind) {
     case "object": {
-      return [...expr.fields.map((field) => field.type), expr.index ?? "never"];
+      const extra = traversal === "types" ? expr.index : expr.additional;
+
+      return [...expr.fields.map((field) => field.type), extra ?? "never"];
     }
 
     case "array": {
@@ -161,8 +168,6 @@ function nestedTypes(expr: Extract<Expr, { kind: "array" | "object" }>) {
     }
   }
 }
-
-type Traversal = "all" | "aliases" | "types";
 
 export function references(
   expr: Expr | Enumeration,
@@ -202,7 +207,7 @@ export function references(
         return [];
       }
 
-      return nestedTypes(expr).flatMap(visit);
+      return nestedTypes(expr, traversal).flatMap(visit);
     }
 
     case "enum":
