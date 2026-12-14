@@ -1038,6 +1038,44 @@ describe("Fetch client", () => {
     });
   });
 
+  const json = "application/json";
+  const utf8 = "application/json;charset=UTF-8";
+  const version = "application/json;v=2";
+  const versionUtf8 = "application/json;v=2;charset=UTF-8";
+  const problem = 'application/problem+json;v=2; charset="utf-8"';
+
+  it.each([
+    [json, [utf8], 200, utf8],
+    ["application/problem+json;v=2", [problem], 422, problem],
+    ["application/json;v=1", [versionUtf8], 200, null],
+    [json, ["application/json;charset=latin1"], 200, null],
+    ["application/json;charset=latin1", [utf8], 200, null],
+    ["text/plain", ["text/plain;charset=UTF-8"], 200, null],
+    [json, [utf8, json], 200, json],
+    [version, [versionUtf8, version], 200, version],
+    [versionUtf8, [version, versionUtf8], 200, versionUtf8],
+  ] as const)(
+    "matches %s against %j with implicit UTF-8 only for JSON",
+    async (header, types, status, expected) => {
+      const response = new Response("42", {
+        status,
+        headers: { "Content-Type": header },
+      });
+
+      const media = types.map((type) => ({ type, validator: z.number() }));
+
+      const reply = await download(response, {
+        responses: [{ status: String(status), media }],
+      });
+
+      expect(reply.body).toMatchObject(
+        expected === null
+          ? { kind: "untyped" }
+          : { kind: "decoded", contentType: expected, data: 42 }
+      );
+    }
+  );
+
   it.each([
     ["text/plain; CHARSET=utf-8", "text/plain; charset=UTF-8"],
     ["text/plain; charset=latin1", "text/plain"],
