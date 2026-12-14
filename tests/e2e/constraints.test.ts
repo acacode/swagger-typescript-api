@@ -79,6 +79,33 @@ const cases: ConstraintCase[] = [
     invalid: "xx",
   },
   {
+    name: "a malformed excluded pattern reached through alternatives and a reference",
+    schema: {
+      ...string,
+      maxLength: 1,
+      not: { anyOf: [{ allOf: [ref("Broken")] }] },
+    },
+    models: { Broken: { pattern: "[" } },
+    valid: "x",
+    invalid: "xx",
+  },
+  {
+    name: "a recursive exclusion with an invalid pattern in example data",
+    schema: {
+      ...string,
+      not: { anyOf: [{ pattern: "^z" }, ref("Node")] },
+    },
+    models: {
+      Node: {
+        type: "object",
+        properties: { next: ref("Node") },
+        examples: [{ pattern: "[" }],
+      },
+    },
+    valid: "abc",
+    invalid: "zap",
+  },
+  {
     name: "valid constraints alongside an invalid pattern",
     schema: { ...string, enum: ["x", "xx"], pattern: "[", maxLength: 1 },
     valid: "x",
@@ -291,7 +318,7 @@ describe("generated request and response constraints", () => {
     }
   );
 
-  it("does not import plugin types used only in a negative predicate", async () => {
+  it("omits plugin types used only by validation", async () => {
     const result = await pets({
       client: false,
       source: doc({
@@ -300,6 +327,10 @@ describe("generated request and response constraints", () => {
         components: {
           schemas: {
             Name: { type: "string", not: { type: "string", format: "card" } },
+            Cards: {
+              properties: { meta: true },
+              additionalProperties: { type: "string", format: "card" },
+            },
           },
         },
       }),

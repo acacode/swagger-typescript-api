@@ -10,6 +10,45 @@ import { temporaryClientDirectory } from "../temporary.ts";
 import { execute, runExample } from "./process.ts";
 
 describe("public Zod Mini schemas (#658)", () => {
+  it("keeps directional catchall validators when a declared field widens the index to unknown", async () => {
+    const schemas = {
+      Entry: {
+        required: ["id", "password"],
+        properties: {
+          id: { type: "integer", readOnly: true },
+          password: { type: "string", writeOnly: true },
+        },
+      },
+      Entries: {
+        properties: { meta: true },
+        additionalProperties: { $ref: "#/components/schemas/Entry" },
+      },
+    };
+
+    const result = await pets({
+      source: doc({ openapi: "3.1.0", components: { schemas } }),
+    });
+
+    const cwd = await temporaryClientDirectory();
+    await writeFiles(result, { directory: cwd });
+
+    const { stdout } = await runExample(
+      cwd,
+      `
+        import assert from "node:assert/strict";
+        import { EntriesSchema, EntriesInputSchema } from "./index.ts";
+        const input = { first: { password: "p" } };
+        const output = { first: { id: 1 } };
+        assert.deepEqual(EntriesInputSchema.parse(input), input);
+        assert.deepEqual(EntriesSchema.parse(output), output);
+        assert.equal(EntriesInputSchema.safeParse(output).success, false);
+        assert.equal(EntriesSchema.safeParse(input).success, false);
+      `
+    );
+
+    expect(stdout).toBe("");
+  });
+
   it("applies sibling length constraints only to arrays and preserves converted items (#652)", async () => {
     const payload = { $ref: "#/components/schemas/Payload" };
     const bounds = { minItems: 2, maxItems: 2 };
