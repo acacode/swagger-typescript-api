@@ -1,0 +1,261 @@
+// OAS 3.0.4 and 3.1.2 Encoding Object and Appendices C–E.
+// A style field, even an explicit false, selects query expansion.
+// Tokens represent complete name=value fields, in wire order.
+type Sample =
+    | Text
+    | Blank
+    | Decimal
+    | Integer
+    | Boolean
+    | Strings
+    | Object
+    | Objects
+    | EmptyList
+    | EmptyMap
+    | NullValue
+    | Converted
+    | LostKey
+    | Missing
+
+type Content =
+    | Default
+    | Empty
+    | Headers
+    | Plain
+    | Json
+    | Vendor
+
+type Style =
+    | Absent
+    | Form
+    | Explode
+    | Compact
+    | FormExplode
+    | FormCompact
+    | Allow
+    | Forbid
+    | Pipe
+    | PipeCompact
+    | Space
+    | SpaceCompact
+    | Deep
+
+type Field =
+    | Escaped
+    | Expanded
+    | Quoted
+    | BlankText
+    | QuotedBlank
+    | Fraction
+    | Zero
+    | FalseText
+    | First
+    | Second
+    | FirstReserved
+    | SecondReserved
+    | KeyA
+    | KeyB
+    | KeyAReserved
+    | KeyBReserved
+    | DeepA
+    | DeepB
+    | CommaList
+    | CommaMap
+    | SpaceList
+    | SpaceMap
+    | PipeList
+    | PipeMap
+    | JsonList
+    | JsonMap
+    | JsonMaps
+    | Brackets
+    | Braces
+    | JsonNull
+
+type Hooks =
+    | Idle
+    | Rejected
+    | Sent
+
+struct Input {
+    sample: Sample,
+    content: Content,
+    style: Style,
+    required: Bool,
+}
+
+impl Input {
+    fn fields(self) -> Seq<Field> {
+        let json = self.style == Absent && self.content in {Json, Vendor};
+        match self.sample {
+            Text => if json {
+                [Quoted]
+            } else if self.style == Allow {
+                [Expanded]
+            } else {
+                [Escaped]
+            },
+            Blank => if json { [QuotedBlank] } else { [BlankText] },
+            Decimal => [Fraction],
+            Integer => [Zero],
+            Boolean => [FalseText],
+            Strings => match self.style {
+                Absent => if json { [JsonList] } else { [First, Second] },
+                Allow => [FirstReserved, SecondReserved],
+                Compact => [CommaList],
+                FormCompact => [CommaList],
+                Space => [SpaceList],
+                SpaceCompact => [SpaceList],
+                Pipe => [PipeList],
+                PipeCompact => [PipeList],
+                _ => [First, Second],
+            },
+            Object => match self.style {
+                Absent => [JsonMap],
+                Allow => [KeyAReserved, KeyBReserved],
+                Compact => [CommaMap],
+                FormCompact => [CommaMap],
+                Space => [SpaceMap],
+                SpaceCompact => [SpaceMap],
+                Pipe => [PipeMap],
+                PipeCompact => [PipeMap],
+                Deep => [DeepA, DeepB],
+                _ => [KeyA, KeyB],
+            },
+            // The client repeats default array items and encodes an explicit JSON array whole.
+            Objects => if json { [JsonMaps] } else { [JsonMap, Braces] },
+            EmptyList => if json { [Brackets] } else { [] },
+            EmptyMap => if self.style == Absent { [Braces] } else { [] },
+            NullValue => if json { [JsonNull] } else { [] },
+            // Both inputs serialise to {}, but only one schema requires a key.
+            Converted => [Braces],
+            LostKey => [],
+            Missing => [],
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    hooks: Hooks,
+    fields: Seq<Field>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, hooks: Idle, fields: [] }
+    }
+
+    action run(self, input: Input) -> State {
+        require self.hooks == Idle;
+        let fields = input.fields();
+        let hooks = if input.required && fields == [] { Rejected } else { Sent };
+        State { input: Some(input), hooks, fields }
+    }
+
+    action reset(self) -> State {
+        require self.hooks != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.hooks == Idle;
+                any {
+                    any sample: Sample,
+                    content in {Default, Json, Vendor} {
+                        require content == Default
+                        || !(sample in {Decimal, Integer, Boolean, Missing});
+                        self.run(Input { sample, content, style: Absent, required: true })
+                    },
+                    any sample in {Text, Strings} {
+                        self.run(Input { sample, content: Plain, style: Absent, required: true })
+                    },
+                    any content in {Empty, Headers} {
+                        self.run(Input { sample: Object, content, style: Absent, required: true })
+                    },
+                    any sample in {Strings, Object},
+                    content in {Default, Json},
+                    style: Style {
+                        require style != Absent && (style != Deep || sample == Object);
+                        self.run(Input { sample, content, style, required: true })
+                    },
+                    any style in {Form, Allow, Forbid, Compact, Explode} {
+                        self.run(Input { sample: Text, content: Vendor, style, required: true })
+                    },
+                    any sample in {Blank, Missing, EmptyList, EmptyMap, NullValue} {
+                        self.run(Input { sample, content: Default, style: Absent, required: false })
+                    },
+                    any sample in {EmptyList, EmptyMap},
+                    style in {Form, Compact},
+                    required: Bool {
+                        self.run(Input { sample, content: Json, style, required })
+                    },
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    // Client policy: validate the projected body before authorising, including toJSON changes.
+    fn presence(self) -> Bool {
+        match self.input {
+            None => self.hooks == Idle && self.fields == [],
+            Some(i) => {
+                let lost = match i.sample {
+                    EmptyList => i.style != Absent || i.content == Default,
+                    EmptyMap => i.style != Absent,
+                    NullValue => i.content == Default,
+                    _ => i.sample in {Missing, LostKey},
+                };
+                self.hooks != Idle
+                && (self.hooks == Rejected) == (lost && i.required)
+                && (self.fields == []) == lost
+            },
+        }
+    }
+
+    fn multiplicity(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let exploded = i.style in {Form, Explode, FormExplode, Allow, Forbid, Deep};
+                let repeated = (exploded && i.sample in {Strings, Object})
+                || (
+                    i.style == Absent && i.content in {Default, Plain}
+                    && i.sample in {Strings, Objects}
+                );
+                self.fields != [] ==> self.fields.len() == (if repeated { 2 } else { 1 })
+            },
+        }
+    }
+
+    fn precedence(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let json = i.style == Absent && i.content in {Json, Vendor};
+                (i.sample == Text ==> (self.fields == [Quoted]) == json)
+                && (i.sample == Strings ==> (self.fields == [JsonList]) == json)
+                && (i.sample == Object ==> (self.fields == [JsonMap]) == (i.style == Absent))
+                && (i.sample == Text ==> (self.fields == [Expanded]) == (i.style == Allow))
+            },
+        }
+    }
+}
+
+model urlencoded {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::presence,
+        State::multiplicity,
+        State::precedence,
+    ];
+    deadlock = false;
+}
