@@ -9,7 +9,7 @@ export interface Field {
   evaluated?: false;
 }
 
-export interface PropertyPattern {
+interface PropertyPattern {
   source: string;
   type: Expr;
 }
