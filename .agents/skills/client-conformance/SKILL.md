@@ -5,11 +5,11 @@ description: Check JSON Schema validation, OpenAPI parameters, multipart message
 
 # Client conformance
 
-Last checked against `d289499e23d0dc55a8d2acc36ff3867ee22e10ab`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
+Last checked against `5810287602d465583acb72af5109c935db6f490a`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff d289499e23d0dc55a8d2acc36ff3867ee22e10ab -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema-test-suite
+git diff 5810287602d465583acb72af5109c935db6f490a -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema-test-suite
 ```
 
 ## Find the relevant property
@@ -24,7 +24,7 @@ Use the [model inventory](../../../tests/README.md#check-conformance) for input 
 | `encodings`, `conditions`, `choices` | `encodingFields` in `src/assets.ts`, `schemaLayers` in `src/dialects/positions.ts`, `conditionalBranches` in `src/dialects/predicate.ts` and `formEncodings` and `multipartEncoding` in `src/dialects/encoding.ts` | A dead branch changes the available fields, an unsupported encoding is accepted or a media choice is ambiguous. Check the diagnostic code and JSON Pointer. |
 | `fields`, `branches`, `overlays`, `assertions`, `binary` | `multipartModels` and `partValues` in `src/compiler/multipart.ts`, `rawFile` and `binaryProjection` in `src/dialects/content.ts`, `wireConstraints` and `binaryMaxLength` in `src/compiler/planner.ts`, `withBinaryLimit` in `src/compiler/constraints.ts` and `checked` in `src/compiler/validators.ts` | A fallback hides an applicable declaration, a raw upload admits text, a byte limit counts characters or a repeated part becomes one JSON value. |
 | `variants`, `isolation`, `representations` | `scopedForms`, `projectionKeys` and `wireKey` in `src/compiler/multipart.ts`, `formBranch`, `requestPart` and `wireKind` in `src/runtime/fetch.ts` | A shared reference gives one field the type of another, an inactive branch changes the encoding, or a `toJSON()` result changes how many parts to send. Test both orders with `tests/property/multipart-isolation.test.ts`. |
-| `media`, `urlencoded`, `multipart`, `names` | `selectMedia`, `formContent`, `urlEncodedBody`, `appendFile`, `appendValue` and `multipartBody` in `src/runtime/fetch.ts` | The sent bytes disagree with their media type, a delimiter is escaped as data, names collide after escaping or repeated parts change order. |
+| `media`, `urlencoded`, `multipart`, `names`, `linebreaks` | `selectMedia`, `formContent`, `urlEncodedBody`, `appendFile`, `appendValue`, `textProjection`, `styledProjection`, `multipartBody` and `checkedForm` in `src/runtime/fetch.ts` | The sent bytes disagree with their media type, a separator is escaped as data, names collide after conversion or repeated parts change order. Check length limits on the supplied value, the value read during serialisation and the text after line break conversion. |
 | `exchange`, `projection`, `replies` | Generated operations in `src/emit/operations.ts` and `requestParameter`, `requestBody`, `authorizeRequest`, `readMultipart` and `decodeResponse` in `src/runtime/fetch.ts` | A changed value reaches authorisation, a response selects the wrong schema, invalid parts pass or an error loses HTTP metadata. |
 | `publication` | `fileId`, `readManifest`, `prepare`, `publish` and `writeFiles` in `src/api/writer.ts` | An interruption leaves the manifest or write report inconsistent with disk. A retry can delete a replacement file. |
 
@@ -38,7 +38,7 @@ In a new checkout, run `git submodule update --init`, `mise install` and `bun in
 
 For declarations, distinguish invalid input, undefined combinations and unsupported representations. For generated clients, use `tests/conformance/transport.ts` to check the raw URL, headers, cookie arguments, multipart metadata, bytes and order of effects. Check the expected diagnostic and, for validation failures, the Zod issue and its path. An unrelated `TypeError` must fail the test. Verify that rejected input causes no authorisation or Fetch call. Check the captured projection after conversion as well as the original input. Server behaviour and the application's final cookie encoding are outside this boundary.
 
-The 24 parameter and form models take one step per input and one to reset. A reset makes no request. The isolation test repeats 40 pairs of observations under six placements of a shared field limit. `tests/conformance/projection.ts` checks 15 first submissions and all 225 ordered pairs with one mutable input. The 201 exchange transitions cover two signed 64-bit limits, overflow, cookie credentials, two header values and three statuses. Exercise each transition with a `bigint`, a `toJSON()` result, a concrete `+json` type selected from a range, a multipart JSON field and a URL-encoded JSON field.
+The 25 parameter and form models take one step per input and one to reset. A reset makes no request. The isolation test repeats 40 pairs of observations under six placements of a shared field limit. `tests/conformance/projection.ts` checks 15 first submissions and all 225 ordered pairs with one mutable input. The 201 exchange transitions cover two signed 64-bit limits, overflow, cookie credentials, two header values and three statuses. Exercise each transition with a `bigint`, a `toJSON()` result, a concrete `+json` type selected from a range, a multipart JSON field and a URL-encoded JSON field.
 
 Run `bun run test:exhaustive` separately after changing object evaluation, publication, either observer or the trace helper.
 
