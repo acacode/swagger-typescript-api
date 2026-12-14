@@ -60,20 +60,22 @@ Ask questions in [Discussions](https://github.com/acacode/swagger-typescript-api
 
 ## Development
 
-Use the Bun version in [mise.toml](mise.toml).
+Use [mise](https://mise.jdx.dev/) to install the versions in [mise.toml](mise.toml).
 
 ```sh
 git submodule update --init
+mise install
 bun install --frozen-lockfile
 bun run lint
 bun run knip
 bun run typecheck
+mise run models
 bun run test
 bun run build
 bun run test:pack
 ```
 
-Run `bun run fix` to apply Ultracite fixes. The [test guide](tests/README.md) covers Vitest, Hegel properties, and package checks.
+Run `bun run fix` to apply Ultracite fixes. The [test guide](tests/README.md) covers model checking, conformance, property tests and package checks.
 
 Run `bun run docs` to preview the [Docs7 guides](docs/) locally. Edit [docs.json](docs/docs.json) to change the navigation.
 
