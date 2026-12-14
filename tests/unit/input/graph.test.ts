@@ -5,10 +5,24 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { generateApi } from "../../../src/index.ts";
+import type { Raw } from "../../../src/ir.ts";
 import { consumerDiagnostics } from "../../consumer.ts";
 import { success } from "../../support.ts";
 import { temporaryDirectory } from "../../temporary.ts";
 import { document, read, withReference } from "./helpers.ts";
+
+function nestedArrays(depth: number) {
+  let item: Raw = { type: "string" };
+
+  for (let level = 3; level < depth; level += 1) {
+    item = { type: "array", items: item };
+  }
+
+  return document({
+    openapi: "3.1.0",
+    components: { schemas: { Item: item } },
+  });
+}
 
 describe("document references", () => {
   it("warns once at the source of a malformed property and keeps its type unknown (#603)", async () => {
@@ -384,6 +398,15 @@ get:
     });
     await expect(read(document({ openapi: "3.2.0" }))).rejects.toMatchObject({
       code: "INPUT_DIALECT",
+    });
+  });
+
+  it("accepts 512 JSON Pointer segments and rejects the next level", async () => {
+    await expect(read(nestedArrays(512))).resolves.toMatchObject({
+      diagnostics: [],
+    });
+    await expect(read(nestedArrays(513))).rejects.toMatchObject({
+      code: "INPUT_DEPTH",
     });
   });
 
