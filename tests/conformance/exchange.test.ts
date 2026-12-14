@@ -13,6 +13,7 @@ import type {
 } from "../../src/runtime/fetch.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts } from "./transport.ts";
@@ -127,7 +128,13 @@ function amount(value: bigint) {
   return name;
 }
 
-const overflow = { code: "too_big", maximum: 9_223_372_036_854_775_807n };
+const rootBound = { origin: "bigint", inclusive: true, path: [] };
+
+const overflow = {
+  ...rootBound,
+  code: "too_big",
+  maximum: 9_223_372_036_854_775_807n,
+};
 
 function isForm(type: string) {
   return (
@@ -189,6 +196,26 @@ interface ServerReply {
   status: number;
   revision: string;
   value: bigint;
+}
+
+function responseIssues({ status, value }: ServerReply) {
+  const issues = [];
+
+  if (value > overflow.maximum) {
+    issues.push(overflow);
+  }
+
+  // The exact 200 response has no extra bound. A default response can
+  // violate both the int64 range and the schema's negative maximum.
+  if (status > 200 && status < 300 && value < 0n) {
+    issues.push({ ...rootBound, code: "too_small", minimum: 0 });
+  }
+
+  if (status >= 300 && value >= 0n) {
+    issues.push({ ...rootBound, code: "too_big", maximum: -1 });
+  }
+
+  return issues;
 }
 
 function* replies() {
@@ -277,20 +304,16 @@ async function exchanges(
         expect(error.message).toBe("Invalid request body");
         assert.instanceOf(error.cause, z.core.$ZodError);
         const path = isForm(type) ? ["payment", "amount"] : [];
-        const limit = { ...overflow, path };
 
         // The toJSON example declares int64 as the first anyOf branch.
         const issue =
           name === "toJSON"
             ? {
                 code: "invalid_union",
-                path,
-                errors: [
-                  [limit],
-                  [{ code: "invalid_type", expected: "object" }],
-                ],
+                path: [],
+                errors: [[overflow], [invalidType("object")]],
               }
-            : limit;
+            : { ...overflow, path };
 
         expect(error.cause.issues).toMatchObject([issue]);
       } else {
@@ -305,16 +328,7 @@ async function exchanges(
 
     if (reply.body.kind === "invalid") {
       assert.instanceOf(reply.body.cause, z.core.$ZodError);
-
-      const bound =
-        response.status === 201 || response.status === 299
-          ? { code: "too_small", minimum: 0 }
-          : { code: "too_big", maximum: -1 };
-
-      const issue = amount(response.value) === "Overflow" ? overflow : bound;
-      expect(reply.body.cause.issues).toContainEqual(
-        expect.objectContaining({ ...issue, path: [] })
-      );
+      expect(reply.body.cause.issues).toMatchObject(responseIssues(response));
     }
 
     const result = {
