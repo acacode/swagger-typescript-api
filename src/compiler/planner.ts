@@ -714,6 +714,22 @@ export class Planner {
       context
     );
 
+    return this.wireConstraints(type, context);
+  }
+
+  private wireConstraints(type: Expr, context: WireContext): Expr {
+    if (context.wire === "form" && context.direction === "input") {
+      const id = this.media.branches.get(context.node.id);
+
+      if (id !== undefined) {
+        return {
+          kind: "checked",
+          type,
+          constraint: { kind: "formBranch", id },
+        };
+      }
+    }
+
     return withBinaryLimit(type, binaryMaxLength(context));
   }
 

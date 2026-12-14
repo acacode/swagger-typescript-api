@@ -55,6 +55,7 @@ export type Constraint =
   | { kind: "string"; rules: StringRule[] }
   | { kind: "number"; rules: NumberRule[] }
   | { kind: "shareRequiredInt64" }
+  | { kind: "formBranch"; id: string }
   | ArrayBounds
   | { kind: "not"; schema: Expr }
   | { kind: "propertyNames"; schema: ArrayExpr }

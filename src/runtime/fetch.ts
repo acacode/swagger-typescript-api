@@ -42,7 +42,7 @@ type MultipartFields = Readonly<{
 
 export type MultipartPlan = MultipartFields &
   Readonly<{
-    branches?: readonly MultipartFields[];
+    branches?: readonly (MultipartFields & { id: string })[];
   }>;
 
 interface ParsedPart {
@@ -491,6 +491,7 @@ const evaluated = Symbol("evaluated properties");
 interface ObjectEvaluation {
   data: object;
   [evaluated]: Set<string>;
+  branches?: ReadonlySet<string>;
 }
 
 const hasEvaluation = (
@@ -506,16 +507,37 @@ function mergeEvaluations(
   }
 
   const keys = new Set<string>();
+  let branches: Set<string> | undefined;
 
   for (const projection of projections) {
     if (hasEvaluation(projection)) {
       for (const name of projection[evaluated]) {
         keys.add(name);
       }
+
+      if (projection.branches) {
+        branches ??= new Set();
+
+        for (const id of projection.branches) {
+          branches.add(id);
+        }
+      }
     }
   }
 
-  return { data, [evaluated]: keys };
+  return { data, [evaluated]: keys, ...(branches && { branches }) };
+}
+
+/** Record which form branch succeeded during this parse. @public */
+export function formBranch(schema: z.ZodMiniType, id: string) {
+  return z.pipe(
+    schema,
+    z.transform((result) =>
+      hasEvaluation(result)
+        ? { ...result, branches: new Set(result.branches).add(id) }
+        : result
+    )
+  );
 }
 
 /** @public */
@@ -597,7 +619,11 @@ export function unevaluatedProperties(
       }
     }
 
-    return { data, [evaluated]: new Set(names) };
+    return {
+      ...(hasEvaluation(result) && result),
+      data,
+      [evaluated]: new Set(names),
+    };
   });
 }
 
@@ -1881,38 +1907,45 @@ function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
 function requestParts(
   plan: MultipartPlan,
   [name, value]: WireField,
-  keys: ReadonlySet<string> | undefined
+  active: ReadonlySet<string> | undefined
 ) {
   const fixed = partFor(plan, name);
+  const choices = fixed ? [fixed] : [];
 
-  const choices = plan.branches
-    ?.map((branch) => partFor(branch, name))
-    .filter((part) => part !== undefined);
-
-  if (!choices || choices.length === 0) {
-    return fixed ? [fixed] : [];
+  if (!plan.branches) {
+    return choices;
   }
 
-  if (fixed) {
-    choices.push(fixed);
+  const inactive: Part[] = [];
+
+  for (const branch of plan.branches) {
+    if (active?.has(branch.id) === true) {
+      const part = partFor(branch, name);
+
+      if (part) {
+        choices.push(part);
+      }
+    } else {
+      const named = ownValue(branch.fields, name);
+
+      if (named) {
+        inactive.push(named);
+      }
+    }
   }
 
   const repeated = Array.isArray(value);
   const compatible = (part: Part) => (part.repeated === true) === repeated;
 
-  const explicit = choices.filter(
+  // Encoding Objects apply by field name, even when the only declaration
+  // is in an inactive branch. Implicit defaults need a successful match.
+  const explicit = [...choices, ...inactive].filter(
     (part) => part.style !== undefined || part.contentTypes !== undefined
   );
 
-  // An Encoding Object is attached to the property name across branches.
   const selected = explicit.find(compatible) ?? explicit[0];
 
-  if (selected) {
-    return [{ ...selected, repeated }];
-  }
-
-  // Inactive declarations do not give untyped extra keys a representation.
-  return keys?.has(name) === true ? choices.filter(compatible) : [];
+  return selected ? [{ ...selected, repeated }] : choices.filter(compatible);
 }
 
 // OAS 3.1.2 Encoding Object. The validated value determines the implicit
@@ -2005,7 +2038,7 @@ function appendStyled(
 function multipartBody(
   plan: MultipartPlan,
   fields: WireField[],
-  keys: ReadonlySet<string> | undefined
+  active: ReadonlySet<string> | undefined
 ) {
   const form = new FormData();
   const projected: WireField[] = [];
@@ -2033,7 +2066,7 @@ function multipartBody(
       continue;
     }
 
-    const choices = requestParts(plan, field, keys);
+    const choices = requestParts(plan, field, active);
     const [part] = choices;
 
     if (part?.style !== undefined) {
@@ -2279,9 +2312,9 @@ function validateBody(
   const result = validator?.safeParse(input, jsonErrors);
   validateInput(result, requestBodyLabel);
 
-  const keys = hasEvaluation(result?.data) ? result.data[evaluated] : undefined;
+  const active = hasEvaluation(result?.data) ? result.data.branches : undefined;
 
-  return { fields, keys };
+  return { fields, active };
 }
 
 const requestBody = (
@@ -2304,7 +2337,7 @@ const requestBody = (
     media: { validator, form, urlEncoded },
   } = selected;
 
-  const { fields, keys } = validateBody(body, selected.media);
+  const { fields, active } = validateBody(body, selected.media);
   const encoded = encodedBody(body, selected);
 
   if (encoded) {
@@ -2344,7 +2377,7 @@ const requestBody = (
       type: null,
       parameters: separator === -1 ? "" : type.slice(separator),
       body: checkedForm(
-        multipartBody(form, fields ?? Object.entries(body), keys)
+        multipartBody(form, fields ?? Object.entries(body), active)
       ),
     };
   }
