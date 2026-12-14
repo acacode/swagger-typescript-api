@@ -505,7 +505,7 @@ function mergeEvaluations(
   data: DecodedBody["data"],
   projections: DecodedBody["data"][]
 ) {
-  if (!validation.collectProperties || !isRecord(data)) {
+  if (!validation.collectProperties || !isJsonObject(data)) {
     return data;
   }
 
