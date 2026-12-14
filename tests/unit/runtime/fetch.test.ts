@@ -376,6 +376,82 @@ describe("Fetch client", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it.each(["body", "query"])(
+    "checks both the supplied and serialised JSON %s before authorisation",
+    async (location) => {
+      const validator = z.object({ id: z.number() });
+
+      const plan: RequestPlan = {
+        ...operation,
+        method: "post",
+        security: [{ key: [] }],
+        parameters: [
+          {
+            in: "query",
+            name: "filter",
+            required: false,
+            encoding: "json",
+            validator,
+          },
+        ],
+        body: {
+          required: false,
+          media: [{ type: "application/json", validator }],
+        },
+      };
+
+      const input = (value: Parameters<typeof request>[2]["body"]) =>
+        location === "body" ? { body: value } : { query: { filter: value } };
+
+      const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>(() => ({
+        key: { headers: { token: "ok" } },
+      }));
+
+      const fetch = vi.fn<typeof globalThis.fetch>(
+        usingFetch(() => new Response())
+      );
+
+      let reads = 0;
+
+      for (const value of [
+        { id: 1, toJSON: () => ({}) },
+        { id: 1, toJSON: vi.fn<() => void>() },
+        { id: "bad", toJSON: () => ({ id: 1 }) },
+        {
+          get id() {
+            reads += 1;
+
+            return reads === 1 ? 1 : "bad";
+          },
+        },
+      ]) {
+        await expect(
+          request({ authorize, fetch }, plan, input(value))
+        ).rejects.toThrow(TypeError);
+      }
+
+      expect(authorize).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+
+      const toJSON = vi.fn<() => { id: number; extra: bigint }>(() => ({
+        id: 2,
+        extra: 9_223_372_036_854_775_807n,
+      }));
+
+      const message = await capture(plan, input({ id: 1, toJSON }), {
+        authorize,
+      });
+
+      const sent =
+        location === "body"
+          ? await message.text()
+          : new URL(message.url).searchParams.get("filter");
+
+      expect(sent).toBe('{"id":2,"extra":9223372036854775807}');
+      expect(toJSON).toHaveBeenCalledOnce();
+    }
+  );
+
   it("keeps additional object properties on the wire after validation", async () => {
     const validator = z.object({ id: z.number() });
     const value = { id: 1, extra: true };
