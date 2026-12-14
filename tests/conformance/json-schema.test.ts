@@ -49,7 +49,6 @@ const exampleCounts = {
   unevaluatedProperties: 131,
 };
 
-// Classify the selectors in the pinned files. A new selector needs review.
 const draft2020 = z
   .union([
     z.enum(["3", "4", "6", "7", "2019", "2020", "=2020"]).transform(() => true),

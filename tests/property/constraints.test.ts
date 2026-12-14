@@ -37,7 +37,6 @@ describe("JSON Schema number constraints", () => {
       const exponent = tc.draw(gs.integers({ minValue: -20, maxValue: 300 }));
       const x = Number(`${coefficient}e${exponent}`);
 
-      // Powers of ten cannot introduce a factor of three.
       expect(ModelSchema.safeParse({ x }).success).toBe(coefficient % 3 === 0);
     })
       .settings({ testCases: 100 })
