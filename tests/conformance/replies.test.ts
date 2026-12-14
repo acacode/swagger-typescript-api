@@ -1,0 +1,264 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { assert, describe, expect, it, vi } from "vitest";
+
+import { writeFiles } from "../../src/index.ts";
+import type {
+  ClientOptions,
+  Decoded,
+  HttpCase,
+} from "../../src/runtime/fetch.ts";
+import { doc, pets } from "../support.ts";
+import { temporaryClientDirectory } from "../temporary.ts";
+import { checkAllTransitions } from "./trace.ts";
+import type { Observation } from "./trace.ts";
+
+const media = "multipart/form-data";
+
+function api(openapi: string) {
+  const file = openapi === "3.0.4" ? { type: "string", format: "binary" } : {};
+
+  const meta = {
+    type: "object",
+    properties: { id: { type: "integer" } },
+    required: ["id"],
+  };
+
+  const text = { type: "string" };
+  const list = { type: "array", items: text };
+
+  function response(v: typeof text, required: boolean) {
+    const schema = {
+      type: "object",
+      properties: { v, meta, file },
+      required: required ? ["v", "meta", "file"] : ["meta", "file"],
+    };
+
+    return { description: "Reply", content: { [media]: { schema } } };
+  }
+
+  // A malformed exact match must never fall through to a more permissive branch.
+  const responses = {
+    200: response(text, true),
+    "2XX": response(list, false),
+    422: response(list, true),
+    default: response(text, false),
+  };
+
+  return doc({
+    openapi,
+    info: { title: "Replies", version: "1" },
+    paths: { "/files": { get: { operationId: "read", responses } } },
+  });
+}
+
+// Literal MIME fragments keep the wire encoding independent of FormData.
+// The same name can occur on either side of unrelated JSON and file parts.
+const values = {
+  Missing: "",
+  Plain: "--A:b\r\nContent-Disposition: form-data; name=v\r\n\r\nfalse\r\n",
+  Latin:
+    '--A:b\r\nContent-Disposition: form-data; name="v"\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\né\r\n',
+};
+
+const siblings =
+  '--A:b\r\nContent-Disposition: form-data; name="meta"\r\nContent-Type: application/vnd.test+json\r\n\r\n{"id":7}\r\n' +
+  '--A:b\r\nContent-Disposition: form-data; name="file"; filename="a;b.bin"\r\nContent-Type: application/octet-stream\r\n\r\n\u0000\u00FF\r\n';
+
+const end = "--A:b--\r\n";
+const contentType = `${media}; boundary="A:b"`;
+
+// RFC 2046 §5.1.1 permits a colon inside a quoted boundary. A matching
+// delimiter in the body alone cannot make the header valid.
+function* messages() {
+  for (const [first, left] of Object.entries(values)) {
+    for (const [last, right] of Object.entries(values)) {
+      yield {
+        first,
+        last,
+        variant: "Original",
+        type: contentType,
+        wire: left + siblings + right + end,
+      };
+    }
+  }
+
+  const wire = siblings + values.Latin + end;
+  const name = 'form-data; name="v"';
+  const latin = "iso-8859-1";
+
+  // MIME parameter names are case-insensitive (RFC 2045 §5.1).
+  // Rejecting duplicate parameters is a client choice to avoid ambiguity.
+  const changes = {
+    UpperCase: wire.replace(name, 'FORM-DATA; NAME="v"'),
+    UpperFilename: wire.replace("filename=", "FILENAME="),
+    NoName: wire.replace(name, "form-data"),
+    WrongDisposition: wire.replace(name, 'attachment; name="v"'),
+    BrokenQuote: wire.replace(name, 'form-data; name="v'),
+    DuplicateName: wire.replace(name, 'form-data; name=x; name="v"'),
+    EmptyBoundary: wire.replaceAll("A:b", ""),
+    BadBoundary: wire.replaceAll("A:b", "A@b"),
+    UnquotedBoundary: wire,
+    DuplicateBoundary: wire,
+    MissingBoundary: wire,
+    Truncated: wire.slice(0, -end.length),
+    Transfer: wire.replace(
+      name,
+      `${name}\r\nContent-Transfer-Encoding: binary`
+    ),
+    BadText: wire.replace(latin, "utf-8"),
+    UnknownCharset: wire.replace(latin, "unsupported"),
+    WrongMedia: wire.replace("text/plain", "application/xml"),
+    BrokenJson: wire.replace('{"id":7}', "{"),
+    WrongSchema: wire.replace('{"id":7}', '{"id":"7"}'),
+    OtherMedia: wire,
+  };
+
+  const types = new Map([
+    ["EmptyBoundary", contentType.replace("A:b", "")],
+    ["DuplicateBoundary", `${media}; boundary=x; boundary="A:b"`],
+    ["BadBoundary", contentType.replace("A:b", "A@b")],
+    ["UnquotedBoundary", `${media}; boundary=A:b`],
+    ["MissingBoundary", media],
+    ["OtherMedia", contentType.replace(media, "multipart/mixed")],
+  ]);
+
+  for (const [variant, body] of Object.entries(changes)) {
+    yield {
+      first: "Missing",
+      last: "Latin",
+      variant,
+      type: types.get(variant) ?? contentType,
+      wire: body,
+    };
+  }
+}
+
+interface Fields {
+  v?: string | string[];
+  file: File;
+  meta: object;
+}
+
+type Reply = HttpCase<string, number, Decoded<string, Fields>>;
+
+type CreateClient = (options: ClientOptions) => {
+  files: { read(): Promise<Reply> };
+};
+
+const tokens = new Map([
+  ["false", "Plain"],
+  ["é", "Latin"],
+]);
+
+function token(value: string) {
+  const result = tokens.get(value);
+  assert.isDefined(result, value);
+
+  return result;
+}
+
+async function observe(body: Reply["body"], bytes: Buffer) {
+  if (body.kind === "invalid") {
+    assert.isDefined(body.cause);
+    assert.notProperty(body, "data");
+
+    return "Invalid";
+  }
+
+  if (body.kind === "untyped") {
+    assert.instanceOf(body.data, Blob);
+    assert.deepEqual(Buffer.from(await body.data.bytes()), bytes);
+
+    return "Untyped";
+  }
+
+  assert.strictEqual(body.contentType, media);
+  const { file, meta, ...rest } = body.data;
+  expect(meta).toStrictEqual({ id: 7 });
+  assert.instanceOf(file, File);
+  assert.strictEqual(file.name, "a;b.bin");
+  assert.strictEqual(file.type, "application/octet-stream");
+  expect([...(await file.bytes())]).toStrictEqual([0, 255]);
+
+  if (!Object.hasOwn(rest, "v")) {
+    assert.deepEqual(rest, {});
+
+    return "Omitted";
+  }
+
+  expect(Object.keys(rest)).toStrictEqual(["v"]);
+  assert.isDefined(rest.v);
+
+  return Array.isArray(rest.v)
+    ? { Array: rest.v.map(token) }
+    : { Scalar: token(rest.v) };
+}
+
+const initial = {
+  input: "None",
+  status: 0,
+  ok: false,
+  branch: "Idle",
+  body: "Pending",
+};
+
+describe("typed multipart replies", () => {
+  it.each(["3.0.4", "3.1.2"])(
+    "checks all response branches in OpenAPI %s",
+    async (openapi) => {
+      const directory = await temporaryClientDirectory();
+      await writeFiles(await pets({ source: api(openapi) }), { directory });
+
+      const { createClient } = await vi.importActual<{
+        createClient: CreateClient;
+      }>(pathToFileURL(join(directory, "index.ts")).href);
+
+      let response: Response;
+
+      const client = createClient({
+        baseUrl: "https://wire.test",
+        async fetch() {
+          return await Promise.resolve(response);
+        },
+      });
+
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
+
+      for (const status of [200, 201, 422, 503]) {
+        for (const { first, last, variant, type, wire } of messages()) {
+          const input = { status, first, last, variant };
+          const bytes = Buffer.from(wire, "latin1");
+
+          const headers = {
+            "Content-Type": type,
+            "X-Revision": String(trace.length),
+          };
+
+          response = new Response(bytes, { status, headers });
+          const reply = await client.files.read();
+          expect([...reply.headers]).toStrictEqual([...new Headers(headers)]);
+
+          const state = {
+            input: { Some: input },
+            status: reply.status,
+            ok: reply.ok,
+            branch: `Status${reply.match}`,
+            body: await observe(reply.body, bytes),
+          };
+
+          trace.push(
+            { action: "receive", args: [input], state },
+            { action: "reset", args: [], state: initial }
+          );
+        }
+      }
+
+      expect(trace).toHaveLength(1 + 2 * 112);
+      await expect(checkAllTransitions("replies", trace)).resolves.toBe(224);
+    }
+  );
+});
