@@ -443,6 +443,56 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     }
   });
 
+  it.each(["alone", "first", "last"] as const)(
+    "keeps an independent file alternative when the operation is %s",
+    async (order) => {
+      const base = { type: "object", required: ["x"] };
+      const text = { properties: { x: { type: "string" } } };
+      const ref = { $ref: "#Limits" };
+      const limit = { $anchor: "Limits", properties: { x: { maxLength: 2 } } };
+      const joined = operation({ ...base, ...text, allOf: [ref] });
+
+      const choice = operation({
+        ...base,
+        $defs: { limit },
+        anyOf: [ref, text],
+      });
+
+      const plans = {
+        alone: [choice],
+        first: [choice, joined],
+        last: [joined, choice],
+      }[order];
+
+      const send = await transport("3.1.2", plans);
+
+      for (const [index, plan] of plans.entries()) {
+        const submit = async (x: string | Blob) =>
+          await send(index, { body: { x } });
+
+        const { request } = await submit("hi");
+        assert.isDefined(request);
+        const fields = await parts(request);
+        expect(fields.map(observe)).toStrictEqual(["Plain"]);
+        await expect(submit(file)).resolves.toStrictEqual({ hooks: "" });
+
+        for (const x of ["long", new Blob(["hi"])]) {
+          const result = await submit(x);
+
+          const entries = result.request ? await parts(result.request) : [];
+
+          const field =
+            x instanceof Blob ? ["hi", "blob"] : ["long", undefined];
+
+          expect(result.hooks).toBe(plan === joined ? "" : "authorize,fetch");
+          expect(
+            entries.map(({ text: value, filename }) => [value, filename])
+          ).toStrictEqual(plan === joined ? [] : [field]);
+        }
+      }
+    }
+  );
+
   it("keeps the raw default for other keys matched by a shared limit", async () => {
     const schema = {
       type: "object",
