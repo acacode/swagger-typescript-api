@@ -7,18 +7,19 @@ import { temporaryDirectory } from "../temporary.ts";
 import { objectCases, observe } from "./objects.ts";
 import { checkAllStates, checkTrace, modelReport } from "./trace.ts";
 
-describe("Trace coverage", () => {
-  it("requires an implementation test for every finite model", async () => {
-    const files = await readdir("spec", { recursive: true });
-    const models = files.filter((file) => file.endsWith(".spock"));
-    const tests = await readdir("tests/conformance");
-    expect(models.length).toBeGreaterThan(0);
+describe("Trace coverage", async () => {
+  const files = await readdir("spec", { recursive: true });
+  const models = files.filter((file) => file.endsWith(".spock"));
+  const tests = await readdir("tests/conformance");
 
-    for (const file of models) {
-      const name = file.slice(0, -".spock".length);
-      expect(tests).toContain(`${name}.test.ts`);
-      await modelReport(name);
-    }
+  if (models.length === 0) {
+    throw new Error("No Spock models found in spec");
+  }
+
+  it.each(models)("requires a finite model and test for %s", async (file) => {
+    const name = file.slice(0, -".spock".length);
+    expect(tests).toContain(`${name}.test.ts`);
+    await modelReport(name);
   });
 
   it("rejects a run without any traces", async () => {
