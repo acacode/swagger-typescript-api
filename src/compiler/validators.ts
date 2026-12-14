@@ -1,6 +1,6 @@
 import { isNumber, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, Media, NodeRef } from "../ir.ts";
-import { decimalRatio } from "../runtime/fetch.ts";
+import { jsonDecimalRatio } from "../runtime/fetch.ts";
 import type { Binding, Bindings } from "./names.ts";
 import { allocate, sortedEntries } from "./names.ts";
 import type { NumberRule, StringRule, Expr, Enumeration } from "./types.ts";
@@ -79,7 +79,7 @@ function constant(value: JsonValue): string {
 // An integer is a multiple of a fraction iff it is a multiple of the
 // numerator of that fraction in lowest terms.
 function integerDivisor(value: number) {
-  const ratio = decimalRatio(value);
+  const ratio = jsonDecimalRatio(value);
   let { numerator: divisor, denominator } = ratio;
 
   while (denominator) {
@@ -196,8 +196,8 @@ function checked(
 ) {
   const { constraint, type } = expr;
 
-  if (constraint.kind === "dynamicIntersection") {
-    return `dynamicIntersection(${emit(type)})`;
+  if (constraint.kind === "shareRequiredInt64") {
+    return `shareRequiredInt64(${emit(type)})`;
   }
 
   if (constraint.kind === "propertyNames") {
@@ -226,7 +226,7 @@ function checked(
   if (constraint.kind === "not") {
     const excluded = reference(constraint.schema);
 
-    return `z.pipe(z.unknown().check(z.refine(value => isProbe(value) || !${excluded}.safeParse(JsonNumber.token(value)).success)), ${emit(type)})`;
+    return `z.pipe(z.unknown().check(z.refine(value => isInt64Probe(value) || !${excluded}.safeParse(JsonNumber.token(value)).success)), ${emit(type)})`;
   }
 
   if (type === "unknown") {

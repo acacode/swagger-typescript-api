@@ -273,11 +273,11 @@ export function remainingProperties(base: Expr, context: Context): Expr {
   const { schema, graph, node } = context;
 
   const type: Expr =
-    context.rules?.dynamicRoot === node.id
+    context.rules?.sharedInt64Root === node.id
       ? {
           kind: "checked",
           type: base,
-          constraint: { kind: "dynamicIntersection" },
+          constraint: { kind: "shareRequiredInt64" },
         }
       : base;
 

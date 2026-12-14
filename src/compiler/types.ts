@@ -53,7 +53,7 @@ export interface NumberRule {
 export type Constraint =
   | { kind: "string"; rules: StringRule[] }
   | { kind: "number"; rules: NumberRule[] }
-  | { kind: "dynamicIntersection" }
+  | { kind: "shareRequiredInt64" }
   | ArrayBounds
   | { kind: "not"; schema: Expr }
   | { kind: "propertyNames"; schema: ArrayExpr }

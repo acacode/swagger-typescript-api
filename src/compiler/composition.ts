@@ -98,7 +98,7 @@ export interface Composition {
   key: string;
   sharedTargets: Set<string>;
   int64: boolean;
-  dynamicRoot?: string;
+  sharedInt64Root?: string;
   projectKeys: boolean;
   container: "array" | "object" | "mixed" | undefined;
   declared: Set<string>;
@@ -442,7 +442,7 @@ export function sharedScope(
           continue;
         }
 
-        initial.dynamicRoot = roots[0].id;
+        initial.sharedInt64Root = roots[0].id;
       }
 
       parent.children.set(position, child);

@@ -191,8 +191,7 @@ function parseValue<T>(
 
 const validation = { int64: false, collectProperties: false };
 
-// Use the decimal that JSON would emit for each finite number.
-export function decimalRatio(value: number) {
+export function jsonDecimalRatio(value: number) {
   const [decimal = "", exponent = "0"] = String(value).split("e");
   const [whole = "", fraction = ""] = decimal.split(".");
   const power = Number(exponent) - fraction.length;
@@ -204,10 +203,10 @@ export function decimalRatio(value: number) {
 }
 
 export function multipleOf(divisor: number) {
-  const step = decimalRatio(divisor);
+  const step = jsonDecimalRatio(divisor);
 
   return z.check<number>(({ value, issues }) => {
-    const { numerator, denominator } = decimalRatio(value);
+    const { numerator, denominator } = jsonDecimalRatio(value);
     const scaledValue = numerator * step.denominator;
     const scaledDivisor = denominator * step.numerator;
 
@@ -223,11 +222,10 @@ export function multipleOf(divisor: number) {
   });
 }
 
-// Only unconditional validators can establish an int64 for a sibling schema.
-const probing = new WeakSet<object>();
+const int64Probes = new WeakSet<object>();
 
-const isProbe = (value: DecodedBody["data"]) =>
-  (Array.isArray(value) || isRecord(value)) && probing.has(value);
+const isInt64Probe = (value: DecodedBody["data"]) =>
+  (Array.isArray(value) || isRecord(value)) && int64Probes.has(value);
 
 // Keep the token until validation determines whether this field is an int64.
 class JsonNumber {
@@ -239,7 +237,7 @@ class JsonNumber {
     const token = JsonNumber.copy(value, probe);
 
     if (probe && token !== value && (Array.isArray(token) || isRecord(token))) {
-      probing.add(token);
+      int64Probes.add(token);
     }
 
     return token;
@@ -297,7 +295,7 @@ class JsonNumber {
     );
 
     return z.transform((value, context) => {
-      if (isProbe(value)) {
+      if (isInt64Probe(value)) {
         return value;
       }
 
@@ -326,7 +324,9 @@ class JsonNumber {
 
       const number = JsonNumber.number(value);
 
-      return isProbe(value) ? number : parseValue(ordinary, number, context);
+      return isInt64Probe(value)
+        ? number
+        : parseValue(ordinary, number, context);
     });
   }
 
@@ -554,7 +554,7 @@ export function propertyNames(schema: z.ZodMiniType) {
 /** @public */
 export function dependentSchema(name: string, schema: z.ZodMiniType) {
   return z.transform((value, context) =>
-    isJsonObject(value) && !isProbe(value) && Object.hasOwn(value, name)
+    isJsonObject(value) && !isInt64Probe(value) && Object.hasOwn(value, name)
       ? parseValue(schema, value, context)
       : value
   );
@@ -568,7 +568,7 @@ export function unevaluatedProperties(
   return z.transform((value, context) => {
     const result = parseValue(schema, value, context);
 
-    if (context.issues.length || !isJsonObject(value) || isProbe(value)) {
+    if (context.issues.length || !isJsonObject(value) || isInt64Probe(value)) {
       return result;
     }
 
@@ -661,16 +661,14 @@ function decodedData(
   return data;
 }
 
-// Discover which positions are converted by a mandatory int64 schema,
-// then check every overlapping rule against the exact integer at that position.
-function dynamicIntersection(schema: z.ZodMiniType) {
+function shareRequiredInt64(schema: z.ZodMiniType) {
   if (!validation.int64) {
     return schema;
   }
 
   return z.pipe(
     z.transform((value) => {
-      if (isProbe(value)) {
+      if (isInt64Probe(value)) {
         return value;
       }
 
@@ -697,7 +695,7 @@ export function conditionalSchema(
   otherwise: z.ZodMiniType
 ) {
   return z.transform((value, context) => {
-    if (isProbe(value)) {
+    if (isInt64Probe(value)) {
       return value;
     }
 
@@ -759,7 +757,7 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
   );
 
   return z.transform((value, context) => {
-    if (isProbe(value)) {
+    if (isInt64Probe(value)) {
       return value;
     }
 
@@ -890,7 +888,7 @@ export function allOfSchema(...schemas: z.ZodMiniType[]) {
     }
 
     const conflicts =
-      schemas.length > 1 && validation.int64 && !isProbe(value)
+      schemas.length > 1 && validation.int64 && !isInt64Probe(value)
         ? new Set<number>()
         : undefined;
 
@@ -1014,7 +1012,7 @@ export function patternProperties(
 
       const check =
         matches.length > 1
-          ? dynamicIntersection(allOfSchema(...matches))
+          ? shareRequiredInt64(allOfSchema(...matches))
           : (matches[0] ?? additional);
 
       if (check) {
