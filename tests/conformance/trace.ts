@@ -32,18 +32,18 @@ export async function checkTrace(name: string, events: readonly Observation[]) {
   const spec = `spec/${name}.spock`;
   const lines = events.map((event) => JSON.stringify(event));
 
-  // Spock permits partial observations. Require a complete state at every
-  // step, even when a field has already been observed earlier in the trace.
+  // Spock treats null as a wildcard. Its field coverage is per trace.
   const { stdout } = await execute("spock", ["types", spec]);
   const consumer = join(directory, "trace.ts");
 
   await writeFile(
     consumer,
     `${stdout}
+type Concrete<T> = T extends object ? { [K in keyof T]: Concrete<T[K]> } : NonNullable<T>;
 type Frame = { [K in ActionName]: { action: K; args: ActionArgs[K]; state: State } }[ActionName];
 [
 ${lines.join(",\n")}
-] satisfies Frame[];
+] satisfies Concrete<Frame>[];
 `
   );
 
