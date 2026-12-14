@@ -122,12 +122,12 @@ describe("Response representations", () => {
     async (reference, binaryFirst) => {
       const text = { type: "string", minLength: 3 };
       const schema = reference ? { $ref: "#/definitions/Text" } : text;
-      const consumes = ["application/json", "text/plain"];
+      const textTypes = ["application/json", "text/plain"];
       const bytes = "application/octet-stream";
 
       const produces = binaryFirst
-        ? [bytes, ...consumes]
-        : [...consumes, bytes];
+        ? [bytes, ...textTypes]
+        : [...textTypes, bytes];
 
       const source = doc({
         swagger: "2.0",
@@ -136,7 +136,7 @@ describe("Response representations", () => {
           "/reports": {
             post: {
               operationId: "exchange",
-              consumes,
+              consumes: produces,
               produces,
               parameters: [
                 { name: "value", in: "body", required: true, schema },
@@ -172,7 +172,9 @@ describe("Response representations", () => {
             assert.deepEqual(body, { kind: "decoded", contentType, data: "report" });
           }
           const input = { contentType: "text/plain", body: "value" };
-          const { body } = await exchange(input);
+          const raw = { contentType: "application/octet-stream", body: new Blob([bytes]) };
+          await assert.rejects(exchange({ ...raw, body: "value" }), /Invalid request body/);
+          const { body } = await exchange(raw);
           assert.equal(body.kind, "decoded");
           assert.deepEqual(await body.data.arrayBuffer(), bytes.buffer);
           console.log((await exchange(input)).body.kind);
@@ -182,6 +184,69 @@ describe("Response representations", () => {
       expect(stdout.trim()).toBe("invalid");
     }
   );
+
+  it("uses Blob for unformatted OpenAPI 3.0 uploads and raw array responses", async () => {
+    const type = "application/octet-stream";
+
+    const source = doc({
+      openapi: "3.0.4",
+      components: {
+        schemas: { Values: { type: "array", items: { type: "integer" } } },
+      },
+      paths: {
+        "/reports": {
+          post: {
+            operationId: "exchange",
+            requestBody: {
+              required: true,
+              content: { [type]: { schema: { type: "string" } } },
+            },
+            responses: {
+              "200": {
+                description: "Report",
+                content: {
+                  [type]: { schema: { $ref: "#/components/schemas/Values" } },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const result = await pets({ source });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+          type Input = Assert<Equal<api.ExchangeInput["body"], Blob>>;
+          type Values = Assert<Equal<api.Values, number[]>>;
+          function decode({ body }: api.ExchangeResult) {
+            if (body.kind === "decoded") body.data satisfies Blob;
+          }
+        `
+      )
+    ).resolves.toStrictEqual([]);
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+    await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+        import { createClient } from "./index.ts";
+        const { exchange } = createClient({
+          baseUrl: "https://reports.example",
+          fetch: async request => new Response(await request.arrayBuffer(), { headers: request.headers }),
+        }).reports;
+        const bytes = Uint8Array.of(0, 255, 26);
+        await assert.rejects(exchange({ body: "value" }), /Invalid request body/);
+        const { body } = await exchange({ body: new Blob([bytes]) });
+        assert.equal(body.kind, "decoded");
+        assert.deepEqual(await body.data.arrayBuffer(), bytes.buffer);
+      `
+    );
+  });
 
   it("uses a shared binary string as JSON text and as a raw file in OpenAPI 3.1", async () => {
     const value = { $ref: "#/components/schemas/BinaryText" };
@@ -286,8 +351,10 @@ describe("Response representations", () => {
   it.each([
     { ...binary, not: {} },
     { ...binary, allOf: [false] },
-    object,
-    inherited,
+    { allOf: [binary, object] },
+    { allOf: [binary, inherited] },
+    { not: {} },
+    false,
   ])("rejects raw requests and responses for %j", async (schema) => {
     const { exchange, fetch } = await rawExchange(schema);
 
@@ -298,6 +365,38 @@ describe("Response representations", () => {
     const { body } = await exchange({});
     expect(body.kind).toBe("invalid");
   });
+
+  it.each([
+    object,
+    inherited,
+    { type: "integer" },
+    { type: "array", items: object },
+  ])(
+    "preserves raw responses without allowing Blob as an OpenAPI 3.1 %j input",
+    async (schema) => {
+      const { exchange, fetch } = await rawExchange(schema);
+      await expect(exchange({ body: new Blob() })).rejects.toThrow(
+        "Invalid request body"
+      );
+      expect(fetch).not.toHaveBeenCalled();
+
+      const bytes = Uint8Array.of(0, 255, 26);
+      fetch.mockResolvedValueOnce(
+        new Response(bytes, {
+          headers: { "Content-Type": "application/octet-stream" },
+        })
+      );
+      const { body } = await exchange({});
+
+      if (body.kind !== "decoded" || !(body.data instanceof Blob)) {
+        throw new Error("Expected file bytes");
+      }
+
+      await expect(body.data.arrayBuffer()).resolves.toStrictEqual(
+        bytes.buffer
+      );
+    }
+  );
 
   it.each([
     { oneOf: [binary, object] },
