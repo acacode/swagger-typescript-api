@@ -683,6 +683,60 @@ describe("Fetch client", () => {
     expect(validate).toHaveBeenCalledOnce();
   });
 
+  it("retains UTF-8 field names and filenames from Fetch", async () => {
+    const body = new FormData();
+    body.set("画像", new File(["bytes"], "日本語💯.txt"));
+    const type = "multipart/form-data";
+
+    const form = {
+      parse: parseMultipartStream,
+      fields: { 画像: { kind: "binary" } },
+    } as const;
+
+    const reply = await download(new Response(body), {
+      responses: [{ status: "200", media: [{ type, form }] }],
+    });
+
+    expect(reply.body).toMatchObject({
+      kind: "decoded",
+      data: { 画像: { name: "日本語💯.txt" } },
+    });
+  });
+
+  it.each([
+    ["filename=Raw%2FFile.bin", "Raw%2FFile.bin"],
+    ['filename="folder/画像;v1.png"', "画像;v1.png"],
+    [String.raw`filename="folder\\a\"b.txt"`, 'a"b.txt'],
+    ["filename=given.bin; filename*=UTF-8''other.bin", "given.bin"],
+    ["filename*=UTF-8''other.bin", undefined],
+  ])("reads a form-data filename from %s", async (parameter, expected) => {
+    const type = "multipart/form-data";
+
+    const form = {
+      parse: parseMultipartStream,
+      fields: { file: { kind: "binary" } },
+    } as const;
+
+    const reply = await download(
+      new Response(
+        `--b\r\nContent-Disposition: form-data; name=file; ${parameter}\r\n\r\nbytes\r\n--b--\r\n`,
+        { headers: { "Content-Type": `${type}; boundary=b;` } }
+      ),
+      { responses: [{ status: "200", media: [{ type, form }] }] }
+    );
+
+    if (reply.body.kind !== "decoded") {
+      throw new Error("Expected a decoded binary part");
+    }
+
+    const { file } = z
+      .object({ file: z.instanceof(Blob) })
+      .parse(reply.body.data);
+
+    expect(file instanceof File ? file.name : undefined).toBe(expected);
+    await expect(file.text()).resolves.toBe("bytes");
+  });
+
   it.each([
     "duplicate",
     "array",
