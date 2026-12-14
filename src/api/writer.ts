@@ -160,21 +160,26 @@ async function readManifest(directory: string) {
 
   for (const [path, hashes] of pending) {
     const alias = previous.get(pathKey(path));
-    const existing = await inspect(directory, path, alias);
-
-    if (!existing) {
-      owned.delete(path);
-      continue;
-    }
+    let actual = path;
+    let existing = await inspect(directory, path, alias);
 
     if (alias !== undefined) {
       owned.delete(alias);
+
+      if (!existing && alias !== path) {
+        actual = alias;
+        existing = await inspect(directory, alias);
+      }
+    }
+
+    if (!existing) {
+      continue;
     }
 
     const expected = hashes[existing.id];
 
     if (expected !== undefined) {
-      owned.set(path, expected);
+      owned.set(actual, expected);
     }
   }
 
@@ -188,7 +193,7 @@ async function prepare(
   clean: boolean
 ) {
   const owned = await readManifest(directory);
-  const original = Object.fromEntries(owned);
+  const original = new Map(owned);
   const pending = new Map<string, z.infer<typeof candidates>>();
   const incoming = new Set(files.map((file) => file.path));
   const stale = new Map<string, string>();
@@ -205,6 +210,8 @@ async function prepare(
       if (existing && hash(existing.content) === digest) {
         stale.set(pathKey(path), path);
         pending.set(path, { [existing.id]: digest });
+      } else {
+        original.delete(path);
       }
 
       owned.delete(path);
@@ -251,7 +258,7 @@ async function prepare(
   return {
     stale: stale.values(),
     renames,
-    original,
+    original: Object.fromEntries(original),
     pending: Object.fromEntries(pending),
     next: Object.fromEntries(owned),
   };

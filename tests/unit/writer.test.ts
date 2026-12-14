@@ -111,11 +111,13 @@ describe("interrupted writes", () => {
   it("leaves manually restored names alone after an interrupted clean", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
+
     const originals = {
       "Pet.ts": "pet1",
       "missing.ts": "old",
       "edited.ts": "old",
     };
+
     await writeFiles(output(originals), options);
     await fs.unlink(join(directory, "missing.ts"));
     await fs.writeFile(join(directory, "edited.ts"), "mine");
