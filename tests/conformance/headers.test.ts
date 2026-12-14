@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
+import { bodyIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { transport } from "./transport.ts";
@@ -113,10 +114,24 @@ function observe(request: Request, x: string, sample: string) {
   });
 }
 
-const rejection = (layout: string, x: string) =>
-  layout === "Nonempty" && x === ""
-    ? "Invalid header parameter Value"
-    : "Cannot encode header parameter Value";
+function rejection(layout: string, x: string) {
+  if (layout !== "Nonempty" || x !== "") {
+    return { reason: "Cannot encode header parameter Value" };
+  }
+
+  const issue = {
+    code: "too_small" as const,
+    origin: "string",
+    minimum: 1,
+    inclusive: true,
+    path: [],
+  };
+
+  return {
+    reason: "Invalid header parameter Value",
+    inspect: bodyIssues(issue),
+  };
+}
 
 const initial = { input: "None", hooks: "Idle", wire: "None" };
 
@@ -139,11 +154,13 @@ async function record(
 
     for (const [x, sample] of inputs) {
       const headers = { Value: value ? value(x) : x };
+      const { reason, inspect } = rejection(layout, x);
 
       const { hooks, request } = await send(
         index,
         { headers },
-        rejection(layout, x)
+        reason,
+        inspect
       );
 
       expect(hooks).toBe(request ? "authorize,fetch" : "");

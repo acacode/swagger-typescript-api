@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { bodyIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -21,14 +22,44 @@ const families = {
   Wildcard: "application/*",
 };
 
-function selectionRejection(family: string, version: string) {
+// The last two columns give the selected tag for profile=a and profile=A.
+const selections = [
+  ["Foreign", "Other", "Global", "Global"],
+  ["Foreign", "Two", "Global", "Global"],
+  ["Vendor", "Other", "Group", "Profile"],
+  ["Vendor", "Two", "Group", "Profile"],
+  ["Json", "Other", "Exact", "Exact"],
+  ["Json", "Two", "Versioned", "Combined"],
+] as const;
+
+interface Challenge {
+  family: string;
+  version: string;
+  profile: boolean;
+  body: string;
+}
+
+function selectionRejection({ family, version, profile, body }: Challenge) {
   if (family === "Wildcard") {
-    return "Expected a concrete request content type";
+    return { reason: "Expected a concrete request content type" };
   }
 
-  return version === "Duplicate"
-    ? "Duplicate content type parameter v"
-    : "Invalid request body";
+  if (version === "Duplicate") {
+    return { reason: "Duplicate content type parameter v" };
+  }
+
+  const match = selections.find(([f, v]) => f === family && v === version);
+  assert.isDefined(match);
+  const tag = profile ? match[3] : match[2];
+
+  if (body === tag) {
+    return {};
+  }
+
+  return {
+    reason: "Invalid request body",
+    inspect: bodyIssues({ code: "invalid_value", path: [], values: [tag] }),
+  };
 }
 
 function* challenges(reverse: boolean) {
@@ -197,12 +228,12 @@ describe("Request media selection", () => {
 
       for (const [index, { calls }] of operations.entries()) {
         for (const { input, contentType, call } of calls) {
-          const reason =
+          const { reason, inspect } =
             "Select" in input
-              ? selectionRejection(input.Select.family, input.Select.version)
-              : `Unsupported request charset for ${contentType}`;
+              ? selectionRejection(input.Select)
+              : { reason: `Unsupported request charset for ${contentType}` };
 
-          const { hooks, request } = await send(index, call, reason);
+          const { hooks, request } = await send(index, call, reason, inspect);
 
           const state = {
             input: { Some: input },

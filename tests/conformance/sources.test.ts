@@ -4,6 +4,7 @@ import { generateApi } from "../../src/index.ts";
 import type { OperationView } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc } from "../support.ts";
+import { bodyIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -207,6 +208,42 @@ async function observe(request: Request, index: number, media: string | null) {
     .join("&");
 }
 
+function tooShort(minimum: number, ...path: string[]) {
+  const issue = {
+    code: "too_small" as const,
+    origin: "string",
+    minimum,
+    inclusive: true,
+    path,
+  };
+
+  return bodyIssues(issue);
+}
+
+function scalarRejection(
+  target: string,
+  flag: string,
+  required: boolean,
+  sample: string
+) {
+  if (required && sample === "Missing") {
+    return target === "Query" || target === "ModernQuery"
+      ? { reason: "Missing query parameter v" }
+      : {
+          reason: "Invalid request body",
+          inspect: bodyIssues(invalidType("string", "v")),
+        };
+  }
+
+  if (sample !== "Blank" || flag === "Enabled" || target === "ModernQuery") {
+    return {};
+  }
+
+  return target === "Query"
+    ? { reason: "Invalid query parameter v", inspect: tooShort(1) }
+    : { reason: "Invalid request body", inspect: tooShort(1, "v") };
+}
+
 async function scalars(version: Version, trace: Observation[]) {
   const targets =
     version === "2.0"
@@ -249,15 +286,13 @@ async function scalars(version: Version, trace: Observation[]) {
     for (const [sample, field] of Object.entries(samples)) {
       const input = { Scalar: [target, flag, required, sample] };
 
-      const queryRejection =
-        sample === "Missing"
-          ? "Missing query parameter v"
-          : "Invalid query parameter v";
+      const failure = scalarRejection(target, flag, required, sample);
 
       const { hooks, request } = await send(
         index,
         media === null ? { query: field } : { body: field },
-        media === null ? queryRejection : "Invalid request body"
+        failure.reason,
+        failure.inspect
       );
 
       if (request) {
@@ -380,9 +415,20 @@ describe("Parameter sources", () => {
       },
     ]);
 
-    for (const [index, v] of ["", "a", ""].entries()) {
+    const invalid = [
+      ["", 1],
+      ["a", 2],
+      ["", 2],
+    ] as const;
+
+    for (const [index, [v, minimum]] of invalid.entries()) {
       await expect(
-        send(index, { query: { v } }, "Invalid query parameter v")
+        send(
+          index,
+          { query: { v } },
+          "Invalid query parameter v",
+          tooShort(minimum)
+        )
       ).resolves.toStrictEqual({ hooks: "" });
     }
 
