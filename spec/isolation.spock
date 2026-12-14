@@ -6,6 +6,12 @@ type Kind =
     | Text
     | List
 
+// JSON Schema Core §10.2.1.2. In Choice the file arm is bounded,
+// while the string arm accepts text of any length.
+type Target =
+    | Bounded(Kind)
+    | Choice
+
 type Size =
     | One
     | Two
@@ -23,7 +29,7 @@ type Part =
     | Third
 
 struct Input {
-    target: Kind,
+    target: Target,
     value: Option<(Kind, Size)>,
 }
 
@@ -41,12 +47,22 @@ impl Input {
             None => [],
             Some(v) => {
                 let (kind, size) = v;
-                if kind != self.target || size == Three {
+                let allowed = match self.target {
+                    Bounded(k) => kind == k && size != Three,
+                    Choice => kind == Text || (kind == Raw && size != Three),
+                };
+                if !allowed {
                     []
                 } else {
                     match kind {
                         Raw => [if size == One { Byte } else { Double }],
-                        Text => [if size == One { Face } else { Pair }],
+                        Text => [
+                            match size {
+                                One => Face,
+                                Two => Pair,
+                                Three => Long,
+                            },
+                        ],
                         List => if size == One { [First] } else { [First, Second] },
                     }
                 }
@@ -103,9 +119,16 @@ impl State {
         self.alone.auth == self.alone.sent
         && match self.input {
             None => !self.alone.auth,
-            Some(i) => self.alone.auth == (
-                i.value in {Some((i.target, One)), Some((i.target, Two))}
-            ),
+            Some(i) => self.alone.auth == match i.target {
+                Bounded(k) => i.value in {Some((k, One)), Some((k, Two))},
+                Choice => i.value in {
+                    Some((Raw, One)),
+                    Some((Raw, Two)),
+                    Some((Text, One)),
+                    Some((Text, Two)),
+                    Some((Text, Three)),
+                },
+            },
         }
     }
 
@@ -116,16 +139,19 @@ impl State {
         } else {
             match self.input {
                 None => false,
-                Some(i) => {
-                    let pair = i.value == Some((List, Two));
-                    parts.len() == (if pair { 2 } else { 1 })
-                    && (pair ==> parts[1] == Second)
-                    && (parts[0] in {Byte, Double}) == (i.target == Raw)
-                    && (parts[0] in {Face, Pair}) == (i.target == Text)
-                    && (parts[0] == First) == (i.target == List)
-                    && (parts[0] in {Byte, Face} || (i.target == List && !pair)) == (
-                        i.value == Some((i.target, One))
-                    )
+                Some(i) => match i.value {
+                    None => false,
+                    Some(v) => {
+                        let (kind, size) = v;
+                        let pair = kind == List && size == Two;
+                        parts.len() == (if pair { 2 } else { 1 })
+                        && (pair ==> parts[1] == Second)
+                        && (parts[0] in {Byte, Double}) == (kind == Raw)
+                        && (parts[0] in {Face, Pair, Long}) == (kind == Text)
+                        && (parts[0] == First) == (kind == List)
+                        && (parts[0] == Long) == (size == Three)
+                        && (kind != List ==> (parts[0] in {Byte, Face}) == (size == One))
+                    },
                 },
             }
         }
