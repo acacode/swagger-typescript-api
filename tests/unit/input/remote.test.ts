@@ -6,20 +6,53 @@ import { read, withReference } from "./helpers.ts";
 const remote = (url: string) => ({ kind: "url", url }) as const;
 
 describe("remote sources", () => {
-  it("does not replace a malformed server entry with the document origin", async () => {
+  it.each([
+    { servers: [{}], paths: { "/ping": { get: {} } } },
+    { paths: { "/ping": { servers: [{}], get: {} } } },
+    { paths: { "/ping": { get: { servers: [{}] } } } },
+  ])(
+    "does not replace a malformed server with the document origin (%#)",
+    async (spec) => {
+      const { operations } = await read({
+        source: {
+          kind: "document",
+          baseUri: "https://docs.example.com/openapi.json",
+          value: { openapi: "3.1.0", ...spec },
+        },
+      });
+
+      expect(operations.map((op) => op.server)).toStrictEqual([undefined]);
+    }
+  );
+
+  it("respects server precedence even when an override is malformed", async () => {
+    const valid = [{ url: "./v2" }];
+
     const { operations } = await read({
       source: {
         kind: "document",
         baseUri: "https://docs.example.com/openapi.json",
         value: {
           openapi: "3.1.0",
-          servers: [{}],
-          paths: { "/ping": { get: {} } },
+          servers: [{ url: "/root" }],
+          paths: {
+            "/bad-operation": { servers: valid, get: { servers: [{}] } },
+            "/bad-path": { servers: [{ url: 42 }], get: {} },
+            "/bad-list": { get: { servers: { "0": { url: "./v2" } } } },
+            "/override": { servers: [{}], get: { servers: valid } },
+            "/inherit": { servers: valid, get: { servers: [] } },
+          },
         },
       },
     });
 
-    expect(operations[0]?.server).toBeUndefined();
+    expect(operations.map((op) => op.server)).toStrictEqual([
+      undefined,
+      undefined,
+      undefined,
+      "https://docs.example.com/v2",
+      "https://docs.example.com/v2",
+    ]);
   });
 
   it("resolves an empty servers list against the final document URL", async () => {
