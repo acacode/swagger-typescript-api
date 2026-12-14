@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { parseMultipartRequest } from "@remix-run/multipart-parser";
 import { assert, expect, vi } from "vitest";
+import * as z from "zod/mini";
 
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
@@ -59,6 +60,68 @@ interface Capture {
 
 type Input = Parameters<typeof request>[2];
 
+// Only the request diagnostics exercised by the conformance cases count as
+// pre-authorisation rejections. A TypeError from a getter must still fail.
+const encodingErrors = [
+  /^Missing (?:path|header|query|cookie) parameter \w+$/u,
+  /^Missing array item for \w+$/u,
+  /^Expected text for query parameter \w+$/u,
+  /^Expected flat (?:deepObject|pipeDelimited|spaceDelimited) values for \w+$/u,
+  /^Cannot encode null in [\w+]+ without JSON$/u,
+  /^Expected at least one multipart value for [\w+]+$/u,
+  /^Expected a file for [\w+]+$/u,
+  /^Expected a file of type \w+\/[\w*.+/;,="\\ -]+ for [\w+]+$/u,
+  /^No multipart representation for [\w+]+$/u,
+  /^Multipart representation changed for \w+$/u,
+  /^Unsupported multipart encoding for \w+$/u,
+  /^Conflicting multipart representations for \w+$/u,
+  /^Expected a concrete request content type$/u,
+  /^Duplicate content type parameter \w+$/u,
+  /^Unsupported request charset for \w+\/[\w.+-]+; [\w;=" -]+$/u,
+];
+
+function isRejection(error: TypeError, input: Input, allowed?: string) {
+  const { message, cause } = error;
+
+  if (allowed !== undefined && allowed !== message) {
+    return false;
+  }
+
+  if (
+    /^Invalid (?:request body|(?:path|header|query|cookie) parameter \w+)$/u.test(
+      message
+    )
+  ) {
+    return cause instanceof z.core.$ZodError && cause.issues.length > 0;
+  }
+
+  if (
+    allowed !== undefined ||
+    encodingErrors.some((pattern) => pattern.test(message))
+  ) {
+    return true;
+  }
+
+  // Multipart names can contain line breaks and arbitrary Unicode. Match
+  // the actual key, including exploded members, without re-reading getters.
+  const body: unknown = Object.getOwnPropertyDescriptor(input, "body")?.value;
+
+  if (!z.util.isPlainObject(body)) {
+    return false;
+  }
+
+  const matches = (name: string) =>
+    message === `Conflicting multipart field ${name}`;
+
+  return (
+    Object.keys(body).some(matches) ||
+    Object.values(Object.getOwnPropertyDescriptors(body)).some(
+      ({ value }) =>
+        z.util.isPlainObject(value) && Object.keys(value).some(matches)
+    )
+  );
+}
+
 type CreateClient = (options: ClientOptions) => {
   wire: Record<string, (input: Input) => ReturnType<typeof request>>;
 };
@@ -99,7 +162,7 @@ export async function transport(
     },
   });
 
-  return async (index: number, input: Input) => {
+  return async (index: number, input: Input, allowedRejection?: string) => {
     const send = client.wire[`op${index}`];
     assert.isDefined(send);
     hooks.length = 0;
@@ -108,7 +171,11 @@ export async function transport(
     try {
       await send(input);
     } catch (error) {
-      if (!(error instanceof TypeError) || hooks.length > 0) {
+      if (
+        !(error instanceof TypeError) ||
+        hooks.length > 0 ||
+        !isRejection(error, input, allowedRejection)
+      ) {
         throw error;
       }
 

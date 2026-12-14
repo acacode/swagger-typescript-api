@@ -162,8 +162,21 @@ describe("Encoded uploads", () => {
         ["x", undefined, type, '"b"'],
       ]);
 
+      const file = new File(['"a"'], "value.json", { type });
+      const selected = await send(index, { body: { flag: true, x: file } });
+      assert.isDefined(selected.request);
+      const active = await parts(selected.request);
+      expect(
+        active.map((part) => [part.name, part.filename, part.text])
+      ).toStrictEqual([
+        ["flag", undefined, "true"],
+        ["x", "value.json", '"a"'],
+      ]);
+
       const body = { flag: true, x: ["a", "b"] };
-      await expect(send(index, { body })).resolves.toStrictEqual({ hooks: "" });
+      await expect(
+        send(index, { body }, "Invalid request body")
+      ).resolves.toStrictEqual({ hooks: "" });
     }
   });
 

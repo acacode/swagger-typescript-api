@@ -13,6 +13,7 @@ describe("Transport failures before authorisation", () => {
       "Invalid request body",
     ]) {
       const failure = new TypeError(message);
+
       const body = {
         get x(): string {
           throw failure;
@@ -25,9 +26,11 @@ describe("Transport failures before authorisation", () => {
 
   it("rejects a missing parameter at the wrong location", async () => {
     const schema = { type: "string" };
+
     const parameters = [
       { in: "header", name: "color", required: true, schema },
     ];
+
     const send = await transport("3.1.2", [{ parameters }]);
 
     await expect(send(0, {}, "Missing query parameter color")).rejects.toThrow(
