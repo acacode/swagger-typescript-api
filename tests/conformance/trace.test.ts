@@ -1,4 +1,4 @@
-import { readdir, writeFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import { assert, describe, expect, it } from "vitest";
@@ -15,6 +15,16 @@ describe("Trace coverage", async () => {
   if (models.length === 0) {
     throw new Error("No Spock models found in spec");
   }
+
+  it("matches the models linked in tests/README.md", async () => {
+    const guide = await readFile("tests/README.md", "utf-8");
+
+    const links = guide.match(
+      /(?<=\]\(\s*\.\.\/spec\/)[^\s)]+\.spock(?=\s*\))/gu
+    );
+
+    expect(new Set(models)).toStrictEqual(new Set(links));
+  });
 
   it.each(models)("requires a finite model and test for %s", async (file) => {
     const name = file.slice(0, -".spock".length);
