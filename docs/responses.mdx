@@ -93,6 +93,8 @@ Each event has an `event` name (default `"message"`), the latest `id` and its `d
 
 When the schema omits `type`, object, array and numeric constraints such as `dependentSchemas`, `minItems` or `minimum` also select JSON decoding. A string constraint such as `maxLength` alone keeps the data as text.
 
+For OpenAPI 3.1 conditionals, the client uses the result schemas in `then` and `else` to choose how to decode the stream. With `if: true`, only `then` contributes. If the condition depends on the event, either result can select JSON. In that case, send each string as a quoted JSON value.
+
 Handle read, parse and validation errors around the `for await` loop. They occur after the initial request has resolved. Breaking out of the loop or aborting the call releases the stream. The client does not reconnect automatically.
 
 ## Handle a cancelled call
