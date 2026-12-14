@@ -255,7 +255,8 @@ export const load = async (
     },
   };
 
-  const { index, documentScope, scopeId, destination } = schemaResources(graph);
+  const { indexSchemaPositions, documentScope, scopeId, destination } =
+    schemaResources(graph);
 
   const keyOf = (node: NodeRef, ref: string, section: string) =>
     JSON.stringify([
@@ -279,7 +280,7 @@ export const load = async (
 
   const aliases = new Map<string, NodeRef>();
   const entry: Position = { node: root, kind: "root" };
-  index(entry);
+  indexSchemaPositions(entry);
   enqueue(entry);
 
   const resolveEdge = async (owner: NodeRef, edge: Edge) => {
@@ -342,7 +343,7 @@ export const load = async (
       }
     }
 
-    index({ node: start, kind: edge.section }, resource);
+    indexSchemaPositions({ node: start, kind: edge.section }, resource);
 
     return target;
   };
