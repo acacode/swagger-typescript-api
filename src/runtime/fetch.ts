@@ -150,6 +150,9 @@ const isNumber = <T>(value: T): value is T & number =>
 const isBigInt = <T>(value: T): value is T & bigint =>
   typeof value === "bigint";
 
+const isTextScalar = <T>(value: T): value is T & (number | bigint | boolean) =>
+  isNumber(value) || isBigInt(value) || value === true || value === false;
+
 const supportsRawJson = (
   json: JSON
 ): json is JSON & { rawJSON: (text: string) => object } =>
@@ -918,10 +921,7 @@ function appendValue(form: FormData, [name, value]: WireField, part?: Part) {
     return;
   }
 
-  const primitive =
-    isNumber(value) || isBigInt(value) || value === true || value === false;
-
-  if (!isString(value) && !(part && primitive)) {
+  if (!isString(value) && !(part && isTextScalar(value))) {
     throw new TypeError(`No multipart representation for ${name}`);
   }
 
@@ -1140,7 +1140,11 @@ const requestBody = (
     return { type, body };
   }
 
-  return { type, body: stringifyJson(body) ?? "undefined" };
+  if (isTextScalar(body)) {
+    return { type, body: String(body) };
+  }
+
+  throw new TypeError(`No request body representation for ${type}`);
 };
 
 type DecodedBody = Decoded<string, unknown>;
