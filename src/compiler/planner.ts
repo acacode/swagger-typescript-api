@@ -172,7 +172,7 @@ const compose = (
 ): Expr[] => {
   const parts: Expr[] = [];
 
-  for (const key of ["oneOf", "anyOf", "allOf"]) {
+  for (const key of ["oneOf", "anyOf", "allOf"] as const) {
     if (!Array.isArray(schema[key]) || (base && key !== "allOf")) {
       continue;
     }
@@ -185,13 +185,19 @@ const compose = (
       )
     );
 
-    if (key === "oneOf" && members.length > 1) {
-      warn(
-        "oneOf is represented by a union. TypeScript cannot enforce exclusive membership."
-      );
-      parts.push({ kind: "oneOf", members });
+    if (key === "allOf") {
+      parts.push(intersectBranches(members));
+    } else if (members.length < 2) {
+      parts.push(members[0] ?? "never");
     } else {
-      parts.push(key === "allOf" ? intersectBranches(members) : union(members));
+      if (key === "oneOf") {
+        warn(
+          "oneOf is represented by a union. TypeScript cannot enforce exclusive membership."
+        );
+      }
+
+      // An unrestricted alternative can absorb the type but not the conversions.
+      parts.push({ kind: key, members });
     }
   }
 

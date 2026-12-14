@@ -13,6 +13,7 @@ import {
   intersect,
   isEnumeration,
   tupleLength,
+  union,
 } from "./types.ts";
 
 const f = compilerApi.factory;
@@ -162,6 +163,10 @@ export const emitType = (
 
     case "untyped": {
       return f.createUnionTypeNode(alternatives(expr, "types").map(emit));
+    }
+
+    case "anyOf": {
+      return emit(union(expr.members));
     }
 
     case "oneOf":

@@ -282,6 +282,10 @@ function schema(expr: Expr, context: ValidatorContext): string {
       return emit(union(alternatives(expr)));
     }
 
+    case "anyOf": {
+      return `anyOfSchema([${expr.members.map(emit).join(",")}])`;
+    }
+
     case "union":
     case "oneOf": {
       const members = expr.members.map(emit).join(",");

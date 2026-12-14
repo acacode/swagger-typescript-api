@@ -18,6 +18,7 @@ const ids = { type: "array", items: id };
 const positive = { type: "integer", minimum: 1 };
 const entry = { type: "object", required: ["id"], properties: { id } };
 const positiveEntry = { ...entry, properties: { id: positive } };
+
 const alternatives = [
   { properties: { id } },
   { properties: { nested: entry } },
@@ -25,6 +26,7 @@ const alternatives = [
   ids,
   id,
 ];
+
 const min = -9_223_372_036_854_775_808n;
 const max = 9_223_372_036_854_775_807n;
 

@@ -88,7 +88,7 @@ export type Expr =
   | Untyped
   | ArrayExpr
   | { kind: "object"; fields: Field[]; index?: Expr; additional?: Expr }
-  | { kind: "union" | "intersection" | "oneOf"; members: Expr[] };
+  | { kind: "union" | "intersection" | "anyOf" | "oneOf"; members: Expr[] };
 
 export const isEnumeration = (expr: Expr | Enumeration): expr is Enumeration =>
   !isString(expr) && expr.kind === "enum";
@@ -253,6 +253,12 @@ export function references(
       }
 
       return refs;
+    }
+
+    case "anyOf": {
+      return traversal === "types"
+        ? visit(union(expr.members))
+        : expr.members.flatMap(visit);
     }
 
     case "oneOf":
