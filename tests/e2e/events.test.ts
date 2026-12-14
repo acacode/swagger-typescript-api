@@ -298,6 +298,10 @@ describe("Generated event streams (#1819)", () => {
     { if: true, else: { type: "integer" } },
     { if: {}, else: { type: "integer" } },
     {
+      if: { if: { type: "integer" }, ...branch("then", true), else: {} },
+      else: { type: "integer" },
+    },
+    {
       if: { description: "Always" },
       ...branch("then", { type: "string" }),
       else: { type: "integer" },
