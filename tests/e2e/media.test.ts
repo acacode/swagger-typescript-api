@@ -112,6 +112,77 @@ const textField = (name: string) => ({
 });
 
 describe("Response representations", () => {
+  it.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    "validates each Swagger representation (reference=%s, binary first=%s)",
+    async (reference, binaryFirst) => {
+      const text = { type: "string", minLength: 3 };
+      const schema = reference ? { $ref: "#/definitions/Text" } : text;
+      const consumes = ["application/json", "text/plain"];
+      const bytes = "application/octet-stream";
+
+      const produces = binaryFirst
+        ? [bytes, ...consumes]
+        : [...consumes, bytes];
+
+      const source = doc({
+        swagger: "2.0",
+        definitions: { Text: text },
+        paths: {
+          "/reports": {
+            post: {
+              operationId: "exchange",
+              consumes,
+              produces,
+              parameters: [
+                { name: "value", in: "body", required: true, schema },
+              ],
+              responses: { "200": { description: "Report", schema } },
+            },
+          },
+        },
+      });
+
+      const directory = await temporaryClientDirectory();
+      await writeFiles(await pets({ source }), { directory });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+          import { createClient } from "./index.ts";
+          const bytes = Uint8Array.of(0, 255);
+          const replies = [
+            Response.json("report"),
+            new Response("report"),
+            new Response(bytes, { headers: { "Content-Type": "application/octet-stream" } }),
+            Response.json("x"),
+          ];
+          const { exchange } = createClient({
+            baseUrl: "https://reports.example",
+            fetch: async () => replies.shift(),
+          }).reports;
+          for (const contentType of ["application/json", "text/plain"]) {
+            await assert.rejects(exchange({ contentType, body: "x" }), /Invalid request body/);
+            const { body } = await exchange({ contentType, body: "value" });
+            assert.deepEqual(body, { kind: "decoded", contentType, data: "report" });
+          }
+          const input = { contentType: "text/plain", body: "value" };
+          const { body } = await exchange(input);
+          assert.equal(body.kind, "decoded");
+          assert.deepEqual(await body.data.arrayBuffer(), bytes.buffer);
+          console.log((await exchange(input)).body.kind);
+        `
+      );
+
+      expect(stdout.trim()).toBe("invalid");
+    }
+  );
+
   it("uses a shared binary string as JSON text and as a raw file in OpenAPI 3.1", async () => {
     const value = { $ref: "#/components/schemas/BinaryText" };
 
