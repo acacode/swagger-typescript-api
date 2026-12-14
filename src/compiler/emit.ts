@@ -109,6 +109,60 @@ function referenceType(id: string | undefined, names: Map<string, string>) {
   return f.createTypeReferenceNode(name);
 }
 
+const isContainer = (
+  part: Expr
+): part is Extract<Expr, { kind: "array" | "object" }> =>
+  !isString(part) && (part.kind === "array" || part.kind === "object");
+
+function projectContainers(members: Expr[]): Expr[] {
+  const constraints = members.find(
+    (part): part is Extract<Expr, { kind: "untyped" }> =>
+      !isString(part) && part.kind === "untyped"
+  );
+
+  if (!constraints) {
+    return members;
+  }
+
+  // Intersect only matching JSON types. TypeScript keeps spurious intersections
+  // such as an open dictionary with an array when it distributes both unions.
+  for (const member of members) {
+    const choices =
+      !isString(member) && member.kind === "union" ? member.members : [member];
+
+    if (!choices.some(isContainer)) {
+      continue;
+    }
+
+    const projected = choices.map((choice) => {
+      if (!isContainer(choice)) {
+        return choice;
+      }
+
+      const constraint = constraints[choice.kind];
+
+      // Intersecting a typed array with unknown[] adds an unrestricted push overload.
+      if (
+        choice.kind === "array" &&
+        constraint !== "unknown" &&
+        choice.item === "unknown" &&
+        tupleLength(choice) === 0
+      ) {
+        return constraint;
+      }
+
+      return intersect([constraint, choice]);
+    });
+
+    return [
+      ...members.filter((part) => part !== constraints && part !== member),
+      union(projected),
+    ];
+  }
+
+  return members;
+}
+
 function intersectionType(expr: Expr, emit: (member: Expr) => ts.TypeNode) {
   const parts: Expr[] = [];
 
@@ -128,7 +182,7 @@ function intersectionType(expr: Expr, emit: (member: Expr) => ts.TypeNode) {
   const type = intersect(parts);
 
   return !isString(type) && type.kind === "intersection"
-    ? f.createIntersectionTypeNode(type.members.map(emit))
+    ? f.createIntersectionTypeNode(projectContainers(type.members).map(emit))
     : emit(type);
 }
 
