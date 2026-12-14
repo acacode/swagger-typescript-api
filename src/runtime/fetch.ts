@@ -160,10 +160,38 @@ class JsonNumber {
   static readonly options = { int64: false };
 
   // Exclusions and exclusive unions compare candidates against the same JSON token.
-  static token(value: RequestInput["body"]) {
-    return isBigInt(value)
-      ? new JsonNumber(Number(value), String(value))
-      : value;
+  static token(value: RequestInput["body"]): RequestInput["body"] {
+    if (isBigInt(value)) {
+      return new JsonNumber(Number(value), String(value));
+    }
+
+    if (
+      !JsonNumber.options.int64 ||
+      !(Array.isArray(value) || isRecord(value))
+    ) {
+      return value;
+    }
+
+    if (value instanceof JsonNumber || value instanceof Blob) {
+      return value;
+    }
+
+    const items: unknown[] | undefined = Array.isArray(value)
+      ? value
+      : undefined;
+
+    let copy: object | undefined;
+
+    for (const [key, item] of Object.entries(value)) {
+      const token = JsonNumber.token(item);
+
+      if (!Object.is(token, item)) {
+        copy ??= items ? [...items] : { ...value };
+        Object.defineProperty(copy, key, { value: token });
+      }
+    }
+
+    return copy ?? value;
   }
 
   static number<T>(value: T) {
