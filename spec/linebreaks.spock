@@ -14,11 +14,13 @@ type Bound =
     | AtMost3
     | AtLeast4
 
-// Short and Long are "abc" and "abcd". The other values put the
+// Plain samples cover both sides of each bound. The others put the
 // indicated line break between "a" and "b".
 type Value =
-    | Short
-    | Long
+    | Two
+    | Three
+    | Four
+    | Five
     | Cr
     | Lf
     | CrLf
@@ -38,7 +40,12 @@ struct Input {
 // JSON Schema Validation 2020-12 §§6.3.1–2. In these ASCII samples each
 // character is one octet. Raw files use only maxLength (OAS §4.4.2).
 fn accepts(bound: Bound, value: Value) -> Bool {
-    let length = if value in {Long, CrLf} { 4 } else { 3 };
+    let length = match value {
+        Two => 2,
+        Three | Cr | Lf => 3,
+        Four | CrLf => 4,
+        Five => 5,
+    };
     match bound {
         Open => true,
         AtMost3 => length <= 3,
@@ -72,7 +79,7 @@ impl State {
         let valid = accepts(input.bound, input.supplied)
         && accepts(input.bound, input.captured)
         && accepts(input.bound, projected);
-        let sibling = if input.bound == AtLeast4 { Long } else { Short };
+        let sibling = if input.bound == AtLeast4 { Four } else { Three };
         let values = if !valid {
             []
         } else {
@@ -109,9 +116,10 @@ impl State {
                 let preserved = i.target in {Json, UrlEncoded, File};
                 let allowed = match i.bound {
                     Open => true,
-                    AtMost3 => i.supplied in {Short, Cr, Lf}
-                    && (i.captured == Short || (preserved && i.captured in {Cr, Lf})),
-                    AtLeast4 => i.supplied in {Long, CrLf} && i.captured in {Long, CrLf},
+                    AtMost3 => i.supplied in {Two, Three, Cr, Lf}
+                    && (i.captured in {Two, Three} || (preserved && i.captured in {Cr, Lf})),
+                    AtLeast4 => i.supplied in {Four, Five, CrLf}
+                    && i.captured in {Four, Five, CrLf},
                 };
                 self.hooks == (if allowed { Sent } else { Rejected })
                 && (self.values != []) == allowed
@@ -129,13 +137,13 @@ impl State {
                 ==> self.values.len() == (if repeated { 2 } else { 1 })
                 && (
                     repeated
-                    ==> self.values[1 - index] == (if i.bound == AtLeast4 { Long } else { Short })
+                    ==> self.values[1 - index] == (if i.bound == AtLeast4 { Four } else { Three })
                 )
                 && match i.target {
                     Json | UrlEncoded | File => self.values[index] == i.captured,
                     _ => match i.captured {
-                        Short | Long => self.values[index] == i.captured,
-                        _ => self.values[index] == CrLf,
+                        Cr | Lf => self.values[index] == CrLf,
+                        _ => self.values[index] == i.captured,
                     },
                 }
             },
