@@ -9,6 +9,122 @@ import { temporaryDirectory } from "../temporary.ts";
 import { objectCases, observe } from "./objects.ts";
 import { checkAllStates, checkTrace, modelReport } from "./trace.ts";
 
+// Keep the known comparisons even if a Spock update stops listing some.
+// New comparisons in any model must supply a witness too.
+const comparisonCounts = new Map([
+  ["binary", 14],
+  ["exchange", 4],
+  ["linebreaks", 12],
+  ["multipart", 2],
+  ["names", 12],
+  ["projection", 4],
+  ["replies", 4],
+]);
+
+const opportunity = z.object({
+  action: z.string(),
+  id: z.string().min(1),
+  kind: z.string(),
+  facts: z.object({ operator: z.string().optional() }),
+  source: z.object({ text: z.string() }),
+  status: z.string(),
+  replay: z.unknown().optional(),
+});
+
+// A null anywhere in a Spock observation stands for an unknown value.
+const concrete: z.ZodType = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.array(concrete),
+    z.record(z.string(), concrete),
+  ])
+);
+
+const call = z.object({
+  action: z.string(),
+  args: z.array(concrete),
+});
+
+const witness = z.object({
+  expected: z.literal("allowed"),
+  prefix: z.array(call),
+  trigger: call,
+});
+
+const inventory = z.object({
+  spec: z.string(),
+  model: z.string(),
+  actions: z
+    .array(z.object({ action: z.string(), parameters: z.array(z.unknown()) }))
+    .min(1),
+  criteria: z
+    .array(z.string())
+    .refine((criteria) => criteria.includes("writes")),
+  hidden_actions: z.tuple([]),
+  truncated: z.tuple([]),
+  unsupported_probe_actions: z.tuple([]),
+  // Spock lists these unrequested criteria even on successful runs.
+  unsupported_criteria: z.array(z.enum(["conditions", "values"])),
+  opportunities: z.array(opportunity).min(1),
+});
+
+function comparison({ kind, facts }: z.infer<typeof opportunity>) {
+  return (
+    kind === "write" &&
+    (facts.operator === "boundary" || facts.operator === "flip")
+  );
+}
+
+async function checkComparisons(list: z.infer<typeof inventory>) {
+  const { spec, model, actions } = list;
+  const ids = list.opportunities.filter(comparison).map(({ id }) => id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids.length).toBeGreaterThanOrEqual(comparisonCounts.get(model) ?? 0);
+
+  if (ids.length === 0) {
+    return;
+  }
+
+  const { stdout } = await execute(
+    "spock",
+    ["generate", spec, "--model", model, "--search", "--json"],
+    { env: { ...process.env, SPOCK_VM: "1" } }
+  );
+
+  const result: unknown = JSON.parse(stdout);
+  expect(result).toMatchObject({
+    spec,
+    model,
+    search: {
+      performed: true,
+      failures: [],
+      model_check: { outcome: { kind: "ok" }, unchecked: [] },
+    },
+  });
+
+  const found = inventory.parse(result).opportunities.filter(comparison);
+  expect(found.map(({ id }) => id).toSorted()).toStrictEqual(ids.toSorted());
+  expect(found.filter(({ status }) => status !== "reached")).toStrictEqual([]);
+
+  const arity = new Map(
+    actions.map(({ action, parameters }) => [action, parameters.length])
+  );
+
+  for (const { id, action, replay } of found) {
+    const { prefix, trigger } = witness.parse(replay);
+    assert.strictEqual(trigger.action, action, id);
+    const steps = [...prefix, trigger];
+    const inputs = steps.flatMap(({ args }) => args);
+    assert.isNotEmpty(inputs, id);
+
+    for (const step of steps) {
+      assert.strictEqual(step.args.length, arity.get(step.action), id);
+    }
+  }
+}
+
 describe("Trace coverage", async () => {
   const files = await readdir("spec", { recursive: true });
   const models = files.filter((file) => file.endsWith(".spock"));
@@ -27,6 +143,10 @@ describe("Trace coverage", async () => {
   ];
 
   it("matches the models linked in tests/README.md", () => {
+    for (const name of comparisonCounts.keys()) {
+      expect(models).toContain(`${name}.spock`);
+    }
+
     expect(new Set(models)).toStrictEqual(
       new Set(links.map(([, file]) => file))
     );
@@ -41,21 +161,12 @@ describe("Trace coverage", async () => {
       execute("spock", ["generate", `spec/${file}`, "--model", name, "--json"]),
     ]);
 
-    const inventory = z
-      .object({
-        spec: z.literal(report.spec),
-        model: z.literal(name),
-        actions: z.array(z.object({ action: z.string() })).min(1),
-        hidden_actions: z.array(z.unknown()),
-        truncated: z.array(z.unknown()),
-        opportunities: z.array(z.unknown()).min(1),
-      })
-      .parse(JSON.parse(stdout));
+    const list = inventory.parse(JSON.parse(stdout));
+    expect(list.spec).toBe(report.spec);
+    expect(list.model).toBe(name);
+    await checkComparisons(list);
 
-    expect(inventory.hidden_actions).toStrictEqual([]);
-    expect(inventory.truncated).toStrictEqual([]);
-
-    if (!inventory.actions.some(({ action }) => action === "State::reset")) {
+    if (!list.actions.some(({ action }) => action === "State::reset")) {
       return;
     }
 
