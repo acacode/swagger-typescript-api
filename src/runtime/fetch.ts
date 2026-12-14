@@ -352,12 +352,18 @@ const expandField = (field: WireField): WireField[] => {
     : [field];
 };
 
-const textField = ([name, value]: WireField): [string, string] => [
-  name,
-  isString(value) || isBigInt(value)
-    ? String(value)
-    : (stringifyJson(value) ?? "undefined"),
-];
+const textField = ([name, value]: WireField): [string, string] => {
+  if (value === null) {
+    throw new TypeError(`Cannot encode null in ${name} without JSON`);
+  }
+
+  return [
+    name,
+    isString(value) || isBigInt(value)
+      ? String(value)
+      : (stringifyJson(value) ?? "undefined"),
+  ];
+};
 
 const textFields = (fields: WireField[], omitUndefined: boolean) => {
   const present = omitUndefined
@@ -654,6 +660,35 @@ const validateInput = (
   }
 };
 
+function requestParameter(
+  {
+    name,
+    in: location,
+    required,
+    encoding,
+    validator,
+  }: RequestPlan["parameters"][number],
+  value: WireField[1]
+): WireField | undefined {
+  if (value !== undefined) {
+    validateInput(validator?.safeParse(value), `${location} parameter ${name}`);
+
+    if (encoding === "json") {
+      return [name, stringifyJson(value)];
+    }
+
+    if (value !== null) {
+      return [name, value];
+    }
+  }
+
+  if (required || location === "path") {
+    throw new TypeError(`Missing ${location} parameter ${name}`);
+  }
+
+  return undefined;
+}
+
 const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
   if (!/^https?:\/\//iu.test(base)) {
     throw new TypeError(
@@ -677,25 +712,11 @@ const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
 
   for (const parameter of plan.parameters) {
     const { in: location, name } = parameter;
-    const value = ownValue(fields[location], name);
+    const field = requestParameter(parameter, ownValue(fields[location], name));
 
-    if (value === undefined) {
-      if (parameter.required || location === "path") {
-        throw new TypeError(`Missing ${location} parameter ${name}`);
-      }
-
+    if (!field) {
       continue;
     }
-
-    validateInput(
-      parameter.validator?.safeParse(value),
-      `${location} parameter ${name}`
-    );
-
-    const field: WireField = [
-      name,
-      parameter.encoding === "json" ? stringifyJson(value) : value,
-    ];
 
     if (location === "path") {
       path = path.replaceAll(`{${name}}`, () =>
@@ -1169,7 +1190,20 @@ const requestBody = (
   }
 
   if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
-    const encoded = Object.entries(body)
+    const fields: WireField[] = Object.entries(body);
+
+    const included = fields.filter(
+      ([name, value]) => value !== null || ownValue(urlEncoded, name) === "json"
+    );
+
+    if (included.length !== fields.length) {
+      validateInput(
+        validator?.safeParse(Object.fromEntries(included)),
+        "request body"
+      );
+    }
+
+    const encoded = included
       .flatMap((field) => formField(field, ownValue(urlEncoded, field[0])))
       .join("&");
 
