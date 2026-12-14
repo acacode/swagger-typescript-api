@@ -168,13 +168,34 @@ const supportsRawJson = (
 ): json is JSON & { rawJSON: (text: string) => object } =>
   "rawJSON" in json && typeof json.rawJSON === "function";
 
+// Zod inspects constructor when formatting type errors on non-plain objects.
+const jsonErrors = {
+  error(issue: z.core.$ZodRawIssue) {
+    if (
+      issue.code !== "invalid_type" ||
+      !isJsonObject(issue.input) ||
+      Object.getPrototypeOf(issue.input) === Object.prototype
+    ) {
+      return null;
+    }
+
+    const { customError, localeError } = z.config();
+
+    return (
+      customError?.(issue) ??
+      localeError?.({ ...issue, input: {} }) ??
+      "Invalid input"
+    );
+  },
+};
+
 function parseValue<T>(
   schema: z.ZodMiniType<T>,
   value: RequestInput["body"],
   context: z.core.ParsePayload,
   key?: string
 ): T {
-  const result = schema.safeParse(value);
+  const result = schema.safeParse(value, jsonErrors);
 
   if (result.success) {
     return result.data;
@@ -687,7 +708,7 @@ function shareRequiredInt64(schema: z.ZodMiniType) {
         return value;
       }
 
-      const result = schema.safeParse(probe);
+      const result = schema.safeParse(probe, jsonErrors);
 
       return result.success
         ? decodedData(value, [result.data], "share")
@@ -708,7 +729,7 @@ export function conditionalSchema(
       return value;
     }
 
-    const match = condition.safeParse(JsonNumber.token(value));
+    const match = condition.safeParse(JsonNumber.token(value), jsonErrors);
 
     if (!match.success) {
       return parseValue(otherwise, value, context);
@@ -791,7 +812,7 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
     const projections = [match.data];
 
     for (const schema of members.slice(match.index + 1)) {
-      const result = schema.safeParse(value);
+      const result = schema.safeParse(value, jsonErrors);
 
       if (result.success) {
         projections.push(result.data);
@@ -1070,7 +1091,7 @@ export function withPrototypeField(
     }
 
     const item = ownValue(value, "__proto__");
-    const checked = field.safeParse(item);
+    const checked = field.safeParse(item, jsonErrors);
 
     if (!present || !checked.success) {
       context.issues.push({ code: "custom", path: ["__proto__"], input: item });
@@ -1282,7 +1303,7 @@ function requestParameter(
 ): WireField | undefined {
   if (value !== undefined) {
     const label = `${location} parameter ${name}`;
-    validateInput(validator?.safeParse(value), label);
+    validateInput(validator?.safeParse(value, jsonErrors), label);
 
     if (encoding === "json") {
       return [name, requestJson(value, validator, label)];
@@ -1790,7 +1811,7 @@ const requestBody = (
   const { type, validator, form, urlEncoded } = selectMedia(plan, contentType);
   const media = mediaType(type);
   const label = "request body";
-  validateInput(validator?.safeParse(body), label);
+  validateInput(validator?.safeParse(body, jsonErrors), label);
 
   if (media === multipart) {
     if (
@@ -1819,7 +1840,10 @@ const requestBody = (
     );
 
     if (included.length !== fields.length) {
-      validateInput(validator?.safeParse(Object.fromEntries(included)), label);
+      validateInput(
+        validator?.safeParse(Object.fromEntries(included), jsonErrors),
+        label
+      );
     }
 
     const encoded = included
