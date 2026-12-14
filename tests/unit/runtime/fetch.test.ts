@@ -846,19 +846,27 @@ describe("Fetch client", () => {
     }
   );
 
-  it("cancels the remaining stream when a typed part cannot be decoded", async () => {
-    const cancel = vi.fn<() => void>();
-
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          new TextEncoder().encode(
-            '--b\r\nContent-Disposition: form-data; name="field"\r\n\r\nbad\r\n--b\r\n'
-          )
-        );
-      },
-      cancel,
+  it("cancels the stream before reading beyond an invalid typed part", async () => {
+    const cancel = vi.fn<() => void>(() => {
+      throw new Error("Cleanup failed");
     });
+
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              '--b\r\nContent-Disposition: form-data; name="field"\r\n\r\nbad\r\n--b\r\n'
+            )
+          );
+        },
+        pull(controller) {
+          controller.error(new Error("Read past the invalid part"));
+        },
+        cancel,
+      },
+      { highWaterMark: 0 }
+    );
 
     const response = new Response(stream, {
       headers: { "content-type": "multipart/form-data; boundary=b" },
