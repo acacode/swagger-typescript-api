@@ -2,13 +2,15 @@ import * as ts from "typescript/ast";
 
 import type { SchemaCompiler } from "../compiler/index.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
-import type { ValidatorLookup } from "../compiler/validators.ts";
+import type {
+  ValidationSite,
+  ValidatorLookup,
+} from "../compiler/validators.ts";
 import type {
   Operation,
   RequestPlan,
   ResponseInfo,
   Media,
-  NodeRef,
   Direction,
 } from "../ir.ts";
 import { mediaType } from "../runtime/fetch.ts";
@@ -59,28 +61,31 @@ function payload(
   direction: "input" | "output",
   hint: string
 ): Deferred {
-  if (media.events && direction === "output") {
-    const data = media.schema
-      ? compiler.type(media.schema, direction, hint)
-      : () => f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
+  const build =
+    media.schema && compiler.type(media.schema, direction, hint, media);
 
+  if (media.events && direction === "output") {
     return () =>
       f.createTypeReferenceNode("AsyncIterable", [
-        f.createTypeReferenceNode("ServerEvent", [data()]),
+        f.createTypeReferenceNode("ServerEvent", [
+          build?.() ?? f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+        ]),
       ]);
   }
 
-  if (!media.schema && media.binary === true && direction === "output") {
+  if (build) {
+    return build;
+  }
+
+  if (media.binary === true && direction === "output") {
     return () => f.createTypeReferenceNode("Blob");
   }
 
-  if (!media.schema && mediaType(media.type) === "multipart/form-data") {
+  if (mediaType(media.type) === "multipart/form-data") {
     return () => f.createTypeReferenceNode("FormData");
   }
 
-  return media.schema
-    ? compiler.type(media.schema, direction, hint, media)
-    : unknownType;
+  return unknownType;
 }
 
 function requestType(
@@ -233,8 +238,8 @@ function requestPlan(
   method: string,
   forms: SchemaCompiler["forms"]
 ) {
-  const validation = (node: NodeRef | undefined, direction: Direction) => {
-    const validator = node && lookup(node, direction);
+  const validation = (site: ValidationSite, direction: Direction) => {
+    const validator = lookup(site, direction);
 
     return validator ? { validator } : {};
   };
@@ -257,7 +262,7 @@ function requestPlan(
 
           return {
             type: media.type,
-            ...validation(media.schema, "input"),
+            ...validation(media, "input"),
             ...(form && { form }),
             ...(media.urlEncoded && { urlEncoded: media.urlEncoded }),
           };
@@ -267,14 +272,14 @@ function requestPlan(
     responses: op.responses.map(({ status, content }) => ({
       status,
       media: content.map((media) => {
-        const { type, binary, schema, events } = media;
+        const { type, binary, events } = media;
         const form = forms.get(media);
 
         return {
           type,
           ...(binary === true && { binary }),
           ...(events && { events }),
-          ...validation(schema, "output"),
+          ...validation(media, "output"),
           ...(form && {
             form: {
               ...form,

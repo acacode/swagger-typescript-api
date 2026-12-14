@@ -1,5 +1,5 @@
 import { isNumber, isRecord, isString } from "../input/values.ts";
-import type { Direction, JsonValue, NodeRef } from "../ir.ts";
+import type { Direction, JsonValue, Media, NodeRef } from "../ir.ts";
 import type { Binding, Bindings } from "./names.ts";
 import { allocate, sortedEntries } from "./names.ts";
 import type { NumberRule, StringRule, Expr, Enumeration } from "./types.ts";
@@ -308,14 +308,16 @@ function schema(expr: Expr, context: ValidatorContext): string {
   }
 }
 
+export type ValidationSite = Media | NodeRef;
+
 export interface ValidationRoot {
-  node: NodeRef;
+  site: ValidationSite;
   direction: Direction;
   expr: Expr;
 }
 
 export type ValidatorLookup = (
-  node: NodeRef,
+  site: ValidationSite,
   direction: Direction
 ) => RuntimeRef | undefined;
 
@@ -343,12 +345,12 @@ export function emitValidators(
   reserved: readonly string[]
 ) {
   const refs = {
-    input: new Map<NodeRef, RuntimeRef>(),
-    output: new Map<NodeRef, RuntimeRef>(),
+    input: new Map<ValidationSite, RuntimeRef>(),
+    output: new Map<ValidationSite, RuntimeRef>(),
   };
 
-  const lookup: ValidatorLookup = (node, direction) =>
-    refs[direction].get(node);
+  const lookup: ValidatorLookup = (site, direction) =>
+    refs[direction].get(site);
 
   const named = new Map<string, RuntimeRef>();
 
@@ -446,10 +448,9 @@ export function emitValidators(
     named.set(model.identifier, register(model, model.direction));
   }
 
-  for (const { node, direction, expr } of roots) {
-    // Several operations can share one parameter or response component.
-    if (!refs[direction].has(node)) {
-      refs[direction].set(node, register(resolve(expr, direction), direction));
+  for (const { site, direction, expr } of roots) {
+    if (!refs[direction].has(site)) {
+      refs[direction].set(site, register(resolve(expr, direction), direction));
     }
   }
 
