@@ -12,6 +12,7 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/fetch.ts";
+import { bodyIssues } from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -64,11 +65,19 @@ describe("Generated multipart operations", () => {
 
     const fragment = gs.text({ alphabet: "\r\na水😀", minSize: 1, maxSize: 5 });
 
-    const inBounds = (value: string) => {
-      const length = value.match(/./gsu)?.length ?? 0;
+    const lengthIssues = (name: string, values: string[]) =>
+      values.flatMap((value, index) => {
+        const length = value.match(/./gsu)?.length ?? 0;
 
-      return length >= item.minLength && length <= item.maxLength;
-    };
+        if (length >= item.minLength && length <= item.maxLength) {
+          return [];
+        }
+
+        const path = name === "tags" ? [name, index] : [name];
+        const code = length < item.minLength ? "too_small" : "too_big";
+
+        return [{ code, path } as const];
+      });
 
     await new Hegel(async (tc) => {
       const values = tc.draw(gs.arrays(fragment, { minSize: 1, maxSize: 3 }));
@@ -86,9 +95,20 @@ describe("Generated multipart operations", () => {
       const encoded = await new Response(control).formData();
 
       const projected = encoded.getAll(name).map(String);
-      const valid = values.every(inBounds) && projected.every(inBounds);
+      const original = lengthIssues(name, values);
 
-      const result = await send(0, { body }, "Invalid request body");
+      const issues =
+        original.length > 0 ? original : lengthIssues(name, projected);
+
+      const valid = issues.length === 0;
+
+      const result = await send(
+        0,
+        { body },
+        "Invalid request body",
+        bodyIssues(...issues)
+      );
+
       expect(result.hooks).toBe(valid ? "authorize,fetch" : "");
 
       const sent = result.request ? await parts(result.request) : [];
@@ -142,7 +162,17 @@ describe("Generated multipart operations", () => {
 
       for (const [index, style] of styles.entries()) {
         const body = style ? { map } : map;
-        const result = await send(index, { body }, "Invalid request body");
+
+        // Untyped propertyNames constraints report a custom issue at the key index.
+        const path = style ? ["map", 0] : [0];
+
+        const result = await send(
+          index,
+          { body },
+          "Invalid request body",
+          bodyIssues({ code: "custom", path })
+        );
+
         assert.strictEqual(
           result.hooks,
           valid ? "authorize,fetch" : "",
