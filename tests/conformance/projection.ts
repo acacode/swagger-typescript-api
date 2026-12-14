@@ -216,9 +216,23 @@ function observer(createClient: CreateClient) {
         target === "query" ? { query: input } : { body: input }
       );
     } catch (error) {
-      if (!(error instanceof TypeError) || hooks.length > 0) {
+      if (
+        hooks.length > 0 ||
+        !(error instanceof TypeError) ||
+        !(error.cause instanceof z.core.$ZodError)
+      ) {
         throw error;
       }
+
+      const query = target === "query";
+      assert.equal(
+        error.message,
+        query ? "Invalid query parameter v" : "Invalid request body"
+      );
+      const [issue] = error.cause.issues;
+      assert.ok(issue?.code === "too_small");
+      assert.equal(issue.minimum, 5);
+      assert.deepEqual(issue.path, query ? ["id"] : ["v", "id"]);
 
       return { ...initial, last };
     }
