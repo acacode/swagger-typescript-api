@@ -10,7 +10,12 @@ import type {
 } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import { composition, containerHint } from "./composition.ts";
-import { invalidPattern, withChecks } from "./constraints.ts";
+import {
+  binaryPart,
+  invalidPattern,
+  withBinaryLimit,
+  withChecks,
+} from "./constraints.ts";
 import type { Context } from "./containers.ts";
 import {
   arrayType,
@@ -93,6 +98,18 @@ const literalUnion = (members: Member[]): Expr =>
   );
 
 const binaryWire = (wire: Wire) => wire === "binary" || wire === "opaque";
+
+function binaryMaxLength({ wire, graph, schema }: WireContext) {
+  // OAS 3.0 can share an untyped length constraint between a binary
+  // allOf member and a JSON string through the same reference.
+  const legacy =
+    graph.dialect === "3.0" &&
+    (schema["type"] === undefined || schema["format"] === "binary");
+
+  return graph.dialect !== "2.0" && (legacy || binaryWire(wire))
+    ? schema["maxLength"]
+    : undefined;
+}
 
 const shouldDeclareDictionary = ({ value }: NodeRef) =>
   isRecord(value) &&
@@ -595,7 +612,7 @@ export class Planner {
     const schema = node.value;
 
     if (wire === "part" && schema !== false && this.media.binary.has(node.id)) {
-      return "Blob";
+      return binaryPart(this.model.graph, node);
     }
 
     const unconstrained = binaryWire(wire) ? "Blob" : "unknown";
@@ -654,7 +671,10 @@ export class Planner {
     };
 
     if (wire === "opaque") {
-      return this.opaqueBody(context, reference);
+      return withBinaryLimit(
+        this.opaqueBody(context, reference),
+        binaryMaxLength(context)
+      );
     }
 
     this.declareDiscriminatorTargets(node, schema);
@@ -681,10 +701,12 @@ export class Planner {
 
     const result = this.body(context, role === "base", reference);
 
-    return remainingProperties(
+    const type = remainingProperties(
       result === "unknown" ? unconstrained : result,
       context
     );
+
+    return withBinaryLimit(type, binaryMaxLength(context));
   }
 
   declarations(): Declaration[] {

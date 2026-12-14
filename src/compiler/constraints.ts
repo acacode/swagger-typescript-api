@@ -44,13 +44,39 @@ export function invalidPattern(graph: Graph, root: NodeRef) {
   return false;
 }
 
+const validLength = (value: JsonValue | undefined): value is number =>
+  isNumber(value) && Number.isInteger(value) && value >= 0;
+
+// OAS 3.0.4 and 3.1.2 §4.4.2 define maxLength in octets for raw data.
+export function withBinaryLimit(type: Expr, max: JsonValue | undefined): Expr {
+  return validLength(max)
+    ? { kind: "checked", type, constraint: { kind: "binary", max } }
+    : type;
+}
+
+// Untyped file parts bypass JSON schema lowering. Only $ref and allOf
+// contribute unconditional bounds on the same file.
+export function binaryPart(graph: Graph, root: NodeRef): Expr {
+  let max: number | undefined;
+
+  for (const { schema } of schemaLayers(graph, root, "allOf")) {
+    const limit = schema["maxLength"];
+
+    if (validLength(limit) && (max === undefined || limit < max)) {
+      max = limit;
+    }
+  }
+
+  return withBinaryLimit("Blob", max);
+}
+
 function stringChecks(schema: Raw, warn?: Context["warn"]): StringRule[] {
   const checks: StringRule[] = [];
 
   for (const kind of ["minLength", "maxLength"] as const) {
     const value = schema[kind];
 
-    if (isNumber(value) && Number.isInteger(value) && value >= 0) {
+    if (validLength(value)) {
       checks.push({ kind, value });
     }
   }

@@ -51,6 +51,7 @@ export interface NumberRule {
 }
 
 export type Constraint =
+  | { kind: "binary"; max: number }
   | { kind: "string"; rules: StringRule[] }
   | { kind: "number"; rules: NumberRule[] }
   | { kind: "shareRequiredInt64" }
