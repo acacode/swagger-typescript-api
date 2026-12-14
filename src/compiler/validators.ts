@@ -382,42 +382,51 @@ export function emitValidators(
   }
 
   function inclusiveBranches(members: Expr[], direction: Direction) {
-    const seen = new Set<Binding>();
+    const seen = new Map<Binding, number>();
+    const selected: Expr[] = [];
 
-    function visit(part: Expr): boolean {
+    // Keep disjoint aliases intact. Only open an alias when it reaches a
+    // reference first seen before this visit, retaining its new alternatives.
+    function visit(part: Expr): number {
+      const start = seen.size;
       const target = resolve(part, direction);
+      let model: Expr | Enumeration = part;
 
-      if (isString(target) || !("declaration" in target)) {
-        return true;
+      if (!isString(target) && "declaration" in target) {
+        const previous = seen.get(target);
+
+        if (previous !== undefined) {
+          return previous;
+        }
+
+        seen.set(target, start);
+        model = target.declaration[direction];
       }
 
-      if (seen.has(target)) {
-        return false;
-      }
-
-      seen.add(target);
-      const model = target.declaration[direction];
+      const offset = selected.length;
+      let earliest = start;
 
       if (!isString(model) && model.kind === "ref") {
-        return visit(model);
-      }
-
-      if (isString(model) || model.kind !== "anyOf") {
-        return true;
-      }
-
-      let hasNewAlternative = false;
-
-      for (const branch of model.members) {
-        if (visit(branch)) {
-          hasNewAlternative = true;
+        earliest = Math.min(earliest, visit(model));
+      } else if (!isString(model) && model.kind === "anyOf") {
+        for (const branch of model.members) {
+          earliest = Math.min(earliest, visit(branch));
         }
       }
 
-      return hasNewAlternative;
+      if (earliest === start) {
+        selected.length = offset;
+        selected.push(part);
+      }
+
+      return earliest;
     }
 
-    return members.filter(visit);
+    for (const member of members) {
+      visit(member);
+    }
+
+    return selected;
   }
 
   function register(target: Expr | Binding, direction: Direction) {
