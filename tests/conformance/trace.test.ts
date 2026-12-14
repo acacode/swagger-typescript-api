@@ -7,7 +7,13 @@ import * as z from "zod";
 import { execute } from "../e2e/process.ts";
 import { temporaryDirectory } from "../temporary.ts";
 import { objectCases, observe } from "./objects.ts";
-import { checkAllStates, checkTrace, modelReport } from "./trace.ts";
+import {
+  checkAllStates,
+  checkCallTypes,
+  checkTrace,
+  modelReport,
+  traceKey,
+} from "./trace.ts";
 
 // Keep the existing comparison counts as a floor even as models change.
 const comparisonCounts = new Map([
@@ -24,7 +30,10 @@ const opportunity = z.object({
   action: z.string(),
   id: z.string().min(1),
   kind: z.string(),
-  facts: z.object({ operator: z.string().optional() }),
+  facts: z.object({
+    operator: z.string().optional(),
+    form: z.string().optional(),
+  }),
   source: z.object({ text: z.string() }),
   status: z.string(),
   replay: z.unknown().optional(),
@@ -100,7 +109,7 @@ async function checkWitnesses(list: z.infer<typeof inventory>) {
   const planned = targets(list);
 
   const expected = new Map(
-    planned.map(({ id, action, kind }) => [id, { action, kind }])
+    planned.map(({ id, action, kind, facts }) => [id, { action, kind, facts }])
   );
 
   expect(expected.size).toBe(planned.length);
@@ -136,8 +145,11 @@ async function checkWitnesses(list: z.infer<typeof inventory>) {
     actions.map(({ action, parameters }) => [action, parameters.length])
   );
 
-  for (const { id, action, kind, replay } of found) {
-    assert.deepStrictEqual(expected.get(id), { action, kind }, id);
+  const uniqueGuards = new Set<string>();
+  const calls: z.infer<typeof call>[] = [];
+
+  for (const { id, action, kind, facts, replay } of found) {
+    assert.deepStrictEqual(expected.get(id), { action, kind, facts }, id);
     const { prefix, trigger, expected: outcome } = witness.parse(replay);
     assert.strictEqual(outcome, kind === "guard" ? "refused" : "allowed", id);
     assert.strictEqual(trigger.action, action, id);
@@ -149,12 +161,20 @@ async function checkWitnesses(list: z.infer<typeof inventory>) {
         steps.flatMap(({ args }) => args),
         id
       );
+    } else {
+      assert.strictEqual(facts.form, "unique_cause", id);
+      const key = traceKey([prefix, trigger]);
+      assert.isFalse(uniqueGuards.has(key), `Reused guard witness for ${id}`);
+      uniqueGuards.add(key);
     }
 
     for (const step of steps) {
       assert.strictEqual(step.args.length, arity.get(step.action), id);
+      calls.push(step);
     }
   }
+
+  await checkCallTypes(model, calls);
 }
 
 describe("Trace coverage", async () => {
@@ -248,15 +268,12 @@ model nested { init = State::init; next = State::next; }
 
     const init = { action: "init", args: [], state: { seen: false } };
 
-    const record = {
-      action: "record",
-      args: [{ pair: { x: true } }],
-      state: { seen: true },
-    };
+    const record = { action: "record", args: [{ pair: { x: true } }] };
+    const frame = { ...record, state: { seen: true } };
+    const missing = /Property '"y"' is missing in type/u;
 
-    await expect(checkTrace(name, [init, record])).rejects.toThrow(
-      /Property '"y"' is missing in type/u
-    );
+    await expect(checkCallTypes(name, [record])).rejects.toThrow(missing);
+    await expect(checkTrace(name, [init, frame])).rejects.toThrow(missing);
   });
 
   it("counts a state once when nested fields change order", async () => {
