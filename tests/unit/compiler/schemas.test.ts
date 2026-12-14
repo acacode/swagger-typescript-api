@@ -543,6 +543,51 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("warns only when a dictionary index widens its value type", async () => {
+    const value = { properties: { id: { type: "integer" } } };
+
+    const result = await contracts({
+      Same: { properties: { first: value }, additionalProperties: value },
+      Different: {
+        properties: { first: { type: "string" } },
+        additionalProperties: value,
+      },
+    });
+
+    expect(result.diagnostics).toMatchObject([
+      {
+        code: "SCHEMA_APPROXIMATION",
+        source: { pointer: "/components/schemas/Different" },
+      },
+    ]);
+  });
+
+  it("infers discriminator tags through allOf and referenced properties", async () => {
+    const result = await contracts({
+      Pet: {
+        discriminator: { propertyName: "kind" },
+        oneOf: [
+          { allOf: [{ properties: { kind: { const: "cat" } } }] },
+          ref("Dog"),
+        ],
+      },
+      Dog: { allOf: [ref("DogDetails")] },
+      DogDetails: { properties: { kind: ref("DogKind") } },
+      DogKind: { type: "string", enum: ["dog"] },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Kind = Assert<Equal<api.Pet["kind"], "cat" | "dog">>;
+      const cat: api.Pet = {kind: "cat"};
+      const dog: api.Pet = {kind: "dog"};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("resolves pet_kind on an inline request discriminator (#685)", async () => {
     const pet = {
       type: "object",
