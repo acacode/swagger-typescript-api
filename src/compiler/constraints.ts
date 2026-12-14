@@ -54,22 +54,6 @@ export function withBinaryLimit(type: Expr, max: JsonValue | undefined): Expr {
     : type;
 }
 
-// Untyped file parts bypass JSON schema lowering. Only $ref and allOf
-// contribute unconditional bounds on the same file.
-export function binaryPart(graph: Graph, root: NodeRef): Expr {
-  let max: number | undefined;
-
-  for (const { schema } of schemaLayers(graph, root, "allOf")) {
-    const limit = schema["maxLength"];
-
-    if (validLength(limit) && (max === undefined || limit < max)) {
-      max = limit;
-    }
-  }
-
-  return withBinaryLimit("Blob", max);
-}
-
 function stringChecks(schema: Raw, warn?: Context["warn"]): StringRule[] {
   const checks: StringRule[] = [];
 

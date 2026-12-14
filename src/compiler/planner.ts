@@ -11,12 +11,7 @@ import type {
 } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import { composition, containerHint } from "./composition.ts";
-import {
-  binaryPart,
-  invalidPattern,
-  withBinaryLimit,
-  withChecks,
-} from "./constraints.ts";
+import { invalidPattern, withBinaryLimit, withChecks } from "./constraints.ts";
 import type { Context } from "./containers.ts";
 import {
   arrayType,
@@ -98,7 +93,8 @@ const literalUnion = (members: Member[]): Expr =>
     }))
   );
 
-const binaryWire = (wire: Wire) => wire === "binary" || wire === "opaque";
+const binaryWire = (wire: Wire) =>
+  wire === "binary" || wire === "opaque" || wire === "file";
 
 function binaryMaxLength({ wire, graph, schema }: WireContext) {
   // OAS 3.0 can share an untyped length constraint between a binary
@@ -624,8 +620,13 @@ export class Planner {
   ): Expr {
     const schema = node.value;
 
-    if (wire === "part" && schema !== false && this.media.binary.has(node.id)) {
-      return binaryPart(this.model.graph, node);
+    if (wire === "part" && this.media.binary.has(node.id)) {
+      // Raw parts still obey the schema, including not and false under a $ref.
+      // Only the outer value must be a Blob. A negated string stays a string.
+      return intersect([
+        "Blob",
+        this.lower(node, direction, hint, "file", role, parent, inheritedRules),
+      ]);
     }
 
     const unconstrained = binaryWire(wire) ? "Blob" : "unknown";
