@@ -1,0 +1,224 @@
+import { assert, describe, expect, it, vi } from "vitest";
+
+import { checkAllTransitions } from "./trace.ts";
+import type { Observation } from "./trace.ts";
+import { parts, transport } from "./transport.ts";
+
+const targets = ["Query", "UrlEncoded", "Multipart"] as const;
+
+type Target = (typeof targets)[number];
+
+type Layout = "Repeated" | "Rows" | "Joined" | "Files";
+
+type Version = Parameters<typeof transport>[0];
+
+const url = "application/x-www-form-urlencoded";
+const multipart = "multipart/form-data";
+const text = { type: "string" };
+
+function examples(version: Version) {
+  return targets.flatMap((target) => {
+    const layouts: Layout[] = ["Repeated"];
+
+    if (version === "2.0") {
+      layouts.push("Rows");
+    } else {
+      if (target !== "Multipart" || version === "3.1.2") {
+        layouts.push("Joined");
+      }
+
+      if (target === "Multipart") {
+        layouts.push("Files");
+      }
+    }
+
+    return layouts.map((layout) => ({ target, layout }));
+  });
+}
+
+function operation(version: Version, target: Target, layout: Layout) {
+  const query = target === "Query";
+  const media = target === "Multipart" ? multipart : url;
+
+  const parameter = {
+    name: "v",
+    required: true,
+    in: query ? "query" : "formData",
+  };
+
+  if (version === "2.0") {
+    const row = { type: "array", items: text, collectionFormat: "pipes" };
+    const items = layout === "Rows" ? row : text;
+    const list = { type: "array", items, collectionFormat: "multi" };
+    const parameters = [{ ...parameter, ...list }];
+
+    return { parameters, ...(!query && { consumes: [media] }) };
+  }
+
+  const file = version === "3.0.4" ? { ...text, format: "binary" } : {};
+  const list = { type: "array", items: layout === "Files" ? file : text };
+  const style = { style: "form", explode: false };
+
+  if (query) {
+    const options = layout === "Joined" ? style : {};
+
+    return { parameters: [{ ...parameter, schema: list, ...options }] };
+  }
+
+  const schema = { type: "object", required: ["v"], properties: { v: list } };
+  const encoding = layout === "Joined" ? { v: style } : {};
+  const content = { [media]: { schema, encoding } };
+
+  return { requestBody: { required: true, content } };
+}
+
+function samples(files: boolean) {
+  // The first text value is present but empty. It must produce its own field.
+  const first = files ? new File([Uint8Array.of(0, 255)], "a.bin") : "";
+  const second = files ? new File([Uint8Array.of(1, 254)], "b.bin") : "b";
+  const hole: (string | File)[] = [];
+  hole[1] = second;
+  const inherited: (string | File)[] = [];
+  inherited[1] = second;
+  Object.setPrototypeOf(inherited, [first]);
+  assert.isFalse(Object.hasOwn(inherited, "0"));
+  assert.strictEqual(inherited[0], first);
+
+  const get = vi
+    .fn<() => string | File | undefined>()
+    .mockReturnValueOnce(first);
+
+  const iterate = (...values: (string | File)[]) =>
+    Object.assign([first, second], {
+      [Symbol.iterator]: () => values.values(),
+    });
+
+  return {
+    Dense: [first, second],
+    Hole: hole,
+    Undefined: [undefined, second],
+    Inherited: inherited,
+    Lost: Object.defineProperty([first, second], 0, { get }),
+    EmptyIterator: iterate(),
+    ReplacementIterator: iterate(second),
+  };
+}
+
+// Invert complete wire fields, keeping the two file identities distinct.
+const fields = new Map([
+  ["v=", "Blank"],
+  ["v=b", "B"],
+  ["v=c", "C"],
+  ["v=,b", "JoinedAB"],
+  ["v=|b", "RowAB"],
+  ["v=%7Cb", "EscapedRowAB"],
+  ["a.bin:00ff", "FirstFile"],
+  ["b.bin:01fe", "SecondFile"],
+]);
+
+function token(field: string) {
+  const value = fields.get(field);
+  assert.isDefined(value, field);
+
+  return value;
+}
+
+async function observe(request: Request, target: Target, index: number) {
+  const base = `https://wire.test/op${index}`;
+  const type = request.headers.get("Content-Type");
+
+  if (target === "Query") {
+    assert.isNull(request.body);
+    assert.isNull(type);
+    assert.isTrue(request.url.startsWith(`${base}?`));
+
+    return request.url
+      .slice(base.length + 1)
+      .split("&")
+      .map(token);
+  }
+
+  expect(request.url).toBe(base);
+
+  if (target === "UrlEncoded") {
+    assert.strictEqual(type, url);
+
+    return Buffer.from(await request.arrayBuffer())
+      .toString("latin1")
+      .split("&")
+      .map(token);
+  }
+
+  const entries = await parts(request);
+
+  return entries.map(({ bytes, headers, filename }) => {
+    const disposition = 'form-data; name="v"';
+    const data = Buffer.from(bytes);
+
+    if (filename === undefined) {
+      assert.deepStrictEqual(
+        { ...headers },
+        { "content-disposition": disposition }
+      );
+
+      return token(`v=${data.toString("latin1")}`);
+    }
+
+    expect({ ...headers }).toStrictEqual({
+      "content-disposition": `${disposition}; filename="${filename}"`,
+      "content-type": "application/octet-stream",
+    });
+
+    return token(`${filename}:${data.toString("hex")}`);
+  });
+}
+
+const initial = { input: "None", hooks: "Idle", fields: [] };
+
+async function record(version: Version, trace: Observation[]) {
+  const cases = examples(version);
+
+  const send = await transport(
+    version,
+    cases.map(({ target, layout }) => operation(version, target, layout))
+  );
+
+  for (const [index, { target, layout }] of cases.entries()) {
+    const arrays = samples(layout === "Files");
+
+    for (const [sample, values] of Object.entries(arrays)) {
+      const v = layout === "Rows" ? [values, ["c"]] : values;
+
+      const { hooks, request } = await send(
+        index,
+        target === "Query" ? { query: { v } } : { body: { v } }
+      );
+
+      const input = { target, layout, sample };
+
+      const state = {
+        input: { Some: input },
+        hooks: hooks === "authorize,fetch" ? "AuthorizeFetch" : "Rejected",
+        fields: request ? await observe(request, target, index) : [],
+      };
+
+      trace.push(
+        { action: "run", args: [input], state },
+        { action: "reset", args: [], state: initial }
+      );
+    }
+  }
+}
+
+describe("Array item projection", () => {
+  it("serialises own indexed values and rejects missing members before authorisation", async () => {
+    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+
+    for (const version of ["2.0", "3.0.4", "3.1.2"] as const) {
+      await record(version, trace);
+    }
+
+    expect(trace).toHaveLength(267);
+    await expect(checkAllTransitions("items", trace)).resolves.toBe(140);
+  });
+});

@@ -1,0 +1,139 @@
+// Swagger multi and OAS multipart arrays produce one field per item.
+// Joined uses form/explode=false. Rows use Swagger multi over pipe-separated rows.
+// Only own, defined indices count as JSON array values in this client.
+// An iterator can contradict those indices without changing the array.
+type Target =
+    | Query
+    | UrlEncoded
+    | Multipart
+
+type Layout =
+    | Repeated
+    | Joined
+    | Rows
+    | Files
+
+type Sample =
+    | Dense
+    | Hole
+    | Undefined
+    | Inherited
+    | Lost
+    | EmptyIterator
+    | ReplacementIterator
+
+type Field =
+    | Blank
+    | B
+    | C
+    | JoinedAB
+    | RowAB
+    | EscapedRowAB
+    | FirstFile
+    | SecondFile
+
+type Hooks =
+    | Idle
+    | Rejected
+    | AuthorizeFetch
+
+struct Input {
+    target: Target,
+    layout: Layout,
+    sample: Sample,
+}
+
+impl Input {
+    fn fields(self) -> Seq<Field> {
+        if self.sample in {Hole, Undefined, Inherited, Lost} {
+            []
+        } else {
+            match self.layout {
+                Repeated => [Blank, B],
+                Joined => [JoinedAB],
+                Rows => [if self.target == Multipart { RowAB } else { EscapedRowAB }, C],
+                Files => [FirstFile, SecondFile],
+            }
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    hooks: Hooks,
+    fields: Seq<Field>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, hooks: Idle, fields: [] }
+    }
+
+    action run(self, input: Input) -> State {
+        require self.hooks == Idle;
+        require input.layout != Files || input.target == Multipart;
+        let fields = input.fields();
+        let hooks = if fields == [] { Rejected } else { AuthorizeFetch };
+        State { input: Some(input), hooks, fields }
+    }
+
+    action reset(self) -> State {
+        require self.hooks != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.hooks == Idle;
+                any input: Input {
+                    self.run(input)
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn before_authorisation(self) -> Bool {
+        match self.input {
+            None => self.hooks == Idle && self.fields == [],
+            Some(i) => if i.sample in {Dense, EmptyIterator, ReplacementIterator} {
+                self.hooks == AuthorizeFetch
+            } else {
+                self.hooks == Rejected && self.fields == []
+            },
+        }
+    }
+
+    fn index_order(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => self.hooks == AuthorizeFetch
+            ==> (
+                self.fields.len() == (if i.layout == Joined { 1 } else { 2 })
+                && self.fields == Input {
+                    ..i,
+                    sample: Dense,
+                }.fields()
+                && self.fields[0] in {Blank, JoinedAB, RowAB, EscapedRowAB, FirstFile}
+                && (self.fields.len() == 2 ==> self.fields[1] in {B, C, SecondFile})
+                && (i.layout == Files ==> self.fields == [FirstFile, SecondFile])
+                && (i.layout == Rows ==> (self.fields[0] == RowAB) == (i.target == Multipart))
+            ),
+        }
+    }
+}
+
+model items {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::before_authorisation,
+        State::index_order,
+    ];
+    deadlock = false;
+}
