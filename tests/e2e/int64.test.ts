@@ -16,6 +16,8 @@ const int64 = { type: "integer", format: "int64" };
 const id = { $ref: "#/components/schemas/Id" };
 const ids = { type: "array", items: id };
 const positive = { type: "integer", minimum: 1 };
+const entry = { type: "object", required: ["id"], properties: { id } };
+const positiveEntry = { ...entry, properties: { id: positive } };
 const min = -9_223_372_036_854_775_808n;
 const max = 9_223_372_036_854_775_807n;
 
@@ -85,6 +87,12 @@ const source = doc({
           state: { ...int64, enum: [-1, 1] },
           version: { ...int64, const: 2 },
           ambiguous: { oneOf: [id, { type: "number" }] },
+          choice: { oneOf: [entry, positiveEntry] },
+          entries: {
+            type: "array",
+            items: entry,
+            not: { items: positiveEntry },
+          },
           excluded: { ...int64, not: { const: 7 } },
           ["__proto__"]: int64,
         },
@@ -197,6 +205,29 @@ describe("Signed int64 wire values (#687)", () => {
         save({ path, body: { ids: [], ...invalid } })
       ).rejects.toThrow("Invalid request body");
     }
+  });
+
+  it("checks nested integers against oneOf and not before sending JSON", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const save = await create(fetch);
+    const path = { id: 1n };
+
+    for (const invalid of [{ choice: { id: 1n } }, { entries: [{ id: 1n }] }]) {
+      await expect(
+        save({ path, body: { ids: [], ...invalid } })
+      ).rejects.toThrow("Invalid request body");
+    }
+
+    expect(fetch).not.toHaveBeenCalled();
+
+    const valid = { id: min + 1n };
+    const body = { ids: [], choice: valid, entries: [valid] };
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
   });
 
   it("uses bigint throughout the generated contracts and client", async () => {
