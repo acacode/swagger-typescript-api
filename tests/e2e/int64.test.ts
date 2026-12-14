@@ -257,6 +257,7 @@ describe("Signed int64 wire values (#687)", () => {
       baseUrl: "https://api.example",
       fetch,
     }).batches;
+
     const path = { id: 1n };
 
     for (const measurement of [
