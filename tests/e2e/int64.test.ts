@@ -19,6 +19,11 @@ const positive = { type: "integer", minimum: 1 };
 const entry = { type: "object", required: ["id"], properties: { id } };
 const positiveEntry = { ...entry, properties: { id: positive } };
 
+const opposing = [
+  { ...entry, properties: { id, count: positive } },
+  { ...entry, properties: { id: positive, count: id } },
+];
+
 const alternatives = [
   { properties: { id } },
   { properties: { nested: entry } },
@@ -114,12 +119,8 @@ const source = doc({
               anyOf: [true, { properties: { id, total: id } }],
             },
           },
-          opposing: {
-            anyOf: [
-              { ...entry, properties: { id, count: positive } },
-              { ...entry, properties: { id: positive, count: id } },
-            ],
-          },
+          opposing: { anyOf: opposing },
+          constrainedPair: { ...positiveEntry, anyOf: opposing },
           measurement: {
             oneOf: [
               {
@@ -304,6 +305,17 @@ describe("Signed int64 wire values (#687)", () => {
       data,
     });
     expect(BatchSchema.parse(data)).toStrictEqual(data);
+  });
+
+  it("preserves the int64 from the alternative allowed by a sibling", async () => {
+    const save = await create(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const body = { ids: [], constrainedPair: { id: 42, count: max } };
+    await expect(save({ path: { id: 1n }, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
   });
 
   it("keeps a valid anyOf representation when conversions conflict", async () => {
