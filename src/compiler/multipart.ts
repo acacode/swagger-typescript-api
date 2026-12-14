@@ -1,10 +1,14 @@
-import { encoded, invalidMultipart as invalid } from "../dialects/encoding.ts";
+import {
+  encoded,
+  invalidMultipart as invalid,
+  multipartEncoding,
+} from "../dialects/encoding.ts";
 import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { isRecord } from "../input/values.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
-import { mediaType } from "../runtime/fetch.ts";
+import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
 import type { MultipartPlan } from "../runtime/fetch.ts";
 import { inferredType } from "./literals.ts";
 
@@ -40,8 +44,11 @@ const layers = (graph: Graph, roots: NodeRef[]) => [
   ...schemaLayers(graph, roots, "alternatives"),
 ];
 
-function fieldType(entries: Layer[]) {
-  let type: string | undefined;
+const explicitJson = Symbol("json");
+const jsonTypes = new Set(["string", "number", "boolean", "object", "array"]);
+
+function fieldType(entries: Layer[], json = false) {
+  let type: string | typeof explicitJson | undefined;
   let nullable = false;
 
   for (const { node, schema } of entries) {
@@ -51,7 +58,8 @@ function fieldType(entries: Layer[]) {
         continue;
       }
 
-      const next = member === "integer" ? "number" : member;
+      const typeName = member === "integer" ? "number" : member;
+      const next = json && jsonTypes.has(typeName) ? explicitJson : typeName;
 
       if (type !== undefined && type !== next) {
         invalid(
@@ -82,16 +90,43 @@ function checkTransfer(graph: Graph, items: Layer[]) {
   }
 }
 
+const binaryString = (graph: Graph, parts: Layer[]) =>
+  graph.dialect !== "3.1" &&
+  parts.some(({ schema }) => schema["format"] === "binary");
+
+function partType(
+  graph: Graph,
+  items: Layer[],
+  options: ReturnType<typeof multipartEncoding>
+) {
+  const contentType = options?.contentType;
+
+  const json =
+    contentType !== undefined &&
+    isJsonMediaType(contentType) &&
+    !binaryString(graph, items);
+
+  return fieldType(items, json);
+}
+
 function representation(
   graph: Graph,
   parts: Layer[],
-  type: string | undefined,
+  type: ReturnType<typeof fieldType>,
   source: NodeRef
 ): Part["kind"] {
   switch (type) {
     case "number":
     case "boolean": {
       return type;
+    }
+
+    case explicitJson: {
+      if (parts.some(({ schema }) => inferredType(schema).includes("string"))) {
+        checkTransfer(graph, parts);
+      }
+
+      return "json";
     }
 
     case "object":
@@ -103,10 +138,7 @@ function representation(
     case "string": {
       checkTransfer(graph, parts);
 
-      return graph.dialect !== "3.1" &&
-        parts.some(({ schema }) => schema["format"] === "binary")
-        ? "binary"
-        : "string";
+      return binaryString(graph, parts) ? "binary" : "string";
     }
 
     case undefined: {
@@ -131,13 +163,15 @@ function representation(
 
 function arrayItems(graph: Graph, entries: Layer[]) {
   return entries.flatMap(({ node, schema }) => {
+    if (!inferredType(schema).includes("array")) {
+      return [];
+    }
+
     if (schema["prefixItems"] !== undefined) {
       invalid(node, "Multipart arrays need a single item schema.");
     }
 
-    return inferredType(schema).includes("array")
-      ? [graph.child(node, "items")]
-      : [];
+    return [graph.child(node, "items")];
   });
 }
 
@@ -170,7 +204,12 @@ export function multipartModels({ graph, operations }: ApiModel) {
       invalid(root, "A multipart form needs an object schema.");
     }
 
-    for (const { node, schema } of form) {
+    const declarations =
+      request && graph.dialect === "3.1"
+        ? [...schemaLayers(graph, root, "declarations")]
+        : form;
+
+    for (const { node } of declarations) {
       const names = fields(graph.child(node, "properties"));
 
       for (const name of Object.keys(names)) {
@@ -178,7 +217,9 @@ export function multipartModels({ graph, operations }: ApiModel) {
         nodes.push(graph.child(node, "properties", name));
         properties.set(name, nodes);
       }
+    }
 
+    for (const { node, schema } of form) {
       if (isRecord(schema["additionalProperties"])) {
         additional.push(graph.child(node, "additionalProperties"));
       }
@@ -201,16 +242,24 @@ export function multipartModels({ graph, operations }: ApiModel) {
 
     function field(roots: NodeRef[], entry?: NodeRef): Part {
       const fieldsOfValue = layers(graph, roots);
-      const repeated = fieldType(fieldsOfValue) === "array";
-      const values = repeated ? arrayItems(graph, fieldsOfValue) : roots;
+      const arrays = arrayItems(graph, fieldsOfValue);
+      const repeated = arrays.length > 0;
+
+      // All branches must agree on repetition before choosing a part encoding.
+      if (repeated) {
+        fieldType(fieldsOfValue);
+      }
+
+      const values = repeated ? arrays : roots;
       const items = repeated ? layers(graph, values) : fieldsOfValue;
-      const type = fieldType(items);
+      const options = multipartEncoding(graph, entry);
+      const type = partType(graph, items, options);
       const source = items[0]?.node ?? root;
       const kind = representation(graph, items, type, source);
       const part: Part = { kind, ...(repeated && { repeated }) };
 
       if (graph.dialect === "3.1" && kind === "binary") {
-        for (const { node } of [...form, ...fieldsOfValue, ...items]) {
+        for (const { node } of [...declarations, ...fieldsOfValue, ...items]) {
           projected.add(node.id);
         }
 
@@ -225,7 +274,7 @@ export function multipartModels({ graph, operations }: ApiModel) {
           : part;
       }
 
-      const result = entry ? encoded(graph, entry, part) : part;
+      const result = encoded(options, part);
 
       if (
         request &&

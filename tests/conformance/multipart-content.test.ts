@@ -123,21 +123,23 @@ describe("Multipart JSON alternatives", () => {
     "serialises one part per outer array item in OpenAPI %s",
     async (version) => {
       const type = "application/vnd.list+json";
+      const file = version === "3.1.2" ? {} : { ...text, format: "binary" };
 
       const schema = {
         type: "object",
         required: ["v", "w"],
-        properties: { v: choice, w: { type: "array", items } },
+        properties: { v: choice, w: { type: "array", items }, file },
       };
 
       const send = await transport(version, [
-        operation(schema, { v: json, w: { contentType: type } }),
+        operation(schema, { v: json, w: { contentType: type }, file: json }),
       ]);
 
       for (const body of [
         { v: true, w: [1] },
         { v: "a", w: [1, false] },
         { v: "a", w: [] },
+        { v: "a", w: [1], file: "text" },
         { v: { id: 1, toJSON: () => ({}) }, w: [1] },
       ]) {
         await expect(send(0, { body })).resolves.toStrictEqual({ hooks: "" });
@@ -152,10 +154,19 @@ describe("Multipart JSON alternatives", () => {
         part("w", "2", type),
       ]);
 
-      const other = await send(0, { body: { v: "text", w: [0] } });
+      const raw = new File(['{ "id": 1 }'], "data.json");
+      const other = await send(0, { body: { v: "text", w: [0], file: raw } });
       await expect(observe(other)).resolves.toStrictEqual([
         part("v", '"text"', "application/json"),
         part("w", "0", type),
+        {
+          headers: {
+            "content-disposition":
+              'form-data; name="file"; filename="data.json"',
+            "content-type": "application/json",
+          },
+          bytes: new TextEncoder().encode('{ "id": 1 }'),
+        },
       ]);
     }
   );
