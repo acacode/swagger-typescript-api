@@ -42,15 +42,11 @@ function objectSchema(fields: ValidationField[], additional?: string | false) {
   const proto = fields.find(({ name }) => name === "__proto__");
   const rule = proto ? fieldValidator(proto) : additional;
 
-  const inherited = fields.some(({ name }) =>
-    Object.hasOwn(Object.prototype, name)
-  );
-
   if (isString(rule)) {
     object = `withPrototypeField(${object},${rule},${proto?.required === true})`;
   }
 
-  return `objectSchema(${object}${inherited ? ", true" : ""})`;
+  return `objectSchema(${object})`;
 }
 
 function constant(value: JsonValue): string {
