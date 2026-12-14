@@ -143,8 +143,30 @@ export const isOpaqueBinary = (graph: Graph, schema: NodeRef) =>
       list(data["oneOf"]).length > 1
   );
 
+// OAS 3.1 §4.4.2 omits type and contentEncoding for raw binary data.
+function boundedBinary(graph: Graph, root: NodeRef) {
+  let bounded = false;
+
+  for (const { schema } of schemaLayers(graph, root, "alternatives")) {
+    const explicit = ["type", "contentEncoding", "enum", "const"].some(
+      (key) => schema[key] !== undefined
+    );
+
+    if (explicit || declaresJson(schema)) {
+      return false;
+    }
+
+    bounded ||= isNumber(schema["maxLength"]);
+  }
+
+  return bounded;
+}
+
 export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
-  if (graph.dialect !== "3.1" && isBinaryMediaType(type)) {
+  if (
+    isBinaryMediaType(type) &&
+    (graph.dialect !== "3.1" || boundedBinary(graph, schema))
+  ) {
     return { type, schema, binary: true };
   }
 
