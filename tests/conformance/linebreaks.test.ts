@@ -12,8 +12,10 @@ const samples = {
   Lf: "a\nb",
   Cr: "a\rb",
   CrLf: "a\r\nb",
-  Short: "abc",
-  Long: "abcd",
+  Two: "ab",
+  Three: "abc",
+  Four: "abcd",
+  Five: "abcde",
 };
 
 const targets = [
@@ -79,7 +81,7 @@ function field(target: Target, text: string, sibling: string) {
 }
 
 function* submissions(target: Target, bound: string) {
-  const sibling = bound === "AtLeast4" ? samples.Long : samples.Short;
+  const sibling = bound === "AtLeast4" ? samples.Four : samples.Three;
 
   for (const [supplied, text] of Object.entries(samples)) {
     const original = field(target, text, sibling);
@@ -122,16 +124,20 @@ const json = new Map([
   ['"a\\nb"', "Lf"],
   ['"a\\rb"', "Cr"],
   ['"a\\r\\nb"', "CrLf"],
-  ['"abc"', "Short"],
-  ['"abcd"', "Long"],
+  ['"ab"', "Two"],
+  ['"abc"', "Three"],
+  ['"abcd"', "Four"],
+  ['"abcde"', "Five"],
 ]);
 
 const encoded = new Map([
   ["x=a%0Ab", "Lf"],
   ["x=a%0Db", "Cr"],
   ["x=a%0D%0Ab", "CrLf"],
-  ["x=abc", "Short"],
-  ["x=abcd", "Long"],
+  ["x=ab", "Two"],
+  ["x=abc", "Three"],
+  ["x=abcd", "Four"],
+  ["x=abcde", "Five"],
 ]);
 
 async function observe(request: Request, target: Target) {
@@ -162,6 +168,22 @@ async function observe(request: Request, target: Target) {
   });
 }
 
+function inspect(target: Target, bound: string, error: TypeError) {
+  const index = { First: 0, Last: 1 };
+
+  const path =
+    target === "First" || target === "Last" ? ["x", index[target]] : ["x"];
+
+  const issue =
+    bound === "AtMost3"
+      ? { code: "too_big", maximum: 3 }
+      : { code: "too_small", minimum: 4 };
+
+  expect(error.cause).toMatchObject({
+    issues: [{ path, ...(target === "File" ? { code: "custom" } : issue) }],
+  });
+}
+
 const initial = { input: "None", hooks: "Idle", values: [] };
 
 describe("Form field line breaks", () => {
@@ -184,7 +206,10 @@ describe("Form field line breaks", () => {
           const { request, hooks } = await send(
             index,
             { body },
-            "Invalid request body"
+            bound === "Open" ? undefined : "Invalid request body",
+            (error) => {
+              inspect(target, bound, error);
+            }
           );
 
           expect(hooks).toBe(request ? "authorize,fetch" : "");
@@ -202,7 +227,7 @@ describe("Form field line breaks", () => {
         }
       }
 
-      await expect(checkAllTransitions("linebreaks", trace)).resolves.toBe(410);
+      await expect(checkAllTransitions("linebreaks", trace)).resolves.toBe(742);
     }
   );
 });
