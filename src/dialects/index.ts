@@ -95,36 +95,42 @@ const remoteServer = (path: string, node: NodeRef) => {
 
 const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
   for (const origin of [operation, pathItem, graph.root]) {
+    const { servers } = fields(origin);
+
+    if (servers !== undefined && !Array.isArray(servers)) {
+      return {};
+    }
+
+    if (servers === undefined || servers.length === 0) {
+      continue;
+    }
+
     const node = graph.child(origin, "servers", 0);
     const { url } = fields(node);
 
-    if (isString(url)) {
-      const server = url.replaceAll(placeholder, (_, key: string) => {
-        const fallback = graph.child(node, "variables", key, "default");
+    if (!isString(url)) {
+      return {};
+    }
 
-        if (!isString(fallback.value)) {
-          throw new GenerationError(
-            "INPUT_SERVER",
-            "Server variables require string defaults.",
-            fallback.location
-          );
-        }
+    const server = url.replaceAll(placeholder, (_, key: string) => {
+      const fallback = graph.child(node, "variables", key, "default");
 
-        return fallback.value;
-      });
-
-      if (URL.canParse(server)) {
-        return { server };
+      if (!isString(fallback.value)) {
+        throw new GenerationError(
+          "INPUT_SERVER",
+          "Server variables require string defaults.",
+          fallback.location
+        );
       }
 
-      return { server: remoteServer(server, node) ?? server };
+      return fallback.value;
+    });
+
+    if (URL.canParse(server)) {
+      return { server };
     }
-  }
 
-  const { servers } = fields(graph.root);
-
-  if (servers !== undefined && (!Array.isArray(servers) || servers.length)) {
-    return {};
+    return { server: remoteServer(server, node) ?? server };
   }
 
   const server = remoteServer("/", graph.root);
