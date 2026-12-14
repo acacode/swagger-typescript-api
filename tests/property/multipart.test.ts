@@ -101,6 +101,66 @@ describe("Generated multipart operations", () => {
       .run();
   });
 
+  it("checks logical property names before multipart header escaping", async () => {
+    const dictionary = {
+      type: "object",
+      propertyNames: { maxLength: 3, pattern: "^[^\\uFFFD]*$" },
+      additionalProperties: { type: "string" },
+    };
+
+    const nested = { type: "object", properties: { map: dictionary } };
+    const styles = ["form", "deepObject", undefined] as const;
+
+    const send = await transport(
+      "3.1.2",
+      styles.map((style) => {
+        const media = style
+          ? { schema: nested, encoding: { map: { style, explode: true } } }
+          : { schema: dictionary };
+
+        return { requestBody: { content: { "multipart/form-data": media } } };
+      })
+    );
+
+    const edge = gs.sampledFrom(["a", "", "水", "😀"]);
+    const token = gs.sampledFrom(["\n", "\r", "\r\n", '"', "%22", "\uD800"]);
+
+    await new Hegel(async (tc) => {
+      const key = tc.draw(edge) + tc.draw(token) + tc.draw(edge);
+      const map = { [key]: "ok" };
+
+      // Fetch normalises both strings, but escapes only the header name.
+      const control = new FormData();
+      control.set(key, key);
+
+      const [part] = await parts(
+        new Request("https://wire.test", { method: "POST", body: control })
+      );
+
+      assert.isDefined(part);
+      const valid = /^[^\uFFFD]{0,3}$/u.test(part.text);
+
+      for (const [index, style] of styles.entries()) {
+        const body = style ? { map } : map;
+        const result = await send(index, { body }, "Invalid request body");
+        assert.strictEqual(
+          result.hooks,
+          valid ? "authorize,fetch" : "",
+          style ?? "root"
+        );
+
+        const fields = result.request ? await parts(result.request) : [];
+        const name = style === "deepObject" ? `map[${part.name}]` : part.name;
+        expect(fields.map((field) => [field.name, field.text])).toStrictEqual(
+          valid ? [[name, "ok"]] : []
+        );
+      }
+    })
+      .settings({ testCases: 64 })
+      .databaseKey("sta.multipart.property-names")
+      .run();
+  });
+
   it("distinguishes repeated names from collisions after FormData escaping", async () => {
     const additionalProperties = { type: "array", items: { type: "string" } };
     const dictionary = { type: "object", additionalProperties };
