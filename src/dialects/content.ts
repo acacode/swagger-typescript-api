@@ -17,6 +17,7 @@ import {
 import { formEncodings } from "./encoding.ts";
 import { fields, isResponseKey, schemaLayers } from "./positions.ts";
 import { schemaPredicate } from "./predicate.ts";
+import type { Predicate } from "./predicate.ts";
 
 export const description = ({ description: text }: Raw) =>
   isString(text) ? { description: text } : {};
@@ -179,30 +180,43 @@ const assertionKeywords = [
 
 function eventCondition(
   graph: Graph,
-  node: NodeRef,
+  root: NodeRef,
   results: Map<string, boolean | null>
-): boolean | null {
-  const known = results.get(node.id);
+) {
+  const pending: { node: NodeRef; check?: Predicate<undefined> }[] = [
+    { node: root },
+  ];
 
-  if (known !== undefined) {
-    return known;
+  for (let frame = pending.pop(); frame; frame = pending.pop()) {
+    const { node, check } = frame;
+
+    if (results.has(node.id)) {
+      if (check) {
+        results.set(node.id, check(undefined));
+      }
+
+      continue;
+    }
+
+    // Back edges see an undecided result until all children have been evaluated.
+    results.set(node.id, null);
+    pending.push(frame);
+    frame.check = schemaPredicate(
+      graph,
+      node,
+      (schema) => () =>
+        assertionKeywords.some((key) => schema[key] !== undefined)
+          ? null
+          : true,
+      (child) => {
+        pending.push({ node: child });
+
+        return () => results.get(child.id) ?? null;
+      }
+    );
   }
 
-  // Recursive references cannot decide which event branch applies.
-  results.set(node.id, null);
-
-  const check = schemaPredicate(
-    graph,
-    node,
-    (schema) => () =>
-      assertionKeywords.some((key) => schema[key] !== undefined) ? null : true,
-    (child) => () => eventCondition(graph, child, results)
-  );
-
-  const result = check(undefined);
-  results.set(node.id, result);
-
-  return result;
+  return results.get(root.id) ?? null;
 }
 
 function* eventBranches(
