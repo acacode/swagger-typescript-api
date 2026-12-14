@@ -73,16 +73,23 @@ describe("interrupted writes", () => {
   it("keeps edits and unowned files when the next generation changes", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
-    await writeFiles(output({ "edited.ts": "old" }), options);
+    await writeFiles(
+      output({ "edited.ts": "old", "saved.ts": "old" }),
+      options
+    );
 
     const next = output({
       "edited.ts": "new",
+      "saved.ts": "new",
       "generated.ts": "",
       "missing.ts": "",
     });
 
     await interrupt(directory, next, "missing.ts");
-    await fs.writeFile(join(directory, "edited.ts"), "old");
+    const replacement = join(directory, "replacement");
+    await fs.writeFile(replacement, "old");
+    await fs.rename(replacement, join(directory, "edited.ts"));
+    await fs.writeFile(join(directory, "saved.ts"), "old");
     await fs.writeFile(join(directory, "missing.ts"), "");
     await expect(writeFiles(next, options)).rejects.toThrow(
       "modified file edited.ts"
@@ -92,6 +99,9 @@ describe("interrupted writes", () => {
     expect(report.removed).toStrictEqual(["generated.ts"]);
     await expect(
       fs.readFile(join(directory, "edited.ts"), "utf-8")
+    ).resolves.toBe("old");
+    await expect(
+      fs.readFile(join(directory, "saved.ts"), "utf-8")
     ).resolves.toBe("old");
     await expect(
       fs.readFile(join(directory, "missing.ts"), "utf-8")
