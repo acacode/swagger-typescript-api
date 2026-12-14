@@ -1957,6 +1957,35 @@ const requestBody = (
   const label = "request body";
   validateInput(validator?.safeParse(body, jsonErrors), label);
 
+  const isUrlForm = media === "application/x-www-form-urlencoded";
+
+  const encodedBody = () => {
+    const untyped = !validator && !form && !urlEncoded;
+
+    if (body instanceof Blob) {
+      const structured =
+        isUrlForm || media === multipart || isJsonMediaType(media);
+
+      if (!structured || untyped) {
+        return body;
+      }
+    } else if (body instanceof URLSearchParams) {
+      if (untyped && isUrlForm) {
+        return body.toString();
+      }
+    } else if (!(body instanceof FormData)) {
+      return null;
+    }
+
+    throw new TypeError(`Invalid request body for ${type}`);
+  };
+
+  const rawBody = encodedBody();
+
+  if (rawBody !== null) {
+    return { type, body: rawBody };
+  }
+
   // Validate the whole form so omitted fields and JSON conversions affect
   // enclosing constraints as well as each field's own schema.
   const checkedForm = (encoded: {
@@ -1972,19 +2001,21 @@ const requestBody = (
   };
 
   if (media === multipart) {
-    if (
-      !form ||
-      !isRecord(body) ||
-      body instanceof FormData ||
-      body instanceof Blob
-    ) {
+    if (!form || !isRecord(body)) {
       throw new TypeError(
         "Invalid request body. Expected a multipart form object."
       );
     }
 
+    const separator = type.indexOf(";");
+
+    if (separator !== -1 && mediaParameters(type).has("boundary")) {
+      throw new TypeError("Fetch sets the multipart boundary");
+    }
+
     return {
       type: null,
+      parameters: separator === -1 ? "" : type.slice(separator),
       body: checkedForm(multipartBody(form, Object.entries(body))),
     };
   }
@@ -1993,14 +2024,14 @@ const requestBody = (
     return { type, body: requestJson(body, validator, label) };
   }
 
-  if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
+  if (isUrlForm && isRecord(body)) {
     return {
       type,
       body: checkedForm(urlEncodedBody(Object.entries(body), urlEncoded)),
     };
   }
 
-  if (body instanceof Blob || isString(body)) {
+  if (isString(body)) {
     return { type, body };
   }
 
@@ -2349,10 +2380,12 @@ export const request = async <Result extends WireResult>(
     config.applyCookies(url, Object.fromEntries(cookies), headers);
   }
 
+  const contentType = "Content-Type";
+
   if (payload?.type === null) {
-    headers.delete("Content-Type");
+    headers.delete(contentType);
   } else if (payload) {
-    headers.set("Content-Type", payload.type);
+    headers.set(contentType, payload.type);
   }
 
   const message = new Request(url, {
@@ -2361,6 +2394,11 @@ export const request = async <Result extends WireResult>(
     body: payload?.body ?? null,
     signal: signal ?? null,
   });
+
+  if (payload?.type === null && payload.parameters) {
+    const generated = message.headers.get(contentType);
+    message.headers.set(contentType, generated + payload.parameters);
+  }
 
   const response = await (config.fetch ?? globalThis.fetch)(message);
   const result = await decodeResponse<Result>(plan, response, signal);
