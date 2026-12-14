@@ -110,7 +110,7 @@ const source = doc({
           records: {
             type: "array",
             items: {
-              ...positiveEntry,
+              properties: { id: positive, total: true },
               anyOf: [true, { properties: { id, total: id } }],
             },
           },
@@ -274,18 +274,30 @@ describe("Signed int64 wire values (#687)", () => {
 
   it("respects sibling integer constraints when anyOf also matches int64", async () => {
     const { BatchSchema, createClient } = await generate();
+
+    const reply = json(
+      '{"ids":[],"constrained":42,"records":[{"id":1,"total":9223372036854775807},{"id":2,"total":3}]}'
+    );
+
     const client = createClient({
       baseUrl: "https://api.example",
-      fetch: async () =>
-        json(
-          '{"ids":[],"constrained":42,"records":[{"id":1,"total":9223372036854775807}]}'
-        ),
+      fetch: vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(reply),
     });
+
     const { body } = await client.batches.save({
       path: { id: 1n },
       body: { ids: [] },
     });
-    const data = { ids: [], constrained: 42, records: [{ id: 1, total: max }] };
+
+    const data = {
+      ids: [],
+      constrained: 42,
+      records: [
+        { id: 1, total: max },
+        { id: 2, total: 3n },
+      ],
+    };
+
     expect(body).toStrictEqual({
       kind: "decoded",
       contentType: "application/json",

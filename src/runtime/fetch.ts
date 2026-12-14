@@ -460,6 +460,29 @@ function decodedData(
   return data;
 }
 
+// Rechecking a candidate only needs acceptance. Mark its private copies so
+// nested models do not recursively select and recheck the same conversions.
+const validationInputs = new WeakSet<object>();
+
+const isContainer = (value: DecodedBody["data"]): value is object =>
+  Array.isArray(value) || isRecord(value);
+
+function validationInput(value: DecodedBody["data"]): DecodedBody["data"] {
+  if (!isContainer(value) || value instanceof Blob) {
+    return value;
+  }
+
+  const copy = Array.isArray(value)
+    ? value.map(validationInput)
+    : Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [key, validationInput(item)])
+      );
+
+  validationInputs.add(copy);
+
+  return copy;
+}
+
 /** Combine int64 conversions from matching anyOf branches. @public */
 export function anyOfSchema(members: z.ZodMiniType[]) {
   if (!JsonNumber.options.int64) {
@@ -484,10 +507,11 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       return z.NEVER;
     }
 
-    if (
-      isBigInt(match.data) ||
-      !(isNumber(value) || isRecord(value) || Array.isArray(value))
-    ) {
+    if (isBigInt(match.data) || !(isNumber(value) || isContainer(value))) {
+      return match.data;
+    }
+
+    if (isContainer(value) && validationInputs.has(value)) {
       return match.data;
     }
 
@@ -509,10 +533,57 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
     const merged = decodedData(value, projections, conflicts);
 
     const mergedMatchesAnyBranch =
-      conflicts.size < projections.length || choices.safeParse(merged).success;
+      conflicts.size < projections.length ||
+      choices.safeParse(validationInput(merged)).success;
 
     return mergedMatchesAnyBranch ? merged : match.data;
   });
+}
+
+// The merge owns its objects and arrays. Only undo conversions at paths
+// rejected by another sibling, leaving independent int64 fields intact.
+function restoreNumber(
+  merged: DecodedBody["data"],
+  value: DecodedBody["data"],
+  issue: z.core.$ZodIssue,
+  path = issue.path
+): DecodedBody["data"] {
+  const [key, ...rest] = path;
+
+  if (key === undefined) {
+    // For an untyped object or array, only its matching shape reports
+    // errors below the union itself.
+    if (issue.code === "invalid_union" && isContainer(merged)) {
+      const branches = issue.errors.filter((errors) =>
+        errors.some((error) => error.path.length > 0)
+      );
+
+      if (branches.length === 1) {
+        for (const child of branches.flat()) {
+          restoreNumber(merged, value, child);
+        }
+      }
+    }
+
+    const original = JsonNumber.number(value);
+
+    return isBigInt(merged) && isNumber(original) ? original : merged;
+  }
+
+  const name = String(key);
+
+  if (
+    isContainer(merged) &&
+    hasOwnKey(merged, name) &&
+    isContainer(value) &&
+    hasOwnKey(value, name)
+  ) {
+    const item = restoreNumber(merged[name], value[name], issue, rest);
+
+    Object.defineProperty(merged, name, { value: item });
+  }
+
+  return merged;
 }
 
 /** Public schemas keep the same additional fields and conversions as Fetch. @public */
@@ -523,7 +594,48 @@ export function modelSchema(...schemas: z.ZodMiniType[]) {
       parseValue(schema, value, context)
     );
 
-    return context.issues.length ? z.NEVER : decodedData(value, projections);
+    if (context.issues.length) {
+      return z.NEVER;
+    }
+
+    if (isContainer(value) && validationInputs.has(value)) {
+      return value;
+    }
+
+    const conflicts =
+      schemas.length > 1 && JsonNumber.options.int64
+        ? new Set<number>()
+        : undefined;
+
+    let merged = decodedData(value, projections, conflicts);
+
+    if (!conflicts || conflicts.size === 0) {
+      return merged;
+    }
+
+    const candidate = validationInput(merged);
+
+    const issues = schemas
+      .filter((_, index) => conflicts.has(index))
+      .flatMap((schema) => schema.safeParse(candidate).error?.issues ?? []);
+
+    if (!issues.length) {
+      return merged;
+    }
+
+    for (const issue of issues) {
+      merged = restoreNumber(merged, value, issue);
+    }
+
+    if (!Object.is(merged, value)) {
+      const replacement = validationInput(merged);
+
+      for (const schema of schemas) {
+        parseValue(schema, replacement, context);
+      }
+    }
+
+    return context.issues.length ? z.NEVER : merged;
   });
 }
 
