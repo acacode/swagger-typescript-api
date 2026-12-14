@@ -67,6 +67,8 @@ npm install @remix-run/multipart-parser@^1.1.3
 
 Read the fields from `body.data`. A declared array always yields an array, even for one part. Parts stay in wire order. Raw binary fields return a `Blob` or a `File` when a filename is present. The client decodes JSON parts by their media type and checks text against the declared scalar type. For example, `false` becomes a boolean only for a boolean field. The request's `encoding` settings do not apply to responses.
 
+Give each response field one unambiguous representation. The client must decode the parts before it can validate the complete object. For example, use separate names if one branch sends a single number and another sends an array of numbers.
+
 The client accepts UTF-8 filenames, keeps the final path component and leaves percent escapes intact. Servers should use `filename` as specified in [RFC 7578 section 4.2](https://www.rfc-editor.org/rfc/rfc7578.html#section-4.2). The client ignores `filename*`.
 
 If the connection fails while the client reads a multipart body, the call rejects. A malformed boundary, duplicate MIME parameter, repeated scalar field or parser limit produces an `invalid` body. Omit a part's `Content-Type` for plain text or provide a concrete media type. The [parser](https://github.com/remix-run/remix/tree/main/packages/multipart-parser) defaults to 2 MiB per part, 8 KiB per header block, 1,000 parts and 41 MiB of part content in total.
