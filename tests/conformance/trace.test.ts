@@ -2,7 +2,9 @@ import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import { assert, describe, expect, it } from "vitest";
+import * as z from "zod";
 
+import { execute } from "../e2e/process.ts";
 import { temporaryDirectory } from "../temporary.ts";
 import { objectCases, observe } from "./objects.ts";
 import { checkAllStates, checkTrace, modelReport } from "./trace.ts";
@@ -16,20 +18,55 @@ describe("Trace coverage", async () => {
     throw new Error("No Spock models found in spec");
   }
 
-  it("matches the models linked in tests/README.md", async () => {
-    const guide = await readFile("tests/README.md", "utf-8");
+  const guide = await readFile("tests/README.md", "utf-8");
 
-    const links = guide.match(
-      /(?<=\]\(\s*\.\.\/spec\/)[^\s)]+\.spock(?=\s*\))/gu
+  const links = [
+    ...guide.matchAll(
+      /\]\(\s*\.\.\/spec\/(?<file>[^\s)]+\.spock)\s*\)(?:\s*\|\s*(?<inputs>\d+)\s*\|)?/gu
+    ),
+  ];
+
+  it("matches the models linked in tests/README.md", () => {
+    expect(new Set(models)).toStrictEqual(
+      new Set(links.map(([, file]) => file))
     );
-
-    expect(new Set(models)).toStrictEqual(new Set(links));
   });
 
   it.each(models)("requires a finite model and test for %s", async (file) => {
     const name = file.slice(0, -".spock".length);
     expect(tests).toContain(`${name}.test.ts`);
-    await modelReport(name);
+
+    const [report, { stdout }] = await Promise.all([
+      modelReport(name),
+      execute("spock", ["generate", `spec/${file}`, "--model", name, "--json"]),
+    ]);
+
+    const inventory = z
+      .object({
+        spec: z.literal(report.spec),
+        model: z.literal(name),
+        actions: z.array(z.object({ action: z.string() })).min(1),
+        hidden_actions: z.array(z.unknown()),
+        truncated: z.array(z.unknown()),
+        opportunities: z.array(z.unknown()).min(1),
+      })
+      .parse(JSON.parse(stdout));
+
+    expect(inventory.hidden_actions).toStrictEqual([]);
+    expect(inventory.truncated).toStrictEqual([]);
+
+    if (!inventory.actions.some(({ action }) => action === "State::reset")) {
+      return;
+    }
+
+    const counts = links.flatMap(([, spec, count]) =>
+      spec === file && count !== undefined ? [Number(count)] : []
+    );
+
+    // One idle state, then one result state and two transitions per input.
+    const inputs = report.distinct - 1;
+    expect(counts, "Inputs in tests/README.md").toStrictEqual([inputs]);
+    expect(report.generated).toBe(1 + 2 * inputs);
   });
 
   it("rejects a run without any traces", async () => {
