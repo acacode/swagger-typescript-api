@@ -9,7 +9,7 @@ import {
 } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
-import { usesInt64 } from "./composition.ts";
+import { containerHint, usesInt64 } from "./composition.ts";
 import { scalarPredicate } from "./constraints.ts";
 import type { Member } from "./types.ts";
 import { getString } from "./types.ts";
@@ -31,18 +31,9 @@ export const inferredType = (schema: Raw): string[] => {
     return types;
   }
 
-  if (
-    schema["properties"] !== undefined ||
-    schema["additionalProperties"] !== undefined ||
-    schema["propertyNames"] !== undefined ||
-    list(schema["required"]).length
-  ) {
-    return ["object"];
-  }
+  const container = containerHint(schema);
 
-  return schema["items"] !== undefined || schema["prefixItems"] !== undefined
-    ? ["array"]
-    : [];
+  return container === undefined ? [] : [container];
 };
 
 const valueMatches = (value: JsonValue, type: string) =>

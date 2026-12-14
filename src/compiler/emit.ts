@@ -7,7 +7,12 @@ import * as compilerApi from "../typescript.ts";
 import type { Binding, Bindings } from "./names.ts";
 import { allocate, enumKey, sortedEntries } from "./names.ts";
 import type { Enumeration, Expr } from "./types.ts";
-import { annotation, isEnumeration, tupleLength } from "./types.ts";
+import {
+  alternatives,
+  annotation,
+  isEnumeration,
+  tupleLength,
+} from "./types.ts";
 
 const f = compilerApi.factory;
 const exported = () => f.createModifier(ts.SyntaxKind.ExportKeyword);
@@ -88,6 +93,20 @@ const keywords = {
   unknown: ts.SyntaxKind.UnknownKeyword,
 } as const;
 
+function referenceType(id: string | undefined, names: Map<string, string>) {
+  if (id === undefined) {
+    return f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword);
+  }
+
+  const name = names.get(id);
+
+  if (name === undefined) {
+    throw new Error("Unbound schema symbol");
+  }
+
+  return f.createTypeReferenceNode(name);
+}
+
 export const emitType = (
   expr: Expr,
   direction: Direction,
@@ -104,17 +123,7 @@ export const emitType = (
   switch (expr.kind) {
     case "ref":
     case "mapped": {
-      if (expr.id === undefined) {
-        return f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword);
-      }
-
-      const name = bindings.identifiers[direction].get(expr.id);
-
-      if (name === undefined) {
-        throw new Error("Unbound schema symbol");
-      }
-
-      return f.createTypeReferenceNode(name);
+      return referenceType(expr.id, bindings.identifiers[direction]);
     }
 
     case "literal": {
@@ -123,6 +132,10 @@ export const emitType = (
 
     case "checked": {
       return emit(expr.type);
+    }
+
+    case "untyped": {
+      return f.createUnionTypeNode(alternatives(expr, "types").map(emit));
     }
 
     case "oneOf":

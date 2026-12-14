@@ -301,7 +301,13 @@ export const objectType = (context: Context): Expr => {
   }
 
   if (additional === undefined && (rules || Object.keys(properties).length)) {
-    return fields.length ? { kind: "object", fields } : "unknown";
+    if (fields.length) {
+      return { kind: "object", fields };
+    }
+
+    if (rules?.container === "object" && rules.declared.size) {
+      return "unknown";
+    }
   }
 
   return {
