@@ -9,7 +9,7 @@ import type { MultipartPlan } from "../runtime/fetch.ts";
 import { conjuncts } from "./composition.ts";
 import { inferredType } from "./literals.ts";
 
-export type Wire = "form" | "part" | "json" | "binary";
+export type Wire = "form" | "part" | "json" | "binary" | "opaque";
 
 export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
   if (wire === "json") {

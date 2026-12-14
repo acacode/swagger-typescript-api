@@ -21,6 +21,10 @@ const baseType = (
   format: string,
   { graph, wire }: WireContext
 ): Scalar => {
+  if (wire === "opaque") {
+    return "Blob";
+  }
+
   switch (type) {
     case "file": {
       return "Blob";
