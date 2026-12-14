@@ -296,6 +296,20 @@ describe("Generated event streams (#1819)", () => {
     { if: false, ...branch("then", { type: "integer" }) },
     { if: true, else: { type: "integer" } },
     { if: {}, else: { type: "integer" } },
+    {
+      if: { description: "Always" },
+      ...branch("then", { type: "string" }),
+      else: { type: "integer" },
+    },
+    {
+      if: { oneOf: [{ $ref: "#/components/schemas/Any" }, { not: false }] },
+      ...branch("then", { type: "integer" }),
+    },
+    {
+      if: { allOf: [{ type: "number" }, false] },
+      ...branch("then", { type: "integer" }),
+    },
+    { if: { anyOf: [true, { type: "number" }] }, else: { type: "integer" } },
     { if: { $ref: "#/components/schemas/Any" }, else: { type: "integer" } },
     { type: "string", if: true, ...branch("then", { minimum: 1 }) },
     {
