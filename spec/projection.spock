@@ -1,0 +1,80 @@
+// Reuse the same object for consecutive form-style, exploded submissions.
+// Both the supplied v.id and the value projected onto the wire must be valid.
+type Target =
+    | query
+    | urlencoded
+    | multipart
+
+type Sample =
+    | Stable
+    | Updated
+    | Invalid
+    | Changed
+
+struct Input {
+    target: Target,
+    sample: Sample,
+}
+
+struct State {
+    last: Option<Input>,
+    auth: Bool,
+    sent: Option<Int>,
+}
+
+impl State {
+    action init() -> State {
+        State { last: None, auth: false, sent: None }
+    }
+
+    action submit(self, target: Target, sample: Sample) -> State {
+        let supplied = match sample {
+            Invalid => 0,
+            Updated => 6,
+            _ => 5,
+        };
+        let projected = if sample == Changed { 0 } else { supplied };
+        let auth = supplied >= 5 && projected >= 5;
+        State {
+            last: Some(Input { target, sample }),
+            auth,
+            sent: if auth { Some(projected) } else { None },
+        }
+    }
+
+    action next(self) -> State {
+        any target: Target,
+        sample: Sample {
+            self.submit(target, sample)
+        }
+    }
+
+    fn validate_before_hooks(self) -> Bool {
+        self.auth == (self.sent != None)
+        && match self.last {
+            None => !self.auth,
+            Some(input) => self.auth == (input.sample in {Stable, Updated}),
+        }
+    }
+
+    fn current_value(self) -> Bool {
+        match self.sent {
+            None => true,
+            Some(id) => match self.last {
+                None => false,
+                Some(input) => (input.sample == Stable && id == 5)
+                || (input.sample == Updated && id == 6),
+            },
+        }
+    }
+}
+
+model projection {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::validate_before_hooks,
+        State::current_value,
+    ];
+    deadlock = false;
+}
