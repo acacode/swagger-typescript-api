@@ -1,0 +1,152 @@
+// OAS 3.0.4 and 3.1.2, Parameter and Encoding Objects, Appendices C and E.
+// RFC 3986 §§2.1–3 and RFC 6570 §3.2.3. The client protects form syntax
+// (& = +) and non-query characters (# [ ]) even during reserved expansion.
+// Swagger 2.0 uses the client's ordinary expansion only.
+type Atom =
+    | Unreserved
+    | Reserved
+    | Apostrophe
+    | FormSyntax
+    | QuerySyntax
+    | Unsafe
+    | Unicode
+    | Triplet
+    | StrayPercent
+
+type Token =
+    | Literal
+    | Escaped
+    | PlainName
+    | LinkName
+    | Tail
+
+struct Input {
+    legacy: Bool,
+    first: Atom,
+    second: Option<Atom>,
+}
+
+fn spell(atom: Atom, expanded: Bool, query: Bool) -> Token {
+    // HTTPS uses the WHATWG special-query percent-encode set.
+    let pass = atom in {Reserved, Triplet} || (atom == Apostrophe && !query);
+    if atom == Unreserved || (expanded && pass) { Literal } else { Escaped }
+}
+
+impl Input {
+    fn value(self, expanded: Bool, query: Bool) -> Seq<Token> {
+        let left = spell(self.first, expanded, query);
+        match self.second {
+            None => [left],
+            Some(right) => [left, spell(right, expanded, query)],
+        }
+    }
+
+    fn fields(self, query: Bool) -> Seq<Token> {
+        let plain = [PlainName] ++ self.value(false, query);
+        let link = if self.legacy { [] } else { [LinkName] ++ self.value(true, query) };
+        plain ++ link ++ [Tail]
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    path: Seq<Token>,
+    query: Seq<Token>,
+    form: Seq<Token>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, path: [], query: [], form: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.input == None;
+        State {
+            input: Some(input),
+            path: input.value(false, false),
+            query: input.fields(true),
+            form: input.fields(false),
+        }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            {
+                require self.input == None;
+                any input: Input {
+                    self.run(input)
+                }
+            },
+            self.reset(),
+        }
+    }
+
+    fn boundaries(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => {
+                let width = if i.second == None { 1 } else { 2 };
+                let end = if i.legacy { width + 1 } else { 2 * (width + 1) };
+                self.path.len() == width
+                && self.query.len() == end + 1
+                && self.form.len() == end + 1
+                && self.query[0] == PlainName
+                && self.form[0] == PlainName
+                && self.query[end] == Tail
+                && self.form[end] == Tail
+                && (
+                    !i.legacy
+                    ==> self.query[width + 1] == LinkName && self.form[width + 1] == LinkName
+                )
+            },
+        }
+    }
+
+    fn atom(self, atom: Atom, index: Int, legacy: Bool) -> Bool {
+        let plain = self.path[index];
+        let link = self.path.len() + 2 + index;
+        plain == (if atom == Unreserved { Literal } else { Escaped })
+        && self.query[index + 1] == plain
+        && self.form[index + 1] == plain
+        && (
+            !legacy
+            ==> match atom {
+                Apostrophe => self.query[link] == Escaped && self.form[link] == Literal,
+                Reserved => self.query[link] == Literal && self.form[link] == Literal,
+                Triplet => self.query[link] == Literal && self.form[link] == Literal,
+                _ => self.query[link] == plain && self.form[link] == plain,
+            }
+        )
+    }
+
+    fn independent_expansion(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => self.atom(i.first, 0, i.legacy)
+            && match i.second {
+                None => true,
+                Some(right) => self.atom(right, 1, i.legacy),
+            },
+        }
+    }
+}
+
+model escaping {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::boundaries,
+        State::independent_expansion,
+    ];
+    deadlock = false;
+}
