@@ -1,0 +1,167 @@
+// OAS 3.2.1 Path Item Object. Query, Get and Trace are fixed fields.
+// Search is a mixed-case extension. Folded spells POST as pOsT.
+// Duplicate and Malformed are additional operations named QUERY and bad/path.
+type Method =
+    | Query
+    | Get
+    | Trace
+    | Search
+    | Connect
+    | Track
+    | Folded
+    | Duplicate
+    | Malformed
+
+type Rewrite =
+    | Keep
+    | ToQuery
+    | ToGet
+    | ToTrace
+    | ToSearch
+
+type Payload =
+    | Absent
+    | Json
+    | Invalid
+
+type Scheme =
+    | Inherited
+    | ByUri
+
+struct Input {
+    method: Method,
+    rewrite: Rewrite,
+    payload: Payload,
+    scheme: Scheme,
+}
+
+type Hook =
+    | Authorize(Method, Scheme)
+    | Fetch(Method, Scheme, Bool)
+
+type Outcome =
+    | Idle
+    | DeclarationError
+    | FetchError
+    | ValidationError
+    | Sent
+
+struct State {
+    input: Option<Input>,
+    contract: Option<Method>,
+    outcome: Outcome,
+    hooks: Seq<Hook>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, contract: None, outcome: Idle, hooks: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action submit(self, input: Input) -> State {
+        require self.outcome == Idle;
+        let contract = match input.method {
+            Duplicate | Malformed => None,
+            _ => Some(
+                match input.rewrite {
+                    Keep => input.method,
+                    ToGet => Get,
+                    ToQuery => Query,
+                    ToTrace => Trace,
+                    ToSearch => Search,
+                }
+            ),
+        };
+        // Fetch rejects forbidden verbs and GET bodies. Normalising a
+        // case-sensitive extension would change the requested method.
+        let outcome = match contract {
+            None => DeclarationError,
+            Some(m) => if m in {Connect, Track, Trace, Folded} {
+                FetchError
+            } else if m == Get && input.payload != Absent {
+                FetchError
+            } else if input.payload == Invalid {
+                ValidationError
+            } else {
+                Sent
+            },
+        };
+        let hooks = match contract {
+            Some(m) => if outcome == Sent {
+                [Authorize(m, input.scheme), Fetch(m, input.scheme, input.payload == Json)]
+            } else {
+                []
+            },
+            None => [],
+        };
+        State { input: Some(input), contract, outcome, hooks }
+    }
+
+    action reset(self) -> State {
+        require self.outcome != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.submit(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn resolution(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => match self.contract {
+                None => i.method in {Malformed, Duplicate} && self.outcome == DeclarationError,
+                Some(m) => !(i.method in {Malformed, Duplicate})
+                && match i.rewrite {
+                    Keep => m == i.method,
+                    ToGet => m == Get,
+                    ToQuery => m == Query,
+                    ToTrace => m == Trace,
+                    ToSearch => m == Search,
+                },
+            },
+        }
+    }
+
+    fn dispatch(self) -> Bool {
+        match self.contract {
+            None => self.hooks == [],
+            Some(m) => match self.input {
+                None => false,
+                Some(i) => {
+                    let available = m in {Query, Search} || (m == Get && i.payload == Absent);
+                    if !available {
+                        self.outcome == FetchError && self.hooks == []
+                    } else if i.payload == Invalid {
+                        self.outcome == ValidationError && self.hooks == []
+                    } else {
+                        self.outcome == Sent
+                        && self.hooks == [
+                            Authorize(m, i.scheme),
+                            Fetch(m, i.scheme, i.payload != Absent),
+                        ]
+                    }
+                },
+            },
+        }
+    }
+}
+
+model operations {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::resolution,
+        State::dispatch,
+    ];
+    deadlock = false;
+}
