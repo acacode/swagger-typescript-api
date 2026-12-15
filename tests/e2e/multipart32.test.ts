@@ -13,6 +13,7 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/fetch.ts";
+import { parts as formParts } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -452,5 +453,235 @@ describe("Positional encoding", () => {
       ["tag", "first"],
       ["tag", "second"],
     ]);
+  });
+});
+
+const pairSchema = {
+  type: "array",
+  minItems: 2,
+  prefixItems: [text, file],
+  items: false,
+};
+
+const pairEncoding = {
+  contentType: mixed,
+  prefixEncoding: [
+    { contentType: "text/markdown" },
+    { contentType: "image/png" },
+  ],
+};
+
+const pairParts = [
+  frame("text/markdown", "桜"),
+  frame("image/png", Uint8Array.of(0, 2, 255)),
+];
+
+describe("Nested multipart messages", () => {
+  it("keeps an array as JSON unless its position selects a nested encoding", async () => {
+    const media = {
+      schema: {
+        type: "array",
+        prefixItems: [{ type: "array", items: text }, pairSchema],
+        items: false,
+      },
+      prefixEncoding: [{}, pairEncoding],
+    };
+
+    const { exchange, fetch, authorize, respond } = await client(media);
+    const first = frame("application/json", '["hello"]');
+
+    const second = frame(
+      "multipart/mixed; boundary=child",
+      message("child", ...pairParts)
+    );
+
+    respond(message("outer", first, second), "outer");
+    await expect(
+      exchange({ body: [[], ["title", fileOf(4)]] })
+    ).rejects.toThrow(TypeError);
+    expect(authorize).not.toHaveBeenCalled();
+    const image = new Blob([Uint8Array.of(0, 2, 255)], { type: "image/png" });
+    const reply = await exchange({ body: [["hello"], ["桜", image]] });
+    expect(reply.body).toMatchObject({
+      kind: "decoded",
+      data: [["hello"], ["桜", expect.any(Blob)]],
+    });
+    const [request] = fetch.mock.calls[0] ?? [];
+    assert.instanceOf(request, Request);
+    const wire = await request.arrayBuffer();
+    const boundary = request.headers.get("content-type")?.split("boundary=")[1];
+
+    const inner = /multipart\/mixed; boundary=(?<boundary>[\w-]+)/u.exec(
+      new TextDecoder().decode(wire)
+    )?.groups?.["boundary"];
+
+    assert.isDefined(boundary);
+    assert.isDefined(inner);
+    assert.notEqual(inner, boundary);
+
+    const nested = frame(
+      `multipart/mixed; boundary=${inner}`,
+      message(inner, ...pairParts)
+    );
+
+    await expect(
+      message(boundary, first, nested).arrayBuffer()
+    ).resolves.toStrictEqual(wire);
+    respond(
+      message(
+        "outer",
+        first,
+        frame("multipart/mixed; boundary=wrong", message("child", ...pairParts))
+      ),
+      "outer"
+    );
+    await expect(exchange({})).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+  });
+
+  it("applies a named encoding to each array item and preserves its file projection", async () => {
+    const media = {
+      schema: {
+        type: "object",
+        required: ["bundles"],
+        properties: { bundles: { type: "array", items: pairSchema } },
+      },
+      encoding: { bundles: pairEncoding },
+    };
+
+    const { exchange, fetch, respond } = await client(media, form);
+
+    const part = frame(
+      "multipart/mixed; boundary=child",
+      message("child", ...pairParts),
+      'Content-Disposition: form-data; name="bundles"\r\n'
+    );
+
+    respond(message("outer", part, part), "outer");
+
+    const pair = [
+      "桜",
+      new Blob([Uint8Array.of(0, 2, 255)], { type: "image/png" }),
+    ];
+
+    const reply = await exchange({ body: { bundles: [pair, pair] } });
+    const nested = ["桜", expect.any(Blob)];
+    expect(reply.body).toMatchObject({
+      kind: "decoded",
+      data: { bundles: [nested, nested] },
+    });
+    const [request] = fetch.mock.calls[0] ?? [];
+    assert.instanceOf(request, Request);
+    const bundles = await formParts(request);
+    expect(bundles.map((item) => item.name)).toStrictEqual([
+      "bundles",
+      "bundles",
+    ]);
+
+    for (const value of bundles) {
+      const boundary = value.headers["content-type"]?.split("boundary=")[1];
+      assert.isDefined(boundary);
+      await expect(
+        message(boundary, ...pairParts).arrayBuffer()
+      ).resolves.toStrictEqual(value.arrayBuffer);
+    }
+
+    const result = await pets({ source: source(media, form) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      const ok:api.ExchangeInput={body:{bundles:[["title",new Blob()]]}};
+      // @ts-expect-error The file belongs to a nested multipart part.
+      const bad:api.ExchangeInput={body:{bundles:[["title","string"]]}};
+    `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("encodes named multipart forms at nested positions", async () => {
+    const media = {
+      schema: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: { photo: file, title: text },
+          required: ["photo", "title"],
+        },
+      },
+      itemEncoding: {
+        contentType: form,
+        encoding: {
+          photo: { contentType: "image/*" },
+          title: { contentType: "text/markdown" },
+        },
+      },
+    };
+
+    const { exchange, fetch, respond } =
+      await client<{ photo: File; title: string }[]>(media);
+
+    const photo = frame(
+      "image/png",
+      Uint8Array.of(0, 0),
+      'Content-Disposition: form-data; name="photo"; filename="shot.png"\r\n'
+    );
+
+    const title = frame(
+      "text/markdown",
+      "title",
+      'Content-Disposition: form-data; name="title"\r\n'
+    );
+
+    const nested = message("sub", photo, title);
+    respond(
+      message("outer", frame("multipart/form-data; boundary=sub", nested)),
+      "outer"
+    );
+
+    const reply = await exchange({
+      body: [{ photo: fileOf(2), title: "title" }],
+    });
+
+    assert(reply.body.kind === "decoded");
+    assert.instanceOf(reply.body.data[0]?.photo, File);
+    expect(reply.body.data[0]?.title).toBe("title");
+    const [request] = fetch.mock.lastCall ?? [];
+    assert.instanceOf(request, Request);
+    const raw = await request.text();
+    expect(raw).toContain("Content-Type: multipart/form-data; boundary=");
+    expect(raw).toContain('name="photo"');
+    expect(raw).toContain("Content-Type: image/png");
+    expect(raw).toContain("Content-Type: text/markdown");
+  });
+
+  it("limits nested multipart encodings at the exact offending field", async () => {
+    let schema: JsonValue = text;
+    let itemEncoding: JsonValue = {};
+
+    for (let index = 0; index < 9; index += 1) {
+      schema = { type: "array", items: schema };
+      itemEncoding = { contentType: mixed, itemEncoding };
+    }
+
+    const result = await generateApi({
+      source: source({
+        schema: { type: "array", items: schema },
+        itemEncoding,
+      }),
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "INPUT_MULTIPART",
+          source: {
+            pointer: `/components/mediaTypes/Message${"/itemEncoding".repeat(9)}`,
+          },
+        },
+      ],
+    });
   });
 });
