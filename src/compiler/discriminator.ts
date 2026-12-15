@@ -174,7 +174,12 @@ function candidates({ graph, schemas }: ApiModel, owner: NodeRef) {
   if (!adjacent.length) {
     const accepts = (node: NodeRef) => inherits(graph, node, owner);
 
-    return { accepts, implicit: [...schemas.values()].filter(accepts) };
+    return {
+      accepts,
+      implicit: [...schemas.values()].filter(accepts),
+      message:
+        "The mapped schema must inherit the discriminator through allOf.",
+    };
   }
 
   const allowed = discriminatorBranches(graph, owner);
@@ -193,7 +198,11 @@ function candidates({ graph, schemas }: ApiModel, owner: NodeRef) {
   const accepts = (node: NodeRef) =>
     [...aliases(graph, node)].some((target) => allowed.has(target.id));
 
-  return { accepts, implicit };
+  return {
+    accepts,
+    implicit,
+    message: "The mapped schema must be a listed oneOf or anyOf alternative.",
+  };
 }
 
 export function discriminatorHint(
@@ -238,7 +247,7 @@ export function discriminatorHint(
     );
   }
 
-  const { implicit, accepts } = candidates(model, node);
+  const { implicit, accepts, message } = candidates(model, node);
 
   function target(entry: NodeRef) {
     if (!isString(entry.value)) {
@@ -248,10 +257,7 @@ export function discriminatorHint(
     const resolved = resolve(entry.value);
 
     if (!accepts(resolved)) {
-      invalid(
-        entry,
-        "The mapped schema must be a listed alternative or inherit the discriminator through allOf."
-      );
+      invalid(entry, message);
     }
 
     return declare(resolved);
