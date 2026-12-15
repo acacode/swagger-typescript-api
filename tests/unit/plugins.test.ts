@@ -206,10 +206,14 @@ describe("Plugin return values", () => {
     ],
     ["tags", [null], "Invalid operation ID or tags"],
     ["parameters", null, "Invalid operation view"],
-    ["path", "/pets/{other}", "Invalid parameter transformation"],
-    ["path", "/pets/{id}/{extra}", "Invalid parameter transformation"],
-    ["path", "/pets/{id}/{notify}", "Invalid parameter transformation"],
-  ])("rejects an invalid operation %s", async (key, value, reason) => {
+    [
+      "path",
+      "/pets/{other}",
+      'Expected a matching placeholder and required path parameter for "id".',
+    ],
+    ["path", "/pets/{id}/{extra}", "Missing path parameter for {extra}."],
+    ["path", "/pets/{id}/{notify}", "Missing path parameter for {notify}."],
+  ])("rejects an invalid operation %s of %j", async (key, value, reason) => {
     const result = await generateApi({
       source: doc(petApi),
       plugins: [
