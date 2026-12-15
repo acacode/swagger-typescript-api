@@ -13,10 +13,9 @@ import type {
   MultipartDescriptor,
   MultipartSequence,
 } from "../runtime/fetch.ts";
-import { emitDeclarations, emitImports, emitType } from "./emit.ts";
+import { emitDeclarations, emitImports } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
 import type { Wire } from "./multipart.ts";
-import type { TypeEnvironment } from "./names.ts";
 import { bindTypes } from "./names.ts";
 import { TypeTranslator } from "./translate.ts";
 import { references } from "./types.ts";
@@ -55,7 +54,7 @@ export const createCompiler = (
   const translator = new TypeTranslator(model, options, report);
   const roots: ValidationRoot[] = [];
   const used = new Set<string>();
-  let env: TypeEnvironment;
+  let types: ReturnType<typeof emitDeclarations>;
 
   return {
     multipartDescriptors: translator.multipart.descriptors,
@@ -88,7 +87,7 @@ export const createCompiler = (
         used.add(id);
       }
 
-      return () => emitType(expr, direction, env, node);
+      return () => types.inline(expr, direction, node);
     },
     finish(reserved) {
       const declarations = translator.declarations();
@@ -108,10 +107,11 @@ export const createCompiler = (
         [...translator.imports].filter(([id]) => used.has(id))
       );
 
-      env = bindTypes(declarations, imported, reserved, options);
+      const env = bindTypes(declarations, imported, reserved, options);
+      types = emitDeclarations(env, options);
 
       return {
-        statements: emitDeclarations(env, options),
+        statements: types.statements,
         validators: emitValidators(roots, env, options.client, reserved),
         names: env.models.map(({ identifier }) => identifier),
         imports: emitImports(env),

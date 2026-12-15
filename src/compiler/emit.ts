@@ -7,6 +7,7 @@ import { GenerationError } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
+import { typeProducts } from "./type-products.ts";
 import type { Enumeration, TypeExpr } from "./types.ts";
 import {
   alternatives,
@@ -437,18 +438,11 @@ function typeEmitter(
   return emit;
 }
 
-export const emitType = (
-  expr: TypeExpr,
-  direction: Direction,
-  env: TypeEnvironment,
-  node: NodeRef
-) => typeEmitter(direction, env, node)(expr);
-
 const enumDeclarations = (
   binding: TypeBinding,
   expr: Enumeration,
   options: Options
-): ts.Statement[] => {
+): [ts.VariableStatement, ts.TypeAliasDeclaration] => {
   const { identifier, declaration } = binding;
   const { location } = declaration.node;
   const unique = allocate(["__proto__", "prototype", "constructor"]);
@@ -510,16 +504,18 @@ const enumDeclarations = (
   ];
 };
 
-export const emitDeclarations = (
-  env: TypeEnvironment,
-  options: Options
-): ts.Statement[] =>
-  env.models.flatMap((binding) => {
+export function emitDeclarations(env: TypeEnvironment, options: Options) {
+  const products = typeProducts();
+
+  const statements = env.models.flatMap((binding) => {
     const { identifier, declaration, direction, containers } = binding;
     const expr = declaration[direction];
 
     if (isEnumeration(expr)) {
-      return enumDeclarations(binding, expr, options);
+      const pair = enumDeclarations(binding, expr, options);
+      products.register(pair[1], declaration.node, expr);
+
+      return pair;
     }
 
     const emit = typeEmitter(direction, env, declaration.node);
@@ -540,8 +536,29 @@ export const emitDeclarations = (
       emit(env.types.get(identifier) ?? expr)
     );
 
-    return [...aliases, documented(alias, annotation(declaration.node.value))];
+    const declarations = [
+      ...aliases,
+      documented(alias, annotation(declaration.node.value)),
+    ];
+
+    for (const item of declarations) {
+      products.register(item, declaration.node);
+    }
+
+    return declarations;
   });
+
+  products.checkDeclarations();
+
+  function inline(expr: TypeExpr, direction: Direction, node: NodeRef) {
+    const type = typeEmitter(direction, env, node)(expr);
+    products.check(type, node);
+
+    return type;
+  }
+
+  return { statements, inline };
+}
 
 export const emitImports = (env: TypeEnvironment): ts.ImportDeclaration[] =>
   env.imports.map(({ name, local, from }) => {
