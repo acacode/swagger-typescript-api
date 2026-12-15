@@ -105,13 +105,16 @@ export function supportsQueryStyle(
   schema: NodeRef,
   {
     style = "form",
-    explode = style === "form",
+    explode: declared = style === "form",
   }: ReturnType<typeof parameterStyle>,
   property?: string
 ) {
   if (style === "form") {
     return true;
   }
+
+  const explode =
+    (graph.dialect.extended && style === "deepObject") || declared;
 
   if (!definedStyle(style, explode)) {
     return false;

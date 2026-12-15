@@ -190,6 +190,15 @@ function requestType(
     );
   }
 
+  const whole = op.parameters.find((p) => p.in === "querystring");
+
+  if (whole) {
+    const type = compiler.type(whole.schema, "input", `${hint}Query`);
+    fields.push(() =>
+      describe(prop("query", whole.required, type()), whole.description)
+    );
+  }
+
   const { body } = op;
 
   if (body) {

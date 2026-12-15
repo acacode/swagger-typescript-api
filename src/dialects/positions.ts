@@ -66,9 +66,7 @@ export const isParameterLocation = (
   graph: Graph,
   value: JsonValue | undefined
 ): value is Parameter["in"] =>
-  isString(value) &&
-  value !== "querystring" &&
-  graph.dialect.parameterLocations.includes(value);
+  isString(value) && graph.dialect.parameterLocations.includes(value);
 
 export const isParameterStyle = (
   graph: Graph,

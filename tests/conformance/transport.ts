@@ -11,7 +11,7 @@ import type { ClientOptions, request } from "../../src/runtime/fetch.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 
-type Version = "2.0" | "3.0.4" | "3.1.2";
+type Version = "2.0" | "3.0.4" | "3.1.2" | "3.2.1";
 
 interface Operation {
   suffix?: string;
@@ -56,12 +56,13 @@ interface Capture {
   hooks: string;
   request?: Request;
   cookies?: object;
+  cookieHeader?: string;
 }
 
 type Input = Parameters<typeof request>[2];
 
 const validationDiagnostic =
-  /^Invalid (?:request body|(?:path|header|query|cookie) parameter .*)$/su;
+  /^Invalid (?:request body|(?:path|header|query|querystring|cookie) parameter .*)$/su;
 
 type CreateClient = (options: ClientOptions) => {
   wire: Record<string, (input: Input) => ReturnType<typeof request>>;
@@ -90,9 +91,13 @@ export async function transport(
 
       return { key: { headers: { "X-Auth": "ok" } } };
     },
-    applyCookies(_url, cookies) {
+    applyCookies(_url, cookies, _headers, header) {
       hooks.push("cookies");
       capture.cookies = cookies;
+
+      if (header !== undefined) {
+        capture.cookieHeader = header;
+      }
     },
     async fetch(message) {
       hooks.push("fetch");
