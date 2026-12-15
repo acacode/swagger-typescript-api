@@ -68,6 +68,19 @@ const configModule = z
 const configPath = (cwd: string, path: string) =>
   nonBlank.safeParse(path).success ? resolve(cwd, path) : path;
 
+async function readJsonConfig(file: string) {
+  const text = await readFile(file, "utf-8");
+  let value: unknown;
+
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    throw new SyntaxError(`Invalid JSON in ${file}`, { cause: error });
+  }
+
+  return configSchema.safeParse(value);
+}
+
 async function configuration(
   specified?: string
 ): Promise<{ config: Sta.CliConfig; cwd: string }> {
@@ -89,7 +102,7 @@ async function configuration(
   const json = file.endsWith(".json");
 
   const loaded = json
-    ? configSchema.safeParse(JSON.parse(await readFile(file, "utf-8")))
+    ? await readJsonConfig(file)
     : configModule.safeParse(await import(pathToFileURL(file).href));
 
   if (!loaded.success) {

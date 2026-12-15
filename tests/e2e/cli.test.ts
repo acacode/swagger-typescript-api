@@ -204,6 +204,20 @@ export default defineConfig({
     );
   });
 
+  it.each([
+    ["swagger-typescript-api.config.json", []],
+    ["custom options.json", ["--config", "custom options.json"]],
+  ] as const)("names %s when its JSON is malformed", async (file, args) => {
+    const cwd = await temporaryDirectory();
+    await writeFile(join(cwd, file), '{"source":');
+
+    await expect(run(cwd, ...args)).rejects.toMatchObject({
+      code: 1,
+      stdout: "",
+      stderr: `Invalid JSON in ${file}\n`,
+    });
+  });
+
   it("rejects plugins in an explicitly selected JSON config", async () => {
     const cwd = await temporaryDirectory();
     await writeFile(
