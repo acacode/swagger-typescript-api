@@ -257,7 +257,7 @@ export const intersect = (expressions: TypeExpr[]): TypeExpr => {
   return { kind: "intersection", members };
 };
 
-type Traversal = "all" | "aliases" | "types";
+type Traversal = "all" | "sameValueOccurrences" | "types";
 
 interface Part {
   value: unknown;
@@ -362,7 +362,7 @@ function checkedReferences(
   }
 
   if (
-    traversal === "aliases" &&
+    traversal === "sameValueOccurrences" &&
     ["unevaluatedProperties", "unevaluatedItems", "contains"].includes(
       constraint.kind
     )
@@ -398,7 +398,9 @@ function dependencies(
 
     case "object":
     case "array": {
-      return traversal === "aliases" ? [] : nestedTypes(expr, traversal);
+      return traversal === "sameValueOccurrences"
+        ? []
+        : nestedTypes(expr, traversal);
     }
 
     case "enum":
@@ -430,7 +432,7 @@ export function references(
       continue;
     }
 
-    if (traversal !== "aliases") {
+    if (traversal !== "sameValueOccurrences") {
       seen.add(current);
     }
 
