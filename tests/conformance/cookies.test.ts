@@ -7,6 +7,7 @@ import {
   declaration,
   parameterClient,
   parameterTrace,
+  surrogateMessage,
 } from "./parameter-client.ts";
 import type { SendParameter } from "./parameter-client.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -85,6 +86,10 @@ const failures = new Map([
 
 function rejected(record: RecordStep, input: Raw, { hooks, error }: Capture) {
   assert.isDefined(error);
+
+  if (error instanceof URIError) {
+    assert.strictEqual(error.message, surrogateMessage());
+  }
 
   const reason =
     error instanceof URIError ? "Unicode" : failures.get(error.message);
