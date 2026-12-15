@@ -122,7 +122,9 @@ Run `bun run test:exhaustive` after changing object evaluation, file ownership o
 - [Object evaluation](exhaustive/objects.test.ts) checks all 164,025 ordered pairs of inputs. Each trace reuses a mutable object so the next parse can expose stale annotations.
 - [File publication](exhaustive/publication.test.ts) replays a shortest history for each observed state in a fresh directory and tries all 16 operations from there. It checks 10,224 transitions. The model assumes each replacement has a fresh file identity. It excludes concurrent writers, identity reuse and crashes inside a filesystem operation.
 
-The [JSON Schema tests](conformance/json-schema.test.ts) run 1,205 Draft 2020-12 examples from 38 files in the [upstream suite](../vendor/json-schema-test-suite) through validators generated for both OpenAPI 3.1 and 3.2. References resolve from each test's supplied documents. When updating the submodule, review the draft selectors and example counts before changing the expected totals.
+The [JSON Schema tests](conformance/json-schema.test.ts) run 1,459 Draft 2020-12 examples from 63 files in the [upstream suite](../vendor/json-schema-test-suite) through validators generated for both OpenAPI 3.1 and 3.2. They include `format` annotations and five optional files covering dynamic scope, regular expressions, large multiples and non-schema positions. Each test resolves references from its supplied documents.
+
+The runner checks every top-level validation file for new applicable cases. The [dialect tests](unit/input/schema-dialects.test.ts) separately check that unsupported custom vocabularies produce a diagnostic. Format assertions, other drafts and the remaining optional files are outside this comparison. Review any changes to the per-file counts when updating the submodule.
 
 ## Test changes to the specification tables
 
