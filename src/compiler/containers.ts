@@ -35,9 +35,7 @@ export interface TranslationContext {
 }
 
 const bound = (value: JsonValue | undefined, fallback: number): number =>
-  isNumber(value) && Number.isSafeInteger(value) && value >= 0
-    ? value
-    : fallback;
+  isNumber(value) && Number.isInteger(value) && value >= 0 ? value : fallback;
 
 function arrayBounds(schema: Raw): ArrayBounds {
   const min = bound(schema["minItems"], 0);
@@ -116,6 +114,7 @@ export const arrayType = ({
     kind: "array",
     prefix,
     item,
+    ...(schema["items"] !== undefined && { itemsDeclared: true }),
     min,
     ...(max !== Infinity && { max }),
   };
@@ -141,7 +140,7 @@ function indexKey(type: TypeExpr) {
       return part["type"];
     }
 
-    return key === "docs" || key === "additional" || key === "patterns"
+    return ["docs", "additional", "patterns", "itemsDeclared"].includes(key)
       ? undefined
       : part;
   });
@@ -312,13 +311,52 @@ export function remainingProperties(
   };
 }
 
-export function objectChecks({
+export function containerChecks({
   schema,
   node,
   graph,
   translate,
 }: TranslationContext): TypeExpr[] {
   const parts: TypeExpr[] = [];
+
+  if (schema["uniqueItems"] === true) {
+    parts.push({
+      kind: "checked",
+      type: "unknown",
+      constraint: { kind: "uniqueItems" },
+    });
+  }
+
+  if (graph.dialect.jsonSchema2020 && schema["contains"] !== undefined) {
+    const max = bound(schema["maxContains"], Infinity);
+    parts.push({
+      kind: "checked",
+      type: "unknown",
+      constraint: {
+        kind: "contains",
+        schema: translate(graph.child(node, "contains"), "Contains"),
+        min: bound(schema["minContains"], 1),
+        ...(max !== Infinity && { max }),
+      },
+    });
+  }
+
+  const required = schema["dependentRequired"];
+
+  if (graph.dialect.jsonSchema2020 && isRecord(required)) {
+    for (const [name, names] of sortedEntries(required)) {
+      parts.push({
+        kind: "checked",
+        type: "unknown",
+        constraint: {
+          kind: "dependentRequired",
+          name,
+          required: strings(names),
+        },
+      });
+    }
+  }
+
   const min = bound(schema["minProperties"], 0);
   const max = bound(schema["maxProperties"], Infinity);
 

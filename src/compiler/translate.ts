@@ -15,7 +15,7 @@ import { invalidPattern, withBinaryLimit, withChecks } from "./constraints.ts";
 import type { TranslationContext } from "./containers.ts";
 import {
   arrayType,
-  objectChecks,
+  containerChecks,
   remainingProperties,
   objectType,
   untypedArrayBounds,
@@ -249,7 +249,27 @@ function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
       ? context.wire.branches
       : undefined;
 
-  const type = remainingProperties(base, context, branches);
+  const { schema, graph, node } = context;
+  let type = remainingProperties(base, context, branches);
+
+  if (
+    graph.dialect.jsonSchema2020 &&
+    schema["unevaluatedItems"] !== undefined &&
+    schema["items"] === undefined
+  ) {
+    type = {
+      kind: "checked",
+      type,
+      constraint: {
+        kind: "unevaluatedItems",
+        schema: context.translate(
+          graph.child(node, "unevaluatedItems"),
+          "RemainingItem"
+        ),
+      },
+    };
+  }
+
   const id = branches?.get(context.node.id);
 
   if (id !== undefined) {
@@ -579,7 +599,7 @@ export class TypeTranslator {
       }
     }
 
-    parts.push(...objectChecks(context));
+    parts.push(...containerChecks(context));
 
     if (schema["if"] !== undefined) {
       const branch = (keyword: string) =>
@@ -633,7 +653,11 @@ export class TypeTranslator {
     const declared = node.declaredSchema ?? schema;
 
     const unsupported = constraints.filter(
-      (key) => declared[key] !== undefined && declared[key] !== false
+      (key) =>
+        declared[key] !== undefined &&
+        (declared[key] !== false ||
+          key === "contains" ||
+          key === "unevaluatedItems")
     );
 
     if (unsupported.length > 0) {

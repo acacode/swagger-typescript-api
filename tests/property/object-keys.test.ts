@@ -24,6 +24,7 @@ describe("Generated object key validation", () => {
         required: ["id"],
         properties: { id: integer },
         dependentSchemas: { trigger: false },
+        dependentRequired: { request: ["constructor"] },
       },
     };
 
@@ -48,7 +49,7 @@ describe("Generated object key validation", () => {
         },
       };
 
-      for (const name of ["id", "trigger"]) {
+      for (const name of ["id", "trigger", "request", "constructor"]) {
         const kind = tc.draw(location);
 
         if (kind !== "absent") {
@@ -65,7 +66,9 @@ describe("Generated object key validation", () => {
 
       const keys = Object.keys(input);
       expect(ModelSchema.safeParse(input).success).toBe(
-        keys.includes("id") && !keys.includes("trigger")
+        keys.includes("id") &&
+          !keys.includes("trigger") &&
+          (!keys.includes("request") || keys.includes("constructor"))
       );
       expect(extra).not.toHaveBeenCalled();
     })

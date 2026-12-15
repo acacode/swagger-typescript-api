@@ -3,7 +3,13 @@ import type { Direction, JsonValue, Media, NodeRef } from "../ir.ts";
 import { jsonDecimalRatio } from "../runtime/fetch.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, sortedEntries } from "./names.ts";
-import type { NumberRule, StringRule, TypeExpr, Enumeration } from "./types.ts";
+import type {
+  Constraint,
+  NumberRule,
+  StringRule,
+  TypeExpr,
+  Enumeration,
+} from "./types.ts";
 import { alternatives, isEnumeration, union } from "./types.ts";
 
 // Only these compiler-created references can become identifiers in request metadata.
@@ -101,7 +107,13 @@ function check(rule: StringRule | NumberRule, int64: boolean) {
 }
 
 function arrayValidator(
-  { prefix, item, min, max }: Extract<TypeExpr, { kind: "array" }>,
+  {
+    prefix,
+    item,
+    min,
+    max,
+    itemsDeclared,
+  }: Extract<TypeExpr, { kind: "array" }>,
   emit: (expr: TypeExpr) => string
 ) {
   let validator: string;
@@ -139,7 +151,13 @@ function arrayValidator(
     checks.push(`z.maxLength(${max})`);
   }
 
-  return checks.length ? `${validator}.check(${checks.join(",")})` : validator;
+  if (checks.length) {
+    validator = `${validator}.check(${checks.join(",")})`;
+  }
+
+  const count = itemsDeclared ? true : prefix.length;
+
+  return count === 0 ? validator : `evaluatedItems(${validator}, ${count})`;
 }
 
 function objectValidator(
@@ -190,6 +208,42 @@ function numericValidator(integer: boolean, rules: NumberRule[] = []) {
   return `JsonNumber.numeric(${base}.check(${ordinary}),z.bigint().check(${exact}))`;
 }
 
+function scalarChecks(
+  type: TypeExpr,
+  constraint: Extract<Constraint, { kind: "number" | "string" }>,
+  emit: (expr: TypeExpr) => string,
+  reference: ValidatorContext["reference"]
+) {
+  if (type === "unknown") {
+    const base = constraint.kind;
+
+    const validator = reference({ kind: "checked", type: base, constraint });
+    const guard = `typeof value !== "${base}" || ${validator}.safeParse(value).success`;
+
+    const condition =
+      constraint.kind === "number"
+        ? `typeof value === "bigint" ? z.bigint().check(${constraint.rules.map((rule) => check(rule, true)).join(",")}).safeParse(value).success : ${guard}`
+        : guard;
+
+    return `z.unknown().check(z.refine(input => {
+      const value = JsonNumber.int64(input) ?? JsonNumber.number(input);
+      return ${condition};
+    }))`;
+  }
+
+  const wire = !isString(type) && type.kind === "mapped" ? type.wire : type;
+
+  if (constraint.kind === "number" && wire !== "int64") {
+    return numericValidator(wire === "integer", constraint.rules);
+  }
+
+  const rules = constraint.rules
+    .map((rule) => check(rule, wire === "int64"))
+    .join(",");
+
+  return `${emit(type)}.check(${rules})`;
+}
+
 function checked(
   expr: Extract<TypeExpr, { kind: "checked" }>,
   emit: (expr: TypeExpr) => string,
@@ -209,6 +263,26 @@ function checked(
 
   if (constraint.kind === "dependent") {
     return `dependentSchema(${JSON.stringify(constraint.name)}, ${reference(constraint.schema)})`;
+  }
+
+  if (constraint.kind === "dependentRequired") {
+    return `dependentRequired(${JSON.stringify(constraint.name)}, ${JSON.stringify(constraint.required)})`;
+  }
+
+  if (constraint.kind === "uniqueItems") {
+    return "uniqueItems()";
+  }
+
+  if (constraint.kind === "contains") {
+    const upper = constraint.max === undefined ? "" : `,${constraint.max}`;
+
+    return `containsItems(${reference(constraint.schema)}, ${constraint.min}${upper})`;
+  }
+
+  if (constraint.kind === "unevaluatedItems") {
+    features.add("collectItems");
+
+    return `unevaluatedItems(${emit(type)}, ${reference(constraint.schema)})`;
   }
 
   if (constraint.kind === "if") {
@@ -248,34 +322,7 @@ function checked(
     return `z.pipe(z.unknown().check(z.refine(value => isInt64Probe(value) || !${excluded}.safeParse(JsonNumber.token(value), jsonErrors).success)), ${emit(type)})`;
   }
 
-  if (type === "unknown") {
-    const base = constraint.kind;
-
-    const validator = reference({ kind: "checked", type: base, constraint });
-    const guard = `typeof value !== "${base}" || ${validator}.safeParse(value).success`;
-
-    const condition =
-      constraint.kind === "number"
-        ? `typeof value === "bigint" ? z.bigint().check(${constraint.rules.map((rule) => check(rule, true)).join(",")}).safeParse(value).success : ${guard}`
-        : guard;
-
-    return `z.unknown().check(z.refine(input => {
-      const value = JsonNumber.int64(input) ?? JsonNumber.number(input);
-      return ${condition};
-    }))`;
-  }
-
-  const wire = !isString(type) && type.kind === "mapped" ? type.wire : type;
-
-  if (constraint.kind === "number" && wire !== "int64") {
-    return numericValidator(wire === "integer", constraint.rules);
-  }
-
-  const rules = constraint.rules
-    .map((rule) => check(rule, wire === "int64"))
-    .join(",");
-
-  return `${emit(type)}.check(${rules})`;
+  return scalarChecks(type, constraint, emit, reference);
 }
 
 type Int64Validator = (schema: string) => string;
@@ -285,7 +332,7 @@ interface ValidatorContext {
   reference: (expr: TypeExpr) => string;
   inclusive: (members: TypeExpr[]) => TypeExpr[];
   int64: Int64Validator;
-  features: Set<"int64" | "collectProperties" | "sharedInt64">;
+  features: Set<"int64" | "collectProperties" | "collectItems" | "sharedInt64">;
 }
 
 function scalar(expr: Extract<TypeExpr, string>, int64: Int64Validator) {
