@@ -180,7 +180,8 @@ impl State {
                     InvalidItem => sample in {ShortFirst, ShortLast},
                     _ => false,
                 },
-                Attach(complete) => (self.outcome == Attached) == complete,
+                Attach(complete) => (self.outcome == Attached) == complete
+                && (self.outcome == MissingField) == !complete,
                 _ => true,
             },
         }
@@ -201,11 +202,18 @@ impl State {
                         && sample in {ShortFirst, ShortLast}
                     )
                     && (self.outcome == InvalidArray) == (compatible && sample == Four)
+                    && (self.outcome == NoParts) == (sample == Empty)
                 },
                 Reply(change) => (self.outcome == Decoded) == (change == Original)
                 && (self.outcome == MissingLocation) == (change in {Absent, Parent, Adjacent})
-                && (self.outcome == WrongLocation) == (change == Different),
-                Declare(_) => self.outcome in {ConflictingEncodings, NoHeaderValue},
+                && (self.outcome == WrongLocation) == (change == Different)
+                && (self.outcome == WrongMedia) == (change in {Charset, Swapped})
+                && (self.outcome == MissingField) == (change == Renamed)
+                && (self.outcome == BrokenFrame) == (change == Boundary),
+                Declare(problem) => (self.outcome == ConflictingEncodings) == (
+                    problem == MixedModes
+                )
+                && (self.outcome == NoHeaderValue) == (problem == DynamicHeader),
                 _ => true,
             },
         }
