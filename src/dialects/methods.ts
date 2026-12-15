@@ -5,7 +5,13 @@ import type { Dialect } from "./positions.ts";
 export function additionalMethodError(dialect: Dialect, method: string) {
   const rules = dialect.additionalOperations;
 
-  if (!rules || !new RegExp(rules.pattern, "u").test(method)) {
+  if (!rules) {
+    const spec = dialect.swagger ? "Swagger" : "OpenAPI";
+
+    return `${spec} ${dialect.version} does not define the operation field "${method}".`;
+  }
+
+  if (!new RegExp(rules.pattern, "u").test(method)) {
     return "Expected a valid HTTP method token in additionalOperations.";
   }
 
