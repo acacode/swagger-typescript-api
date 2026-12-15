@@ -99,7 +99,7 @@ To investigate a missing example, run `bun run spock generate spec/replies.spock
 - Finite examples cover the listed combinations. They do not cover every Unicode sequence, nested object, combination of conditional schemas, equally specific media type tie or stream split. File bounds apply to decoded bytes and do not limit buffering.
 - The request observer checks the [Fetch request and callback order](conformance/transport.ts). The application supplies the final cookie encoding. Browser cookie policy, the server's interpretation of a request and a custom Fetch implementation are outside these models.
 - The multipart observer groups missing and malformed closing delimiters by the parser's error class. It ignores the parser's message text. When a client diagnostic names a part's media type, the observer checks it against the original headers.
-- The JSON Schema comparison below covers the selected vocabularies and examples. Check `SCHEMA_APPROXIMATION` warnings for unsupported constraints such as `contains`, `uniqueItems` and `unevaluatedItems`.
+- The JSON Schema comparison covers the selected vocabularies and examples. It checks the generated validator's acceptance of JSON values. Static types can be broader. For example, a TypeScript array type cannot enforce `uniqueItems`.
 
 ### Replay and exhaustive runs
 
@@ -110,7 +110,7 @@ Run `bun run test:exhaustive` after changing object evaluation, file ownership o
 - [Object evaluation](exhaustive/objects.test.ts) checks all 164,025 ordered pairs of inputs. Each trace reuses a mutable object so the next parse can expose stale annotations.
 - [File publication](exhaustive/publication.test.ts) replays a shortest history for each observed state in a fresh directory and tries all 16 operations from there. It checks 10,224 transitions. The model assumes each replacement has a fresh file identity. It excludes concurrent writers, identity reuse and crashes inside a filesystem operation.
 
-The [JSON Schema tests](conformance/json-schema.test.ts) run 977 Draft 2020-12 examples from 34 files in the [upstream suite](../vendor/json-schema-test-suite) through generated validators. References resolve from each test's supplied documents. When updating the submodule, review the draft selectors and example counts before changing the expected totals.
+The [JSON Schema tests](conformance/json-schema.test.ts) run 1,205 Draft 2020-12 examples from 38 files in the [upstream suite](../vendor/json-schema-test-suite) through validators generated for both OpenAPI 3.1 and 3.2. References resolve from each test's supplied documents. When updating the submodule, review the draft selectors and example counts before changing the expected totals.
 
 ## Test changes to the specification tables
 

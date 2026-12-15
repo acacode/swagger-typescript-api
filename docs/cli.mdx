@@ -87,7 +87,23 @@ The validator accepts `{ "label": "Pets", "x-count": 2 }`. It rejects a negative
 
 `additionalProperties` only considers the names and patterns in the same schema object. Leave it out when you want an outer `unevaluatedProperties` rule to catch remaining keys. Setting it to `true` explicitly accepts and evaluates those keys.
 
-TypeScript cannot express arbitrary key patterns. Use the generated schema to check data at runtime.
+Use `dependentRequired: { label: [colour] }` to require `colour` whenever `label` is present. Declare `colour` in `properties` too if you close the object. A dependency alone does not evaluate a key.
+
+### Validate array items
+
+In OpenAPI 3.1 and 3.2, `contains` counts matching items. Set `minContains` to zero if the array may have no matches. Without it, at least one item must match.
+
+```yaml
+type: array
+contains: { type: integer }
+maxContains: 2
+unevaluatedItems: { type: string }
+uniqueItems: true
+```
+
+The validator accepts `[1, "a", 2]`. It rejects `[1, false]` because the unmatched item must be a string, and `[1, 1]` because the integers repeat. Successful branches contribute their evaluated indices to `unevaluatedItems`. An explicit `items: true` would accept all remaining items.
+
+`uniqueItems` compares JSON objects regardless of key order. A synchronous validator cannot compare the bytes of two `Blob` values, so it rejects a second binary item when uniqueness is required.
 
 ## Save a configuration
 

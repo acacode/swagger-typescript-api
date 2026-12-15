@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import * as z from "zod/mini";
 
 import type { Raw } from "../../src/ir.ts";
-import { leanExamples, schemaVersions, validators } from "./lean.ts";
+import { schemaVersions } from "../support.ts";
+import { leanExamples, validators } from "./lean.ts";
 
 const prefix = { patternProperties: { "^x": { type: "integer" } } };
 
