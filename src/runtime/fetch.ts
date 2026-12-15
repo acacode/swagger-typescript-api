@@ -71,6 +71,7 @@ type Part = Readonly<{
   unrestricted?: boolean;
   repeated?: boolean;
   itemStyle?: ParameterStyle;
+  prefixKinds?: readonly ("json" | "string")[];
   contentTypes?: readonly string[];
   style?: string;
   explode?: boolean;
@@ -151,6 +152,7 @@ export interface OperationDescriptor<
       type: string;
       binary?: boolean;
       events?: "text" | "json";
+      urlEncoded?: MultipartFields;
       form?: MultipartDescriptor & MultipartReader<Parser, Validator>;
       ordered?: MultipartSequence & MultipartReader<Parser, Validator>;
     })[];
@@ -2418,6 +2420,7 @@ export const isBinaryMediaType = (type: string) => {
   );
 };
 
+const contentTypeHeader = "content-type";
 const multipart = "multipart/form-data";
 const plainText = "text/plain";
 const jsonMedia = "application/json";
@@ -2559,7 +2562,11 @@ function commonPart(name: string, part: Part | undefined, other: Part) {
     return part;
   }
 
-  if (part.kind !== other.kind || part.repeated !== other.repeated) {
+  if (
+    part.kind !== other.kind ||
+    part.repeated !== other.repeated ||
+    part.prefixKinds?.join(",") !== other.prefixKinds?.join(",")
+  ) {
     throw new TypeError(`Conflicting multipart representations for ${name}`);
   }
 
@@ -3221,6 +3228,12 @@ function multipartParameters(type: string, syntax: RegExp) {
   return headerParameters(type, "content type");
 }
 
+function decodeFormText(text: string, kind?: Part["kind"]) {
+  return kind === "json" || kind === "number" || kind === "boolean"
+    ? parseJson(text)
+    : text;
+}
+
 function decodePart(
   { arrayBuffer }: ParsedPart,
   filename: string | undefined,
@@ -3246,11 +3259,7 @@ function decodePart(
   const charset = json ? "utf-8" : parameters.get("charset");
   const text = new TextDecoder(charset, { fatal: true }).decode(arrayBuffer);
 
-  if (json || field?.kind === "number" || field?.kind === "boolean") {
-    return parseJson(text);
-  }
-
-  return text;
+  return decodeFormText(text, json ? "json" : field?.kind);
 }
 
 function multipartParts(
@@ -3258,7 +3267,7 @@ function multipartParts(
   parse: MultipartParser,
   ordered: boolean
 ) {
-  const header = response.headers.get("content-type") ?? "";
+  const header = response.headers.get(contentTypeHeader) ?? "";
 
   const boundary = multipartParameters(
     header,
@@ -4434,7 +4443,7 @@ function orderedHeaders(part: ParsedPart, field: Part) {
   const { name } = field;
 
   if (!field.contentTypes && field.kind !== "binary") {
-    const type = mediaType(headers["content-type"] ?? plainText);
+    const type = mediaType(headers[contentTypeHeader] ?? plainText);
 
     if (type !== (field.kind === "json" ? jsonMedia : plainText)) {
       throw new TypeError(`Unexpected multipart content type ${type}`);
@@ -4472,6 +4481,80 @@ interface DecodedPart {
   value: WireField[1];
 }
 
+function appendFormValue(
+  fields: Map<string, unknown>,
+  name: string,
+  value: WireField[1],
+  field: Part | undefined,
+  format: "multipart" | "URL-encoded"
+) {
+  const previous = fields.get(name);
+
+  const untyped =
+    format === "URL-encoded" && (!field || field.unrestricted === true);
+
+  const repeated = field?.repeated === true || (untyped && fields.has(name));
+
+  if (repeated) {
+    if (Array.isArray(previous)) {
+      previous.push(value);
+    } else {
+      fields.set(name, fields.has(name) ? [previous, value] : [value]);
+    }
+  } else {
+    if (fields.has(name)) {
+      throw new TypeError(`Unexpected repeated ${format} field ${name}`);
+    }
+
+    fields.set(name, value);
+  }
+}
+
+function decodeUrlForm(
+  bytes: ArrayBuffer,
+  header: string,
+  descriptor: MultipartFields
+) {
+  const parameters = mediaParameters(header, "request");
+
+  if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
+    throw new TypeError("Expected a UTF-8 URL-encoded form");
+  }
+
+  // URLSearchParams silently replaces malformed UTF-8. A declared form
+  // must validate the values received, including each percent escape.
+  const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const fields = new Map<string, unknown>();
+
+  for (const pair of body.replaceAll("+", " ").split("&")) {
+    if (!pair) {
+      continue;
+    }
+
+    const separator = pair.indexOf("=");
+
+    const name = decodeURIComponent(
+      separator === -1 ? pair : pair.slice(0, separator)
+    );
+
+    const text =
+      separator === -1 ? "" : decodeURIComponent(pair.slice(separator + 1));
+
+    const field = partFor(descriptor, name);
+    const prior = fields.get(name);
+    const index = Array.isArray(prior) ? prior.length : 0;
+
+    const value = decodeFormText(
+      text,
+      field?.prefixKinds?.[index] ?? field?.kind
+    );
+
+    appendFormValue(fields, name, value, field, "URL-encoded");
+  }
+
+  return Object.fromEntries(fields);
+}
+
 async function collectMultipart(parts: AsyncIterable<DecodedPart>) {
   const fields = new Map<string, unknown>();
   const values: unknown[] = [];
@@ -4486,21 +4569,7 @@ async function collectMultipart(parts: AsyncIterable<DecodedPart>) {
       continue;
     }
 
-    if (field?.repeated === true) {
-      const items = fields.get(name);
-
-      if (Array.isArray(items)) {
-        items.push(value);
-      } else {
-        fields.set(name, [value]);
-      }
-    } else {
-      if (fields.has(name)) {
-        throw new TypeError(`Unexpected repeated multipart field ${name}`);
-      }
-
-      fields.set(name, value);
-    }
+    appendFormValue(fields, name, value, field, "multipart");
   }
 
   return values.length ? values : Object.fromEntries(fields);
@@ -4552,7 +4621,7 @@ async function* decodedParts(
       : namedField(part, descriptor);
 
     validatePartHeaders(part, field, reader);
-    const type = part.headers["content-type"] ?? plainText;
+    const type = part.headers[contentTypeHeader] ?? plainText;
     const parameters = multipartParameters(type, partMedia);
 
     if (
@@ -4582,7 +4651,7 @@ async function* decodedParts(
 
     if (nested) {
       const source = new Response(part.arrayBuffer, {
-        headers: { "content-type": type },
+        headers: { [contentTypeHeader]: type },
       });
 
       value = await collectMultipart(decodedParts(source, nested, reader));
@@ -4695,6 +4764,27 @@ const binaryResponse = (media: ResponseMedia, type: string) =>
   media.binary === true ||
   (media.type.includes("*") && isBinaryMediaType(type));
 
+function validatedBody(
+  media: ResponseMedia,
+  type: string,
+  data: WireField[1]
+): WireResult["body"] {
+  const parsed = media.validator?.safeParse(data);
+
+  if (parsed && !parsed.success) {
+    return { kind: "invalid", cause: parsed.error };
+  }
+
+  return {
+    kind: "decoded",
+    contentType: media.type,
+    data:
+      isJsonMediaType(type) || media.form || media.urlEncoded
+        ? decodedData(data, [parsed?.data])
+        : data,
+  };
+}
+
 async function decodeBody(
   response: Response,
   media: ResponseMedia,
@@ -4721,6 +4811,18 @@ async function decodeBody(
 
   if (binaryResponse(media, type)) {
     data = await response.blob();
+  } else if (media.urlEncoded) {
+    const bytes = await response.arrayBuffer();
+
+    try {
+      data = decodeUrlForm(
+        bytes,
+        response.headers.get(contentTypeHeader) ?? type,
+        media.urlEncoded
+      );
+    } catch (error) {
+      return { kind: "invalid", cause: error };
+    }
   } else if (type === multipart) {
     const reader = response.body?.getReader();
 
@@ -4754,20 +4856,7 @@ async function decodeBody(
     return decodeText(await response.text(), media);
   }
 
-  const parsed = media.validator?.safeParse(data);
-
-  if (parsed && !parsed.success) {
-    return { kind: "invalid", cause: parsed.error };
-  }
-
-  return {
-    kind: "decoded",
-    contentType: media.type,
-    data:
-      isJsonMediaType(type) || media.form
-        ? decodedData(data, [parsed?.data])
-        : data,
-  };
+  return validatedBody(media, type, data);
 }
 
 function decodeResponse<Result extends WireResult>(
@@ -4799,7 +4888,7 @@ async function decodeResponse(
   }
 
   const match =
-    branch && matchMedia(branch.media, headers.get("content-type") ?? "");
+    branch && matchMedia(branch.media, headers.get(contentTypeHeader) ?? "");
 
   return {
     ...result,

@@ -351,7 +351,12 @@ function operationDescriptor(
   lookup: ValidatorLookup,
   op: Operation,
   method: string,
-  { multipartDescriptors, multipartHeaders, nestedForms }: SchemaCompiler
+  {
+    multipartDescriptors,
+    multipartHeaders,
+    nestedForms,
+    urlFormReplies,
+  }: SchemaCompiler
 ) {
   const validation = (site: ValidationSite, direction: Direction) => {
     const validator = lookup(site, direction);
@@ -413,7 +418,7 @@ function operationDescriptor(
       media: content.map((media) => {
         const { type, binary, events } = media;
         const form = multipartDescriptors.get(media);
-
+        const urlEncoded = urlFormReplies.get(media);
         const schemas = multipartHeaders.get(media);
 
         const headerValidators = schemas?.map((schema) =>
@@ -430,6 +435,7 @@ function operationDescriptor(
           type,
           ...(binary === true && { binary }),
           ...(events && { events }),
+          ...(urlEncoded && { urlEncoded }),
           ...mediaValidation(media, "output"),
           ...(parsed &&
             ("prefix" in parsed ? { ordered: parsed } : { form: parsed })),

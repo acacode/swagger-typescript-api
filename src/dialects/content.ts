@@ -410,16 +410,14 @@ const contentOf = (graph: Graph, node: NodeRef, request = false) => {
 
     const item = media(graph, type, schema);
 
-    if (
-      request &&
-      mediaType(type) === "application/x-www-form-urlencoded" &&
-      fields(entry)["encoding"] !== undefined
-    ) {
-      item.urlEncoded = formEncodings(
-        graph,
-        graph.child(entry, "encoding"),
-        schema
-      );
+    if (mime === "application/x-www-form-urlencoded") {
+      const encoding = graph.child(entry, "encoding");
+
+      if (request && encoding.value !== undefined) {
+        item.urlEncoded = formEncodings(graph, encoding, schema);
+      } else if (!request && graph.dialect.extended && item.schema) {
+        item.encoding = encoding;
+      }
     }
 
     return item;
