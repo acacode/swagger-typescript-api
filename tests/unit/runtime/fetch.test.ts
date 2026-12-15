@@ -80,7 +80,85 @@ const download = async (
     {}
   );
 
+const whole: OperationDescriptor = {
+  ...operation,
+  parameters: [
+    { in: "querystring", name: "expression", required: false, content: "text" },
+  ],
+  security: [{ key: [] }],
+};
+
 describe("Fetch client", () => {
+  it.each(["?", "?#", "?#fragment"])(
+    "rejects an empty base query %s before authorising a whole query",
+    async (suffix) => {
+      const baseUrl = `https://wire.test/${suffix}`;
+      const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>();
+      const fetch = vi.fn<typeof globalThis.fetch>();
+
+      await expect(
+        request({ baseUrl, authorize, fetch }, whole, { query: "x" })
+      ).rejects.toThrow(
+        "Cannot combine a querystring parameter with a base URL query"
+      );
+      expect(authorize).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    { input: { query: "" }, change: "", suffix: "?" },
+    { input: {}, change: "?", suffix: "" },
+  ])(
+    "prevents request hooks from changing query presence for $input",
+    async ({ input, change, suffix }) => {
+      const seen: string[] = [];
+      const fetch = vi.fn<typeof globalThis.fetch>();
+
+      const config: ClientOptions = {
+        baseUrl: "https://wire.test/#?",
+        authorize({ url }) {
+          seen.push(url.href);
+          url.search = change;
+
+          return { key: { headers: { "X-Auth": "ok" } } };
+        },
+        fetch,
+      };
+
+      await expect(request(config, whole, input)).rejects.toThrow(
+        "Cannot change a querystring parameter in a request hook"
+      );
+      expect(seen).toStrictEqual([`https://wire.test/search${suffix}#?`]);
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("preserves empty whole queries, ignores fragment delimiters and permits named parameters on an empty base query", async () => {
+    const input = { query: "" };
+    const baseUrl = "https://wire.test/#part?";
+
+    const requestWithEmpty = await capture({ ...whole, security: [] }, input, {
+      baseUrl,
+    });
+
+    const omitted = await capture({ ...whole, security: [] }, {}, { baseUrl });
+
+    const named = await capture(
+      {
+        parameters: [{ in: "query", name: "q", required: true }],
+      },
+      { query: { q: "a" } },
+      { baseUrl: "https://wire.test/?" }
+    );
+
+    expect([requestWithEmpty.url, omitted.url, named.url]).toStrictEqual([
+      "https://wire.test/search?#part?",
+      "https://wire.test/search#part?",
+      "https://wire.test/search?q=a",
+    ]);
+  });
+
   it("keeps whole queries exclusive of the base URL and returned credentials", async () => {
     const plan: Partial<OperationDescriptor> = {
       parameters: [
