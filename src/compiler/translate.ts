@@ -315,11 +315,11 @@ export class TypeTranslator {
     this.report = report;
 
     for (const [name, node] of model.schemas) {
-      this.declare(node, name);
+      this.declareType(node, name);
     }
   }
 
-  private declare(
+  private declareType(
     node: NodeRef,
     name: string,
     role: DeclarationRole = "model",
@@ -428,7 +428,7 @@ export class TypeTranslator {
       const hint = discriminatorHint(
         this.model,
         node,
-        (target) => this.declare(target, sourceName(target)).id,
+        (target) => this.declareType(target, sourceName(target)).id,
         this.report
       );
 
@@ -461,10 +461,10 @@ export class TypeTranslator {
     const name = sourceName(target);
 
     if (parent && this.inheritsDiscriminatorBase(parent, target)) {
-      return this.declare(target, `Base${name}`, "base", wire);
+      return this.declareType(target, `Base${name}`, "base", wire);
     }
 
-    const model = this.declare(target, name, "model", wire);
+    const model = this.declareType(target, name, "model", wire);
 
     if (!rules) {
       return model;
@@ -485,7 +485,7 @@ export class TypeTranslator {
         return model;
       }
 
-      return this.declare(
+      return this.declareType(
         { ...target, value: { ...target.value, type: container } },
         `${name}Projected`,
         "model",
@@ -508,7 +508,7 @@ export class TypeTranslator {
 
     // A cycle can also cross an inline array or dictionary before its first reference.
     if (rules.projections.has(id)) {
-      return this.declare(target, `${name}Projected`, "model", wire, id);
+      return this.declareType(target, `${name}Projected`, "model", wire, id);
     }
 
     rules.projections.set(id, undefined);
@@ -525,7 +525,7 @@ export class TypeTranslator {
     );
 
     if (rules.literalRoots || rules.sharedTargets.has(target.id)) {
-      this.declare(target, `${name}Projected`, "model", wire, id);
+      this.declareType(target, `${name}Projected`, "model", wire, id);
     }
 
     const declaration = this.pending.get(id);
@@ -816,7 +816,7 @@ export class TypeTranslator {
         const childMode = childWire(wire, node, child);
 
         if (scope === "dictionary" && shouldDeclareDictionary(child)) {
-          return this.declare(child, name, "model", childMode);
+          return this.declareType(child, name, "model", childMode);
         }
 
         const projection = scope === "dictionary" ? undefined : scope;
@@ -854,7 +854,7 @@ export class TypeTranslator {
       rules?.int64 !== true &&
       enumerationOf(graph, node)
     ) {
-      return this.declare(node, `${hint}Enum`, "enum");
+      return this.declareType(node, `${hint}Enum`, "enum");
     }
 
     const result = this.body(context, role === "base", reference);
