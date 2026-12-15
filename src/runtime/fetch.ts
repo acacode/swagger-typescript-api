@@ -4526,144 +4526,30 @@ function recordParser(media: ResponseMedia) {
   return { chunk, finish };
 }
 
-function recordStream(
-  body: Response["body"],
-  media: ResponseMedia,
-  signal?: AbortSignal
+async function* recordStream(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  media: ResponseMedia
 ) {
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-  let closed = false;
+  const parser = recordParser(media);
+  let bytes = 0;
 
-  const cancel = () => {
-    if (!closed) {
-      closed = true;
-      signal?.removeEventListener("abort", cancel);
-      discard(reader ?? body);
-      reader?.releaseLock();
-    }
-  };
+  while (true) {
+    const { done, value } = await reader.read();
 
-  if (signal?.aborted === true) {
-    cancel();
-    signal.throwIfAborted();
-  }
+    if (done) {
+      yield* parser.finish();
 
-  if (body) {
-    signal?.addEventListener("abort", cancel, { once: true });
-  }
-
-  async function* records() {
-    signal?.throwIfAborted();
-
-    if (!body) {
       return;
     }
 
-    const parser = recordParser(media);
-    let bytes = 0;
+    bytes += value.byteLength;
 
-    try {
-      reader = body.getReader();
-
-      while (true) {
-        const { done, value } = await reader.read();
-        signal?.throwIfAborted();
-
-        if (closed) {
-          return;
-        }
-
-        if (done) {
-          yield* parser.finish();
-
-          return;
-        }
-
-        bytes += value.byteLength;
-
-        if (media.complete === true && bytes > sequenceByteLimit) {
-          throw new RangeError("Response sequence exceeds its size limit");
-        }
-
-        for (const item of parser.chunk(value)) {
-          yield item;
-          signal?.throwIfAborted();
-
-          if (closed) {
-            return;
-          }
-        }
-      }
-    } finally {
-      cancel();
+    if (media.complete === true && bytes > sequenceByteLimit) {
+      throw new RangeError("Response sequence exceeds its size limit");
     }
+
+    yield* parser.chunk(value);
   }
-
-  return { items: records(), cancel };
-}
-
-async function decodeSequence(
-  media: ResponseMedia,
-  { items, cancel }: { items: AsyncIterable<unknown>; cancel: () => void },
-  signal?: AbortSignal
-): Promise<WireResult["body"]> {
-  const contentType = media.type;
-
-  if (media.events) {
-    return { kind: "decoded", contentType, data: items };
-  }
-
-  if (media.complete === true) {
-    const raw: unknown[] = [];
-    const projections: unknown[] = [];
-
-    try {
-      for await (const value of items) {
-        if (raw.length >= sequenceItemLimit) {
-          throw new RangeError("Too many items in response sequence");
-        }
-
-        projections.push(sequenceProjection(media.itemValidator, value));
-        raw.push(value);
-      }
-
-      const whole = sequenceProjection(media.validator, raw);
-
-      return {
-        kind: "decoded",
-        contentType,
-        data: decodedData(raw, [whole, projections]),
-      };
-    } catch (error) {
-      signal?.throwIfAborted();
-
-      return { kind: "invalid", cause: error };
-    }
-  }
-
-  async function* validated() {
-    for await (const value of items) {
-      const projection = sequenceProjection(media.itemValidator, value);
-      yield decodedData(value, [projection]);
-    }
-  }
-
-  const iterator = validated();
-
-  const data = {
-    [Symbol.asyncIterator]() {
-      return this;
-    },
-    next: async () => await iterator.next(),
-    async return() {
-      // A generator's finally block cannot interrupt a pending reader.read().
-      cancel();
-
-      return await iterator.return();
-    },
-  };
-
-  return { kind: "decoded", contentType, data };
 }
 
 function multipartResponse(
@@ -5023,13 +4909,31 @@ async function* decodedParts(
   }
 }
 
-function multipartStream(
+async function* multipartStream(
   response: Response,
+  reader: ReadableStreamDefaultReader<Uint8Array> | undefined,
   descriptor: MultipartSequence & MultipartReader,
-  bounded: boolean,
-  signal?: AbortSignal
+  bounded: boolean
 ) {
+  const source = reader
+    ? multipartResponse(reader, response.headers, bounded)
+    : response;
+
+  for await (const { value } of decodedParts(source, descriptor, descriptor)) {
+    yield value;
+  }
+}
+
+async function decodeSequence(
+  media: ResponseMedia,
+  response: Response,
+  signal?: AbortSignal
+): Promise<WireResult["body"]> {
+  const contentType = media.type;
   const reader = response.body?.getReader();
+
+  // Save the original promise. Releasing the lock replaces reader.closed.
+  const transport = reader?.closed;
   let closed = false;
 
   const cancel = () => {
@@ -5049,39 +4953,107 @@ function multipartStream(
     signal.throwIfAborted();
   }
 
-  signal?.addEventListener("abort", cancel, { once: true });
+  if (reader) {
+    signal?.addEventListener("abort", cancel, { once: true });
+  }
 
   async function* items() {
     try {
-      const source = reader
-        ? multipartResponse(reader, response.headers, bounded)
-        : response;
-
-      for await (const { value } of decodedParts(
-        source,
-        descriptor,
-        descriptor
-      )) {
-        signal?.throwIfAborted();
-
-        if (closed) {
-          return;
-        }
-
-        yield value;
-      }
-    } catch (error) {
       signal?.throwIfAborted();
 
-      if (!closed) {
-        throw error;
+      if (media.ordered) {
+        yield* multipartStream(
+          response,
+          reader,
+          media.ordered,
+          media.complete === true
+        );
+      } else if (reader) {
+        yield* recordStream(reader, media);
       }
     } finally {
       cancel();
     }
   }
 
-  return { items: items(), cancel };
+  if (media.complete === true) {
+    const raw: unknown[] = [];
+    const projections: unknown[] = [];
+
+    try {
+      for await (const value of items()) {
+        signal?.throwIfAborted();
+
+        if (raw.length >= sequenceItemLimit) {
+          throw new RangeError("Too many items in response sequence");
+        }
+
+        projections.push(sequenceProjection(media.itemValidator, value));
+        raw.push(value);
+      }
+
+      signal?.throwIfAborted();
+      const whole = sequenceProjection(media.validator, raw);
+
+      return {
+        kind: "decoded",
+        contentType,
+        data: decodedData(raw, [whole, projections]),
+      };
+    } catch (error) {
+      signal?.throwIfAborted();
+      await transport;
+
+      return { kind: "invalid", cause: error };
+    }
+  }
+
+  let returned = false;
+
+  async function* validated() {
+    try {
+      for await (const value of items()) {
+        signal?.throwIfAborted();
+
+        if (closed) {
+          return;
+        }
+
+        if (media.events) {
+          yield value;
+        } else {
+          const projection = sequenceProjection(media.itemValidator, value);
+          yield decodedData(value, [projection]);
+        }
+      }
+
+      signal?.throwIfAborted();
+    } catch (error) {
+      signal?.throwIfAborted();
+
+      if (!returned) {
+        throw error;
+      }
+    }
+  }
+
+  const iterator = validated();
+
+  const data = {
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+    next: async () => await iterator.next(),
+    async return() {
+      // A generator's finally block cannot interrupt a pending reader.read().
+      returned = true;
+      cancel();
+
+      return await iterator.return();
+    },
+  };
+
+  return { kind: "decoded", contentType, data };
 }
 
 function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
@@ -5142,20 +5114,8 @@ async function decodeBody(
   type: string,
   signal?: AbortSignal
 ): Promise<WireResult["body"]> {
-  if (media.ordered) {
-    return await decodeSequence(
-      media,
-      multipartStream(response, media.ordered, media.complete === true, signal),
-      signal
-    );
-  }
-
-  if (media.sequence ?? media.events) {
-    return await decodeSequence(
-      media,
-      recordStream(response.body, media, signal),
-      signal
-    );
+  if (media.ordered || media.sequence || media.events) {
+    return await decodeSequence(media, response, signal);
   }
 
   let data: unknown;
