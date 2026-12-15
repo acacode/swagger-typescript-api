@@ -389,11 +389,17 @@ export const load = async (
       continue;
     }
 
-    const edges = scan(graph, position, enqueue);
+    const positions = scan(graph, position);
+    let next = positions.next();
 
-    addSecurityEdges(graph, position, edges);
+    while (next.done !== true) {
+      enqueue(next.value);
+      next = positions.next();
+    }
 
-    for (const edge of edges) {
+    addSecurityEdges(graph, position, next.value);
+
+    for (const edge of next.value) {
       const { ref, section, mapping } = edge;
       const key = keyOf(node, ref, mapping ? "discriminator" : section);
       let target = targets.get(key);
