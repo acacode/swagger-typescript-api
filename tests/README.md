@@ -30,7 +30,7 @@ Run `mise run induction` to check the Lean theorems and compare their executable
 
 Run `mise run differential` to compare [recursive schema trees](property/schema-differential.test.ts) and [graphs with shared references](property/schema-graphs.test.ts) with jsonschema-rs. The ordinary test run compares a subset with Ajv. Both runs exercise OpenAPI 3.1 and 3.2. Keep a reduced failure as a regression even if a later seed avoids it.
 
-Run `mise run sensitivity` to check that [eight implementation faults](verification/sensitivity.test.ts) produce the expected failures in isolated copies. The check runs each selected test twice. Renaming a test or changing the implementation may require updating its fault and diagnostic. First confirm the original behaviour passes, then check that the same observation catches the new fault.
+Run `mise run sensitivity` to check that [ten implementation faults](verification/sensitivity.test.ts) produce the expected failures in isolated copies. The check runs each selected test twice. Renaming a test or changing the implementation may require updating its fault and diagnostic. First confirm the original behaviour passes, then check that the same observation catches the new fault.
 
 [The trace helper](conformance/trace.ts) checks every observation against `spock types`, including nested arguments, discriminated unions and option tags. The `vitest-spock` matcher requires all actions and fields and allows no stuttering steps. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
 
