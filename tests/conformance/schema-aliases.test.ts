@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import * as z from "zod/mini";
 
 import { generateApi } from "../../src/index.ts";
@@ -6,6 +6,7 @@ import type { Raw } from "../../src/ir.ts";
 import { schemaDocument, validators } from "../schema.ts";
 import { schemaVersions } from "../support.ts";
 import { leanExamples } from "./lean.ts";
+import { observeTags } from "./tags.ts";
 
 const names = ["A", "B", "C", "D"] as const;
 const node = z.enum(names);
@@ -40,6 +41,14 @@ function declarations(sample: Graph, wrapped: boolean, prefix = "") {
   return schemas;
 }
 
+function cycleMembers(sample: Graph) {
+  return new Set(
+    Object.values(sample)
+      .filter(({ cycle }) => cycle)
+      .map(({ destination }) => destination)
+  );
+}
+
 async function checkCycle(openapi: string, sample: Graph, wrapped: boolean) {
   const schemas = declarations(sample, wrapped);
 
@@ -53,11 +62,7 @@ async function checkCycle(openapi: string, sample: Graph, wrapped: boolean) {
     diagnostics: [{ code, severity: "error" }],
   });
 
-  const members = new Set(
-    Object.values(sample)
-      .filter(({ cycle }) => cycle)
-      .map(({ destination }) => destination)
-  );
+  const members = cycleMembers(sample);
 
   expect(new Set([...members].map((key) => sample[key].next))).toStrictEqual(
     members
@@ -115,6 +120,63 @@ describe.each(schemaVersions)("OpenAPI %s schema aliases", (openapi) => {
 
       await checkGraphs(openapi, graphs, false);
       await checkGraphs(openapi, graphs, true);
+    }
+  );
+});
+
+async function checkTagMap(sample: Graph) {
+  const tags = names.map((name) => {
+    const parent = sample[name].next;
+
+    return parent === null ? { name } : { name, parent };
+  });
+
+  const invalid = [...cycleMembers(sample)].map(
+    (name) => `/tags/${names.indexOf(name)}/parent`
+  );
+
+  const { definitions, pointer } = await observeTags(tags, [...names]);
+
+  expect(pointer === undefined, "A tag graph must be acyclic").toBe(
+    invalid.length === 0
+  );
+
+  if (pointer !== undefined) {
+    assert.include(invalid, pointer);
+
+    return;
+  }
+
+  assert.isDefined(definitions);
+
+  for (const name of names) {
+    let root: string = name;
+
+    for (let remaining = names.length; remaining > 0; remaining -= 1) {
+      root = definitions[root]?.parent ?? root;
+    }
+
+    expect(definitions[root]).toStrictEqual({
+      name: sample[name].destination,
+    });
+  }
+}
+
+describe("OpenAPI 3.2 tag hierarchy", () => {
+  it.runIf(process.env["STA_LEAN"] === "1")(
+    "checks every four-tag parent map against the alias relation",
+    { timeout: 60_000 },
+    async () => {
+      const graphs = await leanExamples("Aliases", z.array(graph));
+
+      expect(graphs).toHaveLength(625);
+      expect(
+        graphs.filter((sample) => !cycleMembers(sample).size)
+      ).toHaveLength(125);
+
+      for (const sample of graphs) {
+        await checkTagMap(sample);
+      }
     }
   );
 });
