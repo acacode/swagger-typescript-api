@@ -13,6 +13,8 @@ Use the [development setup](../README.md#development) first. Each check answers 
 
 The [input graph](../src/input/graph.ts) keeps retrieval locations, identifiers and reference targets. [Normalisation](../src/dialects/index.ts) resolves method, parameter, media and security declarations into the [API model](../src/ir.ts). The [compiler](../src/compiler/index.ts) chooses the type, validator and wire representation for each use. Generated Fetch code receives descriptors with those choices. It never reads an OpenAPI version.
 
+The [emitter](../src/emit/resource.ts) selects request encoders and response readers separately from the final descriptors. It follows references from these functions and from the generated validators through the [runtime modules](../src/runtime). The [consumer test](../tests/e2e/runtime-selection.test.ts) compiles and runs JSON and mixed-media clients together. The [response tests](../tests/e2e/media.test.ts) also exercise wildcard matches that require a reader chosen at run time.
+
 | Rule | What can change | Independent observation |
 | --- | --- | --- |
 | [Base URI](https://spec.openapis.org/oas/v3.2.1.html#establishing-the-base-uri) and [components](https://spec.openapis.org/oas/v3.2.1.html#components-object) | `$self` sets the reference base. A schema can supply its own `$id`. Reusable media types can point into another document. | [Retrieval, alias collisions and cycles](../tests/unit/input/openapi32.test.ts), [resolved requests and responses](../tests/e2e/sequences.test.ts) |

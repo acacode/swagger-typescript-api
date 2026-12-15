@@ -73,13 +73,15 @@ Check required inputs and the selected `contentType`. For a validation error, in
 
 ## Generation reaches a limit
 
-Expansion allows 512 nested steps and one million graph operations. Each declaration has separate limits of 65,536 type expressions and 65,536 visits to schemas that apply to the same value.
+Expansion allows 512 nested steps and one million graph operations. Each schema projection shares a budget of 65,536 type expressions across its main type and any generated aliases. A separate limit allows 65,536 visits to schemas that apply to the same value.
 
 An intersection in a generated type can represent up to 65,536 combinations of alternatives. For example, 17 independent two-way choices in an `allOf` can produce 131,072 combinations. Include only the combinations your API supports. The estimate follows named unions and counts choices in separate object properties independently.
 
 ## Validation reaches a limit
 
 Look for a Zod issue beginning with `Validation exceeds`. The client allows 512 weighted steps along a nested path and one million uses of a cached result in one validation. A separate budget counts up to one million calls to generated validators and steps in selected traversals. An inline Zod validator can check many array items in one call. A shallow document can reach a limit if many branches follow the same references.
+
+Public schemas can inspect up to two million own enumerable fields per parse, including array elements. Shared objects count once within the same input. A synchronous parse inside a getter shares the outer limits.
 
 Check the value for cycles. For a large tree, try a smaller subtree and remove redundant branches from the schema. Keep repeated alternatives in `oneOf` when they are intentional. Matching two identical alternatives counts as two matches.
 
