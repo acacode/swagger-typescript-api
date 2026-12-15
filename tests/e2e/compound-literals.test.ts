@@ -333,7 +333,7 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
     expect(sent).toStrictEqual(['{"n":-2}']);
   });
 
-  it("shares projected choice references without duplicating their branches", async () => {
+  it("keeps plain and int64 assignments valid through 21 nested choices", async () => {
     const steps = Array.from({ length: 21 }, (_, index) => {
       const previous = ref(`Layer${index}`);
 
