@@ -114,6 +114,8 @@ OpenAPI 3.2 distinguishes [complete and streaming content](https://spec.openapis
 - With `itemSchema` alone, the client returns an async iterable. It validates each item as you read it. Catch parse and validation errors around the `for await` loop. Omitting both schemas also gives you an async iterable.
 - With `schema`, the client reads the complete sequence into an array. It also checks `itemSchema` if present. A validation failure gives you an `invalid` body. Omit `schema` for streams that never end.
 
+If the connection fails, the original read error rejects the call for a complete response or the pending read for an iterator. To stop reading, break out of the loop or call the iterator’s `return()`. This also cancels a pending read. Use an abort signal to reject the operation with your own reason.
+
 [JSON Lines](https://jsonlines.org/) permits JSON whitespace, including a carriage return, and an optional final newline. [NDJSON](https://github.com/ndjson/ndjson-spec#3-functional-specification) requires LF or CRLF after every record. A carriage return elsewhere in an NDJSON record or a missing final newline signals a framing error.
 
 The client limits each record to 1 MiB. [Uploads](/requests#send-a-sequence) and complete responses also have limits of 16 MiB and 100,000 items.
@@ -155,9 +157,9 @@ A non-empty `id` carries over to later events. An empty `id` clears it. A record
 
 ### Earlier versions
 
-Before OpenAPI 3.2, the client supplies the default name `"message"` and an empty ID when neither has been set. It interprets `schema` under `text/event-stream` as the type of one event's **data**. Omit it or use `type: string` for text. For JSON events, the client joins the data lines, parses the JSON and validates each value. When upgrading a document, move event validation to `itemSchema` and check any JSON inside `data` in your application.
+Before OpenAPI 3.2, the event name defaults to `"message"` when omitted or empty. The ID starts empty and carries over until changed or cleared. It interprets `schema` under `text/event-stream` as the type of one event's **data**. Omit it or use `type: string` for text. For JSON events, the client joins the data lines, parses the JSON and validates each value. When upgrading a document, move event validation to `itemSchema` and check any JSON inside `data` in your application.
 
-Object, array and numeric constraints such as `dependentSchemas`, `minItems` or `minimum` also select JSON decoding. A string constraint such as `maxLength` alone keeps the data as text. For OpenAPI 3.1 conditionals, either possible result can select JSON. With `if: true`, only `then` contributes.
+When the schema omits `type`, object, array and numeric constraints such as `dependentSchemas`, `minItems` or `minimum` select JSON decoding. A string constraint such as `maxLength` alone keeps the data as text. For OpenAPI 3.1 conditionals, either possible result can select JSON. With `if: true`, only `then` contributes. If a conditional selects JSON, send each string as a quoted JSON value, for example `data: "ready"`.
 
 ## Handle a cancelled call
 
