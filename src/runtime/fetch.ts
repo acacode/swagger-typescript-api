@@ -58,6 +58,7 @@ export type FormEncodings = Readonly<
 
 type Part = Readonly<{
   kind: "string" | "number" | "boolean" | "json" | "binary";
+  name?: string;
   deferred?: boolean;
   unsupported?: boolean;
   unrestricted?: boolean;
@@ -82,6 +83,11 @@ export type MultipartDescriptor = MultipartFields &
     branches?: readonly (MultipartFields & { id: string })[];
   }>;
 
+export type MultipartSequence = Readonly<{
+  prefix: readonly Part[];
+  tail?: Part;
+}>;
+
 interface ParsedPart {
   readonly headers: Readonly<Record<string, string | undefined>>;
   readonly arrayBuffer: ArrayBuffer;
@@ -89,7 +95,12 @@ interface ParsedPart {
 
 type MultipartParser = (
   stream: ReadableStream<Uint8Array>,
-  options: { boundary: string }
+  options: {
+    boundary: string;
+    maxParts?: number;
+    maxFileSize?: number;
+    maxTotalSize?: number;
+  }
 ) => AsyncIterable<ParsedPart>;
 
 interface MediaValidation<Validator> {
@@ -115,6 +126,7 @@ export interface OperationDescriptor<
     media: readonly (MediaValidation<Validator> & {
       type: string;
       form?: MultipartDescriptor;
+      ordered?: MultipartSequence;
       urlEncoded?: FormEncodings;
     })[];
   };
@@ -125,6 +137,7 @@ export interface OperationDescriptor<
       binary?: boolean;
       events?: "text" | "json";
       form?: MultipartDescriptor & { parse: Parser };
+      ordered?: MultipartSequence & { parse: Parser };
     })[];
   }[];
 }
@@ -2311,6 +2324,7 @@ export const isBinaryMediaType = (type: string) => {
 
 const multipart = "multipart/form-data";
 const plainText = "text/plain";
+const jsonMedia = "application/json";
 
 // RFC 9110 §5.6.2 and §5.6.4. A quoted-pair can escape a quote or backslash.
 const token = /[\dA-Za-z!#$%&'*+.^_\u0060|~-]+/u.source;
@@ -2501,11 +2515,7 @@ function matchesFile(type: string, types?: readonly string[]) {
   );
 }
 
-function appendFile(
-  form: FormData,
-  [name, value]: WireField,
-  types?: readonly string[]
-) {
+function multipartFile([name, value]: WireField, types?: readonly string[]) {
   if (!(value instanceof Blob)) {
     throw new TypeError(`Expected a file for ${name}`);
   }
@@ -2525,8 +2535,6 @@ function appendFile(
       `Expected a file of type ${types.join(", ")} for ${name}`
     );
   }
-
-  form.append(name, file);
 
   return file;
 }
@@ -2838,7 +2846,8 @@ function appendValue(
   const kind = wireKind(part, value);
 
   if (kind === "binary") {
-    const file = appendFile(form, [name, value], part?.contentTypes);
+    const file = multipartFile([name, value], part?.contentTypes);
+    form.append(name, file);
 
     return { value: file, wire: file };
   }
@@ -2851,7 +2860,7 @@ function appendValue(
   }
 
   if (kind === "json") {
-    const type = part?.contentTypes?.[0] ?? "application/json";
+    const type = part?.contentTypes?.[0] ?? jsonMedia;
     const json = jsonField(value);
     form.append(name, new Blob([json.text], { type }), "");
 
@@ -3066,12 +3075,13 @@ function decodePart(
   return text;
 }
 
-async function readMultipart(
+function multipartParts(
   response: Response,
-  descriptor: MultipartDescriptor & { parse: MultipartParser }
+  parse: MultipartParser,
+  syntax: RegExp
 ) {
   const header = response.headers.get("content-type") ?? "";
-  const boundary = multipartParameters(header, multipartHeader).get("boundary");
+  const boundary = multipartParameters(header, syntax).get("boundary");
 
   if (
     !response.body ||
@@ -3081,9 +3091,30 @@ async function readMultipart(
     throw new TypeError("Invalid multipart body or boundary");
   }
 
+  return parse(
+    response.body,
+    syntax === multipartHeader
+      ? { boundary }
+      : {
+          boundary,
+          maxParts: Infinity,
+          maxTotalSize: Infinity,
+          maxFileSize: sequenceByteLimit,
+        }
+  );
+}
+
+async function readMultipart(
+  response: Response,
+  descriptor: MultipartDescriptor & { parse: MultipartParser }
+) {
   const fields = new Map<string, unknown>();
 
-  for await (const part of descriptor.parse(response.body, { boundary })) {
+  for await (const part of multipartParts(
+    response,
+    descriptor.parse,
+    multipartHeader
+  )) {
     const { headers } = part;
     const disposition = headers["content-disposition"] ?? "";
     const parameters = headerParameters(disposition, "disposition");
@@ -3267,7 +3298,7 @@ function partChanged(
       return !matchesFile(item.type, types);
     }
 
-    const fallback = kind === "json" ? "application/json" : plainText;
+    const fallback = kind === "json" ? jsonMedia : plainText;
 
     return (
       (before?.contentTypes?.[0] ?? fallback) !==
@@ -3393,6 +3424,121 @@ function sequenceRequest(
   return { type, body: frames.join("") };
 }
 
+function orderedPart(plan: MultipartSequence, index: number) {
+  const part = plan.prefix[index] ?? plan.tail;
+
+  if (!part) {
+    throw new TypeError("Too many multipart items");
+  }
+
+  return part;
+}
+
+function mimeValue(part: Part, value: WireField[1], label: string) {
+  const type = part.contentTypes?.[0];
+
+  if (part.kind === "binary") {
+    const file = multipartFile([label, value], part.contentTypes);
+
+    return {
+      body: file,
+      type: file.type || "application/octet-stream",
+      value: file,
+    };
+  }
+
+  if (part.kind === "json") {
+    const json = jsonField(value, label);
+
+    return {
+      body: json.text,
+      type: type ?? jsonMedia,
+      value: json.value,
+    };
+  }
+
+  if (!isString(value) && !isTextScalar(value)) {
+    throw new TypeError(`Expected a text value for ${label}`);
+  }
+
+  const body = scalarString(String(value));
+
+  return {
+    body,
+    type: type ?? plainText,
+    value: isString(value) ? body : value,
+  };
+}
+
+function orderedBody(
+  plan: MultipartSequence,
+  body: RequestInput["body"],
+  type: string,
+  itemValidator?: z.ZodMiniType
+) {
+  if (!Array.isArray(body) || !body.length) {
+    throw new TypeError("Expected a non-empty multipart array");
+  }
+
+  const { length } = body;
+
+  if (length > sequenceItemLimit) {
+    throw new RangeError("Too many items in request sequence");
+  }
+
+  const boundary = crypto.randomUUID();
+  const frames: BlobPart[] = [];
+  const projected: unknown[] = [];
+
+  for (let index = 0; index < length; index += 1) {
+    const part = orderedPart(plan, index);
+    const item: unknown = body[index];
+    const label = `request body item ${index}`;
+    validateInput(itemValidator?.safeParse(item, jsonErrors), label);
+    let value = item;
+    let disposition = "";
+    const { name } = part;
+
+    if (name !== undefined) {
+      const entries: WireField[] = isJsonObject(item)
+        ? Object.entries(item)
+        : [];
+
+      const [entry] = entries;
+
+      if (entries.length !== 1 || !entry || entry[0] !== name) {
+        throw new TypeError(`Expected only ${name} for ${label}`);
+      }
+
+      [, value] = entry;
+      disposition = `Content-Disposition: form-data; name="${name.replaceAll(/["\\]/gu, "\\$&")}"\r\n`;
+    }
+
+    const encoded = mimeValue(part, value, label);
+    const wire = name === undefined ? encoded.value : { [name]: encoded.value };
+    validateInput(itemValidator?.safeParse(wire), label);
+    projected.push(wire);
+    frames.push(
+      `--${boundary}\r\n${disposition}Content-Type: ${encoded.type}\r\n\r\n`,
+      encoded.body,
+      "\r\n"
+    );
+  }
+
+  frames.push(`--${boundary}--\r\n`);
+  const message = new Blob(frames);
+
+  if (message.size > sequenceByteLimit) {
+    throw new RangeError("Request sequence exceeds its size limit");
+  }
+
+  return {
+    body: message,
+    type: `${type}; boundary=${boundary}`,
+    value: projected,
+  };
+}
+
 const requestBody = (
   descriptor: OperationDescriptor["body"],
   { body, contentType }: RequestInput
@@ -3406,6 +3552,20 @@ const requestBody = (
   }
 
   const selected = selectMedia(descriptor, contentType, body);
+
+  const { ordered, validator, itemValidator } = selected.media;
+
+  if (ordered) {
+    if (selected.parameters.has("boundary")) {
+      throw new TypeError("The client sets the multipart boundary");
+    }
+
+    validateInput(validator?.safeParse(body, jsonErrors), requestBodyLabel);
+    const message = orderedBody(ordered, body, selected.type, itemValidator);
+    validateInput(validator?.safeParse(message.value), requestBodyLabel);
+
+    return message;
+  }
 
   return selected.media.sequence
     ? sequenceRequest(body, selected)
@@ -3941,8 +4101,11 @@ async function decodeSequence(
 
 function multipartResponse(
   reader: ReadableStreamDefaultReader<Uint8Array>,
-  headers: Headers
+  headers: Headers,
+  bounded = false
 ) {
+  let size = 0;
+
   const body = new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
@@ -3951,6 +4114,12 @@ function multipartResponse(
         if (chunk.done) {
           controller.close();
         } else {
+          size += chunk.value.byteLength;
+
+          if (bounded && size > sequenceByteLimit) {
+            throw new RangeError("Response sequence exceeds its size limit");
+          }
+
           controller.enqueue(chunk.value);
         }
       },
@@ -3959,6 +4128,132 @@ function multipartResponse(
   );
 
   return new Response(body, { headers });
+}
+
+function orderedHeaders(part: ParsedPart, field: Part) {
+  const { headers } = part;
+  const { name } = field;
+  const disposition = headers["content-disposition"];
+
+  const parameters =
+    disposition === undefined
+      ? undefined
+      : headerParameters(disposition, "disposition");
+
+  if (
+    headers["content-transfer-encoding"] !== undefined ||
+    (disposition !== undefined && !formDisposition.test(disposition))
+  ) {
+    throw new TypeError("Invalid multipart part headers");
+  }
+
+  if (
+    name !== undefined &&
+    (mediaType(disposition ?? "") !== "form-data" ||
+      parameters?.get("name") !== name)
+  ) {
+    throw new TypeError("Unexpected multipart field name");
+  }
+
+  const type = headers["content-type"] ?? plainText;
+  const actual = multipartParameters(type, partMedia);
+
+  const choices =
+    field.contentTypes ??
+    (field.kind === "binary"
+      ? undefined
+      : [field.kind === "json" ? jsonMedia : plainText]);
+
+  if (
+    choices &&
+    !matchMedia(
+      choices.map((choice) => ({ type: choice })),
+      type,
+      actual
+    )
+  ) {
+    throw new TypeError(`Unexpected multipart content type ${type}`);
+  }
+
+  return parameters?.get("filename")?.split(/[\\/]/u).at(-1);
+}
+
+async function* orderedValues(
+  response: Response,
+  plan: MultipartSequence,
+  parse: MultipartParser
+): AsyncGenerator {
+  let index = 0;
+
+  for await (const part of multipartParts(response, parse, partMedia)) {
+    const field = orderedPart(plan, index);
+    const { name } = field;
+    const filename = orderedHeaders(part, field);
+    const value = decodePart(part, filename, field);
+    yield name === undefined ? value : { [name]: value };
+    index += 1;
+  }
+
+  if (!index) {
+    throw new TypeError("Expected at least one multipart item");
+  }
+}
+
+function multipartStream(
+  response: Response,
+  plan: MultipartSequence & { parse: MultipartParser },
+  bounded: boolean,
+  signal?: AbortSignal
+) {
+  const reader = response.body?.getReader();
+  let closed = false;
+
+  const cancel = () => {
+    if (!closed) {
+      closed = true;
+      signal?.removeEventListener("abort", cancel);
+
+      if (reader) {
+        discard(reader);
+        reader.releaseLock();
+      }
+    }
+  };
+
+  if (signal?.aborted === true) {
+    cancel();
+    signal.throwIfAborted();
+  }
+
+  signal?.addEventListener("abort", cancel, { once: true });
+
+  async function* items() {
+    try {
+      const source = reader
+        ? multipartResponse(reader, response.headers, bounded)
+        : response;
+
+      for await (const value of orderedValues(source, plan, plan.parse)) {
+        signal?.throwIfAborted();
+
+        if (closed) {
+          return;
+        }
+
+        yield value;
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+
+      if (!closed) {
+        throw error;
+      }
+    } finally {
+      cancel();
+    }
+  }
+
+  return { items: items(), cancel };
 }
 
 function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
@@ -3998,6 +4293,14 @@ async function decodeBody(
   type: string,
   signal?: AbortSignal
 ): Promise<WireResult["body"]> {
+  if (media.ordered) {
+    return await decodeSequence(
+      media,
+      multipartStream(response, media.ordered, media.complete === true, signal),
+      signal
+    );
+  }
+
   if (media.sequence ?? media.events) {
     return await decodeSequence(
       media,

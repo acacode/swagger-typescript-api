@@ -37,6 +37,7 @@ function extract(file: ts.SourceFile) {
           "ParameterDescriptor",
           "OperationDescriptor",
           "MultipartDescriptor",
+          "MultipartSequence",
           "FormEncodings",
         ].includes(name);
 

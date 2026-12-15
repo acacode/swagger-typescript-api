@@ -324,6 +324,60 @@ function sequenceFields(graph: Graph, entry: NodeRef, mime: string) {
   };
 }
 
+function multipartContent(
+  graph: Graph,
+  entry: NodeRef,
+  type: string,
+  request: boolean
+): Media {
+  const schema = graph.child(entry, "schema");
+  const itemSchema = graph.child(entry, "itemSchema");
+  const { encoding, prefixEncoding, itemEncoding } = fields(entry);
+
+  const positional =
+    prefixEncoding === undefined ? "itemEncoding" : "prefixEncoding";
+
+  if (
+    encoding !== undefined &&
+    (prefixEncoding !== undefined || itemEncoding !== undefined)
+  ) {
+    throw new GenerationError(
+      "INPUT_MULTIPART",
+      "Use either named or positional multipart encodings.",
+      graph.child(entry, positional).location
+    );
+  }
+
+  if (
+    schema.value === undefined &&
+    itemSchema.value === undefined &&
+    mediaType(type) === "multipart/form-data"
+  ) {
+    if (
+      request ||
+      encoding !== undefined ||
+      prefixEncoding !== undefined ||
+      itemEncoding !== undefined
+    ) {
+      throw new GenerationError(
+        "INPUT_MULTIPART",
+        "Declare a schema or itemSchema for multipart form data.",
+        entry.location
+      );
+    }
+
+    return { type };
+  }
+
+  return {
+    type,
+    ...(itemSchema.value !== undefined && { itemSchema }),
+    multipart: entry,
+    encoding: graph.child(entry, "encoding"),
+    ...(schema.value !== undefined && { schema }),
+  };
+}
+
 const contentOf = (graph: Graph, node: NodeRef, request = false) => {
   const content = graph.child(node, "content");
 
@@ -331,9 +385,14 @@ const contentOf = (graph: Graph, node: NodeRef, request = false) => {
     const entry = mediaEntry(graph, graph.child(content, type));
     const schema = graph.child(entry, "schema");
     const mime = mediaType(type);
+
+    if (graph.dialect.extended && mime.startsWith("multipart/")) {
+      return multipartContent(graph, entry, type, request);
+    }
+
     const stream = sequenceFields(graph, entry, mime);
 
-    if (stream.sequence || stream.itemSchema) {
+    if (stream.sequence) {
       return {
         type,
         ...stream,

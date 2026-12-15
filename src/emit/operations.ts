@@ -78,11 +78,18 @@ function payload(
 
   const item =
     media.itemSchema &&
-    compiler.type(media.itemSchema, direction, `${hint}Item`);
+    compiler.type(media.itemSchema, direction, `${hint}Item`, media);
 
-  if (media.sequence || item) {
+  const multipart = compiler.multipartDescriptors.get(media);
+  const ordered = multipart !== undefined && "prefix" in multipart;
+
+  if (media.sequence || item || ordered) {
     return () => {
       const types = item ? [item()] : [];
+
+      if (ordered && !build && !item) {
+        types.push(f.createTypeReferenceNode("Blob"));
+      }
 
       if (media.sequence === "sse") {
         types.push(eventRecord(direction));
@@ -345,6 +352,9 @@ function operationDescriptor(
   };
 
   const mediaValidation = (media: Media, direction: Direction) => {
+    const descriptor = multipartDescriptors.get(media);
+    const ordered = descriptor !== undefined && "prefix" in descriptor;
+
     const itemValidator =
       media.itemSchema && lookup(media.itemSchema, direction);
 
@@ -352,7 +362,7 @@ function operationDescriptor(
       ...validation(media, direction),
       ...(itemValidator && { itemValidator }),
       ...(media.sequence && { sequence: media.sequence }),
-      ...((media.sequence !== undefined || media.itemSchema !== undefined) &&
+      ...((ordered || media.sequence !== undefined) &&
         media.schema && { complete: true }),
     };
   };
@@ -379,7 +389,7 @@ function operationDescriptor(
           return {
             type: media.type,
             ...mediaValidation(media, "input"),
-            ...(form && { form }),
+            ...(form && ("prefix" in form ? { ordered: form } : { form })),
             ...(media.urlEncoded && { urlEncoded: media.urlEncoded }),
           };
         }),
@@ -391,17 +401,18 @@ function operationDescriptor(
         const { type, binary, events } = media;
         const form = multipartDescriptors.get(media);
 
+        const parsed = form && {
+          ...form,
+          parse: new RuntimeRef("parseMultipartStream"),
+        };
+
         return {
           type,
           ...(binary === true && { binary }),
           ...(events && { events }),
           ...mediaValidation(media, "output"),
-          ...(form && {
-            form: {
-              ...form,
-              parse: new RuntimeRef("parseMultipartStream"),
-            },
-          }),
+          ...(parsed &&
+            ("prefix" in parsed ? { ordered: parsed } : { form: parsed })),
         };
       }),
     })),
