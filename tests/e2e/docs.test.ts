@@ -204,6 +204,66 @@ ${events}
     ]);
   });
 
+  it("distinguishes a single tag from a one-element list in both response formats", async () => {
+    const schema = snippet(await page("responses"), "yaml alternatives");
+    const cwd = await temporaryClientDirectory();
+    await writeFile(
+      join(cwd, "tags.yaml"),
+      `
+openapi: 3.2.1
+info: { title: Tags, version: "1" }
+components:
+  schemas:
+    Tags:
+${schema.replaceAll(/^/gmu, "      ")}
+paths:
+  /tags:
+    get:
+      operationId: read
+      responses:
+        "200":
+          description: Tags
+          content:
+            application/x-www-form-urlencoded:
+              schema: { $ref: '#/components/schemas/Tags' }
+            multipart/form-data:
+              schema: { $ref: '#/components/schemas/Tags' }
+`
+    );
+
+    await runCli(cwd, "generate", "-p", "tags.yaml");
+
+    const { stdout } = await runExample(
+      cwd,
+      `
+      import { createClient } from "./generated/index.ts";
+      const results = [];
+      for (const form of [FormData, URLSearchParams]) {
+        for (const kind of ["single", "many"]) {
+          const fields = new form();
+          fields.append("tags", "red");
+          fields.append("kind", kind);
+          const { tags } = createClient({
+            baseUrl: "https://example.test",
+            fetch: async () => new Response(fields),
+          });
+          const { body } = await tags.read();
+          if (body.kind !== "decoded") throw new Error(body.kind);
+          results.push(body.data);
+        }
+      }
+      console.log(JSON.stringify(results));
+      `
+    );
+
+    const replies = [
+      { kind: "single", tags: "red" },
+      { kind: "many", tags: ["red"] },
+    ];
+
+    expect(JSON.parse(stdout)).toStrictEqual([...replies, ...replies]);
+  });
+
   it("runs the documented multipart upload", async () => {
     const requests = await page("requests");
     const section = requests.slice(requests.indexOf("## Upload files"));
