@@ -1,4 +1,5 @@
 import type { SourceAccess } from "../api/contracts.ts";
+import { checkMediaDeclaration } from "../dialects/encoding.ts";
 import {
   checkDepth,
   dialectOf,
@@ -245,6 +246,21 @@ const checkDialect = (graph: Graph, document: NodeRef, source: NodeRef) => {
   }
 };
 
+function invalidSchema(graph: Graph, node: NodeRef, report: Report) {
+  const message = "Expected an object or boolean schema.";
+
+  if (graph.dialect.extended) {
+    throw new GenerationError("SCHEMA_INVALID", message, node.location);
+  }
+
+  report({
+    code: "SCHEMA_INVALID",
+    severity: "warning",
+    message: `${message} Using unknown.`,
+    source: node.location,
+  });
+}
+
 export const load = async (
   options: Options,
   access: SourceAccess,
@@ -393,14 +409,11 @@ export const load = async (
       !isRecord(node.value) &&
       !isBoolean(node.value)
     ) {
-      report({
-        code: "SCHEMA_INVALID",
-        severity: "warning",
-        message: "Expected an object or boolean schema. Using unknown.",
-        source: node.location,
-      });
+      invalidSchema(graph, node, report);
       continue;
     }
+
+    checkMediaDeclaration(graph, position);
 
     const positions = scan(graph, position);
     let next = positions.next();

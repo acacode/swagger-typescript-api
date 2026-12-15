@@ -263,7 +263,7 @@ function parameterContent(
     );
   }
 
-  const entry = mediaEntry(graph, source);
+  const entry = mediaEntry(graph, source, "parameter");
   const schema = graph.child(entry, "schema");
   const mime = mediaType(type);
 

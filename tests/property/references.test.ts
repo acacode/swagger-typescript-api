@@ -93,6 +93,16 @@ describe("OpenAPI schema references", () => {
       await expect(read(input("3.2.1", example))).resolves.toMatchObject({
         diagnostics: [],
       });
+
+      const invalid = tc.draw(gs.sampledFrom([null, 0, "string", []]));
+      const header = suffix.at(-1) === "X-Info";
+
+      await expect(
+        read(input("3.2.1", header ? { schema: invalid } : invalid))
+      ).rejects.toMatchObject({
+        code: "SCHEMA_INVALID",
+        source: { pointer: pointerOf(header ? [...path, "schema"] : path) },
+      });
       await expect(read(input("3.1.2", missing))).resolves.toMatchObject({
         diagnostics: [],
       });

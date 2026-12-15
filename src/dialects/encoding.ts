@@ -13,6 +13,7 @@ import {
 } from "../runtime/fetch.ts";
 import type { FormEncodings, MultipartDescriptor } from "../runtime/fetch.ts";
 import { fields, schemaLayers } from "./positions.ts";
+import type { Position } from "./positions.ts";
 import { evaluateSchema } from "./predicate.ts";
 
 export type Part = MultipartDescriptor["fields"][string];
@@ -31,23 +32,26 @@ export function invalidMultipart(node: NodeRef, message: string): never {
 function checkedEncoding(
   graph: Graph,
   node: NodeRef,
-  kind: "multipart" | "URL-encoded"
+  kind: "multipart" | "URL-encoded" | "media",
+  value = node.value
 ) {
   const { definition, encoding } = graph.dialect.extended ? extended : classic;
-  const result = encoding.safeParse(node.value);
-  const code = kind === "multipart" ? "INPUT_MULTIPART" : "INPUT_BODY";
+  const result = encoding.safeParse(value);
+  const code = kind === "URL-encoded" ? "INPUT_BODY" : "INPUT_MULTIPART";
 
   if (!result.success) {
     const key = result.error.issues[0]?.path[0];
     const source = isString(key) ? graph.child(node, key) : node;
     throw new GenerationError(
       code,
-      `Invalid ${kind} Encoding Object.`,
+      kind === "media"
+        ? "Invalid encoding declaration."
+        : `Invalid ${kind} Encoding Object.`,
       source.location
     );
   }
 
-  const data = fields(node);
+  const data = isRecord(value) ? value : {};
 
   for (const key of Object.keys(data)) {
     if (!key.startsWith("x-") && !Object.hasOwn(definition.properties, key)) {
@@ -60,6 +64,72 @@ function checkedEncoding(
   }
 
   return data;
+}
+
+function encodingSettings(graph: Graph, node: NodeRef) {
+  const data = fields(node);
+
+  return graph.dialect.positions.mediaTypes.flatMap(([key, target]) => {
+    const value = data[key];
+
+    return target === "encoding" && value !== undefined
+      ? [[key, value] as const]
+      : [];
+  });
+}
+
+// The declaration rules apply even when the media type ignores encoding settings.
+export function checkMediaDeclaration(graph: Graph, { kind, node }: Position) {
+  if (
+    !graph.dialect.extended ||
+    (kind !== "mediaTypes" && kind !== "encoding")
+  ) {
+    return;
+  }
+
+  let { value } = node;
+
+  if (kind === "mediaTypes") {
+    if (!isRecord(value)) {
+      throw new GenerationError(
+        "INPUT_MEDIA",
+        "Expected a Media Type Object or a Reference Object.",
+        node.location
+      );
+    }
+
+    if (Object.hasOwn(value, "$ref")) {
+      return;
+    }
+
+    const settings = encodingSettings(graph, node);
+
+    if (!settings.length) {
+      return;
+    }
+
+    value = Object.fromEntries(settings);
+  }
+
+  const { encoding, prefixEncoding, itemEncoding } = checkedEncoding(
+    graph,
+    node,
+    "media",
+    value
+  );
+
+  if (
+    encoding !== undefined &&
+    (prefixEncoding !== undefined || itemEncoding !== undefined)
+  ) {
+    invalidMultipart(
+      graph.child(
+        node,
+        prefixEncoding === undefined ? "itemEncoding" : "prefixEncoding"
+      ),
+      "Use either named or positional encodings."
+    );
+  }
 }
 
 export const parameterStyle = ({ style, explode, allowReserved }: Raw) => ({
@@ -250,7 +320,10 @@ export function formEncodings(
       );
     }
 
-    const data = checkedEncoding(graph, source, "URL-encoded");
+    const data = graph.dialect.extended
+      ? fields(source)
+      : checkedEncoding(graph, source, "URL-encoded");
+
     const style = parameterStyle(data);
     const { contentType } = data;
 
@@ -380,23 +453,9 @@ function styledPart(
 }
 
 export function encodingMode(graph: Graph, node: NodeRef) {
-  const { encoding, prefixEncoding, itemEncoding } = fields(node);
+  const [first] = encodingSettings(graph, node);
 
-  const positional =
-    prefixEncoding === undefined ? "itemEncoding" : "prefixEncoding";
-
-  if (prefixEncoding !== undefined || itemEncoding !== undefined) {
-    if (encoding !== undefined) {
-      invalidMultipart(
-        graph.child(node, positional),
-        "Use either named or positional multipart encodings."
-      );
-    }
-
-    return graph.child(node, positional);
-  }
-
-  return encoding === undefined ? undefined : graph.child(node, "encoding");
+  return first && graph.child(node, first[0]);
 }
 
 function nestedEncoding(graph: Graph, node: NodeRef, contentType: string) {
@@ -424,7 +483,10 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
     return null;
   }
 
-  const data = checkedEncoding(graph, node, "multipart");
+  const data = graph.dialect.extended
+    ? fields(node)
+    : checkedEncoding(graph, node, "multipart");
+
   const { headers, contentType } = data;
   const style = parameterStyle(data);
 

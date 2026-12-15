@@ -51,8 +51,27 @@ export const follow = (graph: Graph, entry: NodeRef, section: string) => {
   }
 };
 
-export const mediaEntry = (graph: Graph, entry: NodeRef) =>
-  graph.dialect.extended ? follow(graph, entry, "mediaTypes").node : entry;
+export function mediaEntry(
+  graph: Graph,
+  entry: NodeRef,
+  usage: "body" | "parameter"
+) {
+  if (!graph.dialect.extended) {
+    return entry;
+  }
+
+  const { node } = follow(graph, entry, "mediaTypes");
+
+  if (usage === "parameter" && fields(node)["itemSchema"] !== undefined) {
+    throw new GenerationError(
+      "INPUT_ITEM_SCHEMA",
+      "The client supports itemSchema only in request and response bodies.",
+      graph.child(node, "itemSchema").location
+    );
+  }
+
+  return node;
+}
 
 export const mediaTypes = (
   graph: Graph,
@@ -359,7 +378,7 @@ const contentOf = (graph: Graph, node: NodeRef, request = false) => {
   const content = graph.child(node, "content");
 
   return Object.keys(fields(content)).map((type) => {
-    const entry = mediaEntry(graph, graph.child(content, type));
+    const entry = mediaEntry(graph, graph.child(content, type), "body");
     const schema = graph.child(entry, "schema");
     const mime = mediaType(type);
 
