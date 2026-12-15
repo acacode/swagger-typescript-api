@@ -16,9 +16,9 @@ import type {
   ClientOptions,
   SecurityContext,
 } from "../../src/runtime/fetch.ts";
-import { doc } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { invalidType, validationIssues } from "./issues.ts";
+import { observeTags } from "./tags.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 
@@ -383,54 +383,10 @@ describe("OpenAPI 3.2 operation resolution", () => {
       const parent = tc.draw(gs.sampledFrom([null, "missing", leaf]));
       const root = { name: tagName(0), ...(parent !== null && { parent }) };
       const tags = [...branches, root];
-      const seen: OperationView[] = [];
+      const { pointer } = await observeTags(tags, [leaf]);
 
-      const source = doc({
-        openapi: "3.2.1",
-        tags,
-        paths: {
-          "/jobs": {
-            query: {
-              tags: [leaf],
-              responses: { 204: { description: "Done" } },
-            },
-          },
-        },
-      });
-
-      const result = await generateApi({
-        source,
-        client: false,
-        plugins: [
-          {
-            name: "tags",
-            apiVersion: 1,
-            transformOperation(op) {
-              seen.push(op);
-
-              return op;
-            },
-          },
-        ],
-      });
-
-      if (parent !== null) {
-        assert.isFalse(result.ok);
-        assert.lengthOf(result.diagnostics, 1);
-        assert.strictEqual(result.diagnostics[0]?.code, "INPUT_TAG");
-        assert.strictEqual(
-          result.diagnostics[0]?.source?.pointer,
-          `/tags/${parents.length}/parent`
-        );
-        assert.isEmpty(seen);
-
-        return;
-      }
-
-      assert.isTrue(result.ok);
-      assert.lengthOf(seen, 1);
-      expect(seen[0]?.tagDefinitions).toStrictEqual(
-        Object.fromEntries(tags.map((tag) => [tag.name, tag]))
+      expect(pointer).toBe(
+        parent === null ? undefined : `/tags/${parents.length}/parent`
       );
     })
       .settings({ testCases: 40 })

@@ -59,6 +59,14 @@ const faults = [
     'values: observed [{"value":"Alpha","identified":true},{"value":"Beta","identified":false}]',
   ],
   [
+    "schema-aliases",
+    "src/dialects/tags.ts",
+    "if (parent === undefined) {",
+    "if (parent === undefined || parent === name) {",
+    "OpenAPI 3.2 tag hierarchy > checks every four-tag parent map against the alias relation",
+    "A tag graph must be acyclic: expected true to be false",
+  ],
+  [
     "schema-scopes",
     "src/input/dynamic-graph.ts",
     "return bind(anchors.get(name) ?? target, anchors);",
