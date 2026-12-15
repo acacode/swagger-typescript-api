@@ -259,25 +259,25 @@ impl State {
         match self.input {
             None => self.hooks == [],
             Some(i) => {
-                let delivered = self.hooks == [Authorize, Cookies, Fetch];
+                let delivered = [Authorize, Cookies, Fetch];
                 match i {
-                    Presence(required, supply, hook) => {
-                        let present = supply == EmptyString;
-                        delivered == (hook && present)
-                        && (self.hooks == [Authorize, Fetch]) == (!required && !present)
-                        && (self.hooks == []) == (required && !present)
+                    Declare(_, _) | OldStyle => self.hooks == [],
+                    Scalar(_, _) => self.octets(),
+                    Presence(required, supply, hook) => if supply == EmptyString {
+                        self.hooks == (if hook { delivered } else { [Authorize] })
+                    } else {
+                        self.hooks == (if required { [] } else { [Authorize, Fetch] })
                     },
-                    Key(raw, quoted) => delivered == !raw
+                    Key(raw, quoted) => self.hooks == (if raw { [] } else { delivered })
                     && (self.result == Sent(EncodedQuotedKey)) == (!raw && quoted),
-                    Repeated(valid) => delivered == valid
+                    Repeated(valid) => self.hooks == (if valid { delivered } else { [] })
                     && (self.result == Sent(QuotedList)) == valid,
-                    Order(credentials, hook) => delivered == (
-                        hook
-                        && credentials in {Unchanged, Replace}
-                    )
-                    && (self.result == Sent(Override)) == (hook && credentials == Replace),
-                    Project(valid) => delivered == valid,
-                    _ => true,
+                    Order(credentials, hook) => {
+                        let valid = hook && credentials in {Unchanged, Replace};
+                        self.hooks == (if valid { delivered } else { [Authorize] })
+                        && (self.result == Sent(Override)) == (hook && credentials == Replace)
+                    },
+                    Project(valid) => self.hooks == (if valid { delivered } else { [] }),
                 }
             },
         }
