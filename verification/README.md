@@ -7,7 +7,7 @@ Use the [development setup](../README.md#development) first. Each check answers 
 | Which rules come from a standard? | `bun run build` and the [input tests](../tests/unit/input) | The [Bun macro](../src/assets.ts) extracts syntax from the pinned [OpenAPI schemas](../vendor/openapi/README.md) and [JSON Schema vocabularies](../vendor/json-schema/README.md). The [dialect profile](../src/dialects/positions.ts) selects the rules for a document. The [model inventory](../tests/README.md#check-conformance) links rules from the prose to observations. |
 | Does the model satisfy its invariants? | `mise run models` and `mise run induction` | Spock explores finite state spaces. Z3 checks safety properties. Lean checks induction proofs for the fragments below. |
 | Does generated code agree with the models? | `mise run conformance`, `mise run induction` and `bun run test` | Vitest observes generated clients, validators and diagnostics. It compares them with Spock traces, Lean examples and the [JSON Schema Test Suite](../tests/conformance/json-schema.test.ts). Hegel generates inputs and Tear generates operation histories. Both shrink failures. |
-| Can the checks distinguish faulty rules? | [Run the write probes](writes/README.md) | The stock Spock search identifies distinguishing calls. For the remaining writes, Z3 and the VM check reachability, definedness and differences at the expression and whole-state levels. CI keeps the queries, models and replays in the `write-proofs` artefact. |
+| Can the checks detect faults? | [Run the write probes](writes/README.md) and `mise run sensitivity` | Spock searches for distinguishing calls. For the remaining writes, Z3 and the VM check reachability, definedness and differences at the expression and whole-state levels. CI keeps the queries, models and replays in the `write-proofs` artefact. A separate check changes the implementation under test. |
 
 ## Trace a rule from OpenAPI 3.2.1
 
@@ -52,6 +52,10 @@ The second recursive property generates combinations of applicators up to five l
 The [graph property](../tests/property/schema-graphs.test.ts) sends two branches to the same reference and follows recursive edges through child values. It reverses the branches, then changes the contents of the same object or array between parses. Reusing a stale result or treating a shared reference as a cycle can change the answer. A validation limit fails the comparison even when the independent validator rejects the value.
 
 The [array observer](../tests/conformance/indices.test.ts) also compares 3,840 request decisions with jsonschema-rs. Its [Spock model](../spec/indices.spock) records the remaining indices after each union. An omitted `items` and an explicit `items: true` can accept the same input while leaving different indices for the next rule.
+
+## Test the observers
+
+The [sensitivity checks](../tests/verification/sensitivity.test.ts) run each observer on a clean copy and again after changing one expression. They check the test identity, result and expected diagnostic. A syntax error or missing test fails the check. The seven faults cover the default and explicit media type of a multipart field, an empty query, the indices evaluated by `contains`, an inherited event ID, a dynamic reference and a replaced file. These cases establish that specific faults are observable. They do not measure the proportion of all implementation defects that the suite would catch.
 
 ## Interpret the limits
 

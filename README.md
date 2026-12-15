@@ -72,6 +72,7 @@ bun run typecheck
 mise run models
 mise run induction
 mise run differential
+mise run sensitivity
 bun run test
 bun run build
 bun run test:pack
