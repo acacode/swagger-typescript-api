@@ -4092,6 +4092,15 @@ function nestedWriter({ formValidators }: MediaValidation<z.ZodMiniType>) {
   return write;
 }
 
+// Only an explicit form-data descriptor assigns names to ordered parts.
+function orderedMediaError(declared: string, actual: string) {
+  return mediaType(actual) === multipart && mediaType(declared) !== multipart
+    ? new TypeError(
+        "Declare multipart/form-data explicitly to name ordered parts"
+      )
+    : null;
+}
+
 const requestBody = (
   descriptor: OperationDescriptor["body"],
   { body, contentType }: RequestInput
@@ -4109,6 +4118,12 @@ const requestBody = (
   const { ordered, validator } = selected.media;
 
   if (ordered) {
+    const error = orderedMediaError(selected.media.type, selected.type);
+
+    if (error) {
+      throw error;
+    }
+
     if (selected.parameters.has("boundary")) {
       throw new TypeError("The client sets the multipart boundary");
     }
@@ -5220,6 +5235,16 @@ async function decodeResponse(
 
   const match =
     branch && matchMedia(branch.media, headers.get(contentTypeHeader) ?? "");
+
+  if (match?.media.ordered) {
+    const cause = orderedMediaError(match.media.type, match.type);
+
+    if (cause) {
+      discard(response.body);
+
+      return { ...result, body: { kind: "invalid", cause } };
+    }
+  }
 
   return {
     ...result,
