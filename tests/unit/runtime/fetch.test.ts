@@ -13,7 +13,7 @@ import type {
 import { request } from "../../../src/runtime/fetch.ts";
 
 const operation: OperationDescriptor = {
-  method: "get",
+  method: "GET",
   path: "/search",
   operationId: "search",
   server: "https://example.test/api/",
@@ -243,7 +243,7 @@ describe("Fetch client", () => {
     const message = await capture(
       {
         parameters,
-        method: "post",
+        method: "POST",
         body: {
           required: true,
           media: [{ type: "application/x-www-form-urlencoded" }],
@@ -265,7 +265,7 @@ describe("Fetch client", () => {
     const media = [{ type: "application/x-www-form-urlencoded" }];
 
     const descriptor = {
-      method: "post",
+      method: "POST",
       security: [{ key: [] }],
       body: { required: true, media },
     };
@@ -416,7 +416,7 @@ describe("Fetch client", () => {
   });
 
   it("distinguishes an absent body from JSON null", async () => {
-    const method = "post";
+    const method = "POST";
 
     const descriptor = {
       method,
@@ -430,7 +430,7 @@ describe("Fetch client", () => {
   });
 
   const representations = {
-    method: "post",
+    method: "POST",
     body: {
       required: true,
       media: [
@@ -487,7 +487,7 @@ describe("Fetch client", () => {
 
       const descriptor: OperationDescriptor = {
         ...operation,
-        method: "post",
+        method: "POST",
         security: [{ key: [] }],
         parameters: [
           {
@@ -562,7 +562,7 @@ describe("Fetch client", () => {
 
     const message = await capture(
       {
-        method: "post",
+        method: "POST",
         parameters: [
           { in: "query", name: "filter", required: true, validator },
         ],
@@ -606,7 +606,7 @@ describe("Fetch client", () => {
       },
     ] satisfies NonNullable<OperationDescriptor["body"]>["media"];
 
-    const descriptor = { method: "post", body: { required: true, media } };
+    const descriptor = { method: "POST", body: { required: true, media } };
     const files = [new File(["one"], "a.txt"), new File(["two"], "b.txt")];
     const body = { files, name: "", tags: ["a", "b"] };
 
@@ -633,7 +633,7 @@ describe("Fetch client", () => {
 
   it("keeps literal field names and rejects files embedded in JSON", async () => {
     const descriptor: Partial<OperationDescriptor> = {
-      method: "post",
+      method: "POST",
       body: {
         required: true,
         media: [
@@ -664,7 +664,7 @@ describe("Fetch client", () => {
 
   it("avoids inventing a representation for null or empty repeated fields (#485)", async () => {
     const descriptor: Partial<OperationDescriptor> = {
-      method: "post",
+      method: "POST",
       body: {
         required: true,
         media: [
@@ -1420,7 +1420,7 @@ describe("Fetch client", () => {
     const original = new Response("data");
     const copy = original.clone();
 
-    await expect(download(copy, { method: "head" })).resolves.toMatchObject({
+    await expect(download(copy, { method: "HEAD" })).resolves.toMatchObject({
       match: "200",
       body: { kind: "empty" },
     });

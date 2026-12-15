@@ -289,7 +289,7 @@ function responseType(
   const exact = /^[1-5]\d\d$/u.test(status);
 
   const noContent =
-    op.method === "head" ||
+    op.wireMethod === "HEAD" ||
     bodyless.includes(Number(status)) ||
     !info.content.length;
 
@@ -325,7 +325,9 @@ function responseType(
 
     return describe(
       node,
-      [info.description, ...(info.links ?? [])].filter(Boolean).join("\n")
+      [info.summary, info.description, ...(info.links ?? [])]
+        .filter(Boolean)
+        .join("\n")
     );
   };
 }
@@ -356,7 +358,7 @@ function operationDescriptor(
   };
 
   return {
-    method: op.method.toUpperCase(),
+    method: op.wireMethod,
     path: op.path,
     operationId: op.operationId ?? method,
     ...(op.server !== undefined && { server: op.server }),
@@ -424,7 +426,7 @@ export function compileOperation(
   const docs = [
     op.summary,
     op.description,
-    `@request ${op.method.toUpperCase()}:${op.path}`,
+    `@request ${op.wireMethod}:${op.path}`,
     op.deprecated && "@deprecated",
   ]
     .filter(Boolean)

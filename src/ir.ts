@@ -66,6 +66,7 @@ export interface Media {
 
 export interface ResponseInfo {
   status: string;
+  summary?: string;
   description?: string;
   content: Media[];
   links?: string[];
@@ -74,6 +75,7 @@ export interface ResponseInfo {
 export interface Operation {
   source: SourceLocation;
   method: string;
+  wireMethod: string;
   path: string;
   operationId?: string;
   tags: string[];

@@ -15,6 +15,7 @@ import type {
   SecurityRequirement,
 } from "../ir.ts";
 import { description, responses } from "./content.ts";
+import { additionalMethodError } from "./methods.ts";
 import { inputs } from "./parameters.ts";
 import { fields, supportsMethod } from "./positions.ts";
 
@@ -228,6 +229,59 @@ const normalisePath = (
     })
     .join("/");
 
+function* operationsAt(graph: Graph, entry: NodeRef, report: Report) {
+  for (const method of graph.dialect.operationKeys) {
+    const operation = graph.child(pathOwner(graph, entry, method), method);
+
+    if (operation.value === undefined) {
+      continue;
+    }
+
+    const wireMethod = method.toUpperCase();
+
+    if (!supportsMethod(graph, method)) {
+      report({
+        code: "INPUT_LEGACY",
+        severity: "warning",
+        message: `Using ${wireMethod} outside its declared specification version.`,
+        source: operation.location,
+      });
+    }
+
+    yield { operation, method, wireMethod };
+  }
+
+  if (!graph.dialect.extended) {
+    return;
+  }
+
+  const key = "additionalOperations";
+  const group = graph.child(pathOwner(graph, entry, key), key);
+
+  if (group.value === undefined) {
+    return;
+  }
+
+  if (!isRecord(group.value)) {
+    throw new GenerationError(
+      "INPUT_OPERATION",
+      "Expected additionalOperations to be a map of HTTP methods.",
+      group.location
+    );
+  }
+
+  for (const method of Object.keys(group.value)) {
+    const operation = graph.child(group, method);
+    const error = additionalMethodError(graph.dialect, method);
+
+    if (error !== null) {
+      throw new GenerationError("INPUT_OPERATION", error, operation.location);
+    }
+
+    yield { operation, method, wireMethod: method };
+  }
+}
+
 const operationsFor = (
   graph: Graph,
   path: string,
@@ -239,29 +293,17 @@ const operationsFor = (
   const pathParameters = pathOwner(graph, entry, "parameters");
   const pathServers = pathOwner(graph, entry, "servers");
 
-  for (const method of graph.dialect.operationKeys) {
-    const owner = pathOwner(graph, entry, method);
-    const operation = graph.child(owner, method);
-
-    if (operation.value === undefined) {
-      continue;
-    }
-
+  for (const { operation, method, wireMethod } of operationsAt(
+    graph,
+    entry,
+    report
+  )) {
     if (!isRecord(operation.value)) {
       throw new GenerationError(
         "INPUT_OPERATION",
         "Expected an operation object.",
         operation.location
       );
-    }
-
-    if (!supportsMethod(graph, method)) {
-      report({
-        code: "INPUT_LEGACY",
-        severity: "warning",
-        message: `Using ${method.toUpperCase()} outside its declared specification version.`,
-        source: operation.location,
-      });
     }
 
     const { operationId, deprecated, tags, summary } = operation.value;
@@ -275,6 +317,7 @@ const operationsFor = (
     result.push({
       source: operation.location,
       method,
+      wireMethod,
       ...route,
       path: normalisePath(route.path, operation, request.parameters, report),
       ...(isString(operationId) && { operationId }),

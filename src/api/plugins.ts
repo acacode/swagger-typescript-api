@@ -1,6 +1,8 @@
 import * as ts from "typescript/ast";
 import * as z from "zod";
 
+import { additionalMethodError } from "../dialects/methods.ts";
+import type { Dialect } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
 import type { Operation } from "../ir.ts";
 import type {
@@ -92,6 +94,7 @@ function operationView(op: Operation): OperationView {
   const view = {
     source: Object.freeze({ ...op.source }),
     method: op.method,
+    wireMethod: op.wireMethod,
     path: op.path,
     deprecated: op.deprecated,
     extensions: op.extensions,
@@ -137,10 +140,7 @@ const transformedParameter = z.object(
 const transformedOperation = z.object(
   {
     path: z.string(invalidRoute).startsWith("/", invalidRoute),
-    method: z.enum(
-      ["get", "post", "put", "delete", "patch", "head", "options", "trace"],
-      invalidRoute
-    ),
+    method: z.string(invalidRoute),
     operationId: z.string(invalidMetadata).optional(),
     tags: z.array(z.string(invalidMetadata), invalidMetadata),
     parameters: z.array(transformedParameter, invalidView),
@@ -148,7 +148,27 @@ const transformedOperation = z.object(
   invalidRoute
 );
 
-function applyTransform(op: Operation, result: OperationView): Operation {
+function transformedMethod(op: Operation, method: string, dialect: Dialect) {
+  if (method === op.method) {
+    return op.wireMethod;
+  }
+
+  if (dialect.operationKeys.includes(method)) {
+    return method.toUpperCase();
+  }
+
+  if (!dialect.extended || additionalMethodError(dialect, method) !== null) {
+    throw new Error(invalidRoute);
+  }
+
+  return method;
+}
+
+function applyTransform(
+  op: Operation,
+  result: OperationView,
+  dialect: Dialect
+): Operation {
   const parsed = transformedOperation.safeParse(result);
 
   if (!parsed.success) {
@@ -201,6 +221,7 @@ function applyTransform(op: Operation, result: OperationView): Operation {
   const updated: Operation = {
     ...rest,
     method: next.method,
+    wireMethod: transformedMethod(op, next.method, dialect),
     path: next.path,
     tags: next.tags,
     parameters,
@@ -215,7 +236,8 @@ function applyTransform(op: Operation, result: OperationView): Operation {
 
 export function transformOperations(
   operations: Operation[],
-  plugins: readonly Plugin[]
+  plugins: readonly Plugin[],
+  dialect: Dialect
 ): Operation[] {
   return operations.flatMap((operation) => {
     let op = operation;
@@ -232,7 +254,9 @@ export function transformOperations(
       const updated = callPlugin(plugin, () => {
         const result = transform(operationView(previous));
 
-        return result === null ? null : applyTransform(previous, result);
+        return result === null
+          ? null
+          : applyTransform(previous, result, dialect);
       });
 
       if (updated === null) {

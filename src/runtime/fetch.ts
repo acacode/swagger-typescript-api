@@ -3735,8 +3735,7 @@ async function decodeResponse(
   const result = { status, ok, headers, match: branch?.status ?? null };
 
   const noBody =
-    operation.method.toUpperCase() === "HEAD" ||
-    [204, 205, 304].includes(status);
+    operation.method === "HEAD" || [204, 205, 304].includes(status);
 
   if (noBody || branch?.media.length === 0 || (!branch && !response.body)) {
     discard(response.body);
@@ -3755,6 +3754,19 @@ async function decodeResponse(
   };
 }
 
+function checkMethod(url: URL, method: string) {
+  if (method !== method.toUpperCase()) {
+    // Some runtimes normalise more methods than Fetch specifies.
+    const actual = new Request(url, { method }).method;
+
+    if (actual !== method) {
+      throw new TypeError(
+        `Fetch changed the HTTP method ${method} to ${actual}`
+      );
+    }
+  }
+}
+
 /** @public */
 export const request = async <Result extends WireResult>(
   config: ClientOptions,
@@ -3764,7 +3776,7 @@ export const request = async <Result extends WireResult>(
 ): Promise<Result> => {
   const signal = call?.signal;
   signal?.throwIfAborted();
-  const method = operation.method.toUpperCase();
+  const { method } = operation;
 
   const target = buildRequest(
     config.baseUrl ?? operation.server ?? "",
@@ -3773,6 +3785,7 @@ export const request = async <Result extends WireResult>(
   );
 
   const { url, headers, querystring } = target;
+  checkMethod(url, method);
 
   if (querystring) {
     url.search = wholeQuery(querystring, input.query);
