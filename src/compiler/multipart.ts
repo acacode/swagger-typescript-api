@@ -49,8 +49,8 @@ interface FormWire {
 
 type NestedForm = Media & { schema: NodeRef };
 
-type MessageContext =
-  | { request: true; forms: NestedForm[] }
+type MediaContext =
+  | { request: true; forms: { media: NestedForm; wire: FormWire }[] }
   | { request: false; headers: NodeRef[] };
 
 function formWire(projected: Set<string>): FormWire {
@@ -695,14 +695,9 @@ function partHeaders(
   return result.length ? { headers: result } : {};
 }
 
-export function translateMultipart({ graph, operations }: ApiModel) {
-  const descriptors = new Map<Media, MultipartDescriptor | MultipartSequence>();
-  const headerSchemas = new Map<Media, NodeRef[]>();
-  const nestedForms = new Map<Media, NestedForm[]>();
+function schemaRegistry(graph: Graph) {
   const branches = new Map<string, string>();
-  const wires = new Map<Media, FormWire>();
   const typed = new Set<string>();
-  let usesMultipartParser = false;
 
   function requireTyped(wire: FormWire, nodes: NodeRef[]) {
     // Only dictionaries in this scope can overlap a named field.
@@ -728,575 +723,586 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     return { id, ...descriptor };
   }
 
-  type Nest = (
+  return { graph, mark, requireTyped, typed };
+}
+
+interface MessageScope {
+  registry: ReturnType<typeof schemaRegistry>;
+  context: MediaContext;
+  depth: number;
+  nestedPart: (
     options: Extract<Encoding, { nested: NodeRef }>,
     roots: NodeRef[],
     wire: FormWire,
     enclosing: Layer[]
   ) => Part;
+}
 
-  function addForm(
-    media: Media,
-    root: NodeRef,
-    request: boolean,
-    depth: number,
-    nestedPart: Nest
-  ) {
-    const declarations = fieldLayers(graph, [root]);
-    const { encoding } = media;
-    const encodings = new Map<string, Encoding>();
+function compileNamedForm(message: MessageScope, media: Media, root: NodeRef) {
+  const {
+    registry: { graph, requireTyped, mark },
+    context: { request },
+    depth,
+  } = message;
 
-    if (fieldType(declarations) !== "object") {
-      invalid(root, "A multipart form needs an object schema.");
+  const declarations = fieldLayers(graph, [root]);
+  const { encoding } = media;
+  const encodings = new Map<string, Encoding>();
+
+  if (fieldType(declarations) !== "object") {
+    invalid(root, "A multipart form needs an object schema.");
+  }
+
+  if (encoding && encoding.value !== undefined) {
+    if (!isRecord(encoding.value)) {
+      invalid(encoding, "Expected a map of multipart encodings.");
     }
 
-    if (encoding && encoding.value !== undefined) {
-      if (!isRecord(encoding.value)) {
-        invalid(encoding, "Expected a map of multipart encodings.");
-      }
-
-      const names = new Set(
-        declarations.flatMap(({ node }) =>
-          Object.keys(fields(graph.child(node, "properties")))
-        )
-      );
-
-      for (const key of Object.keys(fields(encoding))) {
-        const entry = graph.child(encoding, key);
-
-        if (!names.has(key)) {
-          invalid(entry, "A multipart encoding must name a declared property.");
-        }
-
-        const options = multipartEncoding(graph, entry);
-
-        if (options) {
-          encodings.set(key, options);
-        }
-      }
-    }
-
-    const projected = new Set<string>();
-
-    const needsJson = (type: ReturnType<typeof fieldType>) =>
-      (type === "array" && !graph.dialect.form.byItem) || type === "null";
-
-    function field(
-      wire: FormWire,
-      roots: NodeRef[],
-      options: Encoding = null,
-      inherited?: Part
-    ): Part {
-      const fieldsOfValue = fieldLayers(graph, roots);
-
-      const { values, items, repeated } = partValues(
-        graph,
-        roots,
-        fieldsOfValue
-      );
-
-      // All branches must agree on repetition before choosing a part encoding.
-      if (repeated) {
-        fieldType(fieldsOfValue);
-        requireTyped(wire, roots);
-      }
-
-      if (options && "nested" in options) {
-        const part = nestedPart(options, values, wire, [
-          ...declarations,
-          ...fieldsOfValue,
-        ]);
-
-        return repeated ? { ...part, repeated } : part;
-      }
-
-      const type = partType(graph, items, options);
-      const source = items[0]?.node ?? root;
-      const kind = representation(graph, items, type, source);
-      const part: Part = { kind, ...(repeated && { repeated }) };
-
-      const context = inheritedPart(type, repeated, inherited);
-
-      if (context) {
-        requireTyped(wire, values);
-        rememberRole(wire, roots, context);
-
-        return encoded(options, context);
-      }
-
-      if (kind !== "binary") {
-        requireTyped(wire, values);
-      } else if (graph.dialect.jsonSchema2020) {
-        projectFiles(wire, values, [
-          ...declarations,
-          ...fieldsOfValue,
-          ...items,
-        ]);
-      }
-
-      if (graph.dialect.swagger && repeated) {
-        return request
-          ? swaggerArray(graph, fieldsOfValue[0]?.node ?? root, part)
-          : part;
-      }
-
-      const result = encoded(options, part, !request);
-
-      if (request && needsJson(type) && result.contentTypes === undefined) {
-        invalid(
-          source,
-          "Declare application/json for a null-only field or a nested array."
-        );
-      }
-
-      return result;
-    }
-
-    const scoped = request && graph.dialect.jsonSchema2020;
-    const shared = scoped && canShareField(graph, declarations);
-    const fallbacks: (MultipartDescriptor & { id: string })[] = [];
-
-    function scope(
-      layers: Layer[],
-      wire: FormWire,
-      inherited: Defaults
-    ): MultipartDescriptor {
-      const remaining: NodeRef[] | undefined = scoped ? [] : undefined;
-
-      // An untyped limit can apply to several differently typed names.
-      // Decide whether a raw file is needed once the matching rules are known.
-      const dictionary = (nodes: NodeRef[]) => {
-        const defer = shared && nodes.some(hasConstraint);
-
-        return field(
-          wire,
-          nodes,
-          undefined,
-          defer ? { kind: "binary", deferred: true } : undefined
-        );
-      };
-
-      const properties = formProperties(
-        graph,
-        layers,
-        !request && graph.dialect.form.responses ? encodings.keys() : []
-      );
-
-      const dynamic = dynamicFields(
-        graph,
-        layers,
-        properties,
-        dictionary,
-        remaining
-      );
-
-      for (const child of remaining ?? []) {
-        fallbacks.push(
-          mark(wire, child, { fields: {}, additional: dictionary([child]) })
-        );
-      }
-
-      const declared = [...properties].map(([name, roots]) => {
-        const context = inherited.get(name);
-        const options = encodings.get(name);
-
-        return [
-          name,
-          roots.length
-            ? field(wire, roots, options, context)
-            : undeclaredPart(options),
-        ] as const;
-      });
-
-      return { fields: Object.fromEntries(declared), ...dynamic };
-    }
-
-    const [fixed, ...choices] = scoped ? formScopes(graph, declarations) : [];
-    const rootWire = formWire(projected);
-    const layers = fixed?.layers ?? declarations;
-    const inherited = new Map<string, Part>();
-
-    if (!request && graph.dialect.form.responses) {
-      const compile = (branch: Layer[]) => scope(branch, rootWire, inherited);
-
-      const descriptor = responseForm(graph, declarations, compile, () =>
-        untaggedResponse(
-          graph,
-          root,
-          declarations,
-          compile(declarations),
-          depth > 0
-        )
-      );
-
-      return {
-        descriptor: { ...descriptor, repeatUnknown: true },
-        wire: rootWire,
-      };
-    }
-
-    const base = scope(layers, rootWire, inherited);
-
-    const variants = scopedForms(
-      graph,
-      { descriptor: base, wire: rootWire, layers, inherited },
-      choices,
-      scope,
-      mark
+    const names = new Set(
+      declarations.flatMap(({ node }) =>
+        Object.keys(fields(graph.child(node, "properties")))
+      )
     );
 
-    variants.push(...fallbacks);
+    for (const key of Object.keys(fields(encoding))) {
+      const entry = graph.child(encoding, key);
 
-    if (!variants.length) {
-      return { descriptor: base, wire: rootWire };
-    }
-
-    // A referenced form can also be used as JSON. Only the form validator
-    // needs to identify successful alternatives for multipart submission.
-    for (const { node } of declarations) {
-      projected.add(node.id);
-    }
-
-    function applyEncodings<T extends MultipartDescriptor>(descriptor: T) {
-      if (!encodings.size || !(descriptor.additional || descriptor.rules)) {
-        return descriptor;
+      if (!names.has(key)) {
+        invalid(entry, "A multipart encoding must name a declared property.");
       }
 
-      const overrides: [string, Part[]][] = [];
+      const options = multipartEncoding(graph, entry);
 
-      for (const [name, options] of encodings) {
-        if (Object.hasOwn(descriptor.fields, name)) {
-          continue;
-        }
-
-        const matches = [...matchingParts(descriptor, name)];
-
-        if (matches.length) {
-          overrides.push([
-            name,
-            matches.map((part) => encodedMatch(options, part)),
-          ]);
-        }
+      if (options) {
+        encodings.set(key, options);
       }
-
-      return overrides.length
-        ? { ...descriptor, overrides: Object.fromEntries(overrides) }
-        : descriptor;
     }
+  }
+
+  const projected = new Set<string>();
+
+  const needsJson = (type: ReturnType<typeof fieldType>) =>
+    (type === "array" && !graph.dialect.form.byItem) || type === "null";
+
+  function field(
+    wire: FormWire,
+    roots: NodeRef[],
+    options: Encoding = null,
+    inherited?: Part
+  ): Part {
+    const fieldsOfValue = fieldLayers(graph, roots);
+
+    const { values, items, repeated } = partValues(graph, roots, fieldsOfValue);
+
+    // All branches must agree on repetition before choosing a part encoding.
+    if (repeated) {
+      fieldType(fieldsOfValue);
+      requireTyped(wire, roots);
+    }
+
+    if (options && "nested" in options) {
+      const part = message.nestedPart(options, values, wire, [
+        ...declarations,
+        ...fieldsOfValue,
+      ]);
+
+      return repeated ? { ...part, repeated } : part;
+    }
+
+    const type = partType(graph, items, options);
+    const source = items[0]?.node ?? root;
+    const kind = representation(graph, items, type, source);
+    const part: Part = { kind, ...(repeated && { repeated }) };
+
+    const context = inheritedPart(type, repeated, inherited);
+
+    if (context) {
+      requireTyped(wire, values);
+      rememberRole(wire, roots, context);
+
+      return encoded(options, context);
+    }
+
+    if (kind !== "binary") {
+      requireTyped(wire, values);
+    } else if (graph.dialect.jsonSchema2020) {
+      projectFiles(wire, values, [...declarations, ...fieldsOfValue, ...items]);
+    }
+
+    if (graph.dialect.swagger && repeated) {
+      return request
+        ? swaggerArray(graph, fieldsOfValue[0]?.node ?? root, part)
+        : part;
+    }
+
+    const result = encoded(options, part, !request);
+
+    if (request && needsJson(type) && result.contentTypes === undefined) {
+      invalid(
+        source,
+        "Declare application/json for a null-only field or a nested array."
+      );
+    }
+
+    return result;
+  }
+
+  const scoped = request && graph.dialect.jsonSchema2020;
+  const shared = scoped && canShareField(graph, declarations);
+  const fallbacks: (MultipartDescriptor & { id: string })[] = [];
+
+  function scope(
+    layers: Layer[],
+    wire: FormWire,
+    inherited: Defaults
+  ): MultipartDescriptor {
+    const remaining: NodeRef[] | undefined = scoped ? [] : undefined;
+
+    // An untyped limit can apply to several differently typed names.
+    // Decide whether a raw file is needed once the matching rules are known.
+    const dictionary = (nodes: NodeRef[]) => {
+      const defer = shared && nodes.some(hasConstraint);
+
+      return field(
+        wire,
+        nodes,
+        undefined,
+        defer ? { kind: "binary", deferred: true } : undefined
+      );
+    };
+
+    const properties = formProperties(
+      graph,
+      layers,
+      !request && graph.dialect.form.responses ? encodings.keys() : []
+    );
+
+    const dynamic = dynamicFields(
+      graph,
+      layers,
+      properties,
+      dictionary,
+      remaining
+    );
+
+    for (const child of remaining ?? []) {
+      fallbacks.push(
+        mark(wire, child, { fields: {}, additional: dictionary([child]) })
+      );
+    }
+
+    const declared = [...properties].map(([name, roots]) => {
+      const context = inherited.get(name);
+      const options = encodings.get(name);
+
+      return [
+        name,
+        roots.length
+          ? field(wire, roots, options, context)
+          : undeclaredPart(options),
+      ] as const;
+    });
+
+    return { fields: Object.fromEntries(declared), ...dynamic };
+  }
+
+  const [fixed, ...choices] = scoped ? formScopes(graph, declarations) : [];
+  const rootWire = formWire(projected);
+  const layers = fixed?.layers ?? declarations;
+  const inherited = new Map<string, Part>();
+
+  if (!request && graph.dialect.form.responses) {
+    const compile = (branch: Layer[]) => scope(branch, rootWire, inherited);
+
+    const descriptor = responseForm(graph, declarations, compile, () =>
+      untaggedResponse(
+        graph,
+        root,
+        declarations,
+        compile(declarations),
+        depth > 0
+      )
+    );
 
     return {
-      descriptor: {
-        ...applyEncodings(base),
-        branches: variants.map(applyEncodings),
-      },
+      descriptor: { ...descriptor, repeatUnknown: true },
       wire: rootWire,
     };
   }
 
-  function formItem(declarations: FieldLayer[], source: NodeRef) {
-    const properties = formProperties(graph, declarations);
+  const base = scope(layers, rootWire, inherited);
 
-    const [property] = properties;
+  const variants = scopedForms(
+    graph,
+    { descriptor: base, wire: rootWire, layers, inherited },
+    choices,
+    scope,
+    mark
+  );
 
-    if (!property || properties.size !== 1) {
-      invalid(
-        source,
-        "Each ordered form-data item needs one declared property."
-      );
-    }
+  variants.push(...fallbacks);
 
-    const [name, roots] = property;
-
-    if (!validMultipartName(name)) {
-      invalid(roots[0] ?? source, "Invalid multipart field name.");
-    }
-
-    return property;
+  if (!variants.length) {
+    return { descriptor: base, wire: rootWire };
   }
 
-  function orderedParts(
-    media: Media,
-    entry: NodeRef,
-    layers: FieldLayer[],
-    wire: FormWire,
-    nestedPart: Nest,
-    headers: NodeRef[] | undefined
-  ): MultipartSequence {
-    const form = mediaType(media.type) === "multipart/form-data";
-    const { prefixEncoding, encoding } = fields(entry);
+  // A referenced form can also be used as JSON. Only the form validator
+  // needs to identify successful alternatives for multipart submission.
+  for (const { node } of declarations) {
+    projected.add(node.id);
+  }
 
-    if (encoding !== undefined) {
-      invalid(
-        graph.child(entry, "encoding"),
-        "Ordered multipart messages use prefixEncoding or itemEncoding."
-      );
+  function applyEncodings<T extends MultipartDescriptor>(descriptor: T) {
+    if (!encodings.size || !(descriptor.additional || descriptor.rules)) {
+      return descriptor;
     }
 
-    if (prefixEncoding !== undefined && !Array.isArray(prefixEncoding)) {
-      invalid(
-        graph.child(entry, "prefixEncoding"),
-        "Expected an array of multipart encodings."
-      );
-    }
+    const overrides: [string, Part[]][] = [];
 
-    const prefixes = list(prefixEncoding);
-    let count = prefixes.length;
-    let max = Infinity;
-
-    for (const { schema } of layers) {
-      count = Math.max(count, list(schema["prefixItems"]).length);
-    }
-
-    if (media.schema) {
-      for (const { schema } of schemaLayers(
-        graph,
-        media.schema,
-        "unconditional"
-      )) {
-        if (schema["items"] === false) {
-          max = Math.min(max, list(schema["prefixItems"]).length);
-        }
-
-        if (isNumber(schema["maxItems"])) {
-          max = Math.min(max, schema["maxItems"]);
-        }
-      }
-    }
-
-    const projections = new Map<string, string>();
-
-    function checkProjection(roots: NodeRef[], kind: Part["kind"]) {
-      for (const root of roots) {
-        const child =
-          kind === "multipart" ? wire.children.get(root.id) : undefined;
-
-        const files = kind === "binary" ? [root.id] : [];
-
-        if (child && child !== wire) {
-          for (const nested of allWires([child])) {
-            files.push(...nested.binary);
-          }
-        }
-
-        const key = JSON.stringify(files.toSorted());
-        const prior = projections.get(root.id);
-
-        if (prior !== undefined && prior !== key) {
-          invalid(
-            root,
-            "A shared item schema has incompatible binary fields. Use separate schemas under prefixItems."
-          );
-        }
-
-        projections.set(root.id, key);
-      }
-    }
-
-    function position(index: number): Part {
-      const values = positionSchemas(graph, layers, index);
-
-      // An empty itemSchema adds no constraint to a declared position.
-      // Projecting it as binary in the tail would narrow every prefix item.
-      if (
-        media.itemSchema &&
-        (!values.length || !acceptsAll(media.itemSchema.value))
-      ) {
-        values.push(media.itemSchema);
+    for (const [name, options] of encodings) {
+      if (Object.hasOwn(descriptor.fields, name)) {
+        continue;
       }
 
-      const source =
-        index < prefixes.length
-          ? graph.child(entry, "prefixEncoding", index)
-          : graph.child(entry, "itemEncoding");
+      const matches = [...matchingParts(descriptor, name)];
 
-      const options = multipartEncoding(graph, source, form);
-      const metadata = form ? {} : partHeaders(graph, source, headers);
-      const declarations = fieldLayers(graph, values);
-      let name: string | undefined;
-      let roots = values;
-
-      if (form) {
-        [name, roots] = formItem(declarations, values[0] ?? source);
-
-        for (const root of roots) {
-          wire.children.set(root.id, wire);
-        }
-      }
-
-      if (options && "nested" in options) {
-        const part = nestedPart(options, roots, wire, [
-          ...layers,
-          ...declarations,
+      if (matches.length) {
+        overrides.push([
+          name,
+          matches.map((part) => encodedMatch(options, part)),
         ]);
-
-        checkProjection(roots, part.kind);
-
-        return { ...part, ...metadata, ...(name !== undefined && { name }) };
       }
-
-      const items = form ? fieldLayers(graph, roots) : declarations;
-      const type = partType(graph, items, options);
-      const kind = representation(graph, items, type, source);
-
-      checkProjection(roots, kind);
-
-      if (kind === "json" && options && "style" in options) {
-        const [key = "style"] = Object.keys(options.style);
-        invalid(
-          graph.child(source, key),
-          "A styled object or array cannot occupy one form-data position."
-        );
-      }
-
-      if (kind === "binary") {
-        projectFiles(wire, roots, [...layers, ...declarations, ...items]);
-      } else {
-        requireTyped(wire, roots);
-      }
-
-      return encoded(options, {
-        kind,
-        ...metadata,
-        ...(name !== undefined && { name }),
-      });
     }
 
-    const prefix = [];
-
-    for (let index = 0; index < count && index < max; index += 1) {
-      prefix.push(position(index));
-    }
-
-    return { prefix, ...(count < max && { tail: position(count) }) };
+    return overrides.length
+      ? { ...descriptor, overrides: Object.fromEntries(overrides) }
+      : descriptor;
   }
 
-  function compileMessage(
-    media: Media,
-    context: MessageContext,
-    depth: number
-  ):
-    | { wire: FormWire; descriptor: MultipartDescriptor | MultipartSequence }
-    | undefined {
-    function nestedPart(
-      options: Extract<Encoding, { nested: NodeRef }>,
-      roots: NodeRef[],
-      wire: FormWire,
-      enclosing: Layer[]
-    ): Part {
-      const { nested: entry } = options;
+  return {
+    descriptor: {
+      ...applyEncodings(base),
+      branches: variants.map(applyEncodings),
+    },
+    wire: rootWire,
+  };
+}
 
-      if (depth >= 8) {
+function formItem(graph: Graph, declarations: FieldLayer[], source: NodeRef) {
+  const properties = formProperties(graph, declarations);
+
+  const [property] = properties;
+
+  if (!property || properties.size !== 1) {
+    invalid(source, "Each ordered form-data item needs one declared property.");
+  }
+
+  const [name, roots] = property;
+
+  if (!validMultipartName(name)) {
+    invalid(roots[0] ?? source, "Invalid multipart field name.");
+  }
+
+  return property;
+}
+
+function compileOrderedParts(
+  message: MessageScope,
+  media: Media,
+  entry: NodeRef,
+  layers: FieldLayer[]
+) {
+  const {
+    registry: { graph, requireTyped },
+    context,
+  } = message;
+
+  const headers = context.request ? undefined : context.headers;
+  const wire = formWire(new Set());
+
+  wire.kind = "part";
+  wire.defaults = entry.id;
+
+  const form = mediaType(media.type) === "multipart/form-data";
+  const { prefixEncoding, encoding } = fields(entry);
+
+  if (encoding !== undefined) {
+    invalid(
+      graph.child(entry, "encoding"),
+      "Ordered multipart messages use prefixEncoding or itemEncoding."
+    );
+  }
+
+  if (prefixEncoding !== undefined && !Array.isArray(prefixEncoding)) {
+    invalid(
+      graph.child(entry, "prefixEncoding"),
+      "Expected an array of multipart encodings."
+    );
+  }
+
+  const prefixes = list(prefixEncoding);
+  let count = prefixes.length;
+  let max = Infinity;
+
+  for (const { schema } of layers) {
+    count = Math.max(count, list(schema["prefixItems"]).length);
+  }
+
+  if (media.schema) {
+    for (const { schema } of schemaLayers(
+      graph,
+      media.schema,
+      "unconditional"
+    )) {
+      if (schema["items"] === false) {
+        max = Math.min(max, list(schema["prefixItems"]).length);
+      }
+
+      if (isNumber(schema["maxItems"])) {
+        max = Math.min(max, schema["maxItems"]);
+      }
+    }
+  }
+
+  const projections = new Map<string, string>();
+
+  function checkProjection(roots: NodeRef[], kind: Part["kind"]) {
+    for (const root of roots) {
+      const child =
+        kind === "multipart" ? wire.children.get(root.id) : undefined;
+
+      const files = kind === "binary" ? [root.id] : [];
+
+      if (child && child !== wire) {
+        for (const nested of allWires([child])) {
+          files.push(...nested.binary);
+        }
+      }
+
+      const key = JSON.stringify(files.toSorted());
+      const prior = projections.get(root.id);
+
+      if (prior !== undefined && prior !== key) {
         invalid(
-          entry,
-          "Multipart encodings support up to eight nested messages."
+          root,
+          "A shared item schema has incompatible binary fields. Use separate schemas under prefixItems."
         );
       }
 
-      const candidates = roots.filter(
-        (node) => node.value !== undefined && !acceptsAll(node.value)
+      projections.set(root.id, key);
+    }
+  }
+
+  function position(index: number): Part {
+    const values = positionSchemas(graph, layers, index);
+
+    // An empty itemSchema adds no constraint to a declared position.
+    // Projecting it as binary in the tail would narrow every prefix item.
+    if (
+      media.itemSchema &&
+      (!values.length || !acceptsAll(media.itemSchema.value))
+    ) {
+      values.push(media.itemSchema);
+    }
+
+    const source =
+      index < prefixes.length
+        ? graph.child(entry, "prefixEncoding", index)
+        : graph.child(entry, "itemEncoding");
+
+    const options = multipartEncoding(graph, source, form);
+    const metadata = form ? {} : partHeaders(graph, source, headers);
+    const declarations = fieldLayers(graph, values);
+    let name: string | undefined;
+    let roots = values;
+
+    if (form) {
+      [name, roots] = formItem(graph, declarations, values[0] ?? source);
+
+      for (const root of roots) {
+        wire.children.set(root.id, wire);
+      }
+    }
+
+    if (options && "nested" in options) {
+      const part = message.nestedPart(options, roots, wire, [
+        ...layers,
+        ...declarations,
+      ]);
+
+      checkProjection(roots, part.kind);
+
+      return { ...part, ...metadata, ...(name !== undefined && { name }) };
+    }
+
+    const items = form ? fieldLayers(graph, roots) : declarations;
+    const type = partType(graph, items, options);
+    const kind = representation(graph, items, type, source);
+
+    checkProjection(roots, kind);
+
+    if (kind === "json" && options && "style" in options) {
+      const [key = "style"] = Object.keys(options.style);
+      invalid(
+        graph.child(source, key),
+        "A styled object or array cannot occupy one form-data position."
       );
-
-      const [schema] = candidates;
-
-      if (!schema || candidates.length > 1) {
-        invalid(
-          entry,
-          "A nested multipart message needs a single object or array schema."
-        );
-      }
-
-      const type = options.contentType;
-
-      const child = {
-        type,
-        multipart: entry,
-        schema,
-        encoding: graph.child(entry, "encoding"),
-      };
-
-      const nested = compileMessage(child, context, depth + 1);
-
-      if (!nested) {
-        invalid(entry, "Expected a nested multipart message.");
-      }
-
-      for (const { node } of enclosing) {
-        wire.projected.add(node.id);
-      }
-
-      wire.inherited.push(JSON.stringify([schema.id, entry.id]));
-      wire.children.set(schema.id, nested.wire);
-
-      let { descriptor } = nested;
-
-      if (context.request && "branches" in descriptor) {
-        wires.set(child, nested.wire);
-        descriptor = { ...descriptor, scope: context.forms.length };
-        context.forms.push(child);
-      }
-
-      return {
-        kind: "multipart",
-        nested: descriptor,
-        contentTypes: [type],
-      };
     }
 
-    const { schema, multipart } = media;
-    const form = mediaType(media.type) === "multipart/form-data";
-
-    if (multipart) {
-      const layers = schema ? fieldLayers(graph, [schema]) : [];
-      const type = fieldType(layers);
-
-      if (!form || media.itemSchema || type === "array") {
-        if (type !== undefined && type !== "array") {
-          invalid(
-            schema ?? multipart,
-            "An ordered multipart schema must describe an array."
-          );
-        }
-
-        const wire = formWire(new Set());
-        wire.kind = "part";
-        wire.defaults = multipart.id;
-
-        const descriptor = orderedParts(
-          media,
-          multipart,
-          layers,
-          wire,
-          nestedPart,
-          context.request ? undefined : context.headers
-        );
-
-        return { wire, descriptor };
-      }
-
-      for (const key of ["prefixEncoding", "itemEncoding"]) {
-        if (fields(multipart)[key] !== undefined) {
-          invalid(
-            graph.child(multipart, key),
-            "Positional multipart encodings require an array."
-          );
-        }
-      }
+    if (kind === "binary") {
+      projectFiles(wire, roots, [...layers, ...declarations, ...items]);
+    } else {
+      requireTyped(wire, roots);
     }
 
-    return form && schema
-      ? addForm(media, schema, context.request, depth, nestedPart)
-      : undefined;
+    return encoded(options, {
+      kind,
+      ...metadata,
+      ...(name !== undefined && { name }),
+    });
   }
+
+  const prefix = [];
+
+  for (let index = 0; index < count && index < max; index += 1) {
+    prefix.push(position(index));
+  }
+
+  const descriptor = { prefix, ...(count < max && { tail: position(count) }) };
+
+  return { wire, descriptor };
+}
+
+function compileMessage(
+  registry: ReturnType<typeof schemaRegistry>,
+  context: MediaContext,
+  media: Media,
+  depth: number
+):
+  | { wire: FormWire; descriptor: MultipartDescriptor | MultipartSequence }
+  | undefined {
+  const { graph } = registry;
+
+  function nestedPart(
+    options: Extract<Encoding, { nested: NodeRef }>,
+    roots: NodeRef[],
+    wire: FormWire,
+    enclosing: Layer[]
+  ): Part {
+    const { nested: entry } = options;
+
+    if (depth >= 8) {
+      invalid(
+        entry,
+        "Multipart encodings support up to eight nested messages."
+      );
+    }
+
+    const candidates = roots.filter(
+      (node) => node.value !== undefined && !acceptsAll(node.value)
+    );
+
+    const [schema] = candidates;
+
+    if (!schema || candidates.length > 1) {
+      invalid(
+        entry,
+        "A nested multipart message needs a single object or array schema."
+      );
+    }
+
+    const type = options.contentType;
+
+    const child = {
+      type,
+      multipart: entry,
+      schema,
+      encoding: graph.child(entry, "encoding"),
+    };
+
+    const nested = compileMessage(registry, context, child, depth + 1);
+
+    if (!nested) {
+      invalid(entry, "Expected a nested multipart message.");
+    }
+
+    for (const { node } of enclosing) {
+      wire.projected.add(node.id);
+    }
+
+    wire.inherited.push(JSON.stringify([schema.id, entry.id]));
+    wire.children.set(schema.id, nested.wire);
+
+    let { descriptor } = nested;
+
+    if (context.request && "branches" in descriptor) {
+      descriptor = { ...descriptor, scope: context.forms.length };
+      context.forms.push({ media: child, wire: nested.wire });
+    }
+
+    return {
+      kind: "multipart",
+      nested: descriptor,
+      contentTypes: [type],
+    };
+  }
+
+  const message = { registry, context, depth, nestedPart };
+  const { schema, multipart } = media;
+  const form = mediaType(media.type) === "multipart/form-data";
+
+  if (multipart) {
+    const layers = schema ? fieldLayers(graph, [schema]) : [];
+    const type = fieldType(layers);
+
+    if (!form || media.itemSchema || type === "array") {
+      if (type !== undefined && type !== "array") {
+        invalid(
+          schema ?? multipart,
+          "An ordered multipart schema must describe an array."
+        );
+      }
+
+      return compileOrderedParts(message, media, multipart, layers);
+    }
+
+    for (const key of ["prefixEncoding", "itemEncoding"]) {
+      if (fields(multipart)[key] !== undefined) {
+        invalid(
+          graph.child(multipart, key),
+          "Positional multipart encodings require an array."
+        );
+      }
+    }
+  }
+
+  return form && schema ? compileNamedForm(message, media, schema) : undefined;
+}
+
+export function translateMultipart({ graph, operations }: ApiModel) {
+  const descriptors = new Map<Media, MultipartDescriptor | MultipartSequence>();
+  const headerSchemas = new Map<Media, NodeRef[]>();
+  const nestedForms = new Map<Media, NestedForm[]>();
+  const wires = new Map<Media, FormWire>();
+  const registry = schemaRegistry(graph);
+  let usesMultipartParser = false;
 
   function add(media: Media, request: boolean) {
-    const context: MessageContext = request
+    const context: MediaContext = request
       ? { request, forms: [] }
       : { request, headers: [] };
 
-    const result = compileMessage(media, context, 0);
+    const result = compileMessage(registry, context, media, 0);
 
     if (context.request && context.forms.length) {
-      nestedForms.set(media, context.forms);
+      for (const child of context.forms) {
+        wires.set(child.media, child.wire);
+      }
+
+      nestedForms.set(
+        media,
+        context.forms.map((child) => child.media)
+      );
     }
 
     if (!context.request && context.headers.length) {
@@ -1322,7 +1328,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     }
   }
 
-  projectionKeys(wires, typed);
+  projectionKeys(wires, registry.typed);
 
   return {
     descriptors,
