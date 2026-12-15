@@ -76,6 +76,86 @@ describe("Swagger routing", () => {
 });
 
 describe("JSON parameters (#674)", () => {
+  it("replaces collection styles with one validated JSON value per query parameter", async () => {
+    const schema = { type: "array", items: { type: "string" } };
+
+    const parameters = [
+      {
+        name: "q",
+        in: "query",
+        schema,
+        style: "pipeDelimited",
+        explode: false,
+      },
+      {
+        name: "ids",
+        in: "query",
+        schema,
+        style: "spaceDelimited",
+        explode: false,
+      },
+      {
+        name: "filter",
+        in: "query",
+        schema: { type: "object" },
+        style: "deepObject",
+        explode: true,
+      },
+    ];
+
+    const source = doc({
+      openapi: "3.2.1",
+      paths: {
+        "/items": {
+          get: {
+            operationId: "search",
+            parameters,
+            responses: { 204: { description: "OK" } },
+          },
+        },
+      },
+    });
+
+    const result = await pets({
+      source,
+      plugins: [
+        {
+          apiVersion: 1,
+          name: "json",
+          transformOperation: ({ parameters: fields }) => ({
+            parameters: fields.map((field) => ({ ...field, encoding: "json" })),
+          }),
+        },
+      ],
+    });
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { createClient } from "./index.ts";
+      const client=createClient({baseUrl:"https://example.test",fetch:async request=>{
+        console.log(JSON.stringify([...new URL(request.url).searchParams]));
+        return new Response(null,{status:204});
+      }});
+      const { search } = client.items;
+      await search({query:{q:["a","b"],ids:["c d"],filter:{x:"a&b"}}});
+      for (const q of [[1], Object.assign(["a"],{toJSON:()=>[1]})]) {
+        await assert.rejects(search({query:{q}}), /Invalid query parameter q/);
+      }
+    `
+    );
+
+    expect(JSON.parse(stdout)).toStrictEqual([
+      ["q", '["a","b"]'],
+      ["ids", '["c d"]'],
+      ["filter", '{"x":"a&b"}'],
+    ]);
+  });
+
   it("encodes content once and lets a plugin correct an external schema", async () => {
     const schema = { type: "array", items: { type: "integer" } };
 

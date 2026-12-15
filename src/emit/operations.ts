@@ -393,10 +393,24 @@ function operationDescriptor(
     operationId: op.operationId ?? method,
     ...(op.server !== undefined && { server: op.server }),
     parameters: op.parameters.map(
-      ({ schema, description: _, ...parameter }) => ({
-        ...parameter,
-        ...validation(schema, "input"),
-      })
+      ({ schema, description: _, ...parameter }) => {
+        const validator = validation(schema, "input");
+
+        if (parameter.encoding === "json" && parameter.in !== "querystring") {
+          const { name, required, encoding, cookieStyle } = parameter;
+
+          return {
+            in: parameter.in,
+            name,
+            required,
+            encoding,
+            ...(cookieStyle && { cookieStyle }),
+            ...validator,
+          };
+        }
+
+        return { ...parameter, ...validator };
+      }
     ),
     security: op.security,
     ...(op.securitySchemes && { securitySchemes: op.securitySchemes }),
