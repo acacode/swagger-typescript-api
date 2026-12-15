@@ -1,19 +1,23 @@
 # Check writes without a distinguishing input
 
-Run this test from the repository root after installing the locked dependencies. It needs Python 3.11 or later, Git, tar, patch, Rust 1.100.0 and Z3 4.16.0.
+Run this test from the repository root after installing the locked dependencies. It needs Python 3.11 or later, Git, tar and Rust 1.100.1. Mise supplies Z3 5.5.0.
 
 ```sh
 git submodule update --init vendor/spock
-rustup toolchain install 1.100.0 --profile minimal
+rustup toolchain install 1.100.1 --profile minimal
 out=$(mktemp -d)
 mise run writes --out "$out"
 ```
 
-The driver builds the [pinned Spock source](https://github.com/leostera/spock/tree/43eac45ed70fa17f063b2670107b8b53f637ad7b) in a temporary directory. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The installed CLI and the submodule stay unchanged.
+The [driver](check.py) builds a [small Rust binary](coverage.rs) against the [pinned Spock engine](https://github.com/leostera/spock/tree/v0.18.0/crates/spock_engine). Its first build uses unmodified sources. Its second build instruments a temporary copy for the five queries below. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The installed CLI and the submodule stay unchanged.
+
+Spock 0.18 removed `spock generate`. The new `spock trace gen` produces valid traces and `spock test` can probe refused inputs. Neither reports unique-cause guard witnesses or per-expression mutations. The binary uses [`cover::plan` and `cover::cover`](https://github.com/leostera/spock/blob/v0.18.0/crates/spock_engine/src/cover.rs) for both. The [instrumentation](spock.patch) exposes the extra [write predicates](probes.rs) and [SMT queries](obligations.rs) that the public API lacks.
 
 ## Read the evidence
 
-`inventory.json` counts the stock write opportunities in every model. At `65969d0`, Spock finds a distinguishing input for 753 of 860 writes. The test investigates the other 107. Each opportunity ID identifies one mutation at one call site. Several calls can share a source line.
+`inventory.json` records every model's action arities, guard and write opportunities, concrete replays and exact state counts. In the current 41 models, Spock finds a distinct refusal for each of 102 guards and a distinguishing input for 993 of 1,100 writes. The test investigates the other 107. Each write ID identifies one mutation at one call site. Several calls can share a source line.
+
+The final Vitest run compares each model's counts with the installed CLI and checks guard and comparison arguments against the generated TypeScript declarations. To repeat just this part, run `STA_SPOCK_INVENTORY="$out/inventory.json" bun run test tests/conformance/trace.test.ts`.
 
 For each affected model, `evidence.json` records the source, replacement, state counts and five solver results per write. A query under `sat` has two independently selected examples. The Z3 model gives a reachable pre-state and action arguments. The VM replay gives an original prefix and a triggering call. They can differ. An absent query in a completed report returned UNSAT. Rerun the corresponding file with `z3 -smt2 "$out/headers/undefined.smt2"`, for example. An UNKNOWN result stops the run and leaves the query name and solver reason in a neighbouring `.unknown.json` file.
 
@@ -25,7 +29,7 @@ For each affected model, `evidence.json` records the source, replacement, state 
 | `site` | The action evaluates the specific expression at the mutated call site. |
 | `local` | The expression and replacement are both defined there and their values differ. |
 
-Every original check uses unreduced breadth-first search. The SMT exporter restricts `s_cur` to the resulting set of complete states. Spock's symbolic encoder supplies the choice domains, guards, typed expressions and evaluation obligations. A mutation changes one expression and recomputes its dependent writes. The probe yields the original state when the requested condition holds. Mutants never supply later pre-states.
+The [domain traversal](domain.rs) uses Spock's trace sessions to enumerate initial states and enabled steps of the original model. It follows fully observed transitions and checks the number of distinct states against unreduced breadth-first search. The SMT exporter restricts `s_cur` to those states. Spock's symbolic encoder supplies the choice domains, guards, typed expressions and evaluation obligations. A mutation changes one expression and recomputes its dependent writes. The probe yields the original state when the requested condition holds. Mutants never supply later pre-states.
 
 For `site` and `local`, a marker on the changed expression runs through Spock's path-sensitive definedness checks. The original value continues downstream. This respects pattern matching and short circuits. Dropping one conjunct changes the conjunction, even though the source span highlights only the dropped operand. The probe therefore compares the whole conjunction with the remaining operand. Z3 must also rule out original evaluation errors and errors in the probes themselves. We trust Spock's exploration and typed mutation rules. The VM checks the predicates concretely and the patched difference run must match the stock search exactly. Unknown answers, unsupported probes and incomplete searches fail. The exporter rejects symmetry reductions, assumptions, model constraints and unsupported choices.
 

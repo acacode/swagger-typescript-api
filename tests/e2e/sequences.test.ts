@@ -614,7 +614,7 @@ describe("OpenAPI 3.2 sequential media", () => {
 
   it("handles a pretty-printed JSON text across chunks, then rejects the second item", async () => {
     const { stream, cancel } = open(
-      '\u001E\u001E{\n  "name":"猫}\\\"[",\n  "id":12\n}\n\u001E{"id":3}\n'
+      '\u001E\u001E{\n  "name":"猫}\\"[",\n  "id":12\n}\n\u001E{"id":3}\n'
     );
 
     const { exchange } = await client(seq, { itemSchema: item }, stream);

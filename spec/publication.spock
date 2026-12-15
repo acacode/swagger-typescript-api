@@ -227,3 +227,16 @@ model publication {
     ];
     deadlock = false;
 }
+
+test publication_drive {
+    model = publication;
+    mode = drive;
+    runtime = node;
+    entry = "tests/conformance/publication.tear.ts";
+    args = ["--spock"];
+    strategy = coverage;
+    seeds = 24;
+    steps = 8;
+    coverage = strict;
+    expect = ok;
+}

@@ -12,14 +12,7 @@ const npm = join(dirname(process.execPath), "npm");
 function install(cwd: string, dependency: string) {
   execFileSync(
     npm,
-    [
-      "install",
-      "--no-fund",
-      "--no-audit",
-      "--prefer-offline",
-      "--ignore-scripts",
-      dependency,
-    ],
+    ["install", "--no-fund", "--no-audit", "--ignore-scripts", dependency],
     { cwd }
   );
 }
@@ -226,11 +219,12 @@ describe("npm package", () => {
         JSON.stringify({ ...spec, paths: { "/files": { get } } })
       );
       const cli = join(cwd, "node_modules", ".bin", "sta");
-      execFileSync(
-        cli,
-        ["generate", "-p", "schema.json", "-o", join(root, "sdk")],
-        { cwd }
+      // Exercise the published loader without any of the repository's optional peers.
+      await save(
+        "swagger-typescript-api.config.ts",
+        'const path: string = "schema.json"; export default { source: { kind: "file", path } };'
       );
+      execFileSync(cli, ["generate", "-o", join(root, "sdk")], { cwd });
       const parser = "@remix-run/multipart-parser";
       install(root, `${parser}@${metadata.peerDependencies[parser]}`);
       compileClient();

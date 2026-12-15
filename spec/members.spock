@@ -125,8 +125,11 @@ impl State {
 
     action next(self) -> State {
         any {
-            any input: Input {
-                self.run(input)
+            any target: Target,
+            a: Value,
+            b: Value {
+                self.run(Input { target, explode: false, a, b }),
+                self.run(Input { target, explode: true, a, b }),
             },
             self.reset(),
         }

@@ -1,8 +1,9 @@
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+import { assertConforms, SpockConformanceError } from "tear-spock";
+import type { TraceState } from "tear-spock";
 import { expect } from "vitest";
-import "vitest-spock/node/setup";
 import * as z from "zod";
 
 import type { JsonValue } from "../../src/ir.ts";
@@ -15,20 +16,13 @@ const coverage = {
   maxStutters: 0,
 };
 
-// The package's Assertion<T> declaration targets Vitest 4.
-declare module "vitest" {
-  interface Matchers<R, T> {
-    toConformTo(spec: string, options: typeof coverage): Promise<void>;
-  }
-}
-
 interface ActionCall {
   readonly action: string;
   readonly args: readonly unknown[];
 }
 
 export interface Observation extends ActionCall {
-  readonly state: object;
+  readonly state: TraceState;
 }
 
 async function checkModelTypes(
@@ -46,7 +40,7 @@ async function checkModelTypes(
 
   // Require every nested field. Intersect only the forbidden tags (?: never)
   // to keep type checking fast for large unions.
-  const { stdout } = await execute("spock", ["types", spec]);
+  const { stdout } = await execute("spock", ["x", "types", spec]);
   const consumer = join(directory, "trace.ts");
 
   await writeFile(
@@ -86,7 +80,17 @@ export async function checkTrace(name: string, ...traces: Observation[][]) {
   await checkTypes(name, traces.flat());
 
   for (const events of traces) {
-    await expect(events).toConformTo(`spec/${name}.spock`, coverage);
+    try {
+      await assertConforms(events, { spec: `spec/${name}.spock`, ...coverage });
+    } catch (error) {
+      const path = process.env["STA_SPOCK_FAILURE"];
+
+      if (path !== undefined && error instanceof SpockConformanceError) {
+        await writeFile(path, JSON.stringify(error.report.outcome));
+      }
+
+      throw error;
+    }
   }
 }
 
@@ -116,7 +120,7 @@ export async function modelReport(name: string) {
     .parse(JSON.parse(stdout));
 }
 
-export function traceKey(value: Observation["state"] | undefined) {
+export function traceKey(value: TraceState | readonly unknown[] | undefined) {
   return JSON.stringify(value, (_, field: JsonValue) => {
     if (!z.util.isPlainObject(field)) {
       return field;

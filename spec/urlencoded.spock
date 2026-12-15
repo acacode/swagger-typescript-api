@@ -212,7 +212,7 @@ impl State {
                 };
                 self.hooks != Idle
                 && (self.hooks == Rejected) == (lost && i.required)
-                && (self.fields == []) == lost
+                && (self.fields.len() == 0) == lost
             },
         }
     }

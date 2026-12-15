@@ -7,6 +7,7 @@ import * as z from "zod";
 import { execute } from "../e2e/process.ts";
 import { temporaryDirectory } from "../temporary.ts";
 import { objectCases, observe } from "./objects.ts";
+import { initial } from "./projection.ts";
 import {
   checkAllStates,
   checkCallTypes,
@@ -33,7 +34,7 @@ const comparisonCounts = new Map([
 const opportunity = z.object({
   action: z.string(),
   id: z.string().min(1),
-  kind: z.string(),
+  kind: z.enum(["guard", "write"]),
   facts: z.object({
     operator: z.string().optional(),
     form: z.string().optional(),
@@ -68,19 +69,11 @@ const witness = z.object({
 const inventory = z.object({
   spec: z.string(),
   model: z.string(),
-  actions: z
-    .array(z.object({ action: z.string(), parameters: z.array(z.unknown()) }))
-    .min(1),
-  criteria: z
-    .array(z.string())
-    .refine(
-      (criteria) => criteria.includes("writes") && criteria.includes("guards")
-    ),
-  hidden_actions: z.tuple([]),
-  truncated: z.tuple([]),
-  unsupported_probe_actions: z.tuple([]),
-  // Spock lists these unrequested criteria even on successful runs.
-  unsupported_criteria: z.array(z.enum(["conditions", "values"])),
+  actions: z.record(z.string(), z.int().nonnegative()),
+  reachability: z.object({
+    distinct: z.int().positive(),
+    generated: z.int().positive(),
+  }),
   opportunities: z.array(opportunity).min(1),
 });
 
@@ -95,7 +88,7 @@ function targets({ model, actions, opportunities }: z.infer<typeof inventory>) {
   const guards = opportunities.filter(({ kind }) => kind === "guard");
   const comparisons = opportunities.filter(comparison);
 
-  if (actions.some(({ action }) => action === "State::reset")) {
+  if (Object.hasOwn(actions, "State::reset")) {
     const guarded = new Set(guards.map(({ action }) => action));
     expect(guarded).toContain("State::reset");
     expect(guarded.size).toBeGreaterThanOrEqual(2);
@@ -108,55 +101,23 @@ function targets({ model, actions, opportunities }: z.infer<typeof inventory>) {
   return [...guards, ...comparisons];
 }
 
-async function checkWitnesses(list: z.infer<typeof inventory>) {
-  const { spec, model, actions } = list;
-  const requested = targets(list);
-
-  const expected = new Map(
-    requested.map(({ id, action, kind, facts }) => [
-      id,
-      { action, kind, facts },
-    ])
-  );
-
-  expect(expected.size).toBe(requested.length);
-
-  if (expected.size === 0) {
-    return;
-  }
-
-  const { stdout } = await execute(
-    "spock",
-    ["generate", spec, "--model", model, "--search", "--json"],
-    { env: { ...process.env, SPOCK_VM: "1" } }
-  );
-
-  const result: unknown = JSON.parse(stdout);
-  expect(result).toMatchObject({
-    spec,
-    model,
-    search: {
-      performed: true,
-      failures: [],
-      model_check: { outcome: { kind: "ok" }, unchecked: [] },
-    },
-  });
-
-  const found = targets(inventory.parse(result));
-  expect(found.map(({ id }) => id).toSorted()).toStrictEqual(
-    [...expected.keys()].toSorted()
-  );
+async function checkWitnesses(
+  list: z.infer<typeof inventory> | undefined,
+  report: Awaited<ReturnType<typeof modelReport>>,
+  reset: boolean
+) {
+  assert.isDefined(list);
+  expect(list).toMatchObject({ spec: report.spec, model: report.model });
+  expect(report).toMatchObject(list.reachability);
+  expect(Object.hasOwn(list.actions, "State::reset")).toBe(reset);
+  const { model, actions } = list;
+  const found = targets(list);
   expect(found.filter(({ status }) => status !== "reached")).toStrictEqual([]);
-
-  const arity = new Map(
-    actions.map(({ action, parameters }) => [action, parameters.length])
-  );
 
   const uniqueGuards = new Set<string>();
   const calls: z.infer<typeof call>[] = [];
 
   for (const { id, action, kind, facts, replay } of found) {
-    assert.deepStrictEqual(expected.get(id), { action, kind, facts }, id);
     const { prefix, trigger, expected: outcome } = witness.parse(replay);
     assert.strictEqual(outcome, kind === "guard" ? "refused" : "allowed", id);
     assert.strictEqual(trigger.action, action, id);
@@ -176,18 +137,30 @@ async function checkWitnesses(list: z.infer<typeof inventory>) {
     }
 
     for (const step of steps) {
-      assert.strictEqual(step.args.length, arity.get(step.action), id);
+      assert.strictEqual(step.args.length, actions[step.action], id);
       calls.push(step);
     }
   }
 
-  await checkCallTypes(model, calls);
+  if (calls.length > 0) {
+    await checkCallTypes(model, calls);
+  }
 }
 
 describe("Trace coverage", async () => {
   const files = await readdir("spec", { recursive: true });
   const models = files.filter((file) => file.endsWith(".spock"));
   const tests = await readdir("tests/conformance");
+
+  // The Rust job also checks every guard and comparison against concrete calls.
+  const inventoryPath = process.env["STA_SPOCK_INVENTORY"];
+
+  const coverage =
+    inventoryPath === undefined
+      ? undefined
+      : z
+          .object({ models: z.record(z.string(), inventory) })
+          .parse(JSON.parse(await readFile(inventoryPath, "utf-8"))).models;
 
   if (models.length === 0) {
     throw new Error("No Spock models found in spec");
@@ -218,29 +191,31 @@ describe("Trace coverage", async () => {
       const name = file.slice(0, -".spock".length);
       expect(tests).toContain(`${name}.test.ts`);
 
+      const spec = `spec/${file}`;
+
       const [report, { stdout }] = await Promise.all([
         modelReport(name),
-        execute("spock", [
-          "generate",
-          `spec/${file}`,
-          "--model",
-          name,
-          "--json",
-        ]),
+        execute("spock", ["lint", spec, "--model", name, "--json"]),
       ]);
 
-      const list = inventory.parse(JSON.parse(stdout));
-      expect(list.spec).toBe(report.spec);
-      expect(list.model).toBe(name);
-      await checkWitnesses(list);
+      // The CLI succeeds even when it finds dead branches or redundant guards.
+      expect(JSON.parse(stdout)).toMatchObject({
+        spec,
+        model: name,
+        lints: [],
+      });
 
-      if (!list.actions.some(({ action }) => action === "State::reset")) {
-        return;
+      const counts = links.flatMap(([, source, count]) =>
+        source === file && count !== undefined ? [Number(count)] : []
+      );
+
+      if (coverage) {
+        await checkWitnesses(coverage[name], report, counts.length === 1);
       }
 
-      const counts = links.flatMap(([, spec, count]) =>
-        spec === file && count !== undefined ? [Number(count)] : []
-      );
+      if (counts.length === 0) {
+        return;
+      }
 
       // One idle state, then one result state and two transitions per input.
       const inputs = report.distinct - 1;
@@ -251,6 +226,14 @@ describe("Trace coverage", async () => {
 
   it("rejects a run without any traces", async () => {
     await expect(checkTrace("projection")).rejects.toThrow(/no observations/iu);
+  });
+
+  it("rejects a valid trace that never exercises a required action", async () => {
+    const idle = { action: "init", args: [], state: initial };
+
+    await expect(checkTrace("projection", [idle])).rejects.toMatchObject({
+      report: { outcome: { kind: "coverage" } },
+    });
   });
 
   it("requires every field of a nested action argument", async () => {

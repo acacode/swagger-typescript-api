@@ -1,7 +1,8 @@
 import { choice, host, serveTests } from "@anomaly/tear/host";
 import type { SnapshotOf } from "@anomaly/tear/host";
-import { withSpock } from "tear-spock";
+import { runHostDrive, withSpock } from "tear-spock";
 
+import { mapAction } from "./drive.ts";
 import { initial, projection, submissions } from "./projection.ts";
 import type { Submission } from "./projection.ts";
 
@@ -46,4 +47,6 @@ const requests = withSpock(
   }
 );
 
-await serveTests([requests]);
+await (process.argv.includes("--spock")
+  ? runHostDrive(client, { mapAction: mapAction(submissions) })
+  : serveTests([requests]));

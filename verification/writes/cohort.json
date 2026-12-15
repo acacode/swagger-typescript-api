@@ -6,7 +6,7 @@
     }
   },
   "escaping": {
-    "scope": "6efbad5cf3170c329f526c673acd180440319129460e9c412b47d0529ed7ede0",
+    "scope": "ea2068c496cf99ec981b6e46da871d68babaabfe4f4e1d5307f66314a78a9f75",
     "writes": {
       "State::run.write101.ea8692556784": "skipped",
       "State::run.write102.f50a0a06906a": "skipped",
@@ -132,7 +132,7 @@
     }
   },
   "publication": {
-    "scope": "8587c6a630f55cb44a70b337fa6b233d799663efebe313835a8ec7c813ff7c58",
+    "scope": "5b30356acb685d744a274d89f6fe6e1eddbd1430809e03b86d6301df498d2548",
     "writes": {
       "State::publish.write36.3d6957776d7f": "unchanged",
       "State::publish.write44.7fe3df03b13c": "masked",

@@ -3,8 +3,9 @@ import { join } from "node:path";
 
 import { choice, host, serveTests } from "@anomaly/tear/host";
 import type { SnapshotOf } from "@anomaly/tear/host";
-import { withSpock } from "tear-spock";
+import { runHostDrive, withSpock } from "tear-spock";
 
+import { mapAction } from "./drive.ts";
 import type { Operation } from "./publication.ts";
 import { init, operations, run } from "./publication.ts";
 
@@ -49,4 +50,6 @@ const publication = withSpock(
   }
 );
 
-await serveTests([publication]);
+await (process.argv.includes("--spock")
+  ? runHostDrive(writer, { mapAction: mapAction(operations) })
+  : serveTests([publication]));
