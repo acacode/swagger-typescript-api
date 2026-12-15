@@ -81,10 +81,15 @@ describe("Docs7 examples", () => {
     expect([...links].filter((link) => !targets.has(link))).toStrictEqual([]);
   });
 
-  it("validates the documented object keys", async () => {
+  it("validates the documented object keys and array items", async () => {
     const guide = await page("cli");
-    const section = guide.slice(guide.indexOf("### Validate object keys"));
-    const schema = snippet(section, "yaml").replaceAll(/^/gmu, "      ");
+
+    const schema = (heading: string) =>
+      snippet(guide.slice(guide.indexOf(heading)), "yaml").replaceAll(
+        /^/gmu,
+        "      "
+      );
+
     const cwd = await temporaryClientDirectory();
     await writeFile(
       join(cwd, "keys.yaml"),
@@ -95,7 +100,9 @@ paths: {}
 components:
   schemas:
     Counters:
-${schema}
+${schema("### Validate object keys")}
+    Values:
+${schema("### Validate array items")}
 `
     );
     await runCli(cwd, "generate", "-p", "keys.yaml");
@@ -103,18 +110,25 @@ ${schema}
     const { stdout } = await runExample(
       cwd,
       `
-      import { CountersSchema } from "./generated/index.ts";
+      import { CountersSchema, ValuesSchema } from "./generated/index.ts";
       const examples = [
         { label: "Pets", "x-count": 2 },
         { "x-count": -1 },
         { "x-count": "two" },
         { colour: "red" },
       ];
-      console.log(JSON.stringify(examples.map(value => CountersSchema.safeParse(value).success)));
+      const arrays = [[1, "a", 2], [1, false], [1, 1], [1, 2, 3], ["a"]];
+      console.log(JSON.stringify({
+        keys: examples.map(value => CountersSchema.safeParse(value).success),
+        items: arrays.map(value => ValuesSchema.safeParse(value).success),
+      }));
       `
     );
 
-    expect(JSON.parse(stdout)).toStrictEqual([true, false, false, false]);
+    expect(JSON.parse(stdout)).toStrictEqual({
+      keys: [true, false, false, false],
+      items: [true, false, false, false, false],
+    });
   });
 
   it("groups the event stream by its parent tag and sends the whole query", async () => {
@@ -235,6 +249,55 @@ ${body}
       ],
       data: { caption: "Cover" },
     });
+  });
+
+  it("sends and reads the guide's ordered gallery through one reusable media type", async () => {
+    const guide = await page("requests");
+    const cwd = await temporaryClientDirectory();
+    await writeFile(
+      join(cwd, "gallery.yaml"),
+      `
+openapi: 3.2.1
+info: { title: Gallery, version: "1" }
+paths:
+  /files:
+    post:
+      operationId: upload
+      requestBody:
+        required: true
+        content:
+          multipart/mixed: { $ref: "#/components/mediaTypes/Gallery" }
+      responses:
+        "200":
+          description: Gallery
+          content:
+            multipart/mixed: { $ref: "#/components/mediaTypes/Gallery" }
+${snippet(guide, "yaml ordered")}
+`
+    );
+    await runCli(cwd, "generate", "-p", "gallery.yaml");
+
+    const { stdout } = await runExample(
+      cwd,
+      `
+      import { createClient } from "./generated/index.ts";
+      const front = new Blob(["front"]);
+      const back = new Blob(["back"]);
+      const client = createClient({
+        baseUrl: "https://example.test",
+        fetch: request => Promise.resolve(new Response(request.body, { headers: request.headers })),
+      });
+      const reply = ${snippet(guide, "ts ordered.ts")}
+      const [meta, ...images] = reply.body.data;
+      console.log(JSON.stringify([meta, ...await Promise.all(images.map(async image => [image.type, await image.text()]))]));
+      `
+    );
+
+    expect(JSON.parse(stdout)).toStrictEqual([
+      { title: "Cover" },
+      ["image/png", "front"],
+      ["image/png", "back"],
+    ]);
   });
 
   it("the Docs7 quickstart generates a runnable client", async () => {

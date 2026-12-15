@@ -105,6 +105,12 @@ The validator accepts `[1, "a", 2]`. It rejects `[1, false]` because the unmatch
 
 `uniqueItems` compares JSON objects regardless of key order. A synchronous validator cannot compare the bytes of two `Blob` values, so it rejects a second binary item when uniqueness is required.
 
+### Look up a discriminator
+
+For a named OpenAPI 3.2 schema with a [discriminator](https://spec.openapis.org/oas/v3.2.1.html#discriminator-object), call `PetSchema.discriminator(value)` to get a suggested model name. Explicit mappings take precedence over component names. The client reads only string tags on the value itself. A missing or unmapped tag uses `defaultMapping`, or returns `undefined` if there is no default.
+
+For example, `mapping: { kitten: Cat }` and `defaultMapping: OtherPet` give `"Cat"` for `{ kind: "kitten" }` and `"OtherPet"` for `{}` when `propertyName` is `kind`. On a separate input schema, the name is the corresponding input type. Always check the payload with `safeParse`. The hint cannot make a value pass `oneOf` if two alternatives match.
+
 ## Save a configuration
 
 The CLI looks for `swagger-typescript-api.config.ts`, then `swagger-typescript-api.config.json` in the working directory. Save this JSON beside `pets.yaml`.
