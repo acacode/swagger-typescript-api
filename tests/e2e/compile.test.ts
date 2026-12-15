@@ -1,9 +1,12 @@
 import { globSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
+import * as z from "zod";
 
+import type { Source } from "../../src/index.ts";
 import { generateApi, writeFiles } from "../../src/index.ts";
 import { doc, petApi, pets, success } from "../support.ts";
 import { temporaryClientDirectory, temporaryDirectory } from "../temporary.ts";
@@ -85,6 +88,123 @@ const methods = [
   "// @ts-expect-error wrong wire type",
   'client.pets.updatePet({path:{id:"1"}});',
 ];
+
+interface PathRepair {
+  route: string;
+  method: string;
+  message: string;
+  correction: { rename: string } | { parameters: string[] };
+}
+
+const petId = {
+  route: "/path-params",
+  method: "get",
+  message:
+    'Expected a matching placeholder and required path parameter for "petId".',
+  correction: { rename: "/path-params/{petId}" },
+};
+
+const queryTemplate =
+  "{?children,createdTime,description,id,name,page,parent,size,sort,updatedTime,customField}";
+
+const pathRepairs = new Map<string, PathRepair[]>([
+  [
+    "fixtures/schemas/v2.0/authentiq.json",
+    [
+      {
+        route:
+          "/wrong-path-params1/{pathParam1}/{path_param2}/{path_param3}/:pathParam4",
+        method: "delete",
+        message: "Missing path parameter for {pathParam1}.",
+        correction: {
+          parameters: ["pathParam1", "path_param2", "path_param3"],
+        },
+      },
+      {
+        route: "/wrong-path-params2",
+        method: "delete",
+        message:
+          'Expected a matching placeholder and required path parameter for "path_param1".',
+        correction: { rename: "/wrong-path-params2/{path_param1}" },
+      },
+    ],
+  ],
+  [
+    "spec/another-query-params/schema.json",
+    [
+      {
+        route: `/api/sys/department${queryTemplate}`,
+        method: "get",
+        message: `Missing path parameter for ${queryTemplate}.`,
+        correction: { rename: "/api/sys/department" },
+      },
+    ],
+  ],
+  ["spec/patch/schema.json", [petId]],
+  ["spec/routeTypes/schema.json", [petId]],
+  [
+    "spec/sortTypes/schema.json",
+    [
+      {
+        route: "/someop/{fooId}/bars/bar-bar",
+        method: "post",
+        message: "Missing path parameter for {fooId}.",
+        correction: { parameters: ["fooId"] },
+      },
+    ],
+  ],
+]);
+
+async function corpusSource(path: string) {
+  const file = join("tests", path);
+  let source: Source = { kind: "file", path: file };
+  const repairs = pathRepairs.get(path);
+
+  if (!repairs) {
+    return source;
+  }
+
+  const baseUri = pathToFileURL(file).href;
+
+  const value = z
+    .looseObject({ paths: z.record(z.string(), z.looseObject({})) })
+    .parse(JSON.parse(await readFile(file, "utf-8")));
+
+  for (const { route, method, message, correction } of repairs) {
+    const result = await generateApi({ source });
+    const pointer = `/paths/${route.replaceAll("/", "~1")}/${method}`;
+    expect(result.ok).toBeFalsy();
+    expect(
+      result.diagnostics.filter((issue) => issue.severity === "error")
+    ).toStrictEqual([
+      {
+        code: "INPUT_PARAMETER",
+        severity: "error",
+        message,
+        source: { uri: baseUri, pointer },
+      },
+    ]);
+
+    const { [route]: item, ...others } = value.paths;
+    assert.isDefined(item);
+    const target = "rename" in correction ? correction.rename : route;
+    expect(others[target]).toBeUndefined();
+
+    if ("parameters" in correction) {
+      item["parameters"] = correction.parameters.map((name) => ({
+        in: "path",
+        name,
+        required: true,
+        type: "string",
+      }));
+    }
+
+    value.paths = { ...others, [target]: item };
+    source = { kind: "document", baseUri, value };
+  }
+
+  return source;
+}
 
 describe("Generated TypeScript", () => {
   it.each([true, false])(
@@ -369,7 +489,7 @@ describe("Generated TypeScript", () => {
       expect(documents.some((path) => path.startsWith("spec/"))).toBeTruthy();
 
       for (const [index, path] of documents.entries()) {
-        const source = { kind: "file", path: join("tests", path) } as const;
+        const source = await corpusSource(path);
         const directory = join(cwd, `client-${index}`);
         await writeFiles(success(await generateApi({ source })), { directory });
         await writeFile(
