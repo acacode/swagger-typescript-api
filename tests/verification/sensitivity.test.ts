@@ -59,6 +59,22 @@ const faults = [
     'values: observed [{"value":"Alpha","identified":true},{"value":"Beta","identified":false}]',
   ],
   [
+    "streams",
+    runtime,
+    "await transport;",
+    "void transport;",
+    "Response stream lifetime > classifies each termination of application/jsonl",
+    "Transport failure reported as invalid input",
+  ],
+  [
+    "streams",
+    runtime,
+    "returned = true;\n      cancel();",
+    "returned = true;",
+    "Response stream lifetime > interrupts Pending pre-3.2 event streams",
+    "Return must interrupt the source",
+  ],
+  [
     "identity",
     "src/input/schema-resources.ts",
     'kind === "schemas" ? "$id" : identity',
@@ -129,7 +145,7 @@ const enabled = process.env["STA_SENSITIVITY"] === "1";
 
 describe.runIf(enabled)("Implementation sensitivity", () => {
   it.each(faults)(
-    "%s detects the implementation fault",
+    "%s detects implementation fault %#",
     { timeout: 60_000 },
     async (observer, path, source, mutant, title, diagnostic) => {
       const cwd = await workspace();
