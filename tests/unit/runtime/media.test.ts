@@ -34,6 +34,7 @@ describe("Media parameters", () => {
     for (const first of fragments) {
       for (const next of fragments) {
         const header = `text/plain; ${first};\t${next}`;
+
         // Fetch strips trailing HTTP whitespace before MIME parsing. Node 22
         // otherwise retains it inside an unterminated quoted value.
         const { params } = new MIMEType(
