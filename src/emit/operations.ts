@@ -55,6 +55,18 @@ function describe<T extends ts.Node>(node: T, description?: string): T {
   );
 }
 
+function eventRecord(direction: Direction) {
+  const required = direction === "output";
+  const text = () => f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
+
+  return object(
+    prop("data", true, text()),
+    prop("event", required, text()),
+    prop("id", required, text()),
+    prop("retry", false, f.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword))
+  );
+}
+
 function payload(
   compiler: SchemaCompiler,
   media: Media,
@@ -63,6 +75,32 @@ function payload(
 ): Deferred {
   const build =
     media.schema && compiler.type(media.schema, direction, hint, media);
+
+  const item =
+    media.itemSchema &&
+    compiler.type(media.itemSchema, direction, `${hint}Item`);
+
+  if (media.sequence || item) {
+    return () => {
+      const types = item ? [item()] : [];
+
+      if (media.sequence === "sse") {
+        types.push(eventRecord(direction));
+      }
+
+      const element = types.length
+        ? f.createIntersectionTypeNode(types)
+        : unknownType();
+
+      if (direction === "output" && !build) {
+        return f.createTypeReferenceNode("AsyncIterable", [element]);
+      }
+
+      return build
+        ? f.createTypeReferenceNode("SequenceItems", [build(), element])
+        : f.createArrayTypeNode(element);
+    };
+  }
 
   if (media.events && direction === "output") {
     return () =>
@@ -295,6 +333,19 @@ function operationDescriptor(
     return validator ? { validator } : {};
   };
 
+  const mediaValidation = (media: Media, direction: Direction) => {
+    const itemValidator =
+      media.itemSchema && lookup(media.itemSchema, direction);
+
+    return {
+      ...validation(media, direction),
+      ...(itemValidator && { itemValidator }),
+      ...(media.sequence && { sequence: media.sequence }),
+      ...((media.sequence !== undefined || media.itemSchema !== undefined) &&
+        media.schema && { complete: true }),
+    };
+  };
+
   return {
     method: op.method.toUpperCase(),
     path: op.path,
@@ -315,7 +366,7 @@ function operationDescriptor(
 
           return {
             type: media.type,
-            ...validation(media, "input"),
+            ...mediaValidation(media, "input"),
             ...(form && { form }),
             ...(media.urlEncoded && { urlEncoded: media.urlEncoded }),
           };
@@ -332,7 +383,7 @@ function operationDescriptor(
           type,
           ...(binary === true && { binary }),
           ...(events && { events }),
-          ...validation(media, "output"),
+          ...mediaValidation(media, "output"),
           ...(form && {
             form: {
               ...form,

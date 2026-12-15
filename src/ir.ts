@@ -56,6 +56,8 @@ export interface Parameter extends ParameterDescriptor {
 export interface Media {
   type: string;
   schema?: NodeRef;
+  itemSchema?: NodeRef;
+  sequence?: "sse" | "jsonl" | "json-seq";
   encoding?: NodeRef;
   urlEncoded?: FormEncodings;
   binary?: boolean;

@@ -59,6 +59,13 @@ type MultipartParser = (
   options: { boundary: string }
 ) => AsyncIterable<ParsedPart>;
 
+interface MediaValidation<Validator> {
+  validator?: Validator;
+  itemValidator?: Validator;
+  sequence?: "sse" | "jsonl" | "json-seq";
+  complete?: boolean;
+}
+
 export interface OperationDescriptor<
   Validator = z.ZodMiniType,
   Parser = MultipartParser,
@@ -71,22 +78,20 @@ export interface OperationDescriptor<
   security: readonly SecurityRequirement[];
   body?: {
     required: boolean;
-    media: readonly {
+    media: readonly (MediaValidation<Validator> & {
       type: string;
-      validator?: Validator;
       form?: MultipartDescriptor;
       urlEncoded?: FormEncodings;
-    }[];
+    })[];
   };
   responses: readonly {
     status: string;
-    media: readonly {
+    media: readonly (MediaValidation<Validator> & {
       type: string;
       binary?: boolean;
       events?: "text" | "json";
       form?: MultipartDescriptor & { parse: Parser };
-      validator?: Validator;
-    }[];
+    })[];
   }[];
 }
 
@@ -126,6 +131,11 @@ export interface ClientOptions {
 export interface CallOptions {
   signal?: AbortSignal;
 }
+
+/** @public */
+export type SequenceItems<Whole, Item> = Whole extends readonly unknown[]
+  ? { [Index in keyof Whole]: Whole[Index] & Item }
+  : Whole & Item[];
 
 /** @public */
 export interface ServerEvent<T> {
@@ -2760,6 +2770,119 @@ function partChanged(
     : changed(value);
 }
 
+const sequenceByteLimit = 16 * 1024 * 1024;
+const sequenceItemLimit = 100_000;
+const recordLimit = 1024 * 1024;
+const lineFeed = 10;
+const carriageReturn = 13;
+const recordSeparator = 30;
+
+function eventField(name: string, value: RequestInput["body"]) {
+  if (value === undefined) {
+    return "";
+  }
+
+  if (
+    !isString(value) ||
+    /[\r\n]/u.test(value) ||
+    (name === "id" && value.includes("\0"))
+  ) {
+    throw new TypeError(`Invalid event ${name}`);
+  }
+
+  return `${name}: ${value}\n`;
+}
+
+function encodeEvent(value: RequestInput["body"]) {
+  if (!isRecord(value)) {
+    throw new TypeError("Expected an event object");
+  }
+
+  const data = ownValue(value, "data");
+  const retry = ownValue(value, "retry");
+
+  if (!isString(data) || data.includes("\r")) {
+    throw new TypeError("Expected string event data without carriage returns");
+  }
+
+  if (
+    retry !== undefined &&
+    (!isNumber(retry) || !Number.isSafeInteger(retry) || retry < 0)
+  ) {
+    throw new TypeError("Expected a non-negative safe integer for event retry");
+  }
+
+  const fields =
+    eventField("id", ownValue(value, "id")) +
+    eventField("event", ownValue(value, "event"));
+
+  const delay = retry === undefined ? "" : `retry: ${retry}\n`;
+
+  return `${fields}${delay}data: ${data.replaceAll("\n", "\ndata: ")}\n\n`;
+}
+
+function sequenceRequest(
+  body: RequestInput["body"],
+  { media, type, parameters }: ReturnType<typeof selectMedia>
+) {
+  if (!Array.isArray(body)) {
+    throw new TypeError("Expected a sequence request body as an array");
+  }
+
+  if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
+    throw new TypeError(`Unsupported request charset for ${type}`);
+  }
+
+  const { sequence, itemValidator, validator } = media;
+  const { length } = body;
+
+  if (length > sequenceItemLimit) {
+    throw new RangeError("Too many items in request sequence");
+  }
+
+  validateInput(validator?.safeParse(body, jsonErrors), requestBodyLabel);
+  const encoder = new TextEncoder();
+  const events = eventParser({ type, sequence: "sse" });
+  const frames: string[] = [];
+  const projected: unknown[] = [];
+  let bytes = 0;
+
+  for (let index = 0; index < length; index += 1) {
+    const value: unknown = body[index];
+    const label = `request body item ${index}`;
+    validateInput(itemValidator?.safeParse(value, jsonErrors), label);
+    let frame: string;
+    let wire: unknown;
+
+    if (sequence === "sse") {
+      frame = scalarString(encodeEvent(value));
+
+      for (const line of frame.slice(0, -1).split("\n")) {
+        wire = events(line);
+      }
+    } else {
+      const json = jsonField(value, label);
+      frame = `${sequence === "json-seq" ? "\u001E" : ""}${json.text}\n`;
+      wire = json.value;
+    }
+
+    const size = encoder.encode(frame).byteLength;
+    bytes += size;
+
+    if (size > recordLimit || bytes > sequenceByteLimit) {
+      throw new RangeError("Request sequence exceeds its size limit");
+    }
+
+    validateInput(itemValidator?.safeParse(wire), label);
+    frames.push(frame);
+    projected.push(wire);
+  }
+
+  validateInput(validator?.safeParse(projected), requestBodyLabel);
+
+  return { type, body: frames.join("") };
+}
+
 const requestBody = (
   descriptor: OperationDescriptor["body"],
   { body, contentType }: RequestInput
@@ -2774,6 +2897,15 @@ const requestBody = (
 
   const selected = selectMedia(descriptor, contentType, body);
 
+  return selected.media.sequence
+    ? sequenceRequest(body, selected)
+    : ordinaryBody(body, selected);
+};
+
+const ordinaryBody = (
+  body: RequestInput["body"],
+  selected: ReturnType<typeof selectMedia>
+) => {
   const {
     type,
     parameters,
@@ -2906,24 +3038,37 @@ const discard = (
   });
 };
 
-const eventData = (media: ResponseMedia, text: string) => {
-  const data: unknown = media.events === "json" ? parseJson(text) : text;
-  const parsed = media.validator?.safeParse(data);
+function sequenceProjection(
+  validator: z.ZodMiniType | undefined,
+  value: DecodedBody["data"]
+) {
+  const result = validator?.safeParse(value);
 
-  if (parsed && !parsed.success) {
-    throw parsed.error;
+  if (result && !result.success) {
+    throw result.error;
   }
 
-  return decodedData(data, [parsed?.data]);
+  return result?.data;
+}
+
+const eventData = (media: ResponseMedia, text: string) => {
+  const data: unknown = media.events === "json" ? parseJson(text) : text;
+
+  return decodedData(data, [sequenceProjection(media.validator, data)]);
 };
 
 const eventParser = (media: ResponseMedia) => {
+  let retry: number | null = null;
   let id = "";
   let event = "";
   let data: string[] = [];
 
-  return (line: string): ServerEvent<unknown> | undefined => {
+  return (
+    line: string
+  ): (ServerEvent<unknown> & { retry?: number }) | undefined => {
     if (!line) {
+      const delay = retry === null ? {} : { retry };
+      retry = null;
       const name = event || "message";
       event = "";
 
@@ -2934,7 +3079,12 @@ const eventParser = (media: ResponseMedia) => {
       const text = data.join("\n");
       data = [];
 
-      return { id, event: name, data: eventData(media, text) };
+      return {
+        id,
+        event: name,
+        data: media.events ? eventData(media, text) : text,
+        ...delay,
+      };
     }
 
     const colon = line.indexOf(":");
@@ -2947,22 +3097,213 @@ const eventParser = (media: ResponseMedia) => {
       event = value;
     } else if (field === "id" && !value.includes("\0")) {
       id = value;
+    } else if (
+      field === "retry" &&
+      media.sequence === "sse" &&
+      /^\d+$/u.test(value)
+    ) {
+      retry = Number(value);
+
+      if (!Number.isSafeInteger(retry)) {
+        throw new RangeError("Event retry exceeds the safe integer range");
+      }
     }
 
     return undefined;
   };
 };
 
-const serverEvents = (
+// JSON strings cannot span a physical line. Only unquoted brackets
+// affect whether a line break is inside an array or object.
+function jsonDepth(line: string) {
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+
+  for (const char of line) {
+    if (escaped) {
+      escaped = false;
+    } else if (quoted && char === "\\") {
+      escaped = true;
+    } else if (char === '"') {
+      quoted = !quoted;
+    } else if (!quoted && (char === "{" || char === "[")) {
+      depth += 1;
+    } else if (!quoted && (char === "}" || char === "]")) {
+      depth -= 1;
+    }
+  }
+
+  if (quoted) {
+    throw new SyntaxError("Unterminated string in JSON text sequence");
+  }
+
+  return depth;
+}
+
+// RFC 7464 permits line breaks inside a JSON text. A top-level LF lets
+// us yield without waiting for the next RS or the end of the stream.
+function jsonSequenceParser() {
+  let phase: "start" | "record" | "trailing" = "start";
+  let depth = 0;
+  let text = "";
+
+  return (line: string, end: number): DecodedBody["data"] => {
+    if (phase !== "record") {
+      if (
+        phase === "start"
+          ? line !== "" || end === lineFeed
+          : /[^ \t\r]/u.test(line)
+      ) {
+        throw new SyntaxError("Expected a JSON text sequence record separator");
+      }
+
+      if (end === recordSeparator) {
+        phase = "record";
+      }
+
+      return undefined;
+    }
+
+    if (end === lineFeed) {
+      depth += jsonDepth(line);
+      text += `${line}\n`;
+
+      if (depth > 0 || !line.trim()) {
+        return undefined;
+      }
+    } else {
+      text += line;
+
+      if (!text && end === recordSeparator) {
+        return undefined;
+      }
+
+      if (!/[\r\n\t }\]"]$/u.test(text)) {
+        throw new SyntaxError("Truncated JSON text sequence record");
+      }
+    }
+
+    const data = parseJson(text);
+    text = "";
+    phase = end === recordSeparator ? "record" : "trailing";
+
+    return data;
+  };
+}
+
+function parseJsonLine(line: string) {
+  if (line.replace(/\r$/u, "").includes("\r")) {
+    throw new SyntaxError("Unexpected carriage return in JSON line");
+  }
+
+  return parseJson(line);
+}
+
+function recordFormat(media: ResponseMedia) {
+  if (media.sequence === "json-seq") {
+    return {
+      separator: recordSeparator,
+      parse: jsonSequenceParser(),
+      json: true,
+    };
+  }
+
+  if (media.sequence === "jsonl") {
+    return { separator: lineFeed, parse: parseJsonLine, json: true };
+  }
+
+  return { separator: carriageReturn, parse: eventParser(media), json: false };
+}
+
+function recordParser(media: ResponseMedia) {
+  const { json, separator, parse } = recordFormat(media);
+  const decoder = new TextDecoder("utf-8", { fatal: json, ignoreBOM: json });
+  let line = "";
+  let cr = false;
+  let size = 0;
+
+  const count = (length: number) => {
+    size += length;
+
+    if (media.sequence && size > recordLimit) {
+      throw new RangeError("Response record exceeds its size limit");
+    }
+  };
+
+  function* chunk(bytes: Uint8Array) {
+    let start = 0;
+
+    for (const [index, byte] of bytes.entries()) {
+      // Dispatch on CR immediately, even when its optional LF arrives later.
+      const skip = cr && byte === lineFeed;
+      cr = byte === carriageReturn && !json;
+
+      if (skip) {
+        start = index + 1;
+      }
+
+      if (skip || (byte !== lineFeed && byte !== separator)) {
+        continue;
+      }
+
+      count(index + 1 - start);
+
+      const text = decoder.decode(bytes.subarray(start, index + 1), {
+        stream: true,
+      });
+
+      line += text.slice(0, -1);
+      const item = parse(line, byte);
+
+      if (item !== undefined || (!json && !line)) {
+        size = 0;
+      }
+
+      line = "";
+      start = index + 1;
+
+      if (item !== undefined) {
+        yield item;
+      }
+    }
+
+    count(bytes.length - start);
+    line += decoder.decode(bytes.subarray(start), { stream: true });
+  }
+
+  function* finish() {
+    if (json) {
+      line += decoder.decode();
+
+      if (line || media.sequence === "json-seq") {
+        const item = parse(line, -1);
+
+        if (item !== undefined) {
+          yield item;
+        }
+      }
+    }
+  }
+
+  return { chunk, finish };
+}
+
+function recordStream(
   body: Response["body"],
   media: ResponseMedia,
   signal?: AbortSignal
-) => {
+) {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let closed = false;
 
   const cancel = () => {
-    discard(reader ?? body);
-    reader?.releaseLock();
+    if (!closed) {
+      closed = true;
+      signal?.removeEventListener("abort", cancel);
+      discard(reader ?? body);
+      reader?.releaseLock();
+    }
   };
 
   if (signal?.aborted === true) {
@@ -2974,17 +3315,15 @@ const serverEvents = (
     signal?.addEventListener("abort", cancel, { once: true });
   }
 
-  async function* events() {
+  async function* records() {
     signal?.throwIfAborted();
 
     if (!body) {
       return;
     }
 
-    const decoder = new TextDecoder();
-    const parse = eventParser(media);
-    let line = "";
-    let cr = false;
+    const parser = recordParser(media);
+    let bytes = 0;
 
     try {
       reader = body.getReader();
@@ -2993,45 +3332,102 @@ const serverEvents = (
         const { done, value } = await reader.read();
         signal?.throwIfAborted();
 
-        if (done) {
+        if (closed) {
           return;
         }
 
-        const chunk = decoder.decode(value, { stream: true });
+        if (done) {
+          yield* parser.finish();
 
-        if (!chunk) {
-          continue;
+          return;
         }
 
-        // Dispatch on CR immediately, even when its optional LF arrives later.
-        const text = cr && chunk.startsWith("\n") ? chunk.slice(1) : chunk;
-        cr = chunk.endsWith("\r");
-        let start = 0;
+        bytes += value.byteLength;
 
-        for (const end of text.matchAll(/\r\n?|\n/gu)) {
-          const item = parse(line + text.slice(start, end.index));
-          line = "";
-          start = end.index + end[0].length;
+        if (media.complete === true && bytes > sequenceByteLimit) {
+          throw new RangeError("Response sequence exceeds its size limit");
+        }
 
-          if (item) {
-            yield item;
-            signal?.throwIfAborted();
+        for (const item of parser.chunk(value)) {
+          yield item;
+          signal?.throwIfAborted();
+
+          if (closed) {
+            return;
           }
         }
-
-        line += text.slice(start);
       }
     } finally {
-      signal?.removeEventListener("abort", cancel);
-
-      if (signal?.aborted !== true) {
-        cancel();
-      }
+      cancel();
     }
   }
 
-  return events();
-};
+  return { items: records(), cancel };
+}
+
+async function decodeSequence(
+  media: ResponseMedia,
+  { items, cancel }: { items: AsyncIterable<unknown>; cancel: () => void },
+  signal?: AbortSignal
+): Promise<WireResult["body"]> {
+  const contentType = media.type;
+
+  if (media.events) {
+    return { kind: "decoded", contentType, data: items };
+  }
+
+  if (media.complete === true) {
+    const raw: unknown[] = [];
+    const projections: unknown[] = [];
+
+    try {
+      for await (const value of items) {
+        if (raw.length >= sequenceItemLimit) {
+          throw new RangeError("Too many items in response sequence");
+        }
+
+        projections.push(sequenceProjection(media.itemValidator, value));
+        raw.push(value);
+      }
+
+      const whole = sequenceProjection(media.validator, raw);
+
+      return {
+        kind: "decoded",
+        contentType,
+        data: decodedData(raw, [whole, projections]),
+      };
+    } catch (error) {
+      signal?.throwIfAborted();
+
+      return { kind: "invalid", cause: error };
+    }
+  }
+
+  async function* validated() {
+    for await (const value of items) {
+      const projection = sequenceProjection(media.itemValidator, value);
+      yield decodedData(value, [projection]);
+    }
+  }
+
+  const iterator = validated();
+
+  const data = {
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+    next: async () => await iterator.next(),
+    async return() {
+      // A generator's finally block cannot interrupt a pending reader.read().
+      cancel();
+
+      return await iterator.return();
+    },
+  };
+
+  return { kind: "decoded", contentType, data };
+}
 
 function multipartResponse(
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -3082,26 +3478,27 @@ function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
     : { kind: "invalid", cause: result.error };
 }
 
+const binaryResponse = (media: ResponseMedia, type: string) =>
+  media.binary === true ||
+  (media.type.includes("*") && isBinaryMediaType(type));
+
 async function decodeBody(
   response: Response,
   media: ResponseMedia,
   type: string,
   signal?: AbortSignal
 ): Promise<WireResult["body"]> {
-  if (media.events) {
-    return {
-      kind: "decoded",
-      contentType: media.type,
-      data: serverEvents(response.body, media, signal),
-    };
+  if (media.sequence ?? media.events) {
+    return await decodeSequence(
+      media,
+      recordStream(response.body, media, signal),
+      signal
+    );
   }
 
   let data: unknown;
 
-  if (
-    media.binary === true ||
-    (media.type.includes("*") && isBinaryMediaType(type))
-  ) {
+  if (binaryResponse(media, type)) {
     data = await response.blob();
   } else if (type === multipart) {
     const reader = response.body?.getReader();
