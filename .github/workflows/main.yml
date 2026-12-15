@@ -36,6 +36,8 @@ jobs:
         run: mise run induction
       - if: matrix.node-version == 26
         run: mise run differential
+      - if: matrix.node-version == 26
+        run: mise run sensitivity
       - run: bun run test
         env:
           CI: "true"
