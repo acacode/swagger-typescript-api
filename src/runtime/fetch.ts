@@ -5158,6 +5158,31 @@ function validatedBody(
   };
 }
 
+async function decodeTextResponse(
+  response: Response,
+  media: ResponseMedia,
+  type: string
+): Promise<WireResult["body"]> {
+  const json = isJsonMediaType(type);
+  const header = response.headers.get(contentTypeHeader) ?? media.type;
+  const charset = json ? "utf-8" : mediaParameters(header).get("charset");
+  const bytes = await response.arrayBuffer();
+  let text: string;
+  let data: unknown;
+
+  try {
+    text = new TextDecoder(charset, { fatal: true }).decode(bytes);
+
+    if (json) {
+      data = parseJson(text);
+    }
+  } catch (error) {
+    return { kind: "invalid", cause: error };
+  }
+
+  return json ? validatedBody(media, type, data) : decodeText(text, media);
+}
+
 async function decodeBody(
   response: Response,
   media: ResponseMedia,
@@ -5208,16 +5233,8 @@ async function decodeBody(
     } finally {
       reader?.releaseLock();
     }
-  } else if (isJsonMediaType(type)) {
-    const text = await response.text();
-
-    try {
-      data = parseJson(text);
-    } catch (error) {
-      return { kind: "invalid", cause: error };
-    }
   } else {
-    return decodeText(await response.text(), media);
+    return await decodeTextResponse(response, media, type);
   }
 
   return validatedBody(media, type, data);

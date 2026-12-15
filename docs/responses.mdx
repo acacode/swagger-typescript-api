@@ -51,6 +51,8 @@ In JSON, `int64` integers become `bigint` values. Quoted numbers fail integer va
 
 For a raw binary response such as `application/octet-stream`, the client returns a `Blob`. An array or integer schema alone does not tell the client how to convert those bytes into JSON values. For raw files, `maxLength` counts bytes. The check happens after reading each file, so it does not limit the amount of memory used to download it.
 
+For text responses, the client uses the `charset` from the `Content-Type` response header, even when the declaration is a wildcard such as `text/*`. It defaults to UTF-8. If [`TextDecoder`](https://encoding.spec.whatwg.org/#interface-textdecoder) cannot recognise the encoding or encounters malformed bytes, the client returns an `invalid` body. [JSON uses UTF-8](https://www.rfc-editor.org/rfc/rfc8259.html#section-8.1) even if the header specifies a different `charset`.
+
 When the client reads a response as text, it preserves the original string if the schema accepts it. This applies to `text/plain`, `text/csv`, `application/xml` and other textual media types. With an integer schema, `42` becomes a number. With a boolean schema, `false` becomes a boolean. Values that fail validation produce an `invalid` body.
 
 When multiple media types are declared, the client checks the exact media type first, then a subtype wildcard such as `image/*`, then `*/*`. The matched key is available as `body.contentType` on a decoded body. Use `reply.headers.get("content-type")` to see the original header.
