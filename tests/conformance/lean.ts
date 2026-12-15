@@ -3,7 +3,13 @@ import type * as z from "zod/mini";
 import { execute } from "../e2e/process.ts";
 
 export async function leanExamples<T>(
-  name: "Aliases" | "Composition" | "Progress" | "Scopes" | "Values",
+  name:
+    | "Aliases"
+    | "Composition"
+    | "Integers"
+    | "Progress"
+    | "Scopes"
+    | "Values",
   replay: z.ZodMiniType<T>
 ): Promise<T> {
   const { stdout } = await execute("lean", [
