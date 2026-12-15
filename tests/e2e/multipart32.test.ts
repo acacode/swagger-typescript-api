@@ -999,6 +999,12 @@ const attached = {
   },
 };
 
+const nestedWithId = (boundary: string, id: string) =>
+  frame(
+    `multipart/mixed; boundary=${boundary}`,
+    message(boundary, frame("text/plain", "value", `Content-ID: ${id}\r\n`))
+  );
+
 describe("Ordered MIME headers", () => {
   it("streams byte ranges with a required Content-Range and no whole schema", async () => {
     const media = {
@@ -1083,6 +1089,43 @@ describe("Ordered MIME headers", () => {
       await expect(exchange({})).resolves.toMatchObject({
         body: { kind: "invalid" },
       });
+    }
+  });
+
+  it("keeps header validators local to sibling nested messages", async () => {
+    const prefixEncoding = ["<first>", "<second>"].map((value) => ({
+      contentType: mixed,
+      itemEncoding: {
+        headers: {
+          "Content-ID": {
+            required: true,
+            schema: { type: "string", const: value },
+          },
+        },
+      },
+    }));
+
+    const { exchange, respond } = await client({
+      schema: {
+        type: "array",
+        maxItems: 2,
+        items: { type: "array", items: text },
+      },
+      prefixEncoding,
+    });
+
+    for (const [id, kind] of [
+      ["<second>", "decoded"],
+      ["<first>", "invalid"],
+    ] as const) {
+      respond(
+        message(
+          "inner",
+          nestedWithId("one", "<first>"),
+          nestedWithId("two", id)
+        )
+      );
+      await expect(exchange({})).resolves.toMatchObject({ body: { kind } });
     }
   });
 
