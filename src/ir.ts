@@ -84,6 +84,7 @@ export interface Operation {
   deprecated: boolean;
   extensions: OperationView["extensions"];
   server?: string;
+  serverName?: string;
   parameters: Parameter[];
   body?: { required: boolean; content: Media[]; description?: string };
   responses: ResponseInfo[];
@@ -92,6 +93,7 @@ export interface Operation {
 
 export interface ApiModel {
   graph: Graph;
+  tagDefinitions: OperationView["tagDefinitions"];
   schemas: Map<string, NodeRef>;
   operations: Operation[];
 }

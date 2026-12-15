@@ -53,7 +53,17 @@ export type ExtensionValue =
   | readonly ExtensionValue[]
   | { readonly [key: string]: ExtensionValue };
 
+export interface TagView {
+  readonly name: string;
+  readonly parent?: string;
+  readonly kind?: string;
+  readonly summary?: string;
+  readonly description?: string;
+}
+
 export interface OperationView {
+  readonly serverName?: string;
+  readonly tagDefinitions: Readonly<Record<string, TagView>>;
   readonly source: SourceLocation;
   /** Fixed field name or the original, case-sensitive additional method. */
   readonly method: string;
@@ -96,6 +106,7 @@ export type ScalarMapping =
 
 /** @public */
 export interface ProgramView {
+  readonly tagDefinitions: OperationView["tagDefinitions"];
   readonly operations: readonly OperationView[];
   readonly names: readonly string[];
   readonly files: readonly GeneratedFile[];

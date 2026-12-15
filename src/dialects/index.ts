@@ -18,6 +18,7 @@ import { description, responses } from "./content.ts";
 import { additionalMethodError } from "./methods.ts";
 import { inputs } from "./parameters.ts";
 import { fields, supportsMethod } from "./positions.ts";
+import { tagDefinitions } from "./tags.ts";
 
 const securityRequirements = z.array(entriesOf(z.array(z.string())));
 
@@ -107,7 +108,7 @@ const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
     }
 
     const node = graph.child(origin, "servers", 0);
-    const { url } = fields(node);
+    const { url, name } = fields(node);
 
     if (!isString(url)) {
       return {};
@@ -127,11 +128,12 @@ const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
       return fallback.value;
     });
 
-    if (URL.canParse(server)) {
-      return { server };
-    }
-
-    return { server: remoteServer(server, node) ?? server };
+    return {
+      server: URL.canParse(server)
+        ? server
+        : (remoteServer(server, node) ?? server),
+      ...(graph.dialect.extended && isString(name) && { serverName: name }),
+    };
   }
 
   const server = remoteServer("/", graph.root);
@@ -370,5 +372,5 @@ export const normalise = (graph: Graph, report: Report): ApiModel => {
     operations.push(...operationsFor(graph, path, entry, extensions, report));
   }
 
-  return { graph, schemas, operations };
+  return { graph, schemas, operations, tagDefinitions: tagDefinitions(graph) };
 };
