@@ -19,6 +19,7 @@ import {
 // Keep the existing comparison counts as a floor even as models change.
 const comparisonCounts = new Map([
   ["binary", 14],
+  ["equivalence", 2],
   ["exchange", 4],
   ["linebreaks", 12],
   ["multipart", 2],
