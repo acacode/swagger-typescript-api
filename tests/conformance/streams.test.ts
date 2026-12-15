@@ -14,6 +14,7 @@ import type {
 } from "../../src/runtime/types.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 
@@ -97,7 +98,18 @@ type Phase = "Unread" | "Pending" | "Collecting";
 
 type Stop = "Return" | "Abort" | "Disconnect" | "Malformed";
 
-async function observe(read: Read, bad: string, phase: Phase, stop: Stop) {
+async function observe(
+  read: Read,
+  { type, bad }: (typeof formats)[number],
+  phase: Phase,
+  stop: Stop
+) {
+  const malformed = validationIssues({
+    code: "invalid_value",
+    values: ["ok"],
+    path: type === events ? ["data"] : [],
+  });
+
   const abort = new AbortController();
   const cause = new TypeError("Connection lost");
   const cancel = vi.fn<() => void>();
@@ -131,7 +143,7 @@ async function observe(read: Read, bad: string, phase: Phase, stop: Stop) {
         body.cause,
         "Transport failure reported as invalid input"
       ).not.toBe(cause);
-      assert.instanceOf(body.cause, z.core.$ZodError);
+      malformed(body);
 
       return "Invalid";
     }
@@ -166,6 +178,7 @@ async function observe(read: Read, bad: string, phase: Phase, stop: Stop) {
     } else if (abort.signal.aborted && error === abort.signal.reason) {
       outcome = "Aborted";
     } else if (error instanceof z.core.$ZodError) {
+      malformed({ cause: error });
       outcome = "Thrown";
     } else {
       throw error;
@@ -185,47 +198,45 @@ async function observe(read: Read, bad: string, phase: Phase, stop: Stop) {
 const initial = { input: "None", result: "Idle", cancelled: false };
 
 describe("Response stream lifetime", () => {
-  it.each(formats)(
-    "classifies each termination of $type",
-    async ({ type, bad }) => {
-      const streaming = await client(type, false, false);
-      const batch = await client(type, false, true);
+  it.each(formats)("classifies each termination of $type", async (format) => {
+    const { type } = format;
+    const streaming = await client(type, false, false);
+    const batch = await client(type, false, true);
 
-      const trace: Observation[] = [
-        { action: "init", args: [], state: initial },
-      ];
+    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
-      const cases = [
-        ["Unread", ["Return", "Abort"]],
-        ["Pending", ["Return", "Abort", "Disconnect", "Malformed"]],
-        ["Collecting", ["Abort", "Disconnect", "Malformed"]],
-      ] as const;
+    const cases = [
+      ["Unread", ["Return", "Abort"]],
+      ["Pending", ["Return", "Abort", "Disconnect", "Malformed"]],
+      ["Collecting", ["Abort", "Disconnect", "Malformed"]],
+    ] as const;
 
-      for (const [phase, stops] of cases) {
-        for (const stop of stops) {
-          const state = await observe(
-            phase === "Collecting" ? batch : streaming,
-            bad,
-            phase,
-            stop
-          );
+    for (const [phase, stops] of cases) {
+      for (const stop of stops) {
+        const state = await observe(
+          phase === "Collecting" ? batch : streaming,
+          format,
+          phase,
+          stop
+        );
 
-          trace.push(
-            { action: "finish", args: [{ phase, stop }], state },
-            { action: "reset", args: [], state: initial }
-          );
-        }
+        trace.push(
+          { action: "finish", args: [{ phase, stop }], state },
+          { action: "reset", args: [], state: initial }
+        );
       }
-
-      await expect(checkAllTransitions("streams", trace)).resolves.toBe(18);
     }
-  );
+
+    await expect(checkAllTransitions("streams", trace)).resolves.toBe(18);
+  });
 
   it.each(["Unread", "Pending"] as const)(
     "interrupts %s pre-3.2 event streams",
     async (phase) => {
       const read = await client(events, true, false);
-      await expect(observe(read, "", phase, "Return")).resolves.toMatchObject({
+      await expect(
+        observe(read, { type: events, bad: "" }, phase, "Return")
+      ).resolves.toMatchObject({
         result: "Done",
         cancelled: true,
       });
