@@ -5,11 +5,11 @@ description: Check JSON Schema validation, OpenAPI parameters, multipart message
 
 # Client conformance
 
-Last checked against `fc86745219723d7ccdea09c4180f2148c5cc8caa`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
+Last checked against `97a1979453e3aece53392aed8229c13e5d21881c`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff fc86745219723d7ccdea09c4180f2148c5cc8caa -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
+git diff 97a1979453e3aece53392aed8229c13e5d21881c -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
 ```
 
 ## Find the relevant property
@@ -18,6 +18,7 @@ Use the [model inventory](../../../tests/README.md#check-conformance) for input 
 
 | Models | Code to compare | What a failure can mean |
 | --- | --- | --- |
+| All models | `tests/conformance/trace.test.ts` checks each model and its witness inventory separately. | A skipped witness test means `STA_SPOCK_INVENTORY` was unset. A missing model in a supplied inventory fails the test. |
 | `objects` | `TypeTranslator.translate` in `src/compiler/translate.ts`, `compilePatterns` and `remainingProperties` in `src/compiler/containers.ts`, `objectValidator` in `src/compiler/validators.ts` and `objectSchema`, `patternProperties`, `anyOfSchema` and `unevaluatedProperties` in `src/runtime/validation.ts` | A missing key passes as required, an overlapping rule is lost or a failed branch or previous parse marks a key as evaluated. |
 | `sources`, `styles`, `collections` | `dialectTables` in `src/assets.ts`, `isParameterStyle` in `src/dialects/positions.ts`, `merged`, `checkDeclaration` and `swaggerStyle` in `src/dialects/parameters.ts`, `supportsQueryStyle` in `src/dialects/encoding.ts` | The client accepts an invalid declaration, loses an override, allows an empty Swagger value or ignores an inner collection delimiter. |
 | `parameters`, `headers`, `members`, `escaping`, `items` | `expandField`, `parameterFields`, `simpleParameter`, `invalidHeaderValue`, `namedParameters`, `appendQuery`, `encodeCookie` and `applyCookies` in `src/runtime/parameters.ts` | A name, separator, escape, blank item or repeated cookie changes. Fetch strips a header value. A gap or an iterator supplies a different value from the one validated. |
