@@ -404,7 +404,7 @@ function checked(
 
   if (constraint.kind === "binary") {
     // Read the intrinsic size even when a Blob subclass overrides the getter.
-    return `${emit(type)}.check(z.refine(value => !(value instanceof Blob) || globalThis.Reflect.get(Blob.prototype, "size", value) <= ${constraint.max}))`;
+    return `${emit(type)}.check(z.refine((value: unknown) => !(value instanceof Blob) || globalThis.Reflect.get(Blob.prototype, "size", value) <= ${constraint.max}))`;
   }
 
   if (constraint.kind === "array") {
@@ -668,7 +668,7 @@ export function emitValidators(
   const unique = allocate([...reserved, ...models.keys()]);
 
   const entries = new Map<TypeExpr | TypeBinding, Entry>();
-  const enums = new Set<string>();
+  const enums: string[] = [];
 
   // The same bound model shares a validator across input and output.
   function resolve(expr: TypeExpr, direction: Direction) {
@@ -790,9 +790,9 @@ export function emitValidators(
       const model = target.declaration[direction];
 
       if (isEnumeration(model)) {
-        enums.add(target.identifier);
-
-        code = enumValidator(model, target.identifier, int64);
+        const alias = unique(`enum${enums.length}`);
+        enums.push(`${target.identifier} as ${alias}`);
+        code = enumValidator(model, alias, int64);
       } else {
         code = schema(model, context);
       }
@@ -813,8 +813,8 @@ export function emitValidators(
 
   const imports: string[] = [];
 
-  if (enums.size) {
-    imports.push(`import { ${[...enums].join(", ")} } from "./contracts.ts";`);
+  if (enums.length) {
+    imports.push(`import { ${enums.join(", ")} } from "./contracts.ts";`);
   }
 
   for (const feature of features) {

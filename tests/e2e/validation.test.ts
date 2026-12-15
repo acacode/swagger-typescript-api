@@ -288,8 +288,11 @@ describe("client validation", () => {
 
     const runtime = contents(result, "runtime.ts");
 
-    expect(runtime.match(/z\.enum\(Status\)/gu)).toHaveLength(1);
-    expect(runtime.match(/z\.enum\(PetRankEnum\)/gu)).toHaveLength(1);
+    for (const name of ["Status", "PetRankEnum"]) {
+      const alias = new RegExp(`\\b${name} as (\\w+)`, "u").exec(runtime)?.[1];
+      expect(alias).toBeDefined();
+      expect(runtime.split(`z.enum(${alias})`)).toHaveLength(2);
+    }
   });
 
   it("validates named and nullable inline enums in both directions", async () => {
