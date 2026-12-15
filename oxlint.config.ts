@@ -12,6 +12,7 @@ export default defineConfig({
   ignorePatterns: [
     ...(core.ignorePatterns ?? []),
     "vendor/json-schema-test-suite/**",
+    "vendor/spock/**",
   ],
   jsPlugins: [...(jsPlugins.jsPlugins ?? []), ...(antiSlop.jsPlugins ?? [])],
   options: { typeAware: true },
