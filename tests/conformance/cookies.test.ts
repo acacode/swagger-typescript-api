@@ -23,6 +23,7 @@ const operations = {
   escaped: [tag],
   expanded: [{ ...form, allowReserved: true }],
   literal: [raw],
+  repeated: [{ ...tags, style: "cookie" }],
   keys: [data],
   literalKeys: [literal],
   optional: [tags],
@@ -77,6 +78,7 @@ const failures = new Map([
   ["Invalid cookie parameter tag", "Validation"],
   ["Cannot encode cookie parameter tag", "BadValue"],
   ["Cannot encode cookie parameter a=b", "BadKey"],
+  ['Cannot encode cookie parameter "a"', "BadQuotedKey"],
   ["Cannot encode cookie parameter session", "BadAuth"],
   ["Provide applyCookies to send cookie parameters", "NoHook"],
 ]);
@@ -106,6 +108,18 @@ const samples = {
   Triples: ["%2f%zz", "%252f%25zz"],
   Space: [" ", "%20"],
   Quote: ['"', "%22"],
+  Quoted: ['"abc"', "%22abc%22"],
+  QuotedBlank: ['""', "%22%22"],
+  Opening: ['"abc', "%22abc"],
+  Closing: ['abc"', "abc%22"],
+  Internal: ['"a"b"', "%22a%22b%22"],
+  QuotedComma: ['"a,b"', "%22a%2Cb%22"],
+  QuotedSemicolon: ['"a;b"', "%22a%3Bb%22"],
+  QuotedSpace: ['"a b"', "%22a%20b%22"],
+  QuotedBackslash: ['"a\\b"', "%22a%5Cb%22"],
+  QuotedEscape: ['"a\\"b"', "%22a%5C%22b%22"],
+  QuotedLine: ['"a\nb"', "%22a%0Ab%22"],
+  QuotedUtf8: ['"雪"', "%22%E9%9B%AA%22"],
   Comma: [",", "%2C"],
   Semicolon: [";", "%3B"],
   Backslash: ["\\", "%5C"],
@@ -158,7 +172,9 @@ async function scalars(record: RecordStep, send: SendParameter, mode: string) {
 const deliveries = [
   ["Unset", undefined, undefined],
   ["Original", "tag=", { tag: "" }],
+  ["QuotedList", `tag=""; tag="a%2Cb"; tag='`, { tag: ['""', '"a%2Cb"', "'"] }],
   ["EncodedKey", "a%3Db=x", { "a%3Db": "x" }],
+  ["EncodedQuotedKey", "%22a%22=x", { "%22a%22": "x" }],
   ["Changed", "tag=%E9%9B%AA; tag=a%2Cb", { tag: ["%E9%9B%AA", "a%2Cb"] }],
   [
     "Ordered",
@@ -213,6 +229,7 @@ async function ordered(record: RecordStep, send: SendParameter) {
     Unchanged: {},
     Replace: { cookies: { tag: "secret", session: "s" } },
     Unsafe: { cookies: { session: "bad;" } },
+    UnsafeQuoted: { cookies: { session: '"bad;"' } },
   };
 
   for (const [scheme, credentials] of Object.entries(schemes)) {
@@ -244,16 +261,26 @@ describe("Cookie delivery", () => {
     await ordered(record, send);
 
     for (const isRaw of [false, true]) {
-      const field = { cookies: { data: { "a=b": "x" } } };
+      for (const quoted of [false, true]) {
+        const name = quoted ? '"a"' : "a=b";
+        const field = { cookies: { data: { [name]: "x" } } };
 
-      const key = await send(isRaw ? "literalKeys" : "keys", field, {
-        apply: true,
-      });
+        const key = await send(isRaw ? "literalKeys" : "keys", field, {
+          apply: true,
+        });
 
-      observe(record, { Key: isRaw }, key);
+        observe(record, { Key: [isRaw, quoted] }, key);
+      }
     }
 
     for (const valid of [false, true]) {
+      const repeated = { tag: ['""', '"a%2Cb"', valid ? "'" : '"a,b"'] };
+      observe(
+        record,
+        { Repeated: valid },
+        await send("repeated", { cookies: repeated }, { apply: true })
+      );
+
       const cookies = { tag: changingTags(valid) };
       observe(
         record,
@@ -262,6 +289,6 @@ describe("Cookie delivery", () => {
       );
     }
 
-    await expect(checkAllTransitions("cookies", trace)).resolves.toBe(160);
+    await expect(checkAllTransitions("cookies", trace)).resolves.toBe(268);
   });
 });

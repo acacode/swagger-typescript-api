@@ -1,4 +1,4 @@
-// OAS 3.2.1 Parameter Object, Style Values and RFC 6265 §4.1.1.
+// OAS 3.2.1 Parameter Object, Style Values and RFC 6265 §§4.1.1, 4.2.1.
 // In 3.1 the application receives grouped values and owns all serialisation.
 type Style =
     | Legacy
@@ -22,6 +22,18 @@ type Sample =
     | Triples
     | Space
     | Quote
+    | Quoted
+    | QuotedBlank
+    | Opening
+    | Closing
+    | Internal
+    | QuotedComma
+    | QuotedSemicolon
+    | QuotedSpace
+    | QuotedBackslash
+    | QuotedEscape
+    | QuotedLine
+    | QuotedUtf8
     | Comma
     | Semicolon
     | Backslash
@@ -39,12 +51,14 @@ type Credentials =
     | Unchanged
     | Replace
     | Unsafe
+    | UnsafeQuoted
 
 type Input =
     | Declare(Style, Flag)
     | OldStyle
     | Scalar(Mode, Sample)
-    | Key(Bool)
+    | Repeated(Bool)
+    | Key(Bool, Bool)
     | Presence(Bool, Supply, Bool)
     | Order(Credentials, Bool)
     | Project(Bool)
@@ -60,7 +74,9 @@ type Wire =
     | Original
     | Percent
     | Mixed
+    | QuotedList
     | EncodedKey
+    | EncodedQuotedKey
     | Ordered
     | Override
     | Changed
@@ -71,6 +87,7 @@ type Failure =
     | Unicode
     | BadValue
     | BadKey
+    | BadQuotedKey
     | BadAuth
     | NoHook
 
@@ -99,7 +116,7 @@ impl Sample {
         } else {
             match mode {
                 Grouped => Sent(Group),
-                Literal => if self in {Blank, Symbols, Triples} {
+                Literal => if self in {Blank, Symbols, Triples, Quoted, QuotedBlank} {
                     Sent(Original)
                 } else {
                     Rejected(BadValue)
@@ -127,7 +144,12 @@ impl Input {
             },
             OldStyle => Diagnostic(StyleKey),
             Scalar(mode, sample) => sample.scalar(mode),
-            Key(raw) => if raw { Rejected(BadKey) } else { Sent(EncodedKey) },
+            Repeated(valid) => if valid { Sent(QuotedList) } else { Rejected(BadValue) },
+            Key(raw, quoted) => if raw {
+                Rejected(if quoted { BadQuotedKey } else { BadKey })
+            } else {
+                Sent(if quoted { EncodedQuotedKey } else { EncodedKey })
+            },
             Presence(required, supply, hook) => if supply == EmptyString {
                 if hook { Sent(Original) } else { Rejected(NoHook) }
             } else if required {
@@ -140,7 +162,7 @@ impl Input {
                 match credentials {
                     Unchanged => Sent(Ordered),
                     Replace => Sent(Override),
-                    Unsafe => Rejected(BadAuth),
+                    Unsafe | UnsafeQuoted => Rejected(BadAuth),
                 }
             } else {
                 Rejected(NoHook)
@@ -193,6 +215,16 @@ impl State {
                     let forbidden = sample in {
                         Space,
                         Quote,
+                        Opening,
+                        Closing,
+                        Internal,
+                        QuotedComma,
+                        QuotedSemicolon,
+                        QuotedSpace,
+                        QuotedBackslash,
+                        QuotedEscape,
+                        QuotedLine,
+                        QuotedUtf8,
                         Comma,
                         Semicolon,
                         Backslash,
@@ -205,6 +237,10 @@ impl State {
                     && !(sample == Surrogate && mode in {Escaped, Expanded});
                     (self.hooks == [Authorize, Cookies, Fetch]) == allowed
                     && (self.hooks == []) == !allowed
+                    && (
+                        !(sample in {Quoted, QuotedBlank})
+                        || (self.result == Sent(Original)) == (mode == Literal)
+                    )
                     && match self.result {
                         Sent(Group) => mode == Grouped,
                         Sent(Original) => !forbidden && allowed && mode != Grouped,
@@ -231,7 +267,14 @@ impl State {
                         && (self.hooks == [Authorize, Fetch]) == (!required && !present)
                         && (self.hooks == []) == (required && !present)
                     },
-                    Order(credentials, hook) => delivered == (hook && credentials != Unsafe)
+                    Key(raw, quoted) => delivered == !raw
+                    && (self.result == Sent(EncodedQuotedKey)) == (!raw && quoted),
+                    Repeated(valid) => delivered == valid
+                    && (self.result == Sent(QuotedList)) == valid,
+                    Order(credentials, hook) => delivered == (
+                        hook
+                        && credentials in {Unchanged, Replace}
+                    )
                     && (self.result == Sent(Override)) == (hook && credentials == Replace),
                     Project(valid) => delivered == valid,
                     _ => true,
