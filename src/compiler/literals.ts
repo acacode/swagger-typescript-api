@@ -1,5 +1,6 @@
 import * as z from "zod/mini";
 
+import { schemaLayers } from "../dialects/positions.ts";
 import { schemaPredicate } from "../dialects/predicate.ts";
 import type { Predicate } from "../dialects/predicate.ts";
 import {
@@ -11,10 +12,16 @@ import {
 } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
-import { containerHint, usesInt64 } from "./composition.ts";
+import {
+  containerHint,
+  usesInt64,
+  int64Type,
+  literalChildren,
+} from "./composition.ts";
 import { scalarPredicate } from "./constraints.ts";
+import type { TranslationContext } from "./containers.ts";
 import { checkSchemaDepth, constraintTarget } from "./limits.ts";
-import type { Member } from "./types.ts";
+import type { Member, LiteralInt64 } from "./types.ts";
 import { getString } from "./types.ts";
 
 export const legacyNullable = (graph: Graph, schema: Raw): boolean =>
@@ -303,6 +310,16 @@ function predicate(
   );
 }
 
+function checkInt64(node: NodeRef, value: number) {
+  if (!Number.isSafeInteger(value)) {
+    throw new GenerationError(
+      "INPUT_SCHEMA",
+      "An int64 constant or enum member cannot be represented exactly as a JavaScript number.",
+      node.location
+    );
+  }
+}
+
 export const finite = (
   graph: Graph,
   node: NodeRef,
@@ -333,14 +350,7 @@ export const finite = (
   if (int64 || usesInt64(graph, node)) {
     for (const member of allowed) {
       if (isNumber(member.value)) {
-        if (!Number.isSafeInteger(member.value)) {
-          throw new GenerationError(
-            "INPUT_SCHEMA",
-            "An int64 constant or enum member cannot be represented exactly as a JavaScript number.",
-            node.location
-          );
-        }
-
+        checkInt64(node, member.value);
         member.int64 = true;
       }
     }
@@ -348,3 +358,71 @@ export const finite = (
 
   return allowed;
 };
+
+export function projectLiteral(
+  { graph, node, rules }: TranslationContext,
+  value: JsonValue
+) {
+  function project(
+    item: JsonValue,
+    required: NodeRef[],
+    possible: NodeRef[],
+    depth: number
+  ): LiteralInt64 | undefined {
+    checkSchemaDepth(node, depth);
+
+    if (isNumber(item)) {
+      const exact = int64Type(schemaLayers(graph, required, "unconditional"));
+
+      if (
+        !exact &&
+        ![...schemaLayers(graph, possible, "declarations")].some(
+          ({ node: option }) => usesInt64(graph, option)
+        )
+      ) {
+        return undefined;
+      }
+
+      if (!Number.isInteger(item)) {
+        return undefined;
+      }
+
+      checkInt64(node, item);
+
+      return exact ? true : "conditional";
+    }
+
+    if (!(Array.isArray(item) || isRecord(item))) {
+      return undefined;
+    }
+
+    const definite = literalChildren(graph, required, item, "unconditional");
+    const options = literalChildren(graph, possible, item, "declarations");
+    const entries: [string, LiteralInt64][] = [];
+
+    for (const [name, child] of Object.entries(item)) {
+      const children = options.get(name);
+
+      if (!children || children.length === 0) {
+        continue;
+      }
+
+      const projected = project(
+        child,
+        definite.get(name) ?? [],
+        children,
+        depth + 1
+      );
+
+      if (projected !== undefined) {
+        entries.push([name, projected]);
+      }
+    }
+
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  }
+
+  const roots = rules?.literalRoots ?? [node];
+
+  return project(value, roots, roots, 0);
+}
