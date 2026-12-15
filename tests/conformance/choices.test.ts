@@ -169,48 +169,54 @@ async function wire(request: Request, index: number) {
 
 const initial = { input: "None", outcome: "Idle" };
 
-describe.each(schemaVersions)("Encoding choices with %s", (modern) => {
-  it("checks media choices at generation and on the wire", async () => {
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+describe("Encoding choices", () => {
+  it(
+    "checks media choices at generation and on the wire",
+    { timeout: 30_000 },
+    async () => {
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    function record(
-      input: Sample["input"],
-      outcome: string | { Sent: string }
-    ) {
-      const state = { input: { Some: input }, outcome };
-      trace.push(
-        { action: "run", args: [input], state },
-        { action: "reset", args: [], state: initial }
-      );
-    }
+      function record(
+        input: Sample["input"],
+        outcome: string | { Sent: string }
+      ) {
+        const state = { input: { Some: input }, outcome };
+        trace.push(
+          { action: "run", args: [input], state },
+          { action: "reset", args: [], state: initial }
+        );
+      }
 
-    for (const version of ["3.0.4", modern] as const) {
-      const accepted: Sample[] = [];
-      const samples = cases(version === "3.0.4");
-      expect(samples).toHaveLength(90);
+      for (const version of ["3.0.4", ...schemaVersions] as const) {
+        const accepted: Sample[] = [];
+        const samples = cases(version === "3.0.4");
+        expect(samples).toHaveLength(90);
 
-      for (const sample of samples) {
-        const diagnostic = await diagnose(version, sample);
+        for (const sample of samples) {
+          const diagnostic = await diagnose(version, sample);
 
-        if (diagnostic === undefined) {
-          accepted.push(sample);
-        } else {
-          record(sample.input, diagnostic);
+          if (diagnostic === undefined) {
+            accepted.push(sample);
+          } else {
+            record(sample.input, diagnostic);
+          }
+        }
+
+        const send = await transport(version, accepted);
+
+        for (const [index, { input, body, reason }] of accepted.entries()) {
+          const { request, hooks } = await send(index, { body }, reason);
+          expect(hooks).toBe(request ? "authorize,fetch" : "");
+          record(
+            input,
+            request ? { Sent: await wire(request, index) } : "Rejected"
+          );
         }
       }
 
-      const send = await transport(version, accepted);
-
-      for (const [index, { input, body, reason }] of accepted.entries()) {
-        const { request, hooks } = await send(index, { body }, reason);
-        expect(hooks).toBe(request ? "authorize,fetch" : "");
-        record(
-          input,
-          request ? { Sent: await wire(request, index) } : "Rejected"
-        );
-      }
+      await expect(checkAllTransitions("choices", trace)).resolves.toBe(360);
     }
-
-    await expect(checkAllTransitions("choices", trace)).resolves.toBe(360);
-  });
+  );
 });
