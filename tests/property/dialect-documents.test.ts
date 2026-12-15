@@ -9,6 +9,7 @@ import openapi32 from "../../vendor/openapi/3.2.json" with { type: "json" };
 import { profiles, rowsDocument } from "../conformance/equivalence.ts";
 import { doc } from "../support.ts";
 import { useJsonSchemaRs, validateBatch } from "./jsonschema-rs.ts";
+import { validateBase } from "./schema-base.ts";
 
 const schemas = [
   [profiles.Swagger, swagger, "4"],
@@ -98,6 +99,22 @@ describe("OpenAPI 3.2 declaration rules", () => {
 });
 
 describe.runIf(useJsonSchemaRs)("Published document schemas", () => {
+  it.each([
+    [profiles.OpenAPI31, "3.1"],
+    [profiles.OpenAPI320, "3.2"],
+    [profiles.OpenAPI321, "3.2"],
+  ] as const)(
+    "checks the embedded Schema Objects for %s",
+    async (openapi, version) => {
+      await expect(
+        validateBase(version, [
+          rowsDocument(openapi),
+          rowsDocument(openapi, true),
+        ])
+      ).resolves.toStrictEqual([true, true]);
+    }
+  );
+
   it.each(schemas)(
     "checks operation and path parameters for %s",
     async (version, schema, draft) => {
@@ -150,9 +167,14 @@ describe.runIf(useJsonSchemaRs)("Published document schemas", () => {
   ])(
     "checks the structural rule for $name",
     async ({ good, bad, structurallyValid }) => {
-      await expect(
-        validateBatch(openapi32, [good, bad])
-      ).resolves.toStrictEqual([true, structurallyValid]);
+      const documents = [good, bad];
+      const expected = [true, structurallyValid];
+      await expect(validateBatch(openapi32, documents)).resolves.toStrictEqual(
+        expected
+      );
+      await expect(validateBase("3.2", documents)).resolves.toStrictEqual(
+        expected
+      );
     }
   );
 });
