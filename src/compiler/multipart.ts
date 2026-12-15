@@ -794,7 +794,20 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     return { id, ...descriptor };
   }
 
-  function addForm(media: Media, root: NodeRef, request: boolean) {
+  type Nest = (
+    options: Extract<Encoding, { nested: NodeRef }>,
+    roots: NodeRef[],
+    wire: FormWire,
+    enclosing: Layer[]
+  ) => Part;
+
+  function addForm(
+    media: Media,
+    root: NodeRef,
+    request: boolean,
+    depth: number,
+    nestedPart: Nest
+  ) {
     const declarations = fieldLayers(graph, [root]);
     const { encoding } = media;
     const encodings = new Map<string, Encoding>();
@@ -831,6 +844,9 @@ export function translateMultipart({ graph, operations }: ApiModel) {
 
     const projected = new Set<string>();
 
+    const needsJson = (type: ReturnType<typeof fieldType>) =>
+      (type === "array" && !graph.dialect.extended) || type === "null";
+
     function field(
       wire: FormWire,
       roots: NodeRef[],
@@ -849,6 +865,15 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       if (repeated) {
         fieldType(fieldsOfValue);
         requireTyped(wire, roots);
+      }
+
+      if (options && "nested" in options) {
+        const part = nestedPart(options, values, wire, [
+          ...declarations,
+          ...fieldsOfValue,
+        ]);
+
+        return repeated ? { ...part, repeated } : part;
       }
 
       const type = partType(graph, items, options);
@@ -883,11 +908,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
 
       const result = encoded(options, part);
 
-      if (
-        request &&
-        (type === "array" || type === "null") &&
-        result.contentTypes === undefined
-      ) {
+      if (request && needsJson(type) && result.contentTypes === undefined) {
         invalid(
           source,
           "Declare application/json for a null-only field or a nested array."
@@ -897,7 +918,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       return result;
     }
 
-    const scoped = request && graph.dialect.jsonSchema2020;
+    const scoped = request && graph.dialect.jsonSchema2020 && depth === 0;
     const shared = scoped && canShareField(graph, declarations);
     const fallbacks: (MultipartDescriptor & { id: string })[] = [];
 
@@ -974,12 +995,9 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     );
 
     variants.push(...fallbacks);
-    wires.set(media, rootWire);
 
     if (!variants.length) {
-      descriptors.set(media, base);
-
-      return;
+      return { descriptor: base, wire: rootWire };
     }
 
     // A referenced form can also be used as JSON. Only the form validator
@@ -1015,10 +1033,13 @@ export function translateMultipart({ graph, operations }: ApiModel) {
         : descriptor;
     }
 
-    descriptors.set(media, {
-      ...applyEncodings(base),
-      branches: variants.map(applyEncodings),
-    });
+    return {
+      descriptor: {
+        ...applyEncodings(base),
+        branches: variants.map(applyEncodings),
+      },
+      wire: rootWire,
+    };
   }
 
   function formItem(declarations: FieldLayer[], source: NodeRef) {
@@ -1054,7 +1075,8 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     media: Media,
     entry: NodeRef,
     layers: FieldLayer[],
-    wire: FormWire
+    wire: FormWire,
+    nestedPart: Nest
   ): MultipartSequence {
     const form = mediaType(media.type) === "multipart/form-data";
     const { prefixEncoding, encoding } = fields(entry);
@@ -1133,6 +1155,15 @@ export function translateMultipart({ graph, operations }: ApiModel) {
         }
       }
 
+      if (options && "nested" in options) {
+        const part = nestedPart(options, roots, wire, [
+          ...layers,
+          ...declarations,
+        ]);
+
+        return name === undefined ? part : { ...part, name };
+      }
+
       const items = form ? fieldLayers(graph, roots) : declarations;
       const type = partType(graph, items, options);
       const kind = representation(graph, items, type, source);
@@ -1155,7 +1186,72 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     return { prefix, ...(count < max && { tail: position(count) }) };
   }
 
-  function add(media: Media, request: boolean) {
+  function compileMessage(
+    media: Media,
+    request: boolean,
+    depth: number
+  ):
+    | { wire: FormWire; descriptor: MultipartDescriptor | MultipartSequence }
+    | undefined {
+    function nestedPart(
+      options: Extract<Encoding, { nested: NodeRef }>,
+      roots: NodeRef[],
+      wire: FormWire,
+      enclosing: Layer[]
+    ): Part {
+      const { nested: entry } = options;
+
+      if (depth >= 8) {
+        invalid(
+          entry,
+          "Multipart encodings support up to eight nested messages."
+        );
+      }
+
+      const candidates = roots.filter(
+        (node) => node.value !== undefined && !acceptsAll(node.value)
+      );
+
+      const [schema] = candidates;
+
+      if (!schema || candidates.length > 1) {
+        invalid(
+          entry,
+          "A nested multipart message needs a single object or array schema."
+        );
+      }
+
+      const type = options.contentType;
+
+      const nested = compileMessage(
+        {
+          type,
+          multipart: entry,
+          schema,
+          encoding: graph.child(entry, "encoding"),
+        },
+        request,
+        depth + 1
+      );
+
+      if (!nested) {
+        invalid(entry, "Expected a nested multipart message.");
+      }
+
+      for (const { node } of enclosing) {
+        wire.projected.add(node.id);
+      }
+
+      wire.inherited.push(JSON.stringify([schema.id, entry.id]));
+      wire.children.set(schema.id, nested.wire);
+
+      return {
+        kind: "multipart",
+        nested: nested.descriptor,
+        contentTypes: [type],
+      };
+    }
+
     const { schema, multipart } = media;
     const form = mediaType(media.type) === "multipart/form-data";
 
@@ -1174,11 +1270,16 @@ export function translateMultipart({ graph, operations }: ApiModel) {
         const wire = formWire(new Set());
         wire.kind = "part";
         wire.defaults = multipart.id;
-        descriptors.set(media, orderedParts(media, multipart, layers, wire));
-        wires.set(media, wire);
-        usesMultipartParser ||= !request;
 
-        return;
+        const descriptor = orderedParts(
+          media,
+          multipart,
+          layers,
+          wire,
+          nestedPart
+        );
+
+        return { wire, descriptor };
       }
 
       for (const key of ["prefixEncoding", "itemEncoding"]) {
@@ -1191,8 +1292,17 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       }
     }
 
-    if (form && schema) {
-      addForm(media, schema, request);
+    return form && schema
+      ? addForm(media, schema, request, depth, nestedPart)
+      : undefined;
+  }
+
+  function add(media: Media, request: boolean) {
+    const result = compileMessage(media, request, 0);
+
+    if (result) {
+      wires.set(media, result.wire);
+      descriptors.set(media, result.descriptor);
       usesMultipartParser ||= !request;
     }
   }

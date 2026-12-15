@@ -15,7 +15,7 @@ import {
   isJsonMediaType,
   mediaType,
 } from "../runtime/fetch.ts";
-import { formEncodings } from "./encoding.ts";
+import { encodingMode, formEncodings } from "./encoding.ts";
 import { fields, isResponseKey, schemaLayers } from "./positions.ts";
 import { conditionalBranches, jsonKeywords } from "./predicate.ts";
 
@@ -306,11 +306,7 @@ function sequenceFields(graph: Graph, entry: NodeRef, mime: string) {
 
   const itemSchema = graph.child(entry, "itemSchema");
 
-  if (
-    itemSchema.value !== undefined &&
-    !sequence &&
-    !mime.startsWith("multipart/")
-  ) {
+  if (itemSchema.value !== undefined && !sequence) {
     throw new GenerationError(
       "INPUT_ITEM_SCHEMA",
       `Cannot apply itemSchema to ${mime}. Choose a supported sequential media type.`,
@@ -332,37 +328,18 @@ function multipartContent(
 ): Media {
   const schema = graph.child(entry, "schema");
   const itemSchema = graph.child(entry, "itemSchema");
-  const { encoding, prefixEncoding, itemEncoding } = fields(entry);
-
-  const positional =
-    prefixEncoding === undefined ? "itemEncoding" : "prefixEncoding";
-
-  if (
-    encoding !== undefined &&
-    (prefixEncoding !== undefined || itemEncoding !== undefined)
-  ) {
-    throw new GenerationError(
-      "INPUT_MULTIPART",
-      "Use either named or positional multipart encodings.",
-      graph.child(entry, positional).location
-    );
-  }
+  const explicit = encodingMode(graph, entry);
 
   if (
     schema.value === undefined &&
     itemSchema.value === undefined &&
     mediaType(type) === "multipart/form-data"
   ) {
-    if (
-      request ||
-      encoding !== undefined ||
-      prefixEncoding !== undefined ||
-      itemEncoding !== undefined
-    ) {
+    if (request || explicit) {
       throw new GenerationError(
         "INPUT_MULTIPART",
         "Declare a schema or itemSchema for multipart form data.",
-        entry.location
+        (explicit ?? entry).location
       );
     }
 

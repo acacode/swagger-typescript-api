@@ -379,6 +379,46 @@ function styledPart(
   return { ...part, style, explode };
 }
 
+export function encodingMode(graph: Graph, node: NodeRef) {
+  const { encoding, prefixEncoding, itemEncoding } = fields(node);
+
+  const positional =
+    prefixEncoding === undefined ? "itemEncoding" : "prefixEncoding";
+
+  if (prefixEncoding !== undefined || itemEncoding !== undefined) {
+    if (encoding !== undefined) {
+      invalidMultipart(
+        graph.child(node, positional),
+        "Use either named or positional multipart encodings."
+      );
+    }
+
+    return graph.child(node, positional);
+  }
+
+  return encoding === undefined ? undefined : graph.child(node, "encoding");
+}
+
+function nestedEncoding(graph: Graph, node: NodeRef, contentType: string) {
+  const source = graph.child(node, "contentType");
+  const choices = contentTypes(source, contentType);
+  const [type] = choices;
+
+  if (
+    type === undefined ||
+    choices.length !== 1 ||
+    mediaType(type).includes("*") ||
+    mediaParameters(type).has("boundary")
+  ) {
+    invalidMultipart(
+      source,
+      "A nested multipart message needs one concrete type without a boundary."
+    );
+  }
+
+  return { source, contentType: type, nested: node };
+}
+
 export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
   if (node?.value === undefined) {
     return null;
@@ -387,6 +427,10 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
   const data = checkedEncoding(graph, node, "multipart");
   const { headers, contentType } = data;
   const style = parameterStyle(data);
+
+  const children = graph.dialect.extended
+    ? encodingMode(graph, node)
+    : undefined;
 
   if (isRecord(headers)) {
     for (const name of Object.keys(headers)) {
@@ -399,14 +443,35 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
     }
   }
 
+  const styled =
+    form && graph.dialect.multipartStyles && Object.keys(style).length > 0;
+
+  if (
+    graph.dialect.extended &&
+    !styled &&
+    isString(contentType) &&
+    mediaType(contentType).startsWith("multipart/")
+  ) {
+    return nestedEncoding(graph, node, contentType);
+  }
+
+  if (children) {
+    invalidMultipart(
+      children,
+      "Nested encodings require a multipart content type."
+    );
+  }
+
   // OAS 3.0 ignores query styles on multipart. In 3.1 explicit style fields win over contentType.
-  if (form && graph.dialect.multipartStyles && Object.keys(style).length) {
+  if (styled) {
     return { source: node, style };
   }
 
-  return isString(contentType)
-    ? { source: graph.child(node, "contentType"), contentType }
-    : null;
+  if (isString(contentType)) {
+    return { source: graph.child(node, "contentType"), contentType };
+  }
+
+  return graph.dialect.extended ? { source: node } : null;
 }
 
 export function encoded(
@@ -417,9 +482,20 @@ export function encoded(
     return part;
   }
 
-  const { source, style, contentType } = options;
+  const { source, contentType } = options;
 
-  return style
-    ? styledPart(source, part, style)
+  if ("style" in options) {
+    return styledPart(source, part, options.style);
+  }
+
+  if ("nested" in options) {
+    invalidMultipart(
+      source,
+      "A nested multipart encoding needs a declared part schema."
+    );
+  }
+
+  return contentType === undefined
+    ? part
     : withContentType(source, part, contentType);
 }
