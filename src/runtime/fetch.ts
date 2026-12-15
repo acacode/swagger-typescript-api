@@ -279,7 +279,7 @@ function parseValue<T>(
   schema: z.ZodMiniType<T>,
   value: RequestInput["body"],
   context: z.core.ParsePayload,
-  key?: string | number
+  key?: string | number | string[]
 ): T {
   const result = schema.safeParse(value, jsonErrors);
 
@@ -287,9 +287,11 @@ function parseValue<T>(
     return result.data;
   }
 
+  const prefix = key === undefined || Array.isArray(key) ? key : [key];
+
   for (const issue of result.error.issues) {
     const payload = { input: issue.input };
-    const path = key === undefined ? issue.path : [key, ...issue.path];
+    const path = prefix === undefined ? issue.path : [...prefix, ...issue.path];
     context.issues.push(Object.assign(payload, { ...issue, path }));
   }
 
@@ -310,7 +312,7 @@ const validationLimit = Symbol("Validation limit");
 let activeDepth = 0;
 let checks = 0;
 
-function checkValidation(depth: number) {
+function checkValidation(depth: number, work = 1) {
   if (depth > 512) {
     throw new TypeError("Validation exceeds the maximum nesting depth.", {
       cause: validationLimit,
@@ -321,7 +323,7 @@ function checkValidation(depth: number) {
     return;
   }
 
-  checks += 1;
+  checks += work;
 
   if (checks > 1_000_000) {
     throw new TypeError("Validation exceeds the maximum number of checks.", {
@@ -1593,6 +1595,73 @@ export function withPrototypeField(
     }
 
     return { ...parsed, ["__proto__"]: checked.data };
+  });
+}
+
+/** @public */
+export function dictionarySchema(levels: number, leaf: z.ZodMiniType) {
+  const item = z.unknown();
+
+  const dictionary = objectSchema(
+    withPrototypeField(z.catchall(z.object({}), item), item, false)
+  );
+
+  return z.transform((value, context) => {
+    const root = parseValue(dictionary, value, context);
+
+    if (!isJsonObject(root) || context.issues.length) {
+      return z.NEVER;
+    }
+
+    // Keep one iterator per active level and update only Zod's copies.
+    const frames = [{ data: root, keys: Object.keys(root).values() }];
+    const path: string[] = [];
+
+    for (let frame = frames.at(-1); frame; frame = frames.at(-1)) {
+      const key = frame.keys.next();
+
+      if (key.done === true) {
+        frames.pop();
+        continue;
+      }
+
+      path.length = frames.length - 1;
+      path.push(key.value);
+      checkValidation(path.length);
+
+      const input = ownValue(frame.data, key.value);
+      const validator = path.length === levels ? leaf : dictionary;
+      const start = context.issues.length;
+      const parsed = parseValue(validator, input, context, path);
+
+      if (context.issues.length === start) {
+        Object.defineProperty(frame.data, key.value, { value: parsed });
+
+        if (path.length < levels && isJsonObject(parsed)) {
+          frames.push({ data: parsed, keys: Object.keys(parsed).values() });
+        }
+      } else {
+        // Each failed leaf retains a copy of its path.
+        checkValidation(
+          path.length,
+          path.length * (context.issues.length - start)
+        );
+
+        const proto = path.indexOf("__proto__");
+
+        if (proto !== -1) {
+          context.issues.length = start;
+          context.issues.push({
+            code: "custom",
+            input,
+            path: path.slice(0, proto + 1),
+          });
+          frames.length = proto + 1;
+        }
+      }
+    }
+
+    return root;
   });
 }
 

@@ -14,6 +14,59 @@ import { temporaryClientDirectory } from "../temporary.ts";
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
 describe("Schema aliases", () => {
+  it("keeps literal data distinct from compiler metadata in dictionary indexes", async () => {
+    await new Hegel(async (tc) => {
+      const name = tc.draw(
+        gs.sampledFrom([
+          "__proto__",
+          "itemsDeclared",
+          "docs",
+          "additional",
+          "patterns",
+          "value",
+        ])
+      );
+
+      const value = tc.draw(gs.integers({ minValue: -8, maxValue: 8 }));
+
+      const entry = (item: number) => ({
+        const: { kind: "checked", type: "integer", [name]: item },
+      });
+
+      const properties = { first: entry(value) };
+
+      const schemas = {
+        Shared: {
+          type: "object",
+          properties,
+          additionalProperties: properties.first,
+        },
+        Copy: {
+          type: "object",
+          properties,
+          additionalProperties: entry(value),
+        },
+        Different: {
+          type: "object",
+          properties,
+          additionalProperties: entry(value + 1),
+        },
+      };
+
+      const source = doc({ openapi: "3.2.1", components: { schemas } });
+      const result = await pets({ source, client: false });
+      expect(result.diagnostics).toMatchObject([
+        {
+          code: "SCHEMA_APPROXIMATION",
+          source: { pointer: "/components/schemas/Different" },
+        },
+      ]);
+    })
+      .settings({ testCases: 16 })
+      .databaseKey("sta.dictionary-literal-keys")
+      .run();
+  });
+
   it(
     "preserves the independent bounds on two paths through the same aliases",
     { timeout: 30_000 },

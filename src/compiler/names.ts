@@ -6,7 +6,7 @@ import type { Direction, Options, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import { checkSchemaDepth } from "./limits.ts";
 import type { TypeDeclaration, EnumMember, TypeImport } from "./types.ts";
-import { references } from "./types.ts";
+import { references, typeKeys } from "./types.ts";
 
 const words = /[^\p{ID_Continue}]+|_+/u;
 const startsWithNumber = /^\d/u;
@@ -153,7 +153,9 @@ const separateInputs = (declarations: TypeDeclaration[]): Set<string> => {
   for (const declaration of declarations) {
     const { id, input, output } = declaration;
 
-    if (JSON.stringify(input) !== JSON.stringify(output)) {
+    const key = typeKeys("binding");
+
+    if (input !== output && key(input) !== key(output)) {
       separate.add(id);
     }
 

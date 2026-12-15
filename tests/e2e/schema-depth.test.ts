@@ -24,7 +24,193 @@ function chain(edges: number, last: Raw) {
   return schemas;
 }
 
+function nested(depth: number, leaf: Raw, wrap: (value: Raw) => Raw) {
+  let current = leaf;
+
+  for (let level = 0; level < depth; level += 1) {
+    current = wrap(current);
+  }
+
+  return current;
+}
+
+const dictionary = (additionalProperties: Raw) => ({
+  type: "object",
+  additionalProperties,
+});
+
+const conditional = (key: "then" | "else") => (branch: Raw) => ({
+  if: key === "then",
+  [key]: branch,
+});
+
+const negate = (not: Raw) => ({ not });
+
 describe("schema depth", () => {
+  it(
+    "checks the leaf of a 509-level dictionary and keeps directional references",
+    { timeout: 30_000 },
+    async () => {
+      const id = { type: "integer", readOnly: true };
+      const secret = { type: "string", writeOnly: true };
+
+      const schemas = {
+        Rows: nested(509, { type: "integer", maximum: 8 }, dictionary),
+        Person: {
+          type: "object",
+          required: ["id", "secret"],
+          properties: { id, secret },
+        },
+        Directory: nested(30, ref("Person"), dictionary),
+        Matrix: nested(
+          3,
+          { type: "integer", format: "int64", minimum: 2 },
+          dictionary
+        ),
+      };
+
+      const source = doc({ openapi: "3.2.1", components: { schemas } });
+      const result = await pets({ source });
+      const person = '["x"]'.repeat(30);
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+          type Leaf = Assert<Equal<api.Rows${'["x"]'.repeat(509)}, number>>;
+          // @ts-expect-error Identical input and output graphs have only one public type.
+          type Redundant = api.RowsInput;
+          const input: api.DirectoryInput${person} = { secret: "password" };
+          const output: api.Directory${person} = { id: 1 };
+          // @ts-expect-error The write-only field is required on input.
+          const missing: api.DirectoryInput${person} = output;
+        `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+
+      const directory = await temporaryClientDirectory();
+      await writeFiles(result, { directory });
+      await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+
+          import {
+            RowsSchema,
+            DirectoryInputSchema,
+            DirectorySchema,
+            MatrixSchema,
+          } from "./index.ts";
+          function nested(levels, value) {
+            for (let level = 0; level < levels; level += 1) value = { x: value };
+            return value;
+          }
+          const valid = nested(509, 8);
+          assert.deepEqual(RowsSchema.parse(valid), valid);
+          const issues = RowsSchema.safeParse(nested(509, 9)).error.issues;
+          assert.equal(issues.length, 1);
+          assert.equal(issues[0].code, "too_big");
+          assert.deepEqual(issues[0].path, Array(509).fill("x"));
+          assert.deepEqual(RowsSchema.safeParse({ x: [] }).error.issues[0].path, ["x"]);
+          let repeated = 9;
+          for (let level = 0; level < 12; level += 1) {
+            repeated = { x: repeated, y: repeated };
+          }
+          assert.deepEqual(RowsSchema.safeParse(nested(497, repeated)).error.issues, [
+            { code: "custom", path: [], message: "Validation exceeds the maximum number of checks." }
+          ]);
+          const input = nested(30, { secret: "s" });
+          const output = nested(30, { id: 1 });
+          assert.deepEqual(DirectoryInputSchema.parse(input), input);
+          assert.deepEqual(DirectorySchema.parse(output), output);
+          assert.equal(DirectoryInputSchema.safeParse(output).success, false);
+          assert.equal(DirectorySchema.safeParse(input).success, false);
+          const shared = { ["__proto__"]: { count: 2 } };
+          const table = { first: shared, second: shared };
+          const parsed = MatrixSchema.parse(table);
+          assert.equal(parsed.first.__proto__.count, 2n);
+          assert.equal(parsed.second.__proto__.count, 2n);
+          assert.equal(Object.getPrototypeOf(parsed.first), Object.prototype);
+          assert.equal(shared.__proto__.count, 2);
+          const invalid = { first: { ["__proto__"]: { count: 1 } } };
+          const issue = MatrixSchema.safeParse(invalid).error.issues[0];
+          assert.equal(issue.code, "custom");
+          assert.deepEqual(issue.path, ["first", "__proto__"]);
+        `
+      );
+    }
+  );
+
+  it("bounds repeated field and index projections even when used directly by an operation", async () => {
+    const schema = nested(40, { type: "integer" }, (child) => ({
+      type: "object",
+      properties: { x: child },
+      additionalProperties: { type: "string" },
+    }));
+
+    const content = { "application/json": { schema } };
+    const get = { responses: { 200: { description: "Rows", content } } };
+    const source = doc({ openapi: "3.2.1", paths: { "/rows": { get } } });
+    const result = await generateApi({ source });
+    expect(result.ok).toBeFalsy();
+    expect(result.diagnostics.at(-1)).toMatchObject({
+      code: "SCHEMA_EXPANSION",
+      source: {
+        pointer:
+          "/paths/~1rows/get/responses/200/content/application~1json/schema",
+      },
+    });
+  });
+
+  it("retains the chosen branch's evaluations and discards them under double negation", async () => {
+    const bounded = { type: "integer", maximum: 8 };
+    const id = { type: "integer", format: "int64" };
+    const fields = { type: "object", properties: { id }, required: ["id"] };
+
+    const schemas = {
+      Conditional: nested(509, bounded, conditional("then")),
+      Odd: nested(509, bounded, negate),
+      Even: nested(508, bounded, negate),
+      Selected: {
+        ...nested(140, fields, conditional("else")),
+        unevaluatedProperties: false,
+      },
+      Hidden: { ...nested(140, fields, negate), unevaluatedProperties: false },
+      Unconverted: nested(140, id, negate),
+    };
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source: sourceOf(schemas) }), { directory });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+
+        import {
+          ConditionalSchema,
+          OddSchema,
+          EvenSchema,
+          SelectedSchema,
+          HiddenSchema,
+          UnconvertedSchema,
+        } from "./index.ts";
+        for (const schema of [ConditionalSchema, EvenSchema]) {
+          assert.equal(schema.parse(8), 8);
+          assert.equal(schema.safeParse(9).success, false);
+        }
+        assert.equal(OddSchema.parse(9), 9);
+        assert.equal(OddSchema.safeParse(8).success, false);
+        assert.deepEqual(SelectedSchema.parse({ id: 1 }), { id: 1n });
+        assert.equal(SelectedSchema.safeParse({ id: 1, extra: 2 }).success, false);
+        assert.equal(HiddenSchema.safeParse({ id: 1 }).success, false);
+        assert.equal(UnconvertedSchema.parse(2), 2);
+      `
+    );
+
+    expect(stdout).toBe("");
+  });
+
   it(
     "compiles and validates an 8,000-edge alias chain",
     { timeout: 60_000 },

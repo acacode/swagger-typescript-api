@@ -160,11 +160,46 @@ function arrayValidator(
   return count === 0 ? validator : `evaluatedItems(${validator}, ${count})`;
 }
 
+// Consecutive catchalls consume a key at each step. The generated walker
+// can apply their shared object rules without nesting a parser per key.
+function dictionary(expr: TypeExpr, { reference }: ValidatorContext) {
+  let levels = 0;
+  let current = expr;
+
+  while (!isString(current) && current.kind === "object") {
+    const { fields, patterns, index, additional } = current;
+
+    if (
+      fields.length ||
+      patterns ||
+      additional === undefined ||
+      index !== additional
+    ) {
+      break;
+    }
+
+    levels += 1;
+    current = additional;
+  }
+
+  return levels > 1
+    ? `dictionarySchema(${levels}, ${reference(current)})`
+    : undefined;
+}
+
 function objectValidator(
   expr: Extract<TypeExpr, { kind: "object" }>,
   emit: (expr: TypeExpr) => string,
-  { reference, features }: ValidatorContext
+  context: ValidatorContext
 ) {
+  const nested = dictionary(expr, context);
+
+  if (nested !== undefined) {
+    return nested;
+  }
+
+  const { reference, features } = context;
+
   const fields = expr.fields.map(({ name, required, type }) => ({
     name,
     required,
@@ -244,6 +279,57 @@ function scalarChecks(
   return `${emit(type)}.check(${rules})`;
 }
 
+function selectedBranch(branch: TypeExpr) {
+  let current = branch;
+
+  while (
+    !isString(current) &&
+    current.kind === "checked" &&
+    current.type === "unknown" &&
+    current.constraint.kind === "if"
+  ) {
+    const { condition, consequent, alternative } = current.constraint;
+
+    if (condition === "unknown") {
+      current = consequent;
+    } else if (condition === "never") {
+      current = alternative;
+    } else {
+      break;
+    }
+  }
+
+  return current;
+}
+
+function negated(expr: TypeExpr) {
+  if (
+    !isString(expr) &&
+    expr.kind === "checked" &&
+    expr.constraint.kind === "not"
+  ) {
+    return expr.type === "unknown" ? expr.constraint.schema : null;
+  }
+
+  return null;
+}
+
+// Preserve the outer not so double negation still discards annotations and conversions.
+function exclusion(expr: TypeExpr) {
+  let current = expr;
+
+  for (;;) {
+    const inner = negated(current);
+    const next = inner === null ? null : negated(inner);
+
+    if (next === null) {
+      return current;
+    }
+
+    current = next;
+  }
+}
+
 function checked(
   expr: Extract<TypeExpr, { kind: "checked" }>,
   emit: (expr: TypeExpr) => string,
@@ -286,7 +372,7 @@ function checked(
   }
 
   if (constraint.kind === "if") {
-    return `conditionalSchema(${reference(constraint.condition)}, ${reference(constraint.consequent)}, ${reference(constraint.alternative)})`;
+    return `conditionalSchema(${reference(constraint.condition)}, ${reference(selectedBranch(constraint.consequent))}, ${reference(selectedBranch(constraint.alternative))})`;
   }
 
   if (constraint.kind === "formBranch") {
@@ -317,7 +403,7 @@ function checked(
   }
 
   if (constraint.kind === "not") {
-    const excluded = reference(constraint.schema);
+    const excluded = reference(exclusion(constraint.schema));
 
     return `z.pipe(z.unknown().check(z.refine(value => isInt64Probe(value) || !${excluded}.safeParse(JsonNumber.token(value), jsonErrors).success)), ${emit(type)})`;
   }
