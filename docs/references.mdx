@@ -65,6 +65,10 @@ For a source under `spec/` that refers to `../shared/pet.yaml`, use a narrow ext
 
 ## Check source limits
 
-One generation can load up to 128 resources and read up to 32 MiB across files and downloads. Limit nesting to 512 levels. Each download can follow up to five redirects. The generator checks each destination against the reference policy.
+One generation can load up to 128 resources and read up to 32 MiB across files and downloads. Each download can follow up to five redirects. The generator checks each destination against the reference policy.
+
+Limit the input to 512 levels of nesting. A chain of references between separate components does not add a level for every link. Cycles need a property or array item that lets validation advance to a child value.
+
+If you receive `INPUT_EXPANSION`, check for a small shared object that occurs many times in a document. The input check allows up to one million repeated entries. When compiling schemas, the generator also limits the work needed to expand combinations of branches, tuple bounds and references. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
 
 For a failed read, check the diagnostic's URI and JSON Pointer. See [troubleshooting](/troubleshooting) for missing targets, denied reads, and HTTP errors.

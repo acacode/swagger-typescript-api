@@ -2,7 +2,7 @@
 "swagger-typescript-api": major
 ---
 
-Generate TypeScript Fetch clients and standalone contracts from Swagger 2.0, OpenAPI 3.0, and OpenAPI 3.1. The generator ships as an ES module. Follow the [migration guide](https://github.com/acacode/swagger-typescript-api/blob/main/docs/migration.mdx) before regenerating.
+Generate TypeScript Fetch clients and standalone contracts from Swagger 2.0 or OpenAPI 3.0, 3.1 or 3.2. The generator ships as an ES module. Follow the [migration guide](https://github.com/acacode/swagger-typescript-api/blob/main/docs/migration.mdx) before regenerating.
 
 - Generate into a fresh directory. Import from `index.ts` and keep `.sta-manifest.json` with the output. The CLI defaults to `./generated`. Use `--no-client` for standalone contracts.
 - Replace legacy library options with `generateApi({ source })`. Check `result.ok` before calling `writeFiles`. Replace templates and hooks with typed plugins.

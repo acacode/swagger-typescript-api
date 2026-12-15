@@ -1,6 +1,6 @@
 # Testing
 
-Run `git submodule update --init` to fetch the pinned JSON Schema tests. Run `bun run test` to start Vitest on Node.js. The tests use local files and loopback HTTP servers. They work before the first build. Pass a directory or file to narrow the run, for example `bun run test tests/property`.
+Run `git submodule update --init vendor/json-schema-test-suite` to fetch the pinned JSON Schema tests. Run `bun run test` to start Vitest on Node.js. The tests use local files and loopback HTTP servers. They work before the first build. Pass a directory or file to narrow the run, for example `bun run test tests/property`.
 
 Run `bun run typecheck` to check the source, tests, and tool configuration together. The TypeScript projects created during tests live in temporary directories. They model consumers of the generated code.
 
@@ -25,6 +25,8 @@ Avoid snapshots of entire generated files. A change to whitespace or declaration
 After [setting up the project](../README.md#development), run `mise run conformance`. This runs `mise run models` and `bun run test tests/conformance`. CI runs the models once and includes the Vitest tests on every supported Node.js version.
 
 [Spock](https://github.com/leostera/spock) explores every reachable state of each finite model. Z3 proves its safety properties by induction. The proof concerns the model. Vitest checks the implementation by recording what generated clients, validators and `writeFiles` actually do.
+
+Run `mise run induction` to check the Lean theorems and compare their executable examples with generated clients. The [verification guide](../verification/README.md) gives the assumptions for each proof and the limits of the implementation checks.
 
 [The trace helper](conformance/trace.ts) checks every observation against `spock types`, including nested arguments, discriminated unions and option tags. The `vitest-spock` matcher requires all actions and fields and allows no stuttering steps. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
 
@@ -89,7 +91,7 @@ The inventory runs `spock generate --search` on models with guards or comparison
 
 Each `boundary` or `flip` write needs an allowed example that distinguishes the changed comparison. For example, checking 200 and 404 alone misses a client that treats 300 as a success. Several comparisons can share an example. The inventory checks all arguments against `spock types` and runs the search with `SPOCK_VM=1` to avoid compilation overhead.
 
-To investigate a missing example, run `bun run spock generate spec/replies.spock --model replies --search --json`. A missing example is inconclusive. Check the reachable states and transitions separately with the trace helper.
+To investigate a missing example, run `bun run spock generate spec/replies.spock --model replies --search --json`. A missing example is inconclusive. For writes, [run the Z3 probes](../verification/writes/README.md) to check whether the expression is reachable, whether both versions are defined and whether the final states can differ. A new unresolved write or a changed set of assumptions fails CI until you review the evidence.
 
 ### Limits
 

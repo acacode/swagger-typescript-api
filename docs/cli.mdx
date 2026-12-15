@@ -4,7 +4,7 @@ sidebarTitle: "CLI and configuration"
 description: "Select a specification, choose a Fetch client or standalone contracts and save repeatable settings in a config file."
 ---
 
-Use `sta` or `swagger-typescript-api` with a Swagger 2.0, OpenAPI 3.0, or OpenAPI 3.1 document in JSON or YAML. With the [quickstart](/) project, run the following command.
+Use `sta` or `swagger-typescript-api` with a JSON or YAML document for Swagger 2.0 or OpenAPI 3.0, 3.1 or 3.2. With the [quickstart](/) project, run the following command.
 
 ```sh
 npx sta generate -p ./pets.yaml -o ./generated
@@ -27,7 +27,7 @@ To generate contracts alone, run `npx sta generate -p ./pets.yaml --no-client -o
 
 The first tag names the group. Without a tag, the generator uses the first path segment or `common` for the root path. The method name comes from `operationId` or the HTTP method and path. A [plugin](/plugins#group-operations-by-path) can change the grouping.
 
-Hover over a method or its input type to see the route, such as `@request GET:/pets/{id}`. In OpenAPI 3.1, a local `description` beside a parameter, request body, or response `$ref` overrides the shared description.
+Hover over a method or its input type to see the route, such as `@request GET:/pets/{id}`. In OpenAPI 3.1 and 3.2, a local `description` beside a parameter, request body or response `$ref` overrides the shared description.
 
 ## Use enum values
 
@@ -70,7 +70,7 @@ When input and output differ, use `PetInputSchema` for requests and `PetSchema` 
 
 ### Validate object keys
 
-In OpenAPI 3.1, use `patternProperties` to describe keys by name. A key must satisfy its declared schema and **every** matching pattern. Patterns can match anywhere in a name. Use `^` and `$` to anchor them.
+In OpenAPI 3.1 and 3.2, use `patternProperties` to describe keys by name. A key must satisfy its declared schema and **every** matching pattern. Patterns can match anywhere in a name. Use `^` and `$` to anchor them.
 
 ```yaml
 type: object
