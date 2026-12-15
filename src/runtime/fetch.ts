@@ -3089,15 +3089,12 @@ function multipartParameters(type: string, syntax: RegExp) {
 }
 
 function decodePart(
-  part: ParsedPart,
+  { arrayBuffer }: ParsedPart,
   filename: string | undefined,
-  field?: Part
+  field: Part | undefined,
+  type: string,
+  parameters: ReadonlyMap<string, string>
 ) {
-  const type = part.headers["content-type"] ?? plainText;
-  const parameters = multipartParameters(type, partMedia);
-
-  const { arrayBuffer } = part;
-
   if (field?.kind === "binary" || (!field && filename !== undefined)) {
     return filename === undefined
       ? new Blob([arrayBuffer], { type })
@@ -3126,10 +3123,14 @@ function decodePart(
 function multipartParts(
   response: Response,
   parse: MultipartParser,
-  syntax: RegExp
+  ordered: boolean
 ) {
   const header = response.headers.get("content-type") ?? "";
-  const boundary = multipartParameters(header, syntax).get("boundary");
+
+  const boundary = multipartParameters(
+    header,
+    ordered ? partMedia : multipartHeader
+  ).get("boundary");
 
   if (
     !response.body ||
@@ -3141,14 +3142,14 @@ function multipartParts(
 
   return parse(
     response.body,
-    syntax === multipartHeader
-      ? { boundary }
-      : {
+    ordered
+      ? {
           boundary,
           maxParts: Infinity,
           maxTotalSize: Infinity,
           maxFileSize: sequenceByteLimit,
         }
+      : { boundary }
   );
 }
 
@@ -4290,10 +4291,7 @@ interface DecodedPart {
   value: WireField[1];
 }
 
-async function collectMultipart(
-  parts: AsyncIterable<DecodedPart>,
-  ordered: boolean
-) {
+async function collectMultipart(parts: AsyncIterable<DecodedPart>) {
   const fields = new Map<string, unknown>();
   const values: unknown[] = [];
 
@@ -4324,7 +4322,7 @@ async function collectMultipart(
     }
   }
 
-  return ordered ? values : Object.fromEntries(fields);
+  return values.length ? values : Object.fromEntries(fields);
 }
 
 function orderedField(
@@ -4367,11 +4365,7 @@ async function* decodedParts(
   let index = 0;
   const ordered = "prefix" in descriptor;
 
-  for await (const part of multipartParts(
-    response,
-    reader.parse,
-    ordered ? partMedia : multipartHeader
-  )) {
+  for await (const part of multipartParts(response, reader.parse, ordered)) {
     const { name, field, filename } = ordered
       ? orderedField(part, descriptor, index)
       : namedField(part, descriptor);
@@ -4391,6 +4385,17 @@ async function* decodedParts(
       throw new TypeError(`Unexpected multipart content type ${type}`);
     }
 
+    if (
+      ordered &&
+      field?.kind === "binary" &&
+      (/[^\u0020-\u007E]/u.test(type) ||
+        [...parameters.values()].some((value) => value !== value.toLowerCase()))
+    ) {
+      throw new TypeError(
+        "Blob would change a multipart content type parameter"
+      );
+    }
+
     const nested = field?.nested;
     let value: WireField[1];
 
@@ -4399,12 +4404,9 @@ async function* decodedParts(
         headers: { "content-type": type },
       });
 
-      value = await collectMultipart(
-        decodedParts(source, nested, reader),
-        "prefix" in nested
-      );
+      value = await collectMultipart(decodedParts(source, nested, reader));
     } else {
-      value = decodePart(part, filename, field);
+      value = decodePart(part, filename, field, type, parameters);
     }
 
     if (ordered && field?.name !== undefined) {
@@ -4547,10 +4549,7 @@ async function decodeBody(
 
     try {
       data = media.form
-        ? await collectMultipart(
-            decodedParts(source, media.form, media.form),
-            false
-          )
+        ? await collectMultipart(decodedParts(source, media.form, media.form))
         : await source.formData();
     } catch (error) {
       if (reader) {
