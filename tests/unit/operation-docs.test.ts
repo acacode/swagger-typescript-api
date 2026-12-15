@@ -54,8 +54,7 @@ describe("operation documentation", () => {
           {
             apiVersion: 1,
             name: "move",
-            transformOperation: (op) => ({
-              ...op,
+            transformOperation: () => ({
               method: "patch",
               path: "/rooms/*/labels",
             }),

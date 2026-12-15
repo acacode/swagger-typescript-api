@@ -12,7 +12,7 @@ import type { GenerateOptions, Plugin } from "swagger-typescript-api";
 const publicRoutes = {
   apiVersion: 1,
   name: "public-routes",
-  transformOperation: (op) => (op.tags.includes("internal") ? null : op),
+  transformOperation: (op) => (op.tags.includes("internal") ? null : {}),
   emitExtra: ({ operations }) => [
     {
       path: "routes.json",
@@ -48,7 +48,7 @@ const byResource = {
   name: "by-resource",
   transformOperation(operation) {
     const group = operation.path.split("/").filter(Boolean)[1] ?? "common";
-    return { ...operation, tags: [group] };
+    return { tags: [group] };
   },
 } satisfies Plugin;
 ```
@@ -57,7 +57,7 @@ const byResource = {
 
 Use `operation.deprecated` and `operation.extensions` in `transformOperation` or `emitExtra`. The deprecation flag defaults to `false`. Extensions contain the operation's `x-*` entries. For example, return `null` when `operation.deprecated || operation.extensions["x-internal"] === true` to omit those operations.
 
-`operation.method` is the fixed field name, such as `get` or `query`, or the exact key in [`additionalOperations`](/requests#use-additional-http-methods). Use `operation.wireMethod` to record the HTTP spelling, such as `GET`, `QUERY` or `Search`. To change the method, return a copy with a new `method`.
+`operation.method` is the fixed field name, such as `get` or `query`, or the exact key in [`additionalOperations`](/requests#use-additional-http-methods). Use `operation.wireMethod` to record the HTTP spelling, such as `GET`, `QUERY` or `Search`. To change the method, return a patch such as `{ method: "post" }`.
 
 In OpenAPI 3.2, `operation.serverName` identifies the selected server when it has a name. Both operation and program views expose the document's read-only `tagDefinitions`, keyed by tag name. Each entry can contain `summary`, `description`, `parent` and `kind`. Client groups still follow the first operation tag. To group an operation under its immediate parent, use this hook.
 
@@ -71,8 +71,8 @@ const byParent = {
     const [tag] = operation.tags;
     const parent = tag && operation.tagDefinitions[tag]?.parent;
     return parent
-      ? { ...operation, tags: [parent, ...operation.tags] }
-      : operation;
+      ? { tags: [parent, ...operation.tags] }
+      : {};
   },
 } satisfies Plugin;
 ```
@@ -88,9 +88,8 @@ const exportIds = {
   apiVersion: 1,
   name: "export-ids",
   transformOperation(operation) {
-    if (operation.operationId !== "exportItems") return operation;
+    if (operation.operationId !== "exportItems") return {};
     return {
-      ...operation,
       parameters: operation.parameters.map((parameter) =>
         parameter.in === "query" && parameter.name === "q"
           ? { ...parameter, encoding: "json" as const }
@@ -105,13 +104,13 @@ const exportIds = {
 
 | Hook | Input | Return value |
 | --- | --- | --- |
-| `transformOperation` | `OperationView` includes the method, path, operation ID, tags, parameters, deprecation flag, extensions and source location. | A new operation view, the original view, or `null` to remove it. |
+| `transformOperation` | `OperationView` includes the method, path, operation ID, tags, parameters, deprecation flag, extensions and source location. | An `OperationPatch` with the changed fields, `{}` to keep the operation unchanged, or `null` to remove it. |
 | `mapScalar` | `ScalarView` gives the type, optional format, input or output direction and source location. | A compatible primitive, `unknown`, an imported type such as `{ from: "@app/ids", name: "PetId" }`, or `undefined`. |
 | `proposeName` | `SymbolView` gives the suggested name, role and source location for a model, group, method, input, result or enum member. | A valid identifier or `undefined`. The generator resolves collisions. |
 | `emitExtra` | `ProgramView` contains the operations, allocated names and generated files. | An array of relative paths and text contents. |
 
 Hooks are synchronous and receive read-only views. Apply these rules when combining plugins.
 
-- `transformOperation` runs in registration order. Return a copy to change the method, path, operation ID, tags, or parameter details. Keep the parameter count, order, and locations intact. Path parameters must stay required and match the placeholders in the path.
+- `transformOperation` runs in registration order. Return only the fields you want to change. You can set `method`, `path`, `operationId`, `tags` and `parameters`. To clear an operation ID, return `{ operationId: null }`. Other fields are read-only, so spreading the entire view into the patch is an error. Keep the parameter count, order, and locations intact. Path parameters must stay required and match the placeholders in the path.
 - For `mapScalar` and `proposeName`, the first defined proposal wins. A type mapping does not convert runtime values. The client still validates the original schema.
 - Every `emitExtra` hook sees the same formatted built-in files. The writer saves extra files as supplied. Choose unique relative paths and follow the [ownership rules](/library#write-files-safely).
