@@ -369,6 +369,7 @@ function operationDescriptor(
       })
     ),
     security: op.security,
+    ...(op.securitySchemes && { securitySchemes: op.securitySchemes }),
     ...(op.body && {
       body: {
         required: op.body.required,

@@ -1,7 +1,5 @@
-import * as z from "zod";
-
 import type { ExtensionValue } from "../api/contracts.ts";
-import { entriesOf, isRecord, isString, strings } from "../input/values.ts";
+import { isRecord, isString, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type {
   ApiModel,
@@ -12,15 +10,13 @@ import type {
   Parameter,
   Raw,
   Report,
-  SecurityRequirement,
 } from "../ir.ts";
 import { description, responses } from "./content.ts";
 import { additionalMethodError } from "./methods.ts";
 import { inputs } from "./parameters.ts";
 import { fields, supportsMethod } from "./positions.ts";
+import { securityFor } from "./security.ts";
 import { tagDefinitions } from "./tags.ts";
-
-const securityRequirements = z.array(entriesOf(z.array(z.string())));
 
 function extensionReader() {
   const copies = new WeakMap<object, ExtensionValue>();
@@ -58,32 +54,6 @@ function extensionReader() {
       )
     );
 }
-
-const securityFor = (
-  graph: Graph,
-  operation: NodeRef
-): SecurityRequirement[] => {
-  const owner =
-    fields(operation)["security"] === undefined ? graph.root : operation;
-
-  const { value, location } = graph.child(owner, "security");
-
-  if (value === undefined) {
-    return [];
-  }
-
-  const parsed = securityRequirements.safeParse(value);
-
-  if (!parsed.success) {
-    throw new GenerationError(
-      "INPUT_SECURITY",
-      "Expected security alternatives with a list of scopes per scheme.",
-      location
-    );
-  }
-
-  return parsed.data.map((entries) => Object.fromEntries(entries));
-};
 
 const placeholder = /\{(?<name>[\w.-]+)\}/gu;
 
@@ -330,7 +300,7 @@ const operationsFor = (
       tags: strings(tags),
       ...request,
       responses: responses(graph, operation, report),
-      security: securityFor(graph, operation),
+      ...securityFor(graph, operation),
     });
   }
 

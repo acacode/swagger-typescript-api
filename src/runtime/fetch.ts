@@ -2,6 +2,33 @@ import * as z from "zod/mini";
 
 export type SecurityRequirement = Readonly<Record<string, readonly string[]>>;
 
+type OAuthFlow = Readonly<{
+  scopes: Readonly<Record<string, string>>;
+  refreshUrl?: string;
+}>;
+
+type TokenFlow = OAuthFlow & Readonly<{ tokenUrl: string }>;
+
+type OAuthFlows = Readonly<{
+  implicit?: OAuthFlow & Readonly<{ authorizationUrl: string }>;
+  password?: TokenFlow;
+  clientCredentials?: TokenFlow;
+  authorizationCode?: TokenFlow & Readonly<{ authorizationUrl: string }>;
+  deviceAuthorization?: TokenFlow &
+    Readonly<{ deviceAuthorizationUrl: string }>;
+}>;
+
+/** @public */
+export type SecurityScheme = Readonly<
+  { deprecated: boolean; description?: string } & (
+    | { type: "apiKey"; name: string; in: "header" | "query" | "cookie" }
+    | { type: "http"; scheme: string; bearerFormat?: string }
+    | { type: "mutualTLS" }
+    | { type: "oauth2"; flows: OAuthFlows; oauth2MetadataUrl?: string }
+    | { type: "openIdConnect"; openIdConnectUrl: string }
+  )
+>;
+
 type ParameterStyle = Readonly<{
   style?: string;
   explode?: boolean;
@@ -82,6 +109,7 @@ export interface OperationDescriptor<
   server?: string;
   parameters: readonly (ParameterDescriptor & { validator?: Validator })[];
   security: readonly SecurityRequirement[];
+  securitySchemes?: Readonly<Record<string, SecurityScheme>>;
   body?: {
     required: boolean;
     media: readonly (MediaValidation<Validator> & {
@@ -107,6 +135,7 @@ export interface SecurityContext {
   method: string;
   url: URL;
   security: readonly SecurityRequirement[];
+  securitySchemes?: Readonly<Record<string, SecurityScheme>>;
 }
 
 /** @public */
@@ -1820,6 +1849,75 @@ const awaitCredentials = async (
 
   return credentials ?? {};
 };
+
+function resolvedSchemes(
+  base: string,
+  schemes: Readonly<Record<string, SecurityScheme>>
+) {
+  const endpoint = (value: string) => {
+    const url = new URL(value, base);
+
+    if (url.protocol !== "https:" || url.username || url.password) {
+      throw new TypeError(
+        "Authentication endpoints require HTTPS without credentials"
+      );
+    }
+
+    return url.href;
+  };
+
+  function resolve(scheme: SecurityScheme): SecurityScheme {
+    if (scheme.type === "openIdConnect") {
+      return { ...scheme, openIdConnectUrl: endpoint(scheme.openIdConnectUrl) };
+    }
+
+    if (scheme.type !== "oauth2") {
+      return scheme;
+    }
+
+    const flows = Object.fromEntries(
+      Object.entries<OAuthFlow>(scheme.flows).map(([name, flow]) => {
+        const urls: Record<string, string> = {};
+
+        for (const [key, value] of Object.entries(flow)) {
+          if (isString(value)) {
+            urls[key] = endpoint(value);
+          }
+        }
+
+        return [name, { ...flow, ...urls }];
+      })
+    );
+
+    return {
+      ...scheme,
+      flows,
+      ...(scheme.oauth2MetadataUrl !== undefined && {
+        oauth2MetadataUrl: endpoint(scheme.oauth2MetadataUrl),
+      }),
+    };
+  }
+
+  return Object.fromEntries(
+    Object.entries(schemes).map(([name, scheme]) => [name, resolve(scheme)])
+  );
+}
+
+function securityContext(
+  base: string,
+  url: URL,
+  { method, operationId, security, securitySchemes }: OperationDescriptor
+): SecurityContext {
+  return {
+    method,
+    url,
+    operationId,
+    security,
+    ...(securitySchemes && {
+      securitySchemes: resolvedSchemes(base, securitySchemes),
+    }),
+  };
+}
 
 const authorizeRequest = async (
   config: ClientOptions,
@@ -3777,12 +3875,8 @@ export const request = async <Result extends WireResult>(
   const signal = call?.signal;
   signal?.throwIfAborted();
   const { method } = operation;
-
-  const target = buildRequest(
-    config.baseUrl ?? operation.server ?? "",
-    operation,
-    input
-  );
+  const base = config.baseUrl ?? operation.server ?? "";
+  const target = buildRequest(base, operation, input);
 
   const { url, headers, querystring } = target;
   checkMethod(url, method);
@@ -3796,12 +3890,7 @@ export const request = async <Result extends WireResult>(
 
   const credentials = await authorizeRequest(
     config,
-    {
-      method,
-      url,
-      operationId: operation.operationId,
-      security: operation.security,
-    },
+    securityContext(base, url, operation),
     target,
     signal
   );

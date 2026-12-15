@@ -7,6 +7,7 @@ import {
   scan,
 } from "../dialects/positions.ts";
 import type { Edge, Position, VirtualNode } from "../dialects/positions.ts";
+import { addSecurityEdges } from "../dialects/security.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Options, Report } from "../ir.ts";
 import { openResources, resourceUri } from "./resources.ts";
@@ -393,7 +394,11 @@ export const load = async (
       continue;
     }
 
-    for (const edge of scan(graph, position, enqueue)) {
+    const edges = scan(graph, position, enqueue);
+
+    addSecurityEdges(graph, position, edges);
+
+    for (const edge of edges) {
       const { ref, section, mapping } = edge;
       const key = keyOf(node, ref, mapping ? "discriminator" : section);
       let target = targets.get(key);
@@ -408,7 +413,7 @@ export const load = async (
 
       if (edge.dynamic === true) {
         hasDynamic = true;
-      } else if (!mapping) {
+      } else if (!mapping && kind === section) {
         aliases.set(position.node.id, target);
       }
     }
