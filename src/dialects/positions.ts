@@ -11,6 +11,8 @@ export const fields = (node: NodeRef): Raw =>
 const {
   classic,
   extended,
+  draft2020,
+  schemaDialects,
   swaggerMethods,
   openapi30Methods,
   anchorPattern,
@@ -149,6 +151,24 @@ export const dialectOf = (root: NodeRef): Graph["dialect"] => {
     root.location
   );
 };
+
+export function schemaDialect(source: NodeRef) {
+  const { value } = source;
+
+  if (value === draft2020) {
+    return "json-schema";
+  }
+
+  if (isString(value) && schemaDialects.includes(value)) {
+    return "openapi";
+  }
+
+  throw new GenerationError(
+    "SCHEMA_DIALECT",
+    "Unsupported schema dialect. Expected an OpenAPI 3.1 or 3.2 dialect or JSON Schema Draft 2020-12.",
+    source.location
+  );
+}
 
 const requireMap = (node: NodeRef) => {
   if (node.value !== undefined && !isRecord(node.value)) {
