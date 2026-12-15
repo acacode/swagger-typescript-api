@@ -198,7 +198,7 @@ export interface ClientOptions {
     cookies: Readonly<Record<string, string | readonly string[]>>,
     headers: Headers,
     cookieHeader?: string
-  ) => void;
+  ) => void | Promise<void>;
 }
 
 /** @public */
@@ -2270,18 +2270,17 @@ const buildRequest = (
   return { url, cookies, headers, orderedCookies, querystring };
 };
 
-const awaitCredentials = async (
-  pending: Credentials | Promise<Credentials>,
-  signal?: AbortSignal
-) => {
-  if (!signal || !(pending instanceof Promise)) {
+async function awaitHook<T>(pending: T | Promise<T>, signal?: AbortSignal) {
+  if (!signal) {
     return await pending;
   }
 
-  // oxlint-disable-next-line promise/avoid-new -- AbortSignal only exposes cancellation as an event.
-  const credentials = await new Promise<Credentials | undefined>(
-    (resolve, reject) => {
-      const abort = () => {
+  let abort: (() => void) | undefined;
+
+  try {
+    // oxlint-disable-next-line promise/avoid-new -- AbortSignal only exposes cancellation as an event.
+    const result = await new Promise<T | undefined>((resolve, reject) => {
+      abort = () => {
         resolve(undefined);
       };
 
@@ -2291,19 +2290,18 @@ const awaitCredentials = async (
         signal.addEventListener("abort", abort, { once: true });
       }
 
-      pending
-        .finally(() => {
-          signal.removeEventListener("abort", abort);
-        })
-        .then(resolve)
-        .catch(reject);
+      Promise.resolve(pending).then(resolve).catch(reject);
+    });
+
+    signal.throwIfAborted();
+
+    return result;
+  } finally {
+    if (abort) {
+      signal.removeEventListener("abort", abort);
     }
-  );
-
-  signal.throwIfAborted();
-
-  return credentials ?? {};
-};
+  }
+}
 
 function resolvedSchemes(
   base: string,
@@ -2390,10 +2388,8 @@ const authorizeRequest = async (
     return authCookies;
   }
 
-  const credentials = await awaitCredentials(
-    config.authorize?.(context) ?? {},
-    signal
-  );
+  const credentials =
+    (await awaitHook(config.authorize?.(context) ?? {}, signal)) ?? {};
 
   for (const names of alternatives.filter((group) => group.length)) {
     const schemes = names.map((name) => ownValue(credentials, name));
@@ -2448,9 +2444,9 @@ function applyCookies(
   config: ClientOptions,
   { cookies, orderedCookies, url, headers }: ReturnType<typeof buildRequest>,
   credentials: Map<string, string>
-) {
+): void | Promise<void> {
   if (!cookies.length && !credentials.size) {
-    return;
+    return undefined;
   }
 
   if (!config.applyCookies) {
@@ -2488,10 +2484,11 @@ function applyCookies(
 
   if (orderedCookies) {
     const header = pairs.map(([key, value]) => `${key}=${value}`).join("; ");
-    config.applyCookies(url, grouped, headers, header);
-  } else {
-    config.applyCookies(url, grouped, headers);
+
+    return config.applyCookies(url, grouped, headers, header);
   }
+
+  return config.applyCookies(url, grouped, headers);
 }
 
 export const mediaType = (type: string) =>
@@ -5235,48 +5232,12 @@ function checkMethod(url: URL, method: string) {
   }
 }
 
-/** @public */
-export const request = async <Result extends WireResult>(
-  config: ClientOptions,
-  operation: OperationDescriptor,
-  input: RequestInput,
-  call?: CallOptions
-): Promise<Result> => {
-  const signal = call?.signal;
-  signal?.throwIfAborted();
-  const { method } = operation;
-  const base = config.baseUrl ?? operation.server ?? "";
-  const target = buildRequest(base, operation, input);
-
-  const { url, headers, querystring } = target;
-  checkMethod(url, method);
-
-  let search: string | undefined;
-
-  if (querystring) {
-    url.search = wholeQuery(querystring, input.query);
-    search = wholeSearch(url);
-  }
-
-  const payload = requestBody(operation.body, input);
-
-  const credentials = await authorizeRequest(
-    config,
-    securityContext(base, url, operation),
-    target,
-    signal
-  );
-
-  signal?.throwIfAborted();
-
-  applyCookies(config, target, credentials);
-
-  if (search !== undefined && wholeSearch(url) !== search) {
-    throw new TypeError(
-      "Cannot change a querystring parameter in a request hook"
-    );
-  }
-
+function fetchRequest(
+  { url, headers }: ReturnType<typeof buildRequest>,
+  method: string,
+  payload: ReturnType<typeof requestBody>,
+  signal?: AbortSignal
+) {
   const contentType = "Content-Type";
 
   if (payload?.type === null) {
@@ -5297,6 +5258,53 @@ export const request = async <Result extends WireResult>(
     message.headers.set(contentType, generated + payload.parameters);
   }
 
+  return message;
+}
+
+/** @public */
+export const request = async <Result extends WireResult>(
+  config: ClientOptions,
+  operation: OperationDescriptor,
+  input: RequestInput,
+  call?: CallOptions
+): Promise<Result> => {
+  const signal = call?.signal;
+  signal?.throwIfAborted();
+  const { method } = operation;
+  const base = config.baseUrl ?? operation.server ?? "";
+  const target = buildRequest(base, operation, input);
+
+  const { url, querystring } = target;
+  checkMethod(url, method);
+
+  let search: string | undefined;
+
+  if (querystring) {
+    url.search = wholeQuery(querystring, input.query);
+    search = wholeSearch(url);
+  }
+
+  const payload = requestBody(operation.body, input);
+
+  const credentials = await authorizeRequest(
+    config,
+    securityContext(base, url, operation),
+    target,
+    signal
+  );
+
+  signal?.throwIfAborted();
+
+  await awaitHook(applyCookies(config, target, credentials), signal);
+  signal?.throwIfAborted();
+
+  if (search !== undefined && wholeSearch(url) !== search) {
+    throw new TypeError(
+      "Cannot change a querystring parameter in a request hook"
+    );
+  }
+
+  const message = fetchRequest(target, method, payload, signal);
   const response = await (config.fetch ?? globalThis.fetch)(message);
   const result = await decodeResponse<Result>(operation, response, signal);
   signal?.throwIfAborted();
