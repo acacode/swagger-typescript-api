@@ -148,3 +148,174 @@ describe("OpenAPI 3.2 multipart names after HTML normalisation", () => {
     }
   });
 });
+
+const nested = { contentType: multipart };
+const encoded = { ...nested, encoding: { label: json } };
+const entry = { type: "object", properties: { label: text, id: text } };
+
+describe("Nested parts selected by a normalised outer name", () => {
+  it("protects both directions of a text and JSON switch in every repeated child", async () => {
+    const send = await transport("3.2.1", [
+      upload(entry, nested, encoded),
+      upload(entry, encoded, nested),
+      upload(list(entry), nested, encoded),
+      upload(list(entry), encoded, nested),
+    ]);
+
+    const row = { label: "ok" };
+
+    const values = [
+      row,
+      row,
+      [{ id: "unchanged" }, row],
+      [row, { id: "unchanged" }],
+    ];
+
+    for (const [index, value] of values.entries()) {
+      const input = { body: { [source]: value } };
+      await expect(send(index, input, changed)).resolves.toStrictEqual({
+        hooks: "",
+      });
+    }
+
+    const unused = await send(2, {
+      body: { [source]: [{ id: "first" }, { id: "last" }] },
+    });
+
+    const sent = await fields(unused.request);
+    expect(sent).toHaveLength(2);
+
+    for (const [index, value] of ["first", "last"].entries()) {
+      const [type, bytes] = sent[index] ?? [];
+      expect(type).toMatch(/^multipart\/form-data; boundary=/u);
+      expect(bytes).toContain(
+        `name="id"\r\nContent-Type: text/plain\r\n\r\n${value}\r\n`
+      );
+    }
+  });
+
+  it("selects active children in each independent validator scope", async () => {
+    const tagged = {
+      type: "object",
+      oneOf: ["first", "second"].map((kind) => ({
+        properties: {
+          kind: { const: kind },
+          label: kind === "second" ? list(text) : text,
+        },
+        required: ["kind"],
+      })),
+    };
+
+    const fixed = {
+      type: "object",
+      properties: { kind: text, label: list(text) },
+    };
+
+    const send = await transport("3.2.1", [
+      upload(tagged, encoded, encoded),
+      upload(tagged, encoded, nested),
+      upload(fixed, nested, nested, tagged),
+      upload(tagged, nested, nested, fixed),
+    ]);
+
+    const input = { body: { [source]: { kind: "second", label: ["ok"] } } };
+    const ok = await send(0, input);
+    const [[, bytes] = []] = await fields(ok.request);
+    expect(bytes).toContain(
+      'name="label"\r\nContent-Type: application/json\r\n\r\n"ok"\r\n'
+    );
+    await expect(send(1, input, changed)).resolves.toStrictEqual({ hooks: "" });
+
+    for (const index of [2, 3]) {
+      const result = await send(index, input);
+      const [[, part] = []] = await fields(result.request);
+      expect(part).toContain(
+        'name="label"\r\nContent-Type: text/plain\r\n\r\nok\r\n'
+      );
+    }
+  });
+
+  it("checks the deepest supported encoding without reserialising the parent", async () => {
+    let field: Raw = entry;
+    let before: Raw = nested;
+    let after: Raw = encoded;
+    let value: Raw = { label: "deep" };
+
+    for (let level = 1; level < 8; level += 1) {
+      field = { type: "object", properties: { child: field } };
+      before = { ...nested, encoding: { child: before } };
+      after = { ...nested, encoding: { child: after } };
+      value = { child: value };
+    }
+
+    const send = await transport("3.2.1", [
+      upload(field, before, before),
+      upload(field, before, after),
+    ]);
+
+    const input = { body: { [source]: value } };
+    const result = await send(0, input);
+    const [[, bytes] = []] = await fields(result.request);
+    expect(bytes).toContain(
+      'name="label"\r\nContent-Type: text/plain\r\n\r\ndeep\r\n'
+    );
+    await expect(send(1, input, changed)).resolves.toStrictEqual({ hooks: "" });
+  });
+
+  it("compares projected children without touching getters or invoking toJSON again", async () => {
+    const meta = { type: "object", properties: { value: text } };
+    const field = { type: "object", properties: { label: text, meta } };
+    const send = await transport("3.2.1", [upload(field, nested, nested)]);
+    let reads = 0;
+    let conversions = 0;
+
+    const child = {
+      get label() {
+        reads += 1;
+
+        return reads === 1 ? "first" : "second";
+      },
+      meta: {
+        value: "start",
+        toJSON() {
+          conversions += 1;
+
+          return { value: "captured" };
+        },
+      },
+    };
+
+    const result = await send(0, { body: { [source]: child } });
+    const [[, bytes] = []] = await fields(result.request);
+    expect(bytes).toContain(
+      'name="label"\r\nContent-Type: text/plain\r\n\r\nsecond\r\n'
+    );
+    expect(bytes).toContain(
+      'name="meta"\r\nContent-Type: application/json\r\n\r\n{"value":"captured"}\r\n'
+    );
+    expect({ reads, conversions }).toStrictEqual({ reads: 2, conversions: 1 });
+  });
+
+  it("compares only occupied ordered positions including their MIME headers", async () => {
+    const mixed = { contentType: "multipart/mixed" };
+    const header = { headers: { "Content-ID": { schema: { const: "<id>" } } } };
+    const rows = list(list(text));
+
+    const operations = [json, header].map((second) =>
+      upload(rows, mixed, { ...mixed, prefixEncoding: [{}, second] })
+    );
+
+    const send = await transport("3.2.1", operations);
+
+    for (const index of operations.keys()) {
+      const valid = await send(index, { body: { [source]: [["only"]] } });
+      const [[type, bytes] = []] = await fields(valid.request);
+      expect(type).toMatch(/^multipart\/mixed; boundary=/u);
+      expect(bytes).toContain("Content-Type: text/plain\r\n\r\nonly\r\n");
+      const input = { body: { [source]: [["one", "two"]] } };
+      await expect(send(index, input, changed)).resolves.toStrictEqual({
+        hooks: "",
+      });
+    }
+  });
+});

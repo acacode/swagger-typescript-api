@@ -3530,11 +3530,60 @@ function itemStyleChanged(
   return before?.style !== after?.style || before?.explode !== after?.explode;
 }
 
+function orderedPart(descriptor: MultipartSequence, index: number) {
+  const part = descriptor.prefix[index] ?? descriptor.tail;
+
+  if (!part) {
+    throw new TypeError("Too many multipart items");
+  }
+
+  return part;
+}
+
+function partHeaderLines(part: Part) {
+  let result = "";
+
+  for (const header of part.headers ?? []) {
+    if ("value" in header) {
+      result += `${header.name}: ${header.value}\r\n`;
+    }
+  }
+
+  return result;
+}
+
+type FormValidators = MediaValidation<z.ZodMiniType>["formValidators"];
+
+function formValidator(form: MultipartDescriptor, validators: FormValidators) {
+  return form.scope === undefined
+    ? undefined
+    : validators?.[form.scope]?.validator;
+}
+
+function matchesProjectedFile(file: Blob, types?: readonly string[]) {
+  if (!types) {
+    return true;
+  }
+
+  // Fetch defaults an untyped file to application/octet-stream.
+  // Ranges and choices still require a concrete type from the caller.
+  if (!file.type) {
+    return types.length === 1 && types[0] === octets;
+  }
+
+  return matchesFile(file.type, types);
+}
+
 function partChanged(
   before: Part | undefined,
   after: Part | undefined,
-  value: WireField[1]
-) {
+  value: WireField[1],
+  validators: FormValidators
+): boolean {
+  if (before === after) {
+    return false;
+  }
+
   const style = partStyle(before, value);
 
   if (
@@ -3549,6 +3598,60 @@ function partChanged(
     return false;
   }
 
+  // The outer MIME type does not identify the encoding of its children.
+  // Walk only the projected values so unused fields, getters and toJSON
+  // cannot change the comparison.
+  function nestedChanged(
+    left: MultipartDescriptor | MultipartSequence,
+    right: MultipartDescriptor | MultipartSequence,
+    projected: WireField[1]
+  ): boolean {
+    if ("prefix" in left && "prefix" in right && Array.isArray(projected)) {
+      const items: WireField[1][] = projected;
+
+      return items.some((item, index) => {
+        const from = orderedPart(left, index);
+        const to = right.prefix[index] ?? right.tail;
+
+        if (
+          !to ||
+          from.name !== to.name ||
+          partHeaderLines(from) !== partHeaderLines(to)
+        ) {
+          return true;
+        }
+
+        const body =
+          from.name !== undefined && isRecord(item)
+            ? ownValue(item, from.name)
+            : item;
+
+        return partChanged(from, to, body, validators);
+      });
+    }
+
+    if ("prefix" in left || "prefix" in right || !isJsonObject(projected)) {
+      return true;
+    }
+
+    function select(form: MultipartDescriptor) {
+      const validator = formValidator(form, validators);
+
+      const active = validatedBranches(
+        validator?.safeParse(projected, jsonErrors)
+      );
+
+      return (field: WireField) => requestPart(form, field, active);
+    }
+
+    const from = select(left);
+    const to = select(right);
+
+    return Object.entries(projected).some((field) =>
+      partChanged(from(field), to(field), field[1], validators)
+    );
+  }
+
   const changed = (item: WireField[1]) => {
     const kind = wireKind(before, item);
 
@@ -3560,27 +3663,21 @@ function partChanged(
     }
 
     if (kind === "binary" && item instanceof Blob) {
-      const types = after?.contentTypes;
-
-      if (!types) {
-        return false;
-      }
-
-      // Fetch defaults an untyped file to application/octet-stream.
-      // Ranges and choices still require a concrete type from the caller.
-      if (!item.type) {
-        return types.length !== 1 || types[0] !== octets;
-      }
-
-      return !matchesFile(item.type, types);
+      return !matchesProjectedFile(item, after?.contentTypes);
     }
 
     const fallback = kind === "json" ? jsonMedia : plainText;
 
-    return (
+    if (
       (before?.contentTypes?.[0] ?? fallback) !==
       (after?.contentTypes?.[0] ?? fallback)
-    );
+    ) {
+      return true;
+    }
+
+    return before?.nested && after?.nested
+      ? nestedChanged(before.nested, after.nested, item)
+      : false;
   };
 
   return Array.isArray(value) && before?.repeated === true
@@ -3710,16 +3807,6 @@ function sequenceRequest(
   return { type, body: frames.join("") };
 }
 
-function orderedPart(descriptor: MultipartSequence, index: number) {
-  const part = descriptor.prefix[index] ?? descriptor.tail;
-
-  if (!part) {
-    throw new TypeError("Too many multipart items");
-  }
-
-  return part;
-}
-
 const quoteDisposition = (value: string) =>
   value
     .replaceAll(/[\r\n]/gu, encodeURIComponent)
@@ -3777,7 +3864,8 @@ function checkedForm<T>(
     selected?: readonly (Part | undefined)[];
   },
   validator?: z.ZodMiniType,
-  form?: MultipartDescriptor
+  form?: MultipartDescriptor,
+  validators?: FormValidators
 ) {
   const check = (projection: WireField[]) => {
     const current = validatedBranches(
@@ -3799,11 +3887,11 @@ function checkedForm<T>(
 
         // A renamed field with no applicable target encoding can keep
         // the part that was declared for the original name.
-        if (before === after || (!after && source !== name)) {
+        if (!after && source !== name) {
           continue;
         }
 
-        if (partChanged(before, after, value)) {
+        if (partChanged(before, after, value, validators)) {
           throw new TypeError(`Multipart representation changed for ${source}`);
         }
       }
@@ -3824,7 +3912,7 @@ function nestedForm(
   value: WireField[1],
   type: string,
   nestedBody: MessageWriter,
-  validator?: z.ZodMiniType
+  validators: FormValidators
 ) {
   if (!isJsonObject(value)) {
     throw new TypeError("Expected a nested form object");
@@ -3848,6 +3936,7 @@ function nestedForm(
   }
 
   const fields = Object.entries(value);
+  const validator = formValidator(descriptor, validators);
 
   const active = validatedBranches(
     validator?.safeParse(Object.fromEntries(fields), jsonErrors)
@@ -3862,7 +3951,7 @@ function nestedForm(
   );
 
   if (validator) {
-    checkedForm(form, validator, descriptor);
+    checkedForm(form, validator, descriptor, validators);
   }
 
   return {
@@ -3905,18 +3994,6 @@ function mimeValue(part: Part, value: WireField[1], label: string) {
     type: type ?? plainText,
     value: isString(value) ? body : value,
   };
-}
-
-function partHeaderLines(part: Part) {
-  let result = "";
-
-  for (const header of part.headers ?? []) {
-    if ("value" in header) {
-      result += `${header.name}: ${header.value}\r\n`;
-    }
-  }
-
-  return result;
 }
 
 function writeSequence(
@@ -3979,12 +4056,7 @@ function nestedWriter({ formValidators }: MediaValidation<z.ZodMiniType>) {
       return writeSequence(descriptor, body, type, write);
     }
 
-    const validator =
-      descriptor.scope === undefined
-        ? undefined
-        : formValidators?.[descriptor.scope]?.validator;
-
-    return nestedForm(descriptor, body, type, write, validator);
+    return nestedForm(descriptor, body, type, write, formValidators);
   };
 
   return write;
@@ -4073,7 +4145,8 @@ const ordinaryBody = (
           nestedWriter(selected.media)
         ),
         validator,
-        form
+        form,
+        selected.media.formValidators
       ),
     };
   }
