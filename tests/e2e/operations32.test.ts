@@ -174,6 +174,53 @@ describe("OpenAPI 3.2 HTTP methods", () => {
     ).resolves.toStrictEqual([]);
   });
 
+  it("distinguishes fixed field names from case-sensitive extension methods in plugin patches", async () => {
+    const source = doc({
+      openapi,
+      paths: { "/jobs": { post: { responses } } },
+    });
+
+    const compile = async (method: string) =>
+      await generateApi({
+        source,
+        client: false,
+        plugins: [change(method)],
+      });
+
+    for (const [method, reason] of [
+      ["GET", "Use the get field for GET instead of additionalOperations."],
+      [
+        "M SEARCH",
+        "Expected a valid HTTP method token in additionalOperations.",
+      ],
+    ] as const) {
+      await expect(compile(method)).resolves.toMatchObject({
+        ok: false,
+        diagnostics: [
+          {
+            code: "PLUGIN_ERROR",
+            message: `Plugin reroute failed. ${reason}`,
+            source: { pointer: "/paths/~1jobs/post" },
+          },
+        ],
+      });
+    }
+
+    for (const [method, wire] of [
+      ["get", "GET"],
+      ["Get", "Get"],
+      ["PatCh", "PatCh"],
+    ] as const) {
+      const contracts = await pets({
+        source,
+        client: false,
+        plugins: [change(method)],
+      });
+
+      expect(contents(contracts)).toContain(`@request ${wire}:/jobs`);
+    }
+  });
+
   it.each(["POST", "QUERY", "", "M SEARCH", "bad/path", "ß", "bad\n"])(
     "rejects the invalid additional method %j even for contracts",
     async (method) => {

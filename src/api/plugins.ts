@@ -168,8 +168,10 @@ function transformedMethod(op: Operation, method: string, dialect: Dialect) {
     return method.toUpperCase();
   }
 
-  if (additionalMethodError(dialect, method) !== null) {
-    throw new Error(invalidRoute);
+  const error = additionalMethodError(dialect, method);
+
+  if (error !== null) {
+    throw new Error(error);
   }
 
   return method;
