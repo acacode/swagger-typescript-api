@@ -449,7 +449,13 @@ function* replies() {
   }
 }
 
-async function declare(encoding: JsonValue) {
+const prefixPointer =
+  "/paths/~1mail/post/requestBody/content/multipart~1mixed/prefixEncoding/0/prefixEncoding";
+
+async function declare(
+  encoding: JsonValue,
+  expected: { message: string; pointer: string; outcome: string }
+) {
   const media = {
     ...nested,
     prefixEncoding: [encoding, ...nested.prefixEncoding.slice(1)],
@@ -471,26 +477,19 @@ async function declare(encoding: JsonValue) {
   const result = await generateApi({ source });
   assert.isFalse(result.ok);
 
-  const base =
-    "/paths/~1mail/post/requestBody/content/multipart~1mixed/prefixEncoding/0/prefixEncoding";
-
-  const mixedModes = result.diagnostics[0]?.source?.pointer === base;
-
   expect(result.diagnostics).toStrictEqual([
     {
       severity: "error",
       code: "INPUT_MULTIPART",
-      message: mixedModes
-        ? "Use either named or positional encodings."
-        : "A required multipart request header needs a fixed string value.",
+      message: expected.message,
       source: {
         uri: "memory:/openapi",
-        pointer: mixedModes ? base : `${base}/0/headers/Content-Location`,
+        pointer: expected.pointer,
       },
     },
   ]);
 
-  return mixedModes ? "ConflictingEncodings" : "NoHeaderValue";
+  return expected.outcome;
 }
 
 async function requestSender() {
@@ -600,19 +599,34 @@ describe("ordered multipart in OpenAPI 3.2.1", () => {
 
     record(
       { Declare: "MixedModes" },
-      await declare({ ...child, encoding: {} })
+      await declare(
+        { ...child, encoding: {} },
+        {
+          message: "Use either named or positional encodings.",
+          pointer: prefixPointer,
+          outcome: "ConflictingEncodings",
+        }
+      )
     );
     record(
       { Declare: "DynamicHeader" },
-      await declare({
-        ...child,
-        prefixEncoding: [
-          {
-            ...markdown,
-            headers: { "Content-Location": { required: true, schema: text } },
-          },
-        ],
-      })
+      await declare(
+        {
+          ...child,
+          prefixEncoding: [
+            {
+              ...markdown,
+              headers: { "Content-Location": { required: true, schema: text } },
+            },
+          ],
+        },
+        {
+          message:
+            "A required multipart request header needs a fixed string value.",
+          pointer: `${prefixPointer}/0/headers/Content-Location`,
+          outcome: "NoHeaderValue",
+        }
+      )
     );
     await expect(checkAllTransitions("ordered", trace)).resolves.toBe(282);
   });

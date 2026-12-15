@@ -75,7 +75,9 @@ describe("annotated aliases", () => {
           const input: api.ClosedInput = { secret: "one", next: { secret: "two" } };
           const output: api.Closed = { id: "a", next: { id: "b" } };
           // @ts-expect-error Each child in an input requires the write-only field.
-          const invalid: api.ClosedInput = { secret: "one", next: output };
+          const invalid: api.ClosedInput = { secret: "one", next: {} };
+          // @ts-expect-error Each child in an output requires the read-only field.
+          const invalidOutput: api.Closed = { id: "a", next: {} };
         `
       )
     ).resolves.toStrictEqual([]);
@@ -91,8 +93,10 @@ describe("annotated aliases", () => {
         const output = { id: "a", next: { id: "b" } };
         assert.deepEqual(ClosedInputSchema.parse(input), input);
         assert.deepEqual(ClosedSchema.parse(output), output);
-        assert.equal(ClosedInputSchema.safeParse(output).success, false);
-        assert.equal(ClosedSchema.safeParse(input).success, false);
+        assert.equal(ClosedInputSchema.safeParse({ ...input, next: {} }).success, false);
+        assert.equal(ClosedSchema.safeParse({ ...output, next: {} }).success, false);
+        assert.equal(ClosedInputSchema.safeParse({ ...input, id: "a" }).success, false);
+        assert.equal(ClosedSchema.safeParse({ ...output, secret: "one" }).success, false);
         assert.equal(ClosedSchema.safeParse({ ...output, extra: true }).success, false);
       `
     );
