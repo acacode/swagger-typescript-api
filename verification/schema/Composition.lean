@@ -18,12 +18,15 @@ inductive Schema where
   | group (rule : Rule) (children : List Schema)
   | neg (child : Schema)
   | branch (condition yes no : Schema)
-  | closed (child : Schema)
+  -- None denotes false, some names a subschema for unevaluated values.
+  | closed (child : Schema) (remaining : Option String)
 
 structure Input where
   keys : List String
   -- Each resolved component has the same result at every use on this object.
   resolve : String → Result
+  -- Validation of a property value against a named subschema.
+  validate : String → Marks
 
 def marks (ds : List Result) : Marks := fun k => ds.any (fun d => d.any (· k))
 
@@ -34,8 +37,11 @@ def combine (ds : List Result) : Rule → Result
     | [seen] => some seen
     | _ => none
 
-def close (keys : List String) (d : Result) : Result :=
-  d.filter (fun seen => keys.all seen)
+def close (keys : List String) (valid : Marks) (d : Result) : Result := do
+  let seen ← d
+  if keys.all (fun k => seen k || valid k) then
+    some (fun k => seen k || keys.contains k)
+  else none
 
 def eval (i : Input) : Schema → Result
   | .top => some empty
@@ -46,7 +52,7 @@ def eval (i : Input) : Schema → Result
   | .branch c t e => match eval i c with
     | some seen => combine [some seen, eval i t] .all
     | none => eval i e
-  | .closed x => close i.keys (eval i x)
+  | .closed x rest => close i.keys (rest.elim empty i.validate) (eval i x)
 
 -- TypeTranslator.compose keeps the first occurrence of each reference.
 -- Filtering later occurrences from the tail leaves inline schemas alone.
@@ -133,7 +139,7 @@ def normalise : Schema → Schema
   | .group r xs => compose (xs.map normalise) r
   | .neg a => .neg (normalise a)
   | .branch c t e => .branch (normalise c) (normalise t) (normalise e)
-  | .closed a => .closed (normalise a)
+  | .closed a rest => .closed (normalise a) rest
   | x => x
 
 theorem normalise_sound (i : Input) (s : Schema) :
@@ -150,45 +156,70 @@ theorem one_counts_occurrences (seen : Marks) (rest : List Result) :
     combine (some seen :: some seen :: rest) .one = none := by
   simp [combine]
 
-theorem failed_branch (keys : List String) (seen : Marks) (k : String)
-    (present : k ∈ keys) (unmarked : seen k = false) :
-    close keys (combine [some seen, none] .any) = none := by
-  simp [close, combine, marks, Option.filter]
-  exact ⟨k, present, unmarked⟩
+theorem any_marks (ds : List Result) (seen : Marks) (ok : combine ds .any = some seen)
+    (k : String) : seen k = true ↔ ∃ child, some child ∈ ds ∧ child k = true := by
+  simp [combine] at ok
+  rw [← ok.2]
+  simp [marks, Option.any_eq_true]
+  grind
 
--- A pattern must validate every matching property. Non-matches mark nothing.
-def pattern (keys : List String) (test valid : Marks) : Result :=
-  if keys.all (fun k => !test k || valid k) then
-    some (fun k => keys.contains k && test k)
+private theorem marks_eq (a b : Marks) : a = b ↔ ∀ k, b k = true ↔ a k = true := by
+  rw [eq_comm, funext_iff]
+  exact forall_congr' (fun _ => Bool.eq_iff_iff)
+
+-- Regex matching and validation of the corresponding value are inputs.
+structure Pattern where
+  test : Marks
+  valid : Marks
+
+def pattern (keys : List String) (p : Pattern) : Result :=
+  if keys.all (fun k => !p.test k || p.valid k) then
+    some (fun k => keys.contains k && p.test k)
   else none
 
-theorem invalid_match (keys : List String) (p v : Marks) (k : String)
-    (present : k ∈ keys) (matched : p k = true) (invalid : v k = false) :
-    pattern keys p v = none := by
-  simp [pattern, List.all_eq_true]
-  exact ⟨k, present, matched, invalid⟩
+def patterns (keys : List String) (ps : List Pattern) : Result :=
+  combine (ps.map (pattern keys)) .all
 
-theorem overlap (keys : List String) (p q v w : Marks) (k : String)
-    (present : k ∈ keys) (left : p k = true) (right : q k = true)
-    (ok : (combine [pattern keys p v, pattern keys q w] .all).isSome) :
-    v k && w k := by
-  simp [combine, pattern, List.all_eq_true] at ok
-  apply Bool.and_eq_true_iff.mpr
+theorem patterns_iff (keys : List String) (ps : List Pattern) (seen : Marks) :
+    patterns keys ps = some seen ↔
+      (∀ p ∈ ps, ∀ k ∈ keys, p.test k = true → p.valid k = true) ∧
+      (∀ k, seen k = true ↔ k ∈ keys ∧ ∃ p ∈ ps, p.test k = true) := by
+  simp [patterns, combine, pattern, List.all_eq_true, Classical.or_iff_not_imp_left]
+  intro ok
+  have matched (p : Pattern) (hp : p ∈ ps) :
+      pattern keys p = some (fun k => keys.contains k && p.test k) := by
+    simp [pattern, List.all_eq_true, Classical.or_iff_not_imp_left]
+    exact ok p hp
+  simp [marks_eq, marks, List.any_map, List.any_eq_true]
+  apply forall_congr'
+  intro k
+  apply iff_congr Iff.rfl
   constructor
-  · simpa [left] using ok.1 k present
-  · simpa [right] using ok.2 k present
+  · rintro ⟨p, hp, h⟩
+    simp [matched p hp] at h
+    exact ⟨h.1, p, hp, h.2⟩
+  · rintro ⟨hk, p, hp, h⟩
+    exact ⟨p, hp, by simp [matched p hp, hk, h]⟩
 
-/-- info: 'Composition.overlap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in
-#print axioms overlap
+theorem close_iff (keys : List String) (valid : Marks) (d : Result) (seen : Marks) :
+    close keys valid d = some seen ↔
+      ∃ prior, d = some prior ∧
+        (∀ k ∈ keys, prior k = false → valid k = true) ∧
+        (∀ k, seen k = true ↔ prior k = true ∨ k ∈ keys) := by
+  cases d <;> simp [close, List.all_eq_true]
+  simp [marks_eq, Classical.or_iff_not_imp_left]
 
-/-- info: 'Composition.invalid_match' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Composition.patterns_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms invalid_match
+#print axioms patterns_iff
 
-/-- info: 'Composition.failed_branch' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Composition.close_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
-#print axioms failed_branch
+#print axioms close_iff
+
+/-- info: 'Composition.any_marks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms any_marks
 
 /-- info: 'Composition.one_counts_occurrences' depends on axioms: [propext, Classical.choice] -/
 #guard_msgs in
@@ -203,19 +234,24 @@ def keyword : Rule → String
   | .any => "anyOf"
   | .one => "oneOf"
 
+def reference (n : String) : Json := Json.mkObj [("$ref", .str ("#/components/schemas/" ++ n))]
+
 def document : Schema → Json
   | .top => .bool true
   | .bottom => .bool false
-  | .ref n => Json.mkObj [("$ref", .str ("#/components/schemas/" ++ n))]
+  | .ref n => reference n
   | .group r xs => Json.mkObj [(keyword r, toJson (xs.map document))]
   | .neg x => Json.mkObj [("not", document x)]
   | .branch c t e => Json.mkObj [("if", document c), ("then", document t), ("else", document e)]
-  | .closed x => Json.mkObj [("allOf", toJson [document x]), ("unevaluatedProperties", .bool false)]
+  | .closed x rest => Json.mkObj [
+      ("allOf", toJson [document x]),
+      ("unevaluatedProperties", rest.elim (.bool false) reference)]
 
 def schemas : List Schema :=
   let p := Schema.ref "Prefix"
   let q := Schema.ref "Suffix"
   let either := Schema.group .any [.top, p]
+  let withZeros := Schema.closed p (some "Zero")
   [ .group .all [p, .top, q, p],
     .group .all [p, .bottom, q],
     .group .any [p, q, p],
@@ -225,9 +261,12 @@ def schemas : List Schema :=
     .branch p q (.neg p),
     .branch (.neg q) p q,
     either,
-    .closed either,
-    .closed (.group .any [.group .all [p, .top, p], q]),
-    .closed (.branch (.group .any [q, p, q]) (.group .one [q, p]) .bottom) ]
+    .closed either none,
+    .closed (.group .any [.group .all [p, .top, p], q]) none,
+    .closed (.branch (.group .any [q, p, q]) (.group .one [q, p]) .bottom) none,
+    .ref "Triple",
+    .closed withZeros none,
+    .closed (.group .any [withZeros, q]) none ]
 
 abbrev Object := List (String × Json)
 
@@ -238,10 +277,17 @@ def objects : List String → List Object
 
 def input (xs : Object) : Input :=
   let keys := xs.map Prod.fst
-  ⟨keys, fun
-    | "Prefix" => pattern keys (·.startsWith "x") (fun k => (xs.lookup k).any (·.getInt?.isOk))
-    | "Suffix" => pattern keys (·.endsWith "id") (fun k => (xs.lookup k).any ([.num 0, .str ""].contains ·))
-    | _ => none⟩
+  let zero := fun k => xs.lookup k == some (.num 0)
+  let p : Pattern := ⟨(·.startsWith "x"), fun k => (xs.lookup k).any (·.getInt?.isOk)⟩
+  let q : Pattern := ⟨(·.endsWith "id"), fun k => (xs.lookup k).any ([.num 0, .str ""].contains ·)⟩
+  let r : Pattern :=
+    ⟨fun k => k == "xid" || k == "other", fun k => xs.lookup k != some (.str "")⟩
+  let resolve := fun
+    | "Prefix" => patterns keys [p]
+    | "Suffix" => patterns keys [q]
+    | "Triple" => patterns keys [p, q, r]
+    | _ => none
+  ⟨keys, resolve, fun n => if n == "Zero" then zero else empty⟩
 
 def witness (s : Schema) (xs : Object) : Json :=
   let i := input xs
