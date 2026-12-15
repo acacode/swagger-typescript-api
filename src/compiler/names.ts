@@ -5,8 +5,13 @@ import { isString } from "../input/values.ts";
 import type { Direction, Options, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import { checkSchemaDepth } from "./limits.ts";
-import type { TypeDeclaration, EnumMember, TypeImport } from "./types.ts";
-import { references, typeKeys } from "./types.ts";
+import type {
+  TypeDeclaration,
+  EnumMember,
+  TypeImport,
+  TypeExpr,
+} from "./types.ts";
+import { isEnumeration, references, typeKeys } from "./types.ts";
 
 const words = /[^\p{ID_Continue}]+|_+/u;
 const startsWithNumber = /^\d/u;
@@ -266,12 +271,65 @@ export interface TypeBinding {
   identifier: string;
   direction: Direction;
   declaration: TypeDeclaration;
+  containers: { name: string; type: TypeExpr }[];
 }
 
 export interface TypeEnvironment {
+  types: Map<string, TypeExpr>;
   models: TypeBinding[];
   identifiers: Record<Direction, Map<string, string>>;
   imports: (TypeImport & { local: string })[];
+}
+
+export function typeProjection(expr: TypeExpr): TypeExpr {
+  let current = expr;
+
+  while (!isString(current) && current.kind === "checked") {
+    current = current.type;
+  }
+
+  return current;
+}
+
+function bindContainerTypes(
+  env: TypeEnvironment,
+  unique: (name: string) => string
+) {
+  for (const { identifier, declaration, direction, containers } of env.models) {
+    const original = declaration[direction];
+
+    if (isEnumeration(original)) {
+      continue;
+    }
+
+    // Reuse a named alternative without expanding its children. Conditional
+    // types such as Extract<T, ...> can make a recursive schema circular.
+    const bind = (member: TypeExpr, suffix: string): TypeExpr => {
+      if (isString(member)) {
+        return member;
+      }
+
+      const name = unique(identifier + suffix);
+      const id = `\0container\0${name}`;
+      env.identifiers.input.set(id, name);
+      env.identifiers.output.set(id, name);
+      containers.push({ name, type: member });
+
+      return { kind: "ref", id };
+    };
+
+    const type = typeProjection(original);
+    env.types.set(
+      identifier,
+      !isString(type) && type.kind === "untyped"
+        ? {
+            ...type,
+            object: bind(type.object, "Object"),
+            array: bind(type.array, "Array"),
+          }
+        : type
+    );
+  }
 }
 
 export const bindTypes = (
@@ -286,6 +344,7 @@ export const bindTypes = (
   const occupied = new Set([...builtins, ...reserved]);
 
   const env: TypeEnvironment = {
+    types: new Map(),
     models: [],
     identifiers: { input: new Map(), output: new Map() },
     imports: [],
@@ -334,7 +393,7 @@ export const bindTypes = (
     const { id } = declaration;
     const identifier = keep ? proposal : unique(proposal);
 
-    env.models.push({ identifier, direction, declaration });
+    env.models.push({ identifier, direction, declaration, containers: [] });
     env.identifiers[direction].set(id, identifier);
 
     if (!separate.has(id)) {
@@ -361,6 +420,8 @@ export const bindTypes = (
     env.identifiers.output.set(id, local);
     env.imports.push({ ...imported, local });
   }
+
+  bindContainerTypes(env, unique);
 
   return env;
 };

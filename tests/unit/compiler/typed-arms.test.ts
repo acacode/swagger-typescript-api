@@ -1,0 +1,283 @@
+import { describe, expect, it } from "vitest";
+
+import type { Raw } from "../../../src/ir.ts";
+import { consumerDiagnostics } from "../../consumer.ts";
+import { schemaDocument, validators } from "../../schema.ts";
+import { doc, pets, schemaVersions } from "../../support.ts";
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const text = { type: "string" };
+const list = { type: "array", items: text };
+
+const multi = {
+  properties: { which: { const: "a" }, tags: list },
+  required: ["which"],
+};
+
+const one = {
+  properties: { which: { const: "b" }, tags: text },
+  required: ["which"],
+};
+
+const arms = [multi, one];
+
+const typed = (arm: Raw) => ({ type: "object", ...arm });
+const explicit = arms.map(typed);
+
+const many = { which: "a", tags: ["a"] };
+const single = { which: "b", tags: "b" };
+const invalid = { which: "b", tags: ["b"] };
+
+describe("Disjunctions in typed containers", () => {
+  it("keeps a shared child bound across a graph of named alternatives", async () => {
+    const models: Raw = { Level0: text };
+
+    for (let index = 1; index <= 24; index += 1) {
+      const child = ref(`Level${index - 1}`);
+
+      const branches = ["Left", "Right"].map((side) => {
+        const name = `${side}${index}`;
+        models[name] = {
+          properties: { side: { const: side }, child },
+          required: ["side", "child"],
+        };
+
+        return ref(name);
+      });
+
+      models[`Level${index}`] = { type: "object", oneOf: branches };
+    }
+
+    const source = schemaDocument("3.2.1", models);
+    const output = await pets({ source, client: false });
+
+    const issues = await consumerDiagnostics(
+      output,
+      `
+      declare const parent: api.Level24;
+      parent.child satisfies api.Level23;
+      parent.side satisfies "Left" | "Right";
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it.each(["application/json", "multipart/mixed"])(
+    "narrows %s request and response types like explicitly typed arms",
+    async (mime) => {
+      const content = (name: string) => ({
+        [mime]: {
+          schema: { type: "array", items: ref(name) },
+          ...(mime === "multipart/mixed" && {
+            itemEncoding: { contentType: "multipart/form-data" },
+          }),
+        },
+      });
+
+      const schemas = {
+        Implicit: { type: "object", oneOf: arms },
+        Explicit: { type: "object", oneOf: explicit },
+      };
+
+      const operations = Object.keys(schemas).map<[string, Raw]>((name) => {
+        const media = content(name);
+
+        return [
+          `/${name}`,
+          {
+            post: {
+              operationId: name.toLowerCase(),
+              requestBody: { required: true, content: media },
+              responses: { "200": { description: "Received", content: media } },
+            },
+          },
+        ];
+      });
+
+      const source = doc({
+        openapi: "3.2.1",
+        components: { schemas },
+        paths: Object.fromEntries(operations),
+      });
+
+      const issues = await consumerDiagnostics(
+        await pets({ source }),
+        Object.keys(schemas)
+          .map(
+            (name) => `
+      const valid${name}: api.${name}Input = {
+        body: [{ which: "a", tags: ["x"] }, { which: "b", tags: "y" }],
+      };
+      // @ts-expect-error The single tag is a string.
+      const wrong${name}: api.${name}Input = { body: [{ which: "b", tags: ["x"] }] };
+      declare const result${name}: api.${name}Result;
+      if (result${name}.body.kind === "decoded") {
+        for (const item of result${name}.body.data) {
+          if (item.which === "a") item.tags satisfies string[] | undefined;
+          else item.tags satisfies string | undefined;
+        }
+      }
+    `
+          )
+          .join("\n")
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+});
+
+const records = { type: "object", oneOf: arms };
+const arrays = [{ items: text }, { items: { type: "integer" } }];
+
+const schemas = {
+  Records: records,
+  OrNull: { type: ["object", "null"], anyOf: [...arms, { type: "null" }] },
+  Directional: {
+    type: "object",
+    oneOf: arms.map(({ properties }) => ({
+      properties: {
+        ...properties,
+        id: { ...text, readOnly: true },
+        secret: { ...text, writeOnly: true },
+      },
+      required: ["which", "id", "secret"],
+    })),
+  },
+  Left: {
+    properties: { which: { const: "a" }, child: ref("Tree") },
+    required: ["which"],
+  },
+  Tree: { type: "object", anyOf: [ref("Left"), ref("Explicit")] },
+  Sized: {
+    type: ["array", "object"],
+    properties: { length: { type: "integer" } },
+    required: ["length"],
+    anyOf: arrays,
+  },
+  Lists: { type: "array", anyOf: arrays },
+  Mixed: {
+    type: ["object", "array", "null"],
+    anyOf: arms.map((arm, index) => ({ ...arm, ...arrays[index] })),
+  },
+  Untyped: { anyOf: arms },
+  Combined: { type: "object", allOf: [{ anyOf: arms }] },
+  Implicit: multi,
+  Explicit: typed(one),
+  Named: { type: "object", oneOf: [ref("Implicit"), ref("Explicit")] },
+  Checked: {
+    type: "object",
+    anyOf: arms.map((arm) => ({ ...arm, not: { const: false } })),
+  },
+};
+
+describe.each(schemaVersions)("OpenAPI %s container projection", (openapi) => {
+  it("preserves item constraints, scalar alternatives, checks and named branches", async () => {
+    const source = schemaDocument(openapi, schemas);
+
+    const issues = await consumerDiagnostics(
+      await pets({ source }),
+      `
+      declare const record: api.Records;
+      if (record.which === "b") record.tags satisfies string | undefined;
+      declare const nullable: api.OrNull;
+      if (nullable !== null && nullable.which === "a") nullable.tags satisfies string[] | undefined;
+      declare const named: api.Named;
+      if (named.which === "b") named.tags satisfies string | undefined;
+      declare const combined: api.Combined, checked: api.Checked;
+      if (combined.which === "a") combined.tags satisfies string[] | undefined;
+      if (checked.which === "b") checked.tags satisfies string | undefined;
+      declare const mixed: api.Mixed;
+      if (mixed !== null && !Array.isArray(mixed) && mixed.which === "a") {
+        mixed.tags satisfies string[] | undefined;
+      }
+      const accepted: api.Mixed[] = [null, [1], ["a"], { which: "b", tags: "b" }];
+      // @ts-expect-error A single branch must accept the entire array.
+      const invalid: api.Mixed = [1, "a"];
+      const list: api.Lists = [1, 2];
+      // @ts-expect-error Unknown array items must not leak through a push overload.
+      list.push("a");
+      // @ts-expect-error An object constraint applies to every branch.
+      const wrong: api.Records = 1;
+      const raw: api.Untyped[] = [1, false, null, "a", [], { which: "a" }];
+      const free: api.Implicit[] = [0, false, null, ""];
+      declare const tree: api.Tree;
+      if (tree.which === "a") tree.child satisfies api.Tree | undefined;
+      // @ts-expect-error A numeric length cannot bypass the item constraints.
+      const bypass: api.Sized = [1, "a"];
+      declare const input: api.DirectionalInput, output: api.Directional;
+      input.secret satisfies string;
+      output.id satisfies string;
+      if (input.which === "a") input.tags satisfies string[] | undefined;
+      if (output.which === "b") output.tags satisfies string | undefined;
+      // @ts-expect-error Read-only IDs cannot replace the required input secret.
+      const missing: api.DirectionalInput = { which: "a", id: "id" };
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it.each([true, false])(
+    "keeps recursive projections private and avoids component name collisions with client=%s",
+    async (client) => {
+      const source = schemaDocument(openapi, {
+        ...schemas,
+        LeftObject: text,
+        ChildrenArray: text,
+        Children: { items: ref("Nested") },
+        Nested: { type: "array", oneOf: [ref("Children"), { items: text }] },
+      });
+
+      const output = await pets({ source, client });
+
+      const issues = await consumerDiagnostics(
+        output,
+        `
+      const object: api.LeftObject = "public";
+      const array: api.ChildrenArray = "public";
+      const tree: api.Tree = { which: "a", child: { which: "b" } };
+      const list: api.Nested = [["x"]];
+      // @ts-expect-error All items must match the same branch.
+      const bad: api.Nested = [["x"], "y"];
+      // @ts-expect-error The object projection is private.
+      type NotExported = api.ImplicitObject;
+      // @ts-expect-error A private projection does not add a validator.
+      const privateValidator = api.ImplicitObjectSchema;
+    `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it("keeps request and response fields distinct through the same branches", async () => {
+    const accepts = await validators(openapi, schemas);
+    const input = { ...many, secret: "s" };
+    const output = { ...single, id: "123" };
+    expect(accepts("DirectionalInput", input)).toBeTruthy();
+    expect(accepts("DirectionalInput", output)).toBeFalsy();
+    expect(accepts("Directional", output)).toBeTruthy();
+    expect(accepts("Directional", input)).toBeFalsy();
+  });
+
+  it("checks the actual JSON type at runtime before the branch assertions", async () => {
+    const accepts = await validators(openapi, schemas);
+    const values = [many, single, invalid, 1, null, [], [1], ["a"], [1, "a"]];
+
+    const valid = (name: string) =>
+      values.filter((value) => accepts(name, value));
+
+    for (const name of ["Records", "Combined", "Checked", "Named"]) {
+      expect(valid(name)).toStrictEqual([many, single]);
+    }
+
+    expect(valid("OrNull")).toStrictEqual([many, single, null]);
+    expect(valid("Mixed")).toStrictEqual([many, single, null, [], [1], ["a"]]);
+    expect(valid("Lists")).toStrictEqual([[], [1], ["a"]]);
+    expect(valid("Untyped")).toStrictEqual(
+      values.filter((value) => value !== invalid)
+    );
+  });
+});

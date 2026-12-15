@@ -115,7 +115,12 @@ export const createCompiler = (
         validators: emitValidators(roots, env, options.client, reserved),
         names: env.models.map(({ identifier }) => identifier),
         imports: emitImports(env),
-        importedNames: env.imports.map(({ local }) => local),
+        importedNames: [
+          ...env.imports.map(({ local }) => local),
+          ...env.models.flatMap(({ containers }) =>
+            containers.map(({ name }) => name)
+          ),
+        ],
       };
     },
   };

@@ -6,7 +6,7 @@ import type { Direction, JsonValue, NodeRef, Options } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
-import { allocate, enumKey, sortedEntries } from "./names.ts";
+import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import type { Enumeration, TypeExpr } from "./types.ts";
 import {
   alternatives,
@@ -116,19 +116,98 @@ const isContainer = (
 ): part is Extract<TypeExpr, { kind: "array" | "object" }> =>
   !isString(part) && (part.kind === "array" || part.kind === "object");
 
-function projectContainers(members: TypeExpr[]): TypeExpr[] {
-  const constraints = members.find(
-    (part): part is Extract<TypeExpr, { kind: "untyped" }> =>
-      !isString(part) && part.kind === "untyped"
-  );
+type Lookup = (id: string) => TypeExpr | undefined;
 
-  if (!constraints) {
+type Constraints = Pick<
+  Extract<TypeExpr, { kind: "untyped" }>,
+  "array" | "object"
+>;
+
+function isScalarArm(type: TypeExpr) {
+  if (isString(type)) {
+    return type !== "unknown" && type !== "Blob";
+  }
+
+  return (
+    type.kind === "literal" &&
+    !Array.isArray(type.value) &&
+    !isRecord(type.value)
+  );
+}
+
+function constraintArms(
+  member: TypeExpr,
+  lookup: Lookup
+): Constraints | undefined {
+  if (isString(member)) {
+    return undefined;
+  }
+
+  if (member.kind === "untyped") {
+    return member;
+  }
+
+  if (member.kind !== "anyOf" && member.kind !== "oneOf") {
+    return undefined;
+  }
+
+  const array: TypeExpr[] = [];
+  const object: TypeExpr[] = [];
+  const arms = { array, object };
+  let implicit = false;
+
+  for (const branch of member.members) {
+    const arm = typeProjection(branch);
+    const type = !isString(arm) && arm.kind === "ref" ? lookup(arm.id) : arm;
+
+    if (type !== undefined && isScalarArm(type)) {
+      continue;
+    }
+
+    if (type === undefined || isString(type)) {
+      return undefined;
+    }
+
+    if (type.kind === "untyped") {
+      array.push(type.array);
+      object.push(type.object);
+      implicit = true;
+    } else if (isContainer(type)) {
+      arms[type.kind].push(arm);
+    } else {
+      return undefined;
+    }
+  }
+
+  return implicit ? { array: union(array), object: union(object) } : undefined;
+}
+
+function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
+  const rest: TypeExpr[] = [];
+  const groups: Constraints[] = [];
+
+  for (const member of members) {
+    const group = constraintArms(member, lookup);
+
+    if (group) {
+      groups.push(group);
+    } else {
+      rest.push(member);
+    }
+  }
+
+  if (!groups.length) {
     return members;
   }
 
+  const constraints = {
+    array: intersect(groups.map((group) => group.array)),
+    object: intersect(groups.map((group) => group.object)),
+  };
+
   // Intersect only matching JSON types. TypeScript keeps spurious intersections
   // such as an open dictionary with an array when it distributes both unions.
-  for (const member of members) {
+  for (const member of rest) {
     const choices =
       !isString(member) && member.kind === "union" ? member.members : [member];
 
@@ -168,10 +247,7 @@ function projectContainers(members: TypeExpr[]): TypeExpr[] {
       return intersect([constraint, choice]);
     });
 
-    return [
-      ...members.filter((part) => part !== constraints && part !== member),
-      union(projected),
-    ];
+    return [...rest.filter((part) => part !== member), union(projected)];
   }
 
   return members;
@@ -179,7 +255,8 @@ function projectContainers(members: TypeExpr[]): TypeExpr[] {
 
 function intersectionType(
   expr: TypeExpr,
-  emit: (member: TypeExpr) => ts.TypeNode
+  emit: (member: TypeExpr) => ts.TypeNode,
+  lookup: Lookup
 ) {
   const parts: TypeExpr[] = [];
 
@@ -199,7 +276,9 @@ function intersectionType(
   const type = intersect(parts);
 
   return !isString(type) && type.kind === "intersection"
-    ? f.createIntersectionTypeNode(projectContainers(type.members).map(emit))
+    ? f.createIntersectionTypeNode(
+        projectContainers(type.members, lookup).map(emit)
+      )
     : emit(type);
 }
 
@@ -212,7 +291,8 @@ const objectTypeNode = (fields: ts.TypeElement[]) =>
 function expressionType(
   expr: TypeExpr,
   names: Map<string, string>,
-  emit: (expr: TypeExpr) => ts.TypeNode
+  emit: (expr: TypeExpr) => ts.TypeNode,
+  lookup: Lookup
 ): ts.TypeNode {
   if (isString(expr)) {
     return expr === "Blob"
@@ -248,7 +328,7 @@ function expressionType(
     }
 
     case "intersection": {
-      return intersectionType(expr, emit);
+      return intersectionType(expr, emit, lookup);
     }
 
     case "array": {
@@ -326,14 +406,20 @@ function expressionType(
   }
 }
 
-export function emitType(
-  expr: TypeExpr,
+function typeEmitter(
   direction: Direction,
   env: TypeEnvironment,
   node: NodeRef
 ) {
   // Nested tuple bounds can multiply a handful of schema nodes into millions of types.
   let remaining = 65_536;
+  const names = env.identifiers[direction];
+
+  const lookup = (id: string) => {
+    const name = names.get(id);
+
+    return name === undefined ? undefined : env.types.get(name);
+  };
 
   function emit(member: TypeExpr): ts.TypeNode {
     remaining -= 1;
@@ -346,11 +432,18 @@ export function emitType(
       );
     }
 
-    return expressionType(member, env.identifiers[direction], emit);
+    return expressionType(member, names, emit, lookup);
   }
 
-  return emit(expr);
+  return emit;
 }
+
+export const emitType = (
+  expr: TypeExpr,
+  direction: Direction,
+  env: TypeEnvironment,
+  node: NodeRef
+) => typeEmitter(direction, env, node)(expr);
 
 const enumDeclarations = (
   binding: TypeBinding,
@@ -423,21 +516,32 @@ export const emitDeclarations = (
   options: Options
 ): ts.Statement[] =>
   env.models.flatMap((binding) => {
-    const { identifier, declaration, direction } = binding;
+    const { identifier, declaration, direction, containers } = binding;
     const expr = declaration[direction];
 
     if (isEnumeration(expr)) {
       return enumDeclarations(binding, expr, options);
     }
 
+    const emit = typeEmitter(direction, env, declaration.node);
+
+    const aliases = containers.map(({ name, type }) =>
+      f.createTypeAliasDeclaration(
+        undefined,
+        f.createIdentifier(name),
+        undefined,
+        emit(type)
+      )
+    );
+
     const alias = f.createTypeAliasDeclaration(
       [exported()],
       f.createIdentifier(identifier),
       undefined,
-      emitType(expr, direction, env, declaration.node)
+      emit(env.types.get(identifier) ?? expr)
     );
 
-    return [documented(alias, annotation(declaration.node.value))];
+    return [...aliases, documented(alias, annotation(declaration.node.value))];
   });
 
 export const emitImports = (env: TypeEnvironment): ts.ImportDeclaration[] =>
