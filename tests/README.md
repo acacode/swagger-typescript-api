@@ -28,7 +28,7 @@ After [setting up the project](../README.md#development), run `mise run conforma
 
 Run `mise run induction` to check the Lean theorems and compare their executable examples with generated clients. The [verification guide](../verification/README.md) gives the assumptions for each proof and the limits of the implementation checks.
 
-Run `mise run differential` to add jsonschema-rs to the [recursive schema checks](property/schema-differential.test.ts). The ordinary test run compares the clients with Ajv. Both runs use the same seeds and exercise both OpenAPI 3.1 and 3.2. Keep a reduced failure as a regression even if a later seed avoids it.
+Run `mise run differential` to compare [recursive schema trees](property/schema-differential.test.ts) and [graphs with shared references](property/schema-graphs.test.ts) with jsonschema-rs. The ordinary test run compares a subset with Ajv. Both runs exercise OpenAPI 3.1 and 3.2. Keep a reduced failure as a regression even if a later seed avoids it.
 
 [The trace helper](conformance/trace.ts) checks every observation against `spock types`, including nested arguments, discriminated unions and option tags. The `vitest-spock` matcher requires all actions and fields and allows no stuttering steps. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
 
