@@ -10,7 +10,7 @@ import { isBoolean, isNumber, isString } from "../input/values.ts";
 import type { ApiModel, Options, Report } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import { groupOperations } from "./names.ts";
-import { compileOperation } from "./operations.ts";
+import { compileOperation, withReachableResponseMedia } from "./operations.ts";
 import { caseTypes, loadRuntime } from "./resource.ts";
 
 const { print } = compilerApi;
@@ -133,9 +133,10 @@ function usesType(node: ts.Node, name: string): boolean {
 
 export async function emit(model: ApiModel, options: Options, report: Report) {
   const runtime = await loadRuntime();
-  const compiler = createCompiler(model, options, report);
+  const operations = model.operations.map(withReachableResponseMedia);
+  const compiler = createCompiler({ ...model, operations }, options, report);
 
-  const compiledGroups = groupOperations(model.operations, options.plugins).map(
+  const compiledGroups = groupOperations(operations, options.plugins).map(
     (group) => ({
       ...group,
       methods: group.methods.map(({ op, method, hint }) => ({
