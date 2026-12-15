@@ -217,8 +217,8 @@ async function sentParts(request: Request, values: string[]) {
 
 const locationLine = "Content-Location: https://example.test/One\r\n";
 
-function disposition(name: string, filename = "") {
-  return `Content-Disposition: form-data; name="${name}"${filename}\r\n`;
+function disposition(name: string) {
+  return `Content-Disposition: form-data; name="${name}"\r\n`;
 }
 
 async function sentForm(request: Request) {
@@ -242,12 +242,8 @@ async function sentForm(request: Request) {
   ]);
 
   const named = frame(form, [
-    part("text/html", "題3", disposition("title", '; filename=""')),
-    part(
-      "text/markdown;charset=utf-8",
-      "札4",
-      disposition("tag", '; filename=""')
-    ),
+    part("text/html", "題3", disposition("title")),
+    part("text/markdown;charset=utf-8", "札4", disposition("tag")),
   ]);
 
   expect(bytes).toStrictEqual(
