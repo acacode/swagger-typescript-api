@@ -7,7 +7,7 @@ import { assert, describe, expect, it, vi } from "vitest";
 import { generateApi, writeFiles } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, request } from "../../src/runtime/fetch.ts";
-import { doc, pets } from "../support.ts";
+import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import type { ExpectedIssue, ValidationCheck } from "./issues.ts";
 import { validationIssues, invalidType } from "./issues.ts";
@@ -261,12 +261,12 @@ function* inputs(repeated: boolean) {
 
 const initial = { input: "None", auth: false, sent: false, parts: [] };
 
-describe("OpenAPI 3.1.2 multipart field assertions", () => {
+describe.each(schemaVersions)("Multipart assertions in %s", (openapi) => {
   it("distinguishes JSON literals from files before authorisation", async () => {
     const fields = cases();
 
     const send = await transport(
-      "3.1.2",
+      openapi,
       fields.map(({ value }, index) =>
         operation(value, "json", index === 0 ? definitions : undefined)
       )
@@ -337,7 +337,7 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
     ] satisfies [JsonValue, JsonValue, ValidationCheck][];
 
     const send = await transport(
-      "3.1.2",
+      openapi,
       examples.map(([schema]) => operation(schema))
     );
 
@@ -401,7 +401,7 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
       ] satisfies [JsonValue, ValidationCheck, ValidationCheck][];
 
       const send = await transport(
-        "3.1.2",
+        openapi,
         schemas.map(([schema]) => operation(schema, mode))
       );
 
@@ -450,7 +450,7 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
         responses: { 204: { description: "Sent" } },
       };
 
-      const source = doc({ openapi: "3.1.2", paths: { "/p": { post } } });
+      const source = doc({ openapi, paths: { "/p": { post } } });
       const result = await generateApi({ source });
       const pointer = `/paths/~1p/post/requestBody/content/multipart~1form-data/schema/properties/v${suffix}`;
       expect(result).toMatchObject({
@@ -464,7 +464,7 @@ describe("OpenAPI 3.1.2 multipart field assertions", () => {
     const content = { [multipart]: { schema: form({ const: ["y", "x"] }) } };
     const responses = { 200: { description: "Letters", content } };
     const get = { tags: ["wire"], operationId: "read", responses };
-    const source = doc({ openapi: "3.1.2", paths: { "/p": { get } } });
+    const source = doc({ openapi, paths: { "/p": { get } } });
     const directory = await temporaryClientDirectory();
     await writeFiles(await pets({ source }), { directory });
 

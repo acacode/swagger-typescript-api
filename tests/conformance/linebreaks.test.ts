@@ -35,7 +35,7 @@ const bounds = {
 
 type Target = (typeof targets)[number];
 
-type Version = "3.0.4" | "3.1.2";
+type Version = "3.0.4" | "3.1.2" | "3.2.1";
 
 function operations(version: Version, styled: boolean) {
   const binary =
@@ -191,6 +191,8 @@ describe("Form field line breaks", () => {
     ["3.0.4", false],
     ["3.1.2", false],
     ["3.1.2", true],
+    ["3.2.1", false],
+    ["3.2.1", true],
   ] as const)(
     "validates supplied, captured and transmitted values in %s (styled = %s)",
     async (version, styled) => {

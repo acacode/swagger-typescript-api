@@ -1,6 +1,7 @@
 import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
+import { schemaVersions } from "../support.ts";
 import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -161,14 +162,14 @@ function observe({ headers, bytes }: MultipartPart) {
 
 const initial = { input: "None", sent: false, parts: [] };
 
-describe("OpenAPI 3.1.2 multipart encodings across conditional declarations", () => {
+describe.each(schemaVersions)("Multipart alternatives in %s", (openapi) => {
   it.each(["neither", "else", "then"] as const)(
     "preserves the active field representation (pattern branch = %s)",
     async (pattern) => {
       const cases = examples();
 
       const send = await transport(
-        "3.1.2",
+        openapi,
         cases.map((entry) => operation(entry, pattern))
       );
 

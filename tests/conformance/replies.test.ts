@@ -11,7 +11,7 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/fetch.ts";
-import { doc, pets } from "../support.ts";
+import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -395,7 +395,7 @@ const initial = {
 };
 
 describe("typed multipart replies", () => {
-  it.each(["3.0.4", "3.1.2"])(
+  it.each(["3.0.4", ...schemaVersions])(
     "checks all response branches in OpenAPI %s",
     async (openapi) => {
       const directory = await temporaryClientDirectory();

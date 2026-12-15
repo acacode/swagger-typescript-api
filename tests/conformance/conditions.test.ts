@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { doc } from "../support.ts";
+import { doc, schemaVersions } from "../support.ts";
 import { validationIssues, objectUnion } from "./issues.ts";
 import type { Observation } from "./trace.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -75,9 +75,12 @@ const operations = [...samples()];
 
 type Sample = (typeof operations)[number];
 
-async function generate({ input, media, key, requestBody }: Sample) {
+async function generate(
+  openapi: string,
+  { input, media, key, requestBody }: Sample
+) {
   const post = { requestBody, responses: { 204: { description: "Sent" } } };
-  const source = doc({ openapi: "3.1.2", paths: { "/send": { post } } });
+  const source = doc({ openapi, paths: { "/send": { post } } });
   const result = await generateApi({ source });
 
   if (result.ok) {
@@ -132,7 +135,7 @@ async function observe(request: Request) {
 
 const initial = { input: "None", outcome: "Idle" };
 
-describe("Conditional form declarations in OpenAPI 3.1.2", () => {
+describe.each(schemaVersions)("Conditional forms in %s", (openapi) => {
   it("distinguishes applicable declarations from per-request validation", async () => {
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
     const accepted: Sample[] = [];
@@ -146,7 +149,7 @@ describe("Conditional form declarations in OpenAPI 3.1.2", () => {
     }
 
     for (const sample of operations) {
-      const code = await generate(sample);
+      const code = await generate(openapi, sample);
 
       if (code === null) {
         accepted.push(sample);
@@ -155,7 +158,7 @@ describe("Conditional form declarations in OpenAPI 3.1.2", () => {
       }
     }
 
-    const send = await transport("3.1.2", accepted);
+    const send = await transport(openapi, accepted);
 
     const constraint = validationIssues(
       objectUnion({ code: "invalid_value", values: ["no"], path: ["x"] })
@@ -191,7 +194,7 @@ describe("Conditional form declarations in OpenAPI 3.1.2", () => {
     ];
 
     const send = await transport(
-      "3.1.2",
+      openapi,
       schemas.map((schema) => ({
         requestBody: { required: true, content: { [multipart]: { schema } } },
       }))
