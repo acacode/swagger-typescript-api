@@ -59,13 +59,13 @@ export type ExtensionValue =
   | readonly ExtensionValue[]
   | { readonly [key: string]: ExtensionValue };
 
-export interface TagView {
-  readonly name: string;
-  readonly parent?: string;
-  readonly kind?: string;
-  readonly summary?: string;
-  readonly description?: string;
-}
+export type TagView = Readonly<{
+  name: string;
+  parent?: string;
+  kind?: string;
+  summary?: string;
+  description?: string;
+}>;
 
 export interface OperationView {
   readonly serverName?: string;
@@ -98,21 +98,20 @@ export type OperationPatch = Partial<Pick<OperationView, EditableField>> & {
   ]?: never;
 };
 
-export interface SymbolView {
-  readonly suggested: string;
-  readonly role: "model" | "group" | "method" | "input" | "result" | "enum-key";
-  readonly source: SourceLocation;
-}
+export type SymbolView = Readonly<{
+  suggested: string;
+  role: "model" | "group" | "method" | "input" | "result" | "enum-key";
+  source: SourceLocation;
+}>;
 
-export interface ScalarView {
-  readonly type: string;
-  readonly format?: string;
-  readonly direction: "input" | "output";
-  readonly source: SourceLocation;
-}
+export type ScalarView = Readonly<{
+  type: string;
+  format?: string;
+  direction: "input" | "output";
+  source: SourceLocation;
+}>;
 
-/** @public */
-export type ScalarMapping =
+type ScalarMapping =
   | "string"
   | "number"
   | "bigint"
@@ -120,13 +119,12 @@ export type ScalarMapping =
   | "unknown"
   | Readonly<{ from: string; name: string }>;
 
-/** @public */
-export interface ProgramView {
-  readonly tagDefinitions: OperationView["tagDefinitions"];
-  readonly operations: readonly OperationView[];
-  readonly names: readonly string[];
-  readonly files: readonly GeneratedFile[];
-}
+type ProgramView = Readonly<{
+  tagDefinitions: OperationView["tagDefinitions"];
+  operations: readonly OperationView[];
+  names: readonly string[];
+  files: readonly GeneratedFile[];
+}>;
 
 export interface Plugin {
   readonly name: string;

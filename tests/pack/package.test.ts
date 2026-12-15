@@ -138,13 +138,16 @@ describe("npm package", () => {
         files.filter((file) => file !== "src" && !file.startsWith("src/"))
       ).toStrictEqual([]);
       await cp("tests/pack/consumer.ts", join(cwd, "consumer.ts"));
+      await cp("tests/pack/config.ts", join(cwd, "config.ts"));
       await save(
         "tsconfig.json",
         JSON.stringify({
           compilerOptions: {
             target: "ES2022",
             module: "NodeNext",
-            noEmit: true,
+            declaration: true,
+            emitDeclarationOnly: true,
+            rewriteRelativeImportExtensions: true,
             verbatimModuleSyntax: true,
             erasableSyntaxOnly: true,
             exactOptionalPropertyTypes: true,
@@ -221,16 +224,13 @@ describe("npm package", () => {
         JSON.stringify({ ...spec, paths: { "/files": { get } } })
       );
       const cli = join(cwd, "node_modules", ".bin", "sta");
-      await save(
-        "swagger-typescript-api.config.ts",
-        `import { defineConfig } from "swagger-typescript-api";
-const path: string = "schema.json";
-export default defineConfig({
-  source: { kind: "file", path },
-  output: { directory: "../sdk" },
-});`
+      await cp(
+        join(cwd, "config.ts"),
+        join(cwd, "swagger-typescript-api.config.ts")
       );
       execFileSync(cli, ["generate"], { cwd });
+      const routes = await readFile(join(root, "sdk/routes.json"), "utf-8");
+      expect(JSON.parse(routes)).toStrictEqual(["/files"]);
       const parser = "@remix-run/multipart-parser";
       install(root, `${parser}@${metadata.peerDependencies[parser]}`);
       compileClient();

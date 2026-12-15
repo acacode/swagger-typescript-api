@@ -1,13 +1,20 @@
 import { defineConfig, generate, write } from "swagger-typescript-api";
 import "swagger-typescript-api/cli";
 
-const source = { kind: "file", path: "schema.json" } as const;
+import config, { routes } from "./config.ts";
+
+const { source } = config;
+
+if (!source) {
+  throw new Error("Expected a configured source");
+}
 
 // The CLI can supply the input and destination while the file configures plugins.
 defineConfig({
   access: { roots: ["./schemas"] },
   output: { clean: true },
   plugins: [
+    routes,
     {
       name: "public",
       transformOperation: (op) => (op.tags.includes("internal") ? null : {}),

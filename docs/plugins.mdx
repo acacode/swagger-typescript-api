@@ -102,9 +102,9 @@ Give each plugin a name and implement the hooks it needs. The plugin API follows
 | Hook | Input | Return value |
 | --- | --- | --- |
 | `transformOperation` | `OperationView` includes the method, path, operation ID, tags, parameters, deprecation flag, extensions and source location. | An `OperationPatch` with the changed fields, `{}` to keep the operation unchanged, or `null` to remove it. |
-| `mapScalar` | `ScalarView` gives the type, optional format, input or output direction and source location. | A compatible primitive, `unknown`, an imported type such as `{ from: "@app/ids", name: "PetId" }`, or `undefined`. |
-| `proposeName` | `SymbolView` gives the suggested name, role and source location for a model, group, method, input, result or enum member. | A valid identifier or `undefined`. The generator resolves collisions. |
-| `emitExtra` | `ProgramView` contains the operations, allocated names and generated files. | An array of relative paths and text contents. |
+| `mapScalar` | Scalar type, optional format, input or output direction and source location. | A compatible primitive, `unknown`, an imported type such as `{ from: "@app/ids", name: "PetId" }`, or `undefined`. |
+| `proposeName` | Suggested name, role and source location for a model, group, method, input, result or enum member. | A valid identifier or `undefined`. The generator resolves collisions. |
+| `emitExtra` | Operations, allocated names, tag definitions and generated files. | An array of relative paths and text contents. |
 
 Hooks are synchronous and receive read-only views. Apply these rules when combining plugins.
 
