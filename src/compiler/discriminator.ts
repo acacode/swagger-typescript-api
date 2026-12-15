@@ -102,7 +102,7 @@ function invalid(source: NodeRef, message: string): never {
   throw new GenerationError("INPUT_DISCRIMINATOR", message, source.location);
 }
 
-function acceptsEmpty(schema: Raw) {
+function emptyObjectWitness(schema: Raw): boolean | null {
   if (schema["enum"] !== undefined || schema["const"] !== undefined) {
     return null;
   }
@@ -134,7 +134,7 @@ function checkDefault(
     return;
   }
 
-  if (evaluateSchema(graph, node, acceptsEmpty) === true) {
+  if (evaluateSchema(graph, node, emptyObjectWitness) === true) {
     invalid(
       source,
       "An optional discriminator property requires a defaultMapping."
