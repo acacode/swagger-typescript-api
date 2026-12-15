@@ -230,7 +230,7 @@ For parts outside form data, required `Content-*` headers need a fixed printable
 
 ## Send large integers and dates
 
-Use `bigint` for `type: integer` with `format: int64`. For example, pass `{ id: 9223372036854775807n }` in a JSON body. The request contains an unquoted decimal number. Other integer fields use `number`.
+Use `bigint` for `type: integer` with `format: int64`. For example, pass `{ id: 9223372036854775807n }` in a JSON body. The request contains an unquoted decimal number. Other integer fields use `number`. This also applies to integer fields inside objects or arrays constrained by `const` or `enum`. If a field uses `int64` in only some alternatives, the generated type can include both representations. Supply the one that matches the chosen alternative.
 
 For lossless JSON, the runtime must support the source text argument of the [`JSON.parse` reviver](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse) and [`JSON.rawJSON`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/rawJSON). If you supply a custom Fetch implementation, pass through the original response bytes. Calling `response.json()` first can round a large number before the client sees it.
 
