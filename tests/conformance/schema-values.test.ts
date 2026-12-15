@@ -14,12 +14,12 @@ const replay = z.object({
         accepted: z.array(z.boolean()),
       })
     )
-    .check(z.minLength(15)),
+    .check(z.minLength(24)),
 });
 
 describe.each(schemaVersions)("OpenAPI %s nested values", (openapi) => {
   it.runIf(process.env["STA_LEAN"] === "1")(
-    "preserves type guards and applicable constraints through objects and arrays",
+    "preserves type guards, branch occurrences and nested constraints",
     { timeout: 60_000 },
     async () => {
       const { values, cases } = await leanExamples("Values", replay);
@@ -27,6 +27,10 @@ describe.each(schemaVersions)("OpenAPI %s nested values", (openapi) => {
       expect(new Set(values.map((value) => JSON.stringify(value))).size).toBe(
         values.length
       );
+
+      expect(
+        new Set(cases.map(({ schema }) => JSON.stringify(schema))).size
+      ).toBe(cases.length);
 
       const schemas = Object.fromEntries(
         cases.map(({ schema }, i) => [`Sample${i}`, schema])
