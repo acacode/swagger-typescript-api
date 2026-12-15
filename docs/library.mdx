@@ -46,7 +46,7 @@ Set `client: false` for [standalone contracts](/cli#choose-the-output). Choose o
 | A remote document | `{ kind: "url", url: "https://api.example.com/openapi.json" }` |
 | A parsed object | `{ kind: "document", value: document }` |
 
-Use JSON-compatible values in an in-memory document. Represent recursive schemas with `$ref`. Cyclic JavaScript objects and `bigint` values produce an `INPUT_SHAPE` diagnostic.
+Use JSON-compatible values in an in-memory document. Represent recursive schemas with `$ref`. Cyclic JavaScript objects and `bigint` values produce an `INPUT_SHAPE` diagnostic. To generate a [`bigint` field](/types#why-int64-uses-bigint), describe it with `{ type: "integer", format: "int64" }`.
 
 For an in-memory document with external references, add a `baseUri` such as `"https://api.example.com/openapi.json"`. See [loading referenced schemas](/references).
 

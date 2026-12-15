@@ -1,0 +1,44 @@
+---
+title: "How OpenAPI types map to TypeScript"
+sidebarTitle: "Type mappings"
+description: "Choose values for generated models and see how the Fetch client preserves 64-bit integers, dates and binary data."
+---
+
+The Fetch client and [standalone contracts](/cli#choose-the-output) use the same TypeScript types. For JSON fields, read `type` and `format` together.
+
+| OpenAPI type | Format | TypeScript | Example value |
+| --- | --- | --- | --- |
+| `integer` | `int64` | `bigint` | `42n` |
+| `integer` | `int32` or omitted | `number` | `42` |
+| `number` | `float`, `double` or omitted | `number` | `2.5` |
+| `boolean` | omitted | `boolean` | `true` |
+| `string` | omitted | `string` | `"0042"` |
+| `string` | `date` or `date-time` | `string` | `"2026-12-15"` or `"2026-12-15T12:00:00Z"` |
+
+The same rules apply inside objects and arrays. An array of `int64` integers has type `bigint[]`. An optional property may be omitted. Pass `null` only when the schema allows it.
+
+## Why int64 uses bigint
+
+The [signed 64-bit range](https://spec.openapis.org/registry/format/int64) extends from `-9223372036854775808` to `9223372036854775807`. JavaScript's [largest safe integer](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER) is `9007199254740991`. As a `number`, the ID `9007199254740993` rounds to `9007199254740992` and could identify a different record.
+
+The generator uses `bigint` for `type: integer` with `format: int64`, even for small values such as `42n`. This gives the field one type across its full range. Every `int32` value fits exactly in a `number`.
+
+The [quickstart](/#describe-an-endpoint) uses `42` because its `id` is an integer with no format. A field declared as `type: number` also maps to `number`, even with `format: int64`.
+
+For an `int64` ID and an `int32` count, the Fetch client preserves both values.
+
+| Where                           | Value                                 |
+| ------------------------------- | ------------------------------------- |
+| TypeScript request body         | `{ id: 9007199254740993n, count: 2 }` |
+| JSON request or response        | `{"id":9007199254740993,"count":2}`   |
+| Decoded response in `body.data` | `{ id: 9007199254740993n, count: 2 }` |
+
+If you have the ID as text, use `BigInt("9007199254740993")` directly. Converting it to `number` first loses precision. If the API itself sends a quoted ID, declare it as `type: string`. A quoted value fails integer validation.
+
+The generated client handles [JSON serialisation and parsing](/requests#send-large-integers-and-dates). With `--no-client`, your own JSON code must preserve the digits. Plain `JSON.stringify` throws on `bigint`, and plain `JSON.parse` can round large integers.
+
+## Dates and files
+
+The client keeps [dates and timestamps](/requests#send-large-integers-and-dates) as strings to preserve calendar dates, time zone offsets and fractional seconds.
+
+For [raw file uploads](/requests#upload-files) and [binary responses](/responses#inspect-the-body), use `Blob`. In OpenAPI 3.1 and 3.2, a JSON string with `format: binary` stays a string.

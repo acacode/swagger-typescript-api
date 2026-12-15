@@ -46,7 +46,7 @@ import { Status } from "./generated/index.ts";
 const current: Status = Status.Active;
 ```
 
-The client uses `z.enum(Status)` to check requests and responses. Numeric enums keep their numeric values. For [`int64` enums](/requests#send-large-integers-and-dates), the object contains `bigint` values and the client checks those values with `z.literal`. If the schema allows `null`, the generated type includes `null` and the client accepts it without adding a key to the object.
+The client uses `z.enum(Status)` to check requests and responses. Numeric enums keep their numeric values. For [`int64` enums](/types#why-int64-uses-bigint), the object contains `bigint` values and the client checks those values with `z.literal`. If the schema allows `null`, the generated type includes `null` and the client accepts it without adding a key to the object.
 
 Enums containing booleans, arrays, or objects use literal types.
 
