@@ -84,6 +84,7 @@ Use the [OpenAPI 3.2.1 specification](https://spec.openapis.org/oas/v3.2.1.html)
 | --- | --: | --- |
 | [Shared operation](../spec/equivalence.spock) | 240 | [Five versions](conformance/equivalence.test.ts) run 48 inputs each. Compare all ten pairs for path and operation parameters, UTF-8 bytes, validation before authorisation, response status and invalid bodies. |
 | [Streaming records](../spec/records.spock) | 258 | [SSE, JSON Lines and JSON Text Sequences](conformance/records.test.ts) arrive in one chunk and in single bytes. Check up to three records, per-item and whole-array validation, incomplete records, event IDs and cancellation. |
+| [Ordered multipart](../spec/ordered.spock) | 141 | [Independent MIME messages](conformance/ordered.test.ts) exercise prefix and remaining parts, header scope, nesting, 100 sender and receiver combinations, and invalid declarations. |
 
 ### Check a new rule
 
