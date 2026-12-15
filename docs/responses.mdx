@@ -28,7 +28,7 @@ export function petName(reply: GetPetResult): string {
 }
 ```
 
-For declared responses, including HTTP errors, the client validates decoded JSON, text, and multipart fields against the matching schema. It keeps additional JSON fields. Without a schema, the client only decodes the body.
+For declared responses, including HTTP errors, the client validates decoded JSON, text and form fields against the matching schema. It keeps additional JSON fields. Without a schema, the client only decodes the body.
 
 For example, `{"id":42}` lacks the required `name` in the quickstart. The client returns `body.kind === "invalid"` and preserves `status`, `match`, and `headers`.
 
@@ -57,9 +57,15 @@ When multiple media types are declared, the client checks the exact media type f
 
 Within each match, the client prefers the declaration with the most matching parameters. For example, a response with `application/json; v=2; charset=utf-8` matches `application/json;v=2` before `application/json`. It cannot match `application/json;v=1`. JSON responses can omit a declared `charset=utf-8`.
 
+## Read URL-encoded responses
+
+In OpenAPI 3.2, declare an object schema for `application/x-www-form-urlencoded` to read fields from `body.data`. For example, with `tags` declared as an array of strings and `flag` as a boolean, `tags=red+fox&flag=true&tags=blue` gives `{ tags: ["red fox", "blue"], flag: true }`. An array with one value stays an array. Untyped values stay as strings. Without a schema, the client returns the original text.
+
+Declare the fields outside conditional branches. Each name needs a single representation. For a field that accepts both strings and numbers, set its `encoding` entry to `{ contentType: "application/json" }`. The client decodes each value and then validates the complete object. A repeated scalar or a value that fails validation gives an `invalid` body.
+
 ## Read multipart responses
 
-If any operation returns typed form data or [ordered multipart content](/requests#send-ordered-parts), install the parser in the application that uses the client.
+If any operation returns typed `multipart/form-data` or [ordered multipart content](/requests#send-ordered-parts), install the parser in the application that uses the client.
 
 ```sh
 npm install @remix-run/multipart-parser@^1.1.3
