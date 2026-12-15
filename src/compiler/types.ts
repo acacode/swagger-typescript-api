@@ -57,6 +57,10 @@ export type Constraint =
   | { kind: "shareRequiredInt64" }
   | { kind: "formBranch"; id: string }
   | ArrayBounds
+  | { kind: "uniqueItems" }
+  | { kind: "contains"; schema: TypeExpr; min: number; max?: number }
+  | { kind: "unevaluatedItems"; schema: TypeExpr }
+  | { kind: "dependentRequired"; name: string; required: string[] }
   | { kind: "not"; schema: TypeExpr }
   | { kind: "propertyNames"; schema: ArrayTypeExpr }
   | { kind: "dependent"; name: string; schema: TypeExpr }
@@ -77,6 +81,7 @@ export interface ArrayBounds {
 export interface ArrayTypeExpr extends ArrayBounds {
   prefix: TypeExpr[];
   item: TypeExpr;
+  itemsDeclared?: true;
 }
 
 interface Untyped {
@@ -290,13 +295,15 @@ function checkedReferences(
   }
 
   if (
-    "schema" in constraint &&
-    (traversal === "all" || constraint.kind !== "unevaluatedProperties")
+    traversal === "aliases" &&
+    ["unevaluatedProperties", "unevaluatedItems", "contains"].includes(
+      constraint.kind
+    )
   ) {
-    return [constraint.schema];
+    return [];
   }
 
-  return [];
+  return "schema" in constraint ? [constraint.schema] : [];
 }
 
 export function references(

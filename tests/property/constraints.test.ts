@@ -7,11 +7,61 @@ import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
 import { writeFiles } from "../../src/index.ts";
+import { isNumber } from "../../src/input/values.ts";
 import openapi from "../../vendor/openapi/3.0.json" with { type: "json" };
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory, temporaryDirectory } from "../temporary.ts";
 
 const { type, minLength } = openapi.definitions.Schema.properties;
+
+describe("JSON Schema array constraints", () => {
+  it("collects all and only successful item matches on each parse", async () => {
+    const schemas = {
+      Model: {
+        anyOf: [
+          { contains: { type: "integer" }, minContains: 1, maxContains: 2 },
+          { contains: { type: "string" }, minContains: 0 },
+        ],
+        unevaluatedItems: { type: "boolean" },
+      },
+      Other: { anyOf: [true, { properties: { extra: true } }] },
+    };
+
+    const source = doc({ openapi: "3.1.1", components: { schemas } });
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source }), { directory });
+
+    const { ModelSchema, OtherSchema } = await vi.importActual<{
+      ModelSchema: z.ZodMiniType;
+      OtherSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const read = vi.fn<() => boolean>(() => true);
+    OtherSchema.parse(
+      Object.defineProperty({}, "extra", { get: read, enumerable: true })
+    );
+    expect(read).not.toHaveBeenCalled();
+
+    const arrays = gs.arrays(gs.sampledFrom([0, 1, "a", false, null]), {
+      maxSize: 8,
+    });
+
+    await new Hegel((tc) => {
+      const input = tc.draw(arrays);
+      const next = tc.draw(arrays);
+      const reused = [...input];
+
+      for (const items of [input, next, input]) {
+        reused.splice(0, reused.length, ...items);
+        const integers = items.filter(isNumber);
+        const valid = integers.length <= 2 && !items.includes(null);
+        expect(ModelSchema.safeParse(reused).success).toBe(valid);
+      }
+    })
+      .databaseKey("sta.array-evaluation")
+      .run();
+  });
+});
 
 describe("JSON Schema number constraints", () => {
   it("checks multiples of 3e-20 across decimal exponents in patterned values", async () => {

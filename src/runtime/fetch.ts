@@ -256,7 +256,7 @@ function parseValue<T>(
   schema: z.ZodMiniType<T>,
   value: RequestInput["body"],
   context: z.core.ParsePayload,
-  key?: string
+  key?: string | number
 ): T {
   const result = schema.safeParse(value, jsonErrors);
 
@@ -275,6 +275,7 @@ function parseValue<T>(
 
 const validation = {
   int64: false,
+  collectItems: false,
   collectProperties: false,
   sharedInt64: false,
 };
@@ -628,6 +629,15 @@ function ownValue<T extends object>(source: T | undefined, key: string) {
 // An annotation belongs to one successful parse, even when other branches
 // or repeated calls receive the same input object.
 const evaluated = Symbol("evaluated properties");
+const indices = Symbol("evaluated items");
+
+interface ArrayEvaluation {
+  data: unknown[];
+  [indices]: true | Set<number>;
+}
+
+const hasIndices = (result: DecodedBody["data"]): result is ArrayEvaluation =>
+  isRecord(result) && indices in result;
 
 type EvaluatedBranches = ReadonlyMap<string, ReadonlySet<string>>;
 
@@ -641,10 +651,34 @@ const hasEvaluation = (
   result: DecodedBody["data"]
 ): result is ObjectEvaluation => isRecord(result) && evaluated in result;
 
+function mergedIndices(
+  projections: DecodedBody["data"][]
+): ArrayEvaluation[typeof indices] {
+  const matched = new Set<number>();
+
+  for (const projection of projections) {
+    if (hasIndices(projection)) {
+      if (projection[indices] === true) {
+        return true;
+      }
+
+      for (const index of projection[indices]) {
+        matched.add(index);
+      }
+    }
+  }
+
+  return matched;
+}
+
 function mergeEvaluations(
   data: DecodedBody["data"],
   projections: DecodedBody["data"][]
 ) {
+  if (validation.collectItems && Array.isArray(data)) {
+    return { data, [indices]: mergedIndices(projections) };
+  }
+
   if (!validation.collectProperties || !isJsonObject(data)) {
     return data;
   }
@@ -742,6 +776,204 @@ export function dependentSchema(name: string, schema: z.ZodMiniType) {
 }
 
 /** @public */
+export function dependentRequired(name: string, required: string[]) {
+  return z.transform((value, context) => {
+    if (
+      !isJsonObject(value) ||
+      !Object.prototype.propertyIsEnumerable.call(value, name)
+    ) {
+      return value;
+    }
+
+    for (const key of required) {
+      if (!Object.prototype.propertyIsEnumerable.call(value, key)) {
+        context.issues.push({
+          code: "custom",
+          path: [key],
+          input: value,
+          message: `Required when ${name} is present`,
+        });
+      }
+    }
+
+    return value;
+  });
+}
+
+/** @public */
+export function evaluatedItems(schema: z.ZodMiniType, count: number | true) {
+  if (!validation.collectItems) {
+    return schema;
+  }
+
+  return z.pipe(
+    schema,
+    z.transform((data) => {
+      if (!Array.isArray(data)) {
+        return data;
+      }
+
+      if (count === true || count >= data.length) {
+        return { data, [indices]: true };
+      }
+
+      const matched = new Set<number>();
+
+      for (let index = 0; index < count; index += 1) {
+        matched.add(index);
+      }
+
+      return { data, [indices]: matched };
+    })
+  );
+}
+
+/** @public */
+export function containsItems(
+  schema: z.ZodMiniType,
+  min: number,
+  max = Infinity
+) {
+  return z.transform((value, context) => {
+    if (!Array.isArray(value)) {
+      return value;
+    }
+
+    const items: unknown[] = value;
+    const data: unknown[] = validation.int64 ? [] : items;
+    const matched = validation.collectItems ? new Set<number>() : undefined;
+    let count = 0;
+
+    for (let index = 0; index < items.length; index += 1) {
+      const result = schema.safeParse(
+        JsonNumber.token(items[index]),
+        jsonErrors
+      );
+
+      if (result.success) {
+        count += 1;
+        matched?.add(index);
+
+        if (validation.int64) {
+          data[index] = result.data;
+        }
+      }
+    }
+
+    if (count < min || count > max) {
+      context.issues.push({
+        code: "custom",
+        input: value,
+        message: "Array does not satisfy the contains count",
+      });
+    }
+
+    return matched ? { data, [indices]: matched } : data;
+  });
+}
+
+/** @public */
+export function unevaluatedItems(
+  schema: z.ZodMiniType,
+  remaining: z.ZodMiniType
+) {
+  return z.transform((value, context) => {
+    const result = parseValue(schema, value, context);
+
+    if (context.issues.length || !Array.isArray(value)) {
+      return result;
+    }
+
+    const evaluation = hasIndices(result) ? result : undefined;
+    const matched = evaluation?.[indices];
+
+    if (matched === true) {
+      return result;
+    }
+
+    const items: unknown[] = value;
+    const data: unknown[] = [];
+
+    for (let index = 0; index < items.length; index += 1) {
+      data[index] =
+        matched?.has(index) === true
+          ? evaluation?.data[index]
+          : parseValue(remaining, items[index], context, index);
+    }
+
+    return { data, [indices]: true };
+  });
+}
+
+// Encode JSON values in key order without invoking toJSON or rounding int64 tokens.
+function uniqueKey(value: DecodedBody["data"], depth = 0): string {
+  checkValidation(depth);
+
+  if (value instanceof JsonNumber) {
+    return String(value.integer() ?? value.value);
+  }
+
+  if (Array.isArray(value)) {
+    const items: unknown[] = value;
+    const keys: string[] = [];
+
+    for (let index = 0; index < items.length; index += 1) {
+      keys[index] = uniqueKey(items[index], depth + 1);
+    }
+
+    return `[${keys.join(",")}]`;
+  }
+
+  if (isRecord(value)) {
+    const names = Object.keys(value);
+    names.sort();
+
+    const keys = names.map(
+      (key) =>
+        `${JSON.stringify(key)}:${uniqueKey(ownValue(value, key), depth + 1)}`
+    );
+
+    return `{${keys.join(",")}}`;
+  }
+
+  return isBigInt(value) ? String(value) : JSON.stringify(value);
+}
+
+/** @public */
+export function uniqueItems() {
+  return z.transform((value, context) => {
+    if (!Array.isArray(value) || value.length < 2) {
+      return value;
+    }
+
+    const items: unknown[] = value;
+    const seen = new Set<string | null>();
+
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      const key = item instanceof Blob ? null : uniqueKey(item);
+
+      if (seen.has(key)) {
+        context.issues.push({
+          code: "custom",
+          path: [index],
+          input: value,
+          message:
+            key === null
+              ? "Cannot compare binary items for uniqueness"
+              : "Duplicate array item",
+        });
+        break;
+      }
+
+      seen.add(key);
+    }
+
+    return items;
+  });
+}
+
+/** @public */
 export function unevaluatedProperties(
   schema: z.ZodMiniType,
   remaining: z.ZodMiniType,
@@ -818,7 +1050,13 @@ function decodedData(
     checkValidation(depth);
 
     const arrays: (DecodedBody["data"][] | undefined)[] = projections.map(
-      (projection) => (Array.isArray(projection) ? projection : undefined)
+      (projection) => {
+        if (hasIndices(projection)) {
+          return projection.data;
+        }
+
+        return Array.isArray(projection) ? projection : undefined;
+      }
     );
 
     return data.map((item, index) =>
@@ -938,7 +1176,11 @@ const rejectedMergeByFirstMatch = new WeakMap<object, DecodedBody["data"]>();
 
 /** Combine int64 conversions from matching anyOf branches. @public */
 export function anyOfSchema(members: z.ZodMiniType[]) {
-  if (!validation.int64 && !validation.collectProperties) {
+  if (
+    !validation.int64 &&
+    !validation.collectProperties &&
+    !validation.collectItems
+  ) {
     return z.union(members);
   }
 
@@ -968,10 +1210,14 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       return match.data;
     }
 
+    const collect = Array.isArray(value)
+      ? validation.collectItems
+      : validation.collectProperties;
+
     if (
-      !validation.collectProperties &&
-      isContainer(value) &&
-      acceptanceOnlyInputs.has(value)
+      !collect &&
+      (!validation.int64 ||
+        (isContainer(value) && acceptanceOnlyInputs.has(value)))
     ) {
       return match.data;
     }

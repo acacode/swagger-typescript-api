@@ -42,6 +42,51 @@ interface ConstraintCase {
 
 const cases: ConstraintCase[] = [
   {
+    name: "a contains minimum larger than any JavaScript array",
+    schema: { contains: true, minContains: 1e20 },
+    valid: true,
+    invalid: [1],
+  },
+  {
+    name: "legacy array uniqueness before stripping undeclared properties",
+    version: "3.0.4",
+    schema: {
+      type: "array",
+      items: { type: "object" },
+      uniqueItems: true,
+    },
+    valid: [{ x: false }, { x: 0 }],
+    invalid: [
+      { x: [0, false], y: 1 },
+      { y: 1, x: [-0, false] },
+    ],
+  },
+  {
+    name: "a dependency on a prototype property in a nested object",
+    schema: {
+      type: "array",
+      items: { dependentRequired: { id: ["constructor"] } },
+    },
+    valid: [{ id: null, constructor: null }, {}],
+    invalid: [{ id: false }],
+  },
+  {
+    name: "a recursive contains and remaining items through a reference",
+    schema: {
+      anyOf: [
+        string,
+        {
+          type: "array",
+          contains: ref("Model"),
+          maxContains: 2,
+          unevaluatedItems: { type: "boolean" },
+        },
+      ],
+    },
+    valid: [["ok", true, "also"], false],
+    invalid: [["a", "b", "c"], false],
+  },
+  {
     name: "every matching pattern on a declared property",
     schema: patterned,
     valid: { foo: [1, 2] },
@@ -516,6 +561,27 @@ const cases: ConstraintCase[] = [
 ];
 
 describe("generated request and response constraints", () => {
+  it("distinguishes an unsupported binary comparison from a JSON duplicate", async () => {
+    const schemas = { Model: { uniqueItems: true } };
+    const source = doc({ openapi: "3.1.1", components: { schemas } });
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source }), { directory });
+
+    const { ModelSchema } = await vi.importActual<{
+      ModelSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const files = [new Blob(["a"]), new Blob(["b"])];
+    expect(ModelSchema.safeParse(files).error?.issues).toMatchObject([
+      {
+        code: "custom",
+        path: [1],
+        message: "Cannot compare binary items for uniqueness",
+      },
+    ]);
+    expect(ModelSchema.safeParse([{}, files[0]]).success).toBeTruthy();
+  });
+
   it.each(cases)(
     "checks $name",
     async ({ schema, version, valid, invalid, models }) => {
@@ -576,6 +642,71 @@ describe("generated request and response constraints", () => {
       });
     }
   );
+
+  it("keeps directional item references, integer conversions and issue paths", async () => {
+    const int64 = { type: "integer", format: "int64" };
+
+    const schemas = {
+      Entry: {
+        type: "object",
+        required: ["id", "secret"],
+        properties: {
+          id: { ...int64, readOnly: true },
+          secret: { ...string, writeOnly: true },
+        },
+      },
+      Model: {
+        type: "array",
+        prefixItems: [int64],
+        contains: ref("Entry"),
+        uniqueItems: true,
+        unevaluatedItems: {
+          type: "object",
+          dependentRequired: { tag: ["value"] },
+          properties: { value: int64 },
+        },
+      },
+    };
+
+    const source = doc({ openapi: "3.1.1", components: { schemas } });
+    const result = await pets({ source });
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+
+    const { ModelSchema, ModelInputSchema } = await vi.importActual<{
+      ModelSchema: z.ZodMiniType;
+      ModelInputSchema: z.ZodMiniType;
+    }>(pathToFileURL(join(directory, "index.ts")).href);
+
+    const extra = { tag: "x", value: 2 };
+    const input = [1, { secret: "s" }, extra];
+    const output = [1, { id: 3 }, extra, { id: 4 }];
+    expect(ModelInputSchema.parse(input)).toStrictEqual([
+      1n,
+      { secret: "s" },
+      { tag: "x", value: 2n },
+    ]);
+    expect(ModelSchema.parse(output)).toStrictEqual([
+      1n,
+      { id: 3n },
+      { tag: "x", value: 2n },
+      { id: 4n },
+    ]);
+    expect([
+      ModelInputSchema.safeParse(output).success,
+      ModelSchema.safeParse(input).success,
+    ]).toStrictEqual([false, false]);
+    expect([
+      ModelSchema.safeParse([...output, { id: 3n }]).error?.issues,
+      ModelSchema.safeParse([...output, { tag: null }]).error?.issues,
+    ]).toMatchObject([
+      [{ code: "custom", path: [4] }],
+      [{ code: "custom", path: [4, "value"] }],
+    ]);
+    await expect(
+      consumerDiagnostics(result, "const data: api.Model = [1n, {id: 2n}];")
+    ).resolves.toStrictEqual([]);
+  });
 
   it("keeps pattern references recursive and directional when a sibling pattern is invalid", async () => {
     const schemas = {
