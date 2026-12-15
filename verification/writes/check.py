@@ -92,6 +92,15 @@ def solve(script):
             z3.stdin.flush()
             name = z3.stdout.readline().strip()
             status = z3.stdout.readline().strip()
+            if status == "unknown":
+                z3.stdin.write("(get-info :reason-unknown)\n")
+                z3.stdin.flush()
+                reason = z3.stdout.readline().strip()
+                save(
+                    script.with_suffix(".unknown.json"),
+                    {"script": script.name, "query": name, "reason": reason},
+                )
+                raise RuntimeError(f"Unresolved proof in {script}, {name}: {reason}")
             assert name not in answers and status in ("sat", "unsat"), (
                 script,
                 name,
@@ -230,23 +239,54 @@ def controls(cli, out):
     assert trigger["args"] == [True]
     save(out / "unguarded/evidence.json", results)
 
-    # Only the model can receive 199. No native Fetch Response can do so.
-    exchange = Path("spec/exchange.spock").read_text()
-    domain = "{200, 201, 299, 300, 404}"
-    assert exchange.count(domain) == 1
-    path = out / "controls/exchange.spock"
-    path.write_text(exchange.replace(domain, "{199, 200, 201, 299, 300, 404}"))
+
+def widened(cli, out, model, source, expression):
+    path = out / "controls" / f"{model}.spock"
+    path.write_text(source)
     plan = search(path)
     (goal,) = [
         g
         for g in plan["opportunities"]
-        if g["source"]["text"] == "status >= 200"
+        if g["source"]["text"] == expression
         and g["facts"].get("replacement") == "left out"
     ]
-    results = analyse(cli, path, plan, [goal], out / "wider")
-    prefix = results[name(goal)]["different"]["replay"]["prefix"]
+    original = json.loads((HERE / "cohort.json").read_text())[model]["writes"]
+    assert original[goal["id"]] == "unchanged"
+    directory = out / "wider" / model
+    results = analyse(cli, path, plan, [goal], directory)
+    save(directory / "evidence.json", dict(goal, sat=results[name(goal)]))
+    return results[name(goal)]["different"]["replay"]
+
+
+def check_domains(cli, out):
+    # A Response constructor rejects status 199. Admit it in the models only.
+    exchange = Path("spec/exchange.spock").read_text()
+    exchange = exchange.replace("any status in {200,", "any status in {199, 200,")
+    prefix = widened(cli, out, "exchange", exchange, "status >= 200")["prefix"]
     assert any(i["action"] == "State::fetch" and i["args"][0] == 199 for i in prefix)
-    save(out / "wider/evidence.json", results)
+
+    replies = Path("spec/replies.spock").read_text()
+    replies = replies.replace("any status in {200,", "any status in {199, 200,")
+    replies = replies.replace("in {300, 503}", "in {199, 300, 503}")
+    replies = replies.replace("in {200, 300, 503}", "in {199, 200, 300, 503}")
+    call = widened(cli, out, "replies", replies, "status >= 200")["trigger"]
+    assert call["action"] == "State::receive" and call["args"][0]["status"] == 199
+
+    # A third path makes the pruning test observable on the first publication.
+    files = Path("spec/publication.spock").read_text()
+    files = files.replace("    | Schema\n", "    | Schema\n    | Additional\n")
+    unowned = "File { bytes: Mine, manifestDigest: Absent, pendingDigest: Absent }"
+    files = files.replace(
+        "p -> old for p: Path",
+        f"p -> if p == Additional {{ {unowned} }} else {{ old }} for p: Path",
+    )
+    start = files.index("    action next(")
+    end = files.index("    fn published(")
+    step = "    action next(self) -> State { self.publish(Client, NoFault) }\n\n"
+    result = widened(
+        cli, out, "publication", files[:start] + step + files[end:], "p == other"
+    )
+    assert result["trigger"]["args"] == ["Client", "NoFault"]
 
 
 def empty_index(model, original, mutant, out):
@@ -333,6 +373,7 @@ def main():
     with TemporaryDirectory() as target:
         cli = build(Path(target))
         controls(cli, out)
+        check_domains(cli, out)
         verify(cli, out)
         empty_index("branches", " && field != []", "", out)
         empty_index("headers", "if value == [] {", "if false {", out)

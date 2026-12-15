@@ -35,10 +35,29 @@ async function interrupt(directory: string, result: Success, target: string) {
   syncBuiltinESMExports();
 }
 
-describe("interrupted writes", () => {
+describe("generated files", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     syncBuiltinESMExports();
+  });
+
+  it("prunes the obsolete file and leaves a third, unowned path alone", async () => {
+    const directory = await temporaryDirectory();
+    const options = { directory, clean: true };
+    const additional = join(directory, "Additional");
+
+    await writeFiles(output({ Client: "Old", Schema: "Old" }), options);
+    await fs.writeFile(additional, "Mine");
+    const report = await writeFiles(output({ Client: "New" }), options);
+
+    expect(report).toStrictEqual({ written: ["Client"], removed: ["Schema"] });
+    await expect(fs.readFile(additional, "utf-8")).resolves.toBe("Mine");
+    await expect(fs.readFile(join(directory, "Client"), "utf-8")).resolves.toBe(
+      "New"
+    );
+    await expect(fs.stat(join(directory, "Schema"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   });
 
   it("refuses to combine an edited file's identity with a replacement's contents", async () => {
