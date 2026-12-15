@@ -11,7 +11,7 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/fetch.ts";
-import { doc, pets } from "../support.ts";
+import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -355,10 +355,13 @@ async function exchanges(
   return events;
 }
 
-const suites = [
-  { title: "generated client conformance", openapi: "3.1.0" },
-  { title: "generated client conformance in 3.2.1", openapi: "3.2.1" },
-];
+const suites = schemaVersions.map((openapi, index) => ({
+  title:
+    index === 0
+      ? "generated client conformance"
+      : `generated client conformance in ${openapi}`,
+  openapi,
+}));
 
 describe.each(suites)("$title", ({ openapi }) => {
   it.each(formats)(
