@@ -124,7 +124,10 @@ const invalidView = "Invalid operation view";
 const transformedParameter = z.object(
   {
     name: z.string(invalidParameter).min(1, invalidParameter),
-    in: z.enum(["path", "query", "header", "cookie"], invalidParameter),
+    in: z.enum(
+      ["path", "query", "querystring", "header", "cookie"],
+      invalidParameter
+    ),
     required: z.boolean(invalidTransformation),
     encoding: z.literal("json", invalidTransformation).optional(),
   },
@@ -177,6 +180,15 @@ function applyTransform(op: Operation, result: OperationView): Operation {
     }
 
     const { encoding, name, required } = item;
+
+    if (param.in === "querystring") {
+      if (encoding !== param.encoding) {
+        throw new Error(invalidTransformation);
+      }
+
+      return { ...param, name, required };
+    }
+
     const { encoding: _encoding, ...base } = param;
 
     return { ...base, name, required, ...(encoding && { encoding }) };

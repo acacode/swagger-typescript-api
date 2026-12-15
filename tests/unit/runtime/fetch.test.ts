@@ -81,6 +81,37 @@ const download = async (
   );
 
 describe("Fetch client", () => {
+  it("keeps whole queries exclusive of the base URL and returned credentials", async () => {
+    const plan: Partial<OperationDescriptor> = {
+      parameters: [
+        { in: "querystring", name: "json", required: false, content: "json" },
+      ],
+      security: [{ key: [] }],
+    };
+
+    const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>(() => ({
+      key: { query: { token: "added" } },
+    }));
+
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const config = { authorize, fetch };
+    const input = { query: { id: 42 } };
+
+    await expect(
+      request(
+        { ...config, baseUrl: "https://wire.test/?a=b" },
+        { ...operation, ...plan },
+        input
+      )
+    ).rejects.toThrow(/base URL query/u);
+    expect(authorize).not.toHaveBeenCalled();
+    await expect(
+      request(config, { ...operation, ...plan }, input)
+    ).rejects.toThrow(/query credentials/u);
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("accepts query interfaces without a string index signature", async () => {
     interface Search {
       count: number;
