@@ -1,6 +1,7 @@
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { isRecord, isString, list, strings } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
+import { checkSchemaDepth } from "./limits.ts";
 import type { TypeExpr } from "./types.ts";
 
 // Only references and allOf constrain the same value unconditionally.
@@ -370,7 +371,11 @@ export function sharedScope(
 
   const needed = new Set<Composition>();
 
-  function project(nodes: NodeRef[]): Composition {
+  function project(nodes: NodeRef[], depth = 0): Composition {
+    if (nodes[0]) {
+      checkSchemaDepth(nodes[0], depth);
+    }
+
     const layers = new Map<string, Layer>();
 
     for (const node of nodes) {
@@ -418,7 +423,7 @@ export function sharedScope(
         continue;
       }
 
-      const child = project(siblings);
+      const child = project(siblings, depth + 1);
       const links = parents.get(child) ?? [];
       links.push({ parent: result, position });
       parents.set(child, links);
@@ -455,6 +460,20 @@ export function sharedScope(
   return needed.has(initial) ? initial : undefined;
 }
 
+// A single reference contributes no sibling constraints to project.
+function singleReference(schema: Raw) {
+  const parts = list(schema["allOf"]);
+  const [part] = parts;
+
+  if (parts.length !== 1 || Object.keys(schema).length !== 1) {
+    return false;
+  }
+
+  return (
+    isRecord(part) && isString(part["$ref"]) && Object.keys(part).length === 1
+  );
+}
+
 export function composition(
   graph: Graph,
   root: NodeRef,
@@ -468,7 +487,7 @@ export function composition(
   if (
     !overlap &&
     !hasSiblings(graph, schema) &&
-    !Array.isArray(schema["allOf"])
+    (!Array.isArray(schema["allOf"]) || singleReference(schema))
   ) {
     return undefined;
   }

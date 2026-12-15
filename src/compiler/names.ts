@@ -1,8 +1,10 @@
 import * as ts from "typescript/ast";
 
 import { proposeName } from "../api/plugins.ts";
+import { isString } from "../input/values.ts";
 import type { Direction, Options, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
+import { checkSchemaDepth } from "./limits.ts";
 import type { TypeDeclaration, EnumMember, TypeImport } from "./types.ts";
 import { references } from "./types.ts";
 
@@ -171,22 +173,27 @@ const separateInputs = (declarations: TypeDeclaration[]): Set<string> => {
   return separate;
 };
 
-const checkAliases = (
-  declarations: TypeDeclaration[],
-  direction: Direction
-): void => {
-  const done = new Set<string>();
+interface AliasFrame {
+  declaration: TypeDeclaration;
+  dependencies: string[];
+}
+
+function* aliasOrder(byId: Map<string, TypeDeclaration>, direction: Direction) {
   const active = new Set<string>();
-  const byId = new Map(declarations.map((item) => [item.id, item]));
+  const done = new Set<string>();
+  const pending: (string | AliasFrame)[] = [...byId.keys()].toReversed();
 
-  const visit = (id: string): void => {
-    const declaration = byId.get(id);
-
-    if (!declaration || done.has(id)) {
-      return;
+  for (let entry = pending.pop(); entry !== undefined; entry = pending.pop()) {
+    if (!isString(entry)) {
+      active.delete(entry.declaration.id);
+      done.add(entry.declaration.id);
+      yield entry;
+      continue;
     }
 
-    if (active.has(id)) {
+    const declaration = byId.get(entry);
+
+    if (declaration && active.has(entry)) {
       throw new GenerationError(
         "SCHEMA_ALIAS_CYCLE",
         "Schema aliases form a cycle with no enclosing object or array.",
@@ -194,20 +201,64 @@ const checkAliases = (
       );
     }
 
-    active.add(id);
+    if (declaration && !done.has(entry)) {
+      active.add(entry);
+      const dependencies = references(declaration[direction], "aliases");
+      pending.push({ declaration, dependencies });
 
-    for (const dependency of references(declaration[direction], "aliases")) {
-      visit(dependency);
+      for (const id of dependencies) {
+        pending.push(id);
+      }
+    }
+  }
+}
+
+function resolveAliases(declarations: TypeDeclaration[], direction: Direction) {
+  const byId = new Map(declarations.map((item) => [item.id, item]));
+
+  const costs = new Map<string, { depth: number; visits: number }>();
+
+  // Each target has already been shortened. Keep public declarations and
+  // only bypass references with no remaining checks or projections.
+  for (const { declaration, dependencies } of aliasOrder(byId, direction)) {
+    const type = declaration[direction];
+
+    if (!isString(type) && type.kind === "ref") {
+      const target = byId.get(type.id)?.[direction];
+
+      if (target !== undefined && !isString(target) && target.kind === "ref") {
+        declaration[direction] = target;
+      }
+
+      costs.set(declaration.id, costs.get(type.id) ?? { depth: 0, visits: 1 });
+      continue;
     }
 
-    active.delete(id);
-    done.add(id);
-  };
+    let depth = 0;
+    let visits = 1;
 
-  for (const declaration of declarations) {
-    visit(declaration.id);
+    for (const dependency of dependencies) {
+      const child = costs.get(dependency);
+
+      if (child) {
+        depth = Math.max(depth, child.depth + 1);
+        visits += child.visits;
+      }
+    }
+
+    checkSchemaDepth(declaration.node, depth);
+
+    if (visits > 65_536) {
+      throw new GenerationError(
+        "SCHEMA_EXPANSION",
+        "A schema expands to more than 65536 checks of one value.",
+        declaration.node.location
+      );
+    }
+
+    costs.set(declaration.id, { depth, visits });
   }
-};
+}
 
 export interface TypeBinding {
   identifier: string;
@@ -227,9 +278,9 @@ export const bindTypes = (
   reserved: readonly string[],
   options: Options
 ): TypeEnvironment => {
-  checkAliases(declarations, "input");
-  checkAliases(declarations, "output");
   const separate = separateInputs(declarations);
+  resolveAliases(declarations, "input");
+  resolveAliases(declarations, "output");
   const occupied = new Set([...builtins, ...reserved]);
 
   const env: TypeEnvironment = {

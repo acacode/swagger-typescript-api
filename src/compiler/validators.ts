@@ -49,16 +49,18 @@ function objectSchema(fields: ValidationField[], additional?: string | false) {
   return `objectSchema(${object})`;
 }
 
-function constant(value: JsonValue): string {
+function constant(value: JsonValue, emit: (expr: TypeExpr) => string): string {
+  const child = (item: JsonValue) => emit({ kind: "literal", value: item });
+
   if (Array.isArray(value)) {
-    return `z.tuple([${value.map(constant).join(",")}])`;
+    return `z.tuple([${value.map(child).join(",")}])`;
   }
 
   if (isRecord(value)) {
-    const fields = sortedEntries(value).map(([name, child]) => ({
+    const fields = sortedEntries(value).map(([name, item]) => ({
       name,
       required: true,
-      validator: constant(child),
+      validator: child(item),
     }));
 
     return objectSchema(fields, false);
@@ -279,6 +281,7 @@ function checked(
 type Int64Validator = (schema: string) => string;
 
 interface ValidatorContext {
+  depth: number;
   reference: (expr: TypeExpr) => string;
   inclusive: (members: TypeExpr[]) => TypeExpr[];
   int64: Int64Validator;
@@ -301,14 +304,31 @@ function scalar(expr: Extract<TypeExpr, string>, int64: Int64Validator) {
   return `z.${expr}()`;
 }
 
-function schema(expr: TypeExpr, context: ValidatorContext): string {
+function layerDepth(kind: Exclude<TypeExpr, string>["kind"]) {
+  if (kind === "array") {
+    return 1;
+  }
+
+  return kind === "object" ? 2 : 4;
+}
+
+function schema(expr: TypeExpr, context: ValidatorContext, depth = 0): string {
   const { reference, int64 } = context;
 
   if (isString(expr)) {
     return scalar(expr, int64);
   }
 
-  const emit = (part: TypeExpr) => schema(part, context);
+  // Keep each generated expression small enough for the TypeScript parser.
+  // A plain array adds a single call, objects and compositions add several.
+  const next = depth + layerDepth(expr.kind);
+
+  context.depth = Math.max(context.depth, next);
+
+  const emit = (part: TypeExpr) =>
+    next >= 64 && !isString(part)
+      ? reference(part)
+      : schema(part, context, next);
 
   switch (expr.kind) {
     case "checked": {
@@ -326,7 +346,7 @@ function schema(expr: TypeExpr, context: ValidatorContext): string {
     case "literal": {
       return expr.int64 === true && isNumber(expr.value)
         ? int64(`z.literal(${expr.value}n)`)
-        : constant(expr.value);
+        : constant(expr.value, emit);
     }
 
     case "array": {
@@ -538,6 +558,7 @@ export function emitValidators(
       register(resolve(part, direction), direction).name;
 
     const context = {
+      depth: 4,
       reference,
       int64,
       features,
@@ -562,7 +583,7 @@ export function emitValidators(
 
     const prefix = exposed.has(ref) ? "export " : "";
     declarations.push(
-      `${prefix}const ${ref.name} = /* @__PURE__ */ z.lazy((): z.ZodMiniType => ${code});`
+      `${prefix}const ${ref.name} = /* @__PURE__ */ z.lazy((): z.ZodMiniType => boundedSchema(${code}, ${context.depth}));`
     );
   }
 

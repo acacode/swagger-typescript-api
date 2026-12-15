@@ -1,5 +1,7 @@
 import * as z from "zod";
 
+import type { SourceLocation } from "../api/contracts.ts";
+import { GenerationError } from "../ir.ts";
 import type { JsonValue, Raw } from "../ir.ts";
 
 export const isRecord = (value: JsonValue | undefined): value is Raw =>
@@ -27,39 +29,94 @@ export const entriesOf = <T extends z.ZodType>(schema: T) =>
     z.array(z.tuple([z.string(), schema]))
   );
 
-function isJsonValue(
-  value: unknown,
-  states = new WeakMap<object, "visiting" | "validated">()
-): value is JsonValue {
-  if (value === null || isString(value) || isBoolean(value)) {
+interface Size {
+  height: number;
+  count: number;
+}
+
+export const maxSourceDepth = 512;
+
+function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
+  const sizes = new WeakMap<object, Size | null>();
+  let shared = 0;
+
+  // Only container edges count towards the existing JSON Pointer limit.
+  // A repeated value has a different depth at each use.
+  function visit(
+    value: unknown,
+    pointer: string,
+    depth: number,
+    parent: Size
+  ): value is JsonValue {
+    if (value === null || isString(value) || isBoolean(value)) {
+      parent.count += 1;
+
+      return true;
+    }
+
+    if (isNumber(value)) {
+      parent.count += 1;
+
+      return Number.isFinite(value);
+    }
+
+    if (!(Array.isArray(value) || z.util.isPlainObject(value))) {
+      return false;
+    }
+
+    let size = sizes.get(value);
+
+    if (size === null) {
+      return false;
+    }
+
+    if (depth + (size?.height ?? 0) > maxSourceDepth) {
+      throw new GenerationError(
+        "INPUT_DEPTH",
+        `Source nesting exceeds ${maxSourceDepth} levels.`,
+        { ...source, pointer }
+      );
+    }
+
+    if (size) {
+      shared += size.count;
+
+      if (shared > 1_000_000) {
+        throw new GenerationError(
+          "INPUT_EXPANSION",
+          "Shared source values expand to more than 1000000 repeated entries.",
+          { ...source, pointer }
+        );
+      }
+    } else {
+      sizes.set(value, null);
+      size = { height: 0, count: 1 };
+
+      const children = Array.isArray(value)
+        ? value.entries()
+        : Object.entries(value);
+
+      for (const [key, child] of children) {
+        const part = String(key).replaceAll("~", "~0").replaceAll("/", "~1");
+
+        if (!visit(child, `${pointer}/${part}`, depth + 1, size)) {
+          return false;
+        }
+      }
+
+      sizes.set(value, size);
+    }
+
+    parent.height = Math.max(parent.height, size.height + 1);
+    parent.count += size.count;
+
     return true;
   }
 
-  if (isNumber(value)) {
-    return Number.isFinite(value);
-  }
-
-  if (!(Array.isArray(value) || z.util.isPlainObject(value))) {
-    return false;
-  }
-
-  const state = states.get(value);
-
-  if (state !== undefined) {
-    return state === "validated";
-  }
-
-  states.set(value, "visiting");
-
-  for (const child of Array.isArray(value) ? value : Object.values(value)) {
-    if (!isJsonValue(child, states)) {
-      return false;
-    }
-  }
-
-  states.set(value, "validated");
-
-  return true;
+  return visit(root, source.pointer, 0, { height: 0, count: 0 });
 }
 
-export const jsonDocument = z.custom<JsonValue>(isJsonValue);
+export const documentAt = (source: SourceLocation) =>
+  z.custom<JsonValue>((value) => isJsonValue(value, source));
+
+export const jsonDocument = documentAt({ uri: "memory:/openapi", pointer: "" });

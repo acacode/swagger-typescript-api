@@ -21,6 +21,7 @@ import {
   untypedArrayBounds,
 } from "./containers.ts";
 import { discriminatorBranches, sourceName } from "./discriminator.ts";
+import { compilerGraph, checkSchemaDepth, constraintTarget } from "./limits.ts";
 import {
   acceptsAll,
   finite,
@@ -269,8 +270,8 @@ export class TypeTranslator {
   private readonly report: Report;
 
   constructor(model: ApiModel, options: Options, report: Report) {
-    this.model = model;
-    this.multipart = translateMultipart(model);
+    this.model = { ...model, graph: compilerGraph(model.graph) };
+    this.multipart = translateMultipart(this.model);
     this.options = options;
     this.report = report;
 
@@ -410,7 +411,8 @@ export class TypeTranslator {
     parent: NodeRef | undefined,
     wire: Wire,
     direction: Direction,
-    rules: Composition | undefined
+    rules: Composition | undefined,
+    depth: number
   ): TypeExpr {
     const target = this.model.graph.resolve(node, ref);
     const name = sourceName(target);
@@ -464,13 +466,14 @@ export class TypeTranslator {
     rules.projections.set(id, undefined);
 
     const type = this.translate(
-      target,
+      constraintTarget(this.model.graph, target),
       direction,
       modelName(name),
       wire,
       "model",
       undefined,
-      rules
+      rules,
+      depth + 1
     );
 
     if (rules.sharedTargets.has(target.id)) {
@@ -645,8 +648,10 @@ export class TypeTranslator {
     wire: Wire,
     role?: DeclarationRole,
     parent?: NodeRef,
-    inheritedRules?: Composition
+    inheritedRules?: Composition,
+    depth = 0
   ): TypeExpr {
+    checkSchemaDepth(node, depth);
     const schema = node.value;
 
     if (wire === "raw" || filePart(wire, node)) {
@@ -661,7 +666,8 @@ export class TypeTranslator {
           "file",
           role,
           parent,
-          inheritedRules
+          inheritedRules,
+          depth + 1
         ),
       ]);
     }
@@ -682,7 +688,7 @@ export class TypeTranslator {
         : (inheritedRules ?? composition(graph, node, schema, direction));
 
     const reference = isString(ref)
-      ? this.reference(node, ref, parent, wire, direction, rules)
+      ? this.reference(node, ref, parent, wire, direction, rules, depth)
       : undefined;
 
     if (reference !== undefined && !graph.dialect.jsonSchema2020) {
@@ -716,7 +722,8 @@ export class TypeTranslator {
           childMode,
           undefined,
           projection === "allOf" ? node : undefined,
-          projection === "allOf" ? rules : projection
+          projection === "allOf" ? rules : projection,
+          depth + 1
         );
       },
     };

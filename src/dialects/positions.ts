@@ -1,6 +1,6 @@
 import { dialectTables } from "../assets.ts" with { type: "macro" };
 import type { Section, Target } from "../assets.ts";
-import { isRecord, isString } from "../input/values.ts";
+import { isRecord, isString, maxSourceDepth } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef, Parameter, Raw } from "../ir.ts";
 import { conditionalBranches } from "./predicate.ts";
@@ -188,10 +188,10 @@ function rootPositions(
 }
 
 export const checkDepth = (node: NodeRef) => {
-  if (node.location.pointer.split("/").length - 1 > 512) {
+  if (node.location.pointer.split("/").length - 1 > maxSourceDepth) {
     throw new GenerationError(
       "INPUT_DEPTH",
-      "Source nesting exceeds 512 levels.",
+      `Source nesting exceeds ${maxSourceDepth} levels.`,
       node.location
     );
   }
