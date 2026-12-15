@@ -234,7 +234,16 @@ export function supportsQueryStyle(
   }
 
   function checkField(declaration: Raw, target: NodeRef) {
-    if (!graph.dialect.form.byItem || declaration["type"] !== "array") {
+    const { type } = declaration;
+    const types = isString(type) ? [type] : strings(type);
+
+    if (
+      !graph.dialect.form.byItem ||
+      !types.includes("array") ||
+      types.some(
+        (name) => name !== "array" && definedStyle(style, explode, name)
+      )
+    ) {
       return check(declaration);
     }
 
