@@ -1,7 +1,7 @@
 import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import { schemaDocument, validators } from "../schema.ts";
@@ -30,20 +30,23 @@ const leaves = gs.sampledFrom<Schema>([
 
 const keyword = gs.sampledFrom(["allOf", "anyOf", "oneOf"]);
 
+const logical = (child: typeof leaves) =>
+  gs
+    .tuples(keyword, child, child)
+    .map(([kind, left, right]) => ({ [kind]: [left, right] }));
+
+const conditional = (child: typeof leaves) =>
+  gs
+    .tuples(gs.sampledFrom(["then", "else"]), child, child)
+    .map(([branch, condition, rule]) => ({ if: condition, [branch]: rule }));
+
 const schemaTree = gs.recursive<Schema>(
   leaves,
   (child) =>
     gs.oneOf<Schema>(
-      gs
-        .tuples(keyword, child, child)
-        .map(([kind, a, b]) => ({ [kind]: [a, b] })),
+      logical(child),
       child.map((not) => ({ not })),
-      gs
-        .tuples(gs.sampledFrom(["then", "else"]), child, child)
-        .map(([branch, condition, rule]) => ({
-          if: condition,
-          [branch]: rule,
-        })),
+      conditional(child),
       child.map((x) => ({ properties: { x }, required: ["x"] })),
       child.map((x) => ({
         patternProperties: { "^x": x },
@@ -55,6 +58,31 @@ const schemaTree = gs.recursive<Schema>(
         .map(([first, items]) => ({ prefixItems: [first], items }))
     ),
   { maxDepth: 4, maxLeaves: 12 }
+);
+
+const annotations = gs.recursive<Schema>(
+  gs.sampledFrom<Schema>([
+    true,
+    false,
+    { items: true },
+    { prefixItems: [true, { type: "integer" }] },
+    { contains: { const: 1 }, minContains: 0, maxContains: 1 },
+    { properties: { x: true }, required: ["x"] },
+    { patternProperties: { "^x": { type: "integer" } } },
+    { additionalProperties: true },
+  ]),
+  (child) =>
+    gs.oneOf<Schema>(
+      logical(child),
+      conditional(child),
+      child.map((contains) => ({ contains, minContains: 0 })),
+      child.map((rule) => ({ prefixItems: [rule] })),
+      child.map((rule) => ({ dependentSchemas: { x: rule } })),
+      child.map((rule) => ({ properties: { xy: rule } })),
+      child.map((rule) => ({ allOf: [rule], unevaluatedItems: false })),
+      child.map((rule) => ({ allOf: [rule], unevaluatedProperties: false }))
+    ),
+  { maxDepth: 5, maxLeaves: 14 }
 );
 
 const values = gs.recursive<JsonValue>(
@@ -246,5 +274,92 @@ describe.each(schemaVersions)(
         })
       ).resolves.toStrictEqual([]);
     });
+
+    it("only marks matching indices for contains", async () => {
+      // Core §10.3.1.3 and §11.2. A match at index one leaves index zero open.
+      const schema = { contains: { const: 1 }, unevaluatedItems: false };
+      const inputs = [[], [1], [0, 1], [1, 1], [[1], 1], [1, 0], [1]];
+      const accepts = await validators(openapi, { Model: schema });
+
+      await expect(
+        differences(
+          schema,
+          inputs,
+          [false, true, false, true, false, false, true],
+          {
+            generated: inputs.map((value) => accepts("Model", value)),
+          }
+        )
+      ).resolves.toStrictEqual([]);
+    });
+
+    it.runIf(useJsonSchemaRs)(
+      "preserves successful annotations across inline, shared and repeated references",
+      { timeout: 60_000 },
+      async () => {
+        await new Hegel(async (tc) => {
+          const rule = tc.draw(annotations);
+
+          const closure = {
+            unevaluatedItems: tc.draw(leaves),
+            unevaluatedProperties: tc.draw(leaves),
+          };
+
+          const inline = { ...closure, allOf: [rule] };
+
+          const schemas = {
+            Rule: rule,
+            Inline: inline,
+            Sibling: { ...ref("Rule"), ...closure },
+            Repeated: { ...closure, allOf: [ref("Rule"), ref("Rule")] },
+          };
+
+          const { value } = schemaDocument(openapi, schemas);
+
+          await expect(validateBase(version, [value])).resolves.toStrictEqual([
+            true,
+          ]);
+
+          const extra = tc.draw(values);
+
+          const inputs: JsonValue[] = [
+            null,
+            false,
+            1,
+            "",
+            {},
+            [],
+            { x: 1 },
+            { x: 1, xy: "" },
+            [1],
+            [1, 0],
+            [0, 1],
+            [1, 1],
+            [true, 1, 0],
+            [0, [1], 1],
+            extra,
+            [extra, 1],
+            [1, extra],
+            { x: extra },
+            { x: 0, xy: extra },
+          ];
+
+          const expected = await validateBatch(inline, inputs);
+          const accepts = await validators(openapi, schemas);
+
+          for (const name of ["Inline", "Sibling", "Repeated"]) {
+            const actual = inputs.map((input) => accepts(name, input));
+            assert.deepStrictEqual(
+              actual,
+              expected,
+              JSON.stringify({ name, inline, extra })
+            );
+          }
+        })
+          .settings({ testCases: 64, seed: 202_012 })
+          .databaseKey(`sta.draft-2020-12.evaluated-locations.${openapi}`)
+          .run();
+      }
+    );
   }
 );
