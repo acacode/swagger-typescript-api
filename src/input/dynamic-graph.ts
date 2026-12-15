@@ -33,7 +33,7 @@ function scopeBindings(names: ReadonlySet<string>) {
       .map((target) => intern(targets, target.id))
       .toSorted((a, b) => a - b);
 
-    return `\0scope:${intern(identities, ids.join(","))}`;
+    return `~scope:${intern(identities, ids.join(","))}`;
   }
 
   return (inherited: Anchors, local: Anchors, node: NodeRef) => {

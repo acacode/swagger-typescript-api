@@ -43,7 +43,8 @@ const child: Graph["child"] = (node, ...path) => {
   for (const part of path) {
     const suffix = `/${encode(part)}`;
     current = current.children?.get(String(part)) ?? {
-      id: current.id + suffix,
+      // Reserve NUL for compiler identifiers. A JSON Pointer only emits ~0 and ~1.
+      id: current.id + suffix.replaceAll("\0", "~u0000"),
       location: {
         uri: current.location.uri,
         pointer: current.location.pointer + suffix,
