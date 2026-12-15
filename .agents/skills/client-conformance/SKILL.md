@@ -5,11 +5,11 @@ description: Check JSON Schema validation, OpenAPI parameters, multipart message
 
 # Client conformance
 
-Last checked against `b02bac6a80945b8b5f935b709664aa45ef75f22b`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
+Last checked against `11d69496830dedeaa4eb2c7812bf41c53caac153`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff b02bac6a80945b8b5f935b709664aa45ef75f22b -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
+git diff 11d69496830dedeaa4eb2c7812bf41c53caac153 -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
 ```
 
 ## Find the relevant property
