@@ -1,33 +1,10 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
-import { assert, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { execute } from "../e2e/process.ts";
-import { doc, pets } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { leanExamples, validators } from "./lean.ts";
 
 const prefix = { patternProperties: { "^x": { type: "integer" } } };
-
-async function validators(schemas: Raw) {
-  const source = doc({ openapi: "3.1.1", components: { schemas } });
-  const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
-
-  const client = await vi.importActual<Record<string, z.ZodMiniType>>(
-    pathToFileURL(join(directory, "index.ts")).href
-  );
-
-  return (name: string, value: Raw) => {
-    const schema = client[`${name}Schema`];
-    assert.isDefined(schema);
-
-    return schema.safeParse(value).success;
-  };
-}
 
 describe("Schema composition", () => {
   it("discards all pattern annotations when one matching property fails", async () => {
@@ -65,13 +42,7 @@ describe("Schema composition", () => {
     "agrees with Lean on acceptance and each evaluated property",
     { timeout: 60_000 },
     async () => {
-      const { stdout } = await execute("lean", [
-        "-DwarningAsError=true",
-        "--run",
-        "verification/schema/Composition.lean",
-      ]);
-
-      const { keys, examples } = replay.parse(JSON.parse(stdout));
+      const { keys, examples } = await leanExamples("Composition", replay);
 
       const schemas: Raw = {
         Prefix: prefix,
