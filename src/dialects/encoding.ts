@@ -197,13 +197,55 @@ export function supportsQueryStyle(
     return false;
   }
 
-  function literal(value: JsonValue) {
-    const type = Array.isArray(value) ? "array" : "scalar";
+  const byItem = property !== undefined && graph.dialect.form.byItem;
 
-    return definedStyle(style, explode, isRecord(value) ? "object" : type);
+  function literal(value: JsonValue) {
+    if (!Array.isArray(value) && !isRecord(value)) {
+      return false;
+    }
+
+    if (
+      !definedStyle(style, explode, Array.isArray(value) ? "array" : "object")
+    ) {
+      return false;
+    }
+
+    if (!byItem) {
+      return true;
+    }
+
+    const members = Object.values(value);
+
+    return (
+      members.length > 0 &&
+      members.every(
+        (item) => item !== null && !Array.isArray(item) && !isRecord(item)
+      )
+    );
   }
 
-  function check({ type, const: value, enum: values }: Raw) {
+  function checkLiterals(
+    { const: value, enum: values }: Raw,
+    accepts: (value: JsonValue) => boolean
+  ) {
+    if (
+      graph.dialect.jsonSchema2020 &&
+      value !== undefined &&
+      !accepts(value)
+    ) {
+      return false;
+    }
+
+    if (Array.isArray(values) && !values.some(accepts)) {
+      return false;
+    }
+
+    // A compatible type alone cannot prove a match, especially inside oneOf.
+    return null;
+  }
+
+  function check(declaration: Raw) {
+    const { type } = declaration;
     const types = isString(type) ? [type] : strings(type);
 
     if (
@@ -213,20 +255,7 @@ export function supportsQueryStyle(
       return false;
     }
 
-    if (
-      graph.dialect.jsonSchema2020 &&
-      value !== undefined &&
-      !literal(value)
-    ) {
-      return false;
-    }
-
-    if (Array.isArray(values) && !values.some(literal)) {
-      return false;
-    }
-
-    // A compatible type alone cannot prove a match, especially inside oneOf.
-    return null;
+    return checkLiterals(declaration, literal);
   }
 
   if (property === undefined) {
@@ -234,26 +263,31 @@ export function supportsQueryStyle(
   }
 
   function checkField(declaration: Raw, target: NodeRef) {
-    const { type } = declaration;
-    const types = isString(type) ? [type] : strings(type);
-
-    if (
-      !graph.dialect.form.byItem ||
-      !types.includes("array") ||
-      types.some(
-        (name) => name !== "array" && definedStyle(style, explode, name)
-      )
-    ) {
+    if (!byItem) {
       return check(declaration);
     }
 
-    // Each outer item must produce one value with the original field name.
-    const items = graph.child(target, "items");
+    const { type, items } = declaration;
+    const types = isString(type) ? [type] : strings(type);
+    const permits = (name: string) => !types.length || types.includes(name);
+    const object = permits("object");
 
-    return style === "deepObject" ||
-      evaluateSchema(graph, items, check) === false
-      ? false
-      : null;
+    // Each outer item must produce one value with the original field name.
+    const array =
+      style !== "deepObject" &&
+      permits("array") &&
+      (items === undefined ||
+        evaluateSchema(graph, graph.child(target, "items"), check) !== false);
+
+    if (!object && !array) {
+      return false;
+    }
+
+    return checkLiterals(declaration, (value) =>
+      Array.isArray(value)
+        ? array && value.every(literal)
+        : object && literal(value)
+    );
   }
 
   const result = evaluateSchema(graph, schema, ({ properties }, node) => {

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import { generateApi, writeFiles } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type {
   ClientOptions,
@@ -440,6 +440,104 @@ async function replies(record: RecordStep) {
 }
 
 describe("Encoding by name", () => {
+  it.each(["pipeDelimited", "spaceDelimited"])(
+    "rejects named fields whose literals cannot use %s",
+    async (style) => {
+      const type = ["array", "string"];
+      const encoding = { style, explode: false };
+
+      for (const declaration of [
+        { type, enum: ["a", "b"] },
+        { type, const: "a" },
+        { type, const: ["a", "b"] },
+        { type, const: { key: "a" } },
+        { enum: [["a"], "b"] },
+        { type, items: { const: "a" } },
+        { type: ["array", "object"], const: [["a"]], items: text },
+        { const: [["a"], "b"] },
+        { const: [{ key: ["a"] }] },
+      ]) {
+        for (const target of ["Form", "Query"] as const) {
+          const post = operation(target, field(declaration, encoding));
+          const source = doc({ openapi: "3.2.1", paths: { "/": { post } } });
+          const location = target === "Form" ? "requestBody" : "parameters/0";
+          await expect(generateApi({ source })).resolves.toMatchObject({
+            ok: false,
+            diagnostics: [
+              {
+                code: "INPUT_BODY",
+                source: {
+                  pointer: `/paths/~1/post/${location}/content/application~1x-www-form-urlencoded/encoding/v`,
+                },
+              },
+            ],
+          });
+        }
+      }
+    }
+  );
+
+  it("encodes a compatible object or one delimited value per outer array item", async () => {
+    const row = ["a", "b"];
+    const record = { key: "c" };
+    const encoding = { style: "pipeDelimited", explode: false };
+
+    const cases = [
+      {
+        declaration: { type: ["object", "array"], const: record, items: text },
+        v: record,
+        wire: "v=key%7Cc",
+      },
+      {
+        declaration: { type: ["array", "string"], enum: ["no", [row, record]] },
+        v: [row, record],
+        wire: "v=a%7Cb&v=key%7Cc",
+      },
+    ];
+
+    for (const target of ["Form", "Query"] as const) {
+      const send = await transport(
+        "3.2.1",
+        cases.map(({ declaration }) =>
+          operation(target, field(declaration, encoding))
+        )
+      );
+
+      for (const [index, { v, wire }] of cases.entries()) {
+        const { request } = await send(
+          index,
+          target === "Form" ? { body: { v } } : { query: { v } }
+        );
+
+        assert.isDefined(request);
+        expect(
+          target === "Form"
+            ? await request.text()
+            : new URL(request.url).search.slice(1)
+        ).toBe(wire);
+      }
+    }
+  });
+
+  it("keeps flat literal arrays intact for query parameters and 3.1 form properties", async () => {
+    const v = ["a", "b"];
+    const schema = { type: ["array", "string"], const: v };
+    const style = { style: "pipeDelimited", explode: false };
+
+    const formClient = await transport("3.1.2", [
+      operation("Form", field(schema, style)),
+    ]);
+
+    const queryClient = await transport("3.2.1", [
+      { parameters: [{ name: "v", in: "query", schema, ...style }] },
+    ]);
+
+    const body = await formClient(0, { body: { v } });
+    const query = await queryClient(0, { query: { v } });
+    await expect(body.request?.text()).resolves.toBe("v=a%7Cb");
+    expect(query.request?.url).toBe("https://wire.test/op0?v=a%7Cb");
+  });
+
   it("checks one encoded value per named array item", async () => {
     const { trace, record } = parameterTrace();
     await requests(record);
