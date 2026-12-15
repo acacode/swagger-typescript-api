@@ -11,6 +11,7 @@ import type {
   FormEncodings,
   ParameterDescriptor,
   SecurityRequirement,
+  SecurityScheme,
 } from "./runtime/fetch.ts";
 
 export type JsonValue = JSONType;
@@ -89,6 +90,7 @@ export interface Operation {
   body?: { required: boolean; content: Media[]; description?: string };
   responses: ResponseInfo[];
   security: SecurityRequirement[];
+  securitySchemes?: Readonly<Record<string, SecurityScheme>>;
 }
 
 export interface ApiModel {
@@ -98,7 +100,4 @@ export interface ApiModel {
   operations: Operation[];
 }
 
-export type {
-  SecurityRequirement,
-  OperationDescriptor,
-} from "./runtime/fetch.ts";
+export type { OperationDescriptor } from "./runtime/fetch.ts";

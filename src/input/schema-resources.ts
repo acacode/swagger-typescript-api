@@ -9,7 +9,7 @@ import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef } from "../ir.ts";
 import { dynamicGraph } from "./dynamic-graph.ts";
 import { resourceUri } from "./resources.ts";
-import { isString } from "./values.ts";
+import { isString, isUriReference } from "./values.ts";
 
 interface Resource {
   uri: string;
@@ -17,25 +17,13 @@ interface Resource {
   anchors: Map<string, NodeRef>;
 }
 
-// WHATWG URL parsing can strip whitespace and turn backslashes into separators.
-const identifier = /^(?:[A-Za-z\d._~:/?#[\]@!$&'()*+,;=-]|%[\dA-Fa-f]{2})*$/u;
-const invalidScheme = /^(?![A-Za-z][A-Za-z\d+.-]*:)[^:/?#]*:/u;
-const missingAuthority = /^https?:(?!\/\/[^/?#])/iu;
-
 function validIdentifier(value: JsonValue, document: boolean): value is string {
-  if (
-    !isString(value) ||
-    !identifier.test(value) ||
-    invalidScheme.test(value) ||
-    missingAuthority.test(value)
-  ) {
+  if (!isString(value) || !isUriReference(value)) {
     return false;
   }
 
   // RFC 3986 permits a fragment on $self. JSON Schema forbids a non-empty one on $id.
-  return document
-    ? value.indexOf("#") === value.lastIndexOf("#")
-    : !/#./u.test(value);
+  return document || !/#./u.test(value);
 }
 
 function absolute(value: string, base: string, source: NodeRef) {
