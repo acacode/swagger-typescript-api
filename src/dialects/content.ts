@@ -24,19 +24,31 @@ export const description = ({ description: text }: Raw) =>
 
 export const follow = (graph: Graph, entry: NodeRef, section: string) => {
   let node = entry;
-  let data = fields(node);
   let local: Raw | undefined;
+  let summary: string | undefined;
+  const response = section === "responses" && graph.dialect.extended;
 
-  while (isString(data["$ref"])) {
+  for (;;) {
+    const data = fields(node);
+
+    if (response && isString(data["summary"])) {
+      summary ??= data["summary"];
+    }
+
+    if (!isString(data["$ref"])) {
+      return {
+        node,
+        ...description(local ?? data),
+        ...(summary !== undefined && { summary }),
+      };
+    }
+
     if (graph.dialect.referenceDescriptions && isString(data["description"])) {
       local ??= data;
     }
 
     node = graph.resolve(node, data["$ref"], section);
-    data = fields(node);
   }
-
-  return { node, ...description(local ?? data) };
 };
 
 export const mediaEntry = (graph: Graph, entry: NodeRef) =>

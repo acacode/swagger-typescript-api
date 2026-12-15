@@ -55,7 +55,10 @@ export type ExtensionValue =
 
 export interface OperationView {
   readonly source: SourceLocation;
+  /** Fixed field name or the original, case-sensitive additional method. */
   readonly method: string;
+  /** Exact HTTP spelling for this operation. Change method to transform it. */
+  readonly wireMethod: string;
   readonly path: string;
   readonly operationId?: string;
   readonly deprecated: boolean;

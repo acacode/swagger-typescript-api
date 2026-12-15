@@ -8,8 +8,14 @@ import { conditionalBranches } from "./predicate.ts";
 export const fields = (node: NodeRef): Raw =>
   isRecord(node.value) ? node.value : {};
 
-const { classic, extended, swaggerMethods, openapi30Methods, anchorPattern } =
-  dialectTables();
+const {
+  classic,
+  extended,
+  swaggerMethods,
+  openapi30Methods,
+  anchorPattern,
+  methodPattern,
+} = dialectTables();
 
 type Immutable<T> = { readonly [K in keyof T]: Immutable<T[K]> };
 
@@ -76,6 +82,7 @@ export const isParameterStyle = (
   isString(value) &&
   graph.dialect.parameterStyles[location]?.includes(value) === true;
 
+export const methodToken = new RegExp(methodPattern, "u");
 const classicStatus = new RegExp(classic.statusPattern, "u");
 const extendedStatus = new RegExp(extended.statusPattern, "u");
 export const schemaAnchor = new RegExp(anchorPattern, "u");
