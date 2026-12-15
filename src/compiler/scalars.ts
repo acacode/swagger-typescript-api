@@ -3,11 +3,11 @@ import * as z from "zod";
 import type { Plugin, ScalarView } from "../api/contracts.ts";
 import { callPlugin, validIdentifier } from "../api/plugins.ts";
 import { GenerationError } from "../ir.ts";
-import type { Context } from "./containers.ts";
+import type { TranslationContext } from "./containers.ts";
 import type { Wire } from "./multipart.ts";
-import type { Expr, External, Scalar } from "./types.ts";
+import type { TypeExpr, TypeImport, Scalar } from "./types.ts";
 
-export interface WireContext extends Context {
+export interface WireContext extends TranslationContext {
   wire: Wire;
 }
 
@@ -55,11 +55,11 @@ const baseType = (
 
 export const mapScalar = (
   plugins: readonly Plugin[],
-  imports: Map<string, External>,
+  imports: Map<string, TypeImport>,
   context: WireContext,
   type: string,
   format: string
-): Scalar | Extract<Expr, { kind: "mapped" }> => {
+): Scalar | Extract<TypeExpr, { kind: "mapped" }> => {
   const { node, direction } = context;
   const original = baseType(type, format, context);
 

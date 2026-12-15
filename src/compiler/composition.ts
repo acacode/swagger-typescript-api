@@ -1,7 +1,7 @@
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { isRecord, isString, list, strings } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
-import type { Expr } from "./types.ts";
+import type { TypeExpr } from "./types.ts";
 
 // Only references and allOf constrain the same value unconditionally.
 const conjuncts = (graph: Graph, root: NodeRef) =>
@@ -104,7 +104,7 @@ export interface Composition {
   declared: Set<string>;
   required: Set<string>;
   hidden: Set<string>;
-  projections: Map<string, Expr | undefined>;
+  projections: Map<string, TypeExpr | undefined>;
   prefixLength: number;
   children: Map<Position, Composition>;
 }

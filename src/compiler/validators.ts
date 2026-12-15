@@ -1,9 +1,9 @@
 import { isNumber, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, Media, NodeRef } from "../ir.ts";
 import { jsonDecimalRatio } from "../runtime/fetch.ts";
-import type { Binding, Bindings } from "./names.ts";
+import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, sortedEntries } from "./names.ts";
-import type { NumberRule, StringRule, Expr, Enumeration } from "./types.ts";
+import type { NumberRule, StringRule, TypeExpr, Enumeration } from "./types.ts";
 import { alternatives, isEnumeration, union } from "./types.ts";
 
 // Only these compiler-created references can become identifiers in request metadata.
@@ -99,8 +99,8 @@ function check(rule: StringRule | NumberRule, int64: boolean) {
 }
 
 function arrayValidator(
-  { prefix, item, min, max }: Extract<Expr, { kind: "array" }>,
-  emit: (expr: Expr) => string
+  { prefix, item, min, max }: Extract<TypeExpr, { kind: "array" }>,
+  emit: (expr: TypeExpr) => string
 ) {
   let validator: string;
 
@@ -141,8 +141,8 @@ function arrayValidator(
 }
 
 function objectValidator(
-  expr: Extract<Expr, { kind: "object" }>,
-  emit: (expr: Expr) => string,
+  expr: Extract<TypeExpr, { kind: "object" }>,
+  emit: (expr: TypeExpr) => string,
   { reference, features }: ValidatorContext
 ) {
   const fields = expr.fields.map(({ name, required, type }) => ({
@@ -189,8 +189,8 @@ function numericValidator(integer: boolean, rules: NumberRule[] = []) {
 }
 
 function checked(
-  expr: Extract<Expr, { kind: "checked" }>,
-  emit: (expr: Expr) => string,
+  expr: Extract<TypeExpr, { kind: "checked" }>,
+  emit: (expr: TypeExpr) => string,
   { reference, features }: ValidatorContext
 ) {
   const { constraint, type } = expr;
@@ -279,13 +279,13 @@ function checked(
 type Int64Validator = (schema: string) => string;
 
 interface ValidatorContext {
-  reference: (expr: Expr) => string;
-  inclusive: (members: Expr[]) => Expr[];
+  reference: (expr: TypeExpr) => string;
+  inclusive: (members: TypeExpr[]) => TypeExpr[];
   int64: Int64Validator;
   features: Set<"int64" | "collectProperties" | "sharedInt64">;
 }
 
-function scalar(expr: Extract<Expr, string>, int64: Int64Validator) {
+function scalar(expr: Extract<TypeExpr, string>, int64: Int64Validator) {
   if (expr === "Blob") {
     return "z.instanceof(Blob)";
   }
@@ -301,14 +301,14 @@ function scalar(expr: Extract<Expr, string>, int64: Int64Validator) {
   return `z.${expr}()`;
 }
 
-function schema(expr: Expr, context: ValidatorContext): string {
+function schema(expr: TypeExpr, context: ValidatorContext): string {
   const { reference, int64 } = context;
 
   if (isString(expr)) {
     return scalar(expr, int64);
   }
 
-  const emit = (part: Expr) => schema(part, context);
+  const emit = (part: TypeExpr) => schema(part, context);
 
   switch (expr.kind) {
     case "checked": {
@@ -383,7 +383,7 @@ export type ValidationSite = Media | NodeRef;
 export interface ValidationRoot {
   site: ValidationSite;
   direction: Direction;
-  expr: Expr;
+  expr: TypeExpr;
 }
 
 export type ValidatorLookup = (
@@ -410,7 +410,7 @@ function enumValidator(
 
 export function emitValidators(
   roots: ValidationRoot[],
-  bindings: Bindings,
+  env: TypeEnvironment,
   client: boolean,
   reserved: readonly string[]
 ) {
@@ -424,26 +424,24 @@ export function emitValidators(
 
   const named = new Map<string, RuntimeRef>();
 
-  if (!client || (!roots.length && !bindings.models.length)) {
+  if (!client || (!roots.length && !env.models.length)) {
     return { imports: [], source: "", lookup, named };
   }
 
-  const models = new Map(
-    bindings.models.map((model) => [model.identifier, model])
-  );
+  const models = new Map(env.models.map((model) => [model.identifier, model]));
 
   const unique = allocate([...reserved, ...models.keys()]);
 
-  const entries = new Map<Expr | Binding, Entry>();
+  const entries = new Map<TypeExpr | TypeBinding, Entry>();
   const enums = new Set<string>();
 
   // The same bound model shares a validator across input and output.
-  function resolve(expr: Expr, direction: Direction) {
+  function resolve(expr: TypeExpr, direction: Direction) {
     if (isString(expr) || expr.kind !== "ref") {
       return expr;
     }
 
-    const name = bindings.identifiers[direction].get(expr.id);
+    const name = env.identifiers[direction].get(expr.id);
     const model = name === undefined ? undefined : models.get(name);
 
     if (!model) {
@@ -453,14 +451,14 @@ export function emitValidators(
     return model;
   }
 
-  function inclusiveBranches(members: Expr[], direction: Direction) {
-    const seen = new Map<Binding, number>();
-    const selected: Expr[] = [];
+  function inclusiveBranches(members: TypeExpr[], direction: Direction) {
+    const seen = new Map<TypeBinding, number>();
+    const selected: TypeExpr[] = [];
 
-    function visit(part: Expr): number {
+    function visit(part: TypeExpr): number {
       const start = seen.size;
       const target = resolve(part, direction);
-      let model: Expr | Enumeration = part;
+      let model: TypeExpr | Enumeration = part;
 
       if (!isString(target) && "declaration" in target) {
         const previous = seen.get(target);
@@ -501,7 +499,7 @@ export function emitValidators(
     return selected;
   }
 
-  function register(target: Expr | Binding, direction: Direction) {
+  function register(target: TypeExpr | TypeBinding, direction: Direction) {
     const existing = entries.get(target);
 
     if (existing) {
@@ -514,7 +512,7 @@ export function emitValidators(
     return ref;
   }
 
-  for (const model of bindings.models) {
+  for (const model of env.models) {
     named.set(model.identifier, register(model, model.direction));
   }
 
@@ -536,14 +534,14 @@ export function emitValidators(
 
   // Direct references let bundlers drop unrelated schemas. Lazy callbacks defer cycles.
   for (const [target, { ref, direction }] of entries) {
-    const reference = (part: Expr) =>
+    const reference = (part: TypeExpr) =>
       register(resolve(part, direction), direction).name;
 
     const context = {
       reference,
       int64,
       features,
-      inclusive: (members: Expr[]) => inclusiveBranches(members, direction),
+      inclusive: (members: TypeExpr[]) => inclusiveBranches(members, direction),
     };
 
     let code: string;

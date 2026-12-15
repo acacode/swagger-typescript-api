@@ -4,9 +4,9 @@ import { proposeName, validIdentifier } from "../api/plugins.ts";
 import { isBoolean, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, Options } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
-import type { Binding, Bindings } from "./names.ts";
+import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries } from "./names.ts";
-import type { Enumeration, Expr } from "./types.ts";
+import type { Enumeration, TypeExpr } from "./types.ts";
 import {
   alternatives,
   annotation,
@@ -111,13 +111,13 @@ function referenceType(id: string | undefined, names: Map<string, string>) {
 }
 
 const isContainer = (
-  part: Expr
-): part is Extract<Expr, { kind: "array" | "object" }> =>
+  part: TypeExpr
+): part is Extract<TypeExpr, { kind: "array" | "object" }> =>
   !isString(part) && (part.kind === "array" || part.kind === "object");
 
-function projectContainers(members: Expr[]): Expr[] {
+function projectContainers(members: TypeExpr[]): TypeExpr[] {
   const constraints = members.find(
-    (part): part is Extract<Expr, { kind: "untyped" }> =>
+    (part): part is Extract<TypeExpr, { kind: "untyped" }> =>
       !isString(part) && part.kind === "untyped"
   );
 
@@ -176,10 +176,13 @@ function projectContainers(members: Expr[]): Expr[] {
   return members;
 }
 
-function intersectionType(expr: Expr, emit: (member: Expr) => ts.TypeNode) {
-  const parts: Expr[] = [];
+function intersectionType(
+  expr: TypeExpr,
+  emit: (member: TypeExpr) => ts.TypeNode
+) {
+  const parts: TypeExpr[] = [];
 
-  function collectTypeConstraints(part: Expr) {
+  function collectTypeConstraints(part: TypeExpr) {
     if (!isString(part) && part.kind === "checked") {
       collectTypeConstraints(part.type);
     } else if (!isString(part) && part.kind === "intersection") {
@@ -200,9 +203,9 @@ function intersectionType(expr: Expr, emit: (member: Expr) => ts.TypeNode) {
 }
 
 export const emitType = (
-  expr: Expr,
+  expr: TypeExpr,
   direction: Direction,
-  bindings: Bindings
+  env: TypeEnvironment
 ): ts.TypeNode => {
   if (isString(expr)) {
     return expr === "Blob"
@@ -210,12 +213,12 @@ export const emitType = (
       : f.createKeywordTypeNode(keywords[expr]);
   }
 
-  const emit = (member: Expr) => emitType(member, direction, bindings);
+  const emit = (member: TypeExpr) => emitType(member, direction, env);
 
   switch (expr.kind) {
     case "ref":
     case "mapped": {
-      return referenceType(expr.id, bindings.identifiers[direction]);
+      return referenceType(expr.id, env.identifiers[direction]);
     }
 
     case "literal": {
@@ -319,7 +322,7 @@ export const emitType = (
 };
 
 const enumDeclarations = (
-  binding: Binding,
+  binding: TypeBinding,
   expr: Enumeration,
   options: Options
 ): ts.Statement[] => {
@@ -385,10 +388,10 @@ const enumDeclarations = (
 };
 
 export const emitDeclarations = (
-  bindings: Bindings,
+  env: TypeEnvironment,
   options: Options
 ): ts.Statement[] =>
-  bindings.models.flatMap((binding) => {
+  env.models.flatMap((binding) => {
     const { identifier, declaration, direction } = binding;
     const expr = declaration[direction];
 
@@ -400,14 +403,14 @@ export const emitDeclarations = (
       [exported()],
       f.createIdentifier(identifier),
       undefined,
-      emitType(expr, direction, bindings)
+      emitType(expr, direction, env)
     );
 
     return [documented(alias, annotation(declaration.node.value))];
   });
 
-export const emitImports = (bindings: Bindings): ts.ImportDeclaration[] =>
-  bindings.imports.map(({ name, local, from }) => {
+export const emitImports = (env: TypeEnvironment): ts.ImportDeclaration[] =>
+  env.imports.map(({ name, local, from }) => {
     const specifier = f.createImportSpecifier(
       false,
       name === local ? undefined : f.createIdentifier(name),

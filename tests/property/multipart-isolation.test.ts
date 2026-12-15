@@ -64,10 +64,10 @@ describe("Multipart field names in conditional references", () => {
         const n = tc.draw(gs.integers({ minValue: -100, maxValue: 100 }));
         const numbers = [n, n + 1];
 
-        const plans = operations(left, right, constraint);
-        const send = await transport("3.1.2", plans);
+        const variants = operations(left, right, constraint);
+        const send = await transport("3.1.2", variants);
 
-        for (const index of plans.keys()) {
+        for (const index of variants.keys()) {
           for (const [invalid, expected] of [
             [value, "array"],
             [numbers, "string"],
