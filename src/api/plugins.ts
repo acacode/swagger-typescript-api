@@ -4,7 +4,7 @@ import * as z from "zod";
 import { additionalMethodError } from "../dialects/methods.ts";
 import type { Dialect } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
-import type { Operation } from "../ir.ts";
+import type { ApiModel, Operation } from "../ir.ts";
 import type {
   Plugin,
   SymbolView,
@@ -90,9 +90,14 @@ export function proposeName(
   return symbol.suggested;
 }
 
-function operationView(op: Operation): OperationView {
+function operationView(
+  op: Operation,
+  tagDefinitions: OperationView["tagDefinitions"]
+): OperationView {
   const view = {
     source: Object.freeze({ ...op.source }),
+    tagDefinitions,
+    ...(op.serverName !== undefined && { serverName: op.serverName }),
     method: op.method,
     wireMethod: op.wireMethod,
     path: op.path,
@@ -235,9 +240,8 @@ function applyTransform(
 }
 
 export function transformOperations(
-  operations: Operation[],
-  plugins: readonly Plugin[],
-  dialect: Dialect
+  { operations, tagDefinitions, graph: { dialect } }: ApiModel,
+  plugins: readonly Plugin[]
 ): Operation[] {
   return operations.flatMap((operation) => {
     let op = operation;
@@ -252,7 +256,7 @@ export function transformOperations(
       const previous = op;
 
       const updated = callPlugin(plugin, () => {
-        const result = transform(operationView(previous));
+        const result = transform(operationView(previous, tagDefinitions));
 
         return result === null
           ? null
@@ -273,11 +277,14 @@ export function transformOperations(
 export function extendFiles(
   files: GeneratedFile[],
   names: string[],
-  operations: Operation[],
+  { operations, tagDefinitions }: ApiModel,
   plugins: readonly Plugin[]
 ) {
   const view = Object.freeze({
-    operations: Object.freeze(operations.map(operationView)),
+    tagDefinitions,
+    operations: Object.freeze(
+      operations.map((op) => operationView(op, tagDefinitions))
+    ),
     names: Object.freeze(names),
     files: Object.freeze(files.map((file) => Object.freeze(file))),
   });

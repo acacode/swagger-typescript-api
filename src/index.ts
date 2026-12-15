@@ -38,11 +38,7 @@ export async function generateApi(
       return { ok: false, diagnostics };
     }
 
-    model.operations = transformOperations(
-      model.operations,
-      config.plugins,
-      model.graph.dialect
-    );
+    model.operations = transformOperations(model, config.plugins);
 
     if (config.client) {
       for (const operation of model.operations) {
@@ -71,12 +67,7 @@ export async function generateApi(
 
       return {
         ok: true,
-        files: extendFiles(
-          output,
-          built.names,
-          model.operations,
-          config.plugins
-        ),
+        files: extendFiles(output, built.names, model, config.plugins),
         diagnostics,
       };
     });
