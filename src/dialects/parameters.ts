@@ -24,7 +24,7 @@ import {
   supportsQueryStyle,
 } from "./encoding.ts";
 import { fields, isParameterLocation, isParameterStyle } from "./positions.ts";
-import type { VirtualNode } from "./positions.ts";
+import type { Dialect, VirtualNode } from "./positions.ts";
 
 const collectionStyles = new Map([
   ["ssv", "spaceDelimited"],
@@ -507,10 +507,19 @@ export function parameterIdentity(
 }
 
 export function pathBindingError(
+  dialect: Dialect,
   path: string,
   parameters: readonly Parameter[]
 ) {
-  const placeholders = new Set(path.match(/\{[^{}]*\}/gu));
+  const placeholders = new Set<string>();
+
+  for (const [expression] of path.matchAll(/\{[^{}]*\}/gu)) {
+    if (dialect.uniqueTemplateExpressions && placeholders.has(expression)) {
+      return `Repeated path expression ${expression}.`;
+    }
+
+    placeholders.add(expression);
+  }
 
   for (const parameter of parameters) {
     if (parameter.in !== "path") {

@@ -6,6 +6,51 @@ import openapi31 from "../../../vendor/openapi/3.1.json" with { type: "json" };
 import { document, read } from "./helpers.ts";
 
 describe("Swagger and OpenAPI dialects", () => {
+  it("rejects repeated 3.2 path expressions in source and transformed paths", async () => {
+    const parameters = [
+      { in: "path", name: "id", required: true, schema: { type: "string" } },
+    ];
+
+    const item = { get: { parameters } };
+    const path = "/items/{id}/copy-{id}";
+    const source = document({ openapi: "3.2.1", paths: { [path]: item } });
+    await expect(generateApi(source)).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "INPUT_PARAMETER",
+          source: { pointer: "/paths/~1items~1{id}~1copy-{id}/get" },
+        },
+      ],
+    });
+
+    const original = document({
+      openapi: "3.2.1",
+      paths: { "/items/{id}": item },
+    });
+
+    await expect(
+      generateApi({
+        ...original,
+        plugins: [
+          {
+            apiVersion: 1,
+            name: "duplicate",
+            transformOperation: () => ({ path }),
+          },
+        ],
+      })
+    ).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "PLUGIN_ERROR",
+          source: { pointer: "/paths/~1items~1{id}/get" },
+        },
+      ],
+    });
+  });
+
   it.each([{ names: [] }, { names: ["other"] }, { names: ["id", "extra"] }])(
     "checks path bindings after merging parameters %j",
     async ({ names }) => {

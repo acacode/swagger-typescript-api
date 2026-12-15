@@ -10,12 +10,12 @@ const plain = "❤️&+=% *~";
 const link = "link/%2b";
 const text = { type: "string" };
 
-function operation(legacy: boolean) {
+function operation(version: string) {
   // Prefix both path substitutions so "." remains data, never a dot segment.
-  const suffix = "{x}/y{x}";
+  const suffix = version === "3.2.1" ? "{x}/y{copy}" : "{x}/y{x}";
   const path = { name: "x", in: "path", required: true };
 
-  if (legacy) {
+  if (version === "2.0") {
     const fields = ["query", "formData"].flatMap((location) =>
       [plain, "tail"].map((name) => ({ name, in: location, ...text }))
     );
@@ -46,7 +46,11 @@ function operation(legacy: boolean) {
 
   return {
     suffix,
-    parameters: [{ ...path, schema: text }, ...fields],
+    parameters: [
+      { ...path, schema: text },
+      ...(version === "3.2.1" ? [{ ...path, name: "copy", schema: text }] : []),
+      ...fields,
+    ],
     requestBody: { content },
   };
 }
@@ -186,14 +190,14 @@ describe.each(schemaVersions)("URI escaping with %s", (modern) => {
 
     for (const version of ["2.0", "3.0.4", modern] as const) {
       const legacy = version === "2.0";
-      const send = await transport(version, [operation(legacy)]);
+      const send = await transport(version, [operation(version)]);
 
       for (const { first, left, second, right } of cases) {
         const x = left + right;
         const fields = { [plain]: x, ...(!legacy && { [link]: x }), tail: "!" };
 
         const { request, hooks } = await send(0, {
-          path: { x },
+          path: version === "3.2.1" ? { x, copy: x } : { x },
           query: fields,
           body: fields,
         });

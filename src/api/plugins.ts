@@ -231,7 +231,7 @@ function applyTransform(
     return { ...base, name, required, ...(encoding && { encoding }) };
   });
 
-  if (pathBindingError(path, parameters) !== null) {
+  if (pathBindingError(dialect, path, parameters) !== null) {
     throw new Error(invalidTransformation);
   }
 
