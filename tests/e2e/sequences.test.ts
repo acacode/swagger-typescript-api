@@ -230,6 +230,59 @@ describe("OpenAPI 3.2 sequential media", () => {
     }
   );
 
+  it("checks composed item schemas with no explicit array or item type", async () => {
+    const media = {
+      schema: { items: { anyOf: [integer, { type: "string" }] } },
+      itemSchema: { allOf: [{ anyOf: [{ const: 1 }, { const: "two" }] }] },
+    };
+
+    const result = await pets({ source: source(lines, media) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const input: api.ExchangeInput = { body: [1, "two"] };
+        // @ts-expect-error The item constraints exclude other integers.
+        const invalid: api.ExchangeInput = { body: [2] };
+        declare const result: api.ExchangeResult;
+        if (result.body.kind === "decoded") {
+          const values: (1 | "two")[] = result.body.data;
+        }
+        `
+      )
+    ).resolves.toStrictEqual([]);
+
+    const { exchange, fetch, authorize } = await client(
+      lines,
+      media,
+      '1\n"two"\n'
+    );
+
+    await expect(exchange({ body: [2] })).rejects.toThrow(TypeError);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(authorize).not.toHaveBeenCalled();
+    await expect(exchange({ body: [1, "two"] })).resolves.toMatchObject({
+      body: { kind: "decoded", data: [1, "two"] },
+    });
+  });
+
+  it("enforces a false item schema in both directions", async () => {
+    const { exchange, fetch, authorize } = await client(
+      lines,
+      { itemSchema: false },
+      "1\n"
+    );
+
+    await expect(exchange({ body: [1] })).rejects.toThrow(TypeError);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(authorize).not.toHaveBeenCalled();
+
+    const reader = iterator(await exchange({ body: [] }));
+    await expect(reader.next()).rejects.toMatchObject({
+      issues: [{ path: [] }],
+    });
+  });
+
   it("preserves the raw token for both whole and item validators", async () => {
     const { exchange } = await client(
       lines,

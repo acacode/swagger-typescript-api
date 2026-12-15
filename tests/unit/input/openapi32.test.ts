@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import { generateApi } from "../../../src/index.ts";
+import type { JsonValue } from "../../../src/ir.ts";
 import openapi32 from "../../../vendor/openapi/3.2.json" with { type: "json" };
 import { consumerDiagnostics } from "../../consumer.ts";
 import { listen } from "../../http.ts";
@@ -10,6 +11,12 @@ import { document, read } from "./helpers.ts";
 const openapi = "3.2.1";
 const missing = { $ref: "#/missing" };
 const media = "#/components/mediaTypes/Name";
+
+const events = (content: JsonValue) =>
+  document({
+    openapi,
+    components: { responses: { Events: { content } } },
+  });
 
 describe("OpenAPI 3.2 document positions", () => {
   it("selects the schema's fixed methods, locations and styles by minor version", async () => {
@@ -76,6 +83,74 @@ describe("OpenAPI 3.2 document positions", () => {
     `
       )
     ).resolves.toStrictEqual([]);
+  });
+
+  it("leaves example data, extensions and media reference siblings inert", async () => {
+    const requests: string[] = [];
+
+    const origin = await listen((url) => {
+      requests.push(url.pathname);
+
+      return Response.json({ type: "number" });
+    });
+
+    const trap = {
+      schema: { $ref: "./schema" },
+      itemSchema: null,
+      encoding: {},
+      prefixEncoding: [],
+    };
+
+    const mediaTypes = {
+      Name: {
+        schema: { default: trap, example: trap },
+        examples: {
+          value: { dataValue: trap },
+          text: { serializedValue: JSON.stringify(trap) },
+          remote: { externalValue: new URL("/example", origin).href },
+        },
+        "x-test": trap,
+      },
+      Other: { example: trap },
+    };
+
+    const content = { "application/json": { $ref: media, ...trap } };
+
+    const post = {
+      requestBody: { content },
+      responses: { 204: { description: "Done" } },
+    };
+
+    const value = {
+      openapi,
+      components: { mediaTypes },
+      paths: { "/save": { post } },
+    };
+
+    const result = await generateApi({
+      source: { kind: "document", value, baseUri: origin.href },
+    });
+
+    expect(result).toMatchObject({ ok: true, diagnostics: [] });
+    expect(requests).toStrictEqual([]);
+  });
+
+  it("checks content maps and schema positions before reading references", async () => {
+    const pointer = "/components/responses/Events/content";
+    await expect(read(events([]))).rejects.toMatchObject({
+      code: "INPUT_SHAPE",
+      source: { pointer },
+    });
+    await expect(
+      read(
+        events({
+          "application/jsonl": { itemSchema: { items: [missing] } },
+        })
+      )
+    ).rejects.toMatchObject({
+      code: "SCHEMA_INVALID",
+      source: { pointer: `${pointer}/application~1jsonl/itemSchema/items` },
+    });
   });
 
   it("rejects Media Type cycles but leaves pre-3.2 content references alone", async () => {
