@@ -69,7 +69,7 @@ export const createCompiler = (
         used.add(id);
       }
 
-      return () => emitType(expr, direction, env);
+      return () => emitType(expr, direction, env, node);
     },
     finish(reserved) {
       const declarations = translator.declarations();
