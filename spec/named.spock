@@ -1,0 +1,210 @@
+// OAS 3.2.1 §4.14.5.1. Apply the encoding once to each outer item.
+// A and B are distinct strings. A row is itself one value even if
+// it contains two strings. Only the 3.1 control joins the outer list.
+type Target =
+    | Form
+    | Query
+    | Multipart
+
+type Media =
+    | UrlBody
+    | MimeBody
+
+type Codec =
+    | Packed
+    | Quoted
+    | Rows
+    | Pipes
+
+type Order =
+    | One
+    | Pair
+    | Reverse
+
+type Fault =
+    | Empty
+    | Sparse
+    | WrongItem
+    | SplitRow
+
+type Shape =
+    | Scalar
+    | Strings
+    | JsonStrings
+    | JsonRows
+
+type Input =
+    | Single(Target)
+    | Encode(Target, Codec, Order)
+    | Reject(Target, Fault)
+    | Legacy(Media)
+    | Decode(Media, Shape, Order)
+    | BadJson(Media, Bool)
+
+type Value =
+    | A
+    | B
+    | QuotedA
+    | QuotedB
+    | RowA
+    | RowB
+    | PipeA
+    | PipeB
+    | Joined
+
+type Result =
+    | Idle
+    | Sent(Seq<Value>)
+    | Refused
+    | Atom(Value)
+    | List(Seq<Value>)
+    | Duplicate
+    | Syntax
+    | Schema
+
+type Hook =
+    | Authorize
+    | Fetch
+
+fn ordered(order: Order, a: Value, b: Value) -> Seq<Value> {
+    match order {
+        One => [a],
+        Pair => [a, b],
+        Reverse => [b, a],
+    }
+}
+
+impl Input {
+    fn result(self) -> Result {
+        match self {
+            Single(_) => Sent([A]),
+            Legacy(_) => Sent([Joined]),
+            Reject(_, _) => Refused,
+            Encode(_, codec, order) => {
+                let (a, b) = match codec {
+                    Packed => (A, B),
+                    Quoted => (QuotedA, QuotedB),
+                    Rows => (RowA, RowB),
+                    Pipes => (PipeA, PipeB),
+                };
+                Sent(ordered(order, a, b))
+            },
+            Decode(_, shape, order) => match shape {
+                Scalar => if order == One { Atom(A) } else { Duplicate },
+                JsonRows => List(ordered(order, RowA, RowB)),
+                Strings | JsonStrings => List(ordered(order, A, B)),
+            },
+            BadJson(_, wellFormed) => if wellFormed { Schema } else { Syntax },
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    result: Result,
+    hooks: Seq<Hook>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, result: Idle, hooks: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.result == Idle;
+        let result = input.result();
+        let hooks = match result {
+            Sent(_) => [Authorize, Fetch],
+            Refused => [],
+            _ => [Fetch],
+        };
+        State { input: Some(input), result, hooks }
+    }
+
+    action reset(self) -> State {
+        require self.result != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.run(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn effects(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => match i {
+                Reject(_, _) => self.result == Refused && self.hooks == [],
+                Decode(_, _, _) | BadJson(_, _) => self.hooks == [Fetch],
+                _ => self.hooks == [Authorize, Fetch],
+            },
+        }
+    }
+
+    fn occurrences(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => match i {
+                Single(_) => self.result == Sent([A]),
+                Legacy(_) => self.result == Sent([Joined]),
+                Reject(_, _) => self.result == Refused,
+                Encode(_, codec, order) => match self.result {
+                    Sent(values) => {
+                        let left = match codec {
+                            Packed => A,
+                            Quoted => QuotedA,
+                            Rows => RowA,
+                            Pipes => PipeA,
+                        };
+                        let right = match codec {
+                            Packed => B,
+                            Quoted => QuotedB,
+                            Rows => RowB,
+                            Pipes => PipeB,
+                        };
+                        match order {
+                            One => values == [left],
+                            Pair => values == [left, right],
+                            Reverse => values == [right, left],
+                        }
+                    },
+                    _ => false,
+                },
+                Decode(_, shape, order) => match self.result {
+                    Atom(v) => shape == Scalar && order == One && v == A,
+                    Duplicate => shape == Scalar && order != One,
+                    List(values) => {
+                        let rows = shape == JsonRows;
+                        shape != Scalar
+                        && match order {
+                            One => values == (if rows { [RowA] } else { [A] }),
+                            Pair => values == (if rows { [RowA, RowB] } else { [A, B] }),
+                            Reverse => values == (if rows { [RowB, RowA] } else { [B, A] }),
+                        }
+                    },
+                    _ => false,
+                },
+                BadJson(_, valid) => self.result == (if valid { Schema } else { Syntax }),
+            },
+        }
+    }
+}
+
+model named {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::effects,
+        State::occurrences,
+    ];
+    deadlock = false;
+}
