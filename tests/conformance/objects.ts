@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { expect, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -42,7 +42,7 @@ async function validators(policy: (typeof policies)[keyof typeof policies]) {
 
   const source = doc({ openapi: "3.1.1", components: { schemas } });
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   return await vi.importActual<{
     [Name in keyof typeof schemas as `${Name}Schema`]: z.ZodMiniType;

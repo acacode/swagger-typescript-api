@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Generation } from "../../src/index.ts";
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { schemaDocument, validators } from "../schema.ts";
@@ -23,7 +22,7 @@ const choices = Array.from({ length: 17 }, (_, index) => ({
 
 const product = { type: "object", allOf: choices };
 
-const failure = (result: Generation) =>
+const failure = (result: Sta.Generation) =>
   result.ok ? undefined : result.diagnostics.at(-1);
 
 const expansion = (pointer: string) => ({
@@ -38,7 +37,7 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
     async (client) => {
       const source = schemaDocument(openapi, { Filter: product });
 
-      expect(failure(await generateApi({ source, client }))).toMatchObject(
+      expect(failure(await Sta.generate({ source, client }))).toMatchObject(
         expansion("/components/schemas/Filter")
       );
     }
@@ -53,7 +52,7 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
       Filter: { type: "object", allOf },
     });
 
-    await expect(generateApi({ source })).resolves.toMatchObject({ ok: true });
+    await expect(Sta.generate({ source })).resolves.toMatchObject({ ok: true });
   });
 
   it("checks the narrowed alternatives inside a nested array item", async () => {
@@ -68,7 +67,7 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
       Query: { type: "object", properties },
     });
 
-    expect(failure(await generateApi({ source }))).toMatchObject(
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
       expansion("/components/schemas/Query")
     );
   });
@@ -87,7 +86,7 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
     schemas["Right"] = { allOf: members.slice(8) };
     const source = schemaDocument(openapi, schemas);
 
-    expect(failure(await generateApi({ source }))).toMatchObject(
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
       expansion("/components/schemas/Filter")
     );
   });
@@ -103,7 +102,7 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
       Values: { enum: ["a", "b", "c", null] },
     });
 
-    expect(failure(await generateApi({ source }))).toMatchObject(
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
       expansion("/components/schemas/Filter")
     );
   });
@@ -113,7 +112,7 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
     const get = { responses: { 200: { description: "Filters", content } } };
     const source = doc({ openapi, paths: { "/filters": { get } } });
 
-    expect(failure(await generateApi({ source }))).toMatchObject(
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
       expansion(
         "/paths/~1filters/get/responses/200/content/application~1json/schema"
       )

@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type {
   CallOptions,
   ClientOptions,
@@ -68,7 +68,7 @@ async function client(type: string, legacy: boolean, complete: boolean) {
   });
 
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => { feed: { download: Download } };

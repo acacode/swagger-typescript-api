@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -13,7 +13,7 @@ describe("Upload contracts", () => {
     });
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -120,7 +120,7 @@ describe("Upload contracts", () => {
     ).resolves.toStrictEqual([]);
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -180,7 +180,7 @@ describe("Upload contracts", () => {
 
     const result = await pets({ source });
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,

@@ -4,8 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { Plugin } from "../../src/index.ts";
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { contents, doc, petApi, pets } from "../support.ts";
@@ -33,7 +32,7 @@ const options = {
   authorize: () => ({ token: { headers: { Authorization: "Bearer test" } } }),
 };
 
-async function generateModule(document = source, plugins: Plugin[] = []) {
+async function generateModule(document = source, plugins: Sta.Plugin[] = []) {
   const directory = await temporaryClientDirectory();
 
   const result = await pets({
@@ -41,7 +40,7 @@ async function generateModule(document = source, plugins: Plugin[] = []) {
     plugins,
   });
 
-  await writeFiles(result, { directory });
+  await Sta.write(result, { directory });
   await writeFile(join(directory, "package.json"), '{"type":"module"}');
 
   return { url: pathToFileURL(join(directory, "index.ts")).href, result };
@@ -448,7 +447,6 @@ describe("generated schema constraints", () => {
     const createClient = await generate(source, [
       {
         name: "custom-types",
-        apiVersion: 1,
         mapScalar: ({ direction }) =>
           direction === "input" ? "unknown" : { from: "@app/ids", name: "Id" },
       },

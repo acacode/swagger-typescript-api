@@ -6,7 +6,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { schemaDocument } from "../schema.ts";
 import { pets, schemaVersions } from "../support.ts";
@@ -103,7 +103,7 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
         const first = tc.draw(gs.integers({ minValue: -20, maxValue: 20 }));
         const source = schemaDocument(openapi, declarations(layers, first));
         const directory = await temporaryClientDirectory();
-        await writeFiles(await pets({ source }), { directory });
+        await Sta.write(await pets({ source }), { directory });
 
         const models = await vi.importActual<Record<string, z.ZodMiniType>>(
           pathToFileURL(join(directory, "index.ts")).href

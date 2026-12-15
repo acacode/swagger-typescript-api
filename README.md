@@ -20,7 +20,7 @@ For [typed multipart responses](docs/responses.mdx#read-multipart-responses), al
 
 Import the client from `generated/index.ts`. Keep `.sta-manifest.json` with the generated files so the writer can detect manual edits.
 
-Both `sta` and `swagger-typescript-api` accept the same options.
+To reuse settings, export `defineConfig({ ... })` as the default in [`swagger-typescript-api.config.ts`](docs/cli.mdx#save-a-configuration) and run `npx sta generate`. Both `sta` and `swagger-typescript-api` accept the same options.
 
 | Option | Behaviour |
 | --- | --- |
@@ -49,7 +49,7 @@ HTTP errors also return a result. Check `reply.match` and `reply.body.kind` befo
 ## Guides
 
 - [CLI and configuration](docs/cli.mdx) covers flags, naming, enum values, and model validation.
-- [Library](docs/library.mdx) shows how to inspect diagnostics and write files with `generateApi` and `writeFiles`.
+- [Library](docs/library.mdx) shows how to inspect diagnostics and write files with `generate` and `write`.
 - [Type mappings](docs/types.mdx) explains why `int64` integers use `bigint` and how the client handles dates and files.
 - [Sources and references](docs/references.mdx) covers protected specifications and external `$ref` targets.
 - [Plugins](docs/plugins.mdx) shows how to filter operations, change names, and add files.

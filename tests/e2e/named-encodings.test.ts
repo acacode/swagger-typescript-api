@@ -5,7 +5,7 @@ import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, expect, it, vi } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type {
   ClientOptions,
@@ -52,7 +52,7 @@ async function expectUnsupportedStyle(media: JsonValue) {
     const source = doc({ openapi: "3.2.1", paths: { "/fields": { post } } });
     const location = "parameters" in operation ? "parameters/0" : "requestBody";
 
-    await expect(generateApi({ source })).resolves.toMatchObject({
+    await expect(Sta.generate({ source })).resolves.toMatchObject({
       ok: false,
       diagnostics: [
         {
@@ -292,7 +292,7 @@ describe("OpenAPI 3.2 encoding by name", () => {
         explode: false,
       });
 
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: doc({
           openapi: "3.2.1",
           paths: {
@@ -469,7 +469,7 @@ async function responseClient(
 ) {
   const directory = await temporaryClientDirectory();
   const result = await pets({ source: responseSource(media, type, version) });
-  await writeFiles(result, { directory });
+  await Sta.write(result, { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => {
@@ -717,7 +717,7 @@ describe("OpenAPI 3.2 named form responses", () => {
 
   it("distinguishes repeated scalar values from ambiguous structured styles", async () => {
     for (const type of [form, multipart]) {
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: responseSource(field(list(list(text)), packed), type),
       });
 
@@ -771,7 +771,7 @@ describe("OpenAPI 3.2 named form responses", () => {
       body: { kind: "invalid" },
     });
 
-    const incompatible = await generateApi({
+    const incompatible = await Sta.generate({
       source: responseSource({
         schema: {
           type: "object",
@@ -865,7 +865,7 @@ describe("OpenAPI 3.2 named form responses", () => {
   });
 
   it("diagnoses ambiguous field cardinality at the declaration", async () => {
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: responseSource(field({ oneOf: [text, list(text)] }, json)),
     });
 
@@ -1048,7 +1048,7 @@ describe.each([form, multipart])("OpenAPI 3.2 tagged %s responses", (type) => {
       else: { properties: { tags: list(text) } },
     };
 
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: responseSource({ schema }, type),
     });
 

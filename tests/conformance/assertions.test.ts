@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it, vi } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { request } from "../../src/runtime/fetch.ts";
 import type { ClientOptions } from "../../src/runtime/types.ts";
@@ -452,7 +452,7 @@ describe.each(schemaVersions)("Multipart assertions in %s", (openapi) => {
       };
 
       const source = doc({ openapi, paths: { "/p": { post } } });
-      const result = await generateApi({ source });
+      const result = await Sta.generate({ source });
       const pointer = `/paths/~1p/post/requestBody/content/multipart~1form-data/schema/properties/v${suffix}`;
       expect(result).toMatchObject({
         ok: false,
@@ -467,7 +467,7 @@ describe.each(schemaVersions)("Multipart assertions in %s", (openapi) => {
     const get = { tags: ["wire"], operationId: "read", responses };
     const source = doc({ openapi, paths: { "/p": { get } } });
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { createClient } = await vi.importActual<{
       createClient: (options: ClientOptions) => {

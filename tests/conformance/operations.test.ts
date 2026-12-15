@@ -5,13 +5,7 @@ import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, expect, it, vi } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
-import type {
-  OperationView,
-  Plugin,
-  Source,
-  Success,
-} from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type {
   ClientOptions,
   SecurityContext,
@@ -91,7 +85,7 @@ function description(method: string, byUri: boolean, body: boolean) {
     ? method
     : `additionalOperations/${method.replaceAll("/", "~1")}`;
 
-  const source: Source = {
+  const source: Sta.Source = {
     kind: "document",
     baseUri: "https://retrieval.example.test/source",
     value: {
@@ -117,12 +111,11 @@ async function compile(
   method: string | null,
   client: boolean
 ) {
-  const seen: OperationView[] = [];
-  const emitted: OperationView[] = [];
+  const seen: Sta.OperationView[] = [];
+  const emitted: Sta.OperationView[] = [];
 
-  const plugin: Plugin = {
+  const plugin: Sta.Plugin = {
     name: "rewrite",
-    apiVersion: 1,
     transformOperation(op) {
       seen.push(op);
 
@@ -135,7 +128,7 @@ async function compile(
     },
   };
 
-  const result = await generateApi({
+  const result = await Sta.generate({
     source: fixture.source,
     references: "document",
     client,
@@ -205,9 +198,9 @@ type CreateClient = (options: ClientOptions) => {
   jobs: { run(input: RequestInput): Promise<{ status: number }> };
 };
 
-async function load(result: Success) {
+async function load(result: Sta.Success) {
   const directory = await temporaryClientDirectory();
-  await writeFiles(result, { directory });
+  await Sta.write(result, { directory });
   const entry = pathToFileURL(join(directory, "index.ts")).href;
 
   const { createClient } = await vi.importActual<{

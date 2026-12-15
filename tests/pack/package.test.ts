@@ -55,11 +55,12 @@ const spec = {
 const smoke = [
   'import assert from "node:assert/strict";',
   'import {createRequire} from "node:module";',
-  'import {generateApi} from "swagger-typescript-api";',
+  'import * as Sta from "swagger-typescript-api";',
   'import pkg from "swagger-typescript-api/package.json" with {type:"json"};',
   `assert.equal(pkg.version,${JSON.stringify(metadata.version)});`,
-  'const result=await generateApi({source:{kind:"file",path:"schema.json"}});',
+  'const result=await Sta.generate({source:{kind:"file",path:"schema.json"}});',
   "assert.equal(result.ok,true,JSON.stringify(result.diagnostics));",
+  'await Sta.write(result,{directory:"from-api"});',
   "const require=createRequire(import.meta.url);",
   'for (const entry of [pkg.name, pkg.name+"/cli"]) {',
   '  assert.throws(()=>require.resolve(entry),{code:"ERR_PACKAGE_PATH_NOT_EXPORTED"});',
@@ -188,6 +189,7 @@ describe("npm package", () => {
         await readFile(join(cwd, dir, "index.ts"), "utf-8");
 
       await expect(read("sta")).resolves.toBe(await read(metadata.name));
+      await expect(read("from-api")).resolves.toBe(await read("sta"));
       await cp(join(cwd, "sta"), join(root, "sdk"), { recursive: true });
       await writeFile(join(root, "package.json"), '{"type":"module"}');
       install(root, `zod@${metadata.peerDependencies.zod}`);
@@ -219,12 +221,16 @@ describe("npm package", () => {
         JSON.stringify({ ...spec, paths: { "/files": { get } } })
       );
       const cli = join(cwd, "node_modules", ".bin", "sta");
-      // Exercise the published loader without any of the repository's optional peers.
       await save(
         "swagger-typescript-api.config.ts",
-        'const path: string = "schema.json"; export default { source: { kind: "file", path } };'
+        `import { defineConfig } from "swagger-typescript-api";
+const path: string = "schema.json";
+export default defineConfig({
+  source: { kind: "file", path },
+  output: { directory: "../sdk" },
+});`
       );
-      execFileSync(cli, ["generate", "-o", join(root, "sdk")], { cwd });
+      execFileSync(cli, ["generate"], { cwd });
       const parser = "@remix-run/multipart-parser";
       install(root, `${parser}@${metadata.peerDependencies[parser]}`);
       compileClient();

@@ -5,7 +5,7 @@ import { MultipartParseError } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type {
   ClientOptions,
   Decoded,
@@ -399,7 +399,7 @@ describe("typed multipart replies", () => {
     "checks all response branches in OpenAPI %s",
     async (openapi) => {
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source: api(openapi) }), { directory });
+      await Sta.write(await pets({ source: api(openapi) }), { directory });
 
       const { createClient } = await vi.importActual<{
         createClient: CreateClient;

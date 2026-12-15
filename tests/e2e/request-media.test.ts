@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
@@ -83,7 +83,7 @@ describe("Request media ranges", () => {
     "sends concrete headers and validates the most specific %s representation",
     async (version) => {
       const directory = await temporaryClientDirectory();
-      await writeFiles(await generate(version), { directory });
+      await Sta.write(await generate(version), { directory });
 
       const { stdout } = await runExample(
         directory,
@@ -152,7 +152,7 @@ describe("Request media ranges", () => {
     "requires concrete file types before authorisation in %s",
     async (version) => {
       const directory = await temporaryClientDirectory();
-      await writeFiles(await generate(version), { directory });
+      await Sta.write(await generate(version), { directory });
 
       const { stdout } = await runExample(
         directory,
@@ -331,7 +331,7 @@ describe.each(["3.0.4", "3.1.2"] as const)(
           },
         });
 
-        await expect(generateApi({ source })).resolves.toMatchObject({
+        await expect(Sta.generate({ source })).resolves.toMatchObject({
           ok: false,
           diagnostics: [
             {

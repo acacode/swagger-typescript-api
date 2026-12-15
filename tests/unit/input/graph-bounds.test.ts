@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { generateApi } from "../../../src/index.ts";
+import * as Sta from "../../../src/index.ts";
 import type { Raw } from "../../../src/ir.ts";
 import openapi32 from "../../../vendor/openapi/3.2.json" with { type: "json" };
 import { temporaryDirectory } from "../../temporary.ts";
@@ -33,7 +33,7 @@ describe("reference path bounds", () => {
           ...reference(`#${fragment}`),
         });
 
-        await expect(generateApi(source)).resolves.toMatchObject({
+        await expect(Sta.generate(source)).resolves.toMatchObject({
           ok: false,
           diagnostics: [
             { code: "REF_POINTER", source: { uri, pointer: `${owner}/$ref` } },

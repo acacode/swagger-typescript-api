@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { OperationView } from "../../src/index.ts";
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { contents, doc, pets } from "../support.ts";
 
 const openapi = "3.2.1";
@@ -33,13 +32,12 @@ describe("OpenAPI 3.2 tag metadata", () => {
       },
     };
 
-    const views: OperationView[] = [];
+    const views: Sta.OperationView[] = [];
 
     const result = await pets({
       source: doc({ openapi, tags, paths, servers }),
       plugins: [
         {
-          apiVersion: 1,
           name: "audience",
           transformOperation(op) {
             views.push(op);
@@ -91,7 +89,7 @@ describe("OpenAPI 3.2 tag metadata", () => {
     { tags: [{ name: "a", kind: 42 }], pointer: "/tags/0/kind" },
   ])("rejects malformed hierarchies at $pointer", async ({ tags, pointer }) => {
     await expect(
-      generateApi({ source: doc({ openapi, tags }) })
+      Sta.generate({ source: doc({ openapi, tags }) })
     ).resolves.toMatchObject({
       ok: false,
       diagnostics: [{ code: "INPUT_TAG", source: { pointer } }],
@@ -111,7 +109,7 @@ describe("OpenAPI 3.2 tag metadata", () => {
       tags: [...tags, root, { name: "other", parent: "1000" }],
     });
 
-    await expect(generateApi({ source })).resolves.toMatchObject({ ok: true });
+    await expect(Sta.generate({ source })).resolves.toMatchObject({ ok: true });
   });
 
   it("ignores 3.2 tag and server fields in older descriptions", async () => {
@@ -125,12 +123,11 @@ describe("OpenAPI 3.2 tag metadata", () => {
       paths: { "/jobs": { get: { tags: ["jobs"] } } },
     });
 
-    const views: OperationView[] = [];
+    const views: Sta.OperationView[] = [];
     await pets({
       source,
       plugins: [
         {
-          apiVersion: 1,
           name: "old",
           transformOperation(op) {
             views.push(op);

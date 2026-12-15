@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import * as z from "zod";
 
-import { WriteError, writeFiles } from "../../src/api/writer.ts";
+import * as Writer from "../../src/api/writer.ts";
 
 const paths = z.enum(["Client", "Schema"]);
 const contents = z.enum(["Old", "New", "Mine"]);
@@ -119,14 +119,14 @@ async function write(directory: string, target: Path, fault: Fault) {
   syncBuiltinESMExports();
 
   try {
-    const report = await writeFiles(
+    const report = await Writer.write(
       { ok: true, diagnostics: [], files: [{ path: target, content: "New" }] },
       { directory, clean: true }
     );
 
     return { outcome: "Published", ...report };
   } catch (error) {
-    if (!(error instanceof WriteError)) {
+    if (!(error instanceof Writer.WriteError)) {
       throw error;
     }
 
@@ -162,7 +162,7 @@ export async function run(directory: string, step: Operation | typeof init) {
   if (step.action === "init") {
     const files = paths.options.map((path) => ({ path, content: "Old" }));
 
-    const initial = await writeFiles(
+    const initial = await Writer.write(
       { ok: true, diagnostics: [], files },
       { directory, clean: true }
     );

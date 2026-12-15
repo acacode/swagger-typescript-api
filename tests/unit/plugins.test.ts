@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { OperationView, Plugin } from "../../src/index.ts";
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { contents, doc, petApi, pets } from "../support.ts";
 
@@ -14,23 +13,21 @@ describe("Plugin return values", () => {
       paths: { "/items": { get: operation, trace: operation } },
     });
 
-    const filter: Plugin = {
+    const filter: Sta.Plugin = {
       name: "filter",
-      apiVersion: 1,
       transformOperation: (op) => (op.method === "trace" ? null : {}),
     };
 
-    const trace: Plugin = {
+    const trace: Sta.Plugin = {
       name: "trace",
-      apiVersion: 1,
       transformOperation: () => ({ method: "trace" }),
     };
 
     await expect(
-      generateApi({ source, plugins: [filter] })
+      Sta.generate({ source, plugins: [filter] })
     ).resolves.toMatchObject({ ok: true });
     await expect(
-      generateApi({ source, plugins: [filter, trace] })
+      Sta.generate({ source, plugins: [filter, trace] })
     ).resolves.toMatchObject({
       ok: false,
       diagnostics: [
@@ -44,14 +41,13 @@ describe("Plugin return values", () => {
   });
 
   it("rejects edits to read-only metadata even alongside an editable field", async () => {
-    const plugin: Plugin = {
-      apiVersion: 1,
+    const plugin: Sta.Plugin = {
       name: "metadata",
       // @ts-expect-error The wire method is derived from the method.
       transformOperation: () => ({ method: "post", wireMethod: "PUT" }),
     };
 
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: doc(petApi),
       plugins: [plugin],
     });
@@ -62,11 +58,10 @@ describe("Plugin return values", () => {
   });
 
   it("retains omitted fields and clears an explicitly unset operation ID", async () => {
-    const seen: OperationView[] = [];
+    const seen: Sta.OperationView[] = [];
     await pets({
       plugins: [
         {
-          apiVersion: 1,
           name: "clear",
           transformOperation: () => ({ operationId: null }),
           emitExtra({ operations }) {
@@ -95,8 +90,7 @@ describe("Plugin return values", () => {
         paths: { "/items": { get: { parameters } } },
       });
 
-      const rename: Plugin = {
-        apiVersion: 1,
+      const rename: Sta.Plugin = {
         name: "rename",
         transformOperation(op) {
           return {
@@ -111,7 +105,7 @@ describe("Plugin return values", () => {
         },
       };
 
-      const result = await generateApi({ source, plugins: [rename] });
+      const result = await Sta.generate({ source, plugins: [rename] });
       expect(result).toMatchObject({
         ok: false,
         diagnostics: [
@@ -127,7 +121,6 @@ describe("Plugin return values", () => {
   it("keeps the plugin instance as the receiver of prototype methods", async () => {
     class Example {
       readonly name = "example";
-      readonly apiVersion = 1;
       readonly #label = "stateful";
 
       emitExtra() {
@@ -156,7 +149,6 @@ describe("Plugin return values", () => {
       plugins: [
         {
           name: "identity",
-          apiVersion: 1,
           proposeName: ({ suggested }) => suggested,
         },
       ],
@@ -187,9 +179,9 @@ describe("Plugin return values", () => {
     ["emitExtra", [{ path: "extra.ts", content: false }], "PLUGIN_ERROR"],
     ["emitExtra", [{ path: 42, content: "" }], "PLUGIN_ERROR"],
   ])("rejects %s returning %j with %s", async (hook, value, code) => {
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: doc(petApi),
-      plugins: [{ name: "example", apiVersion: 1, [hook]: () => value }],
+      plugins: [{ name: "example", [hook]: () => value }],
     });
 
     const diagnostic = result.diagnostics.at(-1);
@@ -214,12 +206,11 @@ describe("Plugin return values", () => {
     ["path", "/pets/{id}/{extra}", "Missing path parameter for {extra}."],
     ["path", "/pets/{id}/{notify}", "Missing path parameter for {notify}."],
   ])("rejects an invalid operation %s of %j", async (key, value, reason) => {
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: doc(petApi),
       plugins: [
         {
           name: "example",
-          apiVersion: 1,
           transformOperation: () => ({ [key]: value }),
         },
       ],
@@ -246,10 +237,9 @@ describe("Operation metadata", () => {
       },
     });
 
-    const views: OperationView[] = [];
+    const views: Sta.OperationView[] = [];
 
-    const plugin: Plugin = {
-      apiVersion: 1,
+    const plugin: Sta.Plugin = {
       name: "labels",
       emitExtra({ operations }) {
         views.push(...operations);
@@ -299,7 +289,6 @@ describe("Operation metadata", () => {
         source,
         plugins: [
           {
-            apiVersion: 1,
             name: "change",
             transformOperation(op) {
               if (!op.deprecated) {

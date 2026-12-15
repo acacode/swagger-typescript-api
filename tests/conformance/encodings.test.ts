@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import v30 from "../../vendor/openapi/3.0.json" with { type: "json" };
 import v31 from "../../vendor/openapi/3.1.json" with { type: "json" };
@@ -152,7 +152,7 @@ async function observe(
     components: { schemas: { Fields: schema(record) } },
   });
 
-  const result = await generateApi({ source });
+  const result = await Sta.generate({ source });
 
   const approximate = ["Conditional", "JsonChoice", "JsonItems", "JsonStyled"];
 

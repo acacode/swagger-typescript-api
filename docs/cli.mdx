@@ -115,28 +115,32 @@ For example, `mapping: { kitten: Cat }` and `defaultMapping: OtherPet` give `"Ca
 
 ## Save a configuration
 
-The CLI looks for `swagger-typescript-api.config.ts`, then `swagger-typescript-api.config.json` in the working directory. Save this JSON beside `pets.yaml`.
+Save `swagger-typescript-api.config.ts` beside [`pets.yaml`](/#describe-an-endpoint). `defineConfig` gives your editor type information for generation options, [source access](/references) and file output.
 
-```json swagger-typescript-api.config.json
-{
-  "source": { "kind": "file", "path": "./pets.yaml" },
-  "write": { "directory": "./generated", "clean": true }
-}
+```ts swagger-typescript-api.config.ts
+import { defineConfig } from "swagger-typescript-api";
+
+export default defineConfig({
+  source: { kind: "file", path: "./pets.yaml" },
+  output: { directory: "./generated", clean: true },
+});
 ```
 
-Run `npx sta generate` to use the config. Explicit flags take precedence. For example, `--path ./other.yaml` replaces the entire configured source. Resolve configured paths relative to the config file. CLI paths and the default output directory are relative to the working directory.
+Run `npx sta generate` in that directory. The CLI looks for the TypeScript file first, then [`swagger-typescript-api.config.json`](/references#share-schemas-between-directories). Use `--config` to select a file explicitly.
 
-TypeScript configs execute code. Only use trusted files. Choose TypeScript for [plugins](/plugins) or to read [download credentials](/references#read-a-protected-specification) from the environment.
+Flags take precedence. You can omit `source` when you pass `--path`. Configured paths resolve relative to the config file. Paths on the command line and the default output directory resolve relative to the working directory.
+
+Node.js executes TypeScript configs directly. Use a trusted ES module with [erasable TypeScript syntax](https://nodejs.org/api/typescript.html#type-stripping). Use TypeScript for [plugins](/plugins) or to read [download credentials](/references#read-a-protected-specification) from the environment. JSON configs contain only data.
 
 ## Options
 
 | CLI | Configuration | Behaviour |
 | --- | --- | --- |
 | `-p`, `--path` | `source` | File or HTTP(S) URL. Required unless configured. |
-| `-o`, `--output` | `write.directory` | Defaults to `./generated`. |
+| `-o`, `--output` | `output.directory` | Defaults to `./generated`. |
 | `--no-client` | `client: false` | Skip the Fetch runtime and client factory. |
 | `--references` | `references` | `same-source` (default), `document` or `allow-list`. See [reference boundaries](/references). |
-| `--clean`, `--no-clean` | `write.clean` | Remove obsolete, unchanged files tracked by the manifest. Defaults to `false`. Use `--no-clean` to override `true`. |
+| `--clean`, `--no-clean` | `output.clean` | Remove obsolete, unchanged files tracked by the manifest. Defaults to `false`. Use `--no-clean` to override `true`. |
 | `--config` | CLI only | Load a particular `.ts` or `.json` file. |
 
 Run `npx sta generate --help` for a flag summary. The CLI prints `+ path` for each file it writes and `- path` for each file it removes. It sends warnings and errors to standard error. A non-zero exit code means option parsing, generation or writing failed.

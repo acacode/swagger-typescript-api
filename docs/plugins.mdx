@@ -7,50 +7,49 @@ description: "Filter operations, adjust generated names or add companion files u
 To exclude operations tagged `internal` and list the remaining routes, save this TypeScript config beside [`pets.yaml`](/#describe-an-endpoint). Run `npx sta generate`.
 
 ```ts swagger-typescript-api.config.ts
-import type { GenerateOptions, Plugin } from "swagger-typescript-api";
+import { defineConfig } from "swagger-typescript-api";
 
-const publicRoutes = {
-  apiVersion: 1,
-  name: "public-routes",
-  transformOperation: (op) => (op.tags.includes("internal") ? null : {}),
-  emitExtra: ({ operations }) => [
+export default defineConfig({
+  source: { kind: "file", path: "./pets.yaml" },
+  plugins: [
     {
-      path: "routes.json",
-      content:
-        JSON.stringify(
-          operations.map((op) => ({ method: op.method, path: op.path })),
-          null,
-          2
-        ) + "\n",
+      name: "public-routes",
+      transformOperation: (op) => (op.tags.includes("internal") ? null : {}),
+      emitExtra({ operations }) {
+        const routes = operations.map(({ method, path }) => ({ method, path }));
+        return [
+          {
+            path: "routes.json",
+            content: JSON.stringify(routes, null, 2) + "\n",
+          },
+        ];
+      },
     },
   ],
-} satisfies Plugin;
-
-export default {
-  source: { kind: "file", path: "./pets.yaml" },
-  plugins: [publicRoutes],
-} satisfies GenerateOptions;
+});
 ```
 
-With the quickstart specification, `generated/routes.json` contains `[{"method":"get","path":"/pets/{id}"}]`.
+With the quickstart specification, `generated/routes.json` contains `[{"method":"get","path":"/pets/{id}"}]`. Filtering operations leaves named models available. Enforce access control on the server.
 
-Filtering operations leaves named models available. Enforce access control on the server.
+`defineConfig` infers the hook parameters for inline plugins. For a reusable object, use `satisfies Plugin`. For a configurable plugin, write a function that returns a `Plugin`.
 
 ## Group operations by path
 
-To group `/v1/pets` under `pets`, use the second path segment as the first tag. Add this plugin to the `plugins` array in your TypeScript config.
+To group `/v1/pets` under `pets`, use the second path segment as the first tag. Import `byPathSegment` from `./by-path-segment.ts` in your config and set `plugins: [byPathSegment(1)]`.
 
-```ts
+```ts by-path-segment.ts
 import type { Plugin } from "swagger-typescript-api";
 
-const byResource = {
-  apiVersion: 1,
-  name: "by-resource",
-  transformOperation(operation) {
-    const group = operation.path.split("/").filter(Boolean)[1] ?? "common";
-    return { tags: [group] };
-  },
-} satisfies Plugin;
+export function byPathSegment(index: number): Plugin {
+  return {
+    name: "by-path-segment",
+    transformOperation(operation) {
+      const group =
+        operation.path.split("/").filter(Boolean)[index] ?? "common";
+      return { tags: [group] };
+    },
+  };
+}
 ```
 
 ## Read operation metadata
@@ -65,7 +64,6 @@ In OpenAPI 3.2, `operation.serverName` identifies the selected server when it ha
 import type { Plugin } from "swagger-typescript-api";
 
 const byParent = {
-  apiVersion: 1,
   name: "by-parent",
   transformOperation(operation) {
     const [tag] = operation.tags;
@@ -83,7 +81,6 @@ If an external specification declares an ordinary array but the server expects a
 import type { Plugin } from "swagger-typescript-api";
 
 const exportIds = {
-  apiVersion: 1,
   name: "export-ids",
   transformOperation(operation) {
     if (operation.operationId !== "exportItems") return {};
@@ -99,6 +96,8 @@ const exportIds = {
 ```
 
 ## Choose a hook
+
+Give each plugin a name and implement the hooks it needs. The plugin API follows the generator's major version. If you publish a plugin, declare the supported range of `swagger-typescript-api` in `peerDependencies`.
 
 | Hook | Input | Return value |
 | --- | --- | --- |

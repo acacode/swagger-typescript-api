@@ -5,17 +5,20 @@ import timers from "node:timers/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { Success } from "../../src/index.ts";
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { temporaryDirectory } from "../temporary.ts";
 
-const output = (files: Record<string, string>): Success => ({
+const output = (files: Record<string, string>): Sta.Success => ({
   ok: true,
   diagnostics: [],
   files: Object.entries(files).map(([path, content]) => ({ path, content })),
 });
 
-async function interrupt(directory: string, result: Success, target: string) {
+async function interrupt(
+  directory: string,
+  result: Sta.Success,
+  target: string
+) {
   const { rename } = fs;
 
   const move = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
@@ -28,7 +31,7 @@ async function interrupt(directory: string, result: Success, target: string) {
 
   syncBuiltinESMExports();
 
-  await expect(writeFiles(result, { directory, clean: true })).rejects.toThrow(
+  await expect(Sta.write(result, { directory, clean: true })).rejects.toThrow(
     "Interrupted write"
   );
   move.mockRestore();
@@ -52,11 +55,11 @@ describe("generated files", () => {
     }
 
     const result = output(files);
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const scans = vi.spyOn(fs, "readdir");
     syncBuiltinESMExports();
-    const report = await writeFiles(result, { directory });
+    const report = await Sta.write(result, { directory });
     expect(report.written).toStrictEqual(Object.keys(files));
     expect(scans).toHaveBeenCalledTimes(2);
     expect(scans).toHaveBeenCalledWith(directory);
@@ -71,12 +74,12 @@ describe("generated files", () => {
     async (owned, unowned) => {
       const directory = await temporaryDirectory();
       const options = { directory, clean: true };
-      await writeFiles(output({ [owned]: "old" }), options);
+      await Sta.write(output({ [owned]: "old" }), options);
       const other = join(directory, unowned);
       await fs.writeFile(other, "mine", { flag: "wx" });
 
       await expect(
-        writeFiles(output({ "i.ts": "new" }), options)
+        Sta.write(output({ "i.ts": "new" }), options)
       ).rejects.toThrow("Case conflict at i.ts");
       await expect(fs.readFile(other, "utf-8")).resolves.toBe("mine");
       await expect(fs.readFile(join(directory, owned), "utf-8")).resolves.toBe(
@@ -90,9 +93,9 @@ describe("generated files", () => {
     const options = { directory, clean: true };
     const additional = join(directory, "Additional");
 
-    await writeFiles(output({ Client: "Old", Schema: "Old" }), options);
+    await Sta.write(output({ Client: "Old", Schema: "Old" }), options);
     await fs.writeFile(additional, "Mine");
-    const report = await writeFiles(output({ Client: "New" }), options);
+    const report = await Sta.write(output({ Client: "New" }), options);
 
     expect(report).toStrictEqual({ written: ["Client"], removed: ["Schema"] });
     await expect(fs.readFile(additional, "utf-8")).resolves.toBe("Mine");
@@ -108,7 +111,7 @@ describe("generated files", () => {
     const directory = await temporaryDirectory();
     const path = join(directory, "model.ts");
     const replacement = join(directory, "replacement");
-    await writeFiles(output({ "model.ts": "old" }), { directory });
+    await Sta.write(output({ "model.ts": "old" }), { directory });
     await fs.writeFile(path, "edited");
     await fs.writeFile(replacement, "old");
 
@@ -126,7 +129,7 @@ describe("generated files", () => {
     syncBuiltinESMExports();
 
     await expect(
-      writeFiles(output({ "model.ts": "new" }), { directory })
+      Sta.write(output({ "model.ts": "new" }), { directory })
     ).rejects.toThrow(
       "Refusing to overwrite unowned or modified file model.ts"
     );
@@ -136,7 +139,7 @@ describe("generated files", () => {
   it("recovers replaced, new and untouched files after a partial write", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
-    await writeFiles(
+    await Sta.write(
       output({ "a.ts": "old", "b.ts": "old", "stale.ts": "" }),
       options
     );
@@ -154,7 +157,7 @@ describe("generated files", () => {
 
     const scans = vi.spyOn(fs, "readdir");
     syncBuiltinESMExports();
-    await expect(writeFiles(next, options)).resolves.toStrictEqual({
+    await expect(Sta.write(next, options)).resolves.toStrictEqual({
       written: ["a.ts", "c.ts", "b.ts"],
       removed: ["stale.ts"],
     });
@@ -167,10 +170,7 @@ describe("generated files", () => {
   it("keeps edits and unowned files when the next generation changes", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
-    await writeFiles(
-      output({ "edited.ts": "old", "saved.ts": "old" }),
-      options
-    );
+    await Sta.write(output({ "edited.ts": "old", "saved.ts": "old" }), options);
 
     const next = output({
       "edited.ts": "new",
@@ -185,11 +185,11 @@ describe("generated files", () => {
     await fs.rename(replacement, join(directory, "edited.ts"));
     await fs.writeFile(join(directory, "saved.ts"), "old");
     await fs.writeFile(join(directory, "missing.ts"), "");
-    await expect(writeFiles(next, options)).rejects.toThrow(
+    await expect(Sta.write(next, options)).rejects.toThrow(
       "modified file edited.ts"
     );
 
-    const report = await writeFiles(output({ "latest.ts": "" }), options);
+    const report = await Sta.write(output({ "latest.ts": "" }), options);
     expect(report.removed).toStrictEqual(["generated.ts"]);
     await expect(
       fs.readFile(join(directory, "edited.ts"), "utf-8")
@@ -212,7 +212,7 @@ describe("generated files", () => {
       "edited.ts": "old",
     };
 
-    await writeFiles(output(originals), options);
+    await Sta.write(output(originals), options);
     await fs.unlink(join(directory, "missing.ts"));
     await fs.writeFile(join(directory, "edited.ts"), "mine");
 
@@ -227,7 +227,7 @@ describe("generated files", () => {
       await fs.writeFile(join(directory, name), content);
     }
 
-    const report = await writeFiles(output({ "new.ts": "" }), options);
+    const report = await Sta.write(output({ "new.ts": "" }), options);
     expect(report.removed).toStrictEqual([]);
 
     for (const [name, content] of Object.entries(originals)) {
@@ -242,11 +242,11 @@ describe("generated files", () => {
     async (target) => {
       const directory = await temporaryDirectory();
       const options = { directory, clean: true };
-      await writeFiles(output({ "Pet.ts": "old" }), options);
+      await Sta.write(output({ "Pet.ts": "old" }), options);
 
       const next = output({ "first.ts": "", "pet.ts": "new" });
       await interrupt(directory, next, target);
-      await expect(writeFiles(next, options)).resolves.toMatchObject({
+      await expect(Sta.write(next, options)).resolves.toMatchObject({
         written: ["first.ts", "pet.ts"],
       });
       await expect(
@@ -262,7 +262,7 @@ describe("generated files", () => {
     vi.spyOn(timers, "setTimeout").mockResolvedValue(undefined);
     syncBuiltinESMExports();
     await expect(
-      writeFiles(output({ "a.ts": "" }), { directory })
+      Sta.write(output({ "a.ts": "" }), { directory })
     ).rejects.toThrow(`If no writer is running, remove ${lock} and retry`);
     await expect(fs.readdir(directory)).resolves.toStrictEqual([".sta-lock"]);
   });

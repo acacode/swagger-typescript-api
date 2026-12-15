@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { assert, describe, expect, it, vi } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type {
   ClientOptions,
   Decoded,
@@ -229,7 +229,7 @@ describe("Equivalent operations across OpenAPI versions", () => {
       for (const [dialect, version] of Object.entries(profiles)) {
         const directory = await temporaryClientDirectory();
         const source = doc(rowsDocument(version, location === "path"));
-        await writeFiles(await pets({ source }), { directory });
+        await Sta.write(await pets({ source }), { directory });
 
         const { createClient } = await vi.importActual<{
           createClient: CreateClient;

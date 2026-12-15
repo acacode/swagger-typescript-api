@@ -40,6 +40,12 @@ export type Generation =
 
 export type WriteOptions = Readonly<{ directory: string; clean?: boolean }>;
 
+/** Options for `sta generate`. The CLI can supply the source and output directory. */
+export interface CliConfig extends Partial<GenerateOptions> {
+  readonly access?: SourceAccess;
+  readonly output?: Partial<WriteOptions>;
+}
+
 export type WriteReport = Readonly<{
   written: readonly string[];
   removed: readonly string[];
@@ -123,7 +129,6 @@ export interface ProgramView {
 }
 
 export interface Plugin {
-  readonly apiVersion: 1;
   readonly name: string;
   transformOperation?(operation: OperationView): OperationPatch | null;
   mapScalar?(scalar: ScalarView): ScalarMapping | undefined;

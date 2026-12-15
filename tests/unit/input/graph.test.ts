@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { generateApi } from "../../../src/index.ts";
+import * as Sta from "../../../src/index.ts";
 import type { JsonValue, Raw } from "../../../src/ir.ts";
 import { consumerDiagnostics } from "../../consumer.ts";
 import { success } from "../../support.ts";
@@ -32,7 +32,7 @@ describe("document references", () => {
     const ref = { $ref: "./record.yaml" };
 
     const result = success(
-      await generateApi({
+      await Sta.generate({
         client: false,
         source: {
           kind: "document",

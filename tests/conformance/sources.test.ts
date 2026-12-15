@@ -1,7 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
-import type { OperationView } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc, schemaVersions } from "../support.ts";
 import { validationIssues, invalidType } from "./issues.ts";
@@ -69,14 +68,13 @@ async function inspect(
     paths: { [path]: item },
   });
 
-  const operations: OperationView[] = [];
+  const operations: Sta.OperationView[] = [];
 
-  const generation = await generateApi({
+  const generation = await Sta.generate({
     source,
     client: false,
     plugins: [
       {
-        apiVersion: 1,
         name: "observe",
         transformOperation(operation) {
           operations.push(operation);

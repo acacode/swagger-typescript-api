@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { contents, doc, success } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -33,7 +33,7 @@ async function generate(content: Raw, request?: Raw) {
     },
   });
 
-  return success(await generateApi({ source }));
+  return success(await Sta.generate({ source }));
 }
 
 async function checkClients() {
@@ -46,7 +46,7 @@ async function checkClients() {
     mixed: await generate(mixed, mixed),
   })) {
     const directory = join(root, name);
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
     paths.push(join(directory, "index.ts"));
   }
 

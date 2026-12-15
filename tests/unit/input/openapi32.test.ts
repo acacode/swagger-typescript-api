@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi } from "../../../src/index.ts";
+import * as Sta from "../../../src/index.ts";
 import type { JsonValue } from "../../../src/ir.ts";
 import openapi31 from "../../../vendor/openapi/3.1.json" with { type: "json" };
 import openapi32 from "../../../vendor/openapi/3.2.json" with { type: "json" };
@@ -92,7 +92,7 @@ describe("OpenAPI 3.2 document positions", () => {
     };
 
     const result = success(
-      await generateApi(
+      await Sta.generate(
         document({ openapi, components, paths: { "/save": { post } } })
       )
     );
@@ -154,7 +154,7 @@ describe("OpenAPI 3.2 document positions", () => {
       paths: { "/save": { post } },
     };
 
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: { kind: "document", value, baseUri: origin.href },
     });
 
@@ -337,7 +337,7 @@ describe("OpenAPI document identity", () => {
     const value = { openapi, $self, components: { schemas } };
 
     const result = success(
-      await generateApi({
+      await Sta.generate({
         source: { kind: "document", value, baseUri },
         references: "document",
       })

@@ -2,8 +2,7 @@ import { text } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
 
-import type { OperationView, Plugin } from "../../src/index.ts";
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { listen } from "../http.ts";
 import { contents, doc, pets } from "../support.ts";
@@ -28,8 +27,7 @@ const additional = (method: string) =>
     },
   });
 
-const change = (method: string): Plugin => ({
-  apiVersion: 1,
+const change = (method: string): Sta.Plugin => ({
   name: "reroute",
   transformOperation: () => ({ method }),
 });
@@ -88,7 +86,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
     expect(contents(result, "contracts.ts")).not.toContain("Shared count");
     expect(contents(result, "jobs.ts")).toContain("@request QUERY:/jobs/{id}");
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -104,7 +102,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
   });
 
   it("retains case-sensitive additional methods across a path alias and plugin transforms", async () => {
-    const views: OperationView[] = [];
+    const views: Sta.OperationView[] = [];
 
     const base = {
       parameters: [
@@ -124,8 +122,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
       paths: { "/jobs": { $ref: "#/components/pathItems/Base" } },
     });
 
-    const plugin: Plugin = {
-      apiVersion: 1,
+    const plugin: Sta.Plugin = {
       name: "relabel",
       transformOperation: (op) => ({
         path: "/tasks",
@@ -161,7 +158,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
     `;
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
     const { stdout } = await runExample(directory, program);
     expect(stdout.trim().split("\n")).toStrictEqual(
       expected.map((method) => `${method} ?q=42`)
@@ -181,7 +178,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
     });
 
     const compile = async (method: string) =>
-      await generateApi({
+      await Sta.generate({
         source,
         client: false,
         plugins: [change(method)],
@@ -224,7 +221,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
   it.each(["POST", "QUERY", "", "M SEARCH", "bad/path", "ß", "bad\n"])(
     "rejects the invalid additional method %j even for contracts",
     async (method) => {
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: additional(method),
         client: false,
       });
@@ -258,14 +255,14 @@ describe("OpenAPI 3.2 HTTP methods", () => {
     async (method) => {
       const source = additional(method);
       await expect(
-        generateApi({ source, client: false })
+        Sta.generate({ source, client: false })
       ).resolves.toMatchObject({ ok: true });
 
       for (const options of [
         { source },
         { source: additional("COPY"), plugins: [change(method)] },
       ]) {
-        const result = await generateApi(options);
+        const result = await Sta.generate(options);
         expect(result).toMatchObject({
           ok: false,
           diagnostics: [{ code: "INPUT_OPERATION" }],
@@ -280,7 +277,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
     const plugins = [change("head")];
     const contracts = await pets({ source, plugins, client: false });
     expect(contents(contracts)).toContain("@request head:/jobs");
-    await expect(generateApi({ source, plugins })).resolves.toMatchObject({
+    await expect(Sta.generate({ source, plugins })).resolves.toMatchObject({
       ok: false,
       diagnostics: [{ code: "INPUT_OPERATION" }],
     });
@@ -308,7 +305,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
     });
 
     await expect(
-      generateApi({ source: get, client: false, plugins: [change("trace")] })
+      Sta.generate({ source: get, client: false, plugins: [change("trace")] })
     ).resolves.toMatchObject({
       ok: false,
       diagnostics: [{ code: "PLUGIN_ERROR" }],
@@ -334,7 +331,6 @@ describe("OpenAPI 3.2 HTTP methods", () => {
         source,
         plugins: [
           {
-            apiVersion: 1,
             name: "observe",
             transformOperation: (op) => {
               observed.push(op.wireMethod);
@@ -346,7 +342,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
       });
       expect(observed).toStrictEqual(["GET"]);
       await expect(
-        generateApi({ source, plugins: [change("query")] })
+        Sta.generate({ source, plugins: [change("query")] })
       ).resolves.toMatchObject({
         ok: false,
         diagnostics: [{ code: "PLUGIN_ERROR" }],
@@ -360,13 +356,13 @@ describe("OpenAPI 3.2 HTTP methods", () => {
       const query = { requestBody, responses };
       const source = doc({ openapi, paths: { "/jobs": { [method]: query } } });
       await expect(
-        generateApi({ source, client: false })
+        Sta.generate({ source, client: false })
       ).resolves.toMatchObject({ ok: true });
       await expect(
-        generateApi({ source, plugins: [change("query")] })
+        Sta.generate({ source, plugins: [change("query")] })
       ).resolves.toMatchObject({ ok: true });
       await expect(
-        generateApi({
+        Sta.generate({
           source: doc({ openapi, paths: { "/jobs": { query } } }),
           plugins: [change(method)],
         })
@@ -379,7 +375,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
           },
         ],
       });
-      await expect(generateApi({ source })).resolves.toMatchObject({
+      await expect(Sta.generate({ source })).resolves.toMatchObject({
         ok: false,
         diagnostics: [
           {
@@ -408,7 +404,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
 
     const result = await pets({ source, plugins: [change("query")] });
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,

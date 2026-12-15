@@ -397,7 +397,7 @@ async function publish(
   }
 }
 
-export async function writeFiles(
+export async function write(
   result: Success,
   options: WriteOptions
 ): Promise<WriteReport> {
@@ -412,7 +412,7 @@ export async function writeFiles(
       const [issue] = settings.error.issues;
       throw new Error(
         issue?.code === "unrecognized_keys"
-          ? unknownOption("write", String(issue.keys[0]))
+          ? unknownOption("output", String(issue.keys[0]))
           : "Expected successful generation and a destination directory"
       );
     }

@@ -6,7 +6,11 @@ import { describe, expect, it } from "vitest";
 
 import { listen } from "../http.ts";
 import { petApi, pets } from "../support.ts";
-import { temporaryClientDirectory, temporaryDirectory } from "../temporary.ts";
+import {
+  temporaryClientDirectory,
+  temporaryConfigDirectory,
+  temporaryDirectory,
+} from "../temporary.ts";
 import { runCli, runExample } from "./process.ts";
 
 const run = async (cwd: string, ...args: string[]) =>
@@ -116,7 +120,7 @@ describe("Command line", () => {
       join(base, "options.json"),
       JSON.stringify({
         source: { kind: "file", path: "pets.json" },
-        write: { directory: "sdk" },
+        output: { directory: "sdk" },
         client: true,
       })
     );
@@ -144,7 +148,7 @@ describe("Command line", () => {
       join(cwd, "options.json"),
       JSON.stringify({
         source: { kind: "file", path: "" },
-        write: { directory: "" },
+        output: { directory: "" },
       })
     );
 
@@ -166,12 +170,18 @@ describe("Command line", () => {
     ).resolves.toContain("createClient");
   });
 
-  it("uses plugins from the discovered config when the command overrides the source", async () => {
-    const cwd = await temporaryDirectory();
+  it("prefers the TypeScript config and keeps its plugins when a flag replaces the source", async () => {
+    const cwd = await temporaryConfigDirectory();
     await writeFile(join(cwd, "pets.json"), JSON.stringify(petApi));
+    await writeFile(join(cwd, "swagger-typescript-api.config.json"), "{}");
     await writeFile(
       join(cwd, "swagger-typescript-api.config.ts"),
-      'export default {source:{kind:"file",path:"missing.json"},client:false,plugins:[{apiVersion:1,name:"filter",transformOperation:()=>null}]}'
+      `import { defineConfig } from "swagger-typescript-api";
+export default defineConfig({
+  source: { kind: "file", path: "missing.json" },
+  client: false,
+  plugins: [{ name: "filter", transformOperation: () => null }],
+});`
     );
 
     const result = await run(cwd, "-p", "pets.json");
@@ -182,6 +192,33 @@ describe("Command line", () => {
     ).resolves.not.toContain("UpdatePetInput");
   });
 
+  it("requires a default configuration object even when --path supplies a source", async () => {
+    const cwd = await temporaryDirectory();
+    await writeFile(join(cwd, "options.ts"), "export const client = false;");
+
+    await expect(
+      run(cwd, "--config", "options.ts", "-p", "pets.json")
+    ).rejects.toHaveProperty(
+      "stderr",
+      expect.stringContaining("export default defineConfig")
+    );
+  });
+
+  it("rejects plugins in an explicitly selected JSON config", async () => {
+    const cwd = await temporaryDirectory();
+    await writeFile(
+      join(cwd, "options.json"),
+      JSON.stringify({ plugins: [{ name: "filter" }] })
+    );
+
+    await expect(run(cwd, "--config", "options.json")).rejects.toHaveProperty(
+      "stderr",
+      expect.stringContaining(
+        "Plugins require a trusted TypeScript configuration"
+      )
+    );
+  });
+
   it("lists files removed by --clean after written files", async () => {
     const cwd = await temporaryDirectory();
     await writeFile(join(cwd, "pets.json"), JSON.stringify(petApi));
@@ -189,7 +226,7 @@ describe("Command line", () => {
       join(cwd, "swagger-typescript-api.config.json"),
       JSON.stringify({
         source: { kind: "file", path: "pets.json" },
-        write: { clean: true },
+        output: { clean: true },
       })
     );
     await run(cwd);
