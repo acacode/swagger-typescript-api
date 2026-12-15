@@ -3079,6 +3079,33 @@ interface PartValue {
   wire: WireField[1];
 }
 
+// A quoted MIME field can contain HT and UTF-8, but no other C0 or DEL.
+// Ordered and nested form names must survive without HTML normalisation.
+export const validMultipartName = (value: string) =>
+  !/[^\t\u0020-\u007E\u0080-\uD7FF\uE000-\u{10FFFF}]/u.test(value);
+
+function quoteDisposition(value: string, mode: "html" | "mime") {
+  const text = value.replaceAll(/[\r\n]/gu, encodeURIComponent);
+
+  if (!validMultipartName(text)) {
+    throw new TypeError("Invalid control character in multipart disposition");
+  }
+
+  if (mode === "mime") {
+    return text.replaceAll(/["\\]/gu, "\\$&");
+  }
+
+  // HTML escapes only CR, LF and quotes. A final unpaired backslash
+  // would consume the closing quote of the Content-Disposition parameter.
+  if (/(?:^|[^\\])(?:\\\\)*\\$/u.test(text)) {
+    throw new TypeError(
+      "Native FormData cannot quote a trailing backslash in a multipart disposition"
+    );
+  }
+
+  return text.replaceAll('"', "%22");
+}
+
 function appendValue(
   form: Pick<FormData, "append">,
   [name, value]: WireField,
@@ -3088,6 +3115,11 @@ function appendValue(
 
   if (kind === "binary") {
     const file = multipartFile([name, value], part?.contentTypes);
+
+    if (form instanceof FormData) {
+      quoteDisposition(file.name, "html");
+    }
+
     form.append(name, file);
 
     return { value: file, wire: file };
@@ -3184,7 +3216,7 @@ function multipartBody<T extends Pick<FormData, "append">>(
   const reserve = (key: string) => {
     const escaped =
       form instanceof FormData
-        ? multipartText(key).replaceAll("\r\n", "%0D%0A").replaceAll('"', "%22")
+        ? quoteDisposition(multipartText(key), "html")
         : key;
 
     if (names.has(escaped)) {
@@ -3805,15 +3837,12 @@ function sequenceRequest(
   return { type, body: frames.join("") };
 }
 
-const quoteDisposition = (value: string) =>
-  value
-    .replaceAll(/[\r\n]/gu, encodeURIComponent)
-    .replaceAll(/["\\]/gu, "\\$&");
-
 function formDispositionLine(name: string, file?: File) {
-  const filename = file ? `; filename="${quoteDisposition(file.name)}"` : "";
+  const filename = file
+    ? `; filename="${quoteDisposition(file.name, "mime")}"`
+    : "";
 
-  return `Content-Disposition: form-data; name="${quoteDisposition(name)}"${filename}\r\n`;
+  return `Content-Disposition: form-data; name="${quoteDisposition(name, "mime")}"${filename}\r\n`;
 }
 
 function mimeMessage(type: string) {
@@ -3919,7 +3948,7 @@ function nestedForm(
   const message = mimeMessage(type);
 
   function append(name: string, item: string | Blob) {
-    if (/[\p{Control}\p{Surrogate}]/u.test(name)) {
+    if (!validMultipartName(name)) {
       throw new TypeError("Invalid nested multipart field name");
     }
 
@@ -4010,7 +4039,6 @@ function writeSequence(
     const label = `request body item ${index}`;
     validateInput(itemValidator?.safeParse(item, jsonErrors), label);
     let value: WireField[1] = item;
-    let disposition = "";
     const { name } = part;
 
     if (name !== undefined) {
@@ -4025,15 +4053,19 @@ function writeSequence(
       }
 
       [, value] = entry;
-      disposition = formDispositionLine(
-        name,
-        value instanceof File ? value : undefined
-      );
     }
 
     const encoded = part.nested
       ? nestedBody(part.nested, value, part.contentTypes?.[0] ?? multipart)
       : mimeValue(part, value, label);
+
+    const file =
+      value instanceof File && encoded.value instanceof File
+        ? encoded.value
+        : undefined;
+
+    const disposition =
+      name === undefined ? "" : formDispositionLine(name, file);
 
     const wire = name === undefined ? encoded.value : { [name]: encoded.value };
     validateInput(itemValidator?.safeParse(wire), label);

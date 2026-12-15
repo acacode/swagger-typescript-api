@@ -13,7 +13,12 @@ import { evaluateSchema } from "../dialects/predicate.ts";
 import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
-import { isJsonMediaType, matchingParts, mediaType } from "../runtime/fetch.ts";
+import {
+  isJsonMediaType,
+  matchingParts,
+  mediaType,
+  validMultipartName,
+} from "../runtime/fetch.ts";
 import type {
   MultipartDescriptor,
   MultipartSequence,
@@ -1002,7 +1007,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
 
     const [name, roots] = property;
 
-    if (/[\p{Control}\p{Surrogate}]/u.test(name)) {
+    if (!validMultipartName(name)) {
       invalid(roots[0] ?? source, "Invalid multipart field name.");
     }
 
