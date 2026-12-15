@@ -61,7 +61,25 @@ Within each match, the client prefers the declaration with the most matching par
 
 In OpenAPI 3.2, declare an object schema for `application/x-www-form-urlencoded` to read fields from `body.data`. For example, with `tags` declared as an array of strings and `flag` as a boolean, `tags=red+fox&flag=true&tags=blue` gives `{ tags: ["red fox", "blue"], flag: true }`. An array with one value stays an array. Untyped values stay as strings. Without a schema, the client returns the original text.
 
-Declare the fields outside conditional branches. Each name needs a single representation. For a field that accepts both strings and numbers, set its `encoding` entry to `{ contentType: "application/json" }`. The client decodes each value and then validates the complete object. A repeated scalar or a value that fails validation gives an `invalid` body.
+Declare fields on the object or use a [required tag](#distinguish-form-alternatives). For a field that accepts both strings and numbers, set its `encoding` entry to `{ contentType: "application/json" }`. The client decodes each value and then validates the complete object. A repeated scalar or a value that fails validation gives an `invalid` body.
+
+## Distinguish form alternatives
+
+One occurrence of `tags=red` could represent `"red"` or `["red"]`. In OpenAPI 3.2, use a required string field to tell the client which representation to read. This works for URL-encoded and multipart forms, including nested forms.
+
+```yaml alternatives
+type: object
+required: [kind]
+oneOf:
+  - properties:
+      kind: { const: single }
+      tags: { type: string }
+  - properties:
+      kind: { const: many }
+      tags: { type: array, items: { type: string } }
+```
+
+Use a single `oneOf` or `anyOf` with disjoint `const` or `enum` values. The tag can arrive last. For example, `tags=red&kind=many` gives `{ tags: ["red"], kind: "many" }`. Without such a tag, give fields with different representations distinct names.
 
 ## Read multipart responses
 
@@ -72,8 +90,6 @@ npm install @remix-run/multipart-parser@^1.1.3
 ```
 
 Read the fields from `body.data`. A declared array always yields an array, even for one part. Parts stay in wire order. Raw binary fields return a `Blob` or a `File` when a filename is present. The client decodes JSON parts by their media type and checks text against the declared scalar type. For example, `false` becomes a boolean only for a boolean field. The request's `encoding` settings do not apply to responses.
-
-Give each response field one unambiguous representation. The client must decode the parts before it can validate the complete object. For example, use separate names if one branch sends a single number and another sends an array of numbers.
 
 The client accepts UTF-8 filenames, keeps the final path component and leaves percent escapes intact. Servers should use `filename` as specified in [RFC 7578 section 4.2](https://www.rfc-editor.org/rfc/rfc7578.html#section-4.2). The client ignores `filename*`.
 
