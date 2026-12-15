@@ -12,6 +12,8 @@ import type {
 } from "../../src/runtime/fetch.ts";
 import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { invalidType, validationIssues } from "./issues.ts";
+import type { ExpectedIssue } from "./issues.ts";
 import { leanExamples } from "./lean.ts";
 
 const result = z.nullable(z.string());
@@ -57,6 +59,35 @@ async function generate(openapi: string) {
   );
 }
 
+function integerIssues(
+  example: z.infer<typeof sample>,
+  key: "full" | "bounded"
+) {
+  const issues: ExpectedIssue[] = [];
+  const path = [key];
+
+  if (example.full === null) {
+    const bound = { origin: "bigint", inclusive: true, path };
+
+    if (example.token === "-9223372036854775809") {
+      issues.push({ ...bound, code: "too_small" });
+    } else if (example.token === "9223372036854775808") {
+      issues.push({ ...bound, code: "too_big" });
+    } else {
+      issues.push(invalidType("bigint", key));
+    }
+  }
+
+  // The allOf branches check the numeric value even when int64 conversion fails.
+  const numeric = Number(example.token);
+
+  if (key === "bounded" && (numeric < -2 || numeric > 7)) {
+    issues.push({ code: "custom", path });
+  }
+
+  return validationIssues(...issues);
+}
+
 describe.each(schemaVersions)("OpenAPI %s signed integers", (openapi) => {
   it.runIf(process.env["STA_LEAN"] === "1")(
     "decodes exact decimal tokens and sends the same integers as JSON numbers",
@@ -94,12 +125,7 @@ describe.each(schemaVersions)("OpenAPI %s signed integers", (openapi) => {
 
           if (expected === null) {
             assert(reply.body.kind === "invalid", response);
-            assert.instanceOf(reply.body.cause, z.core.$ZodError);
-            assert.isNotEmpty(reply.body.cause.issues);
-
-            for (const issue of reply.body.cause.issues) {
-              assert.deepEqual(issue.path, [key]);
-            }
+            integerIssues(example, key)(reply.body);
 
             continue;
           }

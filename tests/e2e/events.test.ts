@@ -262,23 +262,67 @@ describe("Generated event streams (#1819)", () => {
     });
   });
 
-  it.each<[string, JsonValue, JsonValue, JsonValue]>([
-    ["contains", { type: "integer" }, [1], ["1"]],
-    ["dependentRequired", { tag: ["count"] }, { tag: 1, count: 1 }, { tag: 1 }],
-    ["unevaluatedItems", false, [], [1]],
-    ["uniqueItems", true, [0, false], [0, 0]],
-    ["minItems", 1, [1], []],
-    ["maxItems", 0, [], [1]],
-    ["minProperties", 1, { a: 1 }, {}],
-    ["maxProperties", 0, {}, { a: 1 }],
-    ["minimum", 1, 1, 0],
-    ["maximum", 0, 0, 1],
-    ["exclusiveMinimum", 0, 1, 0],
-    ["exclusiveMaximum", 1, 0, 1],
-    ["multipleOf", 2, 4, 3],
+  it.each<[string, JsonValue, JsonValue, JsonValue, JsonValue]>([
+    [
+      "contains",
+      { type: "integer" },
+      [1],
+      ["1"],
+      {
+        code: "custom",
+        path: [],
+        message: "Array does not satisfy the contains count",
+      },
+    ],
+    [
+      "dependentRequired",
+      { tag: ["count"] },
+      { tag: 1, count: 1 },
+      { tag: 1 },
+      {
+        code: "custom",
+        path: ["count"],
+        message: "Required when tag is present",
+      },
+    ],
+    [
+      "unevaluatedItems",
+      false,
+      [],
+      [1],
+      { code: "invalid_type", expected: "never", path: [0] },
+    ],
+    [
+      "uniqueItems",
+      true,
+      [0, false],
+      [0, 0],
+      { code: "custom", path: [1], message: "Duplicate array item" },
+    ],
+    ["minItems", 1, [1], [], { code: "custom", path: [] }],
+    ["maxItems", 0, [], [1], { code: "custom", path: [] }],
+    [
+      "minProperties",
+      1,
+      { a: 1 },
+      {},
+      { code: "too_small", path: [], minimum: 1, inclusive: true },
+    ],
+    [
+      "maxProperties",
+      0,
+      {},
+      { a: 1 },
+      { code: "too_big", path: [], maximum: 0, inclusive: true },
+    ],
+    ["minimum", 1, 1, 0, { code: "custom", path: [] }],
+    ["maximum", 0, 0, 1, { code: "custom", path: [] }],
+    ["exclusiveMinimum", 0, 1, 0, { code: "custom", path: [] }],
+    ["exclusiveMaximum", 1, 0, 1, { code: "custom", path: [] }],
+    ["multipleOf", 2, 4, 3, { code: "custom", path: [] }],
   ])(
     "decodes and validates events constrained only by %s",
-    async (key, limit, valid, invalid) => {
+    async (key, limit, valid, invalid, issue) => {
       const result = await events(
         `data: ${JSON.stringify(valid)}\n\ndata: ${JSON.stringify(invalid)}\n\n`,
         { schema: { [key]: limit } }
@@ -289,7 +333,7 @@ describe("Generated event streams (#1819)", () => {
         "value.data",
         valid
       );
-      await expect(iterator.next()).rejects.toHaveProperty("issues");
+      await expect(iterator.next()).rejects.toMatchObject({ issues: [issue] });
     }
   );
 

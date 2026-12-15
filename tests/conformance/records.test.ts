@@ -224,7 +224,7 @@ const emptyData = validationIssues({
   minimum: 1,
 });
 
-function reason(cause: unknown) {
+function reason(cause: unknown, media: string, cut: boolean) {
   if (cause instanceof SyntaxError) {
     if (cause.message === "Unexpected carriage return in JSON line") {
       return "CarriageReturn";
@@ -234,9 +234,16 @@ function reason(cause: unknown) {
       return "MissingLF";
     }
 
-    return cause.message === "Truncated JSON text sequence record"
-      ? "Truncated"
-      : "Syntax";
+    if (cause.message === "Truncated JSON text sequence record") {
+      return "Truncated";
+    }
+
+    const malformed = media === "JsonSeq" ? '{"data":}\n' : '{"data":}';
+    expect(() => {
+      JSON.parse(cut ? '{"data":"x' : malformed);
+    }).toThrow(cause);
+
+    return "Syntax";
   }
 
   if (cause instanceof RangeError) {
@@ -313,11 +320,20 @@ function source(text: string, split: boolean, open: boolean) {
   return { stream, stops };
 }
 
-async function readBody(body: Reply["body"], media: string, open: boolean) {
+async function readBody(
+  body: Reply["body"],
+  media: string,
+  open: boolean,
+  cut: boolean
+) {
   if (body.kind === "invalid") {
     assert.notProperty(body, "data");
 
-    return { body: "Invalid", values: [], issue: reason(body.cause) };
+    return {
+      body: "Invalid",
+      values: [],
+      issue: reason(body.cause, media, cut),
+    };
   }
 
   assert(body.kind === "decoded");
@@ -346,7 +362,7 @@ async function readBody(body: Reply["body"], media: string, open: boolean) {
       }
     }
   } catch (error) {
-    issue = reason(error);
+    issue = reason(error, media, cut);
   }
 
   return {
@@ -504,7 +520,7 @@ describe("OpenAPI 3.2.1 sequential records", () => {
             trace.length
           );
 
-          const result = await readBody(body, media, open);
+          const result = await readBody(body, media, open, tail === "Cut");
           assert.isFalse(stream.locked);
           assert.lengthOf(stops, 1);
 
