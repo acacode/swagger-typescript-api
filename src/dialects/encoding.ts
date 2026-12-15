@@ -226,6 +226,20 @@ export function supportsQueryStyle(
     return evaluateSchema(graph, schema, check) !== false;
   }
 
+  function checkField(declaration: Raw, target: NodeRef) {
+    if (!graph.dialect.extended || declaration["type"] !== "array") {
+      return check(declaration);
+    }
+
+    // Each outer item must produce one value with the original field name.
+    const items = graph.child(target, "items");
+
+    return style === "deepObject" ||
+      evaluateSchema(graph, items, check) === false
+      ? false
+      : null;
+  }
+
   const result = evaluateSchema(graph, schema, ({ properties }, node) => {
     if (!isRecord(properties) || !Object.hasOwn(properties, property)) {
       return null;
@@ -233,7 +247,7 @@ export function supportsQueryStyle(
 
     const field = graph.child(node, "properties", property);
 
-    return evaluateSchema(graph, field, check) === false ? false : null;
+    return evaluateSchema(graph, field, checkField) === false ? false : null;
   });
 
   return result !== false;
@@ -336,10 +350,11 @@ export function formEncodings(
         );
       }
 
-      entries.push([name, style]);
+      entries.push([name, graph.dialect.extended ? { item: style } : style]);
     } else if (isString(contentType)) {
       const type = graph.child(source, "contentType");
-      entries.push([name, formContentType(type, contentType)]);
+      const codec = formContentType(type, contentType);
+      entries.push([name, graph.dialect.extended ? { item: codec } : codec]);
     }
   }
 
@@ -429,9 +444,11 @@ function styledPart(
   {
     style = "form",
     explode = style === "form",
-  }: ReturnType<typeof parameterStyle>
+  }: ReturnType<typeof parameterStyle>,
+  byItem: boolean
 ): Part {
-  const repeated = part.repeated === true;
+  const item = byItem && part.repeated === true;
+  const repeated = !byItem && part.repeated === true;
 
   if (part.kind === "binary" || (repeated && part.kind === "json")) {
     invalidMultipart(
@@ -442,14 +459,19 @@ function styledPart(
 
   const type = part.kind === "json" ? "object" : part.kind;
 
-  if (!definedStyle(style, explode, repeated ? "array" : type)) {
+  if (
+    (item && style === "deepObject") ||
+    !definedStyle(style, explode, repeated ? "array" : type)
+  ) {
     invalidMultipart(
       node,
       "This multipart style has no defined representation for the field."
     );
   }
 
-  return { ...part, style, explode };
+  return item
+    ? { ...part, itemStyle: { style, explode } }
+    : { ...part, style, explode };
 }
 
 export function encodingMode(graph: Graph, node: NodeRef) {
@@ -526,7 +548,7 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
 
   // OAS 3.0 ignores query styles on multipart. In 3.1 explicit style fields win over contentType.
   if (styled) {
-    return { source: node, style };
+    return { source: node, style, byItem: graph.dialect.extended };
   }
 
   if (isString(contentType)) {
@@ -538,7 +560,8 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
 
 export function encoded(
   options: ReturnType<typeof multipartEncoding>,
-  part: Part
+  part: Part,
+  response = false
 ): Part {
   if (!options) {
     return part;
@@ -547,7 +570,16 @@ export function encoded(
   const { source, contentType } = options;
 
   if ("style" in options) {
-    return styledPart(source, part, options.style);
+    const byItem = options.byItem === true;
+
+    if (response && byItem && part.kind === "json") {
+      invalidMultipart(
+        source,
+        "Structured multipart styles cannot be decoded unambiguously. Use application/json for each value."
+      );
+    }
+
+    return styledPart(source, part, options.style, byItem);
   }
 
   if ("nested" in options) {
