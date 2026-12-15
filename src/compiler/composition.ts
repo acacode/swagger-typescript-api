@@ -460,7 +460,6 @@ export function sharedScope(
   return needed.has(initial) ? initial : undefined;
 }
 
-// The input graph already resolved schema resources, dialects and definitions.
 const aliasMetadata = new Set([
   "$schema",
   "$defs",

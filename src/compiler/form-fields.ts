@@ -410,7 +410,6 @@ function invalidReply(source: NodeRef, message: string): never {
   throw new GenerationError("INPUT_BODY", message, source.location);
 }
 
-// Literal arrays can specify a codec for each index without prefixItems.
 function replyPositions(layers: Layer[]) {
   const positions: Set<string>[] = [];
 

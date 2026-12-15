@@ -36,7 +36,6 @@ async function start() {
   };
 }
 
-// One interpreter also handles shrunk examples from the same property.
 let session: ReturnType<typeof start> | undefined;
 
 afterAll(async () => {

@@ -23,8 +23,6 @@ const sibling = gs.sampledFrom<Raw>([
   },
 ]);
 
-// Both arms reach Shared at the same instance location. Only the child
-// applicators there can start another trip through the diamond.
 const graph = gs.record({
   join: gs.sampledFrom(["allOf", "anyOf", "oneOf"]),
   left: sibling,
@@ -127,7 +125,6 @@ describe.each(schemaVersions)(
               check(index, input);
             }
 
-            // Change both the contents and shape of the same two containers.
             const object: Raw = {};
             const array: JsonValue[] = [];
 

@@ -97,8 +97,6 @@ function rejected(record: RecordStep, input: Raw, { hooks, error }: Capture) {
   record(input, { Rejected: reason }, hooks);
 }
 
-// Exact alternatives for a single "tag" cookie. Already-escaped bytes must
-// remain distinguishable from both a raw value and a newly escaped percent.
 const samples = {
   Blank: ["", ""],
   Symbols: [
@@ -157,7 +155,6 @@ async function scalars(record: RecordStep, send: SendParameter, mode: string) {
   }
 }
 
-// A grouped map cannot recover the position of "code" between repeated tags.
 const deliveries = [
   ["Unset", undefined, undefined],
   ["Original", "tag=", { tag: "" }],

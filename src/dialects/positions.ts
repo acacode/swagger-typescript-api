@@ -31,8 +31,6 @@ function freeze<T extends JsonValue>(value: T): Immutable<T> {
   return value;
 }
 
-// Fixed fields come from the published schemas. Keep prose and compatibility
-// choices here so they can change independently of the document syntax.
 const legacy = {
   ...openapi31,
   jsonSchema2020: false,
@@ -47,7 +45,6 @@ const swaggerProfile = freeze({
   ...legacy,
   version: "2.0",
   swagger: true,
-  // Continue to recognise TRACE and issue the legacy diagnostic.
   methods: swaggerMethods,
   parameterLocations: legacy.parameterLocations.filter(
     (key) => key !== "cookie"

@@ -53,8 +53,6 @@ async function checkCycle(openapi: string, sample: Graph, wrapped: boolean) {
     diagnostics: [{ code, severity: "error" }],
   });
 
-  // Successors permute cycle members. An alias leading into a cycle must
-  // never become an allowed diagnostic location.
   const members = new Set(
     Object.values(sample)
       .filter(({ cycle }) => cycle)
@@ -81,7 +79,6 @@ async function checkGraphs(openapi: string, graphs: Graph[], wrapped: boolean) {
       continue;
     }
 
-    // Keep acyclic components disjoint so one generated client can check all of them.
     const prefix = `Graph${i}`;
     Object.assign(schemas, declarations(sample, wrapped, prefix));
 

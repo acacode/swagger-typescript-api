@@ -373,8 +373,6 @@ describe("OpenAPI 3.2 operation resolution", () => {
 
       const leaf = tagName(parents.length);
 
-      // Each edge goes to an earlier node. Walking from the last node
-      // must reach the root before the optional back edge can close a cycle.
       const branches = parents
         .map((n, index) => ({
           name: tagName(index + 1),

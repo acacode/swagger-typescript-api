@@ -188,8 +188,6 @@ const codecs = new Map([
   ["application/json", "Json"],
 ]);
 
-// Identify the emitted types before checking every octet, including part
-// order, JSON quotes, UTF-8, CRLFs and the final closing delimiter.
 async function sentParts(request: Request, values: string[]) {
   const bytes = Buffer.from(await request.arrayBuffer());
 
@@ -376,8 +374,6 @@ async function receiver() {
   };
 }
 
-// Compose peer messages directly from a table, independent of the generated
-// declarations and of the outgoing request. The first mismatch is observable.
 const plain = "text/plain";
 const md = "text/markdown; charset=utf-8";
 const json = "application/json";
@@ -393,7 +389,6 @@ function incoming(values: string[], offers: string[], accepts: string[]) {
   const types = offers.slice(0, values.length);
   const index = types.findIndex((type, i) => type !== accepts[i]);
   const actual = types[index];
-  // The implicit string codec checks only the media type essence.
   const unexpected = accepts[index] === plain ? actual?.split(";")[0] : actual;
 
   return { wire: frame("Outer", series(types, values)), unexpected };

@@ -411,7 +411,6 @@ function typeEmitter(
   env: TypeEnvironment,
   node: NodeRef
 ) {
-  // Nested tuple bounds can multiply a handful of schema nodes into millions of types.
   let remaining = 65_536;
   const names = env.identifiers[direction];
 

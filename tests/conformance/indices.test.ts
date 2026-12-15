@@ -95,8 +95,6 @@ const countIssue = {
 const prefixIssue = (i: number) =>
   invalidType(i === 0 ? "string" : "number", i);
 
-// Read indices from public validation errors. The trace compares these
-// exact sets with the model. Duplicate errors must not disappear in a set.
 function rejected(
   error: TypeError,
   expected: (i: number) => ReturnType<typeof invalidType>
@@ -189,7 +187,6 @@ describe.each(schemaVersions)("OpenAPI %s array annotations", (openapi) => {
         { action: "init", args: [], state: initial },
       ];
 
-      // Mutate the same array through all lengths, policies and match counts.
       const body: JsonValue[] = [];
 
       for (const [group, { items, minimum, schemas }] of groups.entries()) {

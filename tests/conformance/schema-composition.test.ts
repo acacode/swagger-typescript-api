@@ -52,7 +52,6 @@ describe.each(schemaVersions)("OpenAPI %s schema composition", (openapi) => {
         Prefix: prefix,
         Suffix: suffix,
         Zero: zero,
-        // All three match xid. Each can also reject a key on its own.
         Triple: {
           patternProperties: {
             ...prefix.patternProperties,
@@ -66,7 +65,6 @@ describe.each(schemaVersions)("OpenAPI %s schema composition", (openapi) => {
         const name = `Sample${index}`;
         schemas[name] = schema;
 
-        // Cover every other key, so closure observes this key's annotation alone.
         for (const [probe, key] of keys.entries()) {
           const others = keys.filter((k) => k !== key);
           schemas[`${name}Probe${probe}`] = {
@@ -82,7 +80,6 @@ describe.each(schemaVersions)("OpenAPI %s schema composition", (openapi) => {
       for (const [index, { schema, cases }] of examples.entries()) {
         const name = `Sample${index}`;
 
-        // Each key is absent, zero, one or the empty string.
         const inputs = cases.map(({ value }) => JSON.stringify(value));
         expect(new Set(inputs).size).toBe(4 ** keys.length);
 

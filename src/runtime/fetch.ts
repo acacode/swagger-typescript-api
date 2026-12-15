@@ -322,8 +322,6 @@ const validation = {
 
 const validationLimit = Symbol("Validation limit");
 
-// All generated validators are synchronous. Exhaustion must escape even a
-// negated schema or a failed alternative before becoming a single Zod issue.
 let activeDepth = 0;
 let checks = 0;
 let reuses = 0;
@@ -957,7 +955,6 @@ export function unevaluatedItems(
   });
 }
 
-// Encode JSON values in key order without invoking toJSON or rounding int64 tokens.
 function uniqueKey(value: DecodedBody["data"], depth = 0): string {
   checkValidation(depth);
 
@@ -1362,7 +1359,6 @@ function restoreNumberAtIssuePath(
 const isScalar = (value: DecodedBody["data"]): value is Scalar =>
   value === null || isTextScalar(value) || isString(value);
 
-// A deeper caller has less stack available than the original validation.
 function previousScalar(target: z.ZodMiniType, value: Scalar) {
   const previous = scalarResults?.get(target);
 
@@ -1412,8 +1408,6 @@ export function boundedSchema(
     activeDepth += cost;
     activeOffsets = offsets;
 
-    // Public model schemas have no reference target. Re-entrant parses
-    // share the work limits but have their own scalar results.
     const saved = scalarResults;
 
     if (!target) {
@@ -1440,7 +1434,6 @@ export function boundedSchema(
         return decodedData(value, [parsed]);
       }
 
-      // Retain one successful scalar per validator only when it checked children.
       if (scalar && checks > start && isScalar(parsed)) {
         scalarResults ??= new Map();
         scalarResults.set(target, {
@@ -1715,7 +1708,6 @@ export function dictionarySchema(levels: number, leaf: z.ZodMiniType) {
       return z.NEVER;
     }
 
-    // Keep one iterator per active level and update only Zod's copies.
     const frames = [{ data: root, keys: Object.keys(root).values() }];
     const path: string[] = [];
 
@@ -1743,7 +1735,6 @@ export function dictionarySchema(levels: number, leaf: z.ZodMiniType) {
           frames.push({ data: parsed, keys: Object.keys(parsed).values() });
         }
       } else {
-        // Each failed leaf retains a copy of its path.
         checkValidation(
           path.length,
           path.length * (context.issues.length - start)
@@ -4856,7 +4847,6 @@ function validatePartHeaders(
   }
 }
 
-// Buffer named forms so even the last tag governs the first field.
 async function taggedParts(stream: AsyncIterable<ParsedPart>, tag: FormTag) {
   const parts: ParsedPart[] = [];
   let descriptor: MultipartFields | undefined;

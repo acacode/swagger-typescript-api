@@ -187,7 +187,6 @@ function observe(value: Entry, media: string, index: number) {
 
   const identified = value.id === "k";
 
-  // Only the Two tail has a third record, which explicitly clears the id.
   const fields = {
     ...(token === "Alpha" && { event: "edit", retry: 3 }),
     ...(identified && { id: "k" }),
@@ -272,8 +271,6 @@ function reason(cause: unknown) {
   return { Wide: index };
 }
 
-// Supply EOF only when the reader asks for more. Cancelling on a bad
-// record then has an observable effect, even in the single-chunk case.
 function source(text: string, split: boolean, open: boolean) {
   const bytes = new TextEncoder().encode(text);
   const stops: string[] = [];
