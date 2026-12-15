@@ -4,7 +4,8 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
-import { validators } from "../conformance/lean.ts";
+import { validators } from "../schema.ts";
+import { schemaVersions } from "../support.ts";
 import { useJsonSchemaRs, validateBatch } from "./jsonschema-rs.ts";
 
 type Schema = Raw | boolean;
@@ -136,60 +137,65 @@ async function differences(
   );
 }
 
-describe("Draft 2020-12 validation", () => {
-  it(
-    "agrees with independent validators through recursive branches and reordered intersections",
-    { timeout: 60_000 },
-    async () => {
-      const ajv = new Ajv2020({ strict: false, validateFormats: false });
+describe.each(schemaVersions)(
+  "OpenAPI %s Draft 2020-12 validation",
+  (openapi) => {
+    it(
+      "agrees with independent validators through recursive branches and reordered intersections",
+      { timeout: 60_000 },
+      async () => {
+        const ajv = new Ajv2020({ strict: false, validateFormats: false });
 
-      await new Hegel(async (tc) => {
-        const schemas = tree(tc.draw(schemaTree));
-        const instances = cases(tc.draw(values));
-        const schema = { ...ref("Tree"), components: { schemas } };
-        const validate = ajv.compile(schema);
-        const expected = instances.map((value) => validate(value));
+        await new Hegel(async (tc) => {
+          const schemas = tree(tc.draw(schemaTree));
+          const instances = cases(tc.draw(values));
+          const schema = { ...ref("Tree"), components: { schemas } };
+          const validate = ajv.compile(schema);
+          const expected = instances.map((value) => validate(value));
 
-        const accepts = await validators(schemas);
-        const back = instances.toReversed();
+          const accepts = await validators(openapi, schemas);
+          const back = instances.toReversed();
 
-        await expect(
-          differences(schema, instances, expected, {
-            forward: instances.map((value) => accepts("Tree", value)),
-            backward: back.map((value) => accepts("Tree", value)).toReversed(),
-            reordered: instances.map((value) => accepts("Reversed", value)),
-          })
-        ).resolves.toStrictEqual([]);
-      })
-        .settings({ testCases: 64, seed: 1879 })
-        .databaseKey("sta.draft-2020-12.recursive-allof")
-        .run();
-    }
-  );
+          await expect(
+            differences(schema, instances, expected, {
+              forward: instances.map((value) => accepts("Tree", value)),
+              backward: back
+                .map((value) => accepts("Tree", value))
+                .toReversed(),
+              reordered: instances.map((value) => accepts("Reversed", value)),
+            })
+          ).resolves.toStrictEqual([]);
+        })
+          .settings({ testCases: 64, seed: 1879 })
+          .databaseKey(`sta.draft-2020-12.recursive-allof.${openapi}`)
+          .run();
+      }
+    );
 
-  it("does not carry evaluated keys from a failed anyOf branch into a successful one", async () => {
-    // Ajv 8.20 retains an annotation from the failed pattern. Core §11 requires discarding it.
-    const schema = {
-      anyOf: [true, { patternProperties: { "^x": { type: "integer" } } }],
-      unevaluatedProperties: false,
-    };
+    it("does not carry evaluated keys from a failed anyOf branch into a successful one", async () => {
+      // Ajv 8.20 retains an annotation from the failed pattern. Core §11 requires discarding it.
+      const schema = {
+        anyOf: [true, { patternProperties: { "^x": { type: "integer" } } }],
+        unevaluatedProperties: false,
+      };
 
-    const inputs = [
-      { x: "" },
-      { x: 1 },
-      { x: 1, xy: "" },
-      {},
-      { x: 1 },
-      { x: "" },
-    ];
+      const inputs = [
+        { x: "" },
+        { x: 1 },
+        { x: 1, xy: "" },
+        {},
+        { x: 1 },
+        { x: "" },
+      ];
 
-    const expected = [false, true, false, true, true, false];
-    const accepts = await validators({ Model: schema });
+      const expected = [false, true, false, true, true, false];
+      const accepts = await validators(openapi, { Model: schema });
 
-    await expect(
-      differences(schema, inputs, expected, {
-        generated: inputs.map((value) => accepts("Model", value)),
-      })
-    ).resolves.toStrictEqual([]);
-  });
-});
+      await expect(
+        differences(schema, inputs, expected, {
+          generated: inputs.map((value) => accepts("Model", value)),
+        })
+      ).resolves.toStrictEqual([]);
+    });
+  }
+);

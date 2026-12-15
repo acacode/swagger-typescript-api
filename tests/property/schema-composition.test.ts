@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { validators } from "../conformance/lean.ts";
 import { consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
+import { schemaDocument, validators } from "../schema.ts";
+import { pets, schemaVersions } from "../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const required = { required: ["x"] };
@@ -31,13 +31,15 @@ const schemas = {
   },
 };
 
-describe("Object constraints across allOf branches", () => {
-  it("preserves explicit object constraints on both projections without requiring an index signature", async () => {
-    const source = doc({ openapi: "3.1.1", components: { schemas } });
+describe.each(schemaVersions)(
+  "OpenAPI %s object constraints across allOf branches",
+  (openapi) => {
+    it("preserves explicit object constraints on both projections without requiring an index signature", async () => {
+      const source = schemaDocument(openapi, schemas);
 
-    const issues = await consumerDiagnostics(
-      await pets({ source }),
-      `
+      const issues = await consumerDiagnostics(
+        await pets({ source }),
+        `
         interface Data { x: 1 }
         declare const data: Data;
         const input: api.InlineInput = data;
@@ -52,26 +54,27 @@ describe("Object constraints across allOf branches", () => {
         const missing: api.Nested = {};
         const original: api.Maybe[] = [1, null, []];
       `
-    );
+      );
 
-    expect(issues).toStrictEqual([]);
-  });
+      expect(issues).toStrictEqual([]);
+    });
 
-  it("retains the type even when all the properties belong to another branch", async () => {
-    const accepts = await validators(schemas);
+    it("retains the type even when all the properties belong to another branch", async () => {
+      const accepts = await validators(openapi, schemas);
 
-    const invalid = [null, 1, [], {}, { x: 2 }];
+      const invalid = [null, 1, [], {}, { x: 2 }];
 
-    for (const name of ["Inline", "Reversed", "Nested", "Repeated"]) {
-      for (const projection of [name, `${name}Input`]) {
-        expect(accepts(projection, { x: 1 })).toBeTruthy();
+      for (const name of ["Inline", "Reversed", "Nested", "Repeated"]) {
+        for (const projection of [name, `${name}Input`]) {
+          expect(accepts(projection, { x: 1 })).toBeTruthy();
 
-        expect(
-          invalid.filter((value) => accepts(projection, value))
-        ).toStrictEqual([]);
+          expect(
+            invalid.filter((value) => accepts(projection, value))
+          ).toStrictEqual([]);
+        }
       }
-    }
 
-    expect(accepts("Maybe", null)).toBeTruthy();
-  });
-});
+      expect(accepts("Maybe", null)).toBeTruthy();
+    });
+  }
+);
