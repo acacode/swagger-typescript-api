@@ -109,13 +109,13 @@ For `application/x-www-form-urlencoded`, each key in `encoding` must name a prop
 
 OpenAPI 3.2 [encodes each item under the same name](https://spec.openapis.org/oas/v3.2.1.html#encoding-by-name). The encoding applies to each item, including a nested array. This also applies to URL-encoded `querystring` parameters and named multipart fields.
 
-For example, with `pipeDelimited` and `explode: false`, an optional `ids: []` sends no fields. An `ids` value of `[["a"], [], ["b"]]` fails because the middle item would disappear. To keep an empty array as one value, use JSON encoding for each item.
+For example, with `pipeDelimited` and `explode: false`, an optional `ids: []` sends no fields. An `ids` value of `[["a"], [], ["b"]]` fails because the middle item would disappear. To keep all three items, replace the entire `encoding.ids` entry with `{ contentType: application/json }`. Remove `style`, `explode` and `allowReserved` from that entry because they override `contentType`.
 
 By default, the client uses [form encoding](https://url.spec.whatwg.org/#concept-urlencoded-serializer) for each name and value. For example, `q: "a b+c"` becomes `q=a+b%2Bc`. Setting `style`, `explode` or `allowReserved` explicitly selects [query expansion](https://spec.openapis.org/oas/v3.1.2.html#url-percent-encoding) for that field, so the same value becomes `q=a%20b%2Bc`.
 
 Swagger 2.0 arrays use `collectionFormat`. For a URL-encoded form, the default sends `ids=1%2C2`. Set `collectionFormat: multi` to send `ids=1&ids=2`. For nested arrays, set the inner delimiter on `items`. Only query and form parameters can use `multi` at the outer level.
 
-To send a URL-encoded field as JSON, set its `contentType` to `application/json`. Explicit `style`, `explode` or `allowReserved` settings take precedence. A URL-encoded field has no media type header, so a list must contain either only JSON types or only non-JSON types. For example, `image/png, image/jpeg` accepts an already encoded string. Supply the Base64 or Base64url text specified by your API.
+A URL-encoded field has no media type header, so a list in `contentType` must contain either only JSON types or only non-JSON types. For example, `image/png, image/jpeg` accepts an already encoded string. Supply the Base64 or Base64url text specified by your API.
 
 For formats such as `application/xml`, declare a string schema and supply the serialised text. The client treats unrecognised application subtypes as binary. For example, to send TOML as text, give `application/toml` a `schema: { type: string }`. The client rejects structured bodies when it has no serialiser for the media type.
 
