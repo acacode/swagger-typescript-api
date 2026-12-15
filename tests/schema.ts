@@ -5,17 +5,21 @@ import { assert, vi } from "vitest";
 import type * as z from "zod/mini";
 
 import { writeFiles } from "../src/index.ts";
+import type { Source } from "../src/index.ts";
 import type { JsonValue, Raw } from "../src/ir.ts";
-import { doc, pets } from "./support.ts";
+import { pets } from "./support.ts";
 import { temporaryClientDirectory } from "./temporary.ts";
 
 export function schemaDocument(openapi: string, schemas: Raw) {
-  return doc({
-    openapi,
-    info: { title: "Schema conformance", version: "1" },
-    components: { schemas },
-    paths: {},
-  });
+  return {
+    kind: "document",
+    value: {
+      openapi,
+      info: { title: "Schema conformance", version: "1" },
+      components: { schemas },
+      paths: {},
+    },
+  } satisfies Source;
 }
 
 export async function validators(openapi: string, schemas: Raw) {
