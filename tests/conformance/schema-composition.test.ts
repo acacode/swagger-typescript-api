@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import * as z from "zod/mini";
 
 import type { Raw } from "../../src/ir.ts";
-import { leanExamples, validators } from "./lean.ts";
+import { leanExamples, schemaVersions, validators } from "./lean.ts";
 
 const prefix = { patternProperties: { "^x": { type: "integer" } } };
 
-describe("Schema composition", () => {
+describe.each(schemaVersions)("OpenAPI %s schema composition", (openapi) => {
   it("discards all pattern annotations when one matching property fails", async () => {
-    const accepts = await validators({
+    const accepts = await validators(openapi, {
       Closed: {
         anyOf: [true, prefix],
         properties: { xid: true },
@@ -64,7 +64,7 @@ describe("Schema composition", () => {
         }
       }
 
-      const accepts = await validators(schemas);
+      const accepts = await validators(openapi, schemas);
 
       for (const [index, { schema, cases }] of examples.entries()) {
         const name = `Sample${index}`;

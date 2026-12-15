@@ -23,8 +23,19 @@ export async function leanExamples<T>(
   return replay.parse(JSON.parse(stdout));
 }
 
-export async function validators(schemas: Raw) {
-  const source = doc({ openapi: "3.1.1", components: { schemas } });
+export const schemaVersions = ["3.1.2", "3.2.1"] as const;
+
+export function schemaDocument(openapi: string, schemas: Raw) {
+  return doc({
+    openapi,
+    info: { title: "Schema conformance", version: "1" },
+    components: { schemas },
+    paths: {},
+  });
+}
+
+export async function validators(openapi: string, schemas: Raw) {
+  const source = schemaDocument(openapi, schemas);
   const directory = await temporaryClientDirectory();
   await writeFiles(await pets({ source }), { directory });
 
