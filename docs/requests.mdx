@@ -20,6 +20,12 @@ Set `baseUrl` to an absolute HTTP(S) URL to override the server. Otherwise, the 
 
 For Swagger 2.0, the client uses `host`, `schemes`, and `basePath`. Without `host`, the generated path already includes `basePath`. Omit that prefix from `baseUrl`.
 
+## Use additional HTTP methods
+
+OpenAPI 3.2 adds a [`query` operation](https://spec.openapis.org/oas/v3.2.1.html#path-item-object) for requests using the HTTP method `QUERY`. Declare its body with `requestBody` and pass it to the client as `body`. An [`in: query` parameter](#pass-parameters-by-location) still goes in the URL.
+
+For other methods, put the exact case-sensitive name under `additionalOperations`, for example `SEARCH`. Use the standard fields for methods such as `GET` and `QUERY`. Fetch forbids `CONNECT`, `TRACE` and `TRACK`, and disallows bodies on `GET` and `HEAD`. If your runtime changes the spelling of an extension method, the client rejects the call before authorisation.
+
 ## Pass parameters by location
 
 Pass declared inputs in the first argument and a cancellation signal in the second. If every input is optional, call the method with no arguments or pass `{}` before the signal options.
@@ -208,6 +214,10 @@ export function signedClient(token: string) {
 ```
 
 `authorize` receives `operationId`, `method`, `url`, and the effective `security` requirements. It can return credentials or a promise. Each scheme can supply `headers`, `query`, or `cookies`.
+
+With OpenAPI 3.2, `securitySchemes` describes the schemes in those alternatives. Look up each scheme using the exact name or URI from `security`. A document-level scheme name takes precedence over a URI with the same spelling. A scheme can be marked `deprecated`.
+
+For OAuth 2.0, inspect `oauth2MetadataUrl` and `flows.deviceAuthorization` for the metadata, device authorisation and token endpoints and the available scopes. Relative endpoints resolve against the selected API server and must use HTTPS. The application obtains the token. The client never fetches OAuth metadata automatically.
 
 The client uses the first alternative with credentials for every scheme in it. An empty requirement (`{}`) permits anonymous access if no alternative is complete. Otherwise, missing credentials reject the call. An operation with `security: []` skips `authorize`.
 
