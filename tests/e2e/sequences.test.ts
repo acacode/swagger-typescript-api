@@ -1,0 +1,595 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { generateApi, writeFiles } from "../../src/index.ts";
+import type { JsonValue } from "../../src/ir.ts";
+import type {
+  CallOptions,
+  ClientOptions,
+  Decoded,
+  HttpCase,
+} from "../../src/runtime/fetch.ts";
+import { consumerDiagnostics } from "../consumer.ts";
+import { doc, pets } from "../support.ts";
+import { temporaryClientDirectory } from "../temporary.ts";
+
+const lines = "application/x-ndjson";
+const seq = "application/json-seq";
+const sse = "text/event-stream";
+const integer = { type: "integer" };
+const item = { $ref: "#/components/schemas/Entry" };
+const batch = { type: "array", minItems: 2, maxItems: 2 };
+
+function source(type: string, media: JsonValue) {
+  const content = { [type]: { $ref: "#/components/mediaTypes/Stream" } };
+
+  return doc({
+    openapi: "3.2.1",
+    components: {
+      schemas: {
+        Entry: {
+          type: "object",
+          required: ["id", "token", "name"],
+          properties: {
+            id: { type: "integer", format: "int64", readOnly: true },
+            token: { type: "string", writeOnly: true },
+            name: { type: "string" },
+          },
+        },
+      },
+      mediaTypes: { Stream: media },
+    },
+    paths: {
+      "/feed": {
+        post: {
+          operationId: "exchange",
+          requestBody: { content },
+          responses: { "2XX": { description: "Feed", content } },
+        },
+      },
+    },
+  });
+}
+
+type Exchange = (
+  input: { body?: unknown },
+  call?: CallOptions
+) => Promise<
+  HttpCase<"2XX", number, Decoded<string, AsyncIterable<unknown> | unknown[]>>
+>;
+
+async function client(type: string, media: JsonValue, response: BodyInit) {
+  const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>(() => ({}));
+  const directory = await temporaryClientDirectory();
+  await writeFiles(await pets({ source: source(type, media) }), { directory });
+
+  const { createClient } = await vi.importActual<{
+    createClient: (options: ClientOptions) => { feed: { exchange: Exchange } };
+  }>(pathToFileURL(join(directory, "index.ts")).href);
+
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+    new Response(response, {
+      status: 201,
+      headers: { "Content-Type": type, "X-Trace": "feed" },
+    })
+  );
+
+  const { exchange } = createClient({
+    baseUrl: "https://example.test",
+    fetch,
+    authorize,
+  }).feed;
+
+  return { exchange, fetch, authorize };
+}
+
+async function collect(stream: AsyncIterable<unknown> | unknown[]) {
+  const values = [];
+
+  for await (const value of stream) {
+    values.push(value);
+  }
+
+  return values;
+}
+
+function open(text: string) {
+  const cancel = vi.fn<() => void>();
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const byte of new TextEncoder().encode(text)) {
+        controller.enqueue(Uint8Array.of(byte));
+      }
+    },
+    cancel,
+  });
+
+  return { stream, cancel };
+}
+
+function iterator(reply: Awaited<ReturnType<Exchange>>) {
+  if (reply.body.kind !== "decoded" || Array.isArray(reply.body.data)) {
+    throw new Error("Expected a decoded stream");
+  }
+
+  return reply.body.data[Symbol.asyncIterator]();
+}
+
+describe("OpenAPI 3.2 sequential media", () => {
+  it("uses the referenced item schema in each direction and preserves int64", async () => {
+    const { exchange, fetch } = await client(
+      lines,
+      { itemSchema: item },
+      '{"name":"猫","id":9223372036854775807,"other":true}\r\n'
+    );
+
+    const reply = await exchange({ body: [{ name: "猫", token: "key" }] });
+    const [request] = fetch.mock.calls[0] ?? [];
+    await expect(new Request(request ?? "").text()).resolves.toBe(
+      '{"name":"猫","token":"key"}\n'
+    );
+
+    if (reply.body.kind !== "decoded") {
+      throw new Error("Expected decoded items");
+    }
+
+    await expect(collect(reply.body.data)).resolves.toStrictEqual([
+      { name: "猫", id: 9_223_372_036_854_775_807n, other: true },
+    ]);
+  });
+
+  it.each([true, false])(
+    "types the item and complete array independently (client=%s)",
+    async (enabled) => {
+      const result = await pets({
+        client: enabled,
+        source: source(lines, { itemSchema: item }),
+      });
+
+      await expect(
+        consumerDiagnostics(
+          result,
+          `
+    const body: api.ExchangeInput = {body: [{name:"cat",token:"auth"}]};
+    // @ts-expect-error The write-only token is required in requests.
+    const invalid: api.ExchangeInput = {body: [{name:"cat"}]};
+    declare const reply: api.ExchangeResult;
+    if (reply.body.kind === "decoded") {
+      for await (const record of reply.body.data) {
+        const id: bigint = record.id;
+        const name: string = record.name;
+        // @ts-expect-error Write-only fields are not available on responses.
+        record.token;
+      }
+    }
+    `
+        )
+      ).resolves.toStrictEqual([]);
+
+      const complete = await pets({
+        client: enabled,
+        source: source(seq, { schema: batch, itemSchema: integer }),
+      });
+
+      await expect(
+        consumerDiagnostics(
+          complete,
+          `
+    const body: api.ExchangeInput = {body:[1,2]};
+    // @ts-expect-error Per-item schema forbids strings.
+    const invalid: api.ExchangeInput = {body:[1,"2"]};
+    declare const reply: api.ExchangeResult;
+    if (reply.body.kind === "decoded") {
+      const items: number[] = reply.body.data;
+      const first: number | undefined = reply.body.data[0];
+    }
+    `
+        )
+      ).resolves.toStrictEqual([]);
+    }
+  );
+
+  it("rejects itemSchema on non-sequential media at the referenced source", async () => {
+    const result = await generateApi({
+      source: source("application/json", { itemSchema: integer }),
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "INPUT_ITEM_SCHEMA",
+          source: { pointer: "/components/mediaTypes/Stream/itemSchema" },
+        },
+      ],
+    });
+  });
+
+  it.each([lines, "application/jsonl", seq, "application/geo+json-seq"])(
+    "frames %s and preserves false, null and zero",
+    async (type) => {
+      const prefix = type.endsWith("-seq") ? "\u001E" : "";
+      const wire = `${prefix}false\n${prefix}null\n${prefix}0\n${prefix}"a\\nb"\n`;
+      const { exchange, fetch } = await client(type, { schema: true }, wire);
+      const values = [false, null, 0, "a\nb"];
+      const reply = await exchange({ body: values });
+      expect(reply.body).toStrictEqual({
+        kind: "decoded",
+        contentType: type,
+        data: values,
+      });
+      const [request] = fetch.mock.calls[0] ?? [];
+      const sent = new Request(request ?? "");
+      expect(sent.headers.get("Content-Type")).toBe(type);
+      expect(new Uint8Array(await sent.arrayBuffer())).toStrictEqual(
+        new TextEncoder().encode(wire)
+      );
+    }
+  );
+
+  it("preserves the raw token for both whole and item validators", async () => {
+    const { exchange } = await client(
+      lines,
+      { schema: batch, itemSchema: { type: "integer", format: "int64" } },
+      "9223372036854775807\n9223372036854775806\n"
+    );
+
+    const values = [9_223_372_036_854_775_807n, 9_223_372_036_854_775_806n];
+    const reply = await exchange({ body: values });
+    expect(reply.body).toStrictEqual({
+      kind: "decoded",
+      contentType: lines,
+      data: values,
+    });
+  });
+
+  it.each(["1\n", "1\n2\n3\n", '1\n"x"\n'])(
+    "rejects a complete response that violates either schema with %j",
+    async (wire) => {
+      const { exchange } = await client(
+        lines,
+        { schema: batch, itemSchema: integer },
+        wire
+      );
+
+      const reply = await exchange({});
+      expect(reply).toMatchObject({
+        status: 201,
+        match: "2XX",
+        ok: true,
+        body: { kind: "invalid", cause: { issues: [{}] } },
+      });
+      expect(reply.headers.get("X-Trace")).toBe("feed");
+    }
+  );
+
+  it("checks original and projected items and arrays before authorising or sending", async () => {
+    const { exchange, fetch, authorize } = await client(
+      lines,
+      { schema: batch, itemSchema: integer },
+      ""
+    );
+
+    for (const body of [[1], [1, 2, 3], [1, "two"], "x"]) {
+      await expect(exchange({ body })).rejects.toThrow(TypeError);
+    }
+
+    expect(authorize).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("validates the serialised array and its individual items before sending", async () => {
+    const other = await client(
+      lines,
+      {
+        schema: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { v: { type: "integer", minimum: 1 } },
+          },
+        },
+        itemSchema: { type: "object", required: ["v"] },
+      },
+      ""
+    );
+
+    await expect(
+      other.exchange({ body: [{ v: 1 }, { v: 2, toJSON: () => ({}) }] })
+    ).rejects.toMatchObject({ cause: { issues: [{ path: ["v"] }] } });
+    await expect(
+      other.exchange({ body: [{ v: 1 }, { v: 2, toJSON: () => ({ v: 0 }) }] })
+    ).rejects.toMatchObject({
+      cause: { issues: [{ code: "too_small", path: [1, "v"] }] },
+    });
+    expect(other.authorize).not.toHaveBeenCalled();
+    expect(other.fetch).not.toHaveBeenCalled();
+  });
+
+  it("handles a pretty-printed JSON text across chunks, then rejects the second item", async () => {
+    const { stream, cancel } = open(
+      '\u001E\u001E{\n  "name":"猫}\\\"[",\n  "id":12\n}\n\u001E{"id":3}\n'
+    );
+
+    const { exchange } = await client(seq, { itemSchema: item }, stream);
+    const reply = await exchange({});
+    const reader = iterator(reply);
+    await expect(reader.next()).resolves.toMatchObject({
+      value: { name: '猫}"[', id: 12n },
+    });
+    await expect(reader.next()).rejects.toMatchObject({
+      issues: [{ path: ["name"] }],
+    });
+    expect(reply.headers.get("X-Trace")).toBe("feed");
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBeFalsy();
+  });
+
+  it.each([
+    "1\n",
+    "\u001Etrue",
+    "\u001E123\u001E2\n",
+    "\u001E{",
+    "\u001E1 2\n",
+  ])("refuses malformed or truncated JSON text sequence %j", async (wire) => {
+    const { exchange } = await client(seq, { schema: {} }, wire);
+    const reply = await exchange({});
+    expect(reply.body).toMatchObject({
+      kind: "invalid",
+      cause: { name: "SyntaxError" },
+    });
+  });
+
+  it("parses SSE fields before validation and never dispatches partial data at EOF", async () => {
+    const media = {
+      schema: { type: "array", minItems: 2 },
+      itemSchema: {
+        type: "object",
+        required: ["data"],
+        properties: { data: { type: "string" }, retry: integer },
+      },
+    };
+
+    const wire =
+      '\uFEFF: hello\r\nid: 42\r\nevent: edit\r\nretry: 003\r\nretry: -2\r\nother: x\r\ndata: {"x":\r\ndata: 1}\r\n\r\nid: bad\0id\nretry: 3.5\ndata\n\ndata: missing\n';
+
+    const { exchange, fetch } = await client(sse, media, wire);
+
+    const body = [
+      { id: "42", event: "edit", retry: 3, data: '{"x":\n1}' },
+      { data: "" },
+    ];
+
+    const reply = await exchange({ body });
+    expect(reply.body).toStrictEqual({
+      kind: "decoded",
+      contentType: sse,
+      data: [body[0], { event: "message", id: "42", data: "" }],
+    });
+    const [request] = fetch.mock.calls[0] ?? [];
+    await expect(new Request(request ?? "").text()).resolves.toBe(
+      'id: 42\nevent: edit\nretry: 3\ndata: {"x":\ndata: 1}\n\ndata: \n\n'
+    );
+  });
+
+  it("streams SSE records before EOF and releases the reader on return", async () => {
+    const { stream, cancel } = open("data: 猫\r\ndata: 🐾\r\n\r\n");
+    const { exchange } = await client(sse, {}, stream);
+    const reader = iterator(await exchange({}));
+    await expect(reader.next()).resolves.toMatchObject({
+      value: { id: "", event: "message", data: "猫\n🐾" },
+    });
+    await reader.return?.();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBeFalsy();
+  });
+
+  it("aborts a pending stream read", async () => {
+    const { stream, cancel } = open("");
+    const { exchange } = await client(lines, { itemSchema: integer }, stream);
+    const controller = new AbortController();
+    const reader = iterator(await exchange({}, { signal: controller.signal }));
+    const pending = reader.next();
+    controller.abort();
+    await expect(pending).rejects.toBe(controller.signal.reason);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBeFalsy();
+  });
+
+  it.each([true, false])(
+    "cancels on iterator return (pending read=%s)",
+    async (pending) => {
+      const { stream, cancel } = open("");
+      const { exchange } = await client(lines, { itemSchema: integer }, stream);
+      const reader = iterator(await exchange({}));
+      const read = pending ? reader.next() : undefined;
+      await reader.return?.();
+      await expect(read ?? reader.next()).resolves.toMatchObject({
+        done: true,
+      });
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(stream.locked).toBeFalsy();
+    }
+  );
+
+  it("bounds complete sequences even for an unconstrained schema", async () => {
+    const { exchange } = await client(
+      lines,
+      { schema: true },
+      "0\n".repeat(100_001)
+    );
+
+    await expect(exchange({})).resolves.toMatchObject({
+      body: { kind: "invalid", cause: { name: "RangeError" } },
+    });
+  });
+
+  it("validates complete sequences without an item schema", async () => {
+    const { exchange, fetch, authorize } = await client(
+      seq,
+      { schema: { type: "array", items: integer } },
+      "\u001E1\n\u001Efalse\n"
+    );
+
+    await expect(exchange({ body: ["wrong"] })).rejects.toMatchObject({
+      cause: { issues: [{ code: "invalid_type", path: [0] }] },
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(authorize).not.toHaveBeenCalled();
+    await expect(exchange({ body: [1] })).resolves.toMatchObject({
+      body: {
+        kind: "invalid",
+        cause: { issues: [{ code: "invalid_type", path: [1] }] },
+      },
+    });
+  });
+
+  it("checks the parsed SSE record at each read and releases the stream on failure", async () => {
+    const { stream, cancel } = open(
+      "event: create\ndata: 1\n\nevent: remove\ndata: 2\n\n"
+    );
+
+    const { exchange } = await client(
+      sse,
+      {
+        itemSchema: {
+          type: "object",
+          required: ["event"],
+          properties: { event: { const: "create" } },
+        },
+      },
+      stream
+    );
+
+    const reader = iterator(await exchange({}));
+    await expect(reader.next()).resolves.toMatchObject({
+      value: { event: "create", data: "1" },
+    });
+    await expect(reader.next()).rejects.toMatchObject({
+      issues: [{ path: ["event"] }],
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBeFalsy();
+  });
+
+  it("rejects invalid SSE fields and validates the projected event before hooks", async () => {
+    const { exchange, fetch, authorize } = await client(
+      sse,
+      {
+        itemSchema: {
+          type: "object",
+          properties: { event: { const: "create" } },
+        },
+      },
+      ""
+    );
+
+    for (const fields of [
+      { event: "create", id: "line\nbreak" },
+      { event: "create", retry: 1.2 },
+      { event: "create", data: "a\rb" },
+      { data: "missing event" },
+    ]) {
+      await expect(
+        exchange({ body: [{ data: "ok", ...fields }] })
+      ).rejects.toThrow(TypeError);
+    }
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(authorize).not.toHaveBeenCalled();
+  });
+
+  it("keeps a complete JSON line before malformed UTF-8 in the same chunk", async () => {
+    const { exchange } = await client(
+      lines,
+      {},
+      Uint8Array.of(49, 10, 255, 10)
+    );
+
+    const reader = iterator(await exchange({}));
+    await expect(reader.next()).resolves.toMatchObject({ value: 1 });
+    await expect(reader.next()).rejects.toThrow(TypeError);
+  });
+
+  it("accepts an optional final JSONL newline and self-delimited JSON text sequences", async () => {
+    const jsonl = await client(
+      "application/jsonl",
+      { schema: true },
+      "null\n0"
+    );
+
+    const records = await client(
+      "application/vnd.example+json-seq",
+      { schema: true },
+      '\u001E1\n  \n\u001E{}\u001E"end"'
+    );
+
+    await expect(jsonl.exchange({})).resolves.toMatchObject({
+      body: { kind: "decoded", data: [null, 0] },
+    });
+    await expect(records.exchange({})).resolves.toMatchObject({
+      body: { kind: "decoded", data: [1, {}, "end"] },
+    });
+  });
+
+  it("checks the complete byte budget before parsing records", async () => {
+    const { exchange } = await client(
+      lines,
+      { schema: {} },
+      new Uint8Array(16 * 1024 * 1024 + 1)
+    );
+
+    await expect(exchange({})).resolves.toMatchObject({
+      body: {
+        kind: "invalid",
+        cause: {
+          name: "RangeError",
+          message: "Response sequence exceeds its size limit",
+        },
+      },
+    });
+  });
+
+  it("types SSE requests and parsed SSE records without a schema", async () => {
+    const result = await pets({ source: source(sse, {}) });
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const input: api.ExchangeInput = { body: [{data:"hi"}] };
+        // @ts-expect-error Event data stays a string.
+        const invalid: api.ExchangeInput = { body: [{data:42}] };
+        declare const reply: api.ExchangeResult;
+        if (reply.body.kind === "decoded") {
+          for await (const event of reply.body.data) {
+            const data: string = event.data;
+            const name: string = event.event;
+            const id: string = event.id;
+            const retry: number | undefined = event.retry;
+          }
+        }
+        `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("bounds an unterminated record without waiting for EOF", async () => {
+    const cancel = vi.fn<() => void>();
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1024 * 1024 + 1));
+      },
+      cancel,
+    });
+
+    const { exchange } = await client(lines, {}, stream);
+    const reader = iterator(await exchange({}));
+    await expect(reader.next()).rejects.toThrow(RangeError);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+});
