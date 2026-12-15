@@ -17,6 +17,7 @@ import { parts as formParts } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { execute, runExample } from "./process.ts";
 
 const mixed = "multipart/mixed";
 const form = "multipart/form-data";
@@ -822,6 +823,138 @@ describe("Nested multipart messages", () => {
     expect(raw).toContain('name="photo"');
     expect(raw).toContain("Content-Type: image/png");
     expect(raw).toContain("Content-Type: text/markdown");
+  });
+
+  it("writes typed nested fields and file names in Node and Bun", async () => {
+    const media = {
+      schema: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["tag", "photo", "meta"],
+          properties: {
+            tag: text,
+            photo: file,
+            meta: { type: "object" },
+            notes: { type: "array", items: { type: "array", items: text } },
+          },
+        },
+      },
+      itemEncoding: {
+        contentType: form,
+        encoding: {
+          tag: { contentType: "text/markdown; charset=utf-8" },
+          photo: { contentType: "image/*" },
+          notes: { contentType: mixed },
+        },
+      },
+    };
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(await pets({ source: source(media) }), { directory });
+
+    const node = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { createClient } from "./index.ts";
+
+      const { exchange } = createClient({
+        baseUrl: "https://example.test",
+        async fetch(request) {
+          const bytes = await request.arrayBuffer();
+          const wire = new TextDecoder().decode(bytes);
+          assert.equal(wire.match(/; filename=/g)?.length, 1);
+          assert(wire.includes('name="photo"; filename="shot.png"'));
+          assert(wire.includes("Content-Type: text/markdown;charset=utf-8"));
+          assert(wire.includes("Content-Type: application/json"));
+          assert(wire.includes("Content-Type: multipart/mixed; boundary="));
+          return new Response(bytes, { headers: request.headers });
+        },
+      }).mail;
+
+      const bytes = Uint8Array.of(255, 0, 128);
+      const photo = new File([bytes], "shot.png", { type: "image/png" });
+      const input = { tag: "桜\\n", meta: { a: 1 }, notes: [["one", "two"]] };
+      const { body } = await exchange({ body: [{ ...input, photo }] });
+      assert.equal(body.kind, "decoded");
+      const [{ photo: received, ...fields }] = body.data;
+      assert.deepEqual(fields, input);
+      assert.equal(received.name, photo.name);
+      assert.deepEqual(new Uint8Array(await received.arrayBuffer()), bytes);
+      console.log("decoded");
+    `
+    );
+
+    expect(node.stdout.trim()).toBe("decoded");
+    const bun = await execute("bun", ["demo.ts"], { cwd: directory });
+    expect(bun.stdout.trim()).toBe("decoded");
+  });
+
+  it("compares nested field names as MIME quoted strings", async () => {
+    const fields = { 'a"b': "quote", "a%22b": "percent", "a\\b": "slash" };
+    const names = Object.keys(fields);
+
+    const { exchange, fetch } = await client({
+      schema: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: Object.fromEntries(names.map((name) => [name, text])),
+          required: names,
+        },
+      },
+      itemEncoding: { contentType: form },
+    });
+
+    fetch.mockImplementationOnce(async (request) => {
+      assert.instanceOf(request, Request);
+      const bytes = await request.arrayBuffer();
+      const raw = new TextDecoder().decode(bytes);
+      expect(raw).toContain('name="a\\"b"');
+      expect(raw).toContain('name="a%22b"');
+      expect(raw).toContain('name="a\\\\b"');
+
+      return new Response(bytes, { headers: request.headers });
+    });
+    await expect(exchange({ body: [fields] })).resolves.toMatchObject({
+      body: { kind: "decoded", data: [fields] },
+    });
+  });
+
+  it("rejects invalid nested fields and wire projections before authorising", async () => {
+    const { exchange, fetch, authorize } = await client({
+      schema: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["title"],
+          properties: { title: { ...text, maxLength: 1 }, photo: file },
+        },
+      },
+      itemEncoding: {
+        contentType: form,
+        encoding: { photo: { contentType: "image/*" } },
+      },
+    });
+
+    for (const entry of [
+      { photo: fileOf(1) },
+      { title: "\n" },
+      { title: "a", photo: fileOf(4) },
+      { title: "a", photo: fileOf(1, "text/plain") },
+      ...["a\r", "a\n", "a\r\n", "a\u0000b", "a\uD800b"].map((name) => ({
+        title: "a",
+        [name]: "x",
+      })),
+    ]) {
+      await expect(exchange({ body: [entry] })).rejects.toThrow(TypeError);
+    }
+
+    expect(fetch).not.toHaveBeenCalled();
+    expect(authorize).not.toHaveBeenCalled();
+    await exchange({ body: [{ title: "a" }] });
+    expect(fetch).toHaveBeenCalledOnce();
   });
 
   it("limits nested multipart encodings at the exact offending field", async () => {

@@ -2924,7 +2924,7 @@ interface PartValue {
 }
 
 function appendValue(
-  form: FormData,
+  form: Pick<FormData, "append">,
   [name, value]: WireField,
   part?: Part
 ): PartValue {
@@ -2973,7 +2973,7 @@ function appendValue(
 }
 
 function appendStyled(
-  form: FormData,
+  form: Pick<FormData, "append">,
   reserve: (key: string) => void,
   part: Part,
   field: WireField
@@ -3009,13 +3009,13 @@ type MessageWriter = (
   type: string
 ) => FramedMessage;
 
-function multipartBody(
+function multipartBody<T extends Pick<FormData, "append">>(
+  form: T,
   descriptor: MultipartDescriptor,
   fields: WireField[],
   active: EvaluatedBranches | undefined,
   nestedBody: MessageWriter
 ) {
-  const form = new FormData();
   const projected: WireField[] = [];
   let normalised: WireField[] | undefined;
   const names = new Set<string>();
@@ -3023,12 +3023,13 @@ function multipartBody(
   const selected: (Part | undefined)[] = [];
   const logical = new Set<string>();
 
-  // Compare the names Fetch writes in Content-Disposition without changing
-  // the original names passed to FormData.
+  // Fetch percent-escapes form names. Nested MIME quoted strings preserve
+  // distinct names such as a literal quote and the three characters %22.
   const reserve = (key: string) => {
-    const escaped = multipartText(key)
-      .replaceAll("\r\n", "%0D%0A")
-      .replaceAll('"', "%22");
+    const escaped =
+      form instanceof FormData
+        ? multipartText(key).replaceAll("\r\n", "%0D%0A").replaceAll('"', "%22")
+        : key;
 
     if (names.has(escaped)) {
       throw new TypeError(`Conflicting multipart field ${key}`);
@@ -3590,26 +3591,30 @@ function nestedForm(
     throw new TypeError("Expected a nested form object");
   }
 
+  const message = mimeMessage(type);
+
+  function append(name: string, item: string | Blob) {
+    if (/[\p{Control}\p{Surrogate}]/u.test(name)) {
+      throw new TypeError("Invalid nested multipart field name");
+    }
+
+    const file = item instanceof File ? item : undefined;
+    const disposition = formDispositionLine(name, file);
+
+    if (isString(item)) {
+      message.append(multipartText(item), plainText, disposition);
+    } else {
+      message.append(item, item.type || octets, disposition);
+    }
+  }
+
   const form = multipartBody(
+    { append },
     descriptor,
     Object.entries(value),
     undefined,
     nestedBody
   );
-
-  const message = mimeMessage(type);
-
-  for (const [name, item] of form.body) {
-    if (isString(item)) {
-      message.append(multipartText(item), plainText, formDispositionLine(name));
-    } else {
-      message.append(
-        item,
-        item.type || octets,
-        formDispositionLine(name, item)
-      );
-    }
-  }
 
   return {
     ...message.finish(),
@@ -3841,6 +3846,7 @@ const ordinaryBody = (
       parameters: separator === -1 ? "" : type.slice(separator),
       body: checkedForm(
         multipartBody(
+          new FormData(),
           form,
           fields ?? Object.entries(body),
           active,
