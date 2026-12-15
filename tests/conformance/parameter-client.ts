@@ -149,7 +149,11 @@ export async function parameterClient(
       line
     ) => {
       hooks.push("Cookies");
-      expect(url.href).toBe(authorised);
+      expect(url.href).toBe(
+        options.changeSearch === undefined
+          ? authorised
+          : prefix + options.changeSearch
+      );
       grouped = values;
       header = line;
 
@@ -197,9 +201,23 @@ export async function parameterClient(
       }
 
       assert.isUndefined(message);
-      assert.isUndefined(grouped);
 
-      return { hooks, error };
+      if (
+        options.changeSearch !== undefined &&
+        options.apply === true &&
+        (input.cookies || options.credentials?.cookies)
+      ) {
+        expect(hooks).toStrictEqual(["Authorize", "Cookies"]);
+        expect(grouped).toStrictEqual({
+          ...input.cookies,
+          ...options.credentials?.cookies,
+        });
+      } else {
+        assert.isUndefined(grouped);
+        assert.isUndefined(header);
+      }
+
+      return { hooks, error, grouped, header };
     }
 
     assert.isDefined(message);
@@ -215,6 +233,18 @@ export async function parameterClient(
 }
 
 export type SendParameter = Awaited<ReturnType<typeof parameterClient>>;
+
+export function surrogateMessage() {
+  try {
+    encodeURIComponent("\uD800");
+  } catch (error) {
+    assert.instanceOf(error, URIError);
+
+    return error.message;
+  }
+
+  throw new Error("Expected encodeURIComponent to reject a lone surrogate");
+}
 
 export function changingTags(valid: boolean) {
   let reads = 0;

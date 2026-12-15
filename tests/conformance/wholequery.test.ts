@@ -7,6 +7,7 @@ import {
   declaration,
   parameterClient,
   parameterTrace,
+  surrogateMessage,
 } from "./parameter-client.ts";
 import type { SendParameter } from "./parameter-client.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -177,6 +178,12 @@ function observe(
     return;
   }
 
+  if (error instanceof URIError && issuePath[0] === "q") {
+    assert.strictEqual(error.message, "Invalid Unicode in form field");
+  } else if (error instanceof URIError) {
+    assert.strictEqual(error.message, surrogateMessage());
+  }
+
   const reason =
     error instanceof URIError ? "Unicode" : failures.get(error.message);
 
@@ -296,6 +303,30 @@ async function conflicts(record: RecordStep, send: SendParameter) {
 }
 
 describe("Whole query strings", () => {
+  it("applies cookies after authorisation and rejects the changed query before fetch", async () => {
+    const send = await parameterClient("3.2.1", {
+      text: [whole, { in: "cookie", name: "session", schema: text }],
+    });
+
+    const result = await send(
+      "text",
+      { query: "ok", cookies: { session: "token" } },
+      {
+        originalSearch: "?ok",
+        changeSearch: "?changed",
+        apply: true,
+      }
+    );
+
+    expect(result.hooks).toStrictEqual(["Authorize", "Cookies"]);
+    expect(result.grouped).toStrictEqual({ session: "token" });
+    expect(result.header).toBe("session=token");
+    assert.instanceOf(result.error, TypeError);
+    expect(result.error.message).toBe(
+      "Cannot change a querystring parameter in a request hook"
+    );
+  });
+
   it("reserves the entire query and keeps path expansion inside the segment", async () => {
     const { trace, record } = parameterTrace();
     await declarations(record);
