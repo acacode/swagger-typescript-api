@@ -15,6 +15,11 @@ tools = { lean = "4.37.0" }
 env.STA_LEAN = "1"
 run = "bun run test tests/conformance/schema-composition.test.ts tests/conformance/schema-aliases.test.ts"
 
+[tasks.differential]
+tools = { uv = "0.13.15" }
+env.STA_JSONSCHEMA_RS = "1"
+run = "bun run test tests/property/schema-differential.test.ts"
+
 [tasks.conformance]
 depends = ["models"]
 run = "bun run test tests/conformance"
