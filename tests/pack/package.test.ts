@@ -24,31 +24,36 @@ function install(cwd: string, dependency: string) {
   );
 }
 
+const content = {
+  "multipart/form-data": {
+    schema: {
+      type: "object",
+      required: ["files"],
+      properties: {
+        files: {
+          type: "array",
+          items: { type: "string", format: "binary" },
+        },
+      },
+    },
+  },
+};
+
+const response = { description: "File list", content };
+
 const spec = {
   openapi: "3.0.3",
   info: { title: "Test", version: "1" },
   paths: {
     "/files": {
+      head: { operationId: "inspect", responses: { 200: response } },
       post: {
         operationId: "upload",
         requestBody: {
           required: true,
-          content: {
-            "multipart/form-data": {
-              schema: {
-                type: "object",
-                required: ["files"],
-                properties: {
-                  files: {
-                    type: "array",
-                    items: { type: "string", format: "binary" },
-                  },
-                },
-              },
-            },
-          },
+          content,
         },
-        responses: { "204": { description: "Sent" } },
+        responses: { "204": response, "205": response, "304": response },
       },
     },
   },
@@ -74,11 +79,13 @@ const multipart = [
   "let sent=false;",
   'const api=createClient({baseUrl:"https://example.test", fetch:async request=>{',
   '  assert.equal(request.url,"https://example.test/files");',
+  '  if(request.method==="HEAD") return new Response(null);',
   "  const body=await request.text();",
   '  assert.ok(body.includes(\'name="files"; filename="blob"\\r\\nContent-Type: text/plain\\r\\n\\r\\nfirst\'),body);',
   '  assert.ok(body.includes(\'name="files"; filename="test.txt"\\r\\nContent-Type: text/plain\\r\\n\\r\\nsecond\'),body);',
   "  sent=true;return new Response(null,{status:204});",
   "}});",
+  'assert.equal((await api.files.inspect({})).body.kind,"empty");',
   'const reply=await api.files.upload({body:{files:[new Blob(["first"],{type:"text/plain"}),new File(["second"],"test.txt",{type:"text/plain"})]}});',
   'assert.ok(sent);assert.equal(reply.match,"204");assert.equal(reply.body.kind,"empty");',
 ].join("\n");
@@ -204,7 +211,7 @@ describe("npm package", () => {
             "lib",
             "sdk/index.ts",
           ],
-          { cwd: root }
+          { cwd: root, stdio: "inherit" }
         );
       }
 
@@ -213,17 +220,10 @@ describe("npm package", () => {
         cwd: root,
       });
 
-      const { post } = spec.paths["/files"];
-
-      const response = {
-        description: "Uploaded",
-        content: post.requestBody.content,
-      };
-
-      const echo = { ...post, responses: { 200: response } };
+      const get = { operationId: "download", responses: { 200: response } };
       await save(
         "schema.json",
-        JSON.stringify({ ...spec, paths: { "/files": { post: echo } } })
+        JSON.stringify({ ...spec, paths: { "/files": { get } } })
       );
       const cli = join(cwd, "node_modules", ".bin", "sta");
       execFileSync(
@@ -242,10 +242,12 @@ describe("npm package", () => {
           `
         import assert from "node:assert/strict";
         import {createClient} from "./lib/index.js";
-        const api=createClient({baseUrl:"https://example.test",fetch:async request=>
-          new Response(request.body,{headers:request.headers})
+        const form = new FormData();
+        form.append("files", new File(["file"],"a.txt"));
+        const api=createClient({baseUrl:"https://example.test",fetch:async ()=>
+          new Response(form)
         });
-        const reply=await api.files.upload({body:{files:[new File(["file"],"a.txt")]}});
+        const reply=await api.files.download({});
         assert.equal(reply.body.kind,"decoded");
         const {files}=reply.body.data;
         assert.equal(files.length,1);
