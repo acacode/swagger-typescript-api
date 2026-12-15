@@ -1,6 +1,6 @@
 # Swagger TypeScript API
 
-Generate a typed Fetch client or standalone TypeScript contracts from Swagger 2.0, OpenAPI 3.0, or OpenAPI 3.1. Supply JSON or YAML. The client uses Zod Mini to check requests and responses.
+Generate a typed Fetch client or standalone TypeScript contracts from Swagger 2.0 or OpenAPI 3.0, 3.1 or 3.2. Supply JSON or YAML. The client uses Zod Mini to check requests and responses.
 
 Follow the [quickstart](docs/index.mdx) to run a request without a server. If you're upgrading, see the [migration guide](docs/migration.mdx).
 
@@ -63,19 +63,20 @@ Ask questions in [Discussions](https://github.com/acacode/swagger-typescript-api
 Use [mise](https://mise.jdx.dev/) to install the versions in [mise.toml](mise.toml).
 
 ```sh
-git submodule update --init
+git submodule update --init vendor/json-schema-test-suite
 mise install
 bun install --frozen-lockfile
 bun run lint
 bun run knip
 bun run typecheck
 mise run models
+mise run induction
 bun run test
 bun run build
 bun run test:pack
 ```
 
-Run `bun run fix` to apply Ultracite fixes. The [test guide](tests/README.md) covers model checking, conformance, property tests and package checks.
+Run `bun run fix` to apply Ultracite fixes. See the [test guide](tests/README.md) for conformance, property tests and package checks. The [verification guide](verification/README.md) explains the proofs, their limits and the additional tools for checking mutations.
 
 Run `bun run docs` to preview the [Docs7 guides](docs/) locally. Edit [docs.json](docs/docs.json) to change the navigation.
 
