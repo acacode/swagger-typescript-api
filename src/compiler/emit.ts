@@ -8,11 +8,12 @@ import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import { typeProducts } from "./type-products.ts";
-import type { Enumeration, TypeExpr } from "./types.ts";
+import type { Enumeration, LiteralInt64, TypeExpr } from "./types.ts";
 import {
   alternatives,
   annotation,
   anyObject,
+  childInt64,
   intersect,
   isEnumeration,
   tupleLength,
@@ -61,9 +62,11 @@ export const scalarLiteral = (value: string | number, int64 = false) => {
     : node;
 };
 
-const literalType = (value: JsonValue, int64 = false): ts.TypeNode => {
+const literalType = (value: JsonValue, int64?: LiteralInt64): ts.TypeNode => {
   if (Array.isArray(value)) {
-    return f.createTupleTypeNode(value.map((item) => literalType(item)));
+    return f.createTupleTypeNode(
+      value.map((item, index) => literalType(item, childInt64(int64, index)))
+    );
   }
 
   if (isRecord(value)) {
@@ -73,7 +76,7 @@ const literalType = (value: JsonValue, int64 = false): ts.TypeNode => {
           undefined,
           key(name),
           undefined,
-          literalType(item)
+          literalType(item, childInt64(int64, name))
         )
       )
     );
@@ -83,8 +86,15 @@ const literalType = (value: JsonValue, int64 = false): ts.TypeNode => {
     return f.createLiteralTypeNode(value ? f.createTrue() : f.createFalse());
   }
 
+  if (int64 === "conditional") {
+    return f.createUnionTypeNode([
+      literalType(value),
+      literalType(value, true),
+    ]);
+  }
+
   return f.createLiteralTypeNode(
-    value === null ? f.createNull() : scalarLiteral(value, int64)
+    value === null ? f.createNull() : scalarLiteral(value, int64 === true)
   );
 };
 

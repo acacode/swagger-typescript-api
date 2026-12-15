@@ -18,7 +18,7 @@ interface PropertyPattern {
 
 export interface Member {
   value: JsonValue;
-  int64?: boolean;
+  int64?: true;
   index: number;
   label: string;
   description: string;
@@ -103,11 +103,25 @@ export function tupleLength({ prefix, min, max }: ArrayTypeExpr) {
     : Math.min(limit, Math.max(min, prefix.length));
 }
 
+export type LiteralInt64 =
+  | true
+  | "conditional"
+  | { [key: string]: LiteralInt64 };
+
+export function childInt64(
+  projection: LiteralInt64 | undefined,
+  key: string | number
+) {
+  return z.util.isObject(projection) && Object.hasOwn(projection, key)
+    ? projection[key]
+    : undefined;
+}
+
 export type TypeExpr =
   | Scalar
   | "never"
   | { kind: "checked"; type: TypeExpr; constraint: Constraint }
-  | { kind: "literal"; value: JsonValue; docs?: string; int64?: boolean }
+  | { kind: "literal"; value: JsonValue; docs?: string; int64?: LiteralInt64 }
   | { kind: "ref"; id: string }
   | { kind: "mapped"; id?: string; wire: Scalar }
   | Untyped
@@ -305,7 +319,10 @@ export function typeKeys(mode: "binding" | "index") {
         continue;
       }
 
-      parts.push([name, key({ value: item, raw: raw || name === "value" })]);
+      parts.push([
+        name,
+        key({ value: item, raw: raw || name === "value" || name === "int64" }),
+      ]);
     }
 
     const id = intern(JSON.stringify([Array.isArray(value), parts]));

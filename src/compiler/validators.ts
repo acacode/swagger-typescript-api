@@ -10,7 +10,7 @@ import type {
   TypeExpr,
   Enumeration,
 } from "./types.ts";
-import { alternatives, isEnumeration, union } from "./types.ts";
+import { alternatives, childInt64, isEnumeration, union } from "./types.ts";
 
 // Only these compiler-created references can become identifiers in request metadata.
 export class RuntimeRef {
@@ -55,8 +55,19 @@ function objectSchema(fields: ValidationField[], additional?: string | false) {
   return `objectSchema(${object})`;
 }
 
-function constant(value: JsonValue, emit: (expr: TypeExpr) => string): string {
-  const child = (item: JsonValue) => emit({ kind: "literal", value: item });
+function constant(
+  { value, int64 }: Extract<TypeExpr, { kind: "literal" }>,
+  emit: (expr: TypeExpr) => string
+): string {
+  const child = (item: JsonValue, key: string | number) => {
+    const projected = childInt64(int64, key);
+
+    return emit({
+      kind: "literal",
+      value: item,
+      ...(projected !== undefined && { int64: projected }),
+    });
+  };
 
   if (Array.isArray(value)) {
     return `z.tuple([${value.map(child).join(",")}])`;
@@ -66,13 +77,16 @@ function constant(value: JsonValue, emit: (expr: TypeExpr) => string): string {
     const fields = sortedEntries(value).map(([name, item]) => ({
       name,
       required: true,
-      validator: child(item),
+      validator: child(item, name),
     }));
 
     return objectSchema(fields, false);
   }
 
-  const literal = `z.literal(${JSON.stringify(value)})`;
+  const literal =
+    int64 === "conditional" && isNumber(value)
+      ? `z.literal([${value}, ${value}n])`
+      : `z.literal(${JSON.stringify(value)})`;
 
   return isNumber(value)
     ? `z.pipe(z.transform(JsonNumber.number), ${literal})`
@@ -497,7 +511,7 @@ function schema(expr: TypeExpr, context: ValidatorContext, depth = 0): string {
     case "literal": {
       return expr.int64 === true && isNumber(expr.value)
         ? int64(`z.literal(${expr.value}n)`)
-        : constant(expr.value, emit);
+        : constant(expr, emit);
     }
 
     case "array": {
