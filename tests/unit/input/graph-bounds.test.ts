@@ -13,6 +13,7 @@ import { document, read } from "./helpers.ts";
 const openapi = "3.2.1";
 const owner = "/components/schemas/Record";
 const uri = "memory:/openapi";
+const resource = (index: number) => `https://example.test/r${index}`;
 
 const reference = ($ref: string) => ({
   components: { schemas: { Record: { $ref } } },
@@ -173,5 +174,74 @@ describe("reference path bounds", () => {
       code: "REF_AMBIGUOUS",
       source: { uri, pointer: "/components/schemas/Second/$anchor" },
     });
+  });
+
+  it("uses indexed dynamic anchors when reading many sibling schemas", async () => {
+    let reads = 0;
+    const schemas: Raw = {};
+
+    function anchored(index: number) {
+      return Object.defineProperty({ type: "string" }, "$dynamicAnchor", {
+        enumerable: true,
+        get() {
+          reads += 1;
+
+          return `name${index}`;
+        },
+      });
+    }
+
+    for (let index = 0; index < 128; index += 1) {
+      schemas[`A${index}`] = anchored(index);
+    }
+
+    schemas["Alias"] = { $dynamicRef: "#name0" };
+
+    const { graph } = await read(
+      document({ openapi, components: { schemas } })
+    );
+
+    const registered = reads;
+
+    for (const key of Object.keys(schemas)) {
+      graph.child(graph.root, "components", "schemas", key);
+    }
+
+    expect(reads).toBe(registered);
+  });
+
+  it("bounds distinct dynamic scopes at the traversed resource", async () => {
+    const schemas: Raw = {};
+
+    for (let index = 0; index < 1500; index += 1) {
+      const name = `anchor${index}`;
+      schemas[`A${index}`] = {
+        $id: resource(index),
+        $dynamicAnchor: name,
+        $defs: { entry: { $dynamicRef: `#${name}` } },
+        $ref: resource(index + 1),
+      };
+    }
+
+    schemas["A1500"] = { $id: resource(1500), type: "integer" };
+
+    const { graph } = await read(
+      document({ openapi, components: { schemas } })
+    );
+
+    function followScopes() {
+      let current = graph.child(graph.root, "components", "schemas", "A0");
+
+      for (let index = 1; index <= 1500; index += 1) {
+        current = graph.resolve(current, resource(index));
+      }
+    }
+
+    expect(followScopes).toThrow(
+      expect.objectContaining({
+        code: "SCHEMA_EXPANSION",
+        source: { uri, pointer: "/components/schemas/A1412" },
+      })
+    );
   });
 });

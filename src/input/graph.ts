@@ -5,6 +5,7 @@ import {
   enclosingSchema,
   fields,
   scan,
+  schemaAnchor,
 } from "../dialects/positions.ts";
 import type { Edge, Position, VirtualNode } from "../dialects/positions.ts";
 import { addSecurityEdges } from "../dialects/security.ts";
@@ -305,7 +306,17 @@ export const load = async (
   };
 
   const aliases = new Map<string, NodeRef>();
-  let hasDynamic = false;
+  let dynamicNames: Set<string> | undefined;
+
+  function trackDynamic(ref: string) {
+    dynamicNames ??= new Set();
+    const name = decodeURIComponent(splitReference(ref).fragment);
+
+    if (schemaAnchor.test(name)) {
+      dynamicNames.add(name);
+    }
+  }
+
   const entry: Position = { node: root, kind: "root" };
   indexSchemaPositions(entry);
   enqueue(entry);
@@ -413,7 +424,7 @@ export const load = async (
       }
 
       if (edge.dynamic === true) {
-        hasDynamic = true;
+        trackDynamic(ref);
       } else if (!mapping && kind === section) {
         aliases.set(position.node.id, target);
       }
@@ -422,5 +433,5 @@ export const load = async (
 
   verifyAliases(aliases);
 
-  return hasDynamic ? bindDynamic() : graph;
+  return dynamicNames ? bindDynamic(dynamicNames) : graph;
 };

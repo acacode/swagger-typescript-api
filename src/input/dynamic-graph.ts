@@ -1,4 +1,5 @@
 import { fields } from "../dialects/positions.ts";
+import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Raw } from "../ir.ts";
 import { isString, list } from "./values.ts";
 
@@ -9,38 +10,101 @@ interface Scope {
   anchors: Anchors;
 }
 
-function extend(inherited: Anchors, local: Anchors | undefined) {
-  if (!local || !local.size) {
-    return inherited;
+interface Binding {
+  anchors: Anchors;
+  suffix: string;
+}
+
+function intern(index: Map<string, number>, key: string) {
+  const id = index.get(key) ?? index.size;
+  index.set(key, id);
+
+  return id;
+}
+
+function scopeBindings(names: ReadonlySet<string>) {
+  const cache = new WeakMap<Anchors, WeakMap<Anchors, Binding>>();
+  const targets = new Map<string, number>();
+  const identities = new Map<string, number>();
+  let work = 0;
+
+  function suffix(anchors: Anchors) {
+    const ids = [...anchors.values()]
+      .map((target) => intern(targets, target.id))
+      .toSorted((a, b) => a - b);
+
+    return `\0scope:${intern(identities, ids.join(","))}`;
   }
 
-  const active = new Map(inherited);
+  return (inherited: Anchors, local: Anchors, node: NodeRef) => {
+    const resources = cache.get(inherited) ?? new WeakMap<Anchors, Binding>();
+    const known = resources.get(local);
 
-  for (const [name, target] of local) {
-    if (!active.has(name) && fields(target)["$dynamicAnchor"] === name) {
-      active.set(name, target);
+    if (known) {
+      return known;
     }
-  }
 
-  return active;
+    work += inherited.size + local.size;
+
+    if (work > 1_000_000) {
+      throw new GenerationError(
+        "SCHEMA_EXPANSION",
+        "Dynamic scope analysis exceeds 1000000 anchor visits.",
+        node.location
+      );
+    }
+
+    const active = new Map(inherited);
+
+    for (const [name, target] of local) {
+      if (
+        names.has(name) &&
+        !active.has(name) &&
+        fields(target)["$dynamicAnchor"] === name
+      ) {
+        active.set(name, target);
+      }
+    }
+
+    const anchors = active.size === inherited.size ? inherited : active;
+
+    const external = [...inherited].some(
+      ([name, target]) => local.get(name) !== target
+    );
+
+    const binding = { anchors, suffix: external ? suffix(anchors) : "" };
+    resources.set(local, binding);
+    cache.set(inherited, resources);
+
+    return binding;
+  };
 }
 
 // Keep physical resolution and locations intact. Only the outermost binding
 // for each dynamic anchor can affect a schema reached through another resource.
 export function dynamicGraph(
   graph: Graph,
+  names: ReadonlySet<string>,
   anchorsOf: (node: NodeRef) => Anchors | undefined
 ): Graph {
   const scopes = new Map<string, Scope>();
   const owners = new WeakMap<Raw, NodeRef>();
   const empty = new Map<string, NodeRef>();
+  const extend = scopeBindings(names);
 
   function bind(node: NodeRef, inherited: Anchors) {
     const local = anchorsOf(node);
-    const anchors = extend(inherited, local);
+
+    const { anchors, suffix } = extend(
+      inherited,
+      local && local.size ? local : empty,
+      node
+    );
+
     const schema = fields(node);
     const ref = schema["$dynamicRef"];
-    let { value, id } = node;
+    const id = node.id + suffix;
+    let { value } = node;
 
     if (local && isString(ref)) {
       // A sibling $ref and the dynamic reference both apply at this location.
@@ -48,12 +112,6 @@ export function dynamicGraph(
       owners.set(branch, node);
       const { $dynamicRef: _, ...siblings } = schema;
       value = { ...siblings, allOf: [...list(schema["allOf"]), branch] };
-    }
-
-    if ([...anchors].some(([name, target]) => local?.get(name) !== target)) {
-      const ids = [...anchors.values()].map((target) => target.id).toSorted();
-
-      id += `\0scope:${JSON.stringify(ids)}`;
     }
 
     if (anchors.size) {

@@ -243,8 +243,12 @@ export function schemaResources(
   const scopeId = (node: NodeRef, section: string) =>
     scopes.get(`${section}:${node.id}`)?.root.id;
 
-  const bindDynamic = () =>
-    dynamicGraph(graph, (node) => scopes.get(`schemas:${node.id}`)?.anchors);
+  const bindDynamic = (names: ReadonlySet<string>) =>
+    dynamicGraph(
+      graph,
+      names,
+      (node) => scopes.get(`schemas:${node.id}`)?.anchors
+    );
 
   return {
     indexSchemaPositions,
