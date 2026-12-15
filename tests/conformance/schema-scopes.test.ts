@@ -110,16 +110,19 @@ describe.each(schemaVersions)("OpenAPI %s dynamic scope", (openapi) => {
         const selected = (instance: (value: string) => Raw) =>
           providers.filter((value) => accepts(root, instance(value)));
 
-        expect({
-          root,
+        const observed = {
           a: selected((value) => ({ pair: { a: value, b: fixed } })),
           b: selected((value) => ({ next: { next: { other: { b: value } } } })),
           fixed: selected((value) => ({ pair: { a, b: value } })),
           pointer: selected((value) => ({ pointer: { a: value } })),
           plain: selected((value) => ({ plain: { a: value } })),
           node: selected((marker) => ({ next: { next: { marker } } })),
-        }).toStrictEqual({
-          root,
+        };
+
+        expect(
+          observed,
+          `${root} recursive markers: ${JSON.stringify(observed.node)}, expected ${node}`
+        ).toStrictEqual({
           a: [a],
           b: [b],
           fixed: [fixed],
