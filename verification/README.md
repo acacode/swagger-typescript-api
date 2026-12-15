@@ -47,6 +47,8 @@ An implementation can disagree with the standard. For example, Ajv 8.20 can reta
 
 The second recursive property generates combinations of applicators up to five levels deep. It compares inline schemas, siblings of a reference and repeated references against jsonschema-rs. It closes both objects and arrays with generated constraints. A separate example checks the [indices marked by `contains`](https://json-schema.org/draft/2020-12/json-schema-core#section-10.3.1.3). Matching the second item alone leaves the first subject to `unevaluatedItems`.
 
+The [array observer](../tests/conformance/indices.test.ts) also compares 3,840 request decisions with jsonschema-rs. Its [Spock model](../spec/indices.spock) records the remaining indices after each union. An omitted `items` and an explicit `items: true` can accept the same input while leaving different indices for the next rule.
+
 ## Interpret the limits
 
 The proofs quantify over the stated mathematical models. The links to the TypeScript implementation are executable tests on concrete inputs. A new keyword, model transition or lowering rule needs an independent observation. Include a case where removing just that rule changes the result. An absent witness needs its own explanation. A mutation that fails to evaluate is an error even when all its defined results agree.
