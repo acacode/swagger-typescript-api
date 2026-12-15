@@ -25,6 +25,7 @@ const comparisonCounts = new Map([
   ["multipart", 2],
   ["names", 12],
   ["projection", 4],
+  ["records", 4],
   ["replies", 4],
 ]);
 
