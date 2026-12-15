@@ -5,11 +5,11 @@ description: Check JSON Schema validation, OpenAPI parameters, multipart message
 
 # Client conformance
 
-Last checked against `11d69496830dedeaa4eb2c7812bf41c53caac153`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
+Last checked against `fc86745219723d7ccdea09c4180f2148c5cc8caa`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff 11d69496830dedeaa4eb2c7812bf41c53caac153 -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
+git diff fc86745219723d7ccdea09c4180f2148c5cc8caa -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
 ```
 
 ## Find the relevant property
@@ -44,9 +44,9 @@ For a discrepancy on the wire, inspect the `OperationDescriptor` passed to `runt
 
 In a new checkout, run `git submodule update --init vendor/json-schema-test-suite`, `mise install` and `bun install --frozen-lockfile`. Use `mise run conformance` to provision Z3 and run all three checks. The tools are pinned in `mise.toml` and `package.json`.
 
-1. `bun run test:models` with Z3 on `PATH` checks formatting, explores the finite models exactly on the CPU and proves safety by induction. Check that the model count matches the inventory and every model has proved obligations. Investigate unknown, unchecked or failed obligations. Keep `--ignore-expect` on `spock check` to surface expected counterexamples. Let `spock prove` reject unchecked and empty proofs.
-2. `bun run test:tear` exercises both `tests/conformance/publication.tear.ts` and `tests/conformance/projection.tear.ts`. It samples file and request histories with seed 1879. Prefix a printed replay command with `bun run` and append `--twice`. Keep each reduced history as a Vitest regression.
-3. `bun run test tests/conformance` checks concrete observations through `spock types` and `spock trace`. Require complete nested fields, action arguments and explicit option tags in `tests/conformance/trace.ts`. A null observation can match any value. When changing `Concrete<T>`, check that omitting a nested field, dropping an option tag and combining two tags all fail. Run `bun run test tests/conformance/trace.test.ts` for coverage changes. Reordering object fields and qualifying action names must preserve the count. Preserve array and argument order. The inventory calls `spock generate` to catch hidden actions and truncated candidates. Each guard needs a distinct refused call sequence with concrete typed arguments. Keep the guard on the action so that `next` can select a forbidden input. For `boundary` and `flip` writes it also checks the minimum count per model and requires a concrete example from `--search`. To inspect individual cases, try `bun run spock generate spec/isolation.spock --model isolation --search --json`. Missing examples do not establish unreachability.
+1. `bun run test:models` with Z3 on `PATH` checks formatting, explores the finite models exactly on the CPU and proves safety by induction. Check that the model count matches the inventory and every model has proved obligations. Investigate unknown, unchecked or failed obligations. Keep `--ignore-expect` on `spock check` to surface expected counterexamples. Let `spock prove` reject unchecked and empty proofs. The final `spock test --mode drive` exercises the publication and projection hosts with strict action and field coverage. Replay a seed with `bun run spock test --test projection_drive --seed 3`, substituting the failing test and seed.
+2. `bun run test:tear` independently samples file and request histories on the same hosts with seed 1879. Prefix a printed Tear replay command with `bun run` and append `--twice`. Keep each reduced history as a Vitest regression.
+3. `bun run test tests/conformance` checks each model's `spock lint --json` findings and validates concrete observations through `spock x types` and `tear-spock`'s `assertConforms`. Require complete nested fields, action arguments and explicit option tags in `tests/conformance/trace.ts`. A null observation can match any value. When changing `Concrete<T>`, check that omitting a nested field, dropping an option tag and combining two tags all fail. Run `bun run test tests/conformance/trace.test.ts` for coverage changes. Reordering object fields and qualifying action names must preserve the count. Preserve array and argument order.
 
 After changing runtime dependencies, run `bun run test tests/e2e/runtime-selection.test.ts`. Check that `selectCodecs` in `src/emit/resource.ts` selects each direction from the final descriptors. Compare a JSON client, a mixed client and the JSON client again. Test range matches with concrete media types.
 
@@ -67,7 +67,8 @@ Use the [verification guide](../../../verification/README.md) to identify the as
 
 - Run `mise run induction` for the Lean fragments and their generated examples. Check both dialects. For a recursive graph, separate same-value edges from descent to a child. Compare the diagnosis of cycles with the acceptance of guarded recursion. For an integer, use the original decimal token.
 - Run `mise run differential` for the pinned document schemas, recursive Hegel properties, annotation sets and device flows. Treat a disagreement as a counterexample to investigate against the specification. Keep the reduced input.
-- Follow the [write probe guide](../../../verification/writes/README.md) to initialise `vendor/spock` and install Rust. Set `out=$(mktemp -d)` to use a fresh directory and run `mise run writes --out "$out"`. Compare the exact write IDs, reachable pre-states, guards, definedness and complete successors. Check widened domains independently. An unknown or missing solver result leaves the property open.
+- Follow the [write probe guide](../../../verification/writes/README.md) to initialise `vendor/spock` and install Rust. Set `out=$(mktemp -d)` to use a fresh directory and run `mise run writes --out "$out"`. The engine checks for hidden actions and truncated searches. Inspect `models.isolation.opportunities` in `$out/inventory.json` for an example. Each guard needs a distinct refused sequence with concrete typed arguments. Keep the guard on the action so that `next` can select a forbidden input. For `boundary` and `flip` writes, Vitest checks the minimum count per model and requires a distinguishing input. Repeat that check with `STA_SPOCK_INVENTORY="$out/inventory.json" bun run test tests/conformance/trace.test.ts`.
+- Compare the exact write IDs, reachable pre-states, guards, definedness and complete successors. Check widened domains independently. A missing example alone does not establish unreachability. An unknown or missing solver result leaves the property open.
 - Run `mise run sensitivity` to confirm a passing observer fails for the intended reason on a changed implementation. Errors starting the test or compiling a fixture do not count.
 
 ## Investigate a counterexample
