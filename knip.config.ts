@@ -4,12 +4,14 @@ const modules = "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}";
 
 export default {
   entry: ["tests/pack/consumer.ts", "tests/conformance/*.tear.ts"],
+  vitest: { entry: ["tests/**/*.test.ts"] },
   // Bun evaluates the asset macros while bundling the two entry points.
   project: [
     `${modules}!`,
     `tests/${modules}`,
     "src/assets.ts",
     "!vendor/json-schema-test-suite/**",
+    "!vendor/spock/**",
   ],
   includeEntryExports: true,
   includeSubpathExports: true,

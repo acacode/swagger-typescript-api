@@ -6,7 +6,7 @@ Run this test from the repository root after installing the locked dependencies.
 git submodule update --init vendor/spock
 rustup toolchain install 1.100.0 --profile minimal
 out=$(mktemp -d)
-mise exec pypi:z3-solver@4.16.0.0 -- python3 verification/writes/check.py --out "$out"
+mise run writes --out "$out"
 ```
 
 The driver builds the [pinned Spock source](https://github.com/leostera/spock/tree/43eac45ed70fa17f063b2670107b8b53f637ad7b) in a temporary directory. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The installed CLI and the submodule stay unchanged.

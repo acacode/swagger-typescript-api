@@ -9,5 +9,6 @@ export default {
     "tests/spec/**",
     "vendor/**/*.json",
     "vendor/json-schema-test-suite/**",
+    "vendor/spock/**",
   ],
 };
