@@ -91,6 +91,7 @@ export type MultipartDescriptor = MultipartFields &
   Readonly<{
     branches?: readonly (MultipartFields & { id: string })[];
     scope?: number;
+    repeatUnknown?: boolean;
     tagged?: {
       name: string;
       alternatives: readonly {
@@ -159,7 +160,7 @@ export interface OperationDescriptor<
       type: string;
       binary?: boolean;
       events?: "text" | "json";
-      urlEncoded?: MultipartFields;
+      urlEncoded?: MultipartDescriptor;
       form?: MultipartDescriptor & MultipartReader<Parser, Validator>;
       ordered?: MultipartSequence & MultipartReader<Parser, Validator>;
     })[];
@@ -4488,51 +4489,61 @@ interface DecodedPart {
   value: WireField[1];
 }
 
-function appendFormValue(
-  fields: Map<string, unknown>,
-  name: string,
-  value: WireField[1],
-  field: Part | undefined,
-  format: "multipart" | "URL-encoded"
-) {
-  const previous = fields.get(name);
+type FormFormat = "multipart" | "URL-encoded";
 
-  const untyped =
-    format === "URL-encoded" && (!field || field.unrestricted === true);
+type FormTag = NonNullable<MultipartDescriptor["tagged"]>;
 
-  const repeated = field?.repeated === true || (untyped && fields.has(name));
+function selectForm(tag: FormTag, value: WireField[1], format: FormFormat) {
+  const form = isString(value)
+    ? tag.alternatives.find(({ values }) => values.includes(value))?.form
+    : undefined;
 
-  if (repeated) {
-    if (Array.isArray(previous)) {
-      previous.push(value);
-    } else {
-      fields.set(name, fields.has(name) ? [previous, value] : [value]);
+  if (!form) {
+    throw new TypeError(`Unknown ${format} tag ${tag.name}`);
+  }
+
+  return form;
+}
+
+// A decoded JSON array is still one occurrence. Only the wire determines
+// how many values a field received and which positional codec applies.
+function formValues(format: FormFormat, repeatUnknown: boolean) {
+  const fields = new Map<string, { values: unknown[]; repeated: boolean }>();
+
+  function append(name: string, value: WireField[1], field?: Part) {
+    const previous = fields.get(name);
+    const repeated = field?.repeated === true;
+
+    if (!previous) {
+      fields.set(name, { values: [value], repeated });
+
+      return;
     }
-  } else {
-    if (fields.has(name)) {
+
+    if (
+      !repeated &&
+      !(repeatUnknown && (!field || field.unrestricted === true))
+    ) {
       throw new TypeError(`Unexpected repeated ${format} field ${name}`);
     }
 
-    fields.set(name, value);
+    previous.values.push(value);
   }
+
+  return {
+    append,
+    count: (name: string) => fields.get(name)?.values.length ?? 0,
+    data: () =>
+      Object.fromEntries(
+        Array.from(fields, ([name, { values, repeated }]) => [
+          name,
+          repeated || values.length > 1 ? values : values[0],
+        ])
+      ),
+  };
 }
 
-function decodeUrlForm(
-  bytes: ArrayBuffer,
-  header: string,
-  descriptor: MultipartFields
-) {
-  const parameters = mediaParameters(header, "request");
-
-  if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
-    throw new TypeError("Expected a UTF-8 URL-encoded form");
-  }
-
-  // URLSearchParams silently replaces malformed UTF-8. A declared form
-  // must validate the values received, including each percent escape.
-  const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  const fields = new Map<string, unknown>();
-
+function* urlPairs(body: string) {
   for (const pair of body.replaceAll("+", " ").split("&")) {
     if (!pair) {
       continue;
@@ -4547,23 +4558,69 @@ function decodeUrlForm(
     const text =
       separator === -1 ? "" : decodeURIComponent(pair.slice(separator + 1));
 
-    const field = partFor(descriptor, name);
-    const prior = fields.get(name);
-    const index = Array.isArray(prior) ? prior.length : 0;
-
-    const value = decodeFormText(
-      text,
-      field?.prefixKinds?.[index] ?? field?.kind
-    );
-
-    appendFormValue(fields, name, value, field, "URL-encoded");
+    yield [name, text] as const;
   }
-
-  return Object.fromEntries(fields);
 }
 
-async function collectMultipart(parts: AsyncIterable<DecodedPart>) {
-  const fields = new Map<string, unknown>();
+function decodeUrlForm(
+  bytes: ArrayBuffer,
+  header: string,
+  descriptor: MultipartDescriptor
+) {
+  const parameters = mediaParameters(header, "request");
+
+  if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
+    throw new TypeError("Expected a UTF-8 URL-encoded form");
+  }
+
+  // URLSearchParams silently replaces malformed UTF-8. A declared form
+  // must validate the values received, including each percent escape.
+  const body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const fields = formValues("URL-encoded", true);
+  const tag = descriptor.tagged;
+  let pairs: Iterable<readonly [string, string]> = urlPairs(body);
+  let active: MultipartFields = descriptor;
+  let marker: WireField[1];
+
+  if (tag) {
+    const entries = [...pairs];
+    pairs = entries;
+    const entry = entries.find(([name]) => name === tag.name);
+
+    if (!entry) {
+      throw new TypeError(`Missing URL-encoded tag ${tag.name}`);
+    }
+
+    // The Encoding Object applies to the same string tag in every branch.
+    marker = decodeFormText(
+      entry[1],
+      tag.alternatives[0]?.form.fields[tag.name]?.kind
+    );
+    active = selectForm(tag, marker, "URL-encoded");
+  }
+
+  for (const [name, text] of pairs) {
+    const field = partFor(active, name);
+
+    const value =
+      tag?.name === name
+        ? marker
+        : decodeFormText(
+            text,
+            field?.prefixKinds?.[fields.count(name)] ?? field?.kind
+          );
+
+    fields.append(name, value, field);
+  }
+
+  return fields.data();
+}
+
+async function collectMultipart(
+  parts: AsyncIterable<DecodedPart>,
+  repeatUnknown: boolean
+) {
+  const fields = formValues("multipart", repeatUnknown);
   const values: unknown[] = [];
 
   for await (const { field, name, value } of parts) {
@@ -4576,10 +4633,10 @@ async function collectMultipart(parts: AsyncIterable<DecodedPart>) {
       continue;
     }
 
-    appendFormValue(fields, name, value, field, "multipart");
+    fields.append(name, value, field);
   }
 
-  return values.length ? values : Object.fromEntries(fields);
+  return values.length ? values : fields.data();
 }
 
 function orderedField(
@@ -4614,12 +4671,8 @@ function validatePartHeaders(
   }
 }
 
-// Nested named forms are complete messages. Buffer the parsed parts so
-// even a tag in the last position governs the first field.
-async function taggedParts(
-  stream: AsyncIterable<ParsedPart>,
-  tag: NonNullable<MultipartDescriptor["tagged"]>
-) {
+// Buffer named forms so even the last tag governs the first field.
+async function taggedParts(stream: AsyncIterable<ParsedPart>, tag: FormTag) {
   const parts: ParsedPart[] = [];
   let descriptor: MultipartFields | undefined;
 
@@ -4640,13 +4693,7 @@ async function taggedParts(
       multipartParameters(type, partMedia)
     );
 
-    descriptor = isString(value)
-      ? tag.alternatives.find(({ values }) => values.includes(value))?.form
-      : undefined;
-
-    if (!descriptor) {
-      throw new TypeError(`Unknown multipart tag ${tag.name}`);
-    }
+    descriptor = selectForm(tag, value, "multipart");
   }
 
   if (!descriptor) {
@@ -4718,7 +4765,10 @@ async function* decodedParts(
         headers: { [contentTypeHeader]: type },
       });
 
-      value = await collectMultipart(decodedParts(source, nested, reader));
+      value = await collectMultipart(
+        decodedParts(source, nested, reader),
+        true
+      );
     } else {
       value = decodePart(part, filename, field, type, parameters);
     }
@@ -4896,7 +4946,10 @@ async function decodeBody(
 
     try {
       data = media.form
-        ? await collectMultipart(decodedParts(source, media.form, media.form))
+        ? await collectMultipart(
+            decodedParts(source, media.form, media.form),
+            media.form.repeatUnknown === true
+          )
         : await source.formData();
     } catch (error) {
       if (reader) {
