@@ -7,6 +7,7 @@ import type {
 import { options } from "./api/options.ts";
 import { checkPaths } from "./api/paths.ts";
 import { extendFiles, transformOperations } from "./api/plugins.ts";
+import { checkFetchMethod } from "./dialects/methods.ts";
 import { formatFiles } from "./emit/format.ts";
 import { emit } from "./emit/index.ts";
 import { readApi } from "./input/index.ts";
@@ -37,17 +38,15 @@ export async function generateApi(
       return { ok: false, diagnostics };
     }
 
-    model.operations = transformOperations(model.operations, config.plugins);
+    model.operations = transformOperations(
+      model.operations,
+      config.plugins,
+      model.graph.dialect
+    );
 
     if (config.client) {
-      const trace = model.operations.find((op) => op.method === "trace");
-
-      if (trace) {
-        throw new GenerationError(
-          "INPUT_OPERATION",
-          "Fetch forbids TRACE requests. Filter this operation or use --no-client to generate contracts only.",
-          trace.source
-        );
+      for (const operation of model.operations) {
+        checkFetchMethod(operation);
       }
     }
 

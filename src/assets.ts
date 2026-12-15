@@ -180,6 +180,7 @@ function syntax(defs: Definitions) {
 export function dialectTables() {
   return {
     anchorPattern: core.$defs.anchorString.pattern,
+    methodPattern: openapi32.$defs.token.pattern,
     swaggerMethods: operationNames(
       swagger.definitions.pathItem.properties,
       "#/definitions/operation"
