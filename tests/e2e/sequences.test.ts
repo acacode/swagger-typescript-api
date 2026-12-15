@@ -266,6 +266,47 @@ describe("OpenAPI 3.2 sequential media", () => {
     }
   );
 
+  it.each([lines, seq, sse])(
+    "rejects inherited sequence items in %s",
+    async (type) => {
+      const event = type === sse;
+      const entry = event ? { data: "own" } : "own";
+
+      const { exchange, fetch, authorize } = await client(
+        type,
+        {
+          schema: { type: "array" },
+          itemSchema: { type: event ? "object" : "string" },
+        },
+        ""
+      );
+
+      const sparse: unknown[] = [];
+      sparse[1] = entry;
+      const inherited: unknown[] = [];
+      inherited[1] = entry;
+      const get = vi.fn<() => typeof entry>(() => entry);
+      Object.setPrototypeOf(inherited, Object.defineProperty([], 0, { get }));
+
+      for (const body of [inherited, sparse, [undefined, entry]]) {
+        await expect(exchange({ body })).rejects.toThrow(TypeError);
+      }
+
+      expect(get).not.toHaveBeenCalled();
+      expect(authorize).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+
+      const body = Object.assign([entry], {
+        [Symbol.iterator]: () => ["other"].values(),
+      });
+
+      await exchange({ body });
+      const [request] = fetch.mock.lastCall ?? [];
+      const actual = await new Request(request ?? "").text();
+      expect(actual).toContain("own");
+    }
+  );
+
   it("checks original and projected items and arrays before authorising or sending", async () => {
     const { exchange, fetch, authorize } = await client(
       lines,

@@ -254,6 +254,30 @@ function openStream(textValue = "") {
 }
 
 describe("Multipart sequences", () => {
+  it("rejects inherited sequence items before validating or sending multipart data", async () => {
+    const { exchange, fetch, authorize } = await client({
+      schema: { type: "array", items: text },
+    });
+
+    const inherited: string[] = [];
+    inherited[1] = "second";
+    const get = vi.fn<() => string>(() => "inherited");
+    Object.setPrototypeOf(inherited, Object.defineProperty([], 0, { get }));
+    await expect(exchange({ body: inherited })).rejects.toThrow(TypeError);
+    expect(get).not.toHaveBeenCalled();
+    expect(authorize).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+
+    const body = Object.assign(["own"], {
+      [Symbol.iterator]: () => ["other"].values(),
+    });
+
+    await exchange({ body });
+    const [request] = fetch.mock.lastCall ?? [];
+    assert.instanceOf(request, Request);
+    await expect(request.text()).resolves.toContain("\r\n\r\nown\r\n");
+  });
+
   it("validates each item while the connection stays open", async () => {
     const { stream, cancel } = openStream(
       "--inner\r\nContent-Type: image/png\r\n\r\n猫\r\n--inner\r\nContent-Type: image/png\r\n\r\n1234\r\n--inner\r\n"

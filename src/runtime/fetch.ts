@@ -1607,6 +1607,16 @@ const delimiter = (style = "simple", raw = false) => {
   }
 };
 
+function arrayItem(value: readonly unknown[], index: number, name: string) {
+  const item = ownValue(value, String(index));
+
+  if (item === undefined) {
+    throw new TypeError(`Missing array item for ${name}`);
+  }
+
+  return item;
+}
+
 const expandField = (field: WireField): WireField[] => {
   const [name, value] = field;
 
@@ -1615,15 +1625,10 @@ const expandField = (field: WireField): WireField[] => {
   }
 
   // Ignore overridden iterators.
-  return Array.from({ length: value.length }, (_, index): WireField => {
-    const item = ownValue(value, String(index));
-
-    if (item === undefined) {
-      throw new TypeError(`Missing array item for ${name}`);
-    }
-
-    return [name, item];
-  });
+  return Array.from({ length: value.length }, (_, index): WireField => [
+    name,
+    arrayItem(value, index, name),
+  ]);
 };
 
 interface CollectionItem {
@@ -3368,34 +3373,43 @@ function encodeEvent(value: RequestInput["body"]) {
   return `${fields}${delay}data: ${data.replaceAll("\n", "\ndata: ")}\n\n`;
 }
 
-function sequenceRequest(
-  body: RequestInput["body"],
-  { media, type, parameters }: ReturnType<typeof selectMedia>
-) {
+function sequenceInput(body: RequestInput["body"], validator?: z.ZodMiniType) {
   if (!Array.isArray(body)) {
     throw new TypeError("Expected a sequence request body as an array");
   }
 
-  if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
-    throw new TypeError(`Unsupported request charset for ${type}`);
-  }
-
-  const { sequence, itemValidator, validator } = media;
   const { length } = body;
 
   if (length > sequenceItemLimit) {
     throw new RangeError("Too many items in request sequence");
   }
 
-  validateInput(validator?.safeParse(body, jsonErrors), requestBodyLabel);
+  const items = Array.from({ length }, (_, index) =>
+    arrayItem(body, index, requestBodyLabel)
+  );
+
+  validateInput(validator?.safeParse(items, jsonErrors), requestBodyLabel);
+
+  return items;
+}
+
+function sequenceRequest(
+  body: RequestInput["body"],
+  { media, type, parameters }: ReturnType<typeof selectMedia>
+) {
+  if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
+    throw new TypeError(`Unsupported request charset for ${type}`);
+  }
+
+  const { sequence, itemValidator, validator } = media;
+  const items = sequenceInput(body, validator);
   const encoder = new TextEncoder();
   const events = eventParser({ type, sequence: "sse" });
   const frames: string[] = [];
   const projected: unknown[] = [];
   let bytes = 0;
 
-  for (let index = 0; index < length; index += 1) {
-    const value: unknown = body[index];
+  for (const [index, value] of items.entries()) {
     const label = `request body item ${index}`;
     validateInput(itemValidator?.safeParse(value, jsonErrors), label);
     let frame: string;
@@ -3564,31 +3578,21 @@ function writeMessage(
   descriptor: MultipartSequence | MultipartDescriptor,
   body: RequestInput["body"],
   type: string,
-  itemValidator?: z.ZodMiniType
+  { validator, itemValidator }: MediaValidation<z.ZodMiniType> = {}
 ): FramedMessage {
   if (!("prefix" in descriptor)) {
     return nestedForm(descriptor, body, type, writeMessage);
   }
 
-  if (!Array.isArray(body) || !body.length) {
-    throw new TypeError("Expected a non-empty multipart array");
-  }
-
-  const { length } = body;
-
-  if (length > sequenceItemLimit) {
-    throw new RangeError("Too many items in request sequence");
-  }
-
+  const items = sequenceInput(body, validator);
   const message = mimeMessage(type);
   const projected: unknown[] = [];
 
-  for (let index = 0; index < length; index += 1) {
+  for (const [index, item] of items.entries()) {
     const part = orderedPart(descriptor, index);
-    const item: unknown = body[index];
     const label = `request body item ${index}`;
     validateInput(itemValidator?.safeParse(item, jsonErrors), label);
-    let value = item;
+    let value: WireField[1] = item;
     let disposition = "";
     const { name } = part;
 
@@ -3637,15 +3641,14 @@ const requestBody = (
 
   const selected = selectMedia(descriptor, contentType, body);
 
-  const { ordered, validator, itemValidator } = selected.media;
+  const { ordered, validator } = selected.media;
 
   if (ordered) {
     if (selected.parameters.has("boundary")) {
       throw new TypeError("The client sets the multipart boundary");
     }
 
-    validateInput(validator?.safeParse(body, jsonErrors), requestBodyLabel);
-    const message = writeMessage(ordered, body, selected.type, itemValidator);
+    const message = writeMessage(ordered, body, selected.type, selected.media);
     validateInput(validator?.safeParse(message.value), requestBodyLabel);
 
     return message;
