@@ -102,7 +102,8 @@ const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
       server: URL.canParse(server)
         ? server
         : (remoteServer(server, node) ?? server),
-      ...(graph.dialect.extended && isString(name) && { serverName: name }),
+      ...(graph.dialect.fields.server.includes("name") &&
+        isString(name) && { serverName: name }),
     };
   }
 
@@ -223,7 +224,7 @@ function* operationsAt(graph: Graph, entry: NodeRef, report: Report) {
     yield { operation, method, wireMethod };
   }
 
-  if (!graph.dialect.extended) {
+  if (!graph.dialect.additionalOperations) {
     return;
   }
 

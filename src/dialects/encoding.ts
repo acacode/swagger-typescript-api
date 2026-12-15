@@ -2,7 +2,6 @@ import { MIMEType } from "node:util";
 
 import * as z from "zod";
 
-import { encodingFields } from "../assets.ts" with { type: "macro" };
 import { isBoolean, isRecord, isString, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
@@ -12,18 +11,15 @@ import {
   mediaType,
 } from "../runtime/fetch.ts";
 import type { FormEncodings, MultipartDescriptor } from "../runtime/fetch.ts";
-import { fields, schemaLayers } from "./positions.ts";
-import type { Position } from "./positions.ts";
+import { encodingDefinitions, fields, schemaLayers } from "./positions.ts";
+import type { Dialect, Position } from "./positions.ts";
 import { evaluateSchema } from "./predicate.ts";
 
 export type Part = MultipartDescriptor["fields"][string];
 
-function encodingRules(definition: ReturnType<typeof encodingFields>) {
-  return { definition, encoding: z.fromJSONSchema(definition) };
-}
-
-const classic = encodingRules(encodingFields());
-const extended = encodingRules(encodingFields(true));
+const validators = new Map<Dialect["encoding"], z.ZodType>(
+  encodingDefinitions.map((schema) => [schema, z.fromJSONSchema(schema)])
+);
 
 export function invalidMultipart(node: NodeRef, message: string): never {
   throw new GenerationError("INPUT_MULTIPART", message, node.location);
@@ -35,7 +31,22 @@ function checkedEncoding(
   kind: "multipart" | "URL-encoded" | "media",
   value = node.value
 ) {
-  const { definition, encoding } = graph.dialect.extended ? extended : classic;
+  if (
+    kind !== "media" &&
+    graph.dialect.positions.mediaTypes.some(
+      ([, target]) => target === "encoding"
+    )
+  ) {
+    return fields(node);
+  }
+
+  const definition = graph.dialect.encoding;
+  const encoding = validators.get(definition);
+
+  if (!encoding) {
+    throw new Error("Missing Encoding Object rules.");
+  }
+
   const result = encoding.safeParse(value);
   const code = kind === "URL-encoded" ? "INPUT_BODY" : "INPUT_MULTIPART";
 
@@ -80,10 +91,7 @@ function encodingSettings(graph: Graph, node: NodeRef) {
 
 // The declaration rules apply even when the media type ignores encoding settings.
 export function checkMediaDeclaration(graph: Graph, { kind, node }: Position) {
-  if (
-    !graph.dialect.extended ||
-    (kind !== "mediaTypes" && kind !== "encoding")
-  ) {
+  if (kind !== "mediaTypes" && kind !== "encoding") {
     return;
   }
 
@@ -183,8 +191,7 @@ export function supportsQueryStyle(
     return true;
   }
 
-  const explode =
-    (graph.dialect.extended && style === "deepObject") || declared;
+  const explode = graph.dialect.ignoreExplode === style || declared;
 
   if (!definedStyle(style, explode)) {
     return false;
@@ -227,7 +234,7 @@ export function supportsQueryStyle(
   }
 
   function checkField(declaration: Raw, target: NodeRef) {
-    if (!graph.dialect.extended || declaration["type"] !== "array") {
+    if (!graph.dialect.form.byItem || declaration["type"] !== "array") {
       return check(declaration);
     }
 
@@ -304,9 +311,7 @@ function formCodec(
   name: string,
   source: NodeRef
 ) {
-  const data = graph.dialect.extended
-    ? fields(source)
-    : checkedEncoding(graph, source, "URL-encoded");
+  const data = checkedEncoding(graph, source, "URL-encoded");
 
   const style = parameterStyle(data);
 
@@ -368,7 +373,7 @@ export function formEncodings(
     const codec = formCodec(graph, schema, name, source);
 
     if (codec !== undefined) {
-      entries.push([name, graph.dialect.extended ? { item: codec } : codec]);
+      entries.push([name, graph.dialect.form.byItem ? { item: codec } : codec]);
     }
   }
 
@@ -519,16 +524,12 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
     return null;
   }
 
-  const data = graph.dialect.extended
-    ? fields(node)
-    : checkedEncoding(graph, node, "multipart");
+  const data = checkedEncoding(graph, node, "multipart");
 
   const { headers, contentType } = data;
   const style = parameterStyle(data);
 
-  const children = graph.dialect.extended
-    ? encodingMode(graph, node)
-    : undefined;
+  const children = encodingMode(graph, node);
 
   if (form && isRecord(headers)) {
     for (const name of Object.keys(headers)) {
@@ -542,10 +543,10 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
   }
 
   const styled =
-    form && graph.dialect.multipartStyles && Object.keys(style).length > 0;
+    form && graph.dialect.form.multipartStyles && Object.keys(style).length > 0;
 
   if (
-    graph.dialect.extended &&
+    Object.hasOwn(graph.dialect.encoding.properties, "encoding") &&
     !styled &&
     isString(contentType) &&
     mediaType(contentType).startsWith("multipart/")
@@ -562,14 +563,14 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
 
   // OAS 3.0 ignores query styles on multipart. In 3.1 explicit style fields win over contentType.
   if (styled) {
-    return { source: node, style, byItem: graph.dialect.extended };
+    return { source: node, style, byItem: graph.dialect.form.byItem };
   }
 
   if (isString(contentType)) {
     return { source: graph.child(node, "contentType"), contentType };
   }
 
-  return graph.dialect.extended ? { source: node } : null;
+  return graph.dialect.form.byItem ? { source: node } : null;
 }
 
 export function encoded(

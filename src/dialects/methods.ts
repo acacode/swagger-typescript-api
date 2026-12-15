@@ -1,14 +1,15 @@
 import { GenerationError } from "../ir.ts";
 import type { Operation } from "../ir.ts";
 import type { Dialect } from "./positions.ts";
-import { methodToken } from "./positions.ts";
 
 export function additionalMethodError(dialect: Dialect, method: string) {
-  if (!methodToken.test(method)) {
+  const rules = dialect.additionalOperations;
+
+  if (!rules || !new RegExp(rules.pattern, "u").test(method)) {
     return "Expected a valid HTTP method token in additionalOperations.";
   }
 
-  if (dialect.methods.some((key) => key.toUpperCase() === method)) {
+  if (rules.reserved.includes(method)) {
     return `Use the ${method.toLowerCase()} field for ${method} instead of additionalOperations.`;
   }
 

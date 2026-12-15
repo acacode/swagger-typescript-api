@@ -21,7 +21,10 @@ export function tagDefinitions(
 ): Readonly<Record<string, TagView>> {
   const source = graph.child(graph.root, "tags");
 
-  if (!graph.dialect.extended || source.value === undefined) {
+  if (
+    !graph.dialect.fields.tag.includes("parent") ||
+    source.value === undefined
+  ) {
     return Object.freeze({});
   }
 

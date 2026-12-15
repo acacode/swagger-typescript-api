@@ -162,7 +162,7 @@ function transformedMethod(op: Operation, method: string, dialect: Dialect) {
     return method.toUpperCase();
   }
 
-  if (!dialect.extended || additionalMethodError(dialect, method) !== null) {
+  if (additionalMethodError(dialect, method) !== null) {
     throw new Error(invalidRoute);
   }
 

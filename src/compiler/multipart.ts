@@ -774,7 +774,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     const projected = new Set<string>();
 
     const needsJson = (type: ReturnType<typeof fieldType>) =>
-      (type === "array" && !graph.dialect.extended) || type === "null";
+      (type === "array" && !graph.dialect.form.byItem) || type === "null";
 
     function field(
       wire: FormWire,
@@ -874,7 +874,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       const properties = formProperties(
         graph,
         layers,
-        !request && graph.dialect.extended ? encodings.keys() : []
+        !request && graph.dialect.form.responses ? encodings.keys() : []
       );
 
       const dynamic = dynamicFields(
@@ -911,7 +911,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     const layers = fixed?.layers ?? declarations;
     const inherited = new Map<string, Part>();
 
-    if (!request && graph.dialect.extended) {
+    if (!request && graph.dialect.form.responses) {
       const compile = (branch: Layer[]) => scope(branch, rootWire, inherited);
 
       const descriptor = responseForm(graph, declarations, compile, () =>

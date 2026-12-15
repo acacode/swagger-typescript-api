@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import { generateApi } from "../../../src/index.ts";
 import type { JsonValue } from "../../../src/ir.ts";
+import openapi31 from "../../../vendor/openapi/3.1.json" with { type: "json" };
 import openapi32 from "../../../vendor/openapi/3.2.json" with { type: "json" };
 import { consumerDiagnostics } from "../../consumer.ts";
 import { listen } from "../../http.ts";
@@ -19,26 +20,52 @@ const events = (content: JsonValue) =>
   });
 
 describe("OpenAPI 3.2 document positions", () => {
-  it("selects the schema's fixed methods, locations and styles by minor version", async () => {
-    const { graph } = await read(document({ openapi }));
-    const { $defs: defs } = openapi32;
+  it.each([
+    ["3.1.2", openapi31],
+    ["3.2.1", openapi32],
+  ] as const)(
+    "matches the published operation and media rules for %s",
+    async (version, schema) => {
+      const { $defs: defs } = schema;
+      const { graph } = await read(document({ openapi: version }));
+      const { dialect } = graph;
+      const path = defs["path-item"].properties;
 
-    const methods = Object.entries(defs["path-item"].properties)
-      .filter(([, rule]) => "$ref" in rule && rule.$ref === "#/$defs/operation")
-      .map(([method]) => method);
+      const methods = Object.entries(path).flatMap(([name, rule]) =>
+        "$ref" in rule && rule.$ref === "#/$defs/operation" ? [name] : []
+      );
 
+      expect(dialect).toMatchObject({
+        methods,
+        parameterLocations: defs.parameter.properties.in.enum,
+        sections: Object.keys(defs.components.properties).filter(
+          (key) => key !== "examples"
+        ),
+      });
+      expect(dialect.additionalOperations?.reserved).toStrictEqual(
+        "additionalOperations" in path
+          ? path.additionalOperations.propertyNames.not.enum
+          : undefined
+      );
+      expect(Object.keys(defs.responses.patternProperties)).toStrictEqual([
+        dialect.statusPattern,
+      ]);
+      expect(Object.keys(dialect.encoding.properties)).toStrictEqual(
+        Object.keys(defs.encoding.properties)
+      );
+    }
+  );
+
+  it("uses one profile for all patch releases of a minor version", async () => {
+    const current = await read(document({ openapi }));
     const previous = await read(document({ openapi: "3.2.0" }));
-
-    expect(graph.dialect).toMatchObject({
-      methods,
-      parameterLocations: defs.parameter.properties.in.enum,
-      parameterStyles: { cookie: ["form", "cookie"] },
-      sections: Object.keys(defs.components.properties).filter(
-        (key) => key !== "examples"
-      ),
-    });
-    expect(Object.isFrozen(graph.dialect)).toBeTruthy();
-    expect(previous.graph.dialect).toBe(graph.dialect);
+    const { dialect } = current.graph;
+    const serialised = JSON.stringify(dialect);
+    expect(previous.graph.dialect).toBe(dialect);
+    expect(Object.isFrozen(dialect)).toBeTruthy();
+    expect(Object.isFrozen(dialect.encoding.properties)).toBeTruthy();
+    expect(JSON.parse(serialised)).toStrictEqual(dialect);
+    expect(dialect.parameterStyles["cookie"]).toStrictEqual(["form", "cookie"]);
   });
 
   it("uses chained Media Type references in parameters, requests and responses", async () => {

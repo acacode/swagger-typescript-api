@@ -134,7 +134,7 @@ export function schemaResources(
     const uri = id === undefined ? base : absolute(id, base, source);
     const physical = retrieved(uri);
 
-    if (graph.dialect.extended && physical && physical.id !== node.id) {
+    if (graph.dialect.documentId && physical && physical.id !== node.id) {
       throw new GenerationError(
         "REF_AMBIGUOUS",
         "A different resource was retrieved at this URI.",
@@ -166,7 +166,7 @@ export function schemaResources(
     const schema = kind === "schemas" ? fields(node) : {};
 
     const identity =
-      kind === "root" && graph.dialect.extended ? "$self" : undefined;
+      kind === "root" ? (graph.dialect.documentId ?? undefined) : undefined;
 
     const scope = scopeFor(node, parent, kind === "schemas" ? "$id" : identity);
     scopes.set(key, scope);
@@ -282,7 +282,7 @@ export function schemaResources(
     const { source, section, mapping } = edge;
 
     // Only a Schema Object's own references inherit an embedded $id.
-    const document = graph.dialect.extended
+    const document = graph.dialect.documentId
       ? resources.get(resourceUri(node))
       : undefined;
 
