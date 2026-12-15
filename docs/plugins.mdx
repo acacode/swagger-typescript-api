@@ -70,9 +70,7 @@ const byParent = {
   transformOperation(operation) {
     const [tag] = operation.tags;
     const parent = tag && operation.tagDefinitions[tag]?.parent;
-    return parent
-      ? { tags: [parent, ...operation.tags] }
-      : {};
+    return parent ? { tags: [parent, ...operation.tags] } : {};
   },
 } satisfies Plugin;
 ```
