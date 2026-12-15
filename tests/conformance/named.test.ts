@@ -454,6 +454,10 @@ describe("Encoding by name", () => {
         { enum: [["a"], "b"] },
         { type, items: { const: "a" } },
         { type: ["array", "object"], const: [["a"]], items: text },
+        { type, const: [[]] },
+        { type, enum: [[{}]] },
+        { type, items: { const: [] } },
+        { type, items: { enum: [{}] } },
         { const: [["a"], "b"] },
         { const: [{ key: ["a"] }] },
       ]) {
@@ -474,6 +478,57 @@ describe("Encoding by name", () => {
           });
         }
       }
+    }
+  );
+
+  it.each(["Form", "Query"] as const)(
+    "omits an empty optional %s field but preserves array cardinality",
+    async (target) => {
+      const encoding = { style: "pipeDelimited", explode: false };
+      const emptyFields = [{}, []];
+
+      function optional(declaration: Raw) {
+        const media = field(declaration, encoding);
+
+        return operation(target, {
+          ...media,
+          schema: {
+            type: "object",
+            required: ["keep"],
+            properties: { ...media.schema.properties, keep: text },
+          },
+        });
+      }
+
+      const send = await transport("3.2.1", [
+        optional({ type: "object", const: {} }),
+        optional({ type: "array", enum: [[]] }),
+        optional(rows),
+      ]);
+
+      function input(v: JsonValue) {
+        const payload = { keep: "one", v };
+
+        return target === "Form" ? { body: payload } : { query: payload };
+      }
+
+      for (const [index, value] of emptyFields.entries()) {
+        const { request } = await send(index, input(value));
+        assert.isDefined(request);
+        expect(
+          target === "Form"
+            ? await request.text()
+            : new URL(request.url).search.slice(1)
+        ).toBe("keep=one");
+      }
+
+      const refused = await send(
+        2,
+        input([["first"], [], ["last"]]),
+        "Expected one field named v per item"
+      );
+
+      expect(refused.hooks).toBe("");
     }
   );
 
