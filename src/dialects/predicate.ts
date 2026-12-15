@@ -153,6 +153,7 @@ export const jsonKeywords = [
   "patternProperties",
   "unevaluatedProperties",
   "additionalProperties",
+  "dependentRequired",
   "dependentSchemas",
   "propertyNames",
   "required",
@@ -160,6 +161,9 @@ export const jsonKeywords = [
   "maxProperties",
   "items",
   "prefixItems",
+  "uniqueItems",
+  "contains",
+  "unevaluatedItems",
   "minItems",
   "maxItems",
   "minimum",
@@ -177,10 +181,6 @@ const assertionKeywords = [
   "minLength",
   "maxLength",
   "pattern",
-  "dependentRequired",
-  "uniqueItems",
-  "contains",
-  "unevaluatedItems",
 ];
 
 // JSON Schema Core §10.2.2. Only an adjacent if can activate a branch.
