@@ -1390,6 +1390,58 @@ function validationCost(depth: number, cachedValidator: z.ZodMiniType | null) {
   );
 }
 
+// Snapshot each field on first use. Open objects can have undeclared getters
+// that validation should never invoke. Share reads across aliases and branches.
+function modelInput(
+  value: DecodedBody["data"],
+  snapshots: WeakMap<object, object>
+): DecodedBody["data"] {
+  if (!isContainer(value) || value instanceof Blob) {
+    return value;
+  }
+
+  const previous = snapshots.get(value);
+
+  if (previous) {
+    return previous;
+  }
+
+  const copy = Array.isArray(value) ? [] : {};
+
+  if (Array.isArray(value)) {
+    Reflect.set(copy, "length", value.length);
+  }
+
+  snapshots.set(value, copy);
+  const keys = Object.keys(value);
+  checkValidation(activeDepth, keys.length);
+
+  for (const key of keys) {
+    const set = (item: DecodedBody["data"]) => {
+      Object.defineProperty(copy, key, {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: item,
+      });
+    };
+
+    Object.defineProperty(copy, key, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        const item = modelInput(ownValue(value, key), snapshots);
+        set(item);
+
+        return item;
+      },
+      set,
+    });
+  }
+
+  return copy;
+}
+
 /** @public */
 export function boundedSchema(
   schema: z.ZodMiniType,
@@ -1431,14 +1483,15 @@ export function boundedSchema(
 
       checkValidation(activeDepth);
       const start = checks;
-      const parsed = parseValue(schema, value, context);
+      const input = publicModel ? modelInput(value, new WeakMap()) : value;
+      const parsed = parseValue(schema, input, context);
 
       if (context.issues.length) {
         return z.NEVER;
       }
 
       if (publicModel) {
-        return decodedData(value, [parsed]);
+        return decodedData(input, [parsed]);
       }
 
       if (scalar && checks > start && isScalar(parsed)) {
