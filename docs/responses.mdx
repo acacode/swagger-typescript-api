@@ -145,11 +145,13 @@ if (
 }
 ```
 
-Each event has an `event` name (default `"message"`), the latest `id` and a `data` string. The client joins multiple data lines with LF. Parse JSON in `data` explicitly if your application expects it. A valid `retry` is a non-negative safe integer in milliseconds. The client does not reconnect automatically. Breaking out of the loop or aborting the call releases the stream.
+The client joins multiple `data` lines with LF. Parse JSON in `data` explicitly if your application expects it. A record containing only `data: ready` at the start of the stream produces `{ data: "ready" }`. If you want the browser's default event name, use `event.event || "message"`.
+
+A non-empty `id` carries over to later events. An empty `id` clears it. A record that explicitly clears the ID includes `id: ""`. Subsequent events omit `id` until the stream supplies a new value. A valid `retry` is a non-negative safe integer in milliseconds. The client does not reconnect automatically. Breaking out of the loop or aborting the call releases the stream.
 
 ### Earlier versions
 
-Before OpenAPI 3.2, the client interprets `schema` under `text/event-stream` as the type of one event's **data**. Omit it or use `type: string` for text. For JSON events, the client joins the data lines, parses the JSON and validates each value. When upgrading a document, move event validation to `itemSchema` and check any JSON inside `data` in your application.
+Before OpenAPI 3.2, the client supplies the default name `"message"` and an empty ID when neither has been set. It interprets `schema` under `text/event-stream` as the type of one event's **data**. Omit it or use `type: string` for text. For JSON events, the client joins the data lines, parses the JSON and validates each value. When upgrading a document, move event validation to `itemSchema` and check any JSON inside `data` in your application.
 
 Object, array and numeric constraints such as `dependentSchemas`, `minItems` or `minimum` also select JSON decoding. A string constraint such as `maxLength` alone keeps the data as text. For OpenAPI 3.1 conditionals, either possible result can select JSON. With `if: true`, only `then` contributes.
 
