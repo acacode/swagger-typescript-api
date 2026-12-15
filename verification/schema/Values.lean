@@ -19,6 +19,28 @@ def hasType : Kind → Json → Bool
   | .integer, v => (integer v).isSome
   | _, _ => false
 
+inductive Rule where
+  | all | any | one
+
+-- The successful occurrence excludes every other match, even a duplicate.
+def holds {α : Type} (xs : List α) (p : α → Prop) : Rule → Prop
+  | .all => ∀ x ∈ xs, p x
+  | .any => ∃ x ∈ xs, p x
+  | .one => ∃ x before after, xs = before ++ x :: after ∧
+    (∀ a ∈ before, ¬p a) ∧ p x ∧ (∀ b ∈ after, ¬p b)
+
+def combine {α : Type} (xs : List α) (test : α → Bool) : Rule → Bool
+  | .all => xs.all test
+  | .any => xs.any test
+  | .one => xs.countP test == 1
+
+theorem combine_iff {α : Type} (xs : List α) (rule : Rule) (test : α → Bool)
+    (p : α → Prop) (ih : ∀ x, test x = true ↔ p x) :
+    combine xs test rule = true ↔ holds xs p rule := by
+  cases rule <;> simp [combine, holds, List.all_eq_true, List.any_eq_true,
+    List.countP_eq_length_filter, List.length_eq_one_iff, List.filter_eq_cons_iff,
+    List.filter_eq_nil_iff, ih]
+
 inductive Schema where
   | top
   | typed (types : List Kind) (body : Schema)
@@ -26,7 +48,8 @@ inductive Schema where
   | required (key : String)
   | property (key : String) (child : Schema)
   | items (lo hi : Nat) (child : Schema)
-  | both (left right : Schema)
+  | group (rule : Rule) (children : List Schema)
+  | neg (child : Schema)
   | branch (condition yes no : Schema)
 
 -- The interval includes type: integer. The property, required and items
@@ -40,7 +63,10 @@ def satisfies : Schema → Json → Prop
   | .items lo hi s, .arr xs =>
     lo ≤ xs.size ∧ xs.size ≤ hi ∧ ∀ x ∈ xs, satisfies s x
   | .required .., _ | .property .., _ | .items .., _ => True
-  | .both l r, v => satisfies l v ∧ satisfies r v
+  | .group rule xs, v => holds xs.attach (fun x =>
+      have := List.sizeOf_lt_of_mem x.property
+      satisfies x.val v) rule
+  | .neg s, v => ¬satisfies s v
   | .branch c t e, v =>
     (satisfies c v → satisfies t v) ∧ (¬satisfies c v → satisfies e v)
 
@@ -64,12 +90,17 @@ def compile : Schema → Validator
   | .property k s => onObject (fun o => (o.get? k).all (compile s))
   | .items lo hi s => onArray fun xs =>
     decide (lo ≤ xs.size ∧ xs.size ≤ hi) && xs.all (compile s)
-  | .both l r => both (compile l) (compile r)
+  | .group rule xs => fun v => combine xs.attach (fun x =>
+      have := List.sizeOf_lt_of_mem x.property
+      compile x.val v) rule
+  | .neg s => fun v => !compile s v
   | .branch c t e => fun v => if compile c v then compile t v else compile e v
 
 theorem compile_iff (s : Schema) (v : Json) :
     compile s v = true ↔ satisfies s v := by
-  induction s generalizing v with
+  induction s using Schema.rec
+    (motive_2 := fun xs => ∀ t ∈ xs, ∀ x, compile t x = true ↔ satisfies t x)
+    generalizing v with
   | top => simp [compile, satisfies]
   | typed types s ih => simp [compile, both, List.any_eq_true, ih, satisfies]
   | interval lo hi => simp [compile, Option.any_eq_true, satisfies]
@@ -80,7 +111,15 @@ theorem compile_iff (s : Schema) (v : Json) :
   | items lo hi s ih =>
     cases v <;> simp [compile, onArray, satisfies, -Array.all_eq_true,
       Array.all_eq_true', ih, and_assoc]
-  | both l r hl hr => simp [compile, both, hl, hr, satisfies]
+  | group rule xs ih =>
+    rw [compile, satisfies]
+    exact combine_iff _ _ _ _ (fun x => ih x.val x.property v)
+  | neg s ih => simp [compile, satisfies, ← ih]
+  | nil t ht _ => cases ht
+  | cons x xs hx ih t ht v =>
+    rcases List.mem_cons.mp ht with rfl | h
+    · exact hx v
+    · exact ih t h v
   | branch c t e hc ht he =>
     simp only [compile, satisfies, ← hc, ← ht, ← he]
     split <;> simp_all
@@ -106,6 +145,11 @@ def typeName : Kind → Json
   | .integer => .str "integer"
   | .null => .str "null"
 
+def keyword : Rule → String
+  | .all => "allOf"
+  | .any => "anyOf"
+  | .one => "oneOf"
+
 def document : Schema → Json
   | .top => Json.mkObj []
   | .typed [] _ => .bool false
@@ -122,26 +166,37 @@ def document : Schema → Json
   | .property k s => Json.mkObj [("properties", Json.mkObj [(k, document s)])]
   | .items lo hi s =>
     Json.mkObj [("minItems", toJson lo), ("maxItems", toJson hi), ("items", document s)]
-  | .both l r => Json.mkObj [("allOf", .arr #[document l, document r])]
+  | .group rule xs => Json.mkObj [(keyword rule, toJson (xs.map document))]
+  | .neg s => Json.mkObj [("not", document s)]
   | .branch c t e => Json.mkObj [("if", document c), ("then", document t), ("else", document e)]
 
 def schemas : List Schema :=
   let interval := Schema.interval (-1) 1
   let x := Schema.property "x" interval
   let required := Schema.required "x"
-  let nullable := Schema.both (.typed [.object, .null] x) required
-  let numeric := Schema.both required (.typed [.object, .integer] x)
+  let boolean := Schema.typed [.boolean] .top
+  let nullable := Schema.group .all [.typed [.object, .null] x, required]
+  let numeric := Schema.group .all [required, .typed [.object, .integer] x]
   let row := Schema.typed [.object] nullable
-  let rows := Schema.typed [.array] (.items 1 2 row)
-  let fallback := Schema.both (.required "y") (.property "y" (.typed [.boolean] .top))
+  let arrayOf := fun s => Schema.typed [.array] (.items 1 2 s)
+  let rows := arrayOf row
+  let fallback := Schema.group .all [.required "y", .property "y" boolean]
+  let conditional := Schema.typed [.object] (.branch required x fallback)
   let payload := fun s =>
-    Schema.typed [.object] (.both (.required "payload") (.property "payload" s))
-  [ interval, required, x, .both x required,
-    .items 1 2 interval, .typed [.array] (.items 1 2 interval),
+    Schema.typed [.object] (.group .all [.required "payload", .property "payload" s])
+  let overlaps := [interval, .interval 0 2, .interval 1 3]
+  let repeated := Schema.group .one [interval, boolean, interval]
+  [ interval, required, x, .group .all [x, required],
+    .items 1 2 interval, arrayOf interval,
     nullable, row, numeric, .typed [.object] numeric,
-    .typed [.object] (.both x (.property "y" (.typed [.string] .top))),
-    .typed [.object] (.branch required x fallback),
-    rows, payload (.typed [.object] numeric), payload rows ]
+    .typed [.object] (.group .all [x, .property "y" (.typed [.string] .top)]),
+    conditional, rows, payload (.typed [.object] numeric), payload rows,
+    .group .any overlaps, .group .one overlaps, repeated,
+    .typed [.object] (.group .all [required, x, .neg (.required "y")]),
+    .neg (.group .any [row, rows, conditional]),
+    .group .one [arrayOf interval, rows, arrayOf interval],
+    arrayOf repeated, payload (.group .one [conditional, conditional, rows]),
+    .typed [.object] (.branch required (.property "x" repeated) fallback) ]
 
 def values : List Json :=
   let atoms : List Json :=
