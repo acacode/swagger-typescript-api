@@ -26,7 +26,10 @@ export const follow = (graph: Graph, entry: NodeRef, section: string) => {
   let node = entry;
   let local: Raw | undefined;
   let summary: string | undefined;
-  const response = section === "responses" && graph.dialect.extended;
+
+  const response =
+    section === "responses" &&
+    graph.dialect.fields.response.includes("summary");
 
   for (;;) {
     const data = fields(node);
@@ -56,7 +59,7 @@ export function mediaEntry(
   entry: NodeRef,
   usage: "body" | "parameter"
 ) {
-  if (!graph.dialect.extended) {
+  if (!graph.dialect.sections.includes("mediaTypes")) {
     return entry;
   }
 
@@ -315,7 +318,9 @@ const sequenceFormats = new Map<string, Media["sequence"]>([
 ]);
 
 function sequenceFields(graph: Graph, entry: NodeRef, mime: string) {
-  if (!graph.dialect.extended) {
+  if (
+    !graph.dialect.positions.mediaTypes.some(([key]) => key === "itemSchema")
+  ) {
     return {};
   }
 
@@ -382,7 +387,12 @@ const contentOf = (graph: Graph, node: NodeRef, request = false) => {
     const schema = graph.child(entry, "schema");
     const mime = mediaType(type);
 
-    if (graph.dialect.extended && mime.startsWith("multipart/")) {
+    if (
+      graph.dialect.positions.mediaTypes.some(
+        ([key]) => key === "itemEncoding"
+      ) &&
+      mime.startsWith("multipart/")
+    ) {
       return multipartContent(graph, entry, type, request);
     }
 
@@ -415,7 +425,7 @@ const contentOf = (graph: Graph, node: NodeRef, request = false) => {
 
       if (request && encoding.value !== undefined) {
         item.urlEncoded = formEncodings(graph, encoding, schema);
-      } else if (!request && graph.dialect.extended && item.schema) {
+      } else if (!request && graph.dialect.form.responses && item.schema) {
         item.encoding = encoding;
       }
     }

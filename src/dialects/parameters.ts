@@ -139,8 +139,8 @@ function checkDeclaration(graph: Graph, node: NodeRef, report: Report) {
   }
 
   if (
-    graph.dialect.extended &&
     location === "cookie" &&
+    isParameterStyle(graph, location, "cookie") &&
     data["explode"] === false
   ) {
     throw new GenerationError(
@@ -202,14 +202,15 @@ function checkParameterFields(
       invalid(`Cannot use ${key} with parameter content.`);
     }
 
-    const formCookie = location === "cookie" && data["style"] !== "cookie";
+    const reserved = graph.dialect.allowReserved[location];
 
-    const reserved =
-      graph.dialect.extended && (location === "path" || formCookie);
-
-    if (key === "allowReserved" && location !== "query" && !reserved) {
+    if (
+      key === "allowReserved" &&
+      reserved !== true &&
+      reserved !== (data["style"] ?? "form")
+    ) {
       invalid(
-        graph.dialect.extended
+        graph.dialect.allowReserved["path"] === true
           ? "allowReserved requires a path, query or form-style cookie parameter."
           : `${key} is only valid on query parameters.`
       );
@@ -306,8 +307,10 @@ function parameterContent(
   return {
     in: location,
     schema,
-    ...(graph.dialect.extended &&
-      location === "cookie" && { cookieStyle: "cookie" as const }),
+    ...(location === "cookie" &&
+      isParameterStyle(graph, location, "cookie") && {
+        cookieStyle: "cookie" as const,
+      }),
     ...(isJsonMediaType(type)
       ? { encoding: "json" as const }
       : { textContent: true }),
@@ -346,7 +349,7 @@ const parameterValue = (
       );
     }
 
-    if (location === "cookie" && graph.dialect.extended) {
+    if (location === "cookie" && isParameterStyle(graph, location, "cookie")) {
       return {
         in: location,
         schema,
@@ -562,7 +565,7 @@ const merged = (
 
       if (
         overridden &&
-        graph.dialect.extended &&
+        graph.dialect.declarations === "strict" &&
         isParameterLocation(graph, location)
       ) {
         parameterValue(graph, overridden.node, location);
@@ -573,7 +576,7 @@ const merged = (
     }
   }
 
-  if (graph.dialect.extended) {
+  if (isParameterLocation(graph, "querystring")) {
     checkQueryLocations(result.values());
   }
 

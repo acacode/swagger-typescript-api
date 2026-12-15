@@ -8,8 +8,10 @@ import unevaluated from "../vendor/json-schema/unevaluated.json" with { type: "j
 import swagger from "../vendor/openapi/2.0.json" with { type: "json" };
 import openapi30 from "../vendor/openapi/3.0.json" with { type: "json" };
 import dialect31 from "../vendor/openapi/3.1-dialect.json" with { type: "json" };
+import meta31 from "../vendor/openapi/3.1-meta.json" with { type: "json" };
 import openapi31 from "../vendor/openapi/3.1.json" with { type: "json" };
 import dialect32 from "../vendor/openapi/3.2-dialect.json" with { type: "json" };
+import meta32 from "../vendor/openapi/3.2-meta.json" with { type: "json" };
 import openapi32 from "../vendor/openapi/3.2.json" with { type: "json" };
 import { isRecord, isString } from "./input/values.ts";
 import type { Raw } from "./ir.ts";
@@ -26,7 +28,9 @@ function operationNames(properties: Record<string, Raw>, target: string) {
   return methods;
 }
 
-type Definitions = typeof openapi31.$defs | typeof openapi32.$defs;
+type DocumentSchema = typeof openapi31 | typeof openapi32;
+
+type Definitions = DocumentSchema["$defs"];
 
 export type Section = Exclude<
   keyof typeof openapi32.$defs.components.properties,
@@ -39,7 +43,38 @@ type Mode = "one" | "many" | "list";
 
 type Child = [key: string, kind: Target, mode: Mode];
 
-function syntax(defs: Definitions) {
+// Import only field types and enumerations. Applying defaults would lose the distinction
+// between an omitted multipart style and an explicit one.
+function encodingFields(defs: Definitions) {
+  const entries = Object.entries(defs.encoding.properties).map(
+    ([key, field]) => {
+      if ("enum" in field) {
+        return [key, field] as const;
+      }
+
+      const type = "$ref" in field ? "object" : field.type;
+
+      if (
+        type !== "string" &&
+        type !== "boolean" &&
+        type !== "object" &&
+        type !== "array"
+      ) {
+        throw new Error(`Unexpected Encoding Object field ${key}`);
+      }
+
+      return [key, { type }] as const;
+    }
+  );
+
+  return {
+    type: "object",
+    properties: Object.fromEntries<(typeof entries)[number][1]>(entries),
+  } as const;
+}
+
+function syntax(document: DocumentSchema, meta: typeof meta31 | typeof meta32) {
+  const { $defs: defs } = document;
   const components = defs.components.properties;
 
   const sections = Object.keys(components).filter(
@@ -71,6 +106,9 @@ function syntax(defs: Definitions) {
 
   if ("parameters" in defs) {
     targets.set("#/$defs/parameters", ["parameters", "list"]);
+  }
+
+  if ("encoding" in defs.encoding.properties) {
     targets.set("#/$defs/encoding", ["encoding", "one"]);
   }
 
@@ -163,11 +201,36 @@ function syntax(defs: Definitions) {
     return [location, "enum" in style ? [...style.enum] : [style.const]];
   });
 
+  const allowReserved = Object.fromEntries(
+    styles.flatMap<readonly [string, true | string]>(({ if: when, then }) => {
+      const location = when.properties.in.const;
+
+      if ("allowReserved" in then.properties) {
+        return [[location, true] as const];
+      }
+
+      return "then" in then && "allowReserved" in then.then.properties
+        ? [[location, then.if.properties.style.const] as const]
+        : [];
+    })
+  );
+
   const [statusPattern, other] = Object.keys(defs.responses.patternProperties);
 
   if (statusPattern === undefined || other !== undefined) {
     throw new Error("Expected one response status pattern");
   }
+
+  const path = defs["path-item"].properties;
+  const methods = operationNames(path, "#/$defs/operation");
+
+  const additionalOperations =
+    "additionalOperations" in path && "token" in defs
+      ? {
+          pattern: defs.token.pattern,
+          reserved: path.additionalOperations.propertyNames.not.enum,
+        }
+      : null;
 
   return {
     sections,
@@ -175,7 +238,18 @@ function syntax(defs: Definitions) {
     statusPattern,
     parameterLocations: defs.parameter.properties.in.enum,
     parameterStyles: Object.fromEntries(parameterStyles),
-    methods: operationNames(defs["path-item"].properties, "#/$defs/operation"),
+    allowReserved,
+    methods,
+    operationKeys: methods,
+    additionalOperations,
+    documentId: "$self" in document.properties ? ("$self" as const) : null,
+    fields: {
+      tag: Object.keys(defs.tag.properties),
+      server: Object.keys(defs.server.properties),
+      response: Object.keys(defs.response.properties),
+      discriminator: Object.keys(meta.$defs.discriminator.properties),
+    },
+    encoding: encodingFields(defs),
   };
 }
 
@@ -195,7 +269,6 @@ export function dialectTables() {
       dialect32.$id,
     ],
     anchorPattern: core.$defs.anchorString.pattern,
-    methodPattern: openapi32.$defs.token.pattern,
     swaggerMethods: operationNames(
       swagger.definitions.pathItem.properties,
       "#/definitions/operation"
@@ -204,41 +277,9 @@ export function dialectTables() {
       openapi30.definitions.PathItem.properties,
       "#/definitions/Operation"
     ),
-    classic: syntax(openapi31.$defs),
-    extended: syntax(openapi32.$defs),
+    openapi31: syntax(openapi31, meta31),
+    openapi32: syntax(openapi32, meta32),
   };
-}
-
-// Import only field types and enumerations. Applying defaults would lose the distinction
-// between an omitted multipart style and an explicit one.
-export function encodingFields(extended = false) {
-  const defs = extended ? openapi32.$defs : openapi31.$defs;
-
-  const entries = Object.entries(defs.encoding.properties).map(
-    ([key, field]) => {
-      if ("enum" in field) {
-        return [key, field] as const;
-      }
-
-      const type = "$ref" in field ? "object" : field.type;
-
-      if (
-        type !== "string" &&
-        type !== "boolean" &&
-        type !== "object" &&
-        type !== "array"
-      ) {
-        throw new Error(`Unexpected Encoding Object field ${key}`);
-      }
-
-      return [key, { type }] as const;
-    }
-  );
-
-  return {
-    type: "object",
-    properties: Object.fromEntries<(typeof entries)[number][1]>(entries),
-  } as const;
 }
 
 export function packageVersion(): string {

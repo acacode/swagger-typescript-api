@@ -9,14 +9,13 @@ export const fields = (node: NodeRef): Raw =>
   isRecord(node.value) ? node.value : {};
 
 const {
-  classic,
-  extended,
+  openapi31,
+  openapi32,
   draft2020,
   schemaDialects,
   swaggerMethods,
   openapi30Methods,
   anchorPattern,
-  methodPattern,
 } = dialectTables();
 
 type Immutable<T> = { readonly [K in keyof T]: Immutable<T[K]> };
@@ -33,42 +32,61 @@ function freeze<T extends JsonValue>(value: T): Immutable<T> {
   return value;
 }
 
-type Version = "2.0" | "3.0" | "3.1" | "3.2";
+// Fixed fields come from the published schemas. Keep prose and compatibility
+// choices here so they can change independently of the document syntax.
+const legacy = {
+  ...openapi31,
+  jsonSchema2020: false,
+  referenceDescriptions: false,
+  declarations: "compatible" as const,
+  security: "names" as const,
+  ignoreExplode: null,
+  form: { multipartStyles: false, byItem: false, responses: false },
+};
 
-function profile(
-  version: Version,
-  syntax: typeof classic,
-  methods = syntax.methods
-) {
-  const swagger = version === "2.0";
-  const modern = version === "3.1" || version === "3.2";
+const swaggerProfile = freeze({
+  ...legacy,
+  version: "2.0",
+  swagger: true,
+  // Continue to recognise TRACE and issue the legacy diagnostic.
+  methods: swaggerMethods,
+  parameterLocations: legacy.parameterLocations.filter(
+    (key) => key !== "cookie"
+  ),
+});
 
-  return freeze({
-    ...syntax,
-    version,
-    swagger,
-    jsonSchema2020: modern,
-    referenceDescriptions: modern,
-    multipartStyles: modern,
-    extended: version === "3.2",
-    methods,
-    // Keep accepting TRACE in Swagger, with the existing legacy diagnostic.
-    operationKeys: syntax.methods,
-    parameterLocations: syntax.parameterLocations.filter(
-      (key) => !swagger || key !== "cookie"
-    ),
-  });
-}
+const modern = {
+  swagger: false,
+  jsonSchema2020: true,
+  referenceDescriptions: true,
+};
 
-export type Dialect = ReturnType<typeof profile>;
-
-const swaggerProfile = profile("2.0", classic, swaggerMethods);
-
-const openApiProfiles = [
-  profile("3.0", classic, openapi30Methods),
-  profile("3.1", classic),
-  profile("3.2", extended),
+const profiles = [
+  { ...legacy, version: "3.0", swagger: false, methods: openapi30Methods },
+  {
+    ...legacy,
+    ...modern,
+    version: "3.1",
+    form: { ...legacy.form, multipartStyles: true },
+  },
+  {
+    ...openapi32,
+    ...modern,
+    version: "3.2",
+    declarations: "strict" as const,
+    security: "references" as const,
+    ignoreExplode: "deepObject",
+    form: { multipartStyles: true, byItem: true, responses: true },
+  },
 ];
+
+const openApiProfiles = freeze(profiles);
+
+export const encodingDefinitions = [
+  ...new Set(profiles.map(({ encoding }) => encoding)),
+];
+
+export type Dialect = typeof swaggerProfile | (typeof openApiProfiles)[number];
 
 export const isParameterLocation = (
   graph: Graph,
@@ -84,14 +102,10 @@ export const isParameterStyle = (
   isString(value) &&
   graph.dialect.parameterStyles[location]?.includes(value) === true;
 
-export const methodToken = new RegExp(methodPattern, "u");
-const classicStatus = new RegExp(classic.statusPattern, "u");
-const extendedStatus = new RegExp(extended.statusPattern, "u");
 export const schemaAnchor = new RegExp(anchorPattern, "u");
 
 export const isResponseKey = (graph: Graph, key: string) =>
-  key === "default" ||
-  (graph.dialect.extended ? extendedStatus : classicStatus).test(key);
+  key === "default" || new RegExp(graph.dialect.statusPattern, "u").test(key);
 
 export const supportsMethod = (graph: Graph, method: string) =>
   graph.dialect.methods.includes(method);
@@ -121,10 +135,10 @@ const openApiVersion = /^(?<version>3\.\d+)(?:\.\d+)?$/u;
 export const dialectOf = (root: NodeRef): Graph["dialect"] => {
   const { openapi, components, swagger, definitions } = fields(root);
 
-  const modern = openapi !== undefined || components !== undefined;
-  const legacy = swagger !== undefined || definitions !== undefined;
+  const hasOpenApi = openapi !== undefined || components !== undefined;
+  const hasSwagger = swagger !== undefined || definitions !== undefined;
 
-  if (modern && legacy) {
+  if (hasOpenApi && hasSwagger) {
     throw new GenerationError(
       "INPUT_MIXED",
       "The document mixes Swagger and OpenAPI sections.",
@@ -266,7 +280,7 @@ function* children(
     }
 
     const tuple =
-      !graph.dialect.extended &&
+      graph.dialect.declarations === "compatible" &&
       kind === "schemas" &&
       key === "items" &&
       Array.isArray(value);
@@ -279,7 +293,7 @@ function* children(
   }
 }
 
-const { positions } = classic;
+const { positions } = openapi31;
 
 const alternatives = positions.schemas.filter(([key]) =>
   ["allOf", "anyOf", "oneOf"].includes(key)
@@ -484,7 +498,7 @@ export function* scan(
       addMapping(graph.child(mapping, key));
     }
 
-    if (graph.dialect.extended) {
+    if (graph.dialect.fields.discriminator.includes("defaultMapping")) {
       addMapping(graph.child(discriminator, "defaultMapping"));
     }
   }
