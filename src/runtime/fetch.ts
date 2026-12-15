@@ -59,6 +59,10 @@ export type FormEncodings = Readonly<
 type Part = Readonly<{
   kind: "string" | "number" | "boolean" | "json" | "binary" | "multipart";
   nested?: MultipartDescriptor | MultipartSequence;
+  headers?: readonly (
+    | { name: string; value: string }
+    | { name: string; required: boolean; index: number }
+  )[];
   name?: string;
   deferred?: boolean;
   unsupported?: boolean;
@@ -104,6 +108,11 @@ type MultipartParser = (
   }
 ) => AsyncIterable<ParsedPart>;
 
+interface MultipartReader<Parser = MultipartParser, Validator = z.ZodMiniType> {
+  parse: Parser;
+  headerValidators?: readonly { validator?: Validator }[];
+}
+
 interface MediaValidation<Validator> {
   validator?: Validator;
   itemValidator?: Validator;
@@ -137,8 +146,8 @@ export interface OperationDescriptor<
       type: string;
       binary?: boolean;
       events?: "text" | "json";
-      form?: MultipartDescriptor & { parse: Parser };
-      ordered?: MultipartSequence & { parse: Parser };
+      form?: MultipartDescriptor & MultipartReader<Parser, Validator>;
+      ordered?: MultipartSequence & MultipartReader<Parser, Validator>;
     })[];
   }[];
 }
@@ -3574,6 +3583,18 @@ function mimeValue(part: Part, value: WireField[1], label: string) {
   };
 }
 
+function partHeaderLines(part: Part) {
+  let result = "";
+
+  for (const header of part.headers ?? []) {
+    if ("value" in header) {
+      result += `${header.name}: ${header.value}\r\n`;
+    }
+  }
+
+  return result;
+}
+
 function writeMessage(
   descriptor: MultipartSequence | MultipartDescriptor,
   body: RequestInput["body"],
@@ -3621,7 +3642,11 @@ function writeMessage(
     const wire = name === undefined ? encoded.value : { [name]: encoded.value };
     validateInput(itemValidator?.safeParse(wire), label);
     projected.push(wire);
-    message.append(encoded.body, encoded.type, disposition);
+    message.append(
+      encoded.body,
+      encoded.type,
+      disposition + partHeaderLines(part)
+    );
   }
 
   return { ...message.finish(), value: projected };
@@ -4312,23 +4337,46 @@ function orderedField(
   return { name: null, field, filename: orderedHeaders(part, field) };
 }
 
+function validatePartHeaders(
+  part: ParsedPart,
+  field: Part | undefined,
+  reader: MultipartReader
+) {
+  for (const header of field?.headers ?? []) {
+    if ("index" in header) {
+      const value = part.headers[header.name];
+
+      if (value === undefined) {
+        if (header.required) {
+          throw new TypeError(`Missing multipart header ${header.name}`);
+        }
+
+        continue;
+      }
+
+      reader.headerValidators?.[header.index]?.validator?.parse(value);
+    }
+  }
+}
+
 async function* decodedParts(
   response: Response,
   descriptor: MultipartDescriptor | MultipartSequence,
-  parse: MultipartParser
+  reader: MultipartReader
 ): AsyncGenerator<DecodedPart> {
   let index = 0;
   const ordered = "prefix" in descriptor;
 
   for await (const part of multipartParts(
     response,
-    parse,
+    reader.parse,
     ordered ? partMedia : multipartHeader
   )) {
     const { name, field, filename } = ordered
       ? orderedField(part, descriptor, index)
       : namedField(part, descriptor);
 
+    validatePartHeaders(part, field, reader);
     const type = part.headers["content-type"] ?? plainText;
     const parameters = multipartParameters(type, partMedia);
 
@@ -4352,7 +4400,7 @@ async function* decodedParts(
       });
 
       value = await collectMultipart(
-        decodedParts(source, nested, parse),
+        decodedParts(source, nested, reader),
         "prefix" in nested
       );
     } else {
@@ -4374,7 +4422,7 @@ async function* decodedParts(
 
 function multipartStream(
   response: Response,
-  descriptor: MultipartSequence & { parse: MultipartParser },
+  descriptor: MultipartSequence & MultipartReader,
   bounded: boolean,
   signal?: AbortSignal
 ) {
@@ -4409,7 +4457,7 @@ function multipartStream(
       for await (const { value } of decodedParts(
         source,
         descriptor,
-        descriptor.parse
+        descriptor
       )) {
         signal?.throwIfAborted();
 
@@ -4500,7 +4548,7 @@ async function decodeBody(
     try {
       data = media.form
         ? await collectMultipart(
-            decodedParts(source, media.form, media.form.parse),
+            decodedParts(source, media.form, media.form),
             false
           )
         : await source.formData();

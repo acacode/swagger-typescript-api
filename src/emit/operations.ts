@@ -80,6 +80,10 @@ function payload(
     media.itemSchema &&
     compiler.type(media.itemSchema, direction, `${hint}Item`, media);
 
+  for (const header of compiler.multipartHeaders.get(media) ?? []) {
+    compiler.type(header, direction, `${hint}PartHeader`);
+  }
+
   const multipart = compiler.multipartDescriptors.get(media);
   const ordered = multipart !== undefined && "prefix" in multipart;
 
@@ -343,7 +347,7 @@ function operationDescriptor(
   lookup: ValidatorLookup,
   op: Operation,
   method: string,
-  multipartDescriptors: SchemaCompiler["multipartDescriptors"]
+  { multipartDescriptors, multipartHeaders }: SchemaCompiler
 ) {
   const validation = (site: ValidationSite, direction: Direction) => {
     const validator = lookup(site, direction);
@@ -401,9 +405,16 @@ function operationDescriptor(
         const { type, binary, events } = media;
         const form = multipartDescriptors.get(media);
 
+        const schemas = multipartHeaders.get(media);
+
+        const headerValidators = schemas?.map((schema) =>
+          validation(schema, "output")
+        );
+
         const parsed = form && {
           ...form,
           parse: new RuntimeRef("parseMultipartStream"),
+          ...(headerValidators && { headerValidators }),
         };
 
         return {
@@ -452,7 +463,7 @@ export function compileOperation(
     method,
     comment: `/** ${commentText(docs)} */\n`,
     descriptor: (lookup: ValidatorLookup) =>
-      operationDescriptor(lookup, op, method, compiler.multipartDescriptors),
+      operationDescriptor(lookup, op, method, compiler),
     required:
       op.parameters.some((p) => p.required) || op.body?.required === true,
     declarations(inputName: string, resultName: string) {

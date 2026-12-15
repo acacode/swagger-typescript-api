@@ -2,10 +2,11 @@ import * as ts from "typescript/ast";
 
 import type { GeneratedFile } from "../api/contracts.ts";
 import { proposeName } from "../api/plugins.ts";
+import { scalarLiteral } from "../compiler/emit.ts";
 import { createCompiler } from "../compiler/index.ts";
 import { allocate } from "../compiler/names.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
-import { isBoolean, isString } from "../input/values.ts";
+import { isBoolean, isNumber, isString } from "../input/values.ts";
 import type { ApiModel, Options, Report } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import { groupOperations } from "./names.ts";
@@ -17,6 +18,7 @@ const { print } = compilerApi;
 type Metadata =
   | RuntimeRef
   | string
+  | number
   | boolean
   | readonly Metadata[]
   | { readonly [name: string]: Metadata | undefined };
@@ -37,8 +39,8 @@ const literal = (value: Metadata): ts.Expression => {
     return value ? f.createTrue() : f.createFalse();
   }
 
-  if (isString(value)) {
-    return f.createStringLiteral(value);
+  if (isString(value) || isNumber(value)) {
+    return scalarLiteral(value);
   }
 
   if (Array.isArray(value)) {

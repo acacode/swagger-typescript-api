@@ -432,7 +432,7 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
     ? encodingMode(graph, node)
     : undefined;
 
-  if (isRecord(headers)) {
+  if (form && isRecord(headers)) {
     for (const name of Object.keys(headers)) {
       if (name.toLowerCase() !== "content-type") {
         invalidMultipart(

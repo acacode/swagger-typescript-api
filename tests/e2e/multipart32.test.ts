@@ -49,6 +49,13 @@ function source(media: JsonValue, type = mixed) {
     openapi: "3.2.1",
     components: {
       schemas: { Image: { maxLength: 3 } },
+      headers: {
+        Location: {
+          required: true,
+          schema: { type: "string", const: "https://example.test/One" },
+        },
+        NoId: { schema: false },
+      },
       mediaTypes: { Message: media },
     },
     paths: {
@@ -708,4 +715,137 @@ describe("Nested multipart messages", () => {
       ],
     });
   });
+});
+
+const attached = {
+  schema: { type: "array", items: text },
+  itemEncoding: {
+    contentType: "text/html",
+    headers: {
+      "Content-Type": { schema: { const: "ignored" } },
+      "Content-Location": { $ref: "#/components/headers/Location" },
+      "Content-ID": { $ref: "#/components/headers/NoId" },
+    },
+  },
+};
+
+describe("Ordered MIME headers", () => {
+  it("writes fixed headers and verifies required and forbidden headers when decoding", async () => {
+    const { exchange, fetch, respond } = await client(
+      attached,
+      'multipart/related; type="text/html"'
+    );
+
+    const location = "Content-Location: https://example.test/One\r\n";
+    respond(message("inner", frame("text/html", "<html>", location)));
+    await expect(exchange({ body: ["<html>"] })).resolves.toMatchObject({
+      body: { kind: "decoded", data: ["<html>"] },
+    });
+    const [request] = fetch.mock.calls[0] ?? [];
+    assert.instanceOf(request, Request);
+    const raw = await request.text();
+    expect(raw).toContain(location);
+    expect(raw).not.toContain("ignored");
+
+    for (const extra of [
+      "",
+      location.replace("One", "Two"),
+      `${location}Content-ID: <id>\r\n`,
+    ]) {
+      respond(message("inner", frame("text/html", "<html>", extra)));
+      await expect(exchange({})).resolves.toMatchObject({
+        body: { kind: "invalid" },
+      });
+    }
+  });
+
+  it("checks optional headers on nested parts with the generated schema validator", async () => {
+    const media = {
+      schema: { type: "array", items: { type: "array", items: text } },
+      itemEncoding: {
+        contentType: mixed,
+        itemEncoding: {
+          headers: {
+            "Content-ID": { schema: { type: "string", pattern: "^<.+>$" } },
+          },
+        },
+      },
+    };
+
+    const { exchange, respond } = await client(media);
+
+    for (const [header, kind] of [
+      ["", "decoded"],
+      ["Content-ID: <first>\r\n", "decoded"],
+      ["Content-ID: first\r\n", "invalid"],
+    ] as const) {
+      const nested = message("sub", frame("text/plain", "value", header));
+      respond(message("inner", frame("multipart/mixed; boundary=sub", nested)));
+      await expect(exchange({})).resolves.toMatchObject({ body: { kind } });
+    }
+
+    const result = await pets({ source: source(media) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const data: api.ExchangeInput = {body: [["input"]]};
+        declare const reply: api.ExchangeResult;
+        if (reply.body.kind === "decoded") {
+          const parts: string[][] = reply.body.data;
+        }
+      `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
+  it.each([
+    [
+      { headers: { "Content-Location": { required: true, schema: text } } },
+      "headers/Content-Location",
+    ],
+    [
+      { headers: { "Content-ID": { schema: { const: "bad\r\nX: header" } } } },
+      "headers/Content-ID/schema",
+    ],
+    [
+      {
+        headers: {
+          "Content-Transfer-Encoding": { schema: { const: "base64" } },
+        },
+      },
+      "headers/Content-Transfer-Encoding",
+    ],
+    [{ contentType: "multipart/mixed; boundary=supplied" }, "contentType"],
+    [
+      { contentType: "multipart/mixed", encoding: {}, itemEncoding: {} },
+      "itemEncoding",
+    ],
+    [
+      { contentType: "application/json", prefixEncoding: [{}] },
+      "prefixEncoding",
+    ],
+  ] satisfies [JsonValue, string][])(
+    "diagnoses unsupported declarations at their source for %j",
+    async (encoding, pointer) => {
+      const result = await generateApi({
+        source: source({
+          schema: { type: "array", items: text },
+          itemEncoding: encoding,
+        }),
+      });
+
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: [
+          {
+            code: "INPUT_MULTIPART",
+            source: {
+              pointer: `/components/mediaTypes/Message/itemEncoding/${pointer}`,
+            },
+          },
+        ],
+      });
+    }
+  );
 });

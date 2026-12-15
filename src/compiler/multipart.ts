@@ -1,5 +1,6 @@
 import * as z from "zod/mini";
 
+import { follow } from "../dialects/content.ts";
 import {
   encoded,
   invalidMultipart as invalid,
@@ -763,8 +764,97 @@ function projectionKeys(wires: Map<Media, FormWire>, typed: Set<string>) {
   }
 }
 
+function requestHeader(
+  graph: Graph,
+  header: NodeRef,
+  schema: NodeRef,
+  required: boolean
+) {
+  const members = finite(graph, schema);
+  const value = members?.length === 1 ? members[0]?.value : undefined;
+
+  if (!isString(value)) {
+    if (required) {
+      invalid(
+        header,
+        "A required multipart request header needs a fixed string value."
+      );
+    }
+
+    return null;
+  }
+
+  if (/[^\u0020-\u007E]/u.test(value) || value !== value.trim()) {
+    invalid(
+      schema,
+      "A MIME header value must be printable ASCII without surrounding whitespace."
+    );
+  }
+
+  return value;
+}
+
+function partHeaders(
+  graph: Graph,
+  entry: NodeRef,
+  schemas: NodeRef[] | undefined
+): Pick<Part, "headers"> {
+  const headers = graph.child(entry, "headers");
+  const result: NonNullable<Part["headers"]>[number][] = [];
+  const seen = new Set<string>();
+
+  for (const name of Object.keys(fields(headers))) {
+    const key = name.toLowerCase();
+
+    if (key === "content-type") {
+      continue;
+    }
+
+    const origin = graph.child(headers, name);
+
+    if (
+      !/^content-[\da-z!#$%&'*+.^_\u0060|~-]+$/u.test(key) ||
+      /[^\u0020-\u007E]/u.test(name) ||
+      key === "content-transfer-encoding" ||
+      seen.has(key)
+    ) {
+      invalid(origin, "Expected a unique supported MIME Content-* header.");
+    }
+
+    seen.add(key);
+    const header = follow(graph, origin, "headers").node;
+    const schema = graph.child(header, "schema");
+    const required = fields(header)["required"] === true;
+
+    if (schema.value === undefined || fields(header)["content"] !== undefined) {
+      invalid(header, "A multipart header needs a string schema.");
+    }
+
+    if (schemas) {
+      const type = fieldType(fieldLayers(graph, [schema]));
+
+      if (type !== undefined && type !== "string") {
+        invalid(schema, "Multipart response headers must use string schemas.");
+      }
+
+      const index = schemas.length;
+      schemas.push(schema);
+      result.push({ name: key, required, index });
+    } else {
+      const value = requestHeader(graph, header, schema, required);
+
+      if (value !== null) {
+        result.push({ name, value });
+      }
+    }
+  }
+
+  return result.length ? { headers: result } : {};
+}
+
 export function translateMultipart({ graph, operations }: ApiModel) {
   const descriptors = new Map<Media, MultipartDescriptor | MultipartSequence>();
+  const headerSchemas = new Map<Media, NodeRef[]>();
   const branches = new Map<string, string>();
   const wires = new Map<Media, FormWire>();
   const typed = new Set<string>();
@@ -1076,7 +1166,8 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     entry: NodeRef,
     layers: FieldLayer[],
     wire: FormWire,
-    nestedPart: Nest
+    nestedPart: Nest,
+    headers: NodeRef[] | undefined
   ): MultipartSequence {
     const form = mediaType(media.type) === "multipart/form-data";
     const { prefixEncoding, encoding } = fields(entry);
@@ -1143,6 +1234,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
           : graph.child(entry, "itemEncoding");
 
       const options = multipartEncoding(graph, source, form);
+      const metadata = form ? {} : partHeaders(graph, source, headers);
       const declarations = fieldLayers(graph, values);
       let name: string | undefined;
       let roots = values;
@@ -1161,7 +1253,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
           ...declarations,
         ]);
 
-        return name === undefined ? part : { ...part, name };
+        return { ...part, ...metadata, ...(name !== undefined && { name }) };
       }
 
       const items = form ? fieldLayers(graph, roots) : declarations;
@@ -1174,7 +1266,11 @@ export function translateMultipart({ graph, operations }: ApiModel) {
         requireTyped(wire, roots);
       }
 
-      return encoded(options, { kind, ...(name !== undefined && { name }) });
+      return encoded(options, {
+        kind,
+        ...metadata,
+        ...(name !== undefined && { name }),
+      });
     }
 
     const prefix = [];
@@ -1189,7 +1285,8 @@ export function translateMultipart({ graph, operations }: ApiModel) {
   function compileMessage(
     media: Media,
     request: boolean,
-    depth: number
+    depth: number,
+    headers: NodeRef[] | undefined
   ):
     | { wire: FormWire; descriptor: MultipartDescriptor | MultipartSequence }
     | undefined {
@@ -1231,7 +1328,8 @@ export function translateMultipart({ graph, operations }: ApiModel) {
           encoding: graph.child(entry, "encoding"),
         },
         request,
-        depth + 1
+        depth + 1,
+        headers
       );
 
       if (!nested) {
@@ -1276,7 +1374,8 @@ export function translateMultipart({ graph, operations }: ApiModel) {
           multipart,
           layers,
           wire,
-          nestedPart
+          nestedPart,
+          headers
         );
 
         return { wire, descriptor };
@@ -1298,7 +1397,12 @@ export function translateMultipart({ graph, operations }: ApiModel) {
   }
 
   function add(media: Media, request: boolean) {
-    const result = compileMessage(media, request, 0);
+    const headers: NodeRef[] | undefined = request ? undefined : [];
+    const result = compileMessage(media, request, 0, headers);
+
+    if (headers && headers.length > 0) {
+      headerSchemas.set(media, headers);
+    }
 
     if (result) {
       wires.set(media, result.wire);
@@ -1321,5 +1425,5 @@ export function translateMultipart({ graph, operations }: ApiModel) {
 
   projectionKeys(wires, typed);
 
-  return { descriptors, wires, usesMultipartParser };
+  return { descriptors, wires, headerSchemas, usesMultipartParser };
 }
