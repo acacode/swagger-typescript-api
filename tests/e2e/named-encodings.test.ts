@@ -303,6 +303,55 @@ describe("OpenAPI 3.2 encoding by name", () => {
     }
   });
 
+  it.each([
+    { type: ["array"] },
+    { type: ["array", "null"] },
+    { type: ["string", "array"] },
+  ])("checks the style of each item in $type", async ({ type }) => {
+    const media = field({ type, items: text }, { style: "pipeDelimited" });
+
+    for (const operation of [upload(media), query(media)]) {
+      const result = await generateApi({
+        source: doc({
+          openapi: "3.2.1",
+          paths: {
+            "/fields": {
+              post: {
+                ...operation,
+                responses: { "204": { description: "Sent" } },
+              },
+            },
+          },
+        }),
+      });
+
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: [{ code: "INPUT_BODY" }],
+      });
+      expect(result.diagnostics[0]?.source?.pointer).toMatch(
+        /\/encoding\/tags$/u
+      );
+    }
+  });
+
+  it("keeps compatible union branches when checking an item style", async () => {
+    const object = { type: ["array", "object"], items: text };
+    const rows = { type: ["array", "null"], items: list(text) };
+
+    const send = await transport("3.2.1", [
+      upload(field(object, { style: "deepObject" })),
+      query(field(rows, { style: "pipeDelimited" })),
+    ]);
+
+    const postedForm = await send(0, { body: { tags: { key: "one" } } });
+    await expect(postedForm.request?.text()).resolves.toBe("tags%5Bkey%5D=one");
+
+    const parameters = await send(1, { query: { tags: [["a", "b"]] } });
+
+    expect(parameters.request?.url).toBe("https://wire.test/op1?tags=a%7Cb");
+  });
+
   it("preserves item boundaries across escaping and repeated keys", async () => {
     const media = field(list(text), packed);
 
