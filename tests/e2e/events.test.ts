@@ -11,7 +11,7 @@ import type {
   Decoded,
   HttpCase,
   ServerEvent,
-} from "../../src/runtime/fetch.ts";
+} from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";

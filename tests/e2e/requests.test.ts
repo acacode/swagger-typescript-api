@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
-import type { ClientOptions, HttpCase } from "../../src/runtime/fetch.ts";
+import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 

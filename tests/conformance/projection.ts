@@ -7,7 +7,8 @@ import { pathToFileURL } from "node:url";
 import { parseMultipartRequest } from "@remix-run/multipart-parser";
 import * as z from "zod";
 
-import type { ClientOptions, request } from "../../src/runtime/fetch.ts";
+import type { request } from "../../src/runtime/fetch.ts";
+import type { ClientOptions } from "../../src/runtime/types.ts";
 import { runCli } from "../e2e/process.ts";
 
 const targets = ["query", "urlencoded", "multipart"] as const;

@@ -7,12 +7,14 @@ import * as z from "zod/mini";
 import { execute } from "../e2e/process.ts";
 import { temporaryDirectory } from "../temporary.ts";
 
-const runtime = "src/runtime/fetch.ts";
+const request = "src/runtime/request.ts";
+const validation = "src/runtime/validation.ts";
+const response = "src/runtime/response.ts";
 
 const faults = [
   [
     "multipart",
-    runtime,
+    request,
     "const type = part?.contentTypes?.[0] ?? jsonMedia;",
     "const type = part?.contentTypes?.[0] ?? plainText;",
     "Multipart Encoding Objects > checks part names, filenames, bytes, media types and authorisation in both dialects",
@@ -20,7 +22,7 @@ const faults = [
   ],
   [
     "exchange",
-    runtime,
+    request,
     'form.append(name, new Blob([json.text], { type }), "");',
     'form.append(name, new Blob([json.text], { type: plainText }), "");',
     "generated client conformance > covers every int64 exchange transition with multipart/form-data on a reused client",
@@ -36,7 +38,7 @@ const faults = [
   ],
   [
     "wholequery",
-    runtime,
+    request,
     'return body || "?";',
     "return body;",
     "Whole query strings > reserves the entire query and keeps path expansion inside the segment",
@@ -44,7 +46,7 @@ const faults = [
   ],
   [
     "indices",
-    runtime,
+    validation,
     "return matched ? { data, [indices]: matched } : data;",
     "return matched ? { data, [indices]: true } : data;",
     "OpenAPI 3.2.1 array annotations > tracks the indices retained by anyOf (reversed = false)",
@@ -52,7 +54,7 @@ const faults = [
   ],
   [
     "records",
-    runtime,
+    "src/runtime/media.ts",
     "fields = id ? { id } : {};",
     "fields = {};",
     "OpenAPI 3.2.1 sequential records > checks ordered records and termination (single-byte chunks = false)",
@@ -60,7 +62,7 @@ const faults = [
   ],
   [
     "streams",
-    runtime,
+    response,
     "await transport;",
     "void transport;",
     "Response stream lifetime > classifies each termination of application/jsonl",
@@ -68,7 +70,7 @@ const faults = [
   ],
   [
     "streams",
-    runtime,
+    response,
     "returned = true;\n      cancel();",
     "returned = true;",
     "Response stream lifetime > interrupts Pending pre-3.2 event streams",
@@ -84,7 +86,7 @@ const faults = [
   ],
   [
     "schema-integers",
-    runtime,
+    validation,
     "return new JsonNumber(value, source);",
     "return new JsonNumber(value, String(value));",
     "OpenAPI 3.2.1 signed integers > decodes exact decimal tokens and sends the same integers as JSON numbers",

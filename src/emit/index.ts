@@ -256,6 +256,13 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     ? `export { ${schemas.map(({ name }) => name).join(", ")} } from "./runtime.ts";`
     : "";
 
+  const validators = [
+    schema.validators.source,
+    ...schemas.map(
+      ({ name, validator }) => `export const ${name} = ${validator};`
+    ),
+  ].join("\n");
+
   add("runtime", [
     ...schema.validators.imports,
     ...(compiler.usesMultipartParser
@@ -264,11 +271,13 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     ...(schemas.length
       ? ['import type * as Contracts from "./contracts.ts";']
       : []),
-    runtime.source,
-    schema.validators.source,
-    ...schemas.map(
-      ({ name, validator }) => `export const ${name} = ${validator};`
+    await runtime.select(
+      groups.flatMap((group) =>
+        group.methods.map(({ descriptor }) => descriptor)
+      ),
+      validators
     ),
+    validators,
   ]);
 
   for (const group of groups) {

@@ -9,7 +9,7 @@ import * as z from "zod/mini";
 import type { Source } from "../../src/index.ts";
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
-import type { ClientOptions, HttpCase } from "../../src/runtime/fetch.ts";
+import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import swagger from "../../vendor/openapi/2.0.json" with { type: "json" };
 import spec from "../../vendor/openapi/3.1.json" with { type: "json" };
 import { doc, pets } from "../support.ts";

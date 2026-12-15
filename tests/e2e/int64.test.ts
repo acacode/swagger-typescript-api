@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
 import { generateApi, writeFiles } from "../../src/index.ts";
-import type { ClientOptions, HttpCase } from "../../src/runtime/fetch.ts";
+import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";

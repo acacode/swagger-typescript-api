@@ -12,7 +12,7 @@ import type {
 import type {
   MultipartDescriptor,
   MultipartSequence,
-} from "../runtime/fetch.ts";
+} from "../runtime/types.ts";
 import { emitDeclarations, emitImports } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
 import type { Wire } from "./multipart.ts";
