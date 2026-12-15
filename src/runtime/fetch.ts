@@ -52,8 +52,10 @@ export type ParameterDescriptor = ParameterStyle & {
       }
   );
 
+type FormCodec = ParameterStyle | "json" | "text";
+
 export type FormEncodings = Readonly<
-  Record<string, ParameterStyle | "json" | "text">
+  Record<string, FormCodec | { item: FormCodec }>
 >;
 
 type Part = Readonly<{
@@ -68,6 +70,7 @@ type Part = Readonly<{
   unsupported?: boolean;
   unrestricted?: boolean;
   repeated?: boolean;
+  itemStyle?: ParameterStyle;
   contentTypes?: readonly string[];
   style?: string;
   explode?: boolean;
@@ -1816,7 +1819,8 @@ function checkStyleValues(
 function parameterFields(
   field: WireField,
   encoding: ParameterStyle | Part | "text" | undefined,
-  location: ParameterDescriptor["in"] | "formData"
+  location: ParameterDescriptor["in"] | "formData",
+  flat = false
 ) {
   const [name, value] = field;
   const styled = isRecord(encoding);
@@ -1829,7 +1833,9 @@ function parameterFields(
   const itemStyles = styled ? encoding.itemStyles : undefined;
   const raw = location !== "query" && location !== "path";
   const omit = isObject || (location !== "path" && location !== "header");
-  const textOnly = encoding === "text" || (styled && "kind" in encoding);
+
+  const textOnly =
+    flat || encoding === "text" || (styled && "kind" in encoding);
 
   if (styled && !itemStyles) {
     checkStyleValues(field, encoding.style, entries);
@@ -2627,7 +2633,8 @@ function multipartFile([name, value]: WireField, types?: readonly string[]) {
 function formField(
   field: WireField,
   target: "query" | "formData",
-  encoding?: FormEncodings[string] | Part
+  encoding?: FormCodec | Part,
+  flat = false
 ) {
   if (encoding === "json") {
     const json = jsonField(field[1]);
@@ -2636,7 +2643,7 @@ function formField(
     return { pairs, value: json.value };
   }
 
-  const expanded = parameterFields(field, encoding, "formData");
+  const expanded = parameterFields(field, encoding, "formData", flat);
 
   return {
     pairs:
@@ -2645,6 +2652,60 @@ function formField(
         : expanded.fields,
     value: expanded.projected,
   };
+}
+
+// OAS 3.2 Encoding By Name applies the codec to each outer array item.
+function namedItem(
+  field: WireField,
+  target: "query" | "formData",
+  encoding: FormCodec
+) {
+  const [name, item] = field;
+
+  if (encoding === "text" && isContainer(item)) {
+    throw new TypeError(`Expected text for form field ${name}`);
+  }
+
+  const { pairs, value } = formField(field, target, encoding, true);
+  const [pair] = pairs;
+
+  if (pairs.length !== 1 || !pair || pair[0] !== name) {
+    throw new TypeError(`Expected one field named ${name} per item`);
+  }
+
+  return { pair, value };
+}
+
+function urlField(
+  field: WireField,
+  declared: FormEncodings[string] | undefined
+) {
+  const [, value] = field;
+  const byItem = isRecord(declared) && "item" in declared;
+  const encoding = byItem ? declared.item : declared;
+
+  if (value === undefined || (value === null && encoding !== "json")) {
+    return null;
+  }
+
+  // OpenAPI styles escape components before joining. Swagger collections
+  // and content-based fields are encoded as a whole.
+  const target =
+    isRecord(encoding) && !encoding.itemStyles ? "query" : "formData";
+
+  if (byItem && Array.isArray(value)) {
+    const items = expandField(field).map((entry) =>
+      namedItem(entry, target, declared.item)
+    );
+
+    return {
+      target,
+      pairs: items.map(({ pair }) => pair),
+      value: items.map(({ value: item }) => item),
+    };
+  }
+
+  return { target, ...formField(field, target, encoding) };
 }
 
 function formContent(pairs: [string, string][]) {
@@ -2663,24 +2724,13 @@ function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
   const projected: WireField[] = [];
 
   for (const field of fields) {
-    const [name, value] = field;
-    const encoding = ownValue(encodings, name);
+    const [name] = field;
+    const result = urlField(field, ownValue(encodings, name));
 
-    if (value === undefined || (value === null && encoding !== "json")) {
-      continue;
-    }
-
-    // OpenAPI styles escape components before joining. Swagger collections
-    // and content-based fields are encoded as a whole.
-    const target =
-      isRecord(encoding) && !encoding.itemStyles ? "query" : "formData";
-
-    const result = formField(field, target, encoding);
-
-    if (result.pairs.length) {
+    if (result && result.pairs.length) {
       projected.push([name, result.value]);
 
-      if (target === "formData") {
+      if (result.target === "formData") {
         encoded.push(formContent(result.pairs));
       } else {
         for (const [key, text] of result.pairs) {
@@ -3066,6 +3116,13 @@ function multipartBody<T extends Pick<FormData, "append">>(
   function append(field: WireField, part?: Part): PartValue {
     const [name, value] = field;
 
+    if (part?.itemStyle) {
+      const item = namedItem(field, "formData", part.itemStyle);
+      form.append(name, item.pair[1]);
+
+      return { value: item.value, wire: styledProjection(name, item.value) };
+    }
+
     if (part?.nested) {
       const encoded = nestedBody(
         part.nested,
@@ -3347,6 +3404,10 @@ function validateBody(
   return { fields, active };
 }
 
+function itemStyleChanged(before?: ParameterStyle, after?: ParameterStyle) {
+  return before?.style !== after?.style || before?.explode !== after?.explode;
+}
+
 function partChanged(
   before: Part | undefined,
   after: Part | undefined,
@@ -3362,8 +3423,8 @@ function partChanged(
     return true;
   }
 
-  if (style !== undefined) {
-    return false;
+  if (style !== undefined || before?.itemStyle || after?.itemStyle) {
+    return itemStyleChanged(before?.itemStyle, after?.itemStyle);
   }
 
   const changed = (item: WireField[1]) => {
