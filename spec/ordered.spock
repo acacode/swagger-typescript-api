@@ -1,0 +1,223 @@
+// OAS 3.2.1 §4.14.5, Encoding By Position. A prefix describes the first
+// two parts. The item encoding covers only the remainder. Unused entries
+// impose no minimum. The peer's media types vary independently of the
+// receiver's declaration.
+type Plan =
+    | Default
+    | Prefix
+    | Tail
+    | Both
+
+// The schema permits 1..3 strings. itemSchema requires at least two characters.
+// ShortFirst is a singleton and ShortLast is the third of three strings.
+type Sample =
+    | Empty
+    | One
+    | Two
+    | Three
+    | Four
+    | ShortFirst
+    | ShortLast
+
+type Codec =
+    | Plain
+    | Markdown
+    | Html
+    | Json
+
+// A nested ordered pair followed by a named form. The first inner part
+// requires a fixed Content-Location. Names in the form can arrive in any
+// order. Header scope and boundary scope both end at the enclosing part.
+type Change =
+    | Original
+    | Absent
+    | Adjacent
+    | Parent
+    | Different
+    | Charset
+    | Swapped
+    | Renamed
+    | Boundary
+
+type Problem =
+    | MixedModes
+    | DynamicHeader
+
+type Input =
+    | Send(Plan, Sample)
+    | Receive(Plan, Plan, Sample)
+    | Attach(Bool)
+    | Reply(Change)
+    | Declare(Problem)
+
+type Outcome =
+    | Idle
+    | Sent(Seq<Codec>)
+    | Attached
+    | Decoded
+    | InvalidArray
+    | InvalidItem
+    | MissingField
+    | NoParts
+    | WrongMedia
+    | MissingLocation
+    | WrongLocation
+    | BrokenFrame
+    | ConflictingEncodings
+    | NoHeaderValue
+
+fn parts(plan: Plan, sample: Sample) -> Seq<Codec> {
+    let rest = if plan in {Tail, Both} { Json } else { Plain };
+    let (first, second) = if plan in {Prefix, Both} { (Markdown, Html) } else { (rest, rest) };
+    match sample {
+        Empty => [],
+        One | ShortFirst => [first],
+        Two => [first, second],
+        Three | ShortLast => [first, second, rest],
+        Four => [first, second, rest, rest],
+    }
+}
+
+impl Input {
+    fn outcome(self) -> Outcome {
+        match self {
+            Send(plan, sample) => match sample {
+                Empty | Four => InvalidArray,
+                ShortFirst | ShortLast => InvalidItem,
+                _ => Sent(parts(plan, sample)),
+            },
+            Receive(plan, wire, sample) => {
+                // RFC 2046 §5.1.1 requires a first part. A mismatched media
+                // type precedes validation of that item and of the array.
+                if parts(plan, sample) != parts(wire, sample) {
+                    WrongMedia
+                } else {
+                    match sample {
+                        Empty => NoParts,
+                        Four => InvalidArray,
+                        ShortFirst | ShortLast => InvalidItem,
+                        _ => Decoded,
+                    }
+                }
+            },
+            Attach(complete) => if complete { Attached } else { MissingField },
+            Reply(change) => match change {
+                Original => Decoded,
+                Absent | Adjacent | Parent => MissingLocation,
+                Different => WrongLocation,
+                Charset | Swapped => WrongMedia,
+                Renamed => MissingField,
+                Boundary => BrokenFrame,
+            },
+            // OAS excludes simultaneous named and positional encodings.
+            // Client policy requires a fixed value to send a required header.
+            Declare(problem) => match problem {
+                MixedModes => ConflictingEncodings,
+                DynamicHeader => NoHeaderValue,
+            },
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    outcome: Outcome,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, outcome: Idle }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.input == None;
+        // No part headers exist to distinguish alternative empty messages.
+        require match input {
+            Receive(_, wire, Empty) => wire == Default,
+            _ => true,
+        };
+        State { input: Some(input), outcome: input.outcome() }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.run(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn wire_order(self) -> Bool {
+        match self.input {
+            None => self.outcome == Idle,
+            Some(input) => match input {
+                Send(plan, sample) => match self.outcome {
+                    Sent(frames) => {
+                        let (a, b, c) = match plan {
+                            Default => (Plain, Plain, Plain),
+                            Prefix => (Markdown, Html, Plain),
+                            Tail => (Json, Json, Json),
+                            Both => (Markdown, Html, Json),
+                        };
+                        match sample {
+                            One => frames == [a],
+                            Two => frames == [a, b],
+                            Three => frames == [a, b, c],
+                            _ => false,
+                        }
+                    },
+                    InvalidArray => sample in {Empty, Four},
+                    InvalidItem => sample in {ShortFirst, ShortLast},
+                    _ => false,
+                },
+                Attach(complete) => (self.outcome == Attached) == complete,
+                _ => true,
+            },
+        }
+    }
+
+    fn decoding(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(input) => match input {
+                Receive(plan, wire, sample) => {
+                    let same_prefix = plan in {Prefix, Both} && wire in {Prefix, Both};
+                    let compatible = plan == wire
+                    || (same_prefix && sample in {One, Two, ShortFirst});
+                    (self.outcome == Decoded) == (compatible && sample in {One, Two, Three})
+                    && (self.outcome == WrongMedia) == (sample != Empty && !compatible)
+                    && (self.outcome == InvalidItem) == (
+                        compatible
+                        && sample in {ShortFirst, ShortLast}
+                    )
+                    && (self.outcome == InvalidArray) == (compatible && sample == Four)
+                },
+                Reply(change) => (self.outcome == Decoded) == (change == Original)
+                && (self.outcome == MissingLocation) == (change in {Absent, Parent, Adjacent})
+                && (self.outcome == WrongLocation) == (change == Different),
+                Declare(_) => self.outcome in {ConflictingEncodings, NoHeaderValue},
+                _ => true,
+            },
+        }
+    }
+}
+
+model ordered {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::wire_order,
+        State::decoding,
+    ];
+    deadlock = false;
+}
