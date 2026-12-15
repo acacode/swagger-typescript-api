@@ -47,7 +47,9 @@ At the [Fetch success boundary](https://fetch.spec.whatwg.org/#ok-status), 299 u
 
 ### Parameters and forms
 
-The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object) and the relevant rules in OpenAPI [3.0.4](https://spec.openapis.org/oas/v3.0.4.html#parameter-object) and [3.1.2](https://spec.openapis.org/oas/v3.1.2.html#parameter-object). Counts are distinct model inputs. A single input can have several concrete examples or run in both versions. Each input takes one transition to exercise and one to reset the observer. A reset makes no HTTP request.
+The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object) and OpenAPI [3.0.4](https://spec.openapis.org/oas/v3.0.4.html#parameter-object), [3.1.2](https://spec.openapis.org/oas/v3.1.2.html#parameter-object) and [3.2.1](https://spec.openapis.org/oas/v3.2.1.html#parameter-object). Shared rules run against several versions. The [3.2 models](#shared-behaviour-and-openapi-32) cover changes such as applying an encoding to each item of a named array.
+
+Counts are distinct model inputs. One input can have several concrete examples. Each takes one transition to exercise and one to reset the observer. A reset makes no HTTP request.
 
 | Model | Inputs | What the observer checks |
 | --- | --: | --- |
