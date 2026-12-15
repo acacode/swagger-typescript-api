@@ -3427,7 +3427,19 @@ function validateBody(
   return { fields, active };
 }
 
-function itemStyleChanged(before?: ParameterStyle, after?: ParameterStyle) {
+// Encoding By Name applies the style to each captured item. For a
+// primitive, both form explode settings produce an ordinary text part.
+function itemStyleChanged(
+  before: ParameterStyle | undefined,
+  after: ParameterStyle | undefined,
+  item: WireField[1]
+) {
+  const form = (style?: ParameterStyle) => !style || style.style === "form";
+
+  if (form(before) && form(after) && !isContainer(item)) {
+    return false;
+  }
+
   return before?.style !== after?.style || before?.explode !== after?.explode;
 }
 
@@ -3446,14 +3458,17 @@ function partChanged(
     return true;
   }
 
-  if (style !== undefined || before?.itemStyle || after?.itemStyle) {
-    return itemStyleChanged(before?.itemStyle, after?.itemStyle);
+  if (style !== undefined) {
+    return false;
   }
 
   const changed = (item: WireField[1]) => {
     const kind = wireKind(before, item);
 
-    if (kind !== wireKind(after, item)) {
+    if (
+      itemStyleChanged(before?.itemStyle, after?.itemStyle, item) ||
+      kind !== wireKind(after, item)
+    ) {
       return true;
     }
 
