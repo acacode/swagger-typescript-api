@@ -4,9 +4,10 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
-import { validators } from "../schema.ts";
+import { schemaDocument, validators } from "../schema.ts";
 import { schemaVersions } from "../support.ts";
 import { useJsonSchemaRs, validateBatch } from "./jsonschema-rs.ts";
+import { validateBase } from "./schema-base.ts";
 
 type Schema = Raw | boolean;
 
@@ -140,6 +141,42 @@ async function differences(
 describe.each(schemaVersions)(
   "OpenAPI %s Draft 2020-12 validation",
   (openapi) => {
+    const version = openapi.startsWith("3.2.") ? "3.2" : "3.1";
+
+    const document = (schema: Raw) =>
+      schemaDocument(openapi, {
+        Model: { allOf: [{ items: schema }] },
+        Other: { type: "object" },
+      }).value;
+
+    it.runIf(useJsonSchemaRs)(
+      "checks the Schema Object vocabulary inside nested applicators",
+      async () => {
+        const inputs: Raw[] = [
+          { type: "string", minLength: 0 },
+          { type: "string", minLength: -1 },
+          { type: "invalid" },
+          { discriminator: { propertyName: 1 } },
+          { discriminator: { propertyName: "kind", defaultMapping: false } },
+          {
+            anyOf: [ref("Other")],
+            discriminator: { propertyName: "kind", defaultMapping: "Other" },
+          },
+        ];
+
+        await expect(
+          validateBase(version, inputs.map(document))
+        ).resolves.toStrictEqual([
+          true,
+          false,
+          false,
+          false,
+          false,
+          version === "3.2",
+        ]);
+      }
+    );
+
     it(
       "agrees with independent validators through recursive branches and reordered intersections",
       { timeout: 60_000 },
@@ -148,6 +185,18 @@ describe.each(schemaVersions)(
 
         await new Hegel(async (tc) => {
           const schemas = tree(tc.draw(schemaTree));
+
+          if (useJsonSchemaRs) {
+            const { value } = schemaDocument(openapi, schemas);
+            const [valid] = await validateBase(version, [value]);
+
+            if (valid !== true) {
+              throw new Error(
+                `Invalid OpenAPI test input: ${JSON.stringify(value)}`
+              );
+            }
+          }
+
           const instances = cases(tc.draw(values));
           const schema = { ...ref("Tree"), components: { schemas } };
           const validate = ajv.compile(schema);
