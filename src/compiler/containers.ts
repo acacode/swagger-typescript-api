@@ -1,11 +1,6 @@
-import {
-  isNumber,
-  isRecord,
-  isString,
-  list,
-  strings,
-} from "../input/values.ts";
-import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
+import { arrayBounds, arrayPositions, bound } from "../dialects/positions.ts";
+import { isRecord, isString, strings } from "../input/values.ts";
+import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import {
   hidden,
@@ -17,7 +12,7 @@ import {
 } from "./composition.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
-import type { ArrayBounds, ArrayTypeExpr, TypeExpr, Field } from "./types.ts";
+import type { ArrayTypeExpr, TypeExpr, Field } from "./types.ts";
 import {
   annotation,
   intersect,
@@ -40,22 +35,16 @@ export interface TranslationContext {
   warn: (message: string) => void;
 }
 
-const bound = (value: JsonValue | undefined, fallback: number): number =>
-  isNumber(value) && Number.isInteger(value) && value >= 0 ? value : fallback;
-
-function arrayBounds(schema: Raw): ArrayBounds {
-  const min = bound(schema["minItems"], 0);
-  const max = bound(schema["maxItems"], Infinity);
-
-  return { kind: "array", min, ...(max !== Infinity && { max }) };
-}
-
 export function untypedArrayBounds(schema: Raw): TypeExpr {
-  const constraint = arrayBounds(schema);
+  const { min, max } = arrayBounds(schema);
 
-  return constraint.min === 0 && constraint.max === undefined
+  return min === 0 && max === Infinity
     ? "unknown"
-    : { kind: "checked", type: "unknown", constraint };
+    : {
+        kind: "checked",
+        type: "unknown",
+        constraint: { kind: "array", min, ...(max !== Infinity && { max }) },
+      };
 }
 
 export const arrayType = ({
@@ -66,13 +55,8 @@ export const arrayType = ({
   translate,
   warn,
 }: TranslationContext): TypeExpr => {
-  const count = list(schema["prefixItems"]).length;
-  const { min, max: upper } = arrayBounds(schema);
-
-  let max = Math.min(
-    upper ?? Infinity,
-    schema["items"] === false ? count : Infinity
-  );
+  const { at, count, min, max: upper } = arrayPositions(graph, node, schema);
+  let max = upper;
 
   if (min > max) {
     return "never";
@@ -84,9 +68,7 @@ export const arrayType = ({
 
   for (let index = 0; index < slots && index < max; index += 1) {
     const element = translate(
-      index < count
-        ? graph.child(node, "prefixItems", index)
-        : graph.child(node, "items"),
+      at(index),
       `Item${index}`,
       rules?.children.get(index)
     );

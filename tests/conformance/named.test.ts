@@ -458,6 +458,9 @@ describe("Encoding by name", () => {
         { type, enum: [[{}]] },
         { type, items: { const: [] } },
         { type, items: { enum: [{}] } },
+        { type, prefixItems: [text], items: strings },
+        { type, prefixItems: [strings, text], minItems: 2 },
+        { type, prefixItems: [strings], items: text, const: [["a"], ["b"]] },
         { const: [["a"], "b"] },
         { const: [{ key: ["a"] }] },
       ]) {
@@ -502,7 +505,7 @@ describe("Encoding by name", () => {
 
       const send = await transport("3.2.1", [
         optional({ type: "object", const: {} }),
-        optional({ type: "array", enum: [[]] }),
+        optional({ type: "array", enum: [[]], items: false }),
         optional(rows),
       ]);
 
@@ -538,6 +541,21 @@ describe("Encoding by name", () => {
     const encoding = { style: "pipeDelimited", explode: false };
 
     const cases = [
+      {
+        declaration: { type: "array", prefixItems: [strings], items: false },
+        v: [row],
+        wire: "v=a%7Cb",
+      },
+      {
+        declaration: {
+          type: "array",
+          prefixItems: [strings],
+          items: text,
+          const: [row],
+        },
+        v: [row],
+        wire: "v=a%7Cb",
+      },
       {
         declaration: { type: ["object", "array"], const: record, items: text },
         v: record,
