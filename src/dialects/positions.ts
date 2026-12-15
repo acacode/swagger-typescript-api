@@ -260,7 +260,16 @@ function* children(
     }
 
     const child = graph.child(node, key);
-    const tuple = kind === "schemas" && key === "items" && Array.isArray(value);
+
+    if (target === "mediaTypes" && mode === "many") {
+      requireMap(child);
+    }
+
+    const tuple =
+      !graph.dialect.extended &&
+      kind === "schemas" &&
+      key === "items" &&
+      Array.isArray(value);
 
     if (mode === "one" && !tuple) {
       yield { kind: target, node: child };

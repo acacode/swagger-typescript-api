@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { generateApi } from "../../src/index.ts";
-import type { Raw } from "../../src/ir.ts";
+import type { JsonValue, Raw } from "../../src/ir.ts";
 import swagger from "../../vendor/openapi/2.0.json" with { type: "json" };
 import openapi30 from "../../vendor/openapi/3.0.json" with { type: "json" };
 import openapi31 from "../../vendor/openapi/3.1.json" with { type: "json" };
@@ -48,7 +48,7 @@ const method = (name: string) =>
     additionalOperations: { [name]: { responses } },
   });
 
-const media = (type: string, entry: Raw) =>
+const media = (type: string, entry: JsonValue) =>
   operation({
     post: {
       requestBody: { content: { [type]: entry } },
@@ -56,7 +56,179 @@ const media = (type: string, entry: Raw) =>
     },
   });
 
+const form = {
+  schema: { type: "object", properties: { label: text } },
+  encoding: { label: { contentType: "text/plain" } },
+};
+
+const ranges = (schema: JsonValue) => ({
+  schema: { type: "array" },
+  itemEncoding: { headers: { "Content-Range": { schema } } },
+});
+
+const parameterMedia = (entry: JsonValue) => ({
+  ...parameters({
+    name: "filter",
+    in: "query",
+    content: {
+      "application/jsonl": { $ref: "#/components/mediaTypes/Filter" },
+    },
+  }),
+  components: { mediaTypes: { Filter: entry } },
+});
+
+function mediaRule(
+  name: string,
+  type: string,
+  valid: Raw,
+  invalid: JsonValue,
+  code: string,
+  suffix: string,
+  structurallyValid = false
+) {
+  const key = type.replaceAll("/", "~1");
+
+  return {
+    name,
+    good: media(type, valid),
+    bad: media(type, invalid),
+    structurallyValid,
+    code,
+    pointer: `/paths/~1jobs/post/requestBody/content/${key}${suffix}`,
+  };
+}
+
 const controls = [
+  mediaRule(
+    "named and positional encodings together",
+    "multipart/form-data",
+    form,
+    { ...form, prefixEncoding: [] },
+    "INPUT_MULTIPART",
+    "/prefixEncoding"
+  ),
+  mediaRule(
+    "named and positional encodings on a URL-encoded form",
+    "application/x-www-form-urlencoded",
+    form,
+    { ...form, prefixEncoding: [] },
+    "INPUT_MULTIPART",
+    "/prefixEncoding"
+  ),
+  mediaRule(
+    "named and positional encodings on ordinary JSON",
+    "application/json",
+    { itemEncoding: {} },
+    { encoding: {}, itemEncoding: {} },
+    "INPUT_MULTIPART",
+    "/itemEncoding"
+  ),
+  mediaRule(
+    "conflicting nested encodings on a scalar",
+    "text/plain",
+    { schema: text, itemEncoding: {} },
+    { schema: text, itemEncoding: { encoding: {}, prefixEncoding: [] } },
+    "INPUT_MULTIPART",
+    "/itemEncoding/prefixEncoding"
+  ),
+  mediaRule(
+    "a non-object encoding map",
+    "application/json",
+    { encoding: {} },
+    { encoding: [] },
+    "INPUT_MULTIPART",
+    "/encoding"
+  ),
+  mediaRule(
+    "a non-array positional encoding",
+    "application/json",
+    { prefixEncoding: [] },
+    { prefixEncoding: {} },
+    "INPUT_MULTIPART",
+    "/prefixEncoding"
+  ),
+  mediaRule(
+    "a non-object prefix encoding entry",
+    "application/json",
+    { prefixEncoding: [{}] },
+    { prefixEncoding: [true] },
+    "INPUT_MULTIPART",
+    "/prefixEncoding/0"
+  ),
+  mediaRule(
+    "a number in place of an item schema",
+    "application/jsonl",
+    { itemSchema: true },
+    { itemSchema: 1 },
+    "SCHEMA_INVALID",
+    "/itemSchema"
+  ),
+  mediaRule(
+    "null in place of an item schema",
+    "text/event-stream",
+    { itemSchema: false },
+    { itemSchema: null },
+    "SCHEMA_INVALID",
+    "/itemSchema"
+  ),
+  mediaRule(
+    "a malformed MIME header schema",
+    "multipart/mixed",
+    ranges(text),
+    ranges(null),
+    "SCHEMA_INVALID",
+    "/itemEncoding/headers/Content-Range/schema"
+  ),
+  mediaRule(
+    "a number in place of a whole schema",
+    "application/json",
+    { schema: false },
+    { schema: 1 },
+    "SCHEMA_INVALID",
+    "/schema"
+  ),
+  mediaRule(
+    "null in place of a media type",
+    "application/json",
+    { schema: text },
+    null,
+    "INPUT_MEDIA",
+    ""
+  ),
+  mediaRule(
+    "a sequence on a non-sequential media type",
+    "application/json",
+    { schema: text },
+    { itemSchema: text },
+    "INPUT_ITEM_SCHEMA",
+    "/itemSchema",
+    true
+  ),
+  mediaRule(
+    "an object schema for an ordered multipart body",
+    "multipart/mixed",
+    { schema: { type: "array" }, itemSchema: false },
+    { schema: { type: "object" }, itemSchema: false },
+    "INPUT_MULTIPART",
+    "/schema",
+    true
+  ),
+  {
+    name: "a malformed schema in a reusable parameter media type",
+    good: parameterMedia({ schema: text }),
+    bad: parameterMedia({ schema: null }),
+    structurallyValid: false,
+    code: "SCHEMA_INVALID",
+    pointer: "/components/mediaTypes/Filter/schema",
+  },
+  {
+    name: "a sequential parameter unsupported by the client",
+    good: parameterMedia({ schema: text }),
+    bad: parameterMedia({ itemSchema: false }),
+    structurallyValid: true,
+    code: "INPUT_ITEM_SCHEMA",
+    pointer: "/components/mediaTypes/Filter/itemSchema",
+  },
   {
     name: "a whole query and a named query",
     good: parameters(querystring),
@@ -92,7 +264,7 @@ describe("OpenAPI 3.2 declaration rules", () => {
       });
       await expect(generateApi({ source: doc(bad) })).resolves.toMatchObject({
         ok: false,
-        diagnostics: [{ code, source: { pointer } }],
+        diagnostics: [{ code, severity: "error", source: { pointer } }],
       });
     }
   );
@@ -145,26 +317,7 @@ describe.runIf(useJsonSchemaRs)("Published document schemas", () => {
     }
   );
 
-  const form = {
-    schema: { type: "object", properties: { label: text } },
-    encoding: { label: { contentType: "text/plain" } },
-  };
-
-  it.each([
-    ...controls,
-    {
-      name: "named and positional encodings together",
-      good: media("multipart/form-data", form),
-      bad: media("multipart/form-data", { ...form, prefixEncoding: [] }),
-      structurallyValid: false,
-    },
-    {
-      name: "a number in place of an item schema",
-      good: media("application/jsonl", { itemSchema: text }),
-      bad: media("application/jsonl", { itemSchema: 1 }),
-      structurallyValid: false,
-    },
-  ])(
+  it.each(controls)(
     "checks the structural rule for $name",
     async ({ good, bad, structurallyValid }) => {
       const documents = [good, bad];
