@@ -15,7 +15,21 @@ import { readApi } from "./input/index.ts";
 import { GenerationError } from "./ir.ts";
 import { withCompiler } from "./typescript.ts";
 
-export type * from "./api/contracts.ts";
+/** @public */
+export type {
+  CliConfig,
+  ExtensionValue,
+  GenerateOptions,
+  Generation,
+  OperationPatch,
+  OperationView,
+  Plugin,
+  Source,
+  SourceAccess,
+  Success,
+  WriteOptions,
+  WriteReport,
+} from "./api/contracts.ts";
 
 /** @public */
 export { write, WriteError } from "./api/writer.ts";
