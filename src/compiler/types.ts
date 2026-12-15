@@ -1,3 +1,5 @@
+import * as z from "zod/mini";
+
 import { isRecord, isString } from "../input/values.ts";
 import type { JsonValue, NodeRef } from "../ir.ts";
 
@@ -250,6 +252,66 @@ export const intersect = (expressions: TypeExpr[]): TypeExpr => {
 
 type Traversal = "all" | "aliases" | "types";
 
+interface Part {
+  value: unknown;
+  raw: boolean;
+}
+
+// An index can share its value type with several fields and the catchall.
+// Compare each shape by its immediate children, never by expanding every path.
+export function typeKeys(mode: "binding" | "index") {
+  const seen = new Map<object, number>();
+  const ids = new Map<string, number>();
+
+  function intern(signature: string) {
+    const id = ids.get(signature) ?? ids.size;
+    ids.set(signature, id);
+
+    return id;
+  }
+
+  function key({ value, raw }: Part): number {
+    if (!Array.isArray(value) && !z.util.isObject(value)) {
+      return intern(JSON.stringify(value ?? null));
+    }
+
+    const cached = seen.get(value);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const index = mode === "index" && !raw;
+
+    if (index && !Array.isArray(value) && value["kind"] === "checked") {
+      return key({ value: value["type"], raw });
+    }
+
+    const parts: [string, number][] = [];
+
+    for (const [name, item] of Object.entries(value)) {
+      const omitted = item === undefined && !Array.isArray(value);
+
+      if (
+        omitted ||
+        (index &&
+          ["docs", "additional", "patterns", "itemsDeclared"].includes(name))
+      ) {
+        continue;
+      }
+
+      parts.push([name, key({ value: item, raw: raw || name === "value" })]);
+    }
+
+    const id = intern(JSON.stringify([Array.isArray(value), parts]));
+    seen.set(value, id);
+
+    return id;
+  }
+
+  return (value: TypeExpr | Enumeration) => key({ value, raw: false });
+}
+
 function nestedTypes(
   expr: Extract<TypeExpr, { kind: "array" | "object" }>,
   traversal: Traversal
@@ -306,52 +368,32 @@ function checkedReferences(
   return "schema" in constraint ? [constraint.schema] : [];
 }
 
-export function references(
-  expr: TypeExpr | Enumeration,
-  traversal: Traversal = "all"
-): string[] {
-  if (isString(expr)) {
-    return [];
-  }
-
-  const visit = (child: TypeExpr) => references(child, traversal);
-
+function dependencies(
+  expr: Exclude<TypeExpr | Enumeration, string | { kind: "ref" | "mapped" }>,
+  traversal: Traversal
+): TypeExpr[] {
   switch (expr.kind) {
-    case "mapped":
-    case "ref": {
-      return expr.id === undefined ? [] : [expr.id];
-    }
-
     case "checked": {
-      return [
-        expr.type,
-        ...checkedReferences(expr.constraint, traversal),
-      ].flatMap(visit);
+      return [expr.type, ...checkedReferences(expr.constraint, traversal)];
     }
 
     case "anyOf": {
-      return traversal === "types"
-        ? visit(union(expr.members))
-        : expr.members.flatMap(visit);
+      return traversal === "types" ? [union(expr.members)] : expr.members;
     }
 
     case "oneOf":
     case "intersection":
     case "union": {
-      return expr.members.flatMap(visit);
+      return expr.members;
     }
 
     case "untyped": {
-      return alternatives(expr, traversal).flatMap(visit);
+      return alternatives(expr, traversal);
     }
 
     case "object":
     case "array": {
-      if (traversal === "aliases") {
-        return [];
-      }
-
-      return nestedTypes(expr, traversal).flatMap(visit);
+      return traversal === "aliases" ? [] : nestedTypes(expr, traversal);
     }
 
     case "enum":
@@ -364,4 +406,40 @@ export function references(
       throw new Error("Unknown schema expression");
     }
   }
+}
+
+export function references(
+  expr: TypeExpr | Enumeration,
+  traversal: Traversal = "all"
+): string[] {
+  const pending = [expr];
+  const seen = new Set<TypeExpr | Enumeration>();
+  const ids: string[] = [];
+
+  for (
+    let current = pending.pop();
+    current !== undefined;
+    current = pending.pop()
+  ) {
+    if (isString(current) || seen.has(current)) {
+      continue;
+    }
+
+    // The alias budget counts repeated checks of the same instance.
+    if (traversal !== "aliases") {
+      seen.add(current);
+    }
+
+    if (current.kind === "ref" || current.kind === "mapped") {
+      if (current.id !== undefined) {
+        ids.push(current.id);
+      }
+    } else {
+      for (const child of dependencies(current, traversal).toReversed()) {
+        pending.push(child);
+      }
+    }
+  }
+
+  return ids;
 }

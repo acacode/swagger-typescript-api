@@ -285,6 +285,7 @@ export class TypeTranslator {
   private readonly branches = new Map<string, Set<string>>();
   private readonly pending = new Map<string, PendingDeclaration>();
   private readonly warned = new Set<string>();
+  private readonly validPatterns = new Set<string>();
   private readonly model: ApiModel;
   private readonly options: Options;
   private readonly report: Report;
@@ -631,7 +632,7 @@ export class TypeTranslator {
 
     const negated = graph.child(node, "not");
 
-    if (invalidPattern(graph, negated)) {
+    if (invalidPattern(graph, negated, this.validPatterns)) {
       warn(
         "Runtime validation skips a negated schema with an invalid pattern."
       );
