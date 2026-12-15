@@ -203,6 +203,12 @@ function intersectionType(
     : emit(type);
 }
 
+// An empty type literal also accepts primitives. An index signature excludes interfaces.
+const objectTypeNode = (fields: ts.TypeElement[]) =>
+  fields.length
+    ? f.createTypeLiteralNode(fields)
+    : f.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword);
+
 function expressionType(
   expr: TypeExpr,
   names: Map<string, string>,
@@ -310,7 +316,7 @@ function expressionType(
         fields.push(signature);
       }
 
-      return f.createTypeLiteralNode(fields);
+      return objectTypeNode(fields);
     }
 
     default: {
