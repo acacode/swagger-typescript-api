@@ -460,8 +460,10 @@ export function sharedScope(
   return needed.has(initial) ? initial : undefined;
 }
 
-// The input graph has already applied identifiers and anchor scope.
+// The input graph already resolved schema resources, dialects and definitions.
 const aliasMetadata = new Set([
+  "$schema",
+  "$defs",
   "$id",
   "$anchor",
   "$dynamicAnchor",
@@ -476,22 +478,36 @@ const aliasMetadata = new Set([
   "examples",
 ]);
 
-function singleReference(schema: Raw) {
-  const parts = list(schema["allOf"]);
-  const [part] = parts;
+function singleReference(graph: Graph, schema: Raw) {
+  const { jsonSchema2020 } = graph.dialect;
 
-  if (parts.length !== 1 || !isRecord(part) || !isString(part["$ref"])) {
+  const metadata = (key: string) =>
+    aliasMetadata.has(key) || (jsonSchema2020 && key.startsWith("x-"));
+
+  if (Object.keys(schema).some((key) => key !== "allOf" && !metadata(key))) {
     return false;
   }
 
-  return (
-    Object.keys(part).every(
-      (key) => key === "$ref" || aliasMetadata.has(key)
-    ) &&
-    Object.keys(schema).every(
-      (key) => key === "allOf" || aliasMetadata.has(key)
-    )
-  );
+  let found = false;
+
+  for (const part of list(schema["allOf"])) {
+    if (jsonSchema2020 && part === true) {
+      continue;
+    }
+
+    if (
+      found ||
+      !isRecord(part) ||
+      !isString(part["$ref"]) ||
+      Object.keys(part).some((key) => key !== "$ref" && !metadata(key))
+    ) {
+      return false;
+    }
+
+    found = true;
+  }
+
+  return found;
 }
 
 export function composition(
@@ -507,7 +523,7 @@ export function composition(
   if (
     !overlap &&
     !hasSiblings(graph, schema) &&
-    (!Array.isArray(schema["allOf"]) || singleReference(schema))
+    (!Array.isArray(schema["allOf"]) || singleReference(graph, schema))
   ) {
     return undefined;
   }
