@@ -60,6 +60,7 @@ export interface Media {
   itemSchema?: NodeRef;
   sequence?: "sse" | "jsonl" | "json-seq";
   encoding?: NodeRef;
+  multipart?: NodeRef;
   urlEncoded?: FormEncodings;
   binary?: boolean;
   events?: "text" | "json";

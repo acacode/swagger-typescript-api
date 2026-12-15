@@ -9,7 +9,10 @@ import type {
   Options,
   Report,
 } from "../ir.ts";
-import type { MultipartDescriptor } from "../runtime/fetch.ts";
+import type {
+  MultipartDescriptor,
+  MultipartSequence,
+} from "../runtime/fetch.ts";
 import { emitDeclarations, emitImports, emitType } from "./emit.ts";
 import type { Wire } from "./multipart.ts";
 import type { TypeEnvironment } from "./names.ts";
@@ -20,7 +23,10 @@ import { emitValidators } from "./validators.ts";
 import type { ValidationRoot } from "./validators.ts";
 
 export interface SchemaCompiler {
-  multipartDescriptors: ReadonlyMap<Media, MultipartDescriptor>;
+  multipartDescriptors: ReadonlyMap<
+    Media,
+    MultipartDescriptor | MultipartSequence
+  >;
   usesMultipartParser: boolean;
   type: (
     node: NodeRef,
@@ -62,7 +68,8 @@ export const createCompiler = (
       const expr = translator.translate(node, direction, hint, wire);
 
       if (options.client && expr !== "unknown") {
-        roots.push({ site: media ?? node, direction, expr });
+        const site = node === media?.itemSchema ? node : (media ?? node);
+        roots.push({ site, direction, expr });
       }
 
       for (const id of references(expr, "types")) {
