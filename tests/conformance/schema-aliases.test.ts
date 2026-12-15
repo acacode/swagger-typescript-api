@@ -3,12 +3,8 @@ import * as z from "zod/mini";
 
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import {
-  leanExamples,
-  schemaDocument,
-  schemaVersions,
-  validators,
-} from "./lean.ts";
+import { schemaVersions } from "../support.ts";
+import { leanExamples, schemaDocument, validators } from "./lean.ts";
 
 const names = ["A", "B", "C", "D"] as const;
 const node = z.enum(names);

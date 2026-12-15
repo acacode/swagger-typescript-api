@@ -23,8 +23,6 @@ export async function leanExamples<T>(
   return replay.parse(JSON.parse(stdout));
 }
 
-export const schemaVersions = ["3.1.2", "3.2.1"] as const;
-
 export function schemaDocument(openapi: string, schemas: Raw) {
   return doc({
     openapi,

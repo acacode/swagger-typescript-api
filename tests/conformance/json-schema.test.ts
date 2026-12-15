@@ -9,7 +9,7 @@ import type * as mini from "zod/mini";
 import type { Source } from "../../src/index.ts";
 import { generateApi, writeFiles } from "../../src/index.ts";
 import { jsonDocument } from "../../src/input/values.ts";
-import { success } from "../support.ts";
+import { schemaVersions, success } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 
 const exampleCounts = {
@@ -93,18 +93,21 @@ const group = z.object({
 const suite = z.object({ tests: z.array(group) });
 const schemaUri = "http://localhost:1234/base-schema.json";
 
-const source = {
+const document = (openapi: string): Source => ({
   kind: "document",
   baseUri: "http://localhost:1234/openapi.json",
   value: {
-    openapi: "3.1.1",
+    openapi,
     info: { title: "JSON Schema", version: "1" },
     paths: {},
     components: { schemas: { Model: { $ref: schemaUri } } },
   },
-} satisfies Source;
+});
 
-async function generate({ schema, externalSchemas }: z.infer<typeof group>) {
+async function generate(
+  source: Source,
+  { schema, externalSchemas }: z.infer<typeof group>
+) {
   const documents = new Map(Object.entries(externalSchemas ?? {}));
   documents.set(schemaUri, schema);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
@@ -154,14 +157,18 @@ describe.each(Object.entries(exampleCounts))(
       vi.resetModules();
     });
 
-    it.each(groups)("%# $description", async (testCase) => {
-      const validator = await generate(testCase);
-      expect.assertions(testCase.tests.length);
+    describe.each(schemaVersions)("OpenAPI %s", (openapi) => {
+      const source = document(openapi);
 
-      for (const { description, data, valid } of testCase.tests) {
-        const message = `${description} (${JSON.stringify(data)})`;
-        expect.soft(validator.safeParse(data).success, message).toBe(valid);
-      }
+      it.each(groups)("%# $description", async (testCase) => {
+        const validator = await generate(source, testCase);
+        expect.assertions(testCase.tests.length);
+
+        for (const { description, data, valid } of testCase.tests) {
+          const message = `${description} (${JSON.stringify(data)})`;
+          expect.soft(validator.safeParse(data).success, message).toBe(valid);
+        }
+      });
     });
   }
 );
