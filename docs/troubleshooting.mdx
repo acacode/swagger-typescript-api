@@ -73,7 +73,7 @@ Check required inputs and the selected `contentType`. For a validation error, in
 
 ## Validation reaches a limit
 
-Look for a Zod issue beginning with `Validation exceeds`. The client stops after 512 weighted steps along a nested path, one million checks or one million uses of a cached result in one validation. A schema can apply several checks to a single value. A shallow document can reach a limit if many branches follow the same references.
+Look for a Zod issue beginning with `Validation exceeds`. The client allows 512 weighted steps along a nested path and one million uses of a cached result in one validation. A separate budget counts up to one million calls to generated validators and steps in selected traversals. An inline Zod validator can check many array items in one call. A shallow document can reach a limit if many branches follow the same references.
 
 Check the value for cycles. For a large tree, try a smaller subtree and remove redundant branches from the schema. Keep repeated alternatives in `oneOf` when they are intentional. Matching two identical alternatives counts as two matches.
 
