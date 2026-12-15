@@ -7,6 +7,8 @@ import { schemaVersions } from "../support.ts";
 import { leanExamples } from "./lean.ts";
 
 const prefix = { patternProperties: { "^x": { type: "integer" } } };
+const suffix = { patternProperties: { id$: { enum: [0, ""] } } };
+const zero = { const: 0 };
 
 describe.each(schemaVersions)("OpenAPI %s schema composition", (openapi) => {
   it("discards all pattern annotations when one matching property fails", async () => {
@@ -37,7 +39,7 @@ describe.each(schemaVersions)("OpenAPI %s schema composition", (openapi) => {
 
   const replay = z.object({
     keys: z.array(z.string()).check(z.minLength(4)),
-    examples: z.array(example).check(z.minLength(12)),
+    examples: z.array(example).check(z.minLength(15)),
   });
 
   it.runIf(process.env["STA_LEAN"] === "1")(
@@ -48,7 +50,16 @@ describe.each(schemaVersions)("OpenAPI %s schema composition", (openapi) => {
 
       const schemas: Raw = {
         Prefix: prefix,
-        Suffix: { patternProperties: { id$: { enum: [0, ""] } } },
+        Suffix: suffix,
+        Zero: zero,
+        // All three match xid. Each can also reject a key on its own.
+        Triple: {
+          patternProperties: {
+            ...prefix.patternProperties,
+            ...suffix.patternProperties,
+            "^(xid|other)$": { not: { const: "" } },
+          },
+        },
       };
 
       for (const [index, { schema }] of examples.entries()) {
