@@ -14,7 +14,7 @@ import {
   isBinaryMediaType,
   isJsonMediaType,
   mediaType,
-} from "../runtime/fetch.ts";
+} from "../runtime/media.ts";
 import { encodingMode, formEncodings } from "./encoding.ts";
 import { fields, isResponseKey, schemaLayers } from "./positions.ts";
 import { conditionalBranches, jsonKeywords } from "./predicate.ts";

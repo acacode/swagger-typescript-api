@@ -11,7 +11,7 @@ import type {
   ClientOptions,
   Decoded,
   HttpCase,
-} from "../../src/runtime/fetch.ts";
+} from "../../src/runtime/types.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";

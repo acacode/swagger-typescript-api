@@ -13,7 +13,7 @@ import type {
   Media,
   Direction,
 } from "../ir.ts";
-import { mediaType, validMedia } from "../runtime/fetch.ts";
+import { mediaType, validMedia } from "../runtime/media.ts";
 import * as compilerApi from "../typescript.ts";
 
 const f = compilerApi.factory;

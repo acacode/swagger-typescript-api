@@ -8,7 +8,7 @@ import type * as z from "zod/mini";
 import { generateApi, writeFiles } from "../../src/index.ts";
 import type { Success } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
-import type { ClientOptions, HttpCase } from "../../src/runtime/fetch.ts";
+import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import dialect31 from "../../vendor/openapi/3.1-dialect.json" with { type: "json" };
 import dialect32 from "../../vendor/openapi/3.2-dialect.json" with { type: "json" };
 import { consumerDiagnostics } from "../consumer.ts";

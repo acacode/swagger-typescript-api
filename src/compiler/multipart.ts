@@ -13,16 +13,12 @@ import { evaluateSchema } from "../dialects/predicate.ts";
 import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
-import {
-  isJsonMediaType,
-  matchingParts,
-  mediaType,
-  validMultipartName,
-} from "../runtime/fetch.ts";
+import { isJsonMediaType, matchingParts, mediaType } from "../runtime/media.ts";
+import { validMultipartName } from "../runtime/request.ts";
 import type {
   MultipartDescriptor,
   MultipartSequence,
-} from "../runtime/fetch.ts";
+} from "../runtime/types.ts";
 import {
   fieldLayers,
   narrowTypes,

@@ -6,13 +6,13 @@ import { parseMultipartStream } from "@remix-run/multipart-parser";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
+import { request } from "../../../src/runtime/fetch.ts";
 import type {
   ClientOptions,
   Decoded,
   HttpCase,
   OperationDescriptor,
-} from "../../../src/runtime/fetch.ts";
-import { request } from "../../../src/runtime/fetch.ts";
+} from "../../../src/runtime/types.ts";
 
 const operation: OperationDescriptor = {
   method: "GET",

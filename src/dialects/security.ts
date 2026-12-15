@@ -3,7 +3,7 @@ import * as z from "zod";
 import { entriesOf, isString, isUriReference } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Operation } from "../ir.ts";
-import type { SecurityScheme } from "../runtime/fetch.ts";
+import type { SecurityScheme } from "../runtime/types.ts";
 import { follow } from "./content.ts";
 import { fields } from "./positions.ts";
 import type { Edge, Position } from "./positions.ts";

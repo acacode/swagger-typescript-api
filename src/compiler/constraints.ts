@@ -4,7 +4,7 @@ import { schemaLayers } from "../dialects/positions.ts";
 import { isNumber, isString } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
-import { multipleOf } from "../runtime/fetch.ts";
+import { multipleOf } from "../runtime/validation.ts";
 import { propertyPatterns, unicodePattern, usesInt64 } from "./composition.ts";
 import type { TranslationContext } from "./containers.ts";
 import type { Constraint, TypeExpr, NumberRule, StringRule } from "./types.ts";

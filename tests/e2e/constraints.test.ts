@@ -6,7 +6,7 @@ import * as z from "zod/mini";
 
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
-import type { ClientOptions, HttpCase } from "../../src/runtime/fetch.ts";
+import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";

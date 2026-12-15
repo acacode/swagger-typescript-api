@@ -293,5 +293,17 @@ export function packageVersion(): string {
 }
 
 export function fetchSource(): string {
-  return readFileSync(new URL("runtime/fetch.ts", import.meta.url), "utf-8");
+  return [
+    "types",
+    "validation",
+    "media",
+    "parameters",
+    "request",
+    "response",
+    "fetch",
+  ]
+    .map((name) =>
+      readFileSync(new URL(`runtime/${name}.ts`, import.meta.url), "utf-8")
+    )
+    .join("\n");
 }

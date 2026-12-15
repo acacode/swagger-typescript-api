@@ -8,7 +8,7 @@ import type {
   Parameter,
   Report,
 } from "../ir.ts";
-import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
+import { isJsonMediaType, mediaType } from "../runtime/media.ts";
 import {
   description,
   follow,

@@ -1,6 +1,6 @@
 import { isNumber, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, Media, NodeRef } from "../ir.ts";
-import { jsonDecimalRatio } from "../runtime/fetch.ts";
+import { jsonDecimalRatio } from "../runtime/validation.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, sortedEntries } from "./names.ts";
 import type {

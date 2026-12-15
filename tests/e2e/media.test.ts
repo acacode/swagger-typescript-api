@@ -9,7 +9,7 @@ import type {
   ClientOptions,
   Decoded,
   HttpCase,
-} from "../../src/runtime/fetch.ts";
+} from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -707,6 +707,22 @@ describe("Response representations", () => {
           new Response(stream, { headers: { "Content-Type": type } })
         )
       ).rejects.toBe(cause);
+    }
+  );
+
+  it.each(["multipart/*", "*/*"])(
+    "keeps the native multipart reader for a response range of %s",
+    async (range) => {
+      const form = new FormData();
+      form.append("item", "first");
+      form.append("item", "second");
+      const body = await download({ [range]: {} }, new Response(form));
+      expect(body).toMatchObject({ kind: "decoded", contentType: range });
+      const data = body.kind === "decoded" && body.data;
+      expect(data instanceof FormData && data.getAll("item")).toStrictEqual([
+        "first",
+        "second",
+      ]);
     }
   );
 

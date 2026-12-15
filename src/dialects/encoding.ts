@@ -9,8 +9,8 @@ import {
   isJsonMediaType,
   mediaParameters,
   mediaType,
-} from "../runtime/fetch.ts";
-import type { FormEncodings, MultipartDescriptor } from "../runtime/fetch.ts";
+} from "../runtime/media.ts";
+import type { FormEncodings, MultipartDescriptor } from "../runtime/types.ts";
 import { encodingDefinitions, fields, schemaLayers } from "./positions.ts";
 import type { Dialect, Position } from "./positions.ts";
 import { evaluateSchema } from "./predicate.ts";
