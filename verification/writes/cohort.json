@@ -1,0 +1,154 @@
+{
+  "branches": {
+    "scope": "ff451a47e2b35a286f70e5b4be6a266b0421b503050d9edcd5d1b184ddc522d7",
+    "writes": {
+      "State::run.write13.753f055e9b47": "partial"
+    }
+  },
+  "escaping": {
+    "scope": "6efbad5cf3170c329f526c673acd180440319129460e9c412b47d0529ed7ede0",
+    "writes": {
+      "State::run.write101.ea8692556784": "skipped",
+      "State::run.write102.f50a0a06906a": "skipped",
+      "State::run.write103.bf2d851cb823": "skipped",
+      "State::run.write104.dfeb6133c00a": "skipped",
+      "State::run.write105.2b9de013338a": "skipped",
+      "State::run.write106.b2c49e3067e4": "skipped",
+      "State::run.write107.e4c1874788db": "skipped",
+      "State::run.write108.f22e825c5fd5": "skipped",
+      "State::run.write109.88be17959465": "skipped",
+      "State::run.write11.1911b2927b39": "unchanged",
+      "State::run.write110.1d29832cd373": "skipped",
+      "State::run.write111.b68f0b22bee2": "unchanged",
+      "State::run.write115.a8c95615de73": "skipped",
+      "State::run.write116.22ce4366301e": "skipped",
+      "State::run.write117.b829bd3256e6": "skipped",
+      "State::run.write118.5a95e0fdb3b9": "skipped",
+      "State::run.write119.2d1f6b36b7aa": "skipped",
+      "State::run.write120.fe239dd2ce9a": "skipped",
+      "State::run.write121.9e77d1271875": "skipped",
+      "State::run.write122.92ebd11982d5": "skipped",
+      "State::run.write123.79c16063faec": "skipped",
+      "State::run.write124.58b3109a1573": "skipped",
+      "State::run.write128.1c7f5fba9500": "unchanged",
+      "State::run.write13.5cec7d169074": "unchanged",
+      "State::run.write130.26fa7b339e93": "unchanged",
+      "State::run.write131.eacc9e7769eb": "skipped",
+      "State::run.write132.b962c7c562e3": "skipped",
+      "State::run.write135.08dc3f9dfb0e": "unchanged",
+      "State::run.write142.ee2479abebbc": "unchanged",
+      "State::run.write144.da5d8c2ae075": "unchanged",
+      "State::run.write145.88e82355b3ae": "skipped",
+      "State::run.write146.4467b1a4a98e": "skipped",
+      "State::run.write149.27be531b8b52": "unchanged",
+      "State::run.write156.ac5a74449114": "unchanged",
+      "State::run.write16.53b2ac55ad7a": "unchanged",
+      "State::run.write17.3a57544a199b": "skipped",
+      "State::run.write18.5cedb86cf914": "skipped",
+      "State::run.write19.06d61847b57d": "unchanged",
+      "State::run.write2.8a10b74099d2": "unchanged",
+      "State::run.write20.0aca2bbc5e34": "masked",
+      "State::run.write21.7165dcdf038d": "masked",
+      "State::run.write22.418f1a90269f": "unchanged",
+      "State::run.write25.eaaa23678411": "unchanged",
+      "State::run.write27.d708d656e955": "unchanged",
+      "State::run.write29.ac5a432123a9": "unchanged",
+      "State::run.write3.c0e16102a7fa": "skipped",
+      "State::run.write31.b0fd64a09b82": "unchanged",
+      "State::run.write34.af11090a0186": "unchanged",
+      "State::run.write35.a7e9acff86bd": "skipped",
+      "State::run.write36.f231fcf9cd89": "skipped",
+      "State::run.write37.cb04bbeb69d7": "unchanged",
+      "State::run.write38.34bada74d04b": "masked",
+      "State::run.write39.e28c2ebb49c3": "masked",
+      "State::run.write4.215e77c477c9": "skipped",
+      "State::run.write40.38d04b6be1bf": "unchanged",
+      "State::run.write43.da2a967dbe05": "unchanged",
+      "State::run.write45.80b7b3ee8713": "unchanged",
+      "State::run.write48.2ff9dbfc657e": "unchanged",
+      "State::run.write49.da61f0fca396": "skipped",
+      "State::run.write5.399306241da5": "unchanged",
+      "State::run.write50.7c67f9df28a3": "skipped",
+      "State::run.write51.2c4a76e0ec7a": "unchanged",
+      "State::run.write52.e5659261edb1": "masked",
+      "State::run.write53.018680ee8919": "masked",
+      "State::run.write54.1d6372596340": "unchanged",
+      "State::run.write57.16a8ef64e57e": "unchanged",
+      "State::run.write59.7482d8a9cccd": "unchanged",
+      "State::run.write6.8e863d7bb645": "masked",
+      "State::run.write63.0dda73c547e6": "unchanged",
+      "State::run.write66.b60ca61ba85b": "unchanged",
+      "State::run.write67.2d089dc97d6b": "skipped",
+      "State::run.write68.fc47cea62cd1": "skipped",
+      "State::run.write69.2c0e125ea0ae": "unchanged",
+      "State::run.write7.28036f38ba32": "masked",
+      "State::run.write72.b92ff1b83e2d": "unchanged",
+      "State::run.write78.d6a2fe750437": "unchanged",
+      "State::run.write8.c042f9c645b7": "unchanged",
+      "State::run.write80.30d03f60038b": "unchanged",
+      "State::run.write81.83a56f70c229": "skipped",
+      "State::run.write82.7aa94b4b6c91": "skipped",
+      "State::run.write83.d00ed37c41d8": "unchanged",
+      "State::run.write86.59bc46c61c9f": "unchanged",
+      "State::run.write92.38d6344d298f": "unchanged",
+      "State::run.write94.4f947525b215": "unchanged",
+      "State::run.write96.2f6c3e729615": "unchanged",
+      "State::run.write97.1c9312b6a38b": "unchanged"
+    }
+  },
+  "exchange": {
+    "scope": "16a465b0ee83bf31331a55e7e1b3e6d728c865b2eaf2b0263c6076e8dad63577",
+    "writes": {
+      "State::applyCookies.write2.be4a9c214488": "unchanged",
+      "State::authorize.write2.eda66766558b": "unchanged",
+      "State::fetch.write2.9f524df22da5": "unchanged",
+      "State::reject.write2.fea857e80366": "unchanged",
+      "State::resolve.write14.dc8ea9d3bc14": "unchanged",
+      "State::resolve.write2.5fe4fbf0c002": "unchanged"
+    }
+  },
+  "fields": {
+    "scope": "9422611f2f9caa4aba166ac854f27769ae0d4de6e68748c7bd3de8fcd99cdbbc",
+    "writes": {
+      "State::run.write6.58570536d168": "masked",
+      "State::run.write8.75252b9ebba0": "masked"
+    }
+  },
+  "headers": {
+    "scope": "d6f647dca523092bc1595f3160788e0569453d15adaacc946dbccdeefac23194",
+    "writes": {
+      "State::run.write4.9466e65e8654": "partial"
+    }
+  },
+  "objects": {
+    "scope": "0186da0919aeb764dd9085f2b98047365574ebccb3a613745ca8c64947d925bc",
+    "writes": {
+      "State::parse.write20.268554553031": "masked",
+      "State::parse.write34.8c18ab2fcf50": "masked",
+      "State::parse.write40.618234f92343": "masked",
+      "State::parse.write41.3b7a4c04e087": "masked",
+      "State::parse.write44.054a969defba": "unchanged",
+      "State::parse.write54.49f1655dcb52": "unchanged"
+    }
+  },
+  "publication": {
+    "scope": "8587c6a630f55cb44a70b337fa6b233d799663efebe313835a8ec7c813ff7c58",
+    "writes": {
+      "State::publish.write36.3d6957776d7f": "unchanged",
+      "State::publish.write44.7fe3df03b13c": "masked",
+      "State::publish.write9.a1216bec29a8": "unchanged"
+    }
+  },
+  "replies": {
+    "scope": "5c6493395c444747afc5ab217de42aeab21c8a8bc9f879b7a764a089c3c5b69f",
+    "writes": {
+      "State::receive.write2.aa9dc8510fa1": "unchanged"
+    }
+  },
+  "representations": {
+    "scope": "47cea042972f70b48b144deb52f3685066e2dbc5163a8869f9e8e0902adde8bf",
+    "writes": {
+      "State::submit.write13.5014f99d6ba0": "unchanged"
+    }
+  }
+}

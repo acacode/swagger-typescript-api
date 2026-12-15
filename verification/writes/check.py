@@ -1,0 +1,342 @@
+"""Compare stock Spock, concrete typed probes and independently solved SMT queries."""
+
+import argparse
+import json
+import os
+import subprocess
+from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+STOCK = Path("node_modules/.bin/spock")
+SPOCK = "43eac45ed70fa17f063b2670107b8b53f637ad7b"
+QUERIES = ("different", "same", "undefined", "site", "local")
+
+
+def build(destination):
+    source = Path("vendor/spock")
+    revision = subprocess.check_output(
+        ["git", "-C", source, "rev-parse", "HEAD"], text=True
+    )
+    assert revision.strip() == SPOCK, "Initialise the pinned vendor/spock submodule"
+    destination = Path(os.environ.get("CARGO_TARGET_DIR", destination)).resolve()
+    with TemporaryDirectory() as work:
+        with (Path(work) / "source.tar").open("wb") as archive:
+            subprocess.run(
+                ["git", "-C", source, "archive", SPOCK], stdout=archive, check=True
+            )
+        subprocess.run(["tar", "-xf", "source.tar"], cwd=work, check=True)
+        subprocess.run(
+            ["patch", "-s", "-p1", "-i", HERE / "spock.patch"], cwd=work, check=True
+        )
+        export = Path(work) / "crates/spock_smt/src/obligations.rs"
+        export.write_bytes((HERE / "obligations.rs").read_bytes())
+        env = dict(
+            os.environ,
+            CARGO_TARGET_DIR=str(destination),
+            CARGO_PROFILE_DEV_DEBUG="0",
+            CARGO_PROFILE_DEV_OPT_LEVEL="1",
+            RUSTUP_TOOLCHAIN="1.100.0",
+        )
+        subprocess.run(
+            ["cargo", "build", "--locked", "--bin", "spock"],
+            cwd=work,
+            env=env,
+            check=True,
+        )
+    return destination / "debug/spock"
+
+
+def search(path, cli=STOCK, **mode):
+    model = path.stem
+    args = [cli, "generate", path, "--model", model, "--search", "--json"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WRITE_")}
+    result = json.loads(
+        subprocess.check_output(args, env=dict(env, SPOCK_VM="1", **mode))
+    )
+    assert result["model"] == model and result["search"]["performed"]
+    for k in ("hidden_actions", "truncated", "unsupported_probe_actions"):
+        assert not result[k], (model, k, result[k])
+    report = result["search"]["model_check"]
+    assert report["outcome"] == {"kind": "ok"} and not report["unchecked"], report
+    assert not result["search"]["failures"], result["search"]
+    goals = result["opportunities"]
+    assert len({g["id"] for g in goals}) == len(goals), model
+    for g in goals:
+        if g["kind"] == "write":
+            assert g["status"] in ("reached", "no_defined_witness"), g
+            if g["status"] == "reached":
+                assert (
+                    g["replay"]["expected"] == "allowed"
+                    and g["replay"]["trigger"]["action"] == g["action"]
+                ), g
+            else:
+                assert g["within_constraints"] is False, g
+    return result
+
+
+def solve(script):
+    """Execute incremental SMT-LIB, recording a concrete pre-state and arguments for each SAT."""
+    answers = {}
+    with subprocess.Popen(
+        ["z3", "-in", "-t:30000"],
+        text=True,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as z3:
+        for line in script.read_text().splitlines(keepends=True):
+            if not line.startswith("; (get-value"):
+                z3.stdin.write(line)
+                continue
+            z3.stdin.flush()
+            name = z3.stdout.readline().strip()
+            status = z3.stdout.readline().strip()
+            assert name not in answers and status in ("sat", "unsat"), (
+                script,
+                name,
+                status,
+            )
+            witness = None
+            if status == "sat":
+                z3.stdin.write(line[2:] + '(echo "end")\n')
+                z3.stdin.flush()
+                rows = []
+                for row in z3.stdout:
+                    if row.strip() == "end":
+                        break
+                    rows.append(row)
+                witness = "".join(rows).strip()
+                assert witness.startswith("((s_cur "), (script, name, witness)
+            answers[name] = witness
+        z3.stdin.close()
+        rest = z3.stdout.read()
+        assert not rest and z3.wait() == 0, (script, rest)
+    for key in ("original-undefined", "probe-error"):
+        violation = answers.pop(key)
+        assert violation is None, (script, key, violation)
+    return answers
+
+
+def name(goal):
+    return f"{goal['action']}!{goal['facts']['index']}"
+
+
+def inventory(plan):
+    # Only the write witnesses and verdicts may change between probes.
+    stable = ("id", "action", "source", "facts", "kind")
+    return dict(
+        plan,
+        opportunities=[
+            {k: g[k] for k in stable} if g["kind"] == "write" else g
+            for g in plan["opportunities"]
+        ],
+    )
+
+
+def analyse(cli, path, stock, goals, out):
+    out.mkdir(parents=True, exist_ok=True)
+    selected = {name(g): g for g in goals}
+    assert len(selected) == len(goals)
+    results = {key: {} for key in selected}
+    for mode in QUERIES:
+        script = out / f"{mode}.smt2"
+        plan = search(
+            path,
+            cli,
+            WRITE_SMT=str(script),
+            WRITE_GOALS=",".join(selected),
+            WRITE_PROBE=mode,
+        )
+        if mode == "different":
+            assert plan == stock, (
+                f"{path}: patched difference search diverges from stock"
+            )
+        else:
+            assert inventory(plan) == inventory(stock), (path, mode)
+        answers = solve(script)
+        assert answers.keys() == selected.keys(), (path, mode)
+        for g in plan["opportunities"]:
+            if g["kind"] != "write" or name(g) not in selected:
+                continue
+            key = name(g)
+            result = answers[key]
+            assert (result is not None) == (g["status"] == "reached"), (
+                path,
+                mode,
+                key,
+                result,
+                g,
+            )
+            if result is not None:
+                results[key][mode] = {"model": result, "replay": g["replay"]}
+    return results
+
+
+def classify(hits):
+    assert "same" in hits and "different" not in hits, hits
+    if "undefined" in hits:
+        assert "site" in hits
+        return "partial"
+    if "local" in hits:
+        assert "site" in hits
+        return "masked"
+    return "unchanged" if "site" in hits else "skipped"
+
+
+def save(path, value):
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+
+# Each expression is changed to always take its else branch. The last case
+# would have a counterexample with a refused call or an unreachable precursor.
+CONTROLS = {
+    "if pick { [true] } else { [] }": {"same", "site", "local"},
+    "if pick { true } else { !false }": {"same", "site"},
+    "if blank == [] { true } else { blank[0] }": {"undefined", "site"},
+    "if part == [] { true } else { part[0] }": {"same", "undefined", "site"},
+    "if pick { true } else { false }": {"same", "different", "site", "local"},
+    "if pick { false } else { true }": {"same"},
+    "if self.locked || denied { true } else { false }": {"same", "site"},
+}
+
+
+def controls(cli, out):
+    path = HERE / "controls.spock"
+    plan = search(path)
+    goals = [
+        g
+        for g in plan["opportunities"]
+        if g["facts"].get("replacement") == "always the else branch"
+        and g["source"]["text"] in CONTROLS
+    ]
+    assert len(goals) == len(CONTROLS)
+    results = analyse(cli, path, plan, goals, out / "controls")
+    assert {g["source"]["text"]: set(results[name(g)]) for g in goals} == CONTROLS
+    save(out / "controls/evidence.json", results)
+
+    # Admitting the denied argument makes the last control distinguishable.
+    opened = out / "controls/controls.spock"
+    opened.write_text(path.read_text().replace("require !denied;", ""))
+    plan = search(opened)
+    (changed,) = [
+        g
+        for g in plan["opportunities"]
+        if g["facts"].get("replacement") == "always the else branch"
+        and g["action"] == "State::guard"
+    ]
+    results = analyse(cli, opened, plan, [changed], out / "unguarded")
+    trigger = results[name(changed)]["different"]["replay"]["trigger"]
+    assert trigger["args"] == [True]
+    save(out / "unguarded/evidence.json", results)
+
+    # Only the model can receive 199. No native Fetch Response can do so.
+    exchange = Path("spec/exchange.spock").read_text()
+    domain = "{200, 201, 299, 300, 404}"
+    assert exchange.count(domain) == 1
+    path = out / "controls/exchange.spock"
+    path.write_text(exchange.replace(domain, "{199, 200, 201, 299, 300, 404}"))
+    plan = search(path)
+    (goal,) = [
+        g
+        for g in plan["opportunities"]
+        if g["source"]["text"] == "status >= 200"
+        and g["facts"].get("replacement") == "left out"
+    ]
+    results = analyse(cli, path, plan, [goal], out / "wider")
+    prefix = results[name(goal)]["different"]["replay"]["prefix"]
+    assert any(i["action"] == "State::fetch" and i["args"][0] == 199 for i in prefix)
+    save(out / "wider/evidence.json", results)
+
+
+def empty_index(model, original, mutant, out):
+    # Reproduce the solver's two partial writes in unmodified Spock.
+    path = Path(f"spec/{model}.spock")
+    text = path.read_text()
+    assert text.count(original) == 1
+    path = out / "controls" / path.name
+    path.write_text(text.replace(original, mutant))
+    result = subprocess.run(
+        [
+            STOCK,
+            "check",
+            path,
+            "--exact",
+            "--no-gpu",
+            "--no-cache",
+            "--ignore-expect",
+            "--json",
+        ],
+        stdout=subprocess.PIPE,
+        check=False,
+    )
+    report = json.loads(result.stdout)
+    assert result.returncode == 150 and report["outcome"]["kind"] == "error", report
+    assert (
+        "index 0 is out of range for a sequence of length 0"
+        in report["outcome"]["message"]
+    )
+    save(out / f"{model}-fault.json", report)
+
+
+def verify(cli, out):
+    cohort = {}
+    counts = Counter()
+    coverage = {}
+    for path in sorted(Path("spec").rglob("*.spock")):
+        stock = search(path)
+        goals = [g for g in stock["opportunities"] if g["kind"] == "write"]
+        assert path.stem not in coverage, path
+        totals = Counter(g["status"] for g in goals)
+        coverage[path.stem] = {"sources": stock["sources"], "counts": totals}
+        counts.update(totals)
+        missing = [g for g in goals if g["status"] == "no_defined_witness"]
+        if not missing:
+            continue
+        print(f"{path}: solving {len(missing)} writes", flush=True)
+        folder = out / path.stem
+        results = analyse(cli, path, stock, missing, folder)
+        verdicts = {g["id"]: classify(results[name(g)]) for g in missing}
+        cohort[path.stem] = {"scope": stock["scope"], "writes": verdicts}
+        counts.update(verdicts.values())
+        save(
+            folder / "evidence.json",
+            {
+                "sources": stock["sources"],
+                "scope": stock["scope"],
+                "reachability": stock["search"]["model_check"],
+                "queries": QUERIES,
+                "unsat": ["original-undefined", "probe-error"],
+                "writes": [
+                    dict(g, category=verdicts[g["id"]], sat=results[name(g)])
+                    for g in missing
+                ],
+            },
+        )
+    print(dict(counts))
+    save(out / "inventory.json", {"models": coverage, "counts": counts, "spock": SPOCK})
+    save(out / "cohort.json", cohort)
+    assert cohort == json.loads((HERE / "cohort.json").read_text()), (
+        f"Review inventory drift in {out / 'cohort.json'}"
+    )
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Run verification with Python assertions enabled")
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("--out", type=Path, required=True)
+    out = args.parse_args().out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    assert subprocess.check_output([STOCK, "--version"]).strip() == b"spock 0.17.0"
+    assert subprocess.check_output(["z3", "-version"]).startswith(b"Z3 version 4.16.0 ")
+    with TemporaryDirectory() as target:
+        cli = build(Path(target))
+        controls(cli, out)
+        verify(cli, out)
+        empty_index("branches", " && field != []", "", out)
+        empty_index("headers", "if value == [] {", "if false {", out)
+
+
+if __name__ == "__main__":
+    main()
