@@ -38,7 +38,7 @@ Read standard error for the diagnostic code. In library code, check `result.diag
 | `REF_BASE` | Give an in-memory document an absolute `baseUri` for external references. |
 | `REF_DENIED`, `INPUT_ORIGIN` | Check each reference and redirect against the [allowed origins and directories](/references#choose-a-boundary). |
 | `REF_CYCLE`, `SCHEMA_ALIAS_CYCLE` | Break cycles of aliases. For a recursive model, put the reference inside an object property or array item. |
-| `SCHEMA_DEPTH`, `SCHEMA_EXPANSION` | Check for recursively repeated combinations or large tuples. Simplify redundant branches and use named components for repeated structures. Expansion allows 512 nested steps and one million graph operations. Each declaration has separate limits of 65,536 type expressions and 65,536 visits to schemas that apply to the same value. |
+| `SCHEMA_DEPTH`, `SCHEMA_EXPANSION` | Check for repeated combinations or large tuples. Simplify redundant branches and use named components for repeated structures. See [generation limits](#generation-reaches-a-limit). |
 | `SCHEMA_DIALECT` | Use a [supported schema dialect](/references#choose-a-schema-dialect). Put `$schema` at the root of a schema resource. |
 | `SCHEMA_INVALID` | Replace an invalid schema such as `name: null` under `properties` with `name: { type: string }` or `{}` to allow any value. OpenAPI 3.2 rejects invalid schema values. Earlier versions warn and use `unknown`. |
 | `SCHEMA_APPROXIMATION` | Check the named constraint and the warning text. The generated TypeScript type can be broader than the values the client accepts. Use the generated validator to check [object keys](/cli#validate-object-keys) and [array items](/cli#validate-array-items) at runtime. |
@@ -70,6 +70,12 @@ Pass `createClient({ baseUrl: "https://api.example.com" })`. Include any common 
 ## A request fails before reaching the server
 
 Check required inputs and the selected `contentType`. For a validation error, inspect the `TypeError` and its `cause`. Check the scheme names returned by `authorize` and provide a [cookie handler](/requests#authenticate-requests) if needed.
+
+## Generation reaches a limit
+
+Expansion allows 512 nested steps and one million graph operations. Each declaration has separate limits of 65,536 type expressions and 65,536 visits to schemas that apply to the same value.
+
+An intersection in a generated type can represent up to 65,536 combinations of alternatives. For example, 17 independent two-way choices in an `allOf` can produce 131,072 combinations. Include only the combinations your API supports. The estimate follows named unions and counts choices in separate object properties independently.
 
 ## Validation reaches a limit
 
