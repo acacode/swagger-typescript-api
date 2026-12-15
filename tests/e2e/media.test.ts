@@ -17,7 +17,7 @@ import { runExample } from "./process.ts";
 
 type Reply = HttpCase<string, number, Decoded<string, unknown>>;
 
-async function download(
+async function downloadReply(
   content: JsonValue,
   response: Response,
   schemas: JsonValue = {}
@@ -49,7 +49,11 @@ async function download(
     fetch: vi.fn<typeof globalThis.fetch>().mockResolvedValue(response),
   });
 
-  const reply = await client.reports.download();
+  return await client.reports.download();
+}
+
+async function download(...args: Parameters<typeof downloadReply>) {
+  const reply = await downloadReply(...args);
 
   return reply.body;
 }
@@ -632,22 +636,79 @@ describe("Response representations", () => {
     expect(body.kind).toBe("invalid");
   });
 
-  it("propagates failures while reading a textual response", async () => {
-    const cause = new TypeError("Connection lost");
+  it.each(["text/plain; charset=iso-8859-1", "text/plain", "text/*", "*/*"])(
+    "decodes the response charset when %s matches",
+    async (key) => {
+      const headers = { "Content-Type": 'text/plain; Charset="ISO-8859-1"' };
+      const bytes = Uint8Array.of(99, 97, 102, 233);
+      const response = new Response(bytes, { headers });
+      const content = { [key]: { schema: { type: "string" } } };
+      await expect(download(content, response)).resolves.toStrictEqual({
+        kind: "decoded",
+        contentType: key,
+        data: "café",
+      });
+    }
+  );
 
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.error(cause);
-      },
-    });
+  it.each([
+    ["text/plain", Uint8Array.of(195), TypeError],
+    ["text/plain; charset=unknown-encoding", Uint8Array.of(65), RangeError],
+    [
+      "application/json; charset=iso-8859-1",
+      Uint8Array.of(34, 233, 34),
+      TypeError,
+    ],
+    ["application/problem+json", Uint8Array.of(34, 233, 34), TypeError],
+  ] as const)(
+    "keeps the HTTP response when decoding %s fails",
+    async (type, bytes, error) => {
+      const headers = { "Content-Type": type, "X-Trace": "report" };
+      const response = new Response(bytes, { headers });
+      const reply = await downloadReply({ "*/*": {} }, response);
+      expect(reply).toMatchObject({
+        status: 200,
+        match: "200",
+        ok: true,
+        body: { kind: "invalid" },
+      });
+      expect(reply.body.kind === "invalid" && reply.body.cause).toBeInstanceOf(
+        error
+      );
+      expect(reply.headers.get("X-Trace")).toBe("report");
+    }
+  );
 
+  it("decodes JSON as UTF-8 even with a conflicting charset parameter", async () => {
+    const headers = { "Content-Type": "application/json; charset=iso-8859-1" };
+    const response = new Response('"café"', { headers });
     await expect(
-      download(
-        { "text/plain": { schema: { type: "integer" } } },
-        new Response(stream, { headers: { "Content-Type": "text/plain" } })
-      )
-    ).rejects.toBe(cause);
+      download({ "application/json": {} }, response)
+    ).resolves.toMatchObject({
+      kind: "decoded",
+      data: "café",
+    });
   });
+
+  it.each(["text/plain", "application/json"])(
+    "propagates failures while reading %s",
+    async (type) => {
+      const cause = new TypeError("Connection lost");
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(cause);
+        },
+      });
+
+      await expect(
+        download(
+          { [type]: { schema: { type: "integer" } } },
+          new Response(stream, { headers: { "Content-Type": type } })
+        )
+      ).rejects.toBe(cause);
+    }
+  );
 
   it("validates multipart fields and preserves extra fields in the result", async () => {
     const form = new FormData();
