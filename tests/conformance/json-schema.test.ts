@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -26,6 +26,26 @@ const exampleCounts = {
   dependentSchemas: 20,
   dynamicRef: 48,
   enum: 57,
+  "format-date": 7,
+  "format-date-time": 7,
+  "format-duration": 7,
+  "format-email": 7,
+  "format-hostname": 7,
+  "format-idn-email": 7,
+  "format-idn-hostname": 7,
+  "format-ipv4": 7,
+  "format-ipv6": 7,
+  "format-iri": 7,
+  "format-iri-reference": 7,
+  "format-json-pointer": 7,
+  "format-regex": 7,
+  "format-relative-json-pointer": 7,
+  "format-time": 7,
+  "format-unknown": 7,
+  "format-uri": 7,
+  "format-uri-reference": 7,
+  "format-uri-template": 7,
+  "format-uuid": 7,
   id: 66,
   "if-then-else": 30,
   "infinite-loop-detection": 2,
@@ -41,6 +61,11 @@ const exampleCounts = {
   multipleOf: 16,
   not: 40,
   oneOf: 27,
+  "optional/dynamicRef": 2,
+  "optional/ecmascript-regex": 79,
+  "optional/float-overflow": 1,
+  "optional/non-bmp-regex": 12,
+  "optional/non-schemas": 20,
   pattern: 15,
   patternProperties: 26,
   properties: 28,
@@ -53,26 +78,32 @@ const exampleCounts = {
   uniqueItems: 65,
 };
 
+// The suite's validation/README.md ends the range at the first release
+// at or above the draft under test. For example, "=3,7" includes 2020-12.
 const draft2020 = z
-  .union([
-    z.enum(["3", "4", "6", "7", "2019", "2020", "=2020"]).transform(() => true),
-    z
-      .enum([
-        "=3",
-        "=2019",
-        "<=3",
-        "<=7",
-        "<=2019",
-        "3,<=4",
-        "3,<=7",
-        "4,<=7",
-        "4,<=2019",
-        "6,<=7",
-        "6,<=2019",
-        "9999",
-      ])
-      .transform(() => false),
-  ])
+  .string()
+  .regex(/^(?:<=|=)?\d+(?:,(?:<=|=)?\d+)*$/u)
+  .transform((selector) => {
+    let matches = true;
+
+    for (const term of selector.split(",")) {
+      const version = Number(term.replace(/^(?:<=|=)/u, ""));
+
+      if (term.startsWith("<=")) {
+        matches = version >= 2020;
+      } else if (term.startsWith("=")) {
+        matches = version === 2020;
+      } else {
+        matches = version <= 2020;
+      }
+
+      if (version >= 2020) {
+        break;
+      }
+    }
+
+    return matches;
+  })
   .default(true);
 
 const example = z.object({
@@ -84,7 +115,7 @@ const example = z.object({
 const group = z.object({
   description: z.string(),
   compatibility: draft2020,
-  tags: z.never().optional(),
+  tags: z.array(z.enum(["format-annotation", "format-assertion"])).default([]),
   schema: jsonDocument,
   externalSchemas: z.record(z.string(), jsonDocument).optional(),
   tests: z.array(example).min(1),
@@ -131,10 +162,22 @@ async function generate(
   return ModelSchema;
 }
 
-describe.each(Object.entries(exampleCounts))(
-  "JSON Schema 2020-12 %s",
-  async (keyword, count) => {
-    const path = `vendor/json-schema-test-suite/validation/tests/${keyword}.json`;
+const directory = "vendor/json-schema-test-suite/validation/tests";
+const inventory = new Map(Object.entries(exampleCounts));
+
+// Custom meta-schemas have a separate rejection test. Check that every
+// other unlisted file still has zero cases for this draft.
+for (const file of await readdir(directory)) {
+  const key = file.slice(0, -5);
+
+  if (file.endsWith(".json") && key !== "vocabulary" && !inventory.has(key)) {
+    inventory.set(key, 0);
+  }
+}
+
+const suites = await Promise.all(
+  [...inventory].map(async ([keyword, count]) => {
+    const path = join(directory, `${keyword}.json`);
     const file = suite.safeParse(JSON.parse(await readFile(path, "utf-8")));
 
     if (!file.success) {
@@ -143,7 +186,11 @@ describe.each(Object.entries(exampleCounts))(
       });
     }
 
-    const groups = file.data.tests.filter(({ compatibility }) => compatibility);
+    const groups = file.data.tests.filter(
+      ({ compatibility, tags }) =>
+        compatibility && !tags.includes("format-assertion")
+    );
+
     const total = groups.flatMap(({ tests }) => tests).length;
 
     if (total !== count) {
@@ -152,6 +199,13 @@ describe.each(Object.entries(exampleCounts))(
       );
     }
 
+    return { keyword, groups };
+  })
+);
+
+describe.each(suites.filter(({ groups }) => groups.length > 0))(
+  "JSON Schema 2020-12 $keyword",
+  ({ groups }) => {
     afterEach(() => {
       vi.unstubAllGlobals();
       vi.resetModules();
