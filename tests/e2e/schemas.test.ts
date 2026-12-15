@@ -10,6 +10,131 @@ import { temporaryClientDirectory } from "../temporary.ts";
 import { execute, runExample } from "./process.ts";
 
 describe("public Zod Mini schemas (#658)", () => {
+  it("accepts structural interfaces and retains keys declared outside the object constraint", async () => {
+    const schemas = {
+      RecordValue: {
+        type: "object",
+        allOf: [{ properties: { name: { type: "string" } } }],
+      },
+    };
+
+    const result = await pets({
+      source: doc({ openapi: "3.1.2", components: { schemas } }),
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      interface Row { name: string; extra: boolean }
+      declare const row: Row;
+      const item: api.RecordValue = row;
+      // @ts-expect-error Only objects satisfy the explicit type.
+      const scalar: api.RecordValue = "no";
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import {RecordValueSchema} from "./index.ts";
+      const value = {name:"Ada",extra:true};
+      assert.deepEqual(RecordValueSchema.parse(value),value);
+      assert.equal(RecordValueSchema.safeParse("no").success,false);
+    `
+    );
+
+    expect(stdout).toBe("");
+  });
+
+  it("compiles length checks on named and inline string literals", async () => {
+    const tag = { const: "ok", maxLength: 2 };
+
+    const result = await pets({
+      source: doc({
+        openapi: "3.1.2",
+        components: { schemas: { Tag: tag } },
+        paths: {
+          "/tags": {
+            post: {
+              operationId: "createTag",
+              requestBody: {
+                required: true,
+                content: {
+                  "application/json": {
+                    schema: { type: "object", properties: { tag } },
+                  },
+                },
+              },
+              responses: { 204: { description: "Saved" } },
+            },
+          },
+        },
+      }),
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const tag: "ok" = api.TagSchema.parse("ok");
+      const input: api.CreateTagInput = {body:{tag}};
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("isolates contract enums from globals used by unrelated validators", async () => {
+    const colours = { type: "string", enum: ["red", "green"] };
+
+    const schemas = {
+      Reflect: colours,
+      SyntaxError: colours,
+      ReadonlyMap: colours,
+      Person: {
+        type: "object",
+        required: ["name"],
+        properties: { name: { type: "string" } },
+      },
+    };
+
+    const result = await pets({
+      source: doc({ openapi: "3.2.1", components: { schemas } }),
+    });
+
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import {PersonSchema,ReflectSchema,SyntaxErrorSchema,ReadonlyMapSchema} from "./index.ts";
+      assert.deepEqual(PersonSchema.parse({name:"Ada"}),{name:"Ada"});
+      for(const schema of [ReflectSchema,SyntaxErrorSchema,ReadonlyMapSchema]){
+        assert.equal(schema.parse("green"),"green");
+        assert.equal(schema.safeParse("blue").success,false);
+      }
+    `
+    );
+
+    expect(stdout).toBe("");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const colour: api.Reflect = api.ReflectSchema.parse("green");
+      const name: string = api.PersonSchema.parse({name:"Ada"}).name;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("keeps directional catchall validators when a declared field widens the index to unknown", async () => {
     const schemas = {
       Entry: {
