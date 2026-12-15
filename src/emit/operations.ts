@@ -293,19 +293,24 @@ function requestType(
 const empty = () => object(prop("kind", true, literal("empty")));
 const bodyless = [204, 205, 304];
 
+export function withReachableResponseMedia(op: Operation): Operation {
+  return {
+    ...op,
+    responses: op.responses.map((response) =>
+      op.wireMethod === "HEAD" || bodyless.includes(Number(response.status))
+        ? { ...response, content: [] }
+        : response
+    ),
+  };
+}
+
 function responseType(
   compiler: SchemaCompiler,
   info: ResponseInfo,
-  op: Operation,
   hint: string
 ): Deferred {
   const { status } = info;
   const exact = /^[1-5]\d\d$/u.test(status);
-
-  const noContent =
-    op.wireMethod === "HEAD" ||
-    bodyless.includes(Number(status)) ||
-    !info.content.length;
 
   const canBeEmpty =
     !exact &&
@@ -313,19 +318,17 @@ function responseType(
       (code) => status === "default" || status.startsWith(String(code)[0] ?? "")
     );
 
-  const media = noContent
-    ? []
-    : info.content.map((m) => ({
-        type: m.type,
-        build: payload(compiler, m, "output", `${hint}Response${status}`),
-      }));
+  const media = info.content.map((m) => ({
+    type: m.type,
+    build: payload(compiler, m, "output", `${hint}Response${status}`),
+  }));
 
   return () => {
     const variants: ts.TypeNode[] = media.map((m) =>
       f.createTypeReferenceNode("Decoded", [literal(m.type), m.build()])
     );
 
-    if (noContent || canBeEmpty) {
+    if (!media.length || canBeEmpty) {
       variants.push(empty());
     }
 
@@ -470,7 +473,7 @@ export function compileOperation(
     .join("\n");
 
   const responses = op.responses.map((info) =>
-    responseType(compiler, info, op, hint)
+    responseType(compiler, info, hint)
   );
 
   return {
