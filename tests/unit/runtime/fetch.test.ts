@@ -1,4 +1,6 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
+import { isPromise } from "node:util/types";
+import { runInNewContext } from "node:vm";
 
 import { parseMultipartStream } from "@remix-run/multipart-parser";
 import { describe, expect, it, vi } from "vitest";
@@ -88,7 +90,79 @@ const whole: OperationDescriptor = {
   security: [{ key: [] }],
 };
 
+const locale = { in: "cookie", name: "locale", required: true } as const;
+const japanese = { cookies: { locale: "ja" } };
+
 describe("Fetch client", () => {
+  it.each([locale, { ...locale, cookieStyle: "cookie" } as const])(
+    "awaits the cookie hook before constructing a request %#",
+    async (parameter) => {
+      const message = await capture({ parameters: [parameter] }, japanese, {
+        async applyCookies(_url, cookies, headers, line) {
+          await nextTurn();
+          headers.set(
+            "Cookie",
+            line ?? `locale=${z.string().parse(cookies["locale"])}`
+          );
+        },
+      });
+
+      expect(message.headers.get("cookie")).toBe("locale=ja");
+    }
+  );
+
+  it("prevents dispatch when asynchronous cookie handling fails", async () => {
+    const cause = new Error("Cookie store unavailable");
+    const fetch = vi.fn<typeof globalThis.fetch>();
+
+    const applyCookies = vi
+      .fn<NonNullable<ClientOptions["applyCookies"]>>()
+      .mockRejectedValue(cause);
+
+    const reply = request(
+      { fetch, applyCookies },
+      { ...operation, parameters: [locale] },
+      japanese
+    );
+
+    await expect(reply).rejects.toBe(cause);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(["authorize", "applyCookies"] as const)(
+    "interrupts a pending %s promise from another realm",
+    async (hook) => {
+      const pending = z
+        .custom<Promise<never>>(isPromise)
+        .parse(runInNewContext("new Promise(() => {})"));
+
+      expect(pending).not.toBeInstanceOf(Promise);
+      const controller = new AbortController();
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const wait = vi.fn<() => Promise<never>>().mockReturnValue(pending);
+      const remove = vi.spyOn(controller.signal, "removeEventListener");
+
+      const reply = request(
+        { fetch, [hook]: wait },
+        {
+          ...operation,
+          parameters: [locale],
+          security: hook === "authorize" ? [{ key: [] }] : [],
+        },
+        japanese,
+        { signal: controller.signal }
+      );
+
+      const cause = new Error("cancelled");
+      await Promise.resolve();
+      expect(wait.mock.results[0]?.value).toBe(pending);
+      controller.abort(cause);
+      await expect(Promise.race([reply, nextTurn()])).rejects.toBe(cause);
+      expect(remove).toHaveBeenCalledOnce();
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  );
+
   it.each(["?", "?#", "?#fragment"])(
     "rejects an empty base query %s before authorising a whole query",
     async (suffix) => {
