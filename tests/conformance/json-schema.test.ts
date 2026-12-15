@@ -19,8 +19,10 @@ const exampleCounts = {
   anyOf: 18,
   boolean_schema: 18,
   const: 54,
+  contains: 68,
   content: 18,
   default: 7,
+  dependentRequired: 24,
   dependentSchemas: 20,
   dynamicRef: 48,
   enum: 57,
@@ -46,7 +48,9 @@ const exampleCounts = {
   ref: 52,
   required: 18,
   type: 80,
+  unevaluatedItems: 71,
   unevaluatedProperties: 131,
+  uniqueItems: 65,
 };
 
 const draft2020 = z

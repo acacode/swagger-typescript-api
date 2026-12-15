@@ -69,6 +69,7 @@ const source = doc({
         required: ["ids"],
         properties: {
           ids,
+          unique: { ...ids, uniqueItems: true, contains: { const: 1 } },
           entry: { $ref: "#/components/schemas/Entry" },
           row: {
             allOf: [
@@ -244,6 +245,27 @@ const json = (text: string) =>
   new Response(text, { headers: { "content-type": "application/json" } });
 
 describe("Signed int64 wire values (#687)", () => {
+  it("counts integer literals and compares unique items before rounding", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(json(`{"ids":[],"unique":[1,${max},${max - 1n}]}`))
+      .mockResolvedValueOnce(json(`{"ids":[],"unique":[1,${max},${max}.0]}`));
+
+    const save = await create(fetch);
+    const path = { id: 1n };
+    const body = { ids: [], unique: [1n, max, max - 1n] };
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+    await expect(
+      save({ path, body: { ids: [], unique: [1n, 1] } })
+    ).rejects.toThrow("Invalid request body");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
   it("combines int64 fields with constraints from other object branches", async () => {
     const { EntrySchema } = await generate();
     expect(
