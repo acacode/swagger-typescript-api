@@ -3,8 +3,12 @@ import * as z from "zod/mini";
 
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { doc } from "../support.ts";
-import { leanExamples, validators } from "./lean.ts";
+import {
+  leanExamples,
+  schemaDocument,
+  schemaVersions,
+  validators,
+} from "./lean.ts";
 
 const names = ["A", "B", "C", "D"] as const;
 const node = z.enum(names);
@@ -39,11 +43,11 @@ function declarations(sample: Graph, wrapped: boolean, prefix = "") {
   return schemas;
 }
 
-async function checkCycle(sample: Graph, wrapped: boolean) {
+async function checkCycle(openapi: string, sample: Graph, wrapped: boolean) {
   const schemas = declarations(sample, wrapped);
 
   const result = await generateApi({
-    source: doc({ openapi: "3.1.1", components: { schemas } }),
+    source: schemaDocument(openapi, schemas),
   });
 
   const code = wrapped ? "SCHEMA_ALIAS_CYCLE" : "REF_CYCLE";
@@ -69,14 +73,14 @@ async function checkCycle(sample: Graph, wrapped: boolean) {
   expect(pointers).toContain(result.diagnostics[0]?.source?.pointer);
 }
 
-async function checkGraphs(graphs: Graph[], wrapped: boolean) {
+async function checkGraphs(openapi: string, graphs: Graph[], wrapped: boolean) {
   const schemas: Raw = {};
   const targets = [];
   const errors = [];
 
   for (const [i, sample] of graphs.entries()) {
     if (Object.values(sample).some(({ cycle }) => cycle)) {
-      errors.push(checkCycle(sample, wrapped));
+      errors.push(checkCycle(openapi, sample, wrapped));
       continue;
     }
 
@@ -94,7 +98,7 @@ async function checkGraphs(graphs: Graph[], wrapped: boolean) {
   }
 
   await Promise.all(errors);
-  const accepts = await validators(schemas);
+  const accepts = await validators(openapi, schemas);
 
   for (const { name, prefix, destination } of targets) {
     const accepted = names.filter((key) => accepts(name, prefix + key));
@@ -102,7 +106,7 @@ async function checkGraphs(graphs: Graph[], wrapped: boolean) {
   }
 }
 
-describe("Schema aliases", () => {
+describe.each(schemaVersions)("OpenAPI %s schema aliases", (openapi) => {
   it.runIf(process.env["STA_LEAN"] === "1")(
     "resolves every four-node alias map or reports a reachable cycle",
     { timeout: 60_000 },
@@ -115,8 +119,8 @@ describe("Schema aliases", () => {
 
       expect(new Set(maps).size).toBe((names.length + 1) ** names.length);
 
-      await checkGraphs(graphs, false);
-      await checkGraphs(graphs, true);
+      await checkGraphs(openapi, graphs, false);
+      await checkGraphs(openapi, graphs, true);
     }
   );
 });
