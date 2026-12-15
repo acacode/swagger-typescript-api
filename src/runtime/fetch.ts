@@ -1401,6 +1401,7 @@ export function boundedSchema(
 
   return z.transform((value, context) => {
     const root = activeDepth === 0;
+    const boundary = root || publicModel;
 
     if (root) {
       checks = 0;
@@ -1452,7 +1453,7 @@ export function boundedSchema(
       return parsed;
     } catch (error) {
       if (
-        !root ||
+        !boundary ||
         !(error instanceof TypeError) ||
         error.cause !== validationLimit
       ) {
@@ -1470,7 +1471,7 @@ export function boundedSchema(
       activeOffsets = parent;
       activeDepth -= cost;
 
-      if (root || publicModel) {
+      if (boundary) {
         scalarResults = saved;
       }
     }
