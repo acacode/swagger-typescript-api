@@ -82,6 +82,48 @@ describe("Plugin return values", () => {
     expect(update).not.toHaveProperty("operationId");
   });
 
+  it.each(["query", "header"])(
+    "rejects %s collisions introduced by a plugin",
+    async (location) => {
+      const parameters = [
+        { in: location, name: "item", schema: { type: "integer" } },
+        { in: location, name: "other", schema: { type: "string" } },
+      ];
+
+      const source = doc({
+        openapi: "3.2.1",
+        paths: { "/items": { get: { parameters } } },
+      });
+
+      const rename: Plugin = {
+        apiVersion: 1,
+        name: "rename",
+        transformOperation(op) {
+          return {
+            parameters: op.parameters.map((parameter) => ({
+              ...parameter,
+              name:
+                parameter.name === "other" && location === "header"
+                  ? "ITEM"
+                  : "item",
+            })),
+          };
+        },
+      };
+
+      const result = await generateApi({ source, plugins: [rename] });
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: [
+          { code: "PLUGIN_ERROR", source: { pointer: "/paths/~1items/get" } },
+        ],
+      });
+      expect(result.diagnostics[0]?.message).toContain(
+        "Plugin rename failed. Duplicate"
+      );
+    }
+  );
+
   it("keeps the plugin instance as the receiver of prototype methods", async () => {
     class Example {
       readonly name = "example";
