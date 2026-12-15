@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { schemaVersions } from "../support.ts";
 import type { ValidationCheck } from "./issues.ts";
 import {
   validationIssues,
@@ -229,14 +230,14 @@ function observe({ bytes, headers, filename }: MultipartPart) {
 
 const initial = { input: "None", auth: false, sent: false, parts: [] };
 
-describe("Multipart field constraints in OpenAPI 3.1.2", () => {
+describe.each(schemaVersions)("Multipart constraints in %s", (openapi) => {
   it.each(["explicit", "inherited"])(
     "checks %s field types across form branches before authorisation",
     async (mode) => {
       const cases = examples(mode === "explicit");
 
       const send = await transport(
-        "3.1.2",
+        openapi,
         cases.map((entry) => entry.operation)
       );
 

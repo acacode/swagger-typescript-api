@@ -10,7 +10,7 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/fetch.ts";
-import { doc, pets } from "../support.ts";
+import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import type { ExpectedIssue } from "./issues.ts";
 import {
@@ -71,7 +71,7 @@ const formSchema = (v: Raw) => ({
 });
 
 function api(openapi: string) {
-  const modern = openapi === "3.1.2";
+  const modern = openapi !== "3.0.4";
   const raw = modern ? {} : { type: "string", format: "binary" };
   const empty = { ...raw, maxLength: 0 };
   const limited = { ...raw, maxLength: 2 };
@@ -458,16 +458,16 @@ async function exchanges(
   }
 }
 
-async function uploads(type: string, schemas: Raw[]) {
-  return await transport(
-    "3.1.2",
-    schemas.map((schema) => ({
-      requestBody: { required: true, content: { [type]: { schema } } },
-    }))
-  );
-}
+describe.each(schemaVersions)("Binary uploads in %s", (openapi) => {
+  async function uploads(type: string, schemas: Raw[]) {
+    return await transport(
+      openapi,
+      schemas.map((schema) => ({
+        requestBody: { required: true, content: { [type]: { schema } } },
+      }))
+    );
+  }
 
-describe("OpenAPI raw binary maxLength", () => {
   it("counts text in a form predicate before UTF-8 encoding", async () => {
     const text = formSchema({ type: "string" });
     const short = { properties: { v: { maxLength: 1 } } };
@@ -528,8 +528,10 @@ describe("OpenAPI raw binary maxLength", () => {
       ).resolves.toStrictEqual({ hooks: "" });
     }
   });
+});
 
-  it.each(["3.0.4", "3.1.2"])(
+describe("OpenAPI raw binary maxLength", () => {
+  it.each(["3.0.4", ...schemaVersions])(
     "bounds every request and response value in %s",
     { timeout: 20_000 },
     async (version) => {

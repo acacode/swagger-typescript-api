@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
+import { schemaVersions } from "../support.ts";
 import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -172,7 +173,7 @@ function submission(
   return { body, reads, calls: direct ? 0 : 1 };
 }
 
-describe("Multipart representations after JSON serialisation", () => {
+describe.each(schemaVersions)("JSON multipart parts in %s", (openapi) => {
   it("checks part counts, media types and bytes before authorisation", async () => {
     const operations = Object.entries(alternatives).flatMap(
       ([alternative, { schema, value }]) =>
@@ -186,7 +187,7 @@ describe("Multipart representations after JSON serialisation", () => {
     );
 
     expect(operations).toHaveLength(9);
-    const send = await transport("3.1.2", operations);
+    const send = await transport(openapi, operations);
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
     for (const [index, op] of operations.entries()) {

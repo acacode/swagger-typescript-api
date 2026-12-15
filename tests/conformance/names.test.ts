@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 import * as z from "zod/mini";
 
 import type { Raw } from "../../src/ir.ts";
+import { schemaVersions } from "../support.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -43,7 +44,7 @@ interface Sample {
   b: Key;
 }
 
-type Version = "3.0.4" | "3.1.2";
+type Version = "3.0.4" | (typeof schemaVersions)[number];
 
 function cases(version: Version) {
   const layouts: Layout[] =
@@ -76,7 +77,7 @@ function cases(version: Version) {
     return pairs.map(([a, b]) => ({ layout, a, b, rule: "Open" as const }));
   });
 
-  if (version === "3.1.2") {
+  if (version !== "3.0.4") {
     for (const layout of ["Members", "Deep", "Top", "Packed"] as const) {
       rows.push(
         { layout, rule: "AtMost3", a: "Short", b: "Astral" },
@@ -306,11 +307,11 @@ function inspect({ layout, rule }: Sample, error: TypeError) {
 
 const initial = { input: "None", auth: false, sent: false, entries: [] };
 
-describe("Multipart field identity", () => {
+describe.each(schemaVersions)("Multipart field identity with %s", (modern) => {
   it("checks logical names and rejects aliases before authorisation", async () => {
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
-    for (const version of ["3.0.4", "3.1.2"] as const) {
+    for (const version of ["3.0.4", modern] as const) {
       const rows = cases(version);
 
       const send = await transport(

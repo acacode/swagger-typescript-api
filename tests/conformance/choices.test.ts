@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import { generateApi } from "../../src/index.ts";
-import { doc } from "../support.ts";
+import { doc, schemaVersions } from "../support.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -86,6 +86,7 @@ function cases(legacy: boolean) {
   const base64 = legacy ? "+/8=" : "-_8=";
 
   return Array.from(declarations(), ({ encoding, reason, ...fields }) => {
+    // V31 covers raw binary and contentEncoding in both 3.1 and 3.2.
     const input = { dialect: legacy ? "V30" : "V31", ...fields };
     const binary = input.target === "File";
     const image = input.target === "UrlEncoded" && input.first === "Png";
@@ -168,7 +169,7 @@ async function wire(request: Request, index: number) {
 
 const initial = { input: "None", outcome: "Idle" };
 
-describe("Encoding Object alternatives", () => {
+describe.each(schemaVersions)("Encoding choices with %s", (modern) => {
   it("checks media choices at generation and on the wire", async () => {
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
@@ -183,7 +184,7 @@ describe("Encoding Object alternatives", () => {
       );
     }
 
-    for (const version of ["3.0.4", "3.1.2"] as const) {
+    for (const version of ["3.0.4", modern] as const) {
       const accepted: Sample[] = [];
       const samples = cases(version === "3.0.4");
       expect(samples).toHaveLength(90);
