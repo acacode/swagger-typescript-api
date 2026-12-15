@@ -18,6 +18,8 @@ OpenAPI 3.1 and 3.2 use their respective [Schema Object dialects](https://spec.o
 
 For plain JSON Schema, use `$schema: https://json-schema.org/draft/2020-12/schema`. OpenAPI's `discriminator` has no effect there. The compiler recognises the bundled OpenAPI dialects and Draft 2020-12 locally. It reports unsupported dialects without downloading a meta-schema.
 
+Only the OpenAPI 3.2 schema dialect supports [`defaultMapping`](/cli#look-up-a-discriminator). A schema in a 3.2 document that selects the 3.1 dialect ignores that field. The document version still determines which operations and parameters you can declare.
+
 ## Choose a boundary
 
 | Setting | Allowed reads |
