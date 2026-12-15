@@ -21,6 +21,7 @@ const comparisonCounts = new Map([
   ["binary", 14],
   ["equivalence", 2],
   ["exchange", 4],
+  ["indices", 4],
   ["linebreaks", 12],
   ["multipart", 2],
   ["names", 12],
