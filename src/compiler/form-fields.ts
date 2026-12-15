@@ -4,12 +4,12 @@ import { formEncodings } from "../dialects/encoding.ts";
 import type { Part } from "../dialects/encoding.ts";
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
-import { isRecord, isString, list } from "../input/values.ts";
+import { isRecord, isString, list, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import type { FormEncodings, MultipartDescriptor } from "../runtime/fetch.ts";
 import { matchesPart, mediaType } from "../runtime/fetch.ts";
-import { propertyPatterns } from "./composition.ts";
+import { hidden, propertyPatterns } from "./composition.ts";
 import { fallbackKeyword } from "./containers.ts";
 import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
 
@@ -145,7 +145,11 @@ function fallback(graph: Graph, layer: Layer) {
   return { child: graph.child(node, "unevaluatedProperties"), scope };
 }
 
-export function formProperties(graph: Graph, layers: Layer[]) {
+export function formProperties(
+  graph: Graph,
+  layers: Layer[],
+  encodings: Iterable<string> = []
+) {
   const properties = new Map<string, NodeRef[]>();
 
   for (const { node } of layers) {
@@ -155,6 +159,14 @@ export function formProperties(graph: Graph, layers: Layer[]) {
       const nodes = properties.get(name) ?? [];
       nodes.push(graph.child(node, "properties", name));
       properties.set(name, nodes);
+    }
+  }
+
+  // Encoding by name also applies when only a different alternative
+  // declares this property (OAS 3.2.1, Encoding by Name).
+  for (const name of encodings) {
+    if (!properties.has(name)) {
+      properties.set(name, []);
     }
   }
 
@@ -241,6 +253,142 @@ export function dynamicFields(
   };
 }
 
+// Form constraints that apply together can be compiled as one set of fields.
+// Keep the remaining choices separate until the caller supplies the form.
+export function formScopes(graph: Graph, layers: Layer[]) {
+  const grouped = new Set<string>();
+  const scopes = [];
+
+  for (const { node, parent } of layers) {
+    if (grouped.has(node.id)) {
+      continue;
+    }
+
+    const scope = [...schemaLayers(graph, node, "unconditional")];
+
+    for (const layer of scope) {
+      grouped.add(layer.node.id);
+    }
+
+    scopes.push({ node, parent, layers: scope });
+  }
+
+  return scopes;
+}
+
+export type FormScope = ReturnType<typeof formScopes>[number];
+
+function tagValues(graph: Graph, layers: Layer[], name: string) {
+  if (!layers.some(({ schema }) => list(schema["required"]).includes(name))) {
+    return null;
+  }
+
+  let accepted: string[] | undefined;
+
+  for (const { node } of layers) {
+    const field = graph.child(node, "properties", name);
+
+    if (field.value === undefined) {
+      continue;
+    }
+
+    if (hidden(field, graph, "output")) {
+      return null;
+    }
+
+    const values = finite(graph, field)?.map(({ value }) => value);
+
+    if (values && values.every(isString)) {
+      const allowed = new Set(values);
+      accepted = accepted?.filter((value) => allowed.has(value)) ?? values;
+    }
+  }
+
+  return accepted && accepted.length ? accepted : null;
+}
+
+// A single part cannot tell us whether a field is a scalar or a singleton
+// array. Select a codec only when a required string identifies exactly one
+// alternative. The enclosing response validator still checks that branch.
+function taggedForms(graph: Graph, fixed: FormScope, choices: FormScope[]) {
+  const [first] = choices;
+  const parent = first?.parent;
+
+  if (!first || !parent || choices.length < 2) {
+    return null;
+  }
+
+  const singleChoice = ["oneOf", "anyOf"].some(
+    (key) =>
+      list(fields(parent)[key]).length === choices.length &&
+      choices.every(
+        ({ node }, index) => node.id === graph.child(parent, key, index).id
+      )
+  );
+
+  if (!singleChoice) {
+    return null;
+  }
+
+  const names = new Set(
+    [...fixed.layers, ...first.layers].flatMap(({ schema }) =>
+      strings(schema["required"])
+    )
+  );
+
+  for (const name of names) {
+    const used = new Set<string>();
+    const variants = [];
+
+    for (const choice of choices) {
+      const layers = [...fixed.layers, ...choice.layers];
+      const values = tagValues(graph, layers, name);
+
+      if (!values || values.some((value) => used.has(value))) {
+        break;
+      }
+
+      for (const value of values) {
+        used.add(value);
+      }
+
+      variants.push({ layers, values });
+    }
+
+    if (variants.length === choices.length) {
+      return { name, variants };
+    }
+  }
+
+  return null;
+}
+
+export function responseForm(
+  graph: Graph,
+  declarations: Layer[],
+  compile: (layers: Layer[]) => MultipartDescriptor,
+  untagged: (fixed: Layer[]) => MultipartDescriptor
+): MultipartDescriptor {
+  const [fixed, ...choices] = formScopes(graph, declarations);
+
+  if (!fixed || !choices.length) {
+    return compile(declarations);
+  }
+
+  const tag = taggedForms(graph, fixed, choices);
+
+  if (!tag) {
+    return untagged(fixed.layers);
+  }
+
+  const alternatives = tag.variants.map(({ layers, values }) => ({
+    values,
+    form: compile(layers),
+  }));
+
+  return { fields: {}, tagged: { name: tag.name, alternatives } };
+}
+
 export function positionSchemas(graph: Graph, layers: Layer[], index: number) {
   const values: NodeRef[] = [];
 
@@ -322,7 +470,7 @@ function replyField(
   if (!types.has("array")) {
     return {
       kind: valueKind(types),
-      ...(!types.size && codec !== "json" && { unrestricted: true }),
+      ...(!types.size && { unrestricted: true }),
     };
   }
 
@@ -370,27 +518,6 @@ function replyFields(
     );
   }
 
-  const unconditional = new Set(
-    [...schemaLayers(graph, root, "unconditional")].map(({ node }) => node.id)
-  );
-
-  for (const { node, schema } of layers) {
-    if (
-      !unconditional.has(node.id) &&
-      [
-        "properties",
-        "patternProperties",
-        "additionalProperties",
-        "unevaluatedProperties",
-      ].some((key) => isRecord(schema[key]))
-    ) {
-      invalidReply(
-        node,
-        "Declare URL-encoded response fields outside conditional branches."
-      );
-    }
-  }
-
   const codecs = new Map<string, FormEncodings[string]>(
     Object.entries(
       encoding.value === undefined ? {} : formEncodings(graph, encoding, root)
@@ -408,14 +535,40 @@ function replyFields(
     return replyField(graph, roots, source, rule);
   }
 
-  const properties = formProperties(graph, layers);
-  const dynamic = dynamicFields(graph, layers, properties, field);
+  function compile(branch: Layer[]) {
+    const properties = formProperties(graph, branch, codecs.keys());
 
-  const declared = [...properties].map(
-    ([name, roots]) => [name, field(roots, name)] as const
-  );
+    const dynamic = dynamicFields(graph, branch, properties, field);
 
-  return { fields: Object.fromEntries(declared), ...dynamic };
+    const declared = [...properties].map(
+      ([name, roots]) => [name, field(roots, name)] as const
+    );
+
+    return { fields: Object.fromEntries(declared), ...dynamic };
+  }
+
+  return responseForm(graph, layers, compile, (fixed) => {
+    const unconditional = new Set(fixed.map(({ node }) => node.id));
+
+    for (const { node, schema } of layers) {
+      if (
+        !unconditional.has(node.id) &&
+        [
+          "properties",
+          "patternProperties",
+          "additionalProperties",
+          "unevaluatedProperties",
+        ].some((key) => isRecord(schema[key]))
+      ) {
+        invalidReply(
+          node,
+          "Declare URL-encoded response fields outside conditional branches."
+        );
+      }
+    }
+
+    return compile(layers);
+  });
 }
 
 export function urlFormReplies({ graph, operations }: ApiModel) {
