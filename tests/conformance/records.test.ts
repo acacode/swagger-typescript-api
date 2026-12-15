@@ -25,19 +25,21 @@ const modes = ["Items", "Whole", "Both"] as const;
 // These response bytes are independent of the request encoder. Include a
 // repeated RS and internal line breaks (RFC 7464 §§2.1, 2.4), a BOM and CR
 // without LF in event streams, and an interrupted final record in each.
+const lines = {
+  prefix: "",
+  Alpha: '{"data":"{\\"pet\\":\\n\\"猫\\"}"}\r\n',
+  Beta: '{"data":"😀"}\n',
+  Blank: '{"data":""}\n',
+  Long: '{"data":"12345678901234567"}\n',
+  reset: '{"data":"😀"}\r\n',
+  malformed: '{"data":}\n',
+  cut: '{"data":"x',
+  sent: '{"data":"a\\nb"}\n{"data":"猫"}\n',
+};
+
 const formats = {
-  Lines: {
-    type: "application/jsonl",
-    prefix: "",
-    Alpha: '{"data":"{\\"pet\\":\\n\\"猫\\"}"}\r\n',
-    Beta: '{"data":"😀"}\n',
-    Blank: '{"data":""}\n',
-    Long: '{"data":"12345678901234567"}\n',
-    reset: '{"data":"😀"}\r\n',
-    malformed: '{"data":}\n',
-    cut: '{"data":"x',
-    sent: '{"data":"a\\nb"}\n{"data":"猫"}\n',
-  },
+  Lines: { ...lines, type: "application/jsonl" },
+  Ndjson: { ...lines, type: "application/x-ndjson" },
   JsonSeq: {
     type: "application/json-seq",
     prefix: "",
@@ -87,6 +89,11 @@ function* scenarios(format: Format, mode: (typeof modes)[number]) {
     }
 
     yield { first, tail: "Two", wire: head + format.Beta + format.reset };
+
+    if (format === formats.Lines || format === formats.Ndjson) {
+      yield { first, tail: "EmbeddedCR", wire: `${head}{"data":\r"😀"}\n` };
+      yield { first, tail: "NoLF", wire: `${head}{"data":"😀"}` };
+    }
 
     if (mode === "Items" && value !== "Blank") {
       yield { first, tail: "Return", wire: head };
@@ -219,6 +226,14 @@ const emptyData = validationIssues({
 
 function reason(cause: unknown) {
   if (cause instanceof SyntaxError) {
+    if (cause.message === "Unexpected carriage return in JSON line") {
+      return "CarriageReturn";
+    }
+
+    if (cause.message === "Missing final newline in NDJSON") {
+      return "MissingLF";
+    }
+
     return cause.message === "Truncated JSON text sequence record"
       ? "Truncated"
       : "Syntax";
@@ -506,8 +521,8 @@ describe("OpenAPI 3.2.1 sequential records", () => {
         }
       }
 
-      expect(trace).toHaveLength(517);
-      await expect(checkAllTransitions("records", trace)).resolves.toBe(516);
+      expect(trace).toHaveLength(761);
+      await expect(checkAllTransitions("records", trace)).resolves.toBe(760);
     }
   );
 });
