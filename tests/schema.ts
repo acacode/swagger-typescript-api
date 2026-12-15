@@ -37,7 +37,6 @@ export async function validators(openapi: string, schemas: Raw) {
 
     const result = schema.safeParse(value);
 
-    // Hitting a resource limit tells us nothing about schema validity.
     if (
       !result.success &&
       result.error.issues.some((issue) =>

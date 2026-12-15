@@ -77,7 +77,6 @@ const endpoint = z.string().refine((value) => {
   return url?.protocol === "https:" && !url.username && !url.password;
 }, "Expected an HTTPS URL or a relative endpoint.");
 
-// Validate each original scope name, including __proto__, and retain its JSON Pointer.
 const scopes = z.transform((value, ctx) => {
   if (!z.util.isPlainObject(value)) {
     ctx.addIssue("Expected a map of OAuth scopes.");

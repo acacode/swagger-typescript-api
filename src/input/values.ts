@@ -72,8 +72,6 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
   const stack: SourceFrame[] = [];
   let shared = 0;
 
-  // Only container edges count towards the existing JSON Pointer limit.
-  // A repeated value has a different depth at each use.
   function enter({ value, pointer, parent }: SourceEntry) {
     if (value === null || isString(value) || isBoolean(value)) {
       parent.count += 1;

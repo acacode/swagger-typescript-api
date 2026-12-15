@@ -53,7 +53,6 @@ export function invalidPattern(
     checked.push(node.id);
   }
 
-  // Only a complete scan proves that all nested negations are safe too.
   for (const id of checked) {
     valid.add(id);
   }

@@ -12,8 +12,6 @@ export function checkSchemaDepth(node: NodeRef, depth: number) {
   }
 }
 
-// A small input can repeatedly visit the same nodes under different
-// conditions. Charge work to this compilation, including projected schemas.
 export function compilerGraph(graph: Graph): Graph {
   let visits = 0;
 
@@ -44,8 +42,6 @@ export function compilerGraph(graph: Graph): Graph {
   };
 }
 
-// Skip only bare aliases when analysing constraints. Emission still declares
-// each named link and binds input and output references independently.
 export function constraintTarget(graph: Graph, start: NodeRef): NodeRef {
   let node = start;
 

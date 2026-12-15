@@ -165,8 +165,6 @@ async function generate(
 const directory = "vendor/json-schema-test-suite/validation/tests";
 const inventory = new Map(Object.entries(exampleCounts));
 
-// Custom meta-schemas have a separate rejection test. Check that every
-// other unlisted file still has zero cases for this draft.
 for (const file of await readdir(directory)) {
   const key = file.slice(0, -5);
 

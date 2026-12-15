@@ -298,8 +298,6 @@ async function readers() {
   return createClient;
 }
 
-// External responses use literal MIME parts and URL-encoded values. A
-// valid first item precedes malformed JSON and wrong-type second items.
 const plain = [
   ["a+b%2B", "a b+"],
   ["%E9%9B%AA%26", "雪&"],

@@ -225,8 +225,6 @@ function resolveAliases(declarations: TypeDeclaration[], direction: Direction) {
 
   const costs = new Map<string, { depth: number; visits: number }>();
 
-  // Each target has already been shortened. Keep public declarations and
-  // only bypass references with no remaining checks or projections.
   for (const { declaration, dependencies } of aliasOrder(byId, direction)) {
     const type = declaration[direction];
 

@@ -37,7 +37,6 @@ export function parameterTrace() {
   return { trace, record };
 }
 
-// Inspect exactly one normalised binding or the offending source field.
 export async function declaration(
   openapi: string,
   parameters: Raw[],
@@ -103,8 +102,6 @@ interface Options {
   apply?: boolean;
 }
 
-// These observers vary credentials, URL mutations and the presence of the
-// cookie hook per call, including failures after authorisation.
 export async function parameterClient(
   openapi: string,
   operations: Record<string, Raw[]>
@@ -219,8 +216,6 @@ export async function parameterClient(
 
 export type SendParameter = Awaited<ReturnType<typeof parameterClient>>;
 
-// Present a valid second member to the input schema. The projection must
-// validate and send the same subsequent value, with no third read.
 export function changingTags(valid: boolean) {
   let reads = 0;
 
