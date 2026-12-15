@@ -435,6 +435,7 @@ describe("OpenAPI 3.2 sequential media", () => {
       directory,
       `
       import assert from "node:assert/strict";
+      import * as z from "zod/mini";
       import { createClient } from "./index.ts";
       import type * as api from "./index.ts";
       let wire = "1\\n2\\n";
@@ -448,9 +449,27 @@ describe("OpenAPI 3.2 sequential media", () => {
         },
       }).feed;
       ${inputs}
+
+      function belowMinimum(error, input) {
+        assert.ok(error instanceof z.core.$ZodError);
+        assert.deepEqual(error.issues, [{
+          code: "too_small",
+          origin: input === uniform ? "bigint" : "number",
+          path: input === mixed ? [1] : [],
+          minimum: 0,
+          inclusive: true,
+          message: "Invalid input",
+        }]);
+        return true;
+      }
+
       for (const input of [mixed, uniform, stream]) {
         const body = [input.body[0], -input.body[1]];
-        await assert.rejects(exchange({ ...input, body }), TypeError);
+        await assert.rejects(exchange({ ...input, body }), error => {
+          assert.ok(error instanceof TypeError);
+          assert.equal(error.message, input === mixed ? "Invalid request body" : "Invalid request body item 1");
+          return belowMinimum(error.cause, input);
+        });
       }
       assert.equal(calls, 0);
       for (const input of [mixed, uniform]) {
@@ -459,12 +478,14 @@ describe("OpenAPI 3.2 sequential media", () => {
       }
       wire = "1\\n-1\\n";
       for (const input of [mixed, uniform]) {
-        assert.equal((await exchange(input)).body.kind, "invalid");
+        const { body } = await exchange(input);
+        assert.equal(body.kind, "invalid");
+        belowMinimum(body.cause, input);
       }
       const { body } = await exchange(stream);
       const records = body.data[Symbol.asyncIterator]();
       assert.deepEqual(await records.next(), { done: false, value: 1 });
-      await assert.rejects(records.next(), error => error.issues[0].code === "too_small");
+      await assert.rejects(records.next(), error => belowMinimum(error, stream));
     `
     );
 
