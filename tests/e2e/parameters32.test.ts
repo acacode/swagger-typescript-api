@@ -73,11 +73,13 @@ describe("OpenAPI 3.2 parameters", () => {
         foo: text,
         bar: { type: "boolean" },
         ids: { type: "array", items: int64 },
+        rows: { type: "array", items: { type: "array", items: int64 } },
       },
       required: ["foo"],
     };
 
-    const encoding = { ids: { contentType: "application/json" } };
+    const encoded = { contentType: "application/json" };
+    const encoding = { ids: encoded, rows: encoded };
     const content = { [form]: { schema, encoding } };
     const selector = { "application/jsonpath": { schema: text } };
 
@@ -96,7 +98,13 @@ describe("OpenAPI 3.2 parameters", () => {
     ]);
 
     const id = 9_223_372_036_854_775_807n;
-    const fields = { foo: "a + b", bar: true, ids: [id] };
+
+    const fields = {
+      foo: "a + b",
+      bar: true,
+      ids: [id, 1n],
+      rows: [[id], [1n, 2n]],
+    };
 
     const requests = [
       await send(0, { query: fields }),
@@ -109,7 +117,7 @@ describe("OpenAPI 3.2 parameters", () => {
     ];
 
     expect(requests.map(({ request }) => request?.url)).toStrictEqual([
-      "https://wire.test/op0?foo=a+%2B+b&bar=true&ids=%5B9223372036854775807%5D",
+      "https://wire.test/op0?foo=a+%2B+b&bar=true&ids=9223372036854775807&ids=1&rows=%5B9223372036854775807%5D&rows=%5B1%2C2%5D",
       "https://wire.test/op1",
       "https://wire.test/op1?null",
       "https://wire.test/op1?9223372036854775807",

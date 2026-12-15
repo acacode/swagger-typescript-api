@@ -1002,7 +1002,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
           : part;
       }
 
-      const result = encoded(options, part);
+      const result = encoded(options, part, !request);
 
       if (request && needsJson(type) && result.contentTypes === undefined) {
         invalid(
