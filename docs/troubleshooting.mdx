@@ -71,6 +71,12 @@ Pass `createClient({ baseUrl: "https://api.example.com" })`. Include any common 
 
 Check required inputs and the selected `contentType`. For a validation error, inspect the `TypeError` and its `cause`. Check the scheme names returned by `authorize` and provide a [cookie handler](/requests#authenticate-requests) if needed.
 
+## Validation reaches a limit
+
+Look for a Zod issue beginning with `Validation exceeds`. The client stops after 512 weighted steps along a nested path, one million checks or one million uses of a cached result in one validation. A schema can apply several checks to a single value. A shallow document can reach a limit if many branches follow the same references.
+
+Check the value for cycles. For a large tree, try a smaller subtree and remove redundant branches from the schema. Keep repeated alternatives in `oneOf` when they are intentional. Matching two identical alternatives counts as two matches.
+
 ## A response has no typed data
 
 Check `reply.match` and `reply.headers.get("content-type")` against the response declaration. For a matched status without declared content, the client discards the payload. For a missing media type, it can return an untyped body. See [how to inspect each body kind](/responses#inspect-the-body).
