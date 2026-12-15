@@ -8,9 +8,9 @@ import {
 } from "../dialects/encoding.ts";
 import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
-import { fields, schemaLayers } from "../dialects/positions.ts";
+import { arrayPositions, fields, schemaLayers } from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
-import { isNumber, isRecord, isString, list } from "../input/values.ts";
+import { isRecord, isString, list } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import { isJsonMediaType, matchingParts, mediaType } from "../runtime/media.ts";
@@ -1040,23 +1040,17 @@ function compileOrderedParts(
   let count = prefixes.length;
   let max = Infinity;
 
-  for (const { schema } of layers) {
-    count = Math.max(count, list(schema["prefixItems"]).length);
+  for (const { node, schema } of layers) {
+    count = Math.max(count, arrayPositions(graph, node, schema).count);
   }
 
   if (media.schema) {
-    for (const { schema } of schemaLayers(
+    for (const { node, schema } of schemaLayers(
       graph,
       media.schema,
       "unconditional"
     )) {
-      if (schema["items"] === false) {
-        max = Math.min(max, list(schema["prefixItems"]).length);
-      }
-
-      if (isNumber(schema["maxItems"])) {
-        max = Math.min(max, schema["maxItems"]);
-      }
+      max = Math.min(max, arrayPositions(graph, node, schema).max);
     }
   }
 
