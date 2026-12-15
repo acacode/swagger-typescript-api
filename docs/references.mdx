@@ -12,6 +12,12 @@ In OpenAPI 3.1 and 3.2, a schema's `$id` sets a new base for that schema and its
 
 For recursive schemas, `$dynamicRef` first resolves like `$ref`. If the fragment names a `$dynamicAnchor`, the outermost schema resource in the current reference chain with that dynamic anchor supplies the target. This lets a stricter tree schema apply its own rules to each child of a reusable tree.
 
+## Choose a schema dialect
+
+OpenAPI 3.1 and 3.2 use their respective [Schema Object dialects](https://spec.openapis.org/oas/v3.2.1.html#specifying-schema-dialects) by default. Set `jsonSchemaDialect` on the document to change the default, or `$schema` at the root of a schema resource to override it. A nested resource needs its own `$id` and inherits the enclosing dialect unless it declares one.
+
+For plain JSON Schema, use `$schema: https://json-schema.org/draft/2020-12/schema`. OpenAPI's `discriminator` has no effect there. The compiler recognises the bundled OpenAPI dialects and Draft 2020-12 locally. It reports unsupported dialects without downloading a meta-schema.
+
 ## Choose a boundary
 
 | Setting | Allowed reads |

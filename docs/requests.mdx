@@ -97,7 +97,15 @@ If the body is optional, omit both fields to send no body. JSON `null` is a valu
 
 For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. If the range is the only choice, the client can infer the type from `Blob.type`. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects a wildcard `contentType` such as `"image/*"` or a repeated media type parameter such as two `charset` values before authorisation.
 
-For `application/x-www-form-urlencoded`, each key in `encoding` must name a property in the form schema. With `encoding.ids` set to `{ style: form, explode: false }`, `["a,b", "c"]` becomes `ids=a%2Cb,c`. The comma between items remains visible.
+For `application/x-www-form-urlencoded`, each key in `encoding` must name a property in the form schema. The result of `encoding.ids: { style: form, explode: false }` depends on the OpenAPI version.
+
+| Version     | Input                   | Encoded fields      |
+| ----------- | ----------------------- | ------------------- |
+| 3.0 and 3.1 | `["a,b", "c"]`          | `ids=a%2Cb,c`       |
+| 3.2         | `["a,b", "c"]`          | `ids=a%2Cb&ids=c`   |
+| 3.2         | `[["a,b", "c"], ["d"]]` | `ids=a%2Cb,c&ids=d` |
+
+OpenAPI 3.2 [encodes each item under the same name](https://spec.openapis.org/oas/v3.2.1.html#encoding-by-name). The encoding applies to each item, including a nested array. This also applies to URL-encoded `querystring` parameters and named multipart fields.
 
 By default, the client uses [form encoding](https://url.spec.whatwg.org/#concept-urlencoded-serializer) for each name and value. For example, `q: "a b+c"` becomes `q=a+b%2Bc`. Setting `style`, `explode` or `allowReserved` explicitly selects [query expansion](https://spec.openapis.org/oas/v3.1.2.html#url-percent-encoding) for that field, so the same value becomes `q=a%20b%2Bc`.
 
@@ -158,7 +166,8 @@ Declare files as separate fields. JSON cannot contain a `Blob`. To embed bytes i
 | --- | --- | --- |
 | [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object) | `in: formData` with `type: file` | `collectionFormat` defaults to `csv`. Use `multi` for repeated names. |
 | [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.4.html#encoding-object) | `type: string` with `format: binary` | One part per item under the same name |
-| [OpenAPI 3.1 and 3.2](https://spec.openapis.org/oas/v3.2.1.html#encoding-object) | Omit `type`, as in `items: {}` above | Repeated names by default. Explicit `style`, `explode` or `allowReserved` selects query-style serialisation without percent-encoding. |
+| [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#encoding-object) | Omit `type`, as in `items: {}` above | Repeated names by default. Explicit `style`, `explode` or `allowReserved` selects query-style serialisation without percent-encoding. |
+| [OpenAPI 3.2](https://spec.openapis.org/oas/v3.2.1.html#encoding-by-name) | Omit `type`, as in `items: {}` above | One part per item under the same name. Styles apply to each item without percent-encoding. |
 
 In OpenAPI 3.1 and 3.2 a `string` stays text even when it has a `contentMediaType`. Set `encoding.<field>.contentType` to specify a part's media type. For a range such as `image/*` or a list such as `image/png, image/jpeg`, supply a matching `Blob.type`. Use UTF-8 for text and JSON. Fetch sets each form part's headers. Custom form headers and transfer encodings are unsupported.
 
