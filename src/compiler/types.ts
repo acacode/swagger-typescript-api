@@ -125,7 +125,14 @@ export const isEnumeration = (
   expr: TypeExpr | Enumeration
 ): expr is Enumeration => !isString(expr) && expr.kind === "enum";
 
+export interface DiscriminatorHint {
+  property: string;
+  mapping: Map<string, string>;
+  fallback?: string;
+}
+
 export interface TypeDeclaration {
+  discriminator?: DiscriminatorHint;
   id: string;
   node: NodeRef;
   suggested: string;
