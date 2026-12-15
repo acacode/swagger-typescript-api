@@ -3367,6 +3367,15 @@ function decodePart(
   parameters: ReadonlyMap<string, string>
 ) {
   if (field?.kind === "binary" || (!field && filename !== undefined)) {
+    if (
+      /[^\u0020-\u007E]/u.test(type) ||
+      [...parameters.values()].some((value) => value !== value.toLowerCase())
+    ) {
+      throw new TypeError(
+        "Blob would change a multipart content type parameter"
+      );
+    }
+
     return filename === undefined
       ? new Blob([arrayBuffer], { type })
       : new File([arrayBuffer], filename, { type });
@@ -4932,11 +4941,7 @@ async function taggedParts(stream: AsyncIterable<ParsedPart>, tag: FormTag) {
   return { descriptor, parts };
 }
 
-function partParameters(
-  type: string,
-  field: Part | undefined,
-  ordered: boolean
-) {
+function partParameters(type: string, field: Part | undefined) {
   const parameters = multipartParameters(type, partMedia);
 
   if (
@@ -4948,15 +4953,6 @@ function partParameters(
     )
   ) {
     throw new TypeError(`Unexpected multipart content type ${type}`);
-  }
-
-  if (
-    ordered &&
-    field?.kind === "binary" &&
-    (/[^\u0020-\u007E]/u.test(type) ||
-      [...parameters.values()].some((value) => value !== value.toLowerCase()))
-  ) {
-    throw new TypeError("Blob would change a multipart content type parameter");
   }
 
   return parameters;
@@ -4984,7 +4980,7 @@ async function* decodedParts(
 
     validatePartHeaders(part, field, reader);
     const type = part.headers[contentTypeHeader] ?? plainText;
-    const parameters = partParameters(type, field, ordered);
+    const parameters = partParameters(type, field);
 
     const nested = field?.nested;
     let value: WireField[1];
