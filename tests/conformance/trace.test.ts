@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
-import { assert, describe, expect, it } from "vitest";
+import { assert, beforeAll, describe, expect, it } from "vitest";
 import * as z from "zod";
 
 import { execute } from "../e2e/process.ts";
@@ -102,11 +102,10 @@ function targets({ model, actions, opportunities }: z.infer<typeof inventory>) {
 }
 
 async function checkWitnesses(
-  list: z.infer<typeof inventory> | undefined,
+  list: z.infer<typeof inventory>,
   report: Awaited<ReturnType<typeof modelReport>>,
   reset: boolean
 ) {
-  assert.isDefined(list);
   expect(list).toMatchObject({ spec: report.spec, model: report.model });
   expect(report).toMatchObject(list.reachability);
   expect(Object.hasOwn(list.actions, "State::reset")).toBe(reset);
@@ -184,18 +183,29 @@ describe("Trace coverage", async () => {
     );
   });
 
-  it.each(models)(
-    "requires a finite model and test for %s",
-    { timeout: 30_000 },
-    async (file) => {
-      const name = file.slice(0, -".spock".length);
-      expect(tests).toContain(`${name}.test.ts`);
+  describe.each(models)("%s", (file) => {
+    const name = file.slice(0, -".spock".length);
 
+    const counts = links.flatMap(([, source, count]) =>
+      source === file && count !== undefined ? [Number(count)] : []
+    );
+
+    let report: Awaited<ReturnType<typeof modelReport>>;
+
+    beforeAll(async () => {
+      report = await modelReport(name);
+    }, 30_000);
+
+    it("requires a finite model and test", { timeout: 30_000 }, async () => {
+      expect(tests).toContain(`${name}.test.ts`);
       const spec = `spec/${file}`;
 
-      const [report, { stdout }] = await Promise.all([
-        modelReport(name),
-        execute("spock", ["lint", spec, "--model", name, "--json"]),
+      const { stdout } = await execute("spock", [
+        "lint",
+        spec,
+        "--model",
+        name,
+        "--json",
       ]);
 
       // The CLI succeeds even when it finds dead branches or redundant guards.
@@ -205,14 +215,6 @@ describe("Trace coverage", async () => {
         lints: [],
       });
 
-      const counts = links.flatMap(([, source, count]) =>
-        source === file && count !== undefined ? [Number(count)] : []
-      );
-
-      if (coverage) {
-        await checkWitnesses(coverage[name], report, counts.length === 1);
-      }
-
       if (counts.length === 0) {
         return;
       }
@@ -221,8 +223,18 @@ describe("Trace coverage", async () => {
       const inputs = report.distinct - 1;
       expect(counts, "Inputs in tests/README.md").toStrictEqual([inputs]);
       expect(report.generated).toBe(1 + 2 * inputs);
-    }
-  );
+    });
+
+    it.skipIf(coverage === undefined)(
+      "checks guard and comparison witnesses and call types with STA_SPOCK_INVENTORY",
+      { timeout: 30_000 },
+      async () => {
+        const list = coverage?.[name];
+        assert.isDefined(list, `Missing Spock inventory for ${name}`);
+        await checkWitnesses(list, report, counts.length === 1);
+      }
+    );
+  });
 
   it("rejects a run without any traces", async () => {
     await expect(checkTrace("projection")).rejects.toThrow(/no observations/iu);
