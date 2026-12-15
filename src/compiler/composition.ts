@@ -1,6 +1,13 @@
 import { fields, schemaLayers } from "../dialects/positions.ts";
-import { isRecord, isString, list, strings } from "../input/values.ts";
+import {
+  isNumber,
+  isRecord,
+  isString,
+  list,
+  strings,
+} from "../input/values.ts";
 import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
+import type { TranslationContext } from "./containers.ts";
 import { checkSchemaDepth } from "./limits.ts";
 import type { TypeExpr } from "./types.ts";
 
@@ -115,11 +122,46 @@ const restrictsKeys = (schema: Raw) =>
   schema["additionalProperties"] === false ||
   schema["propertyNames"] !== undefined;
 
-const compound = (value: JsonValue | undefined) =>
-  isRecord(value) || Array.isArray(value);
+const projectable = (value: JsonValue | undefined) =>
+  isNumber(value) || isRecord(value) || Array.isArray(value);
 
-const compoundLiterals = (schema: Raw) =>
-  compound(schema["const"]) || list(schema["enum"]).some(compound);
+const hasLiteral = (schema: Raw) =>
+  projectable(schema["const"]) || list(schema["enum"]).some(projectable);
+
+type LiteralMode = "unconditional" | "declarations";
+
+export function literalLayers(
+  graph: Graph,
+  roots: NodeRef[],
+  mode: LiteralMode
+) {
+  const layers = new Map<string, Layer>();
+  const pending = [roots];
+
+  for (const batch of pending) {
+    for (const { node, schema } of schemaLayers(graph, batch, mode)) {
+      if (layers.has(node.id)) {
+        continue;
+      }
+
+      layers.set(node.id, { node, schema });
+
+      if (
+        isRecord(schema["if"]) &&
+        (mode === "declarations" || schema["else"] === false)
+      ) {
+        pending.push([graph.child(node, "if")]);
+      }
+    }
+  }
+
+  return [...layers.values()];
+}
+
+const hasLiterals = (graph: Graph, roots: NodeRef[]) =>
+  literalLayers(graph, roots, "declarations").some(({ schema }) =>
+    hasLiteral(schema)
+  );
 
 function hasSiblings(graph: Graph, schema: Raw) {
   if (!graph.dialect.jsonSchema2020 || !isString(schema["$ref"])) {
@@ -135,11 +177,17 @@ function hasSiblings(graph: Graph, schema: Raw) {
       "unevaluatedProperties",
       "required",
       "prefixItems",
+      "unevaluatedItems",
+      "contains",
+      "if",
+      "dependentSchemas",
+      "oneOf",
+      "anyOf",
       "items",
       "additionalProperties",
     ].some((key) => schema[key] !== undefined) ||
     restrictsKeys(schema) ||
-    compoundLiterals(schema)
+    hasLiteral(schema)
   );
 }
 
@@ -286,18 +334,38 @@ function groupItems(graph: Graph, layers: Layer[], prefix: NodeRef[][]) {
   return items;
 }
 
-export function literalChildren(
+function literalPositions(
   graph: Graph,
-  roots: NodeRef[],
+  layers: Layer[],
   value: JsonValue[] | Raw,
-  mode: "unconditional" | "declarations"
+  mode: LiteralMode
 ) {
   const groups = new Map<string, NodeRef[]>();
-  const layers = [...schemaLayers(graph, roots, mode)];
 
   if (Array.isArray(value)) {
     const items = value.map((): NodeRef[] => []);
     groupItems(graph, layers, items);
+
+    for (const { node, schema } of layers) {
+      const { contains } = schema;
+
+      const alwaysMatches =
+        contains === true ||
+        (isRecord(contains) && Object.keys(contains).length === 0);
+
+      const required = (schema["minContains"] ?? 1) === value.length;
+
+      if (
+        alwaysMatches ||
+        (isRecord(contains) && (required || mode === "declarations"))
+      ) {
+        const child = graph.child(node, "contains");
+
+        for (const group of items) {
+          group.push(child);
+        }
+      }
+    }
 
     for (const [index, group] of items.entries()) {
       groups.set(String(index), group);
@@ -323,31 +391,46 @@ export function literalChildren(
     groupProperties(graph, applicable, groups);
   }
 
+  return groups;
+}
+
+export function literalChildren(
+  graph: Graph,
+  roots: NodeRef[],
+  value: JsonValue[] | Raw,
+  mode: LiteralMode
+) {
+  const layers = literalLayers(graph, roots, mode);
+  const groups = literalPositions(graph, layers, value, mode);
+
   const keyword = Array.isArray(value)
     ? "unevaluatedItems"
     : "unevaluatedProperties";
 
   const fallback = Array.isArray(value) ? "items" : "additionalProperties";
 
-  for (const { node, schema } of layers) {
-    const composed =
-      layers.length > 1 ||
-      ["anyOf", "oneOf", "if", "contains", "dependentSchemas"].some(
-        (key) => schema[key] !== undefined
-      );
+  const coverage = mode === "unconditional" ? "declarations" : "unconditional";
+
+  for (const { node } of layers.filter(({ schema }) =>
+    isRecord(schema[keyword])
+  )) {
+    const scope = literalLayers(graph, [node], coverage);
 
     if (
-      !isRecord(schema[keyword]) ||
-      schema[fallback] !== undefined ||
-      (mode === "unconditional" && composed)
+      scope.some(
+        (layer) =>
+          layer.schema[fallback] !== undefined ||
+          (layer.node.id !== node.id && layer.schema[keyword] !== undefined)
+      )
     ) {
       continue;
     }
 
+    const evaluated = literalPositions(graph, scope, value, coverage);
     const child = graph.child(node, keyword);
 
-    for (const group of groups.values()) {
-      if (group.length === 0) {
+    for (const [name, group] of groups) {
+      if (evaluated.get(name)?.length === 0) {
         group.push(child);
       }
     }
@@ -513,10 +596,7 @@ export function sharedScope(
 
     scopes.set(key, result);
 
-    if (
-      layers.size > 1 &&
-      [...layers.values()].some(({ schema }) => compoundLiterals(schema))
-    ) {
+    if (layers.size > 1 && hasLiterals(graph, nodes)) {
       result.literalRoots = nodes;
     }
 
@@ -572,25 +652,42 @@ export function sharedScope(
 }
 
 export function literalChoice(
-  graph: Graph,
-  parent: NodeRef,
+  { graph, node, schema, rules, direction }: TranslationContext,
   branch: NodeRef,
-  direction: Direction
-) {
-  const schema = parent.value;
+  keyword: string
+): Composition | undefined {
+  if (!isRecord(branch.value)) {
+    return undefined;
+  }
 
-  const constrained =
-    isRecord(schema) &&
-    (containerHint(schema) !== undefined ||
-      Array.isArray(schema["allOf"]) ||
-      isString(schema["$ref"]));
+  const roots = rules?.literalRoots ?? [];
 
-  return constrained &&
-    [...conjuncts(graph, branch)].some((layer) =>
-      compoundLiterals(layer.schema)
+  const own = Object.fromEntries(
+    Object.entries(schema).filter(
+      ([key]) =>
+        key !== keyword &&
+        !(key === "if" && (keyword === "then" || keyword === "else"))
     )
-    ? sharedScope(graph, [parent, branch], direction)
-    : undefined;
+  );
+
+  const inherited = roots.filter((root) => root.id !== node.id);
+
+  if (keyword === "then" && isRecord(schema["if"])) {
+    inherited.push(graph.child(node, "if"));
+  }
+
+  if (
+    (!inherited.length && !Object.keys(own).length) ||
+    !hasLiterals(graph, [branch])
+  ) {
+    return undefined;
+  }
+
+  return sharedScope(
+    graph,
+    [{ ...node, value: own }, ...inherited, branch],
+    direction
+  );
 }
 
 const aliasMetadata = new Set([

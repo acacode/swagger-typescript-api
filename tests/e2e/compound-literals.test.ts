@@ -16,9 +16,65 @@ const exact = { properties: { n: int64 } };
 const record = { type: "object", ...exact };
 const constant = { const: { n: 1 } };
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
-const content = { "application/json": { schema: ref("Choice") } };
+const content = { "application/json": { schema: ref("Payload") } };
+
+const conditional = (
+  key: "then" | "else",
+  value: boolean | { $ref: string }
+) => ({ [key]: value });
+
+const choices = { anyOf: [ref("Plain"), { enum: [{ n: 2 }] }] };
+
+const remainder = {
+  type: "array",
+  unevaluatedItems: int64,
+  oneOf: [{ const: [1] }, { const: [2] }],
+};
 
 const schemas = {
+  NumericChoice: { ...int64, anyOf: [{ const: 1 }, { const: 2 }] },
+  Payload: {
+    allOf: [ref("Exact"), { anyOf: [ref("Plain"), { enum: [{ n: -2 }] }] }],
+  },
+  Alternatives: choices,
+  Grouped: { allOf: [record, choices] },
+  Swapped: { allOf: [ref("Alternatives"), ref("Exact")] },
+  Reused: { ...ref("Alternatives"), properties: { n: integer } },
+  Chained: { ...record, anyOf: [choices, { const: { n: 3 } }] },
+  Wrapped: {
+    type: "object",
+    properties: { row: { allOf: [ref("Exact"), ref("Alternatives")] } },
+  },
+  Guard: { ...constant, if: record, ...conditional("then", true), else: false },
+  Then: {
+    ...record,
+    if: { required: ["n"] },
+    ...conditional("then", ref("Alternatives")),
+  },
+  Unmatched: {
+    ...constant,
+    if: { ...record, required: ["missing"] },
+    ...conditional("then", false),
+    else: true,
+  },
+  RefGuard: { ...ref("Plain"), if: record, else: false },
+  RefChoice: { ...ref("Plain"), anyOf: [record, { type: "string" }] },
+  Positive: { if: record, ...conditional("then", ref("Plain")), else: false },
+  Complete: {
+    type: "array",
+    contains: true,
+    unevaluatedItems: int64,
+    const: [1],
+  },
+  TailChoice: remainder,
+  Evaluated: { ...remainder, prefixItems: [integer] },
+  Some: { type: "array", contains: int64, const: [1] },
+  MixedSome: {
+    type: "array",
+    contains: { ...int64, minimum: 2 },
+    const: [1, 2],
+  },
+
   Exact: record,
   Plain: constant,
   Direct: { ...record, ...constant },
@@ -99,6 +155,15 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
 
   it("keeps exact leaves in generated models and Fetch calls", async () => {
     const models = `
+      type Scalar = Assert<Equal<api.NumericChoice, 1n | 2n>>;
+      type Grouped = Assert<Equal<api.Grouped["n"], 1n | 2n>>;
+      type Swapped = Assert<Equal<api.Swapped["n"], 1n | 2n>>;
+      type Reused = Assert<Equal<api.Reused["n"], 1 | 2>>;
+      type Chained = Assert<Equal<api.Chained["n"], 1n | 2n | 3n>>;
+      type TailChoice = Assert<Equal<api.TailChoice[0], 1n | 2n>>;
+      type Evaluated = Assert<Equal<api.Evaluated[0], 1 | 2>>;
+      const some:api.Some=[1n];
+      const guard:api.Guard={n:1n};
       type Direct = Assert<Equal<api.Direct["n"], 1n>>;
       type Sibling = Assert<Equal<api.Sibling["n"], 1n>>;
       type ByRef = Assert<Equal<api.ByRef["n"], 1n>>;
@@ -151,6 +216,14 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
     const api = await generate();
 
     const cases: [z.ZodMiniType, bigint[]][] = [
+      [api.RefGuardSchema, [1n]],
+      [api.RefChoiceSchema, [1n]],
+      [api.PositiveSchema, [1n]],
+      [api.GroupedSchema, [1n, 2n]],
+      [api.SwappedSchema, [1n, 2n]],
+      [api.ChainedSchema, [1n, 2n, 3n]],
+      [api.ThenSchema, [1n, 2n]],
+      [api.GuardSchema, [1n]],
       [api.DirectSchema, [1n]],
       [api.InlineSchema, [1n]],
       [api.SiblingSchema, [1n]],
@@ -166,8 +239,11 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
       [api.ChoiceSchema, [1n, -2n]],
     ];
 
+    expect(api.NumericChoiceSchema.parse(1)).toBe(1n);
+    expect(api.CompleteSchema.parse([1])).toStrictEqual([1]);
+
     for (const [schema, allowed] of cases) {
-      for (const n of [1, 1n, -2, -2n, 0, 3, 3n]) {
+      for (const n of [1, 1n, 2, 2n, -2, -2n, 0, 3, 3n]) {
         const result = schema.safeParse({ n });
 
         const expected = allowed.includes(BigInt(n))
@@ -181,6 +257,9 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
     }
 
     for (const schema of [
+      api.AlternativesSchema,
+      api.ReusedSchema,
+      api.UnmatchedSchema,
       api.PlainSchema,
       api.OrdinarySchema,
       api.OrdinaryEnumSchema,
@@ -190,6 +269,18 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
       expect(schema.parse({ n: 1 })).toStrictEqual({ n: 1 });
       expect(schema.safeParse({ n: 1n }).success).toBeFalsy();
     }
+  });
+
+  it("uses only matching numeric constraints at each array and object position", async () => {
+    const api = await generate();
+
+    expect(api.TailChoiceSchema.parse([1n])).toStrictEqual([1n]);
+    expect(api.EvaluatedSchema.parse([1])).toStrictEqual([1]);
+    expect(api.SomeSchema.parse([1])).toStrictEqual([1n]);
+    expect(api.MixedSomeSchema.parse([1, 2])).toStrictEqual([1, 2n]);
+    expect(api.WrappedSchema.parse({ row: { n: 2 } })).toStrictEqual({
+      row: { n: 2n },
+    });
   });
 
   it("preserves adjacent constraints and evaluated locations", async () => {
@@ -240,6 +331,34 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
       body: { kind: "decoded", data: { n: -2n } },
     });
     expect(sent).toStrictEqual(['{"n":-2}']);
+  });
+
+  it("shares projected choice references without duplicating their branches", async () => {
+    const steps = Array.from({ length: 21 }, (_, index) => {
+      const previous = ref(`Layer${index}`);
+
+      return [`Layer${index + 1}`, { anyOf: [previous, previous] }] as const;
+    });
+
+    const models = {
+      Layer0: constant,
+      ...Object.fromEntries(steps),
+      Projected: { ...record, ...ref("Layer21") },
+    };
+
+    const result = await pets({
+      source: doc({ openapi, components: { schemas: models } }),
+    });
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      const plain: api.Layer21 = { n: 1 };
+      const exact: api.Projected = { n: 1n };
+    `
+      )
+    ).resolves.toStrictEqual([]);
   });
 
   it("diagnoses unsafe int64 leaves through references", async () => {

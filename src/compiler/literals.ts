@@ -1,6 +1,5 @@
 import * as z from "zod/mini";
 
-import { schemaLayers } from "../dialects/positions.ts";
 import { schemaPredicate } from "../dialects/predicate.ts";
 import type { Predicate } from "../dialects/predicate.ts";
 import {
@@ -17,6 +16,7 @@ import {
   usesInt64,
   int64Type,
   literalChildren,
+  literalLayers,
 } from "./composition.ts";
 import { scalarPredicate } from "./constraints.ts";
 import type { TranslationContext } from "./containers.ts";
@@ -196,6 +196,9 @@ function ownCandidates(schema: Raw) {
     : undefined;
 }
 
+const composite = ({ value }: Member) =>
+  isRecord(value) || Array.isArray(value);
+
 // Find a finite upper bound first. A single bounded branch suffices for an
 // intersection, whereas every branch of a choice must be bounded.
 function candidates(
@@ -251,14 +254,28 @@ function candidates(
   }
 
   for (const key of ["oneOf", "anyOf"]) {
-    if (Array.isArray(schema[key])) {
-      const options = schema[key].map((_, index) =>
-        candidates(graph, graph.child(node, key, index), ancestors)
+    if (!Array.isArray(schema[key])) {
+      continue;
+    }
+
+    const options: Member[][] = [];
+
+    for (const index of schema[key].keys()) {
+      const option = candidates(
+        graph,
+        graph.child(node, key, index),
+        ancestors
       );
 
-      if (options.every((option) => option !== undefined)) {
-        return options.flat();
+      if (!option || option.some(composite)) {
+        break;
       }
+
+      options.push(option);
+    }
+
+    if (options.length === schema[key].length) {
+      return options.flat();
     }
   }
 
@@ -328,10 +345,7 @@ export const finite = (
   const members = candidates(graph, node, new Set());
 
   // Composite literals need the full object or array validator, including nested constraints.
-  if (
-    !members ||
-    members.some(({ value }) => isRecord(value) || Array.isArray(value))
-  ) {
+  if (!members || members.some(composite)) {
     return undefined;
   }
 
@@ -372,11 +386,11 @@ export function projectLiteral(
     checkSchemaDepth(node, depth);
 
     if (isNumber(item)) {
-      const exact = int64Type(schemaLayers(graph, required, "unconditional"));
+      const exact = int64Type(literalLayers(graph, required, "unconditional"));
 
       if (
         !exact &&
-        ![...schemaLayers(graph, possible, "declarations")].some(
+        !literalLayers(graph, possible, "declarations").some(
           ({ node: option }) => usesInt64(graph, option)
         )
       ) {
