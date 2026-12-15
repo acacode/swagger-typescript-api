@@ -74,7 +74,7 @@ export type Constraint =
     }
   | { kind: "unevaluatedProperties"; schema: TypeExpr; id?: string };
 
-export interface ArrayBounds {
+interface ArrayBounds {
   kind: "array";
   min: number;
   max?: number;
