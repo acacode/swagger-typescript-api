@@ -57,6 +57,26 @@ const byResource = {
 
 Use `operation.deprecated` and `operation.extensions` in `transformOperation` or `emitExtra`. The deprecation flag defaults to `false`. Extensions contain the operation's `x-*` entries. For example, return `null` when `operation.deprecated || operation.extensions["x-internal"] === true` to omit those operations.
 
+`operation.method` is the fixed field name, such as `get` or `query`, or the exact key in [`additionalOperations`](/requests#use-additional-http-methods). Use `operation.wireMethod` to record the HTTP spelling, such as `GET`, `QUERY` or `Search`. To change the method, return a copy with a new `method`.
+
+In OpenAPI 3.2, `operation.serverName` identifies the selected server when it has a name. Both operation and program views expose the document's read-only `tagDefinitions`, keyed by tag name. Each entry can contain `summary`, `description`, `parent` and `kind`. Client groups still follow the first operation tag. To group an operation under its immediate parent, use this hook.
+
+```ts by-parent.ts
+import type { Plugin } from "swagger-typescript-api";
+
+const byParent = {
+  apiVersion: 1,
+  name: "by-parent",
+  transformOperation(operation) {
+    const [tag] = operation.tags;
+    const parent = tag && operation.tagDefinitions[tag]?.parent;
+    return parent
+      ? { ...operation, tags: [parent, ...operation.tags] }
+      : operation;
+  },
+} satisfies Plugin;
+```
+
 ## Encode one query parameter as JSON
 
 If an external specification declares an ordinary array but the server expects a JSON array, set `encoding` on that parameter. This keeps the array type and validation while sending `?q=%5B1%2C2%5D` for `[1, 2]`. When you control the specification, declare `content` with `application/json` on the parameter instead.

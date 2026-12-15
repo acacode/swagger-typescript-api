@@ -17,7 +17,8 @@ Read standard error for the diagnostic code. In library code, check `result.diag
 | `INPUT_PARSE`, `INPUT_SHAPE` | Check JSON syntax or YAML indentation. Supply a JSON-compatible object for an in-memory source. |
 | `INPUT_DIALECT`, `INPUT_MIXED` | Use one version marker, such as `swagger: "2.0"` or `openapi: 3.1.0`. Keep the document and its references in the same dialect. |
 | `INPUT_LEGACY` | Start paths with `/`. Use the methods and body syntax of the declared specification version. |
-| `INPUT_OPERATION` | Supply an object under the HTTP method, such as `get`. Fetch forbids `TRACE`. Use `--no-client` for contracts or [filter the operation](/plugins) before generating a client. |
+| `INPUT_OPERATION` | Supply an object under the HTTP method, such as `get`. Check [method spelling and Fetch restrictions](/requests#use-additional-http-methods). For a method that Fetch cannot send, use `--no-client` or [filter the operation](/plugins). |
+| `INPUT_TAG` | Give each declared tag a unique name. Each parent must name another declared tag. Check the parent chain for cycles. |
 | `INPUT_IMPLICIT_PATH` | Replace `/pets/:id` with `/pets/{id}` and declare `id` as a required path parameter with a schema. |
 | `INPUT_BODY` | Give the request body at least one media type. Each URL-encoded field in `encoding` must name a schema property. Use a valid query style or specify concrete media types with UTF-8. For a single field, either every type must be JSON or none may be JSON. In Swagger, use one body parameter or a set of form fields. |
 | `INPUT_MULTIPART` | Check that the [form schema](/requests#upload-files) is an object and each encoding names a field. If a field can be a single value or an array, put those declarations in separate branches of the OpenAPI 3.1 request body schema. Remove custom part headers and transfer encodings. `Blob` lowercases media types, so avoid parameter values whose meaning depends on capital letters. |
@@ -25,7 +26,7 @@ Read standard error for the diagnostic code. In library code, check `result.diag
 | `INPUT_STATUS` | Use a three-digit status such as `200`, a range such as `2XX` with capital Xs, or `default` in lower case. |
 | `INPUT_ITEM_SCHEMA` | Use `itemSchema` with a supported [sequential media type](/responses#read-a-sequence). For a single JSON array, put `items` under `schema`. |
 | `INPUT_SERVER` | Give each variable in the server URL a string `default`. |
-| `INPUT_SECURITY` | Supply an array of security requirements. Map each scheme name to a list of scopes. Use `[]` for no scopes. |
+| `INPUT_SECURITY` | Supply an array of security requirements. Map each scheme to a list of scopes. Use `[]` for no scopes. Check the referenced scheme and [OAuth endpoint URLs](/requests#authenticate-requests). |
 | `INPUT_SCHEMA` | Check the reported `int64` constant, enum member, or bound. Use safe integer literals in the specification. Omit the standard signed 64-bit bounds because `int64` enforces them. |
 | `INPUT_SIZE`, `INPUT_LIMIT`, `INPUT_DEPTH`, `INPUT_EXPANSION`, `INPUT_REDIRECT` | Check [source limits](/references#check-source-limits). |
 | `REF_NOT_FOUND` | Check the case and spelling of the target within the document. Swagger 2 uses `#/definitions/Pet`. OpenAPI 3 uses `#/components/schemas/Pet`. |
