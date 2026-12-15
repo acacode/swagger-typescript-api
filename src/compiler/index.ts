@@ -9,17 +9,18 @@ import type {
   Options,
   Report,
 } from "../ir.ts";
+import type { MultipartDescriptor } from "../runtime/fetch.ts";
 import { emitDeclarations, emitImports, emitType } from "./emit.ts";
 import type { Wire } from "./multipart.ts";
-import type { Bindings } from "./names.ts";
-import { bind } from "./names.ts";
-import { Planner } from "./planner.ts";
+import type { TypeEnvironment } from "./names.ts";
+import { bindTypes } from "./names.ts";
+import { TypeTranslator } from "./translate.ts";
 import { references } from "./types.ts";
 import { emitValidators } from "./validators.ts";
 import type { ValidationRoot } from "./validators.ts";
 
 export interface SchemaCompiler {
-  forms: Planner["media"]["plans"];
+  multipartDescriptors: ReadonlyMap<Media, MultipartDescriptor>;
   usesMultipartParser: boolean;
   type: (
     node: NodeRef,
@@ -41,24 +42,24 @@ export const createCompiler = (
   options: Options,
   report: Report
 ): SchemaCompiler => {
-  const planner = new Planner(model, options, report);
+  const translator = new TypeTranslator(model, options, report);
   const roots: ValidationRoot[] = [];
   const used = new Set<string>();
-  let bindings: Bindings;
+  let env: TypeEnvironment;
 
   return {
-    forms: planner.media.plans,
-    usesMultipartParser: planner.media.usesMultipartParser,
+    multipartDescriptors: translator.multipart.descriptors,
+    usesMultipartParser: translator.multipart.usesMultipartParser,
     type(node, direction, hint, media) {
       let wire: Wire = "json";
 
       if (media?.binary === true) {
         wire = binaryProjection(model.graph, node, direction);
       } else if (media) {
-        wire = planner.media.forms.get(media) ?? "json";
+        wire = translator.multipart.wires.get(media) ?? "json";
       }
 
-      const expr = planner.lower(node, direction, hint, wire);
+      const expr = translator.translate(node, direction, hint, wire);
 
       if (options.client && expr !== "unknown") {
         roots.push({ site: media ?? node, direction, expr });
@@ -68,12 +69,12 @@ export const createCompiler = (
         used.add(id);
       }
 
-      return () => emitType(expr, direction, bindings);
+      return () => emitType(expr, direction, env);
     },
     finish(reserved) {
-      const declarations = planner.declarations();
+      const declarations = translator.declarations();
 
-      if (planner.imports.size > 0) {
+      if (translator.imports.size > 0) {
         for (const { input, output } of declarations) {
           for (const id of [
             ...references(input, "types"),
@@ -85,17 +86,17 @@ export const createCompiler = (
       }
 
       const imported = new Map(
-        [...planner.imports].filter(([id]) => used.has(id))
+        [...translator.imports].filter(([id]) => used.has(id))
       );
 
-      bindings = bind(declarations, imported, reserved, options);
+      env = bindTypes(declarations, imported, reserved, options);
 
       return {
-        statements: emitDeclarations(bindings, options),
-        validators: emitValidators(roots, bindings, options.client, reserved),
-        names: bindings.models.map(({ identifier }) => identifier),
-        imports: emitImports(bindings),
-        importedNames: bindings.imports.map(({ local }) => local),
+        statements: emitDeclarations(env, options),
+        validators: emitValidators(roots, env, options.client, reserved),
+        names: env.models.map(({ identifier }) => identifier),
+        imports: emitImports(env),
+        importedNames: env.imports.map(({ local }) => local),
       };
     },
   };

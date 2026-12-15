@@ -3,7 +3,7 @@ import * as ts from "typescript/ast";
 import { proposeName } from "../api/plugins.ts";
 import type { Direction, Options, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
-import type { Declaration, EnumMember, External } from "./types.ts";
+import type { TypeDeclaration, EnumMember, TypeImport } from "./types.ts";
 import { references } from "./types.ts";
 
 const words = /[^\p{ID_Continue}]+|_+/u;
@@ -144,7 +144,7 @@ export const sortedEntries = (object: Raw) =>
   Object.entries(object).toSorted(([a], [b]) => compare(a, b));
 
 // A changed leaf also changes every input that can reach it, including through recursive schemas.
-const separateInputs = (declarations: Declaration[]): Set<string> => {
+const separateInputs = (declarations: TypeDeclaration[]): Set<string> => {
   const separate = new Set<string>();
   const dependants = new Map<string, Set<string>>();
 
@@ -172,7 +172,7 @@ const separateInputs = (declarations: Declaration[]): Set<string> => {
 };
 
 const checkAliases = (
-  declarations: Declaration[],
+  declarations: TypeDeclaration[],
   direction: Direction
 ): void => {
   const done = new Set<string>();
@@ -209,30 +209,30 @@ const checkAliases = (
   }
 };
 
-export interface Binding {
+export interface TypeBinding {
   identifier: string;
   direction: Direction;
-  declaration: Declaration;
+  declaration: TypeDeclaration;
 }
 
-export interface Bindings {
-  models: Binding[];
+export interface TypeEnvironment {
+  models: TypeBinding[];
   identifiers: Record<Direction, Map<string, string>>;
-  imports: (External & { local: string })[];
+  imports: (TypeImport & { local: string })[];
 }
 
-export const bind = (
-  declarations: Declaration[],
-  external: Map<string, External>,
+export const bindTypes = (
+  declarations: TypeDeclaration[],
+  external: Map<string, TypeImport>,
   reserved: readonly string[],
   options: Options
-): Bindings => {
+): TypeEnvironment => {
   checkAliases(declarations, "input");
   checkAliases(declarations, "output");
   const separate = separateInputs(declarations);
   const occupied = new Set([...builtins, ...reserved]);
 
-  const bindings: Bindings = {
+  const env: TypeEnvironment = {
     models: [],
     identifiers: { input: new Map(), output: new Map() },
     imports: [],
@@ -281,11 +281,11 @@ export const bind = (
     const { id } = declaration;
     const identifier = keep ? proposal : unique(proposal);
 
-    bindings.models.push({ identifier, direction, declaration });
-    bindings.identifiers[direction].set(id, identifier);
+    env.models.push({ identifier, direction, declaration });
+    env.identifiers[direction].set(id, identifier);
 
     if (!separate.has(id)) {
-      bindings.identifiers.input.set(id, identifier);
+      env.identifiers.input.set(id, identifier);
     }
   }
 
@@ -304,10 +304,10 @@ export const bind = (
         : `Imported${modelName(imported.name)}`
     );
 
-    bindings.identifiers.input.set(id, local);
-    bindings.identifiers.output.set(id, local);
-    bindings.imports.push({ ...imported, local });
+    env.identifiers.input.set(id, local);
+    env.identifiers.output.set(id, local);
+    env.imports.push({ ...imported, local });
   }
 
-  return bindings;
+  return env;
 };

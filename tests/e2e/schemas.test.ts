@@ -211,6 +211,9 @@ describe("public Zod Mini schemas (#658)", () => {
         schemas: {
           ...petApi.components.schemas,
           Dictionary: { type: "object", additionalProperties: true },
+          ParameterDescriptor: { const: "parameter" },
+          MultipartDescriptor: { const: "multipart" },
+          OperationDescriptor: { const: "operation" },
           Special: {
             type: "object",
             required: ["__proto__"],
@@ -232,6 +235,15 @@ describe("public Zod Mini schemas (#658)", () => {
       `
       const pet:api.Pet=api.PetSchema1.parse({});
       const named:api.PetSchema=api.PetSchemaSchema.parse({});
+      type Parameter = Assert<Equal<api.ParameterDescriptor1, "parameter">>;
+      type Multipart = Assert<Equal<api.MultipartDescriptor1, "multipart">>;
+      type Operation = Assert<Equal<api.OperationDescriptor1, "operation">>;
+      // @ts-expect-error ParameterDescriptor is internal to the runtime.
+      type InternalParameter = api.ParameterDescriptor;
+      // @ts-expect-error MultipartDescriptor is internal to the runtime.
+      type InternalMultipart = api.MultipartDescriptor;
+      // @ts-expect-error OperationDescriptor is internal to the runtime.
+      type InternalOperation = api.OperationDescriptor;
     `
     );
 

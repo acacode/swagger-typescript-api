@@ -28,9 +28,9 @@ function extract(file: ts.SourceFile) {
           (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword
         ) === true &&
         ![
-          "ParameterPlan",
-          "RequestPlan",
-          "MultipartPlan",
+          "ParameterDescriptor",
+          "OperationDescriptor",
+          "MultipartDescriptor",
           "FormEncodings",
         ].includes(name);
 

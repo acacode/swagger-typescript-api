@@ -107,13 +107,16 @@ function targets({ model, actions, opportunities }: z.infer<typeof inventory>) {
 
 async function checkWitnesses(list: z.infer<typeof inventory>) {
   const { spec, model, actions } = list;
-  const planned = targets(list);
+  const requested = targets(list);
 
   const expected = new Map(
-    planned.map(({ id, action, kind, facts }) => [id, { action, kind, facts }])
+    requested.map(({ id, action, kind, facts }) => [
+      id,
+      { action, kind, facts },
+    ])
   );
 
-  expect(expected.size).toBe(planned.length);
+  expect(expected.size).toBe(requested.length);
 
   if (expected.size === 0) {
     return;

@@ -8,11 +8,11 @@ import type {
   ClientOptions,
   Decoded,
   HttpCase,
-  RequestPlan,
+  OperationDescriptor,
 } from "../../../src/runtime/fetch.ts";
 import { request } from "../../../src/runtime/fetch.ts";
 
-const operation: RequestPlan = {
+const operation: OperationDescriptor = {
   method: "get",
   path: "/search",
   operationId: "search",
@@ -33,7 +33,7 @@ const usingFetch =
   };
 
 const capture = async (
-  changes: Partial<RequestPlan>,
+  changes: Partial<OperationDescriptor>,
   input: Parameters<typeof request>[2],
   options: ClientOptions = {}
 ) => {
@@ -57,7 +57,7 @@ const capture = async (
 
 const download = async (
   response: Response,
-  changes: Partial<RequestPlan> = {}
+  changes: Partial<OperationDescriptor> = {}
 ) =>
   await request<
     HttpCase<
@@ -163,15 +163,15 @@ describe("Fetch client", () => {
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(new Response(null, { status: 204 }));
 
-    const plan: RequestPlan = {
+    const descriptor: OperationDescriptor = {
       ...operation,
       path,
       parameters: [{ name: "name", in: "path", required: true }],
     };
 
-    await expect(request({ fetch }, plan, { path: { name } })).rejects.toThrow(
-      TypeError
-    );
+    await expect(
+      request({ fetch }, descriptor, { path: { name } })
+    ).rejects.toThrow(TypeError);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -233,16 +233,16 @@ describe("Fetch client", () => {
     const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>();
     const media = [{ type: "application/x-www-form-urlencoded" }];
 
-    const plan = {
+    const descriptor = {
       method: "post",
       security: [{ key: [] }],
       body: { required: true, media },
     };
 
     for (const body of [{ "a\uD800": "b" }, { a: ["b", "\uDC00"] }]) {
-      await expect(capture(plan, { body }, { authorize })).rejects.toThrow(
-        URIError
-      );
+      await expect(
+        capture(descriptor, { body }, { authorize })
+      ).rejects.toThrow(URIError);
     }
 
     expect(authorize).not.toHaveBeenCalled();
@@ -257,13 +257,13 @@ describe("Fetch client", () => {
   it.each(["simple", "matrix", "label"])(
     "rejects empty collections before adding %s path delimiters",
     async (style) => {
-      const plan: Partial<RequestPlan> = {
+      const descriptor: Partial<OperationDescriptor> = {
         path: "/{ids}/items",
         parameters: [{ in: "path", name: "ids", required: true, style }],
       };
 
       for (const ids of emptyCollections) {
-        await expect(capture(plan, { path: { ids } })).rejects.toThrow(
+        await expect(capture(descriptor, { path: { ids } })).rejects.toThrow(
           TypeError
         );
       }
@@ -372,26 +372,28 @@ describe("Fetch client", () => {
   });
 
   it("requires declared inputs without consulting inherited object properties", async () => {
-    const plan = {
+    const descriptor = {
       ...operation,
       parameters: [{ in: "query" as const, name: "toString", required: true }],
     };
 
-    await expect(capture(plan, { query: {} })).rejects.toThrow(/toString/u);
-    const message = await capture(plan, { query: { toString: false } });
+    await expect(capture(descriptor, { query: {} })).rejects.toThrow(
+      /toString/u
+    );
+    const message = await capture(descriptor, { query: { toString: false } });
     expect(message.url).toMatch(/\?toString=false$/u);
   });
 
   it("distinguishes an absent body from JSON null", async () => {
     const method = "post";
 
-    const plan = {
+    const descriptor = {
       method,
       body: { required: false, media: [{ type: "application/json" }] },
     };
 
-    const empty = await capture(plan, {});
-    const present = await capture(plan, { body: null });
+    const empty = await capture(descriptor, {});
+    const present = await capture(descriptor, { body: null });
     expect(empty.headers.has("content-type")).toBeFalsy();
     await expect(present.text()).resolves.toBe("null");
   });
@@ -417,7 +419,7 @@ describe("Fetch client", () => {
       usingFetch(() => new Response())
     );
 
-    const plan: RequestPlan = {
+    const descriptor: OperationDescriptor = {
       ...operation,
       ...representations,
       security: [{ key: [] }],
@@ -427,14 +429,14 @@ describe("Fetch client", () => {
     };
 
     await expect(
-      request({ authorize, fetch }, plan, { query: { count: "1" } })
+      request({ authorize, fetch }, descriptor, { query: { count: "1" } })
     ).rejects.toMatchObject({
       name: "TypeError",
       message: "Invalid query parameter count",
       cause: { issues: [{ code: "invalid_type" }] },
     });
     await expect(
-      request({ authorize, fetch }, plan, {
+      request({ authorize, fetch }, descriptor, {
         contentType: "text/plain",
         body: "wrong",
       })
@@ -452,7 +454,7 @@ describe("Fetch client", () => {
     async (location) => {
       const validator = z.object({ id: z.number() });
 
-      const plan: RequestPlan = {
+      const descriptor: OperationDescriptor = {
         ...operation,
         method: "post",
         security: [{ key: [] }],
@@ -497,7 +499,7 @@ describe("Fetch client", () => {
         },
       ]) {
         await expect(
-          request({ authorize, fetch }, plan, input(value))
+          request({ authorize, fetch }, descriptor, input(value))
         ).rejects.toThrow(TypeError);
       }
 
@@ -509,7 +511,7 @@ describe("Fetch client", () => {
         extra: 9_223_372_036_854_775_807n,
       }));
 
-      const message = await capture(plan, input({ id: 1, toJSON }), {
+      const message = await capture(descriptor, input({ id: 1, toJSON }), {
         authorize,
       });
 
@@ -571,13 +573,13 @@ describe("Fetch client", () => {
           },
         },
       },
-    ] satisfies NonNullable<RequestPlan["body"]>["media"];
+    ] satisfies NonNullable<OperationDescriptor["body"]>["media"];
 
-    const plan = { method: "post", body: { required: true, media } };
+    const descriptor = { method: "post", body: { required: true, media } };
     const files = [new File(["one"], "a.txt"), new File(["two"], "b.txt")];
     const body = { files, name: "", tags: ["a", "b"] };
 
-    const message = await capture(plan, { body });
+    const message = await capture(descriptor, { body });
     expect(message.headers.get("content-type")).toMatch(
       /^multipart\/form-data; boundary=/u
     );
@@ -590,16 +592,16 @@ describe("Fetch client", () => {
       ["tags", "b"],
     ]);
 
-    await expect(capture(plan, { body: form })).rejects.toThrow(
+    await expect(capture(descriptor, { body: form })).rejects.toThrow(
       /Invalid request body/u
     );
     await expect(
-      capture(plan, { body: { ...body, files: ["x"] } })
+      capture(descriptor, { body: { ...body, files: ["x"] } })
     ).rejects.toThrow(/Invalid request body/u);
   });
 
   it("keeps literal field names and rejects files embedded in JSON", async () => {
-    const plan: Partial<RequestPlan> = {
+    const descriptor: Partial<OperationDescriptor> = {
       method: "post",
       body: {
         required: true,
@@ -617,7 +619,7 @@ describe("Fetch client", () => {
       },
     };
 
-    const message = await capture(plan, {
+    const message = await capture(descriptor, {
       body: { item: { name: "x" }, "item[file]": "literal" },
     });
 
@@ -625,12 +627,12 @@ describe("Fetch client", () => {
     expect([...form.keys()]).toStrictEqual(["item", "item[file]"]);
     expect(form.get("item[file]")).toBe("literal");
     await expect(
-      capture(plan, { body: { item: { file: new Blob() } } })
+      capture(descriptor, { body: { item: { file: new Blob() } } })
     ).rejects.toThrow(/Blob as JSON/u);
   });
 
   it("avoids inventing a representation for null or empty repeated fields (#485)", async () => {
-    const plan: Partial<RequestPlan> = {
+    const descriptor: Partial<OperationDescriptor> = {
       method: "post",
       body: {
         required: true,
@@ -649,14 +651,14 @@ describe("Fetch client", () => {
       },
     };
 
-    await expect(capture(plan, { body: { title: null } })).rejects.toThrow(
-      /title/u
-    );
-    await expect(capture(plan, { body: { tags: [] } })).rejects.toThrow(
+    await expect(
+      capture(descriptor, { body: { title: null } })
+    ).rejects.toThrow(/title/u);
+    await expect(capture(descriptor, { body: { tags: [] } })).rejects.toThrow(
       /tags/u
     );
 
-    const sent = await capture(plan, {
+    const sent = await capture(descriptor, {
       body: { title: new Map<string, string>().get("title"), meta: null },
     });
 
@@ -687,7 +689,7 @@ describe("Fetch client", () => {
           },
         },
       },
-    ] satisfies RequestPlan["responses"][number]["media"];
+    ] satisfies OperationDescriptor["responses"][number]["media"];
 
     const form = new FormData();
     form.set("files", new Blob(["image"]), "file.png");
@@ -777,7 +779,7 @@ describe("Fetch client", () => {
             fields: { field: { kind: "boolean" } },
           },
         },
-      ] satisfies RequestPlan["responses"][number]["media"];
+      ] satisfies OperationDescriptor["responses"][number]["media"];
 
       const name = fault === "missing name" ? "" : '; name="field"';
       const type = fault === "json" ? "application/json" : "text/plain";

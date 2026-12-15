@@ -9,7 +9,7 @@ import { isBoolean, isString } from "../input/values.ts";
 import type { ApiModel, Options, Report } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import { groupOperations } from "./names.ts";
-import { planOperation } from "./operations.ts";
+import { compileOperation } from "./operations.ts";
 import { caseTypes, loadRuntime } from "./resource.ts";
 
 const { print } = compilerApi;
@@ -69,7 +69,7 @@ interface Method {
   result: string;
   required: boolean;
   comment: string;
-  wire: Metadata;
+  descriptor: Metadata;
 }
 
 interface Group {
@@ -82,12 +82,12 @@ interface Group {
 async function groupFactory(group: Group) {
   const members = await Promise.all(
     group.methods.map(
-      async ({ method, input, result, required, wire, comment }) => {
+      async ({ method, input, result, required, descriptor, comment }) => {
         const signature = `(input: Contracts.${input}${required ? "" : " = {}"}, call?: runtime.CallOptions)`;
         const response = `Contracts.${result}`;
-        const plan = await print(literal(wire));
+        const argument = await print(literal(descriptor));
 
-        return `${comment}${method}: ${signature}: Promise<${response}> => runtime.request<${response}>(config, ${plan}, input, call)`;
+        return `${comment}${method}: ${signature}: Promise<${response}> => runtime.request<${response}>(config, ${argument}, input, call)`;
       }
     )
   );
@@ -133,13 +133,13 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
   const runtime = await loadRuntime();
   const compiler = createCompiler(model, options, report);
 
-  const planned = groupOperations(model.operations, options.plugins).map(
+  const compiledGroups = groupOperations(model.operations, options.plugins).map(
     (group) => ({
       ...group,
       methods: group.methods.map(({ op, method, hint }) => ({
         op,
         hint,
-        plan: planOperation(compiler, op, method, hint),
+        compiled: compileOperation(compiler, op, method, hint),
       })),
     })
   );
@@ -172,11 +172,11 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
   const names = [...schema.names];
   const declarations = [...schema.statements];
 
-  const groups = planned.map(({ name, path, methods }, index) => ({
+  const groups = compiledGroups.map(({ name, path, methods }, index) => ({
     name,
     path,
     factory: unique(`createGroup${index}`),
-    methods: methods.map(({ op, hint, plan }) => {
+    methods: methods.map(({ op, hint, compiled }) => {
       const input = unique(
         proposeName(options.plugins, {
           suggested: `${hint}Input`,
@@ -194,11 +194,11 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
       );
 
       names.push(input, result);
-      declarations.push(...plan.declarations(input, result));
+      declarations.push(...compiled.declarations(input, result));
 
       return {
-        ...plan,
-        wire: plan.wire(schema.validators.lookup),
+        ...compiled,
+        descriptor: compiled.descriptor(schema.validators.lookup),
         input,
         result,
       };

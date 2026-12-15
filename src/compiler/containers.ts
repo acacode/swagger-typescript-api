@@ -17,20 +17,20 @@ import {
 } from "./composition.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
-import type { ArrayBounds, ArrayExpr, Expr, Field } from "./types.ts";
+import type { ArrayBounds, ArrayTypeExpr, TypeExpr, Field } from "./types.ts";
 import { annotation, intersect, tupleLength, union } from "./types.ts";
 
-export interface Context {
+export interface TranslationContext {
   node: NodeRef;
   graph: Graph;
   schema: Raw;
   direction: Direction;
   rules: Composition | undefined;
-  lower: (
+  translate: (
     child: NodeRef,
     suffix: string,
     scope?: Composition | "allOf" | "dictionary"
-  ) => Expr;
+  ) => TypeExpr;
   warn: (message: string) => void;
 }
 
@@ -46,7 +46,7 @@ function arrayBounds(schema: Raw): ArrayBounds {
   return { kind: "array", min, ...(max !== Infinity && { max }) };
 }
 
-export function untypedArrayBounds(schema: Raw): Expr {
+export function untypedArrayBounds(schema: Raw): TypeExpr {
   const constraint = arrayBounds(schema);
 
   return constraint.min === 0 && constraint.max === undefined
@@ -59,9 +59,9 @@ export const arrayType = ({
   node,
   graph,
   rules,
-  lower,
+  translate,
   warn,
-}: Context): Expr => {
+}: TranslationContext): TypeExpr => {
   const count = list(schema["prefixItems"]).length;
   const { min, max: upper } = arrayBounds(schema);
 
@@ -74,12 +74,12 @@ export const arrayType = ({
     return "never";
   }
 
-  const prefix: Expr[] = [];
+  const prefix: TypeExpr[] = [];
 
   const slots = isRecord(schema["items"]) && rules ? rules.prefixLength : count;
 
   for (let index = 0; index < slots && index < max; index += 1) {
-    const element = lower(
+    const element = translate(
       index < count
         ? graph.child(node, "prefixItems", index)
         : graph.child(node, "items"),
@@ -97,7 +97,7 @@ export const arrayType = ({
 
   const item =
     max > prefix.length
-      ? lower(
+      ? translate(
           graph.child(node, "items"),
           "Item",
           rules?.children.get(remainingItems)
@@ -112,7 +112,7 @@ export const arrayType = ({
     return "never";
   }
 
-  const array: ArrayExpr = {
+  const array: ArrayTypeExpr = {
     kind: "array",
     prefix,
     item,
@@ -131,7 +131,7 @@ export const arrayType = ({
   return array;
 };
 
-function indexKey(type: Expr) {
+function indexKey(type: TypeExpr) {
   return JSON.stringify(type, (key, part: JsonValue) => {
     if (key === "value") {
       return JSON.stringify(part);
@@ -149,14 +149,14 @@ function indexKey(type: Expr) {
 
 const objectIndex = (
   fields: Field[],
-  extra: Expr,
-  warn: Context["warn"]
-): Expr => {
+  extra: TypeExpr,
+  warn: TranslationContext["warn"]
+): TypeExpr => {
   if (extra === "unknown") {
     return extra;
   }
 
-  const types = new Map<string, Expr>([[indexKey(extra), extra]]);
+  const types = new Map<string, TypeExpr>([[indexKey(extra), extra]]);
 
   for (const field of fields) {
     if (field.type !== "never") {
@@ -177,10 +177,10 @@ function compilePatterns({
   graph,
   node,
   rules,
-  lower,
+  translate,
   warn,
   direction,
-}: Context) {
+}: TranslationContext) {
   const expressions = propertyPatterns(graph, node).flatMap(
     ({ key, pattern, child }, index) => {
       if (pattern === null) {
@@ -194,7 +194,12 @@ function compilePatterns({
       const suffix = `Pattern${index}`;
 
       return [
-        { pattern, child, type: lower(child, suffix, "dictionary"), suffix },
+        {
+          pattern,
+          child,
+          type: translate(child, suffix, "dictionary"),
+          suffix,
+        },
       ];
     }
   );
@@ -221,11 +226,11 @@ function compilePatterns({
         : undefined);
 
     return matched.map(({ child, type, suffix }) =>
-      scope ? lower(child, suffix, scope) : type
+      scope ? translate(child, suffix, scope) : type
     );
   };
 
-  const index = (extra: Expr, fallback: string) => {
+  const index = (extra: TypeExpr, fallback: string) => {
     const values = [extra, ...patterns.map(({ type }) => type)];
     const scope = rules?.children.get(matchingProperties);
 
@@ -235,11 +240,11 @@ function compilePatterns({
 
     // An index signature covers both isolated keys and overlapping keys.
     for (const { child, suffix } of expressions) {
-      values.push(lower(child, suffix, scope));
+      values.push(translate(child, suffix, scope));
     }
 
     if (extra !== "never") {
-      values.push(lower(graph.child(node, fallback), "Value", scope));
+      values.push(translate(graph.child(node, fallback), "Value", scope));
     }
 
     return union([
@@ -270,13 +275,13 @@ export function fallbackKeyword(schema: Raw) {
 }
 
 export function remainingProperties(
-  base: Expr,
-  context: Context,
+  base: TypeExpr,
+  context: TranslationContext,
   branches?: ReadonlyMap<string, string>
-): Expr {
+): TypeExpr {
   const { schema, graph, node } = context;
 
-  const type: Expr =
+  const type: TypeExpr =
     context.rules?.sharedInt64Root === node.id
       ? {
           kind: "checked",
@@ -301,19 +306,24 @@ export function remainingProperties(
     type,
     constraint: {
       kind: "unevaluatedProperties",
-      schema: context.lower(child, "Remaining"),
+      schema: context.translate(child, "Remaining"),
       ...(id !== undefined && { id }),
     },
   };
 }
 
-export function objectChecks({ schema, node, graph, lower }: Context): Expr[] {
-  const parts: Expr[] = [];
+export function objectChecks({
+  schema,
+  node,
+  graph,
+  translate,
+}: TranslationContext): TypeExpr[] {
+  const parts: TypeExpr[] = [];
   const min = bound(schema["minProperties"], 0);
   const max = bound(schema["maxProperties"], Infinity);
 
   if (min || max !== Infinity || schema["propertyNames"] !== undefined) {
-    const item = lower(graph.child(node, "propertyNames"), "Key");
+    const item = translate(graph.child(node, "propertyNames"), "Key");
 
     parts.push({
       kind: "checked",
@@ -342,7 +352,7 @@ export function objectChecks({ schema, node, graph, lower }: Context): Expr[] {
         constraint: {
           kind: "dependent",
           name,
-          schema: lower(child, modelName(name)),
+          schema: translate(child, modelName(name)),
         },
       });
     }
@@ -351,7 +361,7 @@ export function objectChecks({ schema, node, graph, lower }: Context): Expr[] {
   return parts;
 }
 
-const objectKeys = (context: Context) => {
+const objectKeys = (context: TranslationContext) => {
   const { graph, node, schema, rules } = context;
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
   const { patterns, matches, types, index } = compilePatterns(context);
@@ -420,11 +430,11 @@ const objectKeys = (context: Context) => {
 };
 
 const propertyFields = (
-  context: Context,
+  context: TranslationContext,
   keys: ReturnType<typeof objectKeys>,
-  extra: Expr
+  extra: TypeExpr
 ): Field[] | undefined => {
-  const { graph, node, direction, lower, rules } = context;
+  const { graph, node, direction, translate, rules } = context;
   const { properties, required, allowed, additional } = keys;
   const fields: Field[] = [];
 
@@ -452,7 +462,9 @@ const propertyFields = (
     const matched = keys.types(name);
 
     if (child.value !== undefined) {
-      matched.unshift(lower(child, modelName(name), rules?.children.get(name)));
+      matched.unshift(
+        translate(child, modelName(name), rules?.children.get(name))
+      );
     }
 
     const type = matched.length ? intersect(matched) : extra;
@@ -480,8 +492,8 @@ const propertyFields = (
   return fields;
 };
 
-export const objectType = (context: Context): Expr => {
-  const { graph, node, lower, warn, rules } = context;
+export const objectType = (context: TranslationContext): TypeExpr => {
+  const { graph, node, translate, warn, rules } = context;
   const keys = objectKeys(context);
   const { properties, required, allowed, additional, patterns } = keys;
 
@@ -495,7 +507,7 @@ export const objectType = (context: Context): Expr => {
   const extra =
     additional === false
       ? "never"
-      : lower(
+      : translate(
           graph.child(node, keys.fallback),
           "Value",
           keys.fallback === "unevaluatedProperties"

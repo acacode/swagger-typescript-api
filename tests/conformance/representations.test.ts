@@ -174,7 +174,7 @@ function submission(
 
 describe("Multipart representations after JSON serialisation", () => {
   it("checks part counts, media types and bytes before authorisation", async () => {
-    const plans = Object.entries(alternatives).flatMap(
+    const operations = Object.entries(alternatives).flatMap(
       ([alternative, { schema, value }]) =>
         Object.entries(encodings).map(([encoding, options]) => ({
           alternative,
@@ -185,12 +185,12 @@ describe("Multipart representations after JSON serialisation", () => {
         }))
     );
 
-    expect(plans).toHaveLength(9);
-    const send = await transport("3.1.2", plans);
+    expect(operations).toHaveLength(9);
+    const send = await transport("3.1.2", operations);
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
-    for (const [index, plan] of plans.entries()) {
-      const { alternative, value, encoding } = plan;
+    for (const [index, op] of operations.entries()) {
+      const { alternative, value, encoding } = op;
 
       for (const flag of [true, false]) {
         for (const sample of samples(flag, value)) {
@@ -199,7 +199,7 @@ describe("Multipart representations after JSON serialisation", () => {
 
           const [reason, inspect] = flag
             ? rejection(sample, "Record", record.type)
-            : rejection(sample, alternative, plan.type);
+            : rejection(sample, alternative, op.type);
 
           const { hooks, request } = await send(
             index,
