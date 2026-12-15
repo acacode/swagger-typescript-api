@@ -9,6 +9,8 @@ import { generateApi, writeFiles } from "../../src/index.ts";
 import type { Success } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/fetch.ts";
+import dialect31 from "../../vendor/openapi/3.1-dialect.json" with { type: "json" };
+import dialect32 from "../../vendor/openapi/3.2-dialect.json" with { type: "json" };
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets, success } from "../support.ts";
 import { temporaryClientDirectory, temporaryDirectory } from "../temporary.ts";
@@ -40,6 +42,48 @@ const tagged = {
 const api = (schemas: Raw) => doc({ openapi, components: { schemas } });
 
 describe("OpenAPI 3.2 discriminator hints", () => {
+  it("uses the schema resource vocabulary independently of the document version", async () => {
+    const schemas = {
+      Pet: {
+        anyOf: [ref("Cat"), ref("OtherPet")],
+        discriminator: { propertyName, defaultMapping: "OtherPet" },
+      },
+      Legacy: {
+        $schema: dialect31.$id,
+        ...object,
+        discriminator: { propertyName },
+      },
+      Cat: tagged,
+      OtherPet: object,
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      jsonSchemaDialect: dialect32.$id,
+      components: { schemas },
+    });
+
+    const result = await pets({ source });
+
+    const { PetSchema, LegacySchema } = await load<{
+      PetSchema: Hint;
+      LegacySchema: z.ZodMiniType;
+    }>(result);
+
+    expect(PetSchema.discriminator({})).toBe("OtherPet");
+    expect(LegacySchema).not.toHaveProperty("discriminator");
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      const hint: "Cat" | "OtherPet" = api.PetSchema.discriminator({});
+      // @ts-expect-error The 3.1 schema has no defaultMapping hint.
+      api.LegacySchema.discriminator({});
+    `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
   it("binds defaults to input and output names without choosing a validator", async () => {
     const other = {
       ...object,
