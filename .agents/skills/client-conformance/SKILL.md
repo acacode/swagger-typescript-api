@@ -5,11 +5,11 @@ description: Check JSON Schema validation, OpenAPI parameters, multipart message
 
 # Client conformance
 
-Last checked against `2c9cc0b4b46096dee564e4aa5cca7436bf7e58c3`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
+Last checked against `78af62b76b1d96eeb90923a7bb06ef349645d2e4`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff 2c9cc0b4b46096dee564e4aa5cca7436bf7e58c3 -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema-test-suite
+git diff 78af62b76b1d96eeb90923a7bb06ef349645d2e4 -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema-test-suite
 ```
 
 ## Find the relevant property
@@ -18,15 +18,21 @@ Use the [model inventory](../../../tests/README.md#check-conformance) for input 
 
 | Models | Code to compare | What a failure can mean |
 | --- | --- | --- |
-| `objects` | `Planner.lower` in `src/compiler/planner.ts`, `compilePatterns` and `remainingProperties` in `src/compiler/containers.ts`, `objectValidator` in `src/compiler/validators.ts` and `objectSchema`, `patternProperties`, `anyOfSchema` and `unevaluatedProperties` in `src/runtime/fetch.ts` | A missing key passes as required, an overlapping rule is lost or a failed branch or previous parse marks a key as evaluated. |
+| `objects` | `TypeTranslator.translate` in `src/compiler/translate.ts`, `compilePatterns` and `remainingProperties` in `src/compiler/containers.ts`, `objectValidator` in `src/compiler/validators.ts` and `objectSchema`, `patternProperties`, `anyOfSchema` and `unevaluatedProperties` in `src/runtime/fetch.ts` | A missing key passes as required, an overlapping rule is lost or a failed branch or previous parse marks a key as evaluated. |
 | `sources`, `styles`, `collections` | `dialectTables` in `src/assets.ts`, `isParameterStyle` in `src/dialects/positions.ts`, `merged`, `checkDeclaration` and `swaggerStyle` in `src/dialects/parameters.ts`, `supportsQueryStyle` in `src/dialects/encoding.ts` | The client accepts an invalid declaration, loses an override, allows an empty Swagger value or ignores an inner collection delimiter. |
 | `parameters`, `headers`, `members`, `escaping`, `items` | `expandField`, `parameterFields`, `simpleParameter`, `invalidHeaderValue`, `namedParameters`, `appendQuery` and `appendCookie` in `src/runtime/fetch.ts` | A name, separator, escape, blank item or repeated cookie changes. Fetch strips a header value. A gap or an iterator supplies a different value from the one validated. |
 | `encodings`, `conditions`, `choices` | `encodingFields` in `src/assets.ts`, `schemaLayers` in `src/dialects/positions.ts`, `conditionalBranches` in `src/dialects/predicate.ts` and `formEncodings` and `multipartEncoding` in `src/dialects/encoding.ts` | A dead branch changes the available fields, an unsupported encoding is accepted or a media choice is ambiguous. Check the diagnostic code and JSON Pointer. |
-| `fields`, `branches`, `overlays`, `assertions`, `binary` | `multipartModels` and `partValues` in `src/compiler/multipart.ts`, `rawFile` and `binaryProjection` in `src/dialects/content.ts`, `wireConstraints` and `binaryMaxLength` in `src/compiler/planner.ts`, `withBinaryLimit` in `src/compiler/constraints.ts` and `checked` in `src/compiler/validators.ts` | A fallback hides an applicable declaration, a raw upload admits text, a byte limit counts characters or a repeated part becomes one JSON value. |
+| `fields`, `branches`, `overlays`, `assertions`, `binary` | `translateMultipart` and `partValues` in `src/compiler/multipart.ts`, `rawFile` and `binaryProjection` in `src/dialects/content.ts`, `wireConstraints` and `binaryMaxLength` in `src/compiler/translate.ts`, `withBinaryLimit` in `src/compiler/constraints.ts` and `checked` in `src/compiler/validators.ts` | A fallback hides an applicable declaration, a raw upload admits text, a byte limit counts characters or a repeated part becomes one JSON value. |
 | `variants`, `isolation`, `representations` | `scopedForms`, `projectionKeys` and `wireKey` in `src/compiler/multipart.ts`, `formBranch`, `requestPart` and `wireKind` in `src/runtime/fetch.ts` | A shared reference gives one field the type of another, an inactive branch changes the encoding, or a `toJSON()` result changes how many parts to send. Test both orders with `tests/property/multipart-isolation.test.ts`. |
 | `media`, `urlencoded`, `multipart`, `names`, `renamed`, `linebreaks` | `selectMedia`, `formContent`, `urlEncodedBody`, `appendFile`, `appendValue`, `textProjection`, `styledProjection`, `multipartBody`, `partStyle`, `partChanged` and `checkedForm` in `src/runtime/fetch.ts` | The sent bytes disagree with their media type, a separator is escaped as data, names collide after conversion or repeated parts change order. Check length limits on the supplied value, the value read during serialisation and the text after line break conversion. |
-| `exchange`, `projection`, `replies` | Generated operations in `src/emit/operations.ts` and `requestParameter`, `requestBody`, `authorizeRequest`, `readMultipart` and `decodeResponse` in `src/runtime/fetch.ts` | A changed value reaches authorisation, a response selects the wrong schema, invalid parts pass or an error loses HTTP metadata. |
+| `exchange`, `projection`, `replies` | `compileOperation` and `operationDescriptor` in `src/emit/operations.ts` and `requestParameter`, `requestBody`, `authorizeRequest`, `readMultipart` and `decodeResponse` in `src/runtime/fetch.ts` | A changed value reaches authorisation, a response selects the wrong schema, invalid parts pass or an error loses HTTP metadata. |
 | `publication` | `fileId`, `readManifest`, `prepare`, `publish` and `writeFiles` in `src/api/writer.ts` | An interruption leaves the manifest or write report inconsistent with disk. A retry can delete a replacement file. |
+
+### Trace a generated type
+
+Follow the [OCaml compiler's distinction between type expressions, declarations and environments](https://github.com/ocaml/ocaml/blob/trunk/typing/HACKING.adoc). In `src/compiler/translate.ts`, `TypeTranslator.translate` produces a `TypeExpr`. A `TypeDeclaration` pairs the input and output representations. In `src/compiler/names.ts`, `bindTypes` assigns identifiers in the `TypeEnvironment` used by both emitters.
+
+For a discrepancy on the wire, inspect the `OperationDescriptor` passed to `runtime.request`. Check each `ParameterDescriptor` and any `MultipartDescriptor` on request or response media. If a descriptor name changes, check the export filter in `src/emit/resource.ts` and run the collision test in `tests/e2e/schemas.test.ts`. The client entry point must expose the user's renamed schema and keep the runtime descriptor private.
 
 ## Run the checks
 
