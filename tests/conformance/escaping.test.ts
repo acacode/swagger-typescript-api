@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
+import { schemaVersions } from "../support.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { transport } from "./transport.ts";
@@ -175,7 +176,7 @@ async function observe(request: Request, left: string, right: string) {
   return { path, query, form };
 }
 
-describe("URI escaping", () => {
+describe.each(schemaVersions)("URI escaping with %s", (modern) => {
   const initial = { input: "None", path: [], query: [], form: [] };
 
   async function checkRequests() {
@@ -183,7 +184,7 @@ describe("URI escaping", () => {
     const cases = samples();
     expect(cases).toHaveLength(769);
 
-    for (const version of ["2.0", "3.0.4", "3.1.2"] as const) {
+    for (const version of ["2.0", "3.0.4", modern] as const) {
       const legacy = version === "2.0";
       const send = await transport(version, [operation(legacy)]);
 

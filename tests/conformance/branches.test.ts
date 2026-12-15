@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { schemaVersions } from "../support.ts";
 import {
   validationIssues,
   invalidType,
@@ -152,12 +153,12 @@ function observe({ name, bytes: data, headers, filename }: MultipartPart) {
 
 const initial = { input: "None", auth: false, sent: false, parts: [] };
 
-describe("Multipart defaults in OpenAPI 3.1.2", () => {
+describe.each(schemaVersions)("Multipart defaults in %s", (openapi) => {
   it("observes evaluated properties, fallbacks and the order of repeated parts", async () => {
     const operations = cases();
     expect(operations).toHaveLength(30);
     const covered = new Set<string>();
-    const send = await transport("3.1.2", operations);
+    const send = await transport(openapi, operations);
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
     for (const [index, op] of operations.entries()) {
@@ -215,7 +216,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       ...branch("then", { ...form, additionalProperties: record }),
     };
 
-    const send = await transport("3.1.2", [
+    const send = await transport(openapi, [
       operation(guarded),
       operation(guarded, { x: { contentType: json } }),
       operation({ if: true, ...branch("then", object) }),
@@ -272,7 +273,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     ];
 
     const send = await transport(
-      "3.1.2",
+      openapi,
       policies.map((policy) =>
         operation({ ...form, ...policy, if: enabled, ...selected })
       )
@@ -311,7 +312,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     });
 
     const send = await transport(
-      "3.1.2",
+      openapi,
       schemas.map((rule) =>
         operation({ ...form, ...rule, unevaluatedProperties: record })
       )
@@ -344,7 +345,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
 
     const encoding = { x: { contentType } };
 
-    const send = await transport("3.1.2", [
+    const send = await transport(openapi, [
       operation(conditional, encoding),
       operation({ ...conditional, required: ["x"] }, encoding),
     ]);
@@ -409,7 +410,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       )
     );
 
-    const send = await transport("3.1.2", operations);
+    const send = await transport(openapi, operations);
 
     for (const index of operations.keys()) {
       await expect(
@@ -446,7 +447,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       ...branch("then", selected),
     };
 
-    const send = await transport("3.1.2", [operation(schema)]);
+    const send = await transport(openapi, [operation(schema)]);
     const body = { flag: true, x: [1, 2] };
     const { request } = await send(0, { body });
     assert.isDefined(request);
@@ -495,7 +496,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
 
     const raw = operation(standalone);
     const operations = [raw, ...conditional, typed];
-    const send = await transport("3.1.2", operations);
+    const send = await transport(openapi, operations);
     const size = { code: "custom" as const, path: ["x"] };
     const blob = invalidType("Blob", "x");
 
@@ -566,7 +567,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
         last: [joined, choice],
       }[order];
 
-      const send = await transport("3.1.2", operations);
+      const send = await transport(openapi, operations);
 
       const size = { code: "custom" as const, path: ["x"] };
       const type = invalidType("string", "x");
@@ -637,7 +638,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       );
 
       const definitions = operation({ ...form, $defs: { limit, wrapper } });
-      const send = await transport("3.1.2", [...operations, definitions]);
+      const send = await transport(openapi, [...operations, definitions]);
 
       for (const index of operations.keys()) {
         for (const active of [true, false]) {
@@ -693,7 +694,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
     );
 
     const source = operation({ ...form, $defs: { guarded } });
-    const send = await transport("3.1.2", [...operations, source]);
+    const send = await transport(openapi, [...operations, source]);
 
     const samples = [
       [file, ["Bytes"]],
@@ -735,7 +736,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       else: second,
     };
 
-    const send = await transport("3.1.2", [operation(schema)]);
+    const send = await transport(openapi, [operation(schema)]);
 
     for (const body of [
       { flag: true, x: "hi", y: 1 },
@@ -759,7 +760,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       patternProperties: { "^x": { maxLength: 3 } },
     };
 
-    const send = await transport("3.1.2", [operation(schema)]);
+    const send = await transport(openapi, [operation(schema)]);
     const { request } = await send(0, { body: { x: "hi", x2: file } });
     assert.isDefined(request);
     const fields = await parts(request);
@@ -790,7 +791,7 @@ describe("Multipart defaults in OpenAPI 3.1.2", () => {
       ...branch("then", { properties: { x: record } }),
     };
 
-    const send = await transport("3.1.2", [operation(schema)]);
+    const send = await transport(openapi, [operation(schema)]);
     let reads = 0;
 
     const body = {

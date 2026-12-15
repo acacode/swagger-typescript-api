@@ -3,7 +3,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { doc } from "../support.ts";
+import { doc, schemaVersions } from "../support.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import type { Observation } from "./trace.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -178,12 +178,12 @@ const transfer = { type: "string", contentEncoding: "base64" };
 
 const initial = { input: "None", auth: false, sent: false, parts: [] };
 
-describe("Multipart field schemas in OpenAPI 3.1.2", () => {
+describe.each(schemaVersions)("Multipart field schemas in %s", (openapi) => {
   it("checks names, codecs, repeated parts and validation before authorisation", async () => {
     const cases = multiplicities.flatMap(operations);
 
     const send = await transport(
-      "3.1.2",
+      openapi,
       cases.map(({ schema }) => operation(schema))
     );
 
@@ -248,7 +248,7 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
     ];
 
     const send = await transport(
-      "3.1.2",
+      openapi,
       rules.map((rule) => operation({ type: "object", ...rule }))
     );
 
@@ -314,7 +314,7 @@ describe("Multipart field schemas in OpenAPI 3.1.2", () => {
         responses: { 204: { description: "Done" } },
       };
 
-      const source = doc({ openapi: "3.1.2", paths: { "/p": { post } } });
+      const source = doc({ openapi, paths: { "/p": { post } } });
       const result = await generateApi({ source });
       const pointer = `/paths/~1p/post/requestBody/content/multipart~1form-data/schema/${path}`;
       expect(result).toMatchObject({

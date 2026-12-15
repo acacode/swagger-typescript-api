@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
+import { schemaVersions } from "../support.ts";
 import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -180,10 +181,10 @@ async function record(
   }
 }
 
-describe("Header parameter values", () => {
+describe.each(schemaVersions)("Header values with %s", (modern) => {
   it("preserves the complete expansion or rejects it before authorisation", async () => {
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
-    await record("3.1.2", openapi, trace);
+    await record(modern, openapi, trace);
     await record("3.0.4", openapi, trace);
     await record("2.0", swagger, trace);
     await expect(checkAllTransitions("headers", trace)).resolves.toBe(240);

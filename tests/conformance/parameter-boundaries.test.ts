@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
+import { schemaVersions } from "../support.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import { transport } from "./transport.ts";
 
@@ -10,7 +11,7 @@ const object = { type: "object", additionalProperties: text };
 
 const changed = () => vi.fn<() => number>(() => 0).mockReturnValueOnce(1);
 
-describe("generated parameter boundaries", () => {
+describe.each(schemaVersions)("Parameter boundaries in %s", (openapi) => {
   it("rejects missing members of expanded arrays before authorisation", async () => {
     const schema = { type: "array", minItems: 2, items: {} };
 
@@ -25,7 +26,7 @@ describe("generated parameter boundaries", () => {
       },
     });
 
-    const send = await transport("3.1.2", [
+    const send = await transport(openapi, [
       {
         suffix: "/{v}",
         parameters: [{ in: "path", name: "v", schema, required: true }],
@@ -62,7 +63,7 @@ describe("generated parameter boundaries", () => {
   });
 
   it("requires own array indices even without schema constraints", async () => {
-    const send = await transport("3.1.2", [
+    const send = await transport(openapi, [
       {
         suffix: "/{v}",
         parameters: [
@@ -104,7 +105,7 @@ describe("generated parameter boundaries", () => {
 
   it("keeps non-JSON content as a single text value", async () => {
     const send = await transport(
-      "3.1.2",
+      openapi,
       ["text/plain; charset=UtF-8", "application/xml"].map((type) => ({
         parameters: [
           { in: "query", name: "v", content: { [type]: { schema: {} } } },
@@ -132,7 +133,7 @@ describe("generated parameter boundaries", () => {
     const id = { type: "integer", minimum: 1 };
     const record = { type: "object", properties: { id }, required: ["id"] };
 
-    const send = await transport("3.1.2", [
+    const send = await transport(openapi, [
       {
         suffix: "/{v}",
         parameters: [
@@ -202,10 +203,17 @@ describe("generated parameter boundaries", () => {
     expect(request?.url).toBe("https://wire.test/op3?v=%7B%22id%22%3A2%7D");
     expect(toJSON).toHaveBeenCalledTimes(2);
   });
+});
 
-  it.each(["deepObject", "pipeDelimited", "spaceDelimited"])(
-    "checks dynamic %s shapes before expanding query and form fields",
-    async (style) => {
+describe("generated parameter boundaries", () => {
+  it.each([
+    ["deepObject", "3.1.2"],
+    ["deepObject", "3.2.1"],
+    ["pipeDelimited", "3.1.2"],
+    ["spaceDelimited", "3.1.2"],
+  ] as const)(
+    "checks dynamic %s shapes before expanding query and form fields in %s",
+    async (style, version) => {
       const options = { style, explode: style === "deepObject" };
 
       const form = (media: string, v: JsonValue) => ({
@@ -219,7 +227,7 @@ describe("generated parameter boundaries", () => {
         },
       });
 
-      const send = await transport("3.1.2", [
+      const send = await transport(version, [
         { parameters: [{ in: "query", name: "v", schema: {}, ...options }] },
         form("application/x-www-form-urlencoded", {}),
         form("multipart/form-data", { type: "object" }),
@@ -263,11 +271,11 @@ describe("generated parameter boundaries", () => {
     }
   );
 
-  it("omits the equals sign only for empty matrix values", async () => {
+  it.each(schemaVersions)("empty matrix values omit = in %s", async (oas) => {
     const matrix = { in: "path", name: "id", required: true, style: "matrix" };
 
     const send = await transport(
-      "3.1.2",
+      oas,
       [
         { schema: list, explode: false },
         { schema: list, explode: true },
@@ -315,7 +323,7 @@ describe("generated parameter boundaries", () => {
     });
   });
 
-  it.each(["3.0.4", "3.1.2"] as const)(
+  it.each(["3.0.4", ...schemaVersions] as const)(
     "ignores reserved header parameters in OpenAPI %s",
     async (version) => {
       const names = ["aCcEpT", "Content-Type", "AUTHORIZATION"];

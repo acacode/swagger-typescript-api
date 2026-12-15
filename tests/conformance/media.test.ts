@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { schemaVersions } from "../support.ts";
 import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -218,10 +219,13 @@ async function observe(request: Request, index: number, contentType: string) {
 const initial = { input: "None", auth: false, sent: "None" };
 
 describe("Request media selection", () => {
-  it("uses only the most specific request schema and preserves the advertised representation", async () => {
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+  it.each(["3.0.4", ...schemaVersions] as const)(
+    "uses only the most specific schema and preserves the representation in %s",
+    async (version) => {
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    for (const version of ["3.0.4", "3.1.2"] as const) {
       const operations = [
         challengeOperation(false),
         challengeOperation(true),
@@ -253,9 +257,9 @@ describe("Request media selection", () => {
           );
         }
       }
-    }
 
-    expect(trace).toHaveLength(2673);
-    await expect(checkAllTransitions("media", trace)).resolves.toBe(352);
-  });
+      expect(trace).toHaveLength(1 + 2 * 668);
+      await expect(checkAllTransitions("media", trace)).resolves.toBe(352);
+    }
+  );
 });

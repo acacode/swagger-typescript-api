@@ -21,9 +21,9 @@ import { parts } from "./transport.ts";
 const int64 = { type: "integer", format: "int64" };
 const content = (schema: JsonValue) => ({ "application/json": { schema } });
 
-const totalsApi = (request: JsonValue) =>
+const totalsApi = (openapi: string, request: JsonValue) =>
   doc({
-    openapi: "3.1.0",
+    openapi,
     components: {
       securitySchemes: {
         session: { type: "apiKey", in: "cookie", name: "sid" },
@@ -355,14 +355,18 @@ async function exchanges(
   return events;
 }
 
-describe("generated client conformance", () => {
+const suites = [
+  { title: "generated client conformance", openapi: "3.1.0" },
+  { title: "generated client conformance in 3.2.1", openapi: "3.2.1" },
+];
+
+describe.each(suites)("$title", ({ openapi }) => {
   it.each(formats)(
     "covers every int64 exchange transition with $name on a reused client",
     async (format) => {
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source: totalsApi(format.request) }), {
-        directory,
-      });
+      const source = totalsApi(openapi, format.request);
+      await writeFiles(await pets({ source }), { directory });
 
       const { createClient } = await vi.importActual<{
         createClient: CreateClient;

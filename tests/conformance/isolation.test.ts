@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { schemaVersions } from "../support.ts";
 import type { ValidationCheck } from "./issues.ts";
 import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -280,14 +281,14 @@ async function exchange(
   };
 }
 
-describe("Multipart operation isolation in OpenAPI 3.1.2", () => {
+describe.each(schemaVersions)("Multipart isolation in %s", (openapi) => {
   it.each(contexts)(
     "keeps each field limit local to its operation (%s)",
     async (context) => {
       const order =
         context === "references first" ? targets.toReversed() : targets;
 
-      const together = await transport("3.1.2", [
+      const together = await transport(openapi, [
         ...order.map((target) => form(target, context)),
         unrelated,
       ]);
@@ -297,7 +298,7 @@ describe("Multipart operation isolation in OpenAPI 3.1.2", () => {
       ];
 
       for (const [index, target] of order.entries()) {
-        const alone = await transport("3.1.2", [form(target, "inline")]);
+        const alone = await transport(openapi, [form(target, "inline")]);
 
         for (const { value, body } of cases) {
           const input = {

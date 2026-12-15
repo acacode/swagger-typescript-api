@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import { generateApi } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { doc } from "../support.ts";
+import { doc, schemaVersions } from "../support.ts";
 import type { ExpectedIssue } from "./issues.ts";
 import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { parts, transport } from "./transport.ts";
@@ -65,7 +65,7 @@ async function observe({
   }));
 }
 
-describe("Multipart request property declarations", () => {
+describe.each(schemaVersions)("Multipart properties in %s", (openapi) => {
   it("follows conditional and dependent declarations through references", async () => {
     const schema = {
       type: "object",
@@ -83,7 +83,7 @@ describe("Multipart request property declarations", () => {
       },
     };
 
-    const send = await transport("3.1.2", [
+    const send = await transport(openapi, [
       operation(schema, { v: { style: "form" }, w: json, x: json }),
     ]);
 
@@ -133,18 +133,18 @@ describe("Multipart request property declarations", () => {
       }),
     };
 
-    const send = await transport("3.1.2", [operation(schema, { v: json })]);
+    const send = await transport(openapi, [operation(schema, { v: json })]);
     const result = await send(0, { body: { other: 12 } });
     await expect(observe(result)).resolves.toStrictEqual([part("other", "12")]);
   });
 });
 
 describe("Multipart JSON alternatives", () => {
-  it.each(["3.0.4", "3.1.2"] as const)(
+  it.each(["3.0.4", ...schemaVersions] as const)(
     "serialises one part per outer array item in OpenAPI %s",
     async (version) => {
       const type = "application/vnd.list+json";
-      const file = version === "3.1.2" ? {} : { ...text, format: "binary" };
+      const file = version === "3.0.4" ? { ...text, format: "binary" } : {};
 
       const schema = {
         type: "object",

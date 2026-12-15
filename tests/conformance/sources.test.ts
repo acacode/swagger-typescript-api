@@ -3,13 +3,14 @@ import { assert, describe, expect, it } from "vitest";
 import { generateApi } from "../../src/index.ts";
 import type { OperationView } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { doc } from "../support.ts";
+import { doc, schemaVersions } from "../support.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
 
-const versions = ["2.0", "3.0.4", "3.1.2"] as const;
+const baseline = ["2.0", "3.0.4"] as const;
+const versions = [...baseline, ...schemaVersions] as const;
 
 type Version = (typeof versions)[number];
 
@@ -310,10 +311,10 @@ async function scalars(version: Version, trace: Observation[]) {
 }
 
 describe("Parameter sources", () => {
-  it("preserves operation overrides, required paths and explicit empty values", async () => {
+  it.each(schemaVersions)("checks overrides and blanks in %s", async (oas) => {
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
 
-    for (const version of versions) {
+    for (const version of [...baseline, oas]) {
       await lists(version, trace);
       await scalars(version, trace);
     }
