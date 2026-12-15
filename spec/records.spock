@@ -1,0 +1,256 @@
+// OAS 3.2.1 §§4.14.3.1.1, 4.14.4. itemSchema checks each parsed record. A schema
+// constrains the ordered array. This client buffers only for schema.
+// The item rule excludes Blank. The array rule requires two records,
+// neither Long. Return covers caller termination before EOF.
+type Media =
+    | Lines
+    | JsonSeq
+    | Events
+
+type Mode =
+    | Items
+    | Whole
+    | Both
+
+type Value =
+    | Alpha
+    | Beta
+    | Blank
+    | Long
+
+// Two appends Beta twice, resetting the event id before the last copy.
+// Return leaves the source open and stops after reading the first record.
+type Tail =
+    | End
+    | Append(Value)
+    | Two
+    | Malformed
+    | Cut
+    | Return
+
+struct Input {
+    media: Media,
+    mode: Mode,
+    first: Option<Value>,
+    tail: Tail,
+}
+
+type Body =
+    | Idle
+    | Iterator
+    | Batch
+    | Invalid
+
+type Issue =
+    | Clear
+    | EmptyData
+    | ShortArray
+    | LongArray
+    | Wide(Int)
+    | Syntax
+    | Truncated
+    | RetryOverflow
+
+struct Record {
+    value: Value,
+    identified: Bool,
+}
+
+struct State {
+    input: Option<Input>,
+    body: Body,
+    values: Seq<Record>,
+    issue: Issue,
+    cancelled: Bool,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, body: Idle, values: [], issue: Clear, cancelled: false }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action read(self, input: Input) -> State {
+        require self.input == None;
+        require input.first != None || input.tail in {End, Malformed, Cut};
+        // Keep the whole-array length and data length violations separate.
+        require input.first != Some(Long) || input.tail == Append(Beta);
+        require input.tail != Return
+        || (input.mode == Items && input.first in {Some(Alpha), Some(Beta)});
+
+        // HTML §§9.2.5–6. Alpha sets the last event id. The following records
+        // preserve it until an explicit empty id field clears it.
+        let id = input.media == Events && input.first == Some(Alpha);
+        let head = match input.first {
+            None => [],
+            Some(value) => [Record { value, identified: id }],
+        };
+        let tail = match input.tail {
+            Append(value) => [
+                Record { value, identified: id || (input.media == Events && value == Alpha) },
+            ],
+            Two => [
+                Record { value: Beta, identified: id },
+                Record { value: Beta, identified: false },
+            ],
+            _ => [],
+        };
+        let records = head ++ tail;
+        let check = input.mode != Whole;
+        // An unfinished SSE event is discarded at EOF. Rejecting broken
+        // JSON texts and out-of-range retry numbers is client policy.
+        let failure = match input.tail {
+            Append(Blank) => if check { EmptyData } else { Clear },
+            Malformed => if input.media == Events { RetryOverflow } else { Syntax },
+            Cut => match input.media {
+                Events => Clear,
+                JsonSeq => Truncated,
+                Lines => Syntax,
+            },
+            _ => Clear,
+        };
+        let firstFailed = check && input.first == Some(Blank);
+        let error = if firstFailed { EmptyData } else { failure };
+        let issue = if error != Clear || input.mode == Items {
+            error
+        } else if records.len() < 2 {
+            ShortArray
+        } else if records.len() > 2 {
+            LongArray
+        } else if input.first == Some(Long) {
+            Wide(0)
+        } else if input.tail == Append(Long) {
+            Wide(1)
+        } else {
+            Clear
+        };
+        let body = if input.mode == Items {
+            Iterator
+        } else if issue == Clear {
+            Batch
+        } else {
+            Invalid
+        };
+        let values = if body == Invalid || firstFailed {
+            []
+        } else if failure != Clear {
+            head
+        } else {
+            records
+        };
+        let cancelled = firstFailed
+        || input.tail == Return
+        || (failure != Clear && input.tail != Cut);
+        State { input: Some(input), body, values, issue, cancelled }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.read(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn validation(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => {
+                let blank = i.first == Some(Blank) || i.tail == Append(Blank);
+                let complete = i.mode != Items;
+                let expected = if blank && i.mode != Whole {
+                    EmptyData
+                } else {
+                    match i.tail {
+                        Malformed => if i.media == Events { RetryOverflow } else { Syntax },
+                        Cut => match i.media {
+                            Lines => Syntax,
+                            JsonSeq => Truncated,
+                            Events => if complete { ShortArray } else { Clear },
+                        },
+                        _ => if complete {
+                            match i.tail {
+                                Two => LongArray,
+                                End => ShortArray,
+                                Append(Long) => Wide(1),
+                                _ => if i.first == Some(Long) { Wide(0) } else { Clear },
+                            }
+                        } else {
+                            Clear
+                        },
+                    }
+                };
+                self.issue == expected
+                && match self.body {
+                    Idle => false,
+                    Iterator => !complete,
+                    Batch => complete && expected == Clear,
+                    Invalid => complete && expected != Clear,
+                }
+            },
+        }
+    }
+
+    fn prefix(self) -> Bool {
+        match self.input {
+            None => self.values == [],
+            Some(i) => {
+                let lost = self.body == Invalid || (i.first == Some(Blank) && i.mode == Items);
+                let id = i.first == Some(Alpha) && i.media == Events;
+                let n = self.values.len();
+                if lost || i.first == None {
+                    n == 0
+                } else {
+                    n > 0
+                    && Some(self.values[0].value) == i.first
+                    && self.values[0].identified == id
+                    && if self.issue == Clear {
+                        match i.tail {
+                            Append(v) => n == 2
+                            && self.values[1].value == v
+                            && self.values[1].identified == (
+                                i.media == Events
+                                && (id || v == Alpha)
+                            ),
+                            Two => n == 3
+                            && self.values[1].value == Beta
+                            && self.values[1].identified == id
+                            && self.values[2].value == Beta
+                            && !self.values[2].identified,
+                            _ => n == 1,
+                        }
+                    } else {
+                        n == 1
+                    }
+                }
+            },
+        }
+    }
+
+    fn release(self) -> Bool {
+        match self.input {
+            None => !self.cancelled,
+            Some(i) => self.cancelled == (i.tail in {Return, Malformed} || self.issue == EmptyData),
+        }
+    }
+}
+
+model records {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::validation,
+        State::prefix,
+        State::release,
+    ];
+    deadlock = false;
+}
