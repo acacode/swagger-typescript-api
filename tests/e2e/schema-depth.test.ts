@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
@@ -89,7 +89,7 @@ describe("schema depth", () => {
       expect(diagnostics).toStrictEqual([]);
 
       const directory = await temporaryClientDirectory();
-      await writeFiles(result, { directory });
+      await Sta.write(result, { directory });
       await runExample(
         directory,
         `
@@ -151,7 +151,7 @@ describe("schema depth", () => {
     const content = { "application/json": { schema } };
     const get = { responses: { 200: { description: "Rows", content } } };
     const source = doc({ openapi: "3.2.1", paths: { "/rows": { get } } });
-    const result = await generateApi({ source });
+    const result = await Sta.generate({ source });
     expect(result.ok).toBeFalsy();
     expect(result.diagnostics.at(-1)).toMatchObject({
       code: "SCHEMA_EXPANSION",
@@ -180,7 +180,7 @@ describe("schema depth", () => {
     };
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source: sourceOf(schemas) }), { directory });
+    await Sta.write(await pets({ source: sourceOf(schemas) }), { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -238,7 +238,7 @@ describe("schema depth", () => {
       expect(diagnostics).toStrictEqual([]);
 
       const directory = await temporaryClientDirectory();
-      await writeFiles(result, { directory });
+      await Sta.write(result, { directory });
       await runExample(
         directory,
         `
@@ -277,7 +277,7 @@ describe("schema depth", () => {
       schemas[`Link${index}`] = { oneOf: [child, child] };
     }
 
-    const result = await generateApi({ source: sourceOf(schemas) });
+    const result = await Sta.generate({ source: sourceOf(schemas) });
     expect(result.ok).toBeFalsy();
     expect(result.diagnostics.at(-1)).toMatchObject({
       code: "SCHEMA_EXPANSION",
@@ -295,7 +295,7 @@ describe("schema depth", () => {
     }
 
     await expect(
-      generateApi({ source: sourceOf(schemas) })
+      Sta.generate({ source: sourceOf(schemas) })
     ).resolves.toMatchObject({
       ok: false,
       diagnostics: [
@@ -319,7 +319,7 @@ describe("schema depth", () => {
     }));
 
     const Mixed = { properties: { row: tree }, items: tree };
-    const result = await generateApi({ source: sourceOf({ Mixed }) });
+    const result = await Sta.generate({ source: sourceOf({ Mixed }) });
     expect(result.ok).toBeFalsy();
     expect(result.diagnostics.at(-1)).toMatchObject({
       code: "SCHEMA_EXPANSION",
@@ -336,7 +336,7 @@ describe("schema depth", () => {
       matrix = { type: "array", maxItems: 128, items: matrix };
     }
 
-    const result = await generateApi({ source: sourceOf({ Matrix: matrix }) });
+    const result = await Sta.generate({ source: sourceOf({ Matrix: matrix }) });
     expect(result.ok).toBeFalsy();
     expect(result.diagnostics.at(-1)).toMatchObject({
       code: "SCHEMA_EXPANSION",
@@ -373,7 +373,7 @@ describe("schema depth", () => {
 
     expect(diagnostics).toStrictEqual([]);
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
     await runExample(
       directory,
       `
@@ -406,7 +406,7 @@ describe("schema depth", () => {
     }
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(
+    await Sta.write(
       await pets({ source: sourceOf({ Tree: tree, Matrix: matrix }) }),
       {
         directory,
@@ -470,7 +470,7 @@ describe("schema depth", () => {
       });
 
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source }), { directory });
+      await Sta.write(await pets({ source }), { directory });
 
       const { stdout } = await runExample(
         directory,

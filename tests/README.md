@@ -24,7 +24,7 @@ Avoid snapshots of entire generated files. A change to whitespace or declaration
 
 After [setting up the project](../README.md#development), run `mise run conformance`. This runs `mise run models` and `bun run test tests/conformance`. CI runs the models once and includes the Vitest tests on every supported Node.js version.
 
-[Spock](https://github.com/leostera/spock) explores every reachable state of each finite model. Z3 proves its safety properties by induction. Vitest checks the implementation by recording what generated clients, validators and `writeFiles` actually do.
+[Spock](https://github.com/leostera/spock) explores every reachable state of each finite model. Z3 proves its safety properties by induction. Vitest checks the implementation by recording what generated clients, validators and `write` actually do.
 
 `spock test --mode drive` chooses operations from the [projection](../spec/projection.spock) and [publication](../spec/publication.spock) models and sends them to the same hosts that Tear uses. Each run starts from a fresh client or directory. Spock checks the observed state after each step and shrinks failing histories. To replay one seed, run `bun run spock test --test projection_drive --seed 3`. Tear also samples histories independently with its own choice weights and seed.
 

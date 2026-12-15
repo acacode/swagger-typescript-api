@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type {
   ClientOptions,
   Decoded,
@@ -52,7 +52,7 @@ async function generate(openapi: string) {
 
   const directory = await temporaryClientDirectory();
 
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   return await vi.importActual<{ createClient: CreateClient }>(
     pathToFileURL(join(directory, "index.ts")).href

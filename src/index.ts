@@ -1,4 +1,5 @@
 import type {
+  CliConfig,
   GenerateOptions,
   SourceAccess,
   Generation,
@@ -17,9 +18,14 @@ import { withCompiler } from "./typescript.ts";
 export type * from "./api/contracts.ts";
 
 /** @public */
-export { writeFiles, WriteError } from "./api/writer.ts";
+export { write, WriteError } from "./api/writer.ts";
 
-export async function generateApi(
+/** Type-check a CLI configuration without applying defaults or running the generator. @public */
+export function defineConfig(config: CliConfig): CliConfig {
+  return config;
+}
+
+export async function generate(
   input: GenerateOptions,
   access: SourceAccess = {}
 ): Promise<Generation> {

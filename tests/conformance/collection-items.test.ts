@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { doc } from "../support.ts";
 import { validationIssues } from "./issues.ts";
 import { parts, transport } from "./transport.ts";
@@ -188,7 +188,7 @@ describe("Swagger 2.0 Items Objects", () => {
         paths: { [name]: { post } },
       });
 
-      const result = await generateApi({ source });
+      const result = await Sta.generate({ source });
 
       expect(result.ok).toBeFalsy();
       expect(result.diagnostics).toMatchObject([

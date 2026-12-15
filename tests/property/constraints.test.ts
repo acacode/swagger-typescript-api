@@ -6,7 +6,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { isNumber } from "../../src/input/values.ts";
 import openapi from "../../vendor/openapi/3.0.json" with { type: "json" };
 import { doc, pets } from "../support.ts";
@@ -29,7 +29,7 @@ describe("JSON Schema array constraints", () => {
 
     const source = doc({ openapi: "3.1.1", components: { schemas } });
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { ModelSchema, OtherSchema } = await vi.importActual<{
       ModelSchema: z.ZodMiniType;
@@ -73,7 +73,7 @@ describe("JSON Schema number constraints", () => {
 
     const source = doc({ openapi: "3.1.1", components: { schemas } });
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { ModelSchema } = await vi.importActual<{
       ModelSchema: z.ZodMiniType;
@@ -132,7 +132,7 @@ describe("OpenAPI 3.0 enum constraints", () => {
         });
 
         const directory = await temporaryDirectory();
-        await writeFiles(await pets({ source, client: false }), { directory });
+        await Sta.write(await pets({ source, client: false }), { directory });
 
         const { Kind, Length } = await vi.importActual<{
           Kind: Record<string, string>;

@@ -5,7 +5,7 @@ import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, expect, it, vi } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type {
   CallOptions,
@@ -82,7 +82,7 @@ async function client<Data = unknown>(
   options?: { responseOnly?: boolean }
 ) {
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source: source(media, type, options) }), {
+  await Sta.write(await pets({ source: source(media, type, options) }), {
     directory,
   });
 
@@ -249,7 +249,7 @@ describe("OpenAPI 3.2 ordered multipart", () => {
   });
 
   it("diagnoses positional encodings combined with named encodings at the reference target", async () => {
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: source({ ...gallery, encoding: {} }, form),
     });
 
@@ -549,7 +549,7 @@ describe("Positional encoding", () => {
       properties: { tags: { type: "array", items: text } },
     };
 
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: source(
         {
           schema: { type: "array", items: pair },
@@ -632,7 +632,7 @@ const pairParts = [
 
 describe("Nested multipart messages", () => {
   it("rejects incompatible projections of one shared schema", async () => {
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: source({
         schema: { type: "array", items: pairSchema },
         prefixEncoding: [{}, pairEncoding],
@@ -879,7 +879,7 @@ describe("Nested multipart messages", () => {
     };
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source: source(media) }), { directory });
+    await Sta.write(await pets({ source: source(media) }), { directory });
 
     const node = await runExample(
       directory,
@@ -994,7 +994,7 @@ describe("Nested multipart messages", () => {
       itemEncoding = { contentType: mixed, itemEncoding };
     }
 
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: source({
         schema: { type: "array", items: schema },
         itemEncoding,
@@ -1226,7 +1226,7 @@ describe("Ordered MIME headers", () => {
   ] satisfies [JsonValue, string][])(
     "diagnoses unsupported declarations at their source for %j",
     async (encoding, pointer) => {
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: source({
           schema: { type: "array", items: text },
           itemEncoding: encoding,

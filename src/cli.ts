@@ -1,21 +1,16 @@
 #!/usr/bin/env node
 import { existsSync } from "node:fs";
-import { basename, dirname, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { loadConfig } from "c12";
 import { defineCommand, renderUsage } from "citty";
 import * as z from "zod";
 
 import { accessSchema, nonBlank, referenceModes } from "./api/options.ts";
 import { packageVersion } from "./assets.ts" with { type: "macro" };
-import { generateApi, writeFiles } from "./index.ts";
-import type {
-  GenerateOptions,
-  SourceAccess,
-  Source,
-  WriteOptions,
-} from "./index.ts";
+import * as Sta from "./index.ts";
 
 const version = packageVersion();
 
@@ -57,16 +52,17 @@ const command = defineCommand({
   ),
 });
 
-type Config = Partial<GenerateOptions> & {
-  access?: SourceAccess;
-  write?: Partial<WriteOptions>;
-};
-
 // Validate only what the CLI reads before command-line overrides take effect.
 const configSchema = z.looseObject({
-  access: accessSchema.optional(),
-  write: z.looseObject({}).optional(),
+  access: z
+    .custom<Sta.SourceAccess>((value) => accessSchema.safeParse(value).success)
+    .exactOptional(),
+  output: z.looseObject({}).exactOptional(),
 });
+
+const configModule = z
+  .object({ default: configSchema })
+  .transform((mod) => mod.default);
 
 // Leave malformed paths for the API to diagnose, instead of resolving them to cwd.
 const configPath = (cwd: string, path: string) =>
@@ -74,7 +70,7 @@ const configPath = (cwd: string, path: string) =>
 
 async function configuration(
   specified?: string
-): Promise<{ config: Config; cwd: string }> {
+): Promise<{ config: Sta.CliConfig; cwd: string }> {
   const file =
     specified ??
     [
@@ -90,37 +86,40 @@ async function configuration(
     throw new Error("Expected an existing .ts or .json configuration");
   }
 
-  const cwd = dirname(resolve(file));
+  const json = file.endsWith(".json");
 
-  const { config } = await loadConfig<Config>({
-    cwd,
-    configFile: basename(file),
-    configFileRequired: true,
-    rcFile: false,
-    globalRc: false,
-    packageJson: false,
-    giget: false,
-    dotenv: false,
-    envName: false,
-    extend: false,
-  });
+  const loaded = json
+    ? configSchema.safeParse(JSON.parse(await readFile(file, "utf-8")))
+    : configModule.safeParse(await import(pathToFileURL(file).href));
 
-  if (!configSchema.safeParse(config).success) {
-    throw new Error("Invalid configuration");
+  if (!loaded.success) {
+    const field = loaded.error.issues[0]?.path[json ? 0 : 1];
+
+    if (field !== undefined) {
+      throw new Error(`Invalid ${String(field)} configuration in ${file}.`);
+    }
+
+    const hint = json
+      ? "Expected a JSON object."
+      : "Export a configuration object with export default defineConfig(...).";
+
+    throw new Error(`Invalid configuration in ${file}. ${hint}`);
   }
 
-  if (file.endsWith(".json") && (config.plugins?.length ?? 0) > 0) {
+  const config: Sta.CliConfig = loaded.data;
+
+  if (json && (config.plugins?.length ?? 0) > 0) {
     throw new Error("Plugins require a trusted TypeScript configuration");
   }
 
-  return { config, cwd };
+  return { config, cwd: dirname(resolve(file)) };
 }
 
 function getSource(
   path: string | undefined,
-  configured: Source | undefined,
+  configured: Sta.Source | undefined,
   cwd: string
-): Source {
+): Sta.Source {
   if (path !== undefined) {
     return /^https?:\/\//iu.test(path)
       ? { kind: "url", url: path }
@@ -147,7 +146,7 @@ async function generate(args: string[]) {
   });
 
   const { cwd, config } = await configuration(values.config);
-  const { write, access, ...options } = config;
+  const { output, access, ...options } = config;
   const source = getSource(values.path, options.source, cwd);
 
   const overrides = {
@@ -167,7 +166,7 @@ async function generate(args: string[]) {
     ? { ...access, roots: access.roots.map((root) => resolve(cwd, root)) }
     : access;
 
-  const result = await generateApi(input, resolvedAccess);
+  const result = await Sta.generate(input, resolvedAccess);
 
   for (const d of result.diagnostics) {
     console.error(
@@ -185,14 +184,14 @@ async function generate(args: string[]) {
 
   const directory =
     values.output ??
-    (write?.directory === undefined
+    (output?.directory === undefined
       ? "./generated"
-      : configPath(cwd, write.directory));
+      : configPath(cwd, output.directory));
 
-  const resultFiles = await writeFiles(result, {
-    ...write,
+  const resultFiles = await Sta.write(result, {
+    ...output,
     directory,
-    clean: values.clean ?? write?.clean ?? false,
+    clean: values.clean ?? output?.clean ?? false,
   });
 
   for (const path of resultFiles.written) {

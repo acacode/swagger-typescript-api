@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc, schemaVersions } from "../support.ts";
 import { validationIssues, objectUnion } from "./issues.ts";
@@ -81,7 +81,7 @@ async function generate(
 ) {
   const post = { requestBody, responses: { 204: { description: "Sent" } } };
   const source = doc({ openapi, paths: { "/send": { post } } });
-  const result = await generateApi({ source });
+  const result = await Sta.generate({ source });
 
   if (result.ok) {
     return null;

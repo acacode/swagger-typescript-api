@@ -26,3 +26,15 @@ export async function temporaryClientDirectory() {
 
   return directory;
 }
+
+export async function temporaryConfigDirectory() {
+  const directory = await temporaryClientDirectory();
+  // The source CLI and its config must use the same entry point before the first build.
+  await symlink(
+    resolve("src"),
+    join(directory, "node_modules/swagger-typescript-api"),
+    "junction"
+  );
+
+  return directory;
+}

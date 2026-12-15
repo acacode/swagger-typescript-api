@@ -4,8 +4,7 @@ import { pathToFileURL } from "node:url";
 import { assert, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { writeFiles } from "../src/index.ts";
-import type { Source } from "../src/index.ts";
+import * as Sta from "../src/index.ts";
 import type { JsonValue, Raw } from "../src/ir.ts";
 import { pets } from "./support.ts";
 import { temporaryClientDirectory } from "./temporary.ts";
@@ -19,13 +18,13 @@ export function schemaDocument(openapi: string, schemas: Raw) {
       components: { schemas },
       paths: {},
     },
-  } satisfies Source;
+  } satisfies Sta.Source;
 }
 
 export async function validators(openapi: string, schemas: Raw) {
   const source = schemaDocument(openapi, schemas);
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   const client = await vi.importActual<Record<string, z.ZodMiniType>>(
     pathToFileURL(join(directory, "index.ts")).href

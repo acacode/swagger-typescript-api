@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import {
   validationIssues,
@@ -351,7 +351,7 @@ describe("Encoded uploads", () => {
       });
 
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source }), { directory });
+      await Sta.write(await pets({ source }), { directory });
 
       const { stdout } = await runExample(
         directory,

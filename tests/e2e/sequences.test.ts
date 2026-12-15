@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type {
   CallOptions,
@@ -85,7 +85,7 @@ type Exchange = (
 async function client(type: string, media: JsonValue, response: BodyInit) {
   const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>(() => ({}));
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source: source(type, media) }), { directory });
+  await Sta.write(await pets({ source: source(type, media) }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => { feed: { exchange: Exchange } };
@@ -215,7 +215,7 @@ describe("OpenAPI 3.2 sequential media", () => {
   );
 
   it("rejects itemSchema on non-sequential media at the referenced source", async () => {
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: source("application/json", { itemSchema: integer }),
     });
 
@@ -429,7 +429,7 @@ describe("OpenAPI 3.2 sequential media", () => {
 
     expect(diagnostics).toStrictEqual([]);
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,

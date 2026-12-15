@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 import * as z from "zod/mini";
 
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { schemaDocument, validators } from "../schema.ts";
 import { schemaVersions } from "../support.ts";
@@ -47,7 +47,7 @@ function declarations(prefix: string, nodes: z.infer<typeof edges>) {
 }
 
 async function checkCycle(openapi: string, schemas: Raw, pointers: string[]) {
-  const result = await generateApi({
+  const result = await Sta.generate({
     source: schemaDocument(openapi, schemas),
   });
 

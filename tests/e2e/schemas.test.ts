@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { contents, doc, petApi, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -35,7 +35,7 @@ describe("public Zod Mini schemas (#658)", () => {
 
     expect(diagnostics).toStrictEqual([]);
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -107,7 +107,7 @@ describe("public Zod Mini schemas (#658)", () => {
     });
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -155,7 +155,7 @@ describe("public Zod Mini schemas (#658)", () => {
     });
 
     const cwd = await temporaryClientDirectory();
-    await writeFiles(result, { directory: cwd });
+    await Sta.write(result, { directory: cwd });
 
     const { stdout } = await runExample(
       cwd,
@@ -192,7 +192,7 @@ describe("public Zod Mini schemas (#658)", () => {
 
     const source = doc({ openapi: "3.1.0", components: { schemas } });
     const cwd = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory: cwd });
+    await Sta.write(await pets({ source }), { directory: cwd });
 
     const { stdout } = await runExample(
       cwd,
@@ -240,7 +240,6 @@ describe("public Zod Mini schemas (#658)", () => {
       source,
       plugins: [
         {
-          apiVersion: 1,
           name: "short-enum-name",
           proposeName: ({ role, suggested }) =>
             role === "model" && suggested === "Role" ? "v0" : undefined,
@@ -250,7 +249,7 @@ describe("public Zod Mini schemas (#658)", () => {
 
     expect(contents(result)).toContain("OtherSchema");
     const cwd = await temporaryClientDirectory();
-    await writeFiles(result, { directory: cwd });
+    await Sta.write(result, { directory: cwd });
     await writeFile(
       join(cwd, "consumer.ts"),
       `
@@ -300,7 +299,7 @@ describe("public Zod Mini schemas (#658)", () => {
 
     expect(diagnostics).toStrictEqual([]);
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -374,7 +373,7 @@ describe("public Zod Mini schemas (#658)", () => {
 
     expect(diagnostics).toStrictEqual([]);
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -439,7 +438,7 @@ describe("validation across representations", () => {
 
     const result = await pets({ source });
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,

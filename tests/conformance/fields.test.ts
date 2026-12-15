@@ -1,7 +1,7 @@
 import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc, schemaVersions } from "../support.ts";
 import { validationIssues, invalidType } from "./issues.ts";
@@ -315,7 +315,7 @@ describe.each(schemaVersions)("Multipart field schemas in %s", (openapi) => {
       };
 
       const source = doc({ openapi, paths: { "/p": { post } } });
-      const result = await generateApi({ source });
+      const result = await Sta.generate({ source });
       const pointer = `/paths/~1p/post/requestBody/content/multipart~1form-data/schema/${path}`;
       expect(result).toMatchObject({
         ok: false,

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type {
   ClientOptions,
@@ -369,7 +369,7 @@ describe.each(suites)("$title", ({ openapi }) => {
     async (format) => {
       const directory = await temporaryClientDirectory();
       const source = totalsApi(openapi, format.request);
-      await writeFiles(await pets({ source }), { directory });
+      await Sta.write(await pets({ source }), { directory });
 
       const { createClient } = await vi.importActual<{
         createClient: CreateClient;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
 
-import { generateApi } from "../../../src/index.ts";
+import * as Sta from "../../../src/index.ts";
 import openapi31 from "../../../vendor/openapi/3.1.json" with { type: "json" };
 import { document, read } from "./helpers.ts";
 
@@ -24,7 +24,7 @@ describe("Swagger and OpenAPI dialects", () => {
         servers: [{ url, variables }],
       });
 
-      await expect(generateApi(source)).resolves.toMatchObject({
+      await expect(Sta.generate(source)).resolves.toMatchObject({
         ok: false,
         diagnostics: [
           { code: "INPUT_SERVER", source: { pointer: "/servers/0/url" } },
@@ -51,7 +51,7 @@ describe("Swagger and OpenAPI dialects", () => {
     const item = { get: { parameters } };
     const path = "/items/{id}/copy-{id}";
     const source = document({ openapi: "3.2.1", paths: { [path]: item } });
-    await expect(generateApi(source)).resolves.toMatchObject({
+    await expect(Sta.generate(source)).resolves.toMatchObject({
       ok: false,
       diagnostics: [
         {
@@ -67,11 +67,10 @@ describe("Swagger and OpenAPI dialects", () => {
     });
 
     await expect(
-      generateApi({
+      Sta.generate({
         ...original,
         plugins: [
           {
-            apiVersion: 1,
             name: "duplicate",
             transformOperation: () => ({ path }),
           },
@@ -107,13 +106,12 @@ describe("Swagger and OpenAPI dialects", () => {
         [],
         [
           {
-            apiVersion: 1 as const,
             name: "observe",
             transformOperation: () => ({}),
           },
         ],
       ]) {
-        await expect(generateApi({ source, plugins })).resolves.toMatchObject({
+        await expect(Sta.generate({ source, plugins })).resolves.toMatchObject({
           ok: false,
           diagnostics: [
             {
@@ -133,7 +131,7 @@ describe("Swagger and OpenAPI dialects", () => {
   ])("rejects ambiguous parameter content %j", async (value) => {
     const parameters = [{ in: "query", name: "q", ...value }];
 
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: {
         kind: "document",
         value: {
@@ -376,7 +374,7 @@ describe("Swagger and OpenAPI dialects", () => {
         responses: { 200: { description: "OK" } },
       };
 
-      const result = await generateApi(
+      const result = await Sta.generate(
         document({ openapi: "3.1.0", paths: { [path]: { get } } })
       );
 

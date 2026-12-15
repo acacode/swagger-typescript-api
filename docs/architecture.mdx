@@ -10,7 +10,7 @@ In the [quickstart](/#describe-an-endpoint), `GET /pets/{id}` requires an intege
 
 ## The compiler pipeline
 
-The CLI in `src/cli.ts` calls the same [`generateApi` function](/library#read-a-specification) as a library consumer. This function in `src/index.ts` coordinates generation and collects diagnostics.
+The CLI in `src/cli.ts` calls the same [`Sta.generate` function](/library#read-a-specification) as a library consumer. This function in `src/index.ts` coordinates generation and collects diagnostics.
 
 ```mermaid
 flowchart TD
@@ -71,9 +71,9 @@ With [`--no-client`](/cli#choose-the-output), the generator emits the contracts 
 
 ### File ownership
 
-Oxfmt formats the built-in files before [`emitExtra`](/plugins#choose-a-hook) can add files. On success, `generateApi` returns the files in memory. If generation fails, it returns diagnostics without files.
+Oxfmt formats the built-in files before [`emitExtra`](/plugins#choose-a-hook) can add files. On success, `Sta.generate` returns the files in memory. If generation fails, it returns diagnostics without files.
 
-The CLI passes a successful result to [`writeFiles`](/library#write-files-safely). The writer in `src/api/writer.ts` checks file hashes against `.sta-manifest.json` to detect manual edits. It replaces one file at a time, so an interrupted write can leave a mixture of old and new files.
+The CLI passes a successful result to [`Sta.write`](/library#write-files-safely). The writer in `src/api/writer.ts` checks file hashes against `.sta-manifest.json` to detect manual edits. It replaces one file at a time, so an interrupted write can leave a mixture of old and new files.
 
 ## What happens when you call `getPet`
 

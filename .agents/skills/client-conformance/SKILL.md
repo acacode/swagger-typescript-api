@@ -32,7 +32,7 @@ Use the [model inventory](../../../tests/README.md#check-conformance) for input 
 | `wholequery`, `cookies` | `checkQueryLocations` in `src/dialects/parameters.ts` and `wholeQuery` in `src/runtime/request.ts` and `cookiePair` and `applyCookies` in `src/runtime/parameters.ts` | A whole query collides with a query parameter, an empty query loses its delimiter or the hook changes cookie quotes and order. |
 | `records`, `streams` | `mediaEntry` in `src/dialects/content.ts` and `eventParser` in `src/runtime/media.ts` and `recordParser`, `parseNdjson`, `recordStream` and `decodeSequence` in `src/runtime/response.ts` | Splitting bytes changes a record. An event inherits the wrong ID, an incomplete item passes or a failed stream stays locked. |
 | `named`, `ordered` | `translateMultipart` in `src/compiler/multipart.ts` and `orderedPart` in `src/runtime/media.ts`, `writeSequence` and `nestedForm` in `src/runtime/request.ts` and `multipartStream` in `src/runtime/response.ts` | An encoding applies to the whole array instead of each named item. An ordered part picks the wrong media type, nested boundary, disposition or header scope. |
-| `publication` | `fileId`, `readManifest`, `prepare`, `publish` and `writeFiles` in `src/api/writer.ts` | An interruption leaves the manifest or write report inconsistent with disk. A retry can delete a replacement file. |
+| `publication` | `fileId`, `readManifest`, `prepare`, `publish` and `write` in `src/api/writer.ts` | An interruption leaves the manifest or write report inconsistent with disk. A retry can delete a replacement file. |
 
 ### Trace a generated type
 

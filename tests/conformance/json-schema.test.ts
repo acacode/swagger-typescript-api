@@ -6,8 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 import type * as mini from "zod/mini";
 
-import type { Source } from "../../src/index.ts";
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { jsonDocument } from "../../src/input/values.ts";
 import { schemaVersions, success } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -124,7 +123,7 @@ const group = z.object({
 const suite = z.object({ tests: z.array(group) });
 const schemaUri = "http://localhost:1234/base-schema.json";
 
-const document = (openapi: string): Source => ({
+const document = (openapi: string): Sta.Source => ({
   kind: "document",
   baseUri: "http://localhost:1234/openapi.json",
   value: {
@@ -136,7 +135,7 @@ const document = (openapi: string): Source => ({
 });
 
 async function generate(
-  source: Source,
+  source: Sta.Source,
   { schema, externalSchemas }: z.infer<typeof group>
 ) {
   const documents = new Map(Object.entries(externalSchemas ?? {}));
@@ -151,9 +150,9 @@ async function generate(
     );
   });
 
-  const result = success(await generateApi({ source }));
+  const result = success(await Sta.generate({ source }));
   const directory = await temporaryClientDirectory();
-  await writeFiles(result, { directory });
+  await Sta.write(result, { directory });
 
   const { ModelSchema } = await vi.importActual<{
     ModelSchema: mini.ZodMiniType;

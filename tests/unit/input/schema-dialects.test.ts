@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as z from "zod";
 import type * as mini from "zod/mini";
 
-import { generateApi, writeFiles } from "../../../src/index.ts";
+import * as Sta from "../../../src/index.ts";
 import { jsonDocument } from "../../../src/input/values.ts";
 import type { Raw } from "../../../src/ir.ts";
 import dialect31 from "../../../vendor/openapi/3.1-dialect.json" with { type: "json" };
@@ -29,7 +29,7 @@ const media = (schema: Raw) => ({
 });
 
 const external = async (server: URL, $ref: string) =>
-  await generateApi({
+  await Sta.generate({
     source: {
       kind: "document",
       baseUri: server.href,
@@ -63,7 +63,7 @@ describe("Schema dialects", () => {
       const custom = new URL("meta", server).href;
 
       const input = async (jsonSchemaDialect: string, schema: string) =>
-        await generateApi({
+        await Sta.generate({
           source: {
             kind: "document",
             baseUri: server.href,
@@ -95,7 +95,7 @@ describe("Schema dialects", () => {
     async ($schema) => {
       const schemas = { Value: { ...text, $schema } };
 
-      const result = await generateApi(
+      const result = await Sta.generate(
         document({
           openapi,
           jsonSchemaDialect: legacy,
@@ -120,7 +120,7 @@ describe("Schema dialects", () => {
       const child = { $id: "other", $schema };
       const schemas = { Model: { $defs: { Child: child } } };
       await expect(
-        generateApi(document({ openapi, components: { schemas } }))
+        Sta.generate(document({ openapi, components: { schemas } }))
       ).resolves.toMatchObject(
         failure("/components/schemas/Model/$defs/Child/$schema")
       );
@@ -130,7 +130,7 @@ describe("Schema dialects", () => {
   it("requires a resource boundary even for a supported nested declaration", async () => {
     const schemas = { Model: { properties: { field: { $schema: draft } } } };
     await expect(
-      generateApi(document({ openapi, components: { schemas } }))
+      Sta.generate(document({ openapi, components: { schemas } }))
     ).resolves.toMatchObject(
       failure("/components/schemas/Model/properties/field/$schema")
     );
@@ -164,7 +164,7 @@ describe("Schema dialects", () => {
       return Response.json(text);
     });
 
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: {
         kind: "document",
         baseUri: server.href,
@@ -186,7 +186,7 @@ describe("Schema dialects", () => {
     ).resolves.toStrictEqual([]);
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(output, { directory });
+    await Sta.write(output, { directory });
 
     const { ModelSchema } = await vi.importActual<{
       ModelSchema: mini.ZodMiniType;
@@ -233,7 +233,7 @@ describe("Schema dialects", () => {
 
       const value = { openapi, jsonSchemaDialect: $schema, components };
 
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: { kind: "document", baseUri: origin.href, value },
       });
 
@@ -257,7 +257,7 @@ describe("Schema dialects", () => {
       components: { schemas },
     };
 
-    await expect(generateApi(document(value))).resolves.toMatchObject({
+    await expect(Sta.generate(document(value))).resolves.toMatchObject({
       ok: false,
       diagnostics: [
         {
@@ -296,7 +296,7 @@ describe("Schema dialects", () => {
     const schemas = { Model: { type: "object", properties } };
 
     await expect(
-      generateApi(
+      Sta.generate(
         document({
           openapi,
           jsonSchemaDialect: draft,
@@ -324,7 +324,7 @@ describe("Schema dialects", () => {
     };
 
     await expect(
-      generateApi(
+      Sta.generate(
         document({
           openapi,
           jsonSchemaDialect: legacy,
@@ -390,7 +390,7 @@ describe("Schema dialects", () => {
       { swagger: "2.0", jsonSchemaDialect, definitions: schemas },
       { openapi: "3.0.4", jsonSchemaDialect, components: { schemas } },
     ]) {
-      const result = await generateApi(document(value));
+      const result = await Sta.generate(document(value));
       expect(result.ok).toBeTruthy();
     }
   });
@@ -416,7 +416,7 @@ describe("Custom vocabularies", async () => {
   it.each(groups)("declines $description", async ({ schema }) => {
     const components = { schemas: { Model: schema } };
     await expect(
-      generateApi(document({ openapi, components }))
+      Sta.generate(document({ openapi, components }))
     ).resolves.toMatchObject(failure("/components/schemas/Model/$schema"));
   });
 });

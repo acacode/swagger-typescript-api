@@ -5,7 +5,7 @@ import { parseMultipartRequest } from "@remix-run/multipart-parser";
 import { assert, expect, vi } from "vitest";
 import * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { request } from "../../src/runtime/fetch.ts";
 import type { ClientOptions } from "../../src/runtime/types.ts";
@@ -74,7 +74,7 @@ export async function transport(
   operations: readonly Operation[]
 ) {
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source: api(version, operations) }), {
+  await Sta.write(await pets({ source: api(version, operations) }), {
     directory,
   });
 

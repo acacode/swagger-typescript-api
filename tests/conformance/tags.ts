@@ -1,18 +1,17 @@
 import { assert, expect } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
-import type { OperationView } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { doc } from "../support.ts";
 
 export async function observeTags(
   tags: { name: string; parent?: string }[],
   selected: string[]
 ) {
-  const seen: OperationView[] = [];
+  const seen: Sta.OperationView[] = [];
   const responses = { 204: { description: "Done" } };
   const paths = { "/jobs": { query: { tags: selected, responses } } };
 
-  const result = await generateApi({
+  const result = await Sta.generate({
     source: doc({
       openapi: "3.2.1",
       info: { title: "Tags", version: "1" },
@@ -23,7 +22,6 @@ export async function observeTags(
     plugins: [
       {
         name: "tags",
-        apiVersion: 1,
         transformOperation(operation) {
           seen.push(operation);
 

@@ -6,8 +6,7 @@ import { pathToFileURL } from "node:url";
 import { assert, describe, expect, it } from "vitest";
 import * as z from "zod";
 
-import type { Source } from "../../src/index.ts";
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { doc, petApi, pets, success } from "../support.ts";
 import { temporaryClientDirectory, temporaryDirectory } from "../temporary.ts";
 import { execute, runExample } from "./process.ts";
@@ -157,7 +156,7 @@ const pathRepairs = new Map<string, PathRepair[]>([
 
 async function corpusSource(path: string) {
   const file = join("tests", path);
-  let source: Source = { kind: "file", path: file };
+  let source: Sta.Source = { kind: "file", path: file };
   const repairs = pathRepairs.get(path);
 
   if (!repairs) {
@@ -171,7 +170,7 @@ async function corpusSource(path: string) {
     .parse(JSON.parse(await readFile(file, "utf-8")));
 
   for (const { route, method, message, correction } of repairs) {
-    const result = await generateApi({ source });
+    const result = await Sta.generate({ source });
     const pointer = `/paths/${route.replaceAll("/", "~1")}/${method}`;
     expect(result.ok).toBeFalsy();
     expect(
@@ -224,11 +223,11 @@ describe("Generated TypeScript", () => {
         },
       });
 
-      const result = success(await generateApi({ source, client: false }));
+      const result = success(await Sta.generate({ source, client: false }));
       expect(result.files.map((file) => file.path)).toStrictEqual(["index.ts"]);
 
       const cwd = await temporaryDirectory();
-      await writeFiles(result, { directory: cwd });
+      await Sta.write(result, { directory: cwd });
       await writeFile(
         join(cwd, "consumer.ts"),
         `
@@ -282,7 +281,7 @@ describe("Generated TypeScript", () => {
     });
 
     const cwd = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory: cwd });
+    await Sta.write(await pets({ source }), { directory: cwd });
 
     const { stdout } = await runExample(
       cwd,
@@ -363,7 +362,7 @@ describe("Generated TypeScript", () => {
     });
 
     const cwd = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory: cwd });
+    await Sta.write(await pets({ source }), { directory: cwd });
 
     const { stdout } = await runExample(
       cwd,
@@ -429,7 +428,7 @@ describe("Generated TypeScript", () => {
           expect(file.content).not.toContain("@ts-nocheck");
         }
 
-        await writeFiles(result, { directory: cwd });
+        await Sta.write(result, { directory: cwd });
         await writeFile(
           join(cwd, "consumer.ts"),
           [...types, ...use].join("\n")
@@ -456,7 +455,7 @@ describe("Generated TypeScript", () => {
   it.each([...invalid])(
     "reports the expected diagnostic for %s",
     async (path, code) => {
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: { kind: "file", path: join("tests", path) },
       });
 
@@ -491,15 +490,15 @@ describe("Generated TypeScript", () => {
       for (const [index, path] of documents.entries()) {
         const source = await corpusSource(path);
         const directory = join(cwd, `client-${index}`);
-        await writeFiles(success(await generateApi({ source })), { directory });
+        await Sta.write(success(await Sta.generate({ source })), { directory });
         await writeFile(
           join(cwd, `consumer-${index}.ts`),
           `import {createClient} from "./client-${index}/index.ts"; createClient();`
         );
 
         if (path.startsWith("fixtures/")) {
-          await writeFiles(
-            success(await generateApi({ source, client: false })),
+          await Sta.write(
+            success(await Sta.generate({ source, client: false })),
             {
               directory: join(cwd, `contracts-${index}`),
             }
@@ -535,7 +534,7 @@ describe("Generated TypeScript", () => {
     });
 
     const cwd = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory: cwd });
+    await Sta.write(await pets({ source }), { directory: cwd });
 
     const { stdout } = await runExample(
       cwd,
@@ -604,7 +603,7 @@ describe("Generated TypeScript", () => {
     });
 
     const cwd = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory: cwd });
+    await Sta.write(await pets({ source }), { directory: cwd });
 
     const { stdout } = await runExample(
       cwd,

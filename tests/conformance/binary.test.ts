@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { assert, describe, expect, it, vi } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type {
   ClientOptions,
@@ -537,7 +537,7 @@ describe("OpenAPI raw binary maxLength", () => {
     async (version) => {
       const { source, operations } = api(version);
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source }), { directory });
+      await Sta.write(await pets({ source }), { directory });
 
       const { createClient } = await vi.importActual<{
         createClient: CreateClient;

@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
@@ -565,7 +565,7 @@ describe("generated request and response constraints", () => {
     const schemas = { Model: { uniqueItems: true } };
     const source = doc({ openapi: "3.1.1", components: { schemas } });
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { ModelSchema } = await vi.importActual<{
       ModelSchema: z.ZodMiniType;
@@ -610,7 +610,7 @@ describe("generated request and response constraints", () => {
       });
 
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source }), { directory });
+      await Sta.write(await pets({ source }), { directory });
 
       const { createClient } = await vi.importActual<{
         createClient: (config: ClientOptions) => {
@@ -671,7 +671,7 @@ describe("generated request and response constraints", () => {
     const source = doc({ openapi: "3.1.1", components: { schemas } });
     const result = await pets({ source });
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { ModelSchema, ModelInputSchema } = await vi.importActual<{
       ModelSchema: z.ZodMiniType;
@@ -736,7 +736,7 @@ describe("generated request and response constraints", () => {
     expect(result.diagnostics.map(({ message }) => message)).toContainEqual(
       expect.stringContaining("not a valid Unicode regular expression")
     );
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { ModelSchema, ModelInputSchema } = await vi.importActual<{
       ModelSchema: z.ZodMiniType;
@@ -761,7 +761,7 @@ describe("generated request and response constraints", () => {
 
     const source = doc({ openapi: "3.1.1", components: { schemas } });
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { ModelSchema } = await vi.importActual<{
       ModelSchema: z.ZodMiniType;
@@ -796,7 +796,7 @@ describe("generated request and response constraints", () => {
     });
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { ClosedSchema, OpenSchema, RestSchema } = await vi.importActual<{
       ClosedSchema: z.ZodMiniType;
@@ -862,7 +862,7 @@ describe("generated request and response constraints", () => {
       components: { schemas },
     });
 
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const models = await vi.importActual<{
       BaseSchema: z.ZodMiniType;
@@ -924,7 +924,6 @@ describe("generated request and response constraints", () => {
       }),
       plugins: [
         {
-          apiVersion: 1,
           name: "plugin",
           mapScalar: ({ format }) =>
             format === "card" ? { name: "Card", from: "./card.ts" } : undefined,

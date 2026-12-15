@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc, schemaVersions } from "../support.ts";
 import type { ExpectedIssue } from "./issues.ts";
@@ -216,7 +216,7 @@ describe("Multipart JSON alternatives", () => {
     const responses = { 200: { description: "Result", content } };
     const post = { requestBody: { content }, responses };
     const source = doc({ openapi: "3.1.2", paths: { "/send": { post } } });
-    const result = await generateApi({ source });
+    const result = await Sta.generate({ source });
 
     expect(result.diagnostics).toMatchObject([
       {

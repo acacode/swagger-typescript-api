@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import site from "../../docs/docs.json" with { type: "json" };
-import { temporaryClientDirectory } from "../temporary.ts";
+import {
+  temporaryClientDirectory,
+  temporaryConfigDirectory,
+} from "../temporary.ts";
 import { runCli, runExample } from "./process.ts";
 
 const page = async (name: string) =>
@@ -142,15 +145,16 @@ ${schema("### Validate array items")}
 
     const events = snippet(responses, "yaml events");
     const plugin = snippet(await page("plugins"), "ts by-parent.ts");
-    const cwd = await temporaryClientDirectory();
+    const cwd = await temporaryConfigDirectory();
     await writeFile(
       join(cwd, "swagger-typescript-api.config.ts"),
       `
+import { defineConfig } from "swagger-typescript-api";
 ${plugin}
-export default {
+export default defineConfig({
   source: { kind: "file", path: "events.yaml" },
   plugins: [byParent],
-};
+});
 `
     );
     await writeFile(
@@ -374,11 +378,7 @@ ${snippet(guide, "yaml ordered")}
     const args = command.split(" ").slice(2);
     const cwd = await temporaryClientDirectory();
 
-    const save = async (name: string, content: string) => {
-      await writeFile(join(cwd, name), content);
-    };
-
-    await save("pets.yaml", snippet(guide, "yaml pets.yaml"));
+    await writeFile(join(cwd, "pets.yaml"), snippet(guide, "yaml pets.yaml"));
     await runCli(cwd, ...args);
 
     const { stdout: output } = await runExample(
@@ -402,13 +402,54 @@ ${snippet(guide, "yaml ordered")}
 
     expect(contracts).toContain("GetPetInput");
     expect(contracts).toContain("GetPetResult");
+  });
 
-    const plugin = snippet(
-      await page("plugins"),
-      "ts swagger-typescript-api.config.ts"
+  it("groups operations with a configurable plugin imported from a TypeScript module", async () => {
+    const cwd = await temporaryConfigDirectory();
+    await writeFile(
+      join(cwd, "by-path-segment.ts"),
+      snippet(await page("plugins"), "ts by-path-segment.ts")
+    );
+    await writeFile(
+      join(cwd, "swagger-typescript-api.config.ts"),
+      `import { defineConfig } from "swagger-typescript-api";
+import { byPathSegment } from "./by-path-segment.ts";
+export default defineConfig({ plugins: [byPathSegment(1)] });`
+    );
+    await writeFile(
+      join(cwd, "pets.yaml"),
+      snippet(await page("index"), "yaml pets.yaml")
+        .replace("/pets/{id}", "/v1/pets/{id}")
+        .replace("tags: [pets]", "tags: [legacy]")
+    );
+    await runCli(cwd, "generate", "-p", "pets.yaml");
+
+    const { stdout } = await runExample(
+      cwd,
+      `import { createClient } from "./generated/index.ts";
+const client = createClient({ baseUrl: "https://pets.example.com" });
+console.log(Object.keys(client.pets).join(","));`
     );
 
-    await save("swagger-typescript-api.config.ts", plugin);
+    expect(stdout.trim()).toBe("getPet");
+  });
+
+  it("loads the documented TypeScript configs for plugins and cleanup", async () => {
+    const cwd = await temporaryConfigDirectory();
+    const file = "swagger-typescript-api.config.ts";
+
+    const saveConfig = async (guide: string) => {
+      await writeFile(
+        join(cwd, file),
+        snippet(await page(guide), `ts ${file}`)
+      );
+    };
+
+    await writeFile(
+      join(cwd, "pets.yaml"),
+      snippet(await page("index"), "yaml pets.yaml")
+    );
+    await saveConfig("plugins");
     await runCli(cwd, "generate");
 
     const routes = await readFile(join(cwd, "generated/routes.json"), "utf-8");
@@ -416,5 +457,9 @@ ${snippet(guide, "yaml ordered")}
     expect(JSON.parse(routes)).toStrictEqual([
       { method: "get", path: "/pets/{id}" },
     ]);
+
+    await saveConfig("cli");
+    const { stdout } = await runCli(cwd, "generate", "--no-client");
+    expect(stdout).toContain("- runtime.ts\n");
   });
 });

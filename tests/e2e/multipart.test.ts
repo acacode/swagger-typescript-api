@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { validationIssues, invalidType } from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
@@ -697,7 +697,7 @@ describe("Form request validation", () => {
       });
 
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source }), { directory });
+      await Sta.write(await pets({ source }), { directory });
 
       const { stdout } = await runExample(
         directory,
@@ -783,7 +783,7 @@ describe("OpenAPI multipart representations", () => {
       )
     ).resolves.toStrictEqual([]);
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -840,7 +840,7 @@ describe("OpenAPI multipart representations", () => {
       const source = operation({ schema, encoding }, undefined, openapi);
       const result = await pets({ source });
       const directory = await temporaryClientDirectory();
-      await writeFiles(result, { directory });
+      await Sta.write(result, { directory });
 
       const { stdout } = await runExample(
         directory,
@@ -884,7 +884,7 @@ describe("OpenAPI multipart representations", () => {
   ] satisfies [string, Raw][])(
     "diagnoses %s before generation",
     async (_, content) => {
-      const result = await generateApi({ source: operation(content) });
+      const result = await Sta.generate({ source: operation(content) });
       expect(result).toMatchObject({
         ok: false,
         diagnostics: [{ code: "INPUT_MULTIPART" }],
@@ -978,7 +978,7 @@ describe("OpenAPI multipart representations", () => {
       )
     ).resolves.toStrictEqual([]);
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -1017,7 +1017,7 @@ describe("OpenAPI multipart representations", () => {
 
     const result = await pets({ source });
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,

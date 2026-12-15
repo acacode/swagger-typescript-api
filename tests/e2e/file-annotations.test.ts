@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { assert, describe, expect, it, vi } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type {
   ClientOptions,
@@ -111,7 +111,7 @@ describe("OpenAPI file annotations", () => {
 
   it("preserves the request bytes and decoded values in OpenAPI 3.1", async () => {
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { createClient } = await vi.importActual<{
       createClient: CreateClient;

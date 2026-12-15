@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type {
   ClientOptions,
@@ -289,7 +289,7 @@ async function readers() {
 
   const source = doc({ openapi: "3.2.1", paths });
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: CreateClient;
@@ -468,7 +468,7 @@ describe("Encoding by name", () => {
           const post = operation(target, field(declaration, encoding));
           const source = doc({ openapi: "3.2.1", paths: { "/": { post } } });
           const location = target === "Form" ? "requestBody" : "parameters/0";
-          await expect(generateApi({ source })).resolves.toMatchObject({
+          await expect(Sta.generate({ source })).resolves.toMatchObject({
             ok: false,
             diagnostics: [
               {

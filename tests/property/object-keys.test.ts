@@ -6,7 +6,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { isBoolean, isNumber, isString } from "../../src/input/values.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
@@ -30,7 +30,7 @@ describe("Generated object key validation", () => {
 
     const source = doc({ openapi: "3.1.0", components: { schemas } });
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { ModelSchema } = await vi.importActual<{
       ModelSchema: z.ZodMiniType;
@@ -80,7 +80,7 @@ describe("Generated object key validation", () => {
     const schemas = { Model: { not: { required: ["constructor"] } } };
     const source = doc({ openapi: "3.1.0", components: { schemas } });
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { ModelSchema } = await vi.importActual<{
       ModelSchema: z.ZodMiniType;
@@ -213,7 +213,7 @@ describe("Generated object key validation", () => {
 
     const source = doc({ openapi: "3.1.0", components: { schemas } });
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { PatternsSchema, ChoicesSchema, RequiredKeySchema } =
       await vi.importActual<{

@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type {
   ClientOptions,
@@ -36,7 +36,7 @@ async function downloadReply(
   });
 
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => {
@@ -84,7 +84,7 @@ async function rawExchange(schema: JsonValue) {
   });
 
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => {
@@ -152,7 +152,7 @@ describe("Response representations", () => {
       });
 
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source }), { directory });
+      await Sta.write(await pets({ source }), { directory });
 
       const { stdout } = await runExample(
         directory,
@@ -237,7 +237,7 @@ describe("Response representations", () => {
     ).resolves.toStrictEqual([]);
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
     await runExample(
       directory,
       `
@@ -288,7 +288,6 @@ describe("Response representations", () => {
       plugins: [
         {
           name: "files",
-          apiVersion: 1,
           mapScalar({ type, direction, source: location }) {
             return type === "string" && location.pointer.includes("/paths/")
               ? {
@@ -321,7 +320,7 @@ describe("Response representations", () => {
     ).resolves.toStrictEqual([]);
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
     await runExample(
       directory,
       `
@@ -413,7 +412,7 @@ describe("Response representations", () => {
     ).resolves.toStrictEqual([]);
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
     await runExample(
       directory,
       `
