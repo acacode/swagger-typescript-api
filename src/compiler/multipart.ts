@@ -9,7 +9,7 @@ import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
-import { isRecord, isString } from "../input/values.ts";
+import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import {
@@ -18,7 +18,10 @@ import {
   matchingParts,
   mediaType,
 } from "../runtime/fetch.ts";
-import type { MultipartDescriptor } from "../runtime/fetch.ts";
+import type {
+  MultipartDescriptor,
+  MultipartSequence,
+} from "../runtime/fetch.ts";
 import { propertyPatterns } from "./composition.ts";
 import { fallbackKeyword } from "./containers.ts";
 import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
@@ -62,6 +65,14 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
     return wire;
   }
 
+  if (!isString(wire)) {
+    const nested = wire.children.get(child.id);
+
+    if (nested) {
+      return nested;
+    }
+  }
+
   const path = child.location.pointer.slice(parent.location.pointer.length);
 
   if (
@@ -82,9 +93,7 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
       : "json";
   }
 
-  return !isString(wire) && wire.kind === "form"
-    ? (wire.children.get(child.id) ?? wire)
-    : wire;
+  return wire;
 }
 
 interface Layer {
@@ -755,7 +764,7 @@ function projectionKeys(wires: Map<Media, FormWire>, typed: Set<string>) {
 }
 
 export function translateMultipart({ graph, operations }: ApiModel) {
-  const descriptors = new Map<Media, MultipartDescriptor>();
+  const descriptors = new Map<Media, MultipartDescriptor | MultipartSequence>();
   const branches = new Map<string, string>();
   const wires = new Map<Media, FormWire>();
   const typed = new Set<string>();
@@ -1012,19 +1021,190 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     });
   }
 
+  function formItem(declarations: FieldLayer[], source: NodeRef) {
+    const properties = new Map<string, NodeRef[]>();
+
+    for (const { node } of declarations) {
+      for (const key of Object.keys(fields(graph.child(node, "properties")))) {
+        const siblings = properties.get(key) ?? [];
+        siblings.push(graph.child(node, "properties", key));
+        properties.set(key, siblings);
+      }
+    }
+
+    const [property] = properties;
+
+    if (!property || properties.size !== 1) {
+      invalid(
+        source,
+        "Each ordered form-data item needs one declared property."
+      );
+    }
+
+    const [name, roots] = property;
+
+    if (/[\p{Control}\p{Surrogate}]/u.test(name)) {
+      invalid(roots[0] ?? source, "Invalid multipart field name.");
+    }
+
+    return property;
+  }
+
+  function orderedParts(
+    media: Media,
+    entry: NodeRef,
+    layers: FieldLayer[],
+    wire: FormWire
+  ): MultipartSequence {
+    const form = mediaType(media.type) === "multipart/form-data";
+    const { prefixEncoding, encoding } = fields(entry);
+
+    if (encoding !== undefined) {
+      invalid(
+        graph.child(entry, "encoding"),
+        "Ordered multipart messages use prefixEncoding or itemEncoding."
+      );
+    }
+
+    if (prefixEncoding !== undefined && !Array.isArray(prefixEncoding)) {
+      invalid(
+        graph.child(entry, "prefixEncoding"),
+        "Expected an array of multipart encodings."
+      );
+    }
+
+    const prefixes = list(prefixEncoding);
+    let count = prefixes.length;
+    let max = Infinity;
+
+    for (const { schema } of layers) {
+      count = Math.max(count, list(schema["prefixItems"]).length);
+    }
+
+    if (media.schema) {
+      for (const { schema } of schemaLayers(
+        graph,
+        media.schema,
+        "unconditional"
+      )) {
+        if (schema["items"] === false) {
+          max = Math.min(max, list(schema["prefixItems"]).length);
+        }
+
+        if (isNumber(schema["maxItems"])) {
+          max = Math.min(max, schema["maxItems"]);
+        }
+      }
+    }
+
+    function position(index: number): Part {
+      const values: NodeRef[] = [];
+
+      for (const { node, schema } of layers) {
+        if (index < list(schema["prefixItems"]).length) {
+          values.push(graph.child(node, "prefixItems", index));
+        } else if (
+          schema["items"] !== undefined ||
+          inferredType(schema).includes("array")
+        ) {
+          values.push(graph.child(node, "items"));
+        }
+      }
+
+      if (media.itemSchema) {
+        values.push(media.itemSchema);
+      }
+
+      const source =
+        index < prefixes.length
+          ? graph.child(entry, "prefixEncoding", index)
+          : graph.child(entry, "itemEncoding");
+
+      const options = multipartEncoding(graph, source, form);
+      const declarations = fieldLayers(graph, values);
+      let name: string | undefined;
+      let roots = values;
+
+      if (form) {
+        [name, roots] = formItem(declarations, values[0] ?? source);
+
+        for (const root of roots) {
+          wire.children.set(root.id, wire);
+        }
+      }
+
+      const items = form ? fieldLayers(graph, roots) : declarations;
+      const type = partType(graph, items, options);
+      const kind = representation(graph, items, type, source);
+
+      if (kind === "binary") {
+        projectFiles(wire, roots, [...layers, ...declarations, ...items]);
+      } else {
+        requireTyped(wire, roots);
+      }
+
+      return encoded(options, { kind, ...(name !== undefined && { name }) });
+    }
+
+    const prefix = [];
+
+    for (let index = 0; index < count && index < max; index += 1) {
+      prefix.push(position(index));
+    }
+
+    return { prefix, ...(count < max && { tail: position(count) }) };
+  }
+
+  function add(media: Media, request: boolean) {
+    const { schema, multipart } = media;
+    const form = mediaType(media.type) === "multipart/form-data";
+
+    if (multipart) {
+      const layers = schema ? fieldLayers(graph, [schema]) : [];
+      const type = fieldType(layers);
+
+      if (!form || media.itemSchema || type === "array") {
+        if (type !== undefined && type !== "array") {
+          invalid(
+            schema ?? multipart,
+            "An ordered multipart schema must describe an array."
+          );
+        }
+
+        const wire = formWire(new Set());
+        wire.kind = "part";
+        wire.defaults = multipart.id;
+        descriptors.set(media, orderedParts(media, multipart, layers, wire));
+        wires.set(media, wire);
+        usesMultipartParser ||= !request;
+
+        return;
+      }
+
+      for (const key of ["prefixEncoding", "itemEncoding"]) {
+        if (fields(multipart)[key] !== undefined) {
+          invalid(
+            graph.child(multipart, key),
+            "Positional multipart encodings require an array."
+          );
+        }
+      }
+    }
+
+    if (form && schema) {
+      addForm(media, schema, request);
+      usesMultipartParser ||= !request;
+    }
+  }
+
   for (const op of operations) {
     for (const media of op.body?.content ?? []) {
-      if (media.schema && mediaType(media.type) === "multipart/form-data") {
-        addForm(media, media.schema, true);
-      }
+      add(media, true);
     }
 
     for (const response of op.responses) {
       for (const media of response.content) {
-        if (media.schema && mediaType(media.type) === "multipart/form-data") {
-          addForm(media, media.schema, false);
-          usesMultipartParser = true;
-        }
+        add(media, false);
       }
     }
   }
