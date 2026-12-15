@@ -17,8 +17,12 @@ import { evaluateSchema } from "./predicate.ts";
 
 export type Part = MultipartDescriptor["fields"][string];
 
-const definition = encodingFields();
-const encoding = z.fromJSONSchema(definition);
+function encodingRules(definition: ReturnType<typeof encodingFields>) {
+  return { definition, encoding: z.fromJSONSchema(definition) };
+}
+
+const classic = encodingRules(encodingFields());
+const extended = encodingRules(encodingFields(true));
 
 export function invalidMultipart(node: NodeRef, message: string): never {
   throw new GenerationError("INPUT_MULTIPART", message, node.location);
@@ -29,6 +33,7 @@ function checkedEncoding(
   node: NodeRef,
   kind: "multipart" | "URL-encoded"
 ) {
+  const { definition, encoding } = graph.dialect.extended ? extended : classic;
   const result = encoding.safeParse(node.value);
   const code = kind === "multipart" ? "INPUT_MULTIPART" : "INPUT_BODY";
 
@@ -128,7 +133,11 @@ export function supportsQueryStyle(
       return false;
     }
 
-    if (graph.dialect === "3.1" && value !== undefined && !literal(value)) {
+    if (
+      graph.dialect.jsonSchema2020 &&
+      value !== undefined &&
+      !literal(value)
+    ) {
       return false;
     }
 
@@ -388,7 +397,7 @@ export function multipartEncoding(graph: Graph, node?: NodeRef) {
   }
 
   // OAS 3.0 ignores query styles on multipart. In 3.1 explicit style fields win over contentType.
-  if (graph.dialect === "3.1" && Object.keys(style).length) {
+  if (graph.dialect.multipartStyles && Object.keys(style).length) {
     return { source: node, style };
   }
 

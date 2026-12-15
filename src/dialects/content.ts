@@ -28,7 +28,7 @@ export const follow = (graph: Graph, entry: NodeRef, section: string) => {
   let local: Raw | undefined;
 
   while (isString(data["$ref"])) {
-    if (graph.dialect === "3.1" && isString(data["description"])) {
+    if (graph.dialect.referenceDescriptions && isString(data["description"])) {
       local ??= data;
     }
 
@@ -38,6 +38,9 @@ export const follow = (graph: Graph, entry: NodeRef, section: string) => {
 
   return { node, ...description(local ?? data) };
 };
+
+export const mediaEntry = (graph: Graph, entry: NodeRef) =>
+  graph.dialect.extended ? follow(graph, entry, "mediaTypes").node : entry;
 
 export const mediaTypes = (
   graph: Graph,
@@ -98,7 +101,7 @@ function matchesSchema(
       queue.push(graph.resolve(node, ref));
     }
 
-    const keywords = graph.dialect === "3.1" || !isString(ref) ? data : {};
+    const keywords = graph.dialect.jsonSchema2020 || !isString(ref) ? data : {};
 
     if (matches(keywords, node)) {
       return true;
@@ -148,7 +151,7 @@ export function binaryProjection(
   root: NodeRef,
   direction: Direction
 ) {
-  if (graph.dialect === "3.1") {
+  if (graph.dialect.jsonSchema2020) {
     if (rawFile(graph, root, direction)) {
       return "raw";
     }
@@ -195,10 +198,9 @@ export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
     return { type };
   }
 
-  const binary =
-    graph.dialect === "3.1"
-      ? supportsFileHint(type) && matchesSchema(graph, schema, hasBinaryFormat)
-      : hasBinaryFormat(fields(follow(graph, schema, "schemas").node));
+  const binary = graph.dialect.jsonSchema2020
+    ? supportsFileHint(type) && matchesSchema(graph, schema, hasBinaryFormat)
+    : hasBinaryFormat(fields(follow(graph, schema, "schemas").node));
 
   return { type, schema, ...(binary && { binary }) };
 };
@@ -219,7 +221,7 @@ function* eventBranches(
 }
 
 function jsonEvents(graph: Graph, root: NodeRef) {
-  if (graph.dialect !== "3.1") {
+  if (!graph.dialect.jsonSchema2020) {
     return matchesSchema(graph, root, declaresJson);
   }
 
@@ -277,7 +279,7 @@ const contentOf = (graph: Graph, node: NodeRef, request = false) => {
   const content = graph.child(node, "content");
 
   return Object.keys(fields(content)).map((type) => {
-    const entry = graph.child(content, type);
+    const entry = mediaEntry(graph, graph.child(content, type));
     const schema = graph.child(entry, "schema");
 
     if (request && mediaType(type) === "multipart/form-data") {
@@ -366,7 +368,7 @@ const responseContent = (
 
   if (
     schema !== undefined &&
-    (content !== undefined || graph.dialect !== "2.0")
+    (content !== undefined || !graph.dialect.swagger)
   ) {
     throw new GenerationError(
       "INPUT_MIXED",
@@ -375,7 +377,7 @@ const responseContent = (
     );
   }
 
-  if (graph.dialect === "2.0") {
+  if (graph.dialect.swagger) {
     if (content === undefined) {
       return swaggerResponse(graph, operation, node);
     }
@@ -407,7 +409,7 @@ export const responses = (
 
     const entry = graph.child(group, status);
 
-    if (!isResponseKey(status)) {
+    if (!isResponseKey(graph, status)) {
       throw new GenerationError(
         "INPUT_STATUS",
         "Expected an HTTP status, status range or default.",

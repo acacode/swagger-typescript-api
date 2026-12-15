@@ -461,5 +461,5 @@ export const openResources = async (
     return await read(target, node.location);
   };
 
-  return { root, lookup };
+  return { root, lookup, retrieved: (uri: string) => documents.get(uri) };
 };

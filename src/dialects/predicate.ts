@@ -22,7 +22,7 @@ export function schemaPredicate<T extends JsonValue | undefined>(
   if (isString(ref)) {
     const inherited = visit(graph.resolve(node, ref));
 
-    if (graph.dialect !== "3.1") {
+    if (!graph.dialect.jsonSchema2020) {
       return inherited;
     }
 
