@@ -18,7 +18,13 @@ import {
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
 import type { ArrayBounds, ArrayTypeExpr, TypeExpr, Field } from "./types.ts";
-import { annotation, intersect, tupleLength, union } from "./types.ts";
+import {
+  annotation,
+  intersect,
+  tupleLength,
+  union,
+  typeKeys,
+} from "./types.ts";
 
 export interface TranslationContext {
   node: NodeRef;
@@ -130,32 +136,17 @@ export const arrayType = ({
   return array;
 };
 
-function indexKey(type: TypeExpr) {
-  return JSON.stringify(type, (key, part: JsonValue) => {
-    if (key === "value") {
-      return JSON.stringify(part);
-    }
-
-    if (isRecord(part) && part["kind"] === "checked") {
-      return part["type"];
-    }
-
-    return ["docs", "additional", "patterns", "itemsDeclared"].includes(key)
-      ? undefined
-      : part;
-  });
-}
-
 const objectIndex = (
   fields: Field[],
   extra: TypeExpr,
   warn: TranslationContext["warn"]
 ): TypeExpr => {
-  if (extra === "unknown") {
+  if (extra === "unknown" || fields.length === 0) {
     return extra;
   }
 
-  const types = new Map<string, TypeExpr>([[indexKey(extra), extra]]);
+  const indexKey = typeKeys("index");
+  const types = new Map<number, TypeExpr>([[indexKey(extra), extra]]);
 
   for (const field of fields) {
     if (field.type !== "never") {
@@ -245,6 +236,8 @@ function compilePatterns({
     if (extra !== "never") {
       values.push(translate(graph.child(node, fallback), "Value", scope));
     }
+
+    const indexKey = typeKeys("index");
 
     return union([
       ...new Map(values.map((value) => [indexKey(value), value])).values(),

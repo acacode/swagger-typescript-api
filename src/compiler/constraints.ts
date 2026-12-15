@@ -29,7 +29,17 @@ function numericChecks(schema: Raw): NumberRule[] {
   return checks;
 }
 
-export function invalidPattern(graph: Graph, root: NodeRef) {
+export function invalidPattern(
+  graph: Graph,
+  root: NodeRef,
+  valid: Set<string>
+) {
+  if (valid.has(root.id)) {
+    return false;
+  }
+
+  const checked: string[] = [];
+
   for (const { node, schema } of schemaLayers(graph, root, "validation")) {
     const { pattern } = schema;
 
@@ -39,6 +49,13 @@ export function invalidPattern(graph: Graph, root: NodeRef) {
     ) {
       return true;
     }
+
+    checked.push(node.id);
+  }
+
+  // Only a complete scan proves that all nested negations are safe too.
+  for (const id of checked) {
+    valid.add(id);
   }
 
   return false;
