@@ -460,7 +460,11 @@ export function sharedScope(
   return needed.has(initial) ? initial : undefined;
 }
 
-const annotations = new Set([
+// The input graph has already applied identifiers and anchor scope.
+const aliasMetadata = new Set([
+  "$id",
+  "$anchor",
+  "$dynamicAnchor",
   "$comment",
   "title",
   "description",
@@ -481,8 +485,12 @@ function singleReference(schema: Raw) {
   }
 
   return (
-    Object.keys(part).every((key) => key === "$ref" || annotations.has(key)) &&
-    Object.keys(schema).every((key) => key === "allOf" || annotations.has(key))
+    Object.keys(part).every(
+      (key) => key === "$ref" || aliasMetadata.has(key)
+    ) &&
+    Object.keys(schema).every(
+      (key) => key === "allOf" || aliasMetadata.has(key)
+    )
   );
 }
 
