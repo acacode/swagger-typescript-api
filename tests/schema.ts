@@ -35,6 +35,18 @@ export async function validators(openapi: string, schemas: Raw) {
     const schema = client[`${name}Schema`];
     assert.isDefined(schema);
 
-    return schema.safeParse(value).success;
+    const result = schema.safeParse(value);
+
+    // Hitting a resource limit tells us nothing about schema validity.
+    if (
+      !result.success &&
+      result.error.issues.some((issue) =>
+        issue.message.startsWith("Validation exceeds the maximum")
+      )
+    ) {
+      throw result.error;
+    }
+
+    return result.success;
   };
 }
