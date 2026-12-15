@@ -22,6 +22,82 @@ async function client(schemas: Raw) {
 
 describe("recursive validation work", () => {
   it(
+    "reports limit failures to the public parse that re-entered validation",
+    { timeout: 30_000 },
+    async () => {
+      const tree = ref("Tree");
+      const leaf = ref("Leaf");
+
+      const { directory } = await client({
+        Tree: { type: "object", properties: { child: tree } },
+        Row: { type: "object", properties: { value: { type: "integer" } } },
+        Excluded: { not: tree },
+        Choice: { anyOf: [tree, { type: "object" }] },
+        Exclusive: { oneOf: [tree, { type: "object" }] },
+        Leaf: { type: "integer" },
+        Batch: { type: "array", items: leaf },
+        Bounded: { allOf: [leaf], maximum: 4 },
+        Repeated: { type: "array", items: ref("Bounded") },
+      });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+          import {
+            BatchSchema, ChoiceSchema, ExcludedSchema, ExclusiveSchema,
+            RepeatedSchema, RowSchema, TreeSchema,
+          } from "./index.ts";
+
+          function insideGetter(check) {
+            const row = { get value() { check(); return 1; } };
+            assert.equal(RowSchema.safeParse(row).success, true);
+          }
+          function limit(reason) {
+            return [{ code: "custom", path: [], message: "Validation exceeds the maximum " + reason + "." }];
+          }
+
+          // This fits on its own but exceeds the depth limit inside the row.
+          let deep = {};
+          for (let i = 0; i < 84; i += 1) deep = { child: deep };
+          assert.equal(TreeSchema.parse(deep), deep);
+          insideGetter(() => {
+            const issues = limit("nesting depth");
+            assert.deepEqual(TreeSchema.safeParse(deep).error.issues, issues);
+            assert.throws(() => TreeSchema.parse(deep), { issues });
+            for (const schema of [ExcludedSchema, ChoiceSchema, ExclusiveSchema]) {
+              assert.deepEqual(schema.safeParse(deep).error.issues, issues);
+            }
+            assert.equal(TreeSchema.safeParse({ child: {} }).success, true);
+          });
+          assert.equal(TreeSchema.parse(deep), deep);
+
+          const half = Array(500_000).fill(1);
+          insideGetter(() => {
+            assert.equal(BatchSchema.safeParse(half).success, true);
+            assert.deepEqual(BatchSchema.safeParse(half).error.issues, limit("number of checks"));
+          });
+          assert.equal(BatchSchema.safeParse([1]).success, true);
+
+          const full = Array(1_000_001).fill(1);
+          insideGetter(() => {
+            assert.equal(RepeatedSchema.safeParse(full).success, true);
+            // A new public parse starts cold, with no reuse budget left.
+            assert.equal(RepeatedSchema.safeParse([1]).success, true);
+            assert.deepEqual(RepeatedSchema.safeParse([1, 1]).error.issues, limit("number of reused results"));
+          });
+          assert.equal(RepeatedSchema.safeParse([1, 1]).success, true);
+
+          const failure = new TypeError("Validation exceeds the maximum nesting depth.");
+          assert.throws(() => insideGetter(() => { throw failure; }), error => error === failure);
+        `
+      );
+
+      expect(stdout).toBe("");
+    }
+  );
+
+  it(
     "validates shared branches and preserves the work limit",
     { timeout: 30_000 },
     async () => {
