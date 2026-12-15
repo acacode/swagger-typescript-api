@@ -14,6 +14,7 @@ import type {
   MultipartSequence,
 } from "../runtime/fetch.ts";
 import { emitDeclarations, emitImports, emitType } from "./emit.ts";
+import { urlFormReplies } from "./form-fields.ts";
 import type { Wire } from "./multipart.ts";
 import type { TypeEnvironment } from "./names.ts";
 import { bindTypes } from "./names.ts";
@@ -29,6 +30,7 @@ export interface SchemaCompiler {
   >;
   multipartHeaders: ReadonlyMap<Media, NodeRef[]>;
   nestedForms: ReadonlyMap<Media, (Media & { schema: NodeRef })[]>;
+  urlFormReplies: ReadonlyMap<Media, MultipartDescriptor>;
   usesMultipartParser: boolean;
   type: (
     node: NodeRef,
@@ -59,6 +61,7 @@ export const createCompiler = (
     multipartDescriptors: translator.multipart.descriptors,
     multipartHeaders: translator.multipart.headerSchemas,
     nestedForms: translator.multipart.nestedForms,
+    urlFormReplies: urlFormReplies(model),
     usesMultipartParser: translator.multipart.usesMultipartParser,
     type(node, direction, hint, media) {
       let wire: Wire = "json";

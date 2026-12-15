@@ -1,0 +1,443 @@
+import * as z from "zod/mini";
+
+import { formEncodings } from "../dialects/encoding.ts";
+import type { Part } from "../dialects/encoding.ts";
+import { fields, schemaLayers } from "../dialects/positions.ts";
+import { evaluateSchema } from "../dialects/predicate.ts";
+import { isRecord, isString, list } from "../input/values.ts";
+import { GenerationError } from "../ir.ts";
+import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
+import type { FormEncodings, MultipartDescriptor } from "../runtime/fetch.ts";
+import { matchesPart, mediaType } from "../runtime/fetch.ts";
+import { propertyPatterns } from "./composition.ts";
+import { fallbackKeyword } from "./containers.ts";
+import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
+
+export interface Layer {
+  node: NodeRef;
+  schema: Raw;
+  parent?: NodeRef | undefined;
+}
+
+export interface FieldLayer extends Layer {
+  types: string[];
+}
+
+const normalise = (type: string) => (type === "integer" ? "number" : type);
+
+// Discard only types ruled out by the whole applicator, leaving undecided
+// assertions to the generated validator. Integer and number share a codec.
+export function possibleType(graph: Graph, root: NodeRef, type: string) {
+  return (
+    evaluateSchema(graph, root, (schema) => {
+      if (schema["type"] !== undefined) {
+        const declared = inferredType(schema);
+
+        if (!declared.some((name) => normalise(name) === type)) {
+          return false;
+        }
+
+        if (Object.keys(schema).length === 1 && declared.includes(type)) {
+          return true;
+        }
+      }
+
+      const values = literals(schema);
+
+      if (
+        values &&
+        !values.some(({ value }) => z.util.getParsedType(value) === type)
+      ) {
+        return false;
+      }
+
+      return acceptsAll(schema) ? true : null;
+    }) !== false
+  );
+}
+
+export function narrowTypes(
+  layers: FieldLayer[],
+  possible: (type: string) => boolean
+) {
+  const options = new Set(layers.flatMap(({ types }) => types));
+
+  if (options.size < 2) {
+    return layers;
+  }
+
+  const allowed = new Set([...options].filter(possible));
+
+  return layers.map((entry) => ({
+    ...entry,
+    types: entry.types.filter((type) => allowed.has(type)),
+  }));
+}
+
+export function fieldLayers(graph: Graph, roots: NodeRef[]): FieldLayer[] {
+  const modern = graph.dialect.jsonSchema2020;
+
+  return roots.flatMap((root) => {
+    const entries = [...schemaLayers(graph, root, "declarations")];
+
+    const bounded =
+      modern &&
+      entries.some(
+        ({ schema }) =>
+          schema["enum"] !== undefined || schema["const"] !== undefined
+      );
+
+    const members = bounded ? finite(graph, root) : undefined;
+
+    const known = members && [
+      ...new Set(members.map(({ value }) => z.util.getParsedType(value))),
+    ];
+
+    const layers = entries.map(({ node, schema, parent }) => {
+      const types =
+        known ??
+        (modern
+          ? literals(schema)?.map(({ value }) => z.util.getParsedType(value))
+          : undefined) ??
+        inferredType(schema).map(normalise);
+
+      return { node, schema, parent, types };
+    });
+
+    return !modern || known
+      ? layers
+      : narrowTypes(layers, (type) => possibleType(graph, root, type));
+  });
+}
+
+// JSON Schema Core §10.3.2.3 excludes local declarations only. §11.3
+// also excludes keys evaluated by successful branches at this location.
+function fallback(graph: Graph, layer: Layer) {
+  const { node, schema } = layer;
+
+  if (schema["additionalProperties"] !== undefined) {
+    return isRecord(schema["additionalProperties"])
+      ? { child: graph.child(node, "additionalProperties"), scope: [layer] }
+      : null;
+  }
+
+  if (
+    !graph.dialect.jsonSchema2020 ||
+    !isRecord(schema["unevaluatedProperties"])
+  ) {
+    return null;
+  }
+
+  const scope = [...schemaLayers(graph, node, "unconditional")];
+
+  // A nested catch-all evaluates every remaining key, even if it is true.
+  if (
+    scope.some(
+      ({ node: other, schema: value }) =>
+        other.id !== node.id &&
+        (value["additionalProperties"] !== undefined ||
+          value["unevaluatedProperties"] !== undefined)
+    )
+  ) {
+    return null;
+  }
+
+  return { child: graph.child(node, "unevaluatedProperties"), scope };
+}
+
+export function formProperties(graph: Graph, layers: Layer[]) {
+  const properties = new Map<string, NodeRef[]>();
+
+  for (const { node } of layers) {
+    const names = fields(graph.child(node, "properties"));
+
+    for (const name of Object.keys(names)) {
+      const nodes = properties.get(name) ?? [];
+      nodes.push(graph.child(node, "properties", name));
+      properties.set(name, nodes);
+    }
+  }
+
+  return properties;
+}
+
+export function dynamicFields(
+  graph: Graph,
+  declarations: Layer[],
+  properties: Map<string, NodeRef[]>,
+  field: (nodes: NodeRef[]) => Part,
+  remaining?: NodeRef[]
+) {
+  const patterns = (node: NodeRef) =>
+    graph.dialect.jsonSchema2020
+      ? propertyPatterns(graph, node).flatMap(({ pattern, child }) =>
+          pattern ? [{ pattern: pattern.source, child }] : []
+        )
+      : [];
+
+  const additional: NodeRef[] = [];
+
+  type Selector = Parameters<typeof matchesPart>[0];
+
+  const rules: (Part & Selector)[] = [];
+
+  function add(child: NodeRef, selector: Selector, names?: Set<string>) {
+    // Fixed names can be resolved before applying their Encoding Objects.
+    for (const [name, roots] of properties) {
+      if (names?.has(name) !== true && matchesPart(selector, name)) {
+        roots.push(child);
+      }
+    }
+
+    if ("except" in selector && !selector.except.length) {
+      additional.push(child);
+    } else {
+      rules.push({ ...selector, ...field([child]) });
+    }
+  }
+
+  for (const layer of declarations) {
+    const local = patterns(layer.node);
+
+    for (const { pattern, child } of local) {
+      if (isRecord(child.value)) {
+        add(child, { pattern });
+      }
+    }
+
+    const extra = fallback(graph, layer);
+
+    if (extra) {
+      // When an applicator is present, only validation can tell which keys
+      // reached unevaluatedProperties in this particular submission.
+      if (
+        remaining &&
+        layer.schema["additionalProperties"] === undefined &&
+        fallbackKeyword(layer.schema) !== "unevaluatedProperties"
+      ) {
+        remaining.push(extra.child);
+        continue;
+      }
+
+      const names = new Set(
+        extra.scope.flatMap(({ node }) =>
+          Object.keys(fields(graph.child(node, "properties")))
+        )
+      );
+
+      const except = extra.scope.flatMap(({ node }) =>
+        (node.id === layer.node.id ? local : patterns(node)).map(
+          ({ pattern }) => pattern
+        )
+      );
+
+      add(extra.child, { except }, names);
+    }
+  }
+
+  return {
+    ...(additional.length && { additional: field(additional) }),
+    ...(rules.length && { rules }),
+  };
+}
+
+export function positionSchemas(graph: Graph, layers: Layer[], index: number) {
+  const values: NodeRef[] = [];
+
+  for (const { node, schema } of layers) {
+    if (index < list(schema["prefixItems"]).length) {
+      values.push(graph.child(node, "prefixItems", index));
+    } else if (
+      schema["items"] !== undefined ||
+      inferredType(schema).includes("array")
+    ) {
+      values.push(graph.child(node, "items"));
+    }
+  }
+
+  return values;
+}
+
+function invalidReply(source: NodeRef, message: string): never {
+  throw new GenerationError("INPUT_BODY", message, source.location);
+}
+
+// Literal arrays can specify a codec for each index without prefixItems.
+function replyPositions(layers: Layer[]) {
+  const positions: Set<string>[] = [];
+
+  for (const { schema } of layers) {
+    for (const index of list(schema["prefixItems"]).keys()) {
+      positions[index] ??= new Set<string>();
+    }
+
+    for (const { value } of literals(schema) ?? []) {
+      for (const [index, item] of list(value).entries()) {
+        positions[index] ??= new Set<string>();
+        positions[index].add(z.util.getParsedType(item));
+      }
+    }
+  }
+
+  return positions;
+}
+
+function replyField(
+  graph: Graph,
+  roots: NodeRef[],
+  source: NodeRef,
+  rule?: FormEncodings[string]
+): Part {
+  const layers = fieldLayers(graph, roots);
+  const types = new Set(layers.flatMap((layer) => layer.types));
+
+  const codec =
+    rule !== undefined && !isString(rule) && "item" in rule
+      ? rule.item
+      : undefined;
+
+  function valueKind(values: Set<string>) {
+    if (codec === "json") {
+      return "json";
+    }
+
+    if (codec !== undefined && (values.has("object") || values.has("array"))) {
+      invalidReply(
+        source,
+        "A structured URL-encoded response field needs application/json to recover each value."
+      );
+    }
+
+    if (values.has("string") && values.size > 1) {
+      invalidReply(
+        roots[0] ?? source,
+        "A URL-encoded response field mixing strings and other values needs an explicit application/json encoding."
+      );
+    }
+
+    return !values.size || values.has("string") ? "string" : "json";
+  }
+
+  // A single value cannot distinguish an array from a scalar.
+  if (!types.has("array")) {
+    return {
+      kind: valueKind(types),
+      ...(!types.size && codec !== "json" && { unrestricted: true }),
+    };
+  }
+
+  if (types.size > 1) {
+    invalidReply(
+      roots[0] ?? source,
+      "A URL-encoded response field cannot alternate between an array and a single value."
+    );
+  }
+
+  function itemKind(index: number, hints = new Set<string>()) {
+    const items = positionSchemas(graph, layers, index);
+    const values = fieldLayers(graph, items).flatMap((layer) => layer.types);
+
+    return valueKind(new Set([...hints, ...values]));
+  }
+
+  const prefixKinds = replyPositions(layers).map((hints, index) =>
+    itemKind(index, hints)
+  );
+
+  return {
+    kind: itemKind(prefixKinds.length),
+    repeated: true,
+    ...(prefixKinds.length && { prefixKinds }),
+  };
+}
+
+function replyFields(
+  graph: Graph,
+  root: NodeRef,
+  encoding: NodeRef
+): MultipartDescriptor | null {
+  const layers = fieldLayers(graph, [root]);
+  const types = new Set(layers.flatMap((layer) => layer.types));
+
+  if (!types.has("object")) {
+    return null;
+  }
+
+  if (types.size > 1) {
+    invalidReply(
+      root,
+      "A URL-encoded object response needs one object representation."
+    );
+  }
+
+  const unconditional = new Set(
+    [...schemaLayers(graph, root, "unconditional")].map(({ node }) => node.id)
+  );
+
+  for (const { node, schema } of layers) {
+    if (
+      !unconditional.has(node.id) &&
+      [
+        "properties",
+        "patternProperties",
+        "additionalProperties",
+        "unevaluatedProperties",
+      ].some((key) => isRecord(schema[key]))
+    ) {
+      invalidReply(
+        node,
+        "Declare URL-encoded response fields outside conditional branches."
+      );
+    }
+  }
+
+  const codecs = new Map<string, FormEncodings[string]>(
+    Object.entries(
+      encoding.value === undefined ? {} : formEncodings(graph, encoding, root)
+    )
+  );
+
+  function field(roots: NodeRef[], name?: string): Part {
+    const rule = name === undefined ? undefined : codecs.get(name);
+
+    const source =
+      rule !== undefined && name !== undefined
+        ? graph.child(encoding, name)
+        : (roots[0] ?? root);
+
+    return replyField(graph, roots, source, rule);
+  }
+
+  const properties = formProperties(graph, layers);
+  const dynamic = dynamicFields(graph, layers, properties, field);
+
+  const declared = [...properties].map(
+    ([name, roots]) => [name, field(roots, name)] as const
+  );
+
+  return { fields: Object.fromEntries(declared), ...dynamic };
+}
+
+export function urlFormReplies({ graph, operations }: ApiModel) {
+  const replies = new Map<Media, MultipartDescriptor>();
+
+  for (const op of operations) {
+    for (const response of op.responses) {
+      for (const media of response.content) {
+        if (
+          media.schema &&
+          media.encoding &&
+          mediaType(media.type) === "application/x-www-form-urlencoded"
+        ) {
+          const descriptor = replyFields(graph, media.schema, media.encoding);
+
+          if (descriptor) {
+            replies.set(media, descriptor);
+          }
+        }
+      }
+    }
+  }
+
+  return replies;
+}

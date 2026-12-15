@@ -13,19 +13,21 @@ import { evaluateSchema } from "../dialects/predicate.ts";
 import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
-import {
-  isJsonMediaType,
-  matchesPart,
-  matchingParts,
-  mediaType,
-} from "../runtime/fetch.ts";
+import { isJsonMediaType, matchingParts, mediaType } from "../runtime/fetch.ts";
 import type {
   MultipartDescriptor,
   MultipartSequence,
 } from "../runtime/fetch.ts";
-import { propertyPatterns } from "./composition.ts";
-import { fallbackKeyword } from "./containers.ts";
-import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
+import {
+  fieldLayers,
+  narrowTypes,
+  possibleType,
+  positionSchemas,
+  dynamicFields,
+  formProperties,
+} from "./form-fields.ts";
+import type { FieldLayer, Layer } from "./form-fields.ts";
+import { acceptsAll, finite, literals } from "./literals.ts";
 
 interface FormWire {
   kind: "form" | "part";
@@ -103,105 +105,8 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
   return wire;
 }
 
-interface Layer {
-  node: NodeRef;
-  schema: Raw;
-  parent?: NodeRef | undefined;
-}
-
 const explicitJson = Symbol("json");
 const jsonTypes = new Set(["string", "number", "boolean", "object", "array"]);
-
-interface FieldLayer extends Layer {
-  types: string[];
-}
-
-const normalise = (type: string) => (type === "integer" ? "number" : type);
-
-// Discard only types ruled out by the whole applicator, leaving undecided
-// assertions to the generated validator. Integer and number share a codec.
-function possibleType(graph: Graph, root: NodeRef, type: string) {
-  return (
-    evaluateSchema(graph, root, (schema) => {
-      if (schema["type"] !== undefined) {
-        const declared = inferredType(schema);
-
-        if (!declared.some((name) => normalise(name) === type)) {
-          return false;
-        }
-
-        if (Object.keys(schema).length === 1 && declared.includes(type)) {
-          return true;
-        }
-      }
-
-      const values = literals(schema);
-
-      if (
-        values &&
-        !values.some(({ value }) => z.util.getParsedType(value) === type)
-      ) {
-        return false;
-      }
-
-      return acceptsAll(schema) ? true : null;
-    }) !== false
-  );
-}
-
-function narrowTypes(
-  layers: FieldLayer[],
-  possible: (type: string) => boolean
-) {
-  const options = new Set(layers.flatMap(({ types }) => types));
-
-  if (options.size < 2) {
-    return layers;
-  }
-
-  const allowed = new Set([...options].filter(possible));
-
-  return layers.map((entry) => ({
-    ...entry,
-    types: entry.types.filter((type) => allowed.has(type)),
-  }));
-}
-
-function fieldLayers(graph: Graph, roots: NodeRef[]): FieldLayer[] {
-  const modern = graph.dialect.jsonSchema2020;
-
-  return roots.flatMap((root) => {
-    const entries = [...schemaLayers(graph, root, "declarations")];
-
-    const bounded =
-      modern &&
-      entries.some(
-        ({ schema }) =>
-          schema["enum"] !== undefined || schema["const"] !== undefined
-      );
-
-    const members = bounded ? finite(graph, root) : undefined;
-
-    const known = members && [
-      ...new Set(members.map(({ value }) => z.util.getParsedType(value))),
-    ];
-
-    const layers = entries.map(({ node, schema, parent }) => {
-      const types =
-        known ??
-        (modern
-          ? literals(schema)?.map(({ value }) => z.util.getParsedType(value))
-          : undefined) ??
-        inferredType(schema).map(normalise);
-
-      return { node, schema, parent, types };
-    });
-
-    return !modern || known
-      ? layers
-      : narrowTypes(layers, (type) => possibleType(graph, root, type));
-  });
-}
 
 function fieldType(entries: FieldLayer[], json = false) {
   let type: string | typeof explicitJson | undefined;
@@ -403,41 +308,6 @@ function swaggerArray(graph: Graph, node: NodeRef, part: Part): Part {
   return { ...part, ...encoding };
 }
 
-// JSON Schema Core §10.3.2.3 excludes local declarations only. §11.3
-// also excludes keys evaluated by successful branches at this location.
-function fallback(graph: Graph, layer: Layer) {
-  const { node, schema } = layer;
-
-  if (schema["additionalProperties"] !== undefined) {
-    return isRecord(schema["additionalProperties"])
-      ? { child: graph.child(node, "additionalProperties"), scope: [layer] }
-      : null;
-  }
-
-  if (
-    !graph.dialect.jsonSchema2020 ||
-    !isRecord(schema["unevaluatedProperties"])
-  ) {
-    return null;
-  }
-
-  const scope = [...schemaLayers(graph, node, "unconditional")];
-
-  // A nested catch-all evaluates every remaining key, even if it is true.
-  if (
-    scope.some(
-      ({ node: other, schema: value }) =>
-        other.id !== node.id &&
-        (value["additionalProperties"] !== undefined ||
-          value["unevaluatedProperties"] !== undefined)
-    )
-  ) {
-    return null;
-  }
-
-  return { child: graph.child(node, "unevaluatedProperties"), scope };
-}
-
 // A lone dictionary has no other declaration to supply its type. Keep
 // its Blob projection in the validator and the generated TypeScript.
 function canShareField(graph: Graph, layers: Layer[]) {
@@ -470,86 +340,6 @@ function inheritedPart(
   return type === undefined && (!repeated || enclosing?.repeated === true)
     ? enclosing
     : undefined;
-}
-
-function dynamicFields(
-  graph: Graph,
-  declarations: Layer[],
-  properties: Map<string, NodeRef[]>,
-  field: (nodes: NodeRef[]) => Part,
-  remaining?: NodeRef[]
-) {
-  const patterns = (node: NodeRef) =>
-    graph.dialect.jsonSchema2020
-      ? propertyPatterns(graph, node).flatMap(({ pattern, child }) =>
-          pattern ? [{ pattern: pattern.source, child }] : []
-        )
-      : [];
-
-  const additional: NodeRef[] = [];
-
-  type Selector = Parameters<typeof matchesPart>[0];
-
-  const rules: (Part & Selector)[] = [];
-
-  function add(child: NodeRef, selector: Selector, names?: Set<string>) {
-    // Fixed names can be resolved before applying their Encoding Objects.
-    for (const [name, roots] of properties) {
-      if (names?.has(name) !== true && matchesPart(selector, name)) {
-        roots.push(child);
-      }
-    }
-
-    if ("except" in selector && !selector.except.length) {
-      additional.push(child);
-    } else {
-      rules.push({ ...selector, ...field([child]) });
-    }
-  }
-
-  for (const layer of declarations) {
-    const local = patterns(layer.node);
-
-    for (const { pattern, child } of local) {
-      if (isRecord(child.value)) {
-        add(child, { pattern });
-      }
-    }
-
-    const extra = fallback(graph, layer);
-
-    if (extra) {
-      // When an applicator is present, only validation can tell which keys
-      // reached unevaluatedProperties in this particular submission.
-      if (
-        remaining &&
-        layer.schema["additionalProperties"] === undefined &&
-        fallbackKeyword(layer.schema) !== "unevaluatedProperties"
-      ) {
-        remaining.push(extra.child);
-        continue;
-      }
-
-      const names = new Set(
-        extra.scope.flatMap(({ node }) =>
-          Object.keys(fields(graph.child(node, "properties")))
-        )
-      );
-
-      const except = extra.scope.flatMap(({ node }) =>
-        (node.id === layer.node.id ? local : patterns(node)).map(
-          ({ pattern }) => pattern
-        )
-      );
-
-      add(extra.child, { except }, names);
-    }
-  }
-
-  return {
-    ...(additional.length && { additional: field(additional) }),
-    ...(rules.length && { rules }),
-  };
 }
 
 // Form constraints that apply together can be compiled as one set of fields.
@@ -1044,17 +834,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
         );
       };
 
-      const properties = new Map<string, NodeRef[]>();
-
-      for (const { node } of layers) {
-        const names = fields(graph.child(node, "properties"));
-
-        for (const name of Object.keys(names)) {
-          const nodes = properties.get(name) ?? [];
-          nodes.push(graph.child(node, "properties", name));
-          properties.set(name, nodes);
-        }
-      }
+      const properties = formProperties(graph, layers);
 
       const dynamic = dynamicFields(
         graph,
@@ -1145,15 +925,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
   }
 
   function formItem(declarations: FieldLayer[], source: NodeRef) {
-    const properties = new Map<string, NodeRef[]>();
-
-    for (const { node } of declarations) {
-      for (const key of Object.keys(fields(graph.child(node, "properties")))) {
-        const siblings = properties.get(key) ?? [];
-        siblings.push(graph.child(node, "properties", key));
-        properties.set(key, siblings);
-      }
-    }
+    const properties = formProperties(graph, declarations);
 
     const [property] = properties;
 
@@ -1251,19 +1023,8 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       }
     }
 
-    function positionSchemas(index: number) {
-      const values: NodeRef[] = [];
-
-      for (const { node, schema } of layers) {
-        if (index < list(schema["prefixItems"]).length) {
-          values.push(graph.child(node, "prefixItems", index));
-        } else if (
-          schema["items"] !== undefined ||
-          inferredType(schema).includes("array")
-        ) {
-          values.push(graph.child(node, "items"));
-        }
-      }
+    function position(index: number): Part {
+      const values = positionSchemas(graph, layers, index);
 
       // An empty itemSchema adds no constraint to a declared position.
       // Projecting it as binary in the tail would narrow every prefix item.
@@ -1273,12 +1034,6 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       ) {
         values.push(media.itemSchema);
       }
-
-      return values;
-    }
-
-    function position(index: number): Part {
-      const values = positionSchemas(index);
 
       const source =
         index < prefixes.length
