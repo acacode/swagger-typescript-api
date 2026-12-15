@@ -84,6 +84,10 @@ function payload(
     compiler.type(header, direction, `${hint}PartHeader`);
   }
 
+  for (const form of compiler.nestedForms.get(media) ?? []) {
+    compiler.type(form.schema, direction, `${hint}Form`, form);
+  }
+
   const multipart = compiler.multipartDescriptors.get(media);
   const ordered = multipart !== undefined && "prefix" in multipart;
 
@@ -347,7 +351,7 @@ function operationDescriptor(
   lookup: ValidatorLookup,
   op: Operation,
   method: string,
-  { multipartDescriptors, multipartHeaders }: SchemaCompiler
+  { multipartDescriptors, multipartHeaders, nestedForms }: SchemaCompiler
 ) {
   const validation = (site: ValidationSite, direction: Direction) => {
     const validator = lookup(site, direction);
@@ -359,12 +363,17 @@ function operationDescriptor(
     const descriptor = multipartDescriptors.get(media);
     const ordered = descriptor !== undefined && "prefix" in descriptor;
 
+    const formValidators = nestedForms
+      .get(media)
+      ?.map((form) => validation(form, direction));
+
     const itemValidator =
       media.itemSchema && lookup(media.itemSchema, direction);
 
     return {
       ...validation(media, direction),
       ...(itemValidator && { itemValidator }),
+      ...(formValidators && { formValidators }),
       ...(media.sequence && { sequence: media.sequence }),
       ...((ordered || media.sequence !== undefined) &&
         media.schema && { complete: true }),

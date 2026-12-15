@@ -28,6 +28,7 @@ export interface SchemaCompiler {
     MultipartDescriptor | MultipartSequence
   >;
   multipartHeaders: ReadonlyMap<Media, NodeRef[]>;
+  nestedForms: ReadonlyMap<Media, (Media & { schema: NodeRef })[]>;
   usesMultipartParser: boolean;
   type: (
     node: NodeRef,
@@ -57,6 +58,7 @@ export const createCompiler = (
   return {
     multipartDescriptors: translator.multipart.descriptors,
     multipartHeaders: translator.multipart.headerSchemas,
+    nestedForms: translator.multipart.nestedForms,
     usesMultipartParser: translator.multipart.usesMultipartParser,
     type(node, direction, hint, media) {
       let wire: Wire = "json";

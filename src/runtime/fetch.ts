@@ -89,6 +89,7 @@ type MultipartFields = Readonly<{
 export type MultipartDescriptor = MultipartFields &
   Readonly<{
     branches?: readonly (MultipartFields & { id: string })[];
+    scope?: number;
   }>;
 
 export type MultipartSequence = Readonly<{
@@ -119,6 +120,7 @@ interface MultipartReader<Parser = MultipartParser, Validator = z.ZodMiniType> {
 interface MediaValidation<Validator> {
   validator?: Validator;
   itemValidator?: Validator;
+  formValidators?: readonly { validator?: Validator }[];
   sequence?: "sse" | "jsonl" | "json-seq";
   complete?: boolean;
 }
@@ -3642,11 +3644,64 @@ function mimeMessage(type: string) {
   return { append, finish };
 }
 
+// Validate the whole form so omissions and wire conversions affect
+// enclosing constraints as well as each field's own schema.
+function checkedForm<T>(
+  fieldSet: {
+    body: T;
+    projected: WireField[];
+    normalised?: WireField[] | undefined;
+    selected?: readonly (Part | undefined)[];
+  },
+  validator?: z.ZodMiniType,
+  form?: MultipartDescriptor
+) {
+  const check = (projection: WireField[]) => {
+    const current = validatedBranches(
+      validator?.safeParse(Object.fromEntries(projection), jsonErrors)
+    );
+
+    // Keep each field aligned with the part used to encode it, even
+    // if normalisation selects another name or a different branch.
+    if (
+      form &&
+      fieldSet.selected &&
+      (form.branches || projection === fieldSet.normalised)
+    ) {
+      for (const [index, field] of projection.entries()) {
+        const [name, value] = field;
+        const source = fieldSet.projected[index]?.[0] ?? name;
+        const before = fieldSet.selected[index];
+        const after = requestPart(form, field, current);
+
+        // A renamed field with no applicable target encoding can keep
+        // the part that was declared for the original name.
+        if (before === after || (!after && source !== name)) {
+          continue;
+        }
+
+        if (partChanged(before, after, value)) {
+          throw new TypeError(`Multipart representation changed for ${source}`);
+        }
+      }
+    }
+  };
+
+  check(fieldSet.projected);
+
+  if (fieldSet.normalised) {
+    check(fieldSet.normalised);
+  }
+
+  return fieldSet.body;
+}
+
 function nestedForm(
   descriptor: MultipartDescriptor,
   value: WireField[1],
   type: string,
-  nestedBody: MessageWriter
+  nestedBody: MessageWriter,
+  validator?: z.ZodMiniType
 ) {
   if (!isJsonObject(value)) {
     throw new TypeError("Expected a nested form object");
@@ -3669,13 +3724,23 @@ function nestedForm(
     }
   }
 
+  const fields = Object.entries(value);
+
+  const active = validatedBranches(
+    validator?.safeParse(Object.fromEntries(fields), jsonErrors)
+  );
+
   const form = multipartBody(
     { append },
     descriptor,
-    Object.entries(value),
-    undefined,
+    fields,
+    active,
     nestedBody
   );
+
+  if (validator) {
+    checkedForm(form, validator, descriptor);
+  }
 
   return {
     ...message.finish(),
@@ -3731,16 +3796,13 @@ function partHeaderLines(part: Part) {
   return result;
 }
 
-function writeMessage(
-  descriptor: MultipartSequence | MultipartDescriptor,
+function writeSequence(
+  descriptor: MultipartSequence,
   body: RequestInput["body"],
   type: string,
+  nestedBody: MessageWriter,
   { validator, itemValidator }: MediaValidation<z.ZodMiniType> = {}
 ): FramedMessage {
-  if (!("prefix" in descriptor)) {
-    return nestedForm(descriptor, body, type, writeMessage);
-  }
-
   const items = sequenceInput(body, validator);
   const message = mimeMessage(type);
   const projected: unknown[] = [];
@@ -3772,7 +3834,7 @@ function writeMessage(
     }
 
     const encoded = part.nested
-      ? writeMessage(part.nested, value, part.contentTypes?.[0] ?? multipart)
+      ? nestedBody(part.nested, value, part.contentTypes?.[0] ?? multipart)
       : mimeValue(part, value, label);
 
     const wire = name === undefined ? encoded.value : { [name]: encoded.value };
@@ -3786,6 +3848,23 @@ function writeMessage(
   }
 
   return { ...message.finish(), value: projected };
+}
+
+function nestedWriter({ formValidators }: MediaValidation<z.ZodMiniType>) {
+  const write: MessageWriter = (descriptor, body, type) => {
+    if ("prefix" in descriptor) {
+      return writeSequence(descriptor, body, type, write);
+    }
+
+    const validator =
+      descriptor.scope === undefined
+        ? undefined
+        : formValidators?.[descriptor.scope]?.validator;
+
+    return nestedForm(descriptor, body, type, write, validator);
+  };
+
+  return write;
 }
 
 const requestBody = (
@@ -3809,7 +3888,14 @@ const requestBody = (
       throw new TypeError("The client sets the multipart boundary");
     }
 
-    const message = writeMessage(ordered, body, selected.type, selected.media);
+    const message = writeSequence(
+      ordered,
+      body,
+      selected.type,
+      nestedWriter(selected.media),
+      selected.media
+    );
+
     validateInput(validator?.safeParse(message.value), requestBodyLabel);
 
     return message;
@@ -3839,56 +3925,6 @@ const ordinaryBody = (
 
   const media = mediaType(type);
 
-  // Validate the whole form so omissions and wire conversions affect
-  // enclosing constraints as well as each field's own schema.
-  const checkedForm = (fieldSet: {
-    body: string | FormData;
-    projected: WireField[];
-    normalised?: WireField[] | undefined;
-    selected?: readonly (Part | undefined)[];
-  }) => {
-    const check = (projection: WireField[]) => {
-      const current = validatedBranches(
-        validator?.safeParse(Object.fromEntries(projection), jsonErrors)
-      );
-
-      // Keep each field aligned with the part used to encode it, even
-      // if normalisation selects another name or a different branch.
-      if (
-        form &&
-        fieldSet.selected &&
-        (form.branches || projection === fieldSet.normalised)
-      ) {
-        for (const [index, field] of projection.entries()) {
-          const [name, value] = field;
-          const source = fieldSet.projected[index]?.[0] ?? name;
-          const before = fieldSet.selected[index];
-          const after = requestPart(form, field, current);
-
-          // A renamed field with no applicable target encoding can keep
-          // the part that was declared for the original name.
-          if (before === after || (!after && source !== name)) {
-            continue;
-          }
-
-          if (partChanged(before, after, value)) {
-            throw new TypeError(
-              `Multipart representation changed for ${source}`
-            );
-          }
-        }
-      }
-    };
-
-    check(fieldSet.projected);
-
-    if (fieldSet.normalised) {
-      check(fieldSet.normalised);
-    }
-
-    return fieldSet.body;
-  };
-
   if (media === multipart) {
     if (!form || !isRecord(body)) {
       throw new TypeError(
@@ -3911,8 +3947,10 @@ const ordinaryBody = (
           form,
           fields ?? Object.entries(body),
           active,
-          writeMessage
-        )
+          nestedWriter(selected.media)
+        ),
+        validator,
+        form
       ),
     };
   }
@@ -3924,7 +3962,10 @@ const ordinaryBody = (
   if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
     return {
       type,
-      body: checkedForm(urlEncodedBody(Object.entries(body), urlEncoded)),
+      body: checkedForm(
+        urlEncodedBody(Object.entries(body), urlEncoded),
+        validator
+      ),
     };
   }
 
