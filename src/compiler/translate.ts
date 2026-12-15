@@ -214,10 +214,8 @@ function untypedContainer(context: TranslationContext): TypeExpr {
   };
 }
 
-const compose = (
-  { graph, node, schema, translate, warn, direction }: TranslationContext,
-  base: boolean
-): TypeExpr[] => {
+const compose = (context: TranslationContext, base: boolean): TypeExpr[] => {
+  const { graph, node, schema, translate, warn } = context;
   const parts: TypeExpr[] = [];
 
   for (const key of ["oneOf", "anyOf", "allOf"] as const) {
@@ -228,8 +226,7 @@ const compose = (
     const branches = list(schema[key]).map((_, index) => {
       const branch = graph.child(node, key, index);
 
-      const scope =
-        key === "allOf" ? key : literalChoice(graph, node, branch, direction);
+      const scope = key === "allOf" ? key : literalChoice(context, branch, key);
 
       return translate(branch, `${modelName(key)}${index}`, scope);
     });
@@ -492,6 +489,11 @@ export class TypeTranslator {
     }
 
     const id = `${target.id}\0${wireKey(wire)}\0${rules.key}`;
+
+    if (this.pending.get(id)?.[direction] !== undefined) {
+      return { kind: "ref", id };
+    }
+
     const projected = rules.projections.get(id);
 
     if (projected !== undefined) {
@@ -516,7 +518,7 @@ export class TypeTranslator {
       depth + 1
     );
 
-    if (rules.sharedTargets.has(target.id)) {
+    if (rules.literalRoots || rules.sharedTargets.has(target.id)) {
       this.declare(target, `${name}Projected`, "model", wire, id);
     }
 
@@ -622,8 +624,15 @@ export class TypeTranslator {
     parts.push(...containerChecks(context));
 
     if (schema["if"] !== undefined) {
-      const branch = (keyword: string) =>
-        context.translate(graph.child(node, keyword), modelName(keyword));
+      const branch = (keyword: string) => {
+        const child = graph.child(node, keyword);
+
+        return context.translate(
+          child,
+          modelName(keyword),
+          literalChoice(context, child, keyword)
+        );
+      };
 
       parts.push({
         kind: "checked",
