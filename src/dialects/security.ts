@@ -39,7 +39,10 @@ export function addSecurityEdges(
   { node: owner, kind }: Position,
   edges: Edge[]
 ) {
-  if (!graph.dialect.extended || (kind !== "root" && kind !== "operation")) {
+  if (
+    graph.dialect.security === "names" ||
+    (kind !== "root" && kind !== "operation")
+  ) {
     return;
   }
 
@@ -184,7 +187,7 @@ export function securityFor(
     Object.fromEntries(entries)
   );
 
-  if (!graph.dialect.extended || !security.length) {
+  if (graph.dialect.security === "names" || !security.length) {
     return { security };
   }
 

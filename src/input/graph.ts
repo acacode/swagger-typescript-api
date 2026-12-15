@@ -249,7 +249,7 @@ const checkDialect = (graph: Graph, document: NodeRef, source: NodeRef) => {
 function invalidSchema(graph: Graph, node: NodeRef, report: Report) {
   const message = "Expected an object or boolean schema.";
 
-  if (graph.dialect.extended) {
+  if (graph.dialect.declarations === "strict") {
     throw new GenerationError("SCHEMA_INVALID", message, node.location);
   }
 

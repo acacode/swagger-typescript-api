@@ -83,7 +83,9 @@ export function discriminatorBranches(graph: Graph, node: NodeRef) {
     for (const source of alternatives(graph, node)) {
       const target = resolveBranch(graph, source);
 
-      for (const branch of graph.dialect.extended
+      for (const branch of graph.dialect.fields.discriminator.includes(
+        "defaultMapping"
+      )
         ? aliases(graph, target)
         : [target]) {
         branches.add(branch.id);
@@ -206,7 +208,7 @@ export function discriminatorHint(
 
   const resolve = (ref: string) => graph.resolve(node, ref, "discriminator");
 
-  if (!graph.dialect.extended) {
+  if (!graph.dialect.fields.discriminator.includes("defaultMapping")) {
     if (isRecord(mapping)) {
       for (const ref of Object.values(mapping)) {
         if (isString(ref)) {
