@@ -46,7 +46,8 @@ export function dynamicGraph(
       // A sibling $ref and the dynamic reference both apply at this location.
       const branch = { $ref: ref };
       owners.set(branch, node);
-      value = { ...schema, allOf: [...list(schema["allOf"]), branch] };
+      const { $dynamicRef: _, ...siblings } = schema;
+      value = { ...siblings, allOf: [...list(schema["allOf"]), branch] };
     }
 
     if ([...anchors].some(([name, target]) => local?.get(name) !== target)) {
