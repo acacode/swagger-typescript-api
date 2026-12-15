@@ -38,6 +38,12 @@ interface FormWire {
   key: string;
 }
 
+type NestedForm = Media & { schema: NodeRef };
+
+type MessageContext =
+  | { request: true; forms: NestedForm[] }
+  | { request: false; headers: NodeRef[] };
+
 function formWire(projected: Set<string>): FormWire {
   return {
     kind: "form",
@@ -861,6 +867,7 @@ function partHeaders(
 export function translateMultipart({ graph, operations }: ApiModel) {
   const descriptors = new Map<Media, MultipartDescriptor | MultipartSequence>();
   const headerSchemas = new Map<Media, NodeRef[]>();
+  const nestedForms = new Map<Media, NestedForm[]>();
   const branches = new Map<string, string>();
   const wires = new Map<Media, FormWire>();
   const typed = new Set<string>();
@@ -901,7 +908,6 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     media: Media,
     root: NodeRef,
     request: boolean,
-    depth: number,
     nestedPart: Nest
   ) {
     const declarations = fieldLayers(graph, [root]);
@@ -1014,7 +1020,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       return result;
     }
 
-    const scoped = request && graph.dialect.jsonSchema2020 && depth === 0;
+    const scoped = request && graph.dialect.jsonSchema2020;
     const shared = scoped && canShareField(graph, declarations);
     const fallbacks: (MultipartDescriptor & { id: string })[] = [];
 
@@ -1342,9 +1348,8 @@ export function translateMultipart({ graph, operations }: ApiModel) {
 
   function compileMessage(
     media: Media,
-    request: boolean,
-    depth: number,
-    headers: NodeRef[] | undefined
+    context: MessageContext,
+    depth: number
   ):
     | { wire: FormWire; descriptor: MultipartDescriptor | MultipartSequence }
     | undefined {
@@ -1378,17 +1383,14 @@ export function translateMultipart({ graph, operations }: ApiModel) {
 
       const type = options.contentType;
 
-      const nested = compileMessage(
-        {
-          type,
-          multipart: entry,
-          schema,
-          encoding: graph.child(entry, "encoding"),
-        },
-        request,
-        depth + 1,
-        headers
-      );
+      const child = {
+        type,
+        multipart: entry,
+        schema,
+        encoding: graph.child(entry, "encoding"),
+      };
+
+      const nested = compileMessage(child, context, depth + 1);
 
       if (!nested) {
         invalid(entry, "Expected a nested multipart message.");
@@ -1401,9 +1403,19 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       wire.inherited.push(JSON.stringify([schema.id, entry.id]));
       wire.children.set(schema.id, nested.wire);
 
+      // Each occurrence needs its own evaluation, even when one schema
+      // supplies several positions or repeated forms.
+      let { descriptor } = nested;
+
+      if (context.request && "branches" in descriptor) {
+        wires.set(child, nested.wire);
+        descriptor = { ...descriptor, scope: context.forms.length };
+        context.forms.push(child);
+      }
+
       return {
         kind: "multipart",
-        nested: nested.descriptor,
+        nested: descriptor,
         contentTypes: [type],
       };
     }
@@ -1433,7 +1445,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
           layers,
           wire,
           nestedPart,
-          headers
+          context.request ? undefined : context.headers
         );
 
         return { wire, descriptor };
@@ -1450,16 +1462,23 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     }
 
     return form && schema
-      ? addForm(media, schema, request, depth, nestedPart)
+      ? addForm(media, schema, context.request, nestedPart)
       : undefined;
   }
 
   function add(media: Media, request: boolean) {
-    const headers: NodeRef[] | undefined = request ? undefined : [];
-    const result = compileMessage(media, request, 0, headers);
+    const context: MessageContext = request
+      ? { request, forms: [] }
+      : { request, headers: [] };
 
-    if (headers && headers.length > 0) {
-      headerSchemas.set(media, headers);
+    const result = compileMessage(media, context, 0);
+
+    if (context.request && context.forms.length) {
+      nestedForms.set(media, context.forms);
+    }
+
+    if (!context.request && context.headers.length) {
+      headerSchemas.set(media, context.headers);
     }
 
     if (result) {
@@ -1483,5 +1502,11 @@ export function translateMultipart({ graph, operations }: ApiModel) {
 
   projectionKeys(wires, typed);
 
-  return { descriptors, wires, headerSchemas, usesMultipartParser };
+  return {
+    descriptors,
+    wires,
+    headerSchemas,
+    nestedForms,
+    usesMultipartParser,
+  };
 }
