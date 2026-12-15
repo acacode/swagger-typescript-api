@@ -7,7 +7,9 @@ import core from "../vendor/json-schema/core.json" with { type: "json" };
 import unevaluated from "../vendor/json-schema/unevaluated.json" with { type: "json" };
 import swagger from "../vendor/openapi/2.0.json" with { type: "json" };
 import openapi30 from "../vendor/openapi/3.0.json" with { type: "json" };
+import dialect31 from "../vendor/openapi/3.1-dialect.json" with { type: "json" };
 import openapi31 from "../vendor/openapi/3.1.json" with { type: "json" };
+import dialect32 from "../vendor/openapi/3.2-dialect.json" with { type: "json" };
 import openapi32 from "../vendor/openapi/3.2.json" with { type: "json" };
 import { isRecord, isString } from "./input/values.ts";
 import type { Raw } from "./ir.ts";
@@ -178,7 +180,20 @@ function syntax(defs: Definitions) {
 }
 
 export function dialectTables() {
+  if (
+    openapi31.properties.jsonSchemaDialect.default !== dialect31.$id ||
+    openapi32.properties.jsonSchemaDialect.default !== dialect32.$id
+  ) {
+    throw new Error("OpenAPI schema defaults must match the bundled dialects.");
+  }
+
   return {
+    draft2020: core.$schema,
+    schemaDialects: [
+      dialect31.$id,
+      "https://spec.openapis.org/oas/3.1/dialect/base",
+      dialect32.$id,
+    ],
     anchorPattern: core.$defs.anchorString.pattern,
     methodPattern: openapi32.$defs.token.pattern,
     swaggerMethods: operationNames(

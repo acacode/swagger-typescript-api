@@ -261,7 +261,7 @@ export const load = async (
 
   const graph: Graph = {
     root,
-    child,
+    child: (node, ...path) => schemaNode(child(node, ...path)),
     dialect: dialectOf(root),
     resolve(node, ref, section = "schemas") {
       const target = targets.get(keyOf(node, ref, section));
@@ -279,6 +279,7 @@ export const load = async (
   };
 
   const {
+    schemaNode,
     indexSchemaPositions,
     documentScope,
     scopeId,
@@ -418,7 +419,7 @@ export const load = async (
 
       if (!target || edge.dynamic === true) {
         const resolved = await resolveEdge(node, edge);
-        target = byId.get(resolved.id) ?? resolved;
+        target = byId.get(resolved.id) ?? schemaNode(resolved);
         byId.set(target.id, target);
         targets.set(key, target);
         enqueue({ node: target, kind: section });

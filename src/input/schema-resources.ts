@@ -3,6 +3,7 @@ import {
   fields,
   scan,
   schemaAnchor,
+  schemaDialect,
 } from "../dialects/positions.ts";
 import type { Edge, Position } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
@@ -15,6 +16,46 @@ interface Resource {
   uri: string;
   root: NodeRef;
   anchors: Map<string, NodeRef>;
+}
+
+type SchemaDialect = ReturnType<typeof schemaDialect>;
+
+function effectiveDialect(
+  graph: Graph,
+  node: NodeRef,
+  parent: Resource | undefined,
+  enclosing: SchemaDialect | undefined
+): SchemaDialect {
+  const schema = fields(node);
+
+  if (schema["$schema"] !== undefined) {
+    const source = graph.child(node, "$schema");
+
+    if (enclosing && schema["$id"] === undefined) {
+      throw new GenerationError(
+        "SCHEMA_DIALECT",
+        "Only a schema resource root can declare $schema. A nested resource needs its own $id.",
+        source.location
+      );
+    }
+
+    return schemaDialect(source);
+  }
+
+  // A nested $id changes the base URI but inherits the enclosing dialect.
+  if (enclosing) {
+    return enclosing;
+  }
+
+  if (parent && isString(fields(parent.root)["openapi"])) {
+    const source = graph.child(parent.root, "jsonSchemaDialect");
+
+    if (source.value !== undefined) {
+      return schemaDialect(source);
+    }
+  }
+
+  return "openapi";
 }
 
 function validIdentifier(value: JsonValue, document: boolean): value is string {
@@ -65,6 +106,8 @@ export function schemaResources(
 ) {
   const scopes = new Map<string, Resource>();
   const resources = new Map<string, Resource>();
+  const projections = new Map<string, NodeRef>();
+  const schemaNode = (node: NodeRef) => projections.get(node.id) ?? node;
 
   function scopeFor(
     node: NodeRef,
@@ -159,17 +202,45 @@ export function schemaResources(
       return undefined;
     }
 
-    const stack: { scope: Resource; positions: Iterator<Position> }[] = [];
+    const stack: {
+      scope: Resource;
+      dialect: SchemaDialect | undefined;
+      positions: Iterator<Position>;
+    }[] = [];
 
-    function enter(current: Position, inherited?: Resource) {
+    function enter(
+      current: Position,
+      inherited?: Resource,
+      enclosing?: SchemaDialect
+    ) {
       const existing = scopes.get(`${current.kind}:${current.node.id}`);
 
       if (existing) {
         return existing;
       }
 
+      const { node, kind } = current;
+
+      const dialect =
+        kind === "schemas"
+          ? effectiveDialect(graph, node, inherited, enclosing)
+          : undefined;
+
+      if (
+        dialect === "json-schema" &&
+        fields(node)["discriminator"] !== undefined
+      ) {
+        // The OAS discriminator is an annotation here. Never follow its mapping.
+        const { discriminator: _, ...value } = fields(node);
+        projections.set(node.id, { ...node, value });
+      }
+
       const scope = registerPosition(current, inherited);
-      stack.push({ scope, positions: scan(graph, current) });
+      stack.push({
+        scope,
+        dialect,
+        positions: scan(graph, { kind, node: schemaNode(node) }),
+      });
 
       return scope;
     }
@@ -182,7 +253,7 @@ export function schemaResources(
       if (next.done === true) {
         stack.pop();
       } else {
-        enter(next.value, frame.scope);
+        enter(next.value, frame.scope, frame.dialect);
       }
     }
 
@@ -251,6 +322,7 @@ export function schemaResources(
     );
 
   return {
+    schemaNode,
     indexSchemaPositions,
     documentScope,
     scopeId,
