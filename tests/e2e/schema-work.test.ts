@@ -85,6 +85,7 @@ describe("recursive validation work", () => {
             // A new public parse starts cold, with no reuse budget left.
             assert.equal(RepeatedSchema.safeParse([1]).success, true);
             assert.deepEqual(RepeatedSchema.safeParse([1, 1]).error.issues, limit("number of reused results"));
+            assert.deepEqual(RepeatedSchema.safeParse(full).error.issues, limit("number of input fields"));
           });
           assert.equal(RepeatedSchema.safeParse([1, 1]).success, true);
 
@@ -180,6 +181,50 @@ describe("recursive validation work", () => {
     );
   });
 
+  it.each([false, true])(
+    "keeps validated getters and key presence without reading extras (int64 %s)",
+    async (int64) => {
+      const { directory } = await client({
+        Person: {
+          type: "object",
+          properties: { name: { type: "string" }, row: ref("Row") },
+          required: ["name"],
+          dependentRequired: { name: ["extra"] },
+        },
+        Row: { type: "object", properties: { value: { type: "integer" } } },
+        ...(int64 && { Unused: { type: "integer", format: "int64" } }),
+      });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+          import { PersonSchema } from "./index.ts";
+          const row = {value: 1};
+          const source = {
+            row,
+            get name() {
+              row.value = "invalid";
+              return "Ada";
+            },
+            get extra() { throw new Error("unexpected read"); },
+            other: "kept",
+          };
+          const parsed = PersonSchema.parse(source);
+          assert.deepEqual(parsed, {row:{value:1}, name:"Ada", extra:undefined, other:"kept"});
+          assert.equal(PersonSchema.safeParse(parsed).success, true);
+          assert.equal(Object.getOwnPropertyDescriptor(parsed,"extra").get, undefined);
+          assert.throws(() => source.extra, /unexpected read/);
+          assert.equal(PersonSchema.safeParse({name:"Ada"}).success, false);
+          const inherited = {__proto__: source, extra: true};
+          assert.equal(PersonSchema.safeParse(inherited).success, false);
+        `
+      );
+
+      expect(stdout).toBe("");
+    }
+  );
+
   it(
     "bounds scalar reuse separately and observes fresh inputs",
     { timeout: 30_000 },
@@ -237,7 +282,11 @@ describe("recursive validation work", () => {
               return ++reads === 1 ? 1 : 5;
             },
           };
-          assert.deepEqual(paths([changing, changing]), [[1, "value"]]);
+          const parsed = RowsSchema.parse([changing, changing]);
+          assert.equal(parsed[0], parsed[1]);
+          assert.deepEqual(parsed, [{value: 1}, {value: 1}]);
+          assert.equal(reads, 1);
+          assert.deepEqual(paths([changing, changing]), [[0, "value"], [1, "value"]]);
           assert.equal(reads, 2);
         `
       );

@@ -325,6 +325,7 @@ const validationLimit = Symbol("Validation limit");
 let activeDepth = 0;
 let checks = 0;
 let reuses = 0;
+let snapshotFields = 0;
 let activeOffsets: ReadonlyMap<z.ZodMiniType, number> | undefined;
 
 type Scalar = null | boolean | string | number | bigint;
@@ -1062,6 +1063,8 @@ export function unevaluatedProperties(
   });
 }
 
+const accessorInputs = new WeakSet<object>();
+
 // Zod strips undeclared fields. Apply only the int64 conversions it selected.
 function decodedData(
   data: DecodedBody["data"],
@@ -1129,16 +1132,24 @@ function decodedData(
       return isRecord(projection) ? projection : undefined;
     });
 
+    const deferred = accessorInputs.has(data);
+
     return Object.fromEntries(
-      Object.entries(data).map(([key, item]) => [
-        key,
-        decodedData(
-          item,
-          objects.map((object) => ownValue(object, key)),
-          conflicts,
-          depth + 1
-        ),
-      ])
+      Object.keys(data).map((key) => {
+        if (deferred && Object.getOwnPropertyDescriptor(data, key)?.get) {
+          return [key, undefined];
+        }
+
+        return [
+          key,
+          decodedData(
+            ownValue(data, key),
+            objects.map((object) => ownValue(object, key)),
+            conflicts,
+            depth + 1
+          ),
+        ];
+      })
     );
   }
 
@@ -1390,56 +1401,105 @@ function validationCost(depth: number, cachedValidator: z.ZodMiniType | null) {
   );
 }
 
-// Snapshot each field on first use. Open objects can have undeclared getters
-// that validation should never invoke. Share reads across aliases and branches.
-function modelInput(
+function parseModel(
+  schema: z.ZodMiniType,
   value: DecodedBody["data"],
-  snapshots: WeakMap<object, object>
-): DecodedBody["data"] {
-  if (!isContainer(value) || value instanceof Blob) {
-    return value;
-  }
+  context: z.core.ParsePayload
+) {
+  const copies = new WeakMap<object, object>();
+  const accessors: [object, string][] = [];
+  let changed = false;
 
-  const previous = snapshots.get(value);
+  function read(source: DecodedBody["data"], depth = 0): DecodedBody["data"] {
+    if (!isContainer(source) || source instanceof Blob) {
+      return source;
+    }
 
-  if (previous) {
-    return previous;
-  }
+    const previous = copies.get(source);
 
-  const copy = Array.isArray(value) ? [] : {};
+    if (previous) {
+      return previous;
+    }
 
-  if (Array.isArray(value)) {
-    Reflect.set(copy, "length", value.length);
-  }
+    checkValidation(depth, 0);
+    const keys = Object.keys(source);
+    // Input inspection covers both fresh checks and scalar reuse.
+    snapshotFields += keys.length;
 
-  snapshots.set(value, copy);
-  const keys = Object.keys(value);
-  checkValidation(activeDepth, keys.length);
+    if (snapshotFields > 2_000_000) {
+      throw new TypeError(
+        "Validation exceeds the maximum number of input fields.",
+        {
+          cause: validationLimit,
+        }
+      );
+    }
 
-  for (const key of keys) {
-    const set = (item: DecodedBody["data"]) => {
+    const array = Array.isArray(source);
+    const copy = array ? [] : {};
+
+    if (array) {
+      Reflect.set(copy, "length", source.length);
+    }
+
+    copies.set(source, copy);
+    changed ||=
+      Object.getPrototypeOf(source) !==
+        (array ? Array.prototype : Object.prototype) ||
+      Object.getOwnPropertyNames(source).length !== keys.length + Number(array);
+
+    function set(key: string, item: DecodedBody["data"]) {
       Object.defineProperty(copy, key, {
         configurable: true,
         enumerable: true,
         writable: true,
         value: item,
       });
-    };
+    }
 
-    Object.defineProperty(copy, key, {
-      configurable: true,
-      enumerable: true,
-      get() {
-        const item = modelInput(ownValue(value, key), snapshots);
-        set(item);
+    for (const key of keys) {
+      const field: { value?: unknown } | undefined =
+        Object.getOwnPropertyDescriptor(source, key);
 
-        return item;
-      },
-      set,
-    });
+      if (field && "value" in field) {
+        set(key, read(field.value, depth + 1));
+        continue;
+      }
+
+      changed = true;
+      accessorInputs.add(copy);
+      accessors.push([copy, key]);
+      Object.defineProperty(copy, key, {
+        configurable: true,
+        enumerable: true,
+        get() {
+          const item = read(ownValue(source, key), depth + 1);
+          set(key, item);
+
+          return item;
+        },
+      });
+    }
+
+    return copy;
   }
 
-  return copy;
+  const snapshot = read(value);
+  const input = changed ? snapshot : value;
+  const parsed = parseValue(schema, input, context);
+
+  if (context.issues.length) {
+    return z.NEVER;
+  }
+
+  // An unread accessor can still contribute to required or dependent keys.
+  for (const [copy, key] of accessors) {
+    if (Object.getOwnPropertyDescriptor(copy, key)?.get) {
+      Object.defineProperty(copy, key, { writable: true });
+    }
+  }
+
+  return decodedData(input, [parsed]);
 }
 
 /** @public */
@@ -1458,6 +1518,7 @@ export function boundedSchema(
     if (root) {
       checks = 0;
       reuses = 0;
+      snapshotFields = 0;
     }
 
     const parent = activeOffsets;
@@ -1482,16 +1543,16 @@ export function boundedSchema(
       }
 
       checkValidation(activeDepth);
+
+      if (publicModel) {
+        return parseModel(schema, value, context);
+      }
+
       const start = checks;
-      const input = publicModel ? modelInput(value, new WeakMap()) : value;
-      const parsed = parseValue(schema, input, context);
+      const parsed = parseValue(schema, value, context);
 
       if (context.issues.length) {
         return z.NEVER;
-      }
-
-      if (publicModel) {
-        return decodedData(input, [parsed]);
       }
 
       if (scalar && checks > start && isScalar(parsed)) {
