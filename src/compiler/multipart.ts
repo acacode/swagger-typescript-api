@@ -742,12 +742,22 @@ function projectFiles(wire: FormWire, values: NodeRef[], layers: Layer[]) {
   }
 }
 
-// Keep projection identities independent of traversal order. A cycle
-// through a reference reuses a scope already visited in this walk.
-function projectionKeys(wires: Map<Media, FormWire>, typed: Set<string>) {
-  const queue = new Set(wires.values());
+// A cycle through a reference reuses a scope already visited in this walk.
+function* allWires(roots: Iterable<FormWire>) {
+  const queue = new Set(roots);
 
   for (const wire of queue) {
+    yield wire;
+
+    for (const child of wire.children.values()) {
+      queue.add(child);
+    }
+  }
+}
+
+// Keep projection identities independent of traversal order.
+function projectionKeys(wires: Map<Media, FormWire>, typed: Set<string>) {
+  for (const wire of allWires(wires.values())) {
     const files = [...wire.binary].filter((id) => typed.has(id)).toSorted();
 
     if (files.length || wire.inherited.length || wire.defaults) {
@@ -756,10 +766,6 @@ function projectionKeys(wires: Map<Media, FormWire>, typed: Set<string>) {
         wire.inherited.toSorted(),
         wire.defaults,
       ]);
-    }
-
-    for (const child of wire.children.values()) {
-      queue.add(child);
     }
   }
 }
@@ -1210,7 +1216,36 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       }
     }
 
-    function position(index: number): Part {
+    const projections = new Map<string, string>();
+
+    function checkProjection(roots: NodeRef[], kind: Part["kind"]) {
+      for (const root of roots) {
+        const child =
+          kind === "multipart" ? wire.children.get(root.id) : undefined;
+
+        const files = kind === "binary" ? [root.id] : [];
+
+        if (child && child !== wire) {
+          for (const nested of allWires([child])) {
+            files.push(...nested.binary);
+          }
+        }
+
+        const key = JSON.stringify(files.toSorted());
+        const prior = projections.get(root.id);
+
+        if (prior !== undefined && prior !== key) {
+          invalid(
+            root,
+            "A shared item schema has incompatible binary fields. Use separate schemas under prefixItems."
+          );
+        }
+
+        projections.set(root.id, key);
+      }
+    }
+
+    function positionSchemas(index: number) {
       const values: NodeRef[] = [];
 
       for (const { node, schema } of layers) {
@@ -1224,9 +1259,20 @@ export function translateMultipart({ graph, operations }: ApiModel) {
         }
       }
 
-      if (media.itemSchema) {
+      // An empty itemSchema adds no constraint to a declared position.
+      // Projecting it as binary in the tail would narrow every prefix item.
+      if (
+        media.itemSchema &&
+        (!values.length || !acceptsAll(media.itemSchema.value))
+      ) {
         values.push(media.itemSchema);
       }
+
+      return values;
+    }
+
+    function position(index: number): Part {
+      const values = positionSchemas(index);
 
       const source =
         index < prefixes.length
@@ -1253,12 +1299,24 @@ export function translateMultipart({ graph, operations }: ApiModel) {
           ...declarations,
         ]);
 
+        checkProjection(roots, part.kind);
+
         return { ...part, ...metadata, ...(name !== undefined && { name }) };
       }
 
       const items = form ? fieldLayers(graph, roots) : declarations;
       const type = partType(graph, items, options);
       const kind = representation(graph, items, type, source);
+
+      checkProjection(roots, kind);
+
+      if (kind === "json" && options && "style" in options) {
+        const [key = "style"] = Object.keys(options.style);
+        invalid(
+          graph.child(source, key),
+          "A styled object or array cannot occupy one form-data position."
+        );
+      }
 
       if (kind === "binary") {
         projectFiles(wire, roots, [...layers, ...declarations, ...items]);
