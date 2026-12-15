@@ -42,7 +42,7 @@ const gallery = {
   itemEncoding: { contentType: "application/json" },
 };
 
-function source(media: JsonValue, type = mixed) {
+function source(media: JsonValue, type = mixed, { responseOnly = false } = {}) {
   const content = { [type]: { $ref: "#/components/mediaTypes/Message" } };
 
   return doc({
@@ -62,7 +62,7 @@ function source(media: JsonValue, type = mixed) {
       "/mail": {
         post: {
           operationId: "exchange",
-          requestBody: { content },
+          ...(!responseOnly && { requestBody: { content } }),
           responses: { "2XX": { description: "Received", content } },
         },
       },
@@ -75,9 +75,15 @@ type Exchange<Data> = (
   call?: CallOptions
 ) => Promise<HttpCase<"2XX", number, Decoded<string, Data>>>;
 
-async function client<Data = unknown>(media: JsonValue, type = mixed) {
+async function client<Data = unknown>(
+  media: JsonValue,
+  type = mixed,
+  options?: { responseOnly?: boolean }
+) {
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source: source(media, type) }), { directory });
+  await writeFiles(await pets({ source: source(media, type, options) }), {
+    directory,
+  });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => {
@@ -373,6 +379,65 @@ describe("Multipart sequences", () => {
     });
   });
 
+  it("checks the framed byte budget for complete messages in both directions", async () => {
+    const { exchange, respond, authorize, fetch } = await client({
+      schema: { type: "array", items: {} },
+    });
+
+    const payload = new Blob([new Uint8Array(16 * 1024 * 1024)]);
+    await expect(exchange({ body: [payload] })).rejects.toThrow(RangeError);
+    expect(authorize).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    respond(message("inner", frame("application/octet-stream", payload)));
+    await expect(exchange({})).resolves.toMatchObject({
+      body: {
+        kind: "invalid",
+        cause: { message: "Response sequence exceeds its size limit" },
+      },
+    });
+  });
+
+  it("preserves binary media parameters or rejects values that Blob would change", async () => {
+    const { exchange, respond } = await client({
+      schema: { type: "array", items: {} },
+      itemEncoding: { contentType: "image/*" },
+    });
+
+    respond(message("inner", frame("image/png; profile=One", "data")));
+    await expect(exchange({})).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+    respond(
+      message("inner", frame("image/png; profile=one; charset=UTF-8", "data"))
+    );
+    await expect(exchange({})).resolves.toMatchObject({
+      body: {
+        kind: "decoded",
+        data: [{ type: "image/png; profile=one; charset=utf-8" }],
+      },
+    });
+  });
+
+  it("applies an unconstrained itemSchema without narrowing a typed prefix to a Blob", async () => {
+    const { exchange, respond } = await client({
+      schema: { type: "array", prefixItems: [text], items: {} },
+      itemSchema: {},
+    });
+
+    respond(
+      message(
+        "inner",
+        frame("text/plain", "title"),
+        frame("application/octet-stream", "data")
+      )
+    );
+    await expect(
+      exchange({ body: ["title", new Blob(["data"])] })
+    ).resolves.toMatchObject({
+      body: { kind: "decoded", data: ["title", expect.any(Blob)] },
+    });
+  });
+
   it("validates MIME framing and part types independently of the schema", async () => {
     const { exchange, respond } = await client({ schema: series });
     const valid = "--inner\r\nContent-Type: text/plain\r\n\r\n1\r\n--inner--";
@@ -449,6 +514,35 @@ describe("Positional encoding", () => {
       .run();
   });
 
+  it("diagnoses a structured form style that cannot occupy a single position", async () => {
+    const pair = {
+      type: "object",
+      properties: { tags: { type: "array", items: text } },
+    };
+
+    const result = await generateApi({
+      source: source(
+        {
+          schema: { type: "array", items: pair },
+          itemEncoding: { explode: true },
+        },
+        form
+      ),
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "INPUT_MULTIPART",
+          source: {
+            pointer: "/components/mediaTypes/Message/itemEncoding/explode",
+          },
+        },
+      ],
+    });
+  });
+
   it("retains repeated names in ordered form data", async () => {
     const pair = { type: "object", properties: { tag: text } };
 
@@ -508,6 +602,49 @@ const pairParts = [
 ];
 
 describe("Nested multipart messages", () => {
+  it("rejects incompatible projections of one shared schema", async () => {
+    const result = await generateApi({
+      source: source({
+        schema: { type: "array", items: pairSchema },
+        prefixEncoding: [{}, pairEncoding],
+      }),
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "INPUT_MULTIPART",
+          source: { pointer: "/components/mediaTypes/Message/schema/items" },
+          message:
+            "A shared item schema has incompatible binary fields. Use separate schemas under prefixItems.",
+        },
+      ],
+    });
+  });
+
+  it("shares a schema between nested and JSON arrays of text", async () => {
+    const { exchange, respond } = await client({
+      schema: { type: "array", items: { type: "array", items: text } },
+      prefixEncoding: [{}, { contentType: mixed }],
+    });
+
+    respond(
+      message(
+        "inner",
+        frame("application/json", '["first"]'),
+        frame(
+          "multipart/mixed; boundary=sub",
+          message("sub", frame("text/plain", "second"))
+        )
+      )
+    );
+    const body = [["first"], ["second"]];
+    await expect(exchange({ body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+  });
+
   it("keeps an array as JSON unless its position selects a nested encoding", async () => {
     const media = {
       schema: {
@@ -730,6 +867,63 @@ const attached = {
 };
 
 describe("Ordered MIME headers", () => {
+  it("streams byte ranges with a required Content-Range and no whole schema", async () => {
+    const media = {
+      itemSchema: { $comment: "A single range of bytes from a video" },
+      itemEncoding: {
+        contentType: "video/mp4",
+        headers: {
+          "Content-Range": {
+            required: true,
+            schema: { type: "string", pattern: "^bytes [0-9]+-[0-9]+/[0-9]+$" },
+          },
+        },
+      },
+    };
+
+    const type = "multipart/byteranges";
+    const options = { responseOnly: true };
+
+    const { exchange, respond } = await client<AsyncIterable<Blob>>(
+      media,
+      type,
+      options
+    );
+
+    const range = frame(
+      "video/mp4",
+      Uint8Array.of(0x80, 0xff),
+      "Content-Range: bytes 2-3/6\r\n"
+    );
+
+    for (const header of ["", "Content-Range: malformed\r\n"]) {
+      respond(message("inner", range, frame("video/mp4", "x", header)));
+      const reader = iterator(await exchange({}));
+      const first = await reader.next();
+      const value: unknown = first.value;
+      assert.instanceOf(value, Blob);
+      await expect(value.arrayBuffer()).resolves.toStrictEqual(
+        Uint8Array.of(0x80, 0xff).buffer
+      );
+      await expect(reader.next()).rejects.toThrow(
+        header ? /pattern/u : /Missing multipart header/u
+      );
+    }
+
+    const result = await pets({ source: source(media, type, options) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        declare const result: api.ExchangeResult;
+        if (result.body.kind === "decoded") {
+          const ranges: AsyncIterable<Blob> = result.body.data;
+        }
+      `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
   it("writes fixed headers and verifies required and forbidden headers when decoding", async () => {
     const { exchange, fetch, respond } = await client(
       attached,
