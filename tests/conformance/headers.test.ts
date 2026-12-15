@@ -181,10 +181,14 @@ async function record(
   }
 }
 
-describe.each(schemaVersions)("Header values with %s", (modern) => {
+describe("Header values", () => {
   it("preserves the complete expansion or rejects it before authorisation", async () => {
     const trace: Observation[] = [{ action: "init", args: [], state: initial }];
-    await record(modern, openapi, trace);
+
+    for (const version of schemaVersions) {
+      await record(version, openapi, trace);
+    }
+
     await record("3.0.4", openapi, trace);
     await record("2.0", swagger, trace);
     await expect(checkAllTransitions("headers", trace)).resolves.toBe(240);

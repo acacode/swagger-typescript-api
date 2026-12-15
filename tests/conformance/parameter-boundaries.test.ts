@@ -210,7 +210,9 @@ describe("generated parameter boundaries", () => {
     ["deepObject", "3.1.2"],
     ["deepObject", "3.2.1"],
     ["pipeDelimited", "3.1.2"],
+    ["pipeDelimited", "3.2.1"],
     ["spaceDelimited", "3.1.2"],
+    ["spaceDelimited", "3.2.1"],
   ] as const)(
     "checks dynamic %s shapes before expanding query and form fields in %s",
     async (style, version) => {
@@ -235,17 +237,25 @@ describe("generated parameter boundaries", () => {
 
       const flat = `Expected flat ${style} values for v`;
 
-      async function check(v: JsonValue, hooks: string, multipart = flat) {
+      async function check(
+        v: JsonValue,
+        hooks: string,
+        multipart = flat,
+        formHooks = hooks
+      ) {
         const inputs = [
-          { args: { query: { v } }, reason: flat },
-          { args: { body: { v } }, reason: flat },
+          { args: { query: { v } }, reason: flat, hooks },
+          { args: { body: { v } }, reason: flat, hooks: formHooks },
         ];
 
         if (!Array.isArray(v)) {
-          inputs.push({ args: { body: { v } }, reason: multipart });
+          inputs.push({ args: { body: { v } }, reason: multipart, hooks });
         }
 
-        for (const [index, { args, reason }] of inputs.entries()) {
+        for (const [
+          index,
+          { args, reason, hooks: expected },
+        ] of inputs.entries()) {
           const inspect =
             reason === "Invalid request body"
               ? validationIssues(invalidType("object", "v"))
@@ -254,7 +264,7 @@ describe("generated parameter boundaries", () => {
           await expect(
             send(index, args, reason, inspect)
           ).resolves.toMatchObject({
-            hooks,
+            hooks: expected,
           });
         }
       }
@@ -262,11 +272,13 @@ describe("generated parameter boundaries", () => {
       // Only multipart has an object schema before style expansion.
       await check("x", "", "Invalid request body");
 
-      for (const v of [{ a: [1] }, { a: { b: 2 } }, [["a"]]]) {
-        await check(v, "");
-      }
+      await check({ a: [1] }, "");
+      await check({ a: { b: 2 } }, "");
 
-      await check(["a", "b"], style === "deepObject" ? "" : "authorize,fetch");
+      const sent = style === "deepObject" ? "" : "authorize,fetch";
+      const byItem = version === "3.2.1";
+      await check([["a"]], "", flat, byItem ? sent : "");
+      await check(["a", "b"], sent, flat, byItem ? "" : sent);
       await check({ a: 1, b: false }, "authorize,fetch");
     }
   );
