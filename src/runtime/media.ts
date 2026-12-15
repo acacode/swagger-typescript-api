@@ -43,7 +43,7 @@ export const octets = "application/octet-stream";
 
 // RFC 9110 §5.6.2 and §5.6.4. A quoted-pair can escape a quote or backslash.
 const mediaToken = /[\dA-Za-z!#$%&'*+.^_\u0060|~-]+/u.source;
-export const cookieName = new RegExp(`^${mediaToken}$`, "u");
+export const httpToken = new RegExp(`^${mediaToken}$`, "u");
 export const qdtext = /[\t !\u0023-\u005B\u005D-\u007E\u0080-\u00FF]/u.source;
 export const quotedPair = /\\[\t\u0020-\u007E\u0080-\u00FF]/u.source;
 const quotedValue = `"(?:${qdtext}|${quotedPair})*"`;
@@ -69,8 +69,23 @@ export function validMedia(header: string, mode: "request" | "range") {
   return !type.includes("*");
 }
 
-const mediaParameter =
-  /;\s*(?<key>[^=;\s]+)\s*=\s*(?<value>"(?:[^"\\]|\\.)*"|[^;]*)/gu;
+// MIME Sniffing §4.4 and Fetch §2.2 consume an open quoted string to EOF.
+// Strict callers check the HTTP or MIME grammar before using the result.
+const parameterValue = /"(?<quoted>(?:[^"\\]|\\.)*\\?)(?:"|$)|(?<bare>[^;]*)/su
+  .source;
+
+const responseParameter = new RegExp(
+  `;(?<key>[^=;]*)=(?:${parameterValue})`,
+  "gsu"
+);
+
+const partParameter = new RegExp(
+  `;(?<key>[^=;]*)=[ \\t]*(?:${parameterValue})`,
+  "gsu"
+);
+
+const trailingSpace = /(?<![\t\n\r ])[\t\n\r ]+$/u;
+const httpValue = /^[\t\u0020-\u007E\u0080-\u00FF]*$/u;
 
 export function headerParameters(
   header: string,
@@ -78,22 +93,30 @@ export function headerParameters(
 ) {
   const parameters = new Map<string, string>();
 
-  for (const [, key, raw] of header.matchAll(mediaParameter)) {
-    if (key === undefined || raw === undefined) {
-      continue;
+  const pattern = strict ? partParameter : responseParameter;
+  const input = header.replace(trailingSpace, "");
+
+  for (const [, key = "", quoted, bare = ""] of input.matchAll(pattern)) {
+    const token = strict ? key.trim() : key.replace(/^[\t\n\r ]+/u, "");
+    const name = token.toLowerCase();
+
+    const value =
+      quoted === undefined
+        ? bare.replace(trailingSpace, "")
+        : quoted.replaceAll(/\\(?<char>.)/gsu, "$<char>");
+
+    const valid =
+      (quoted !== undefined || value !== "") &&
+      httpToken.test(token) &&
+      httpValue.test(value);
+
+    if (parameters.has(name)) {
+      if (strict) {
+        throw new TypeError(`Duplicate ${strict} parameter ${name}`);
+      }
+    } else if (strict || valid) {
+      parameters.set(name, name === "charset" ? value.toLowerCase() : value);
     }
-
-    const name = key.toLowerCase();
-
-    if (strict && parameters.has(name)) {
-      throw new TypeError(`Duplicate ${strict} parameter ${name}`);
-    }
-
-    const value = raw.startsWith('"')
-      ? raw.slice(1, -1).replaceAll(/\\(?<char>.)/gu, "$<char>")
-      : raw.trim();
-
-    parameters.set(name, name === "charset" ? value.toLowerCase() : value);
   }
 
   return parameters;
