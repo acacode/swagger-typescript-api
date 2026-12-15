@@ -18,6 +18,12 @@ Use the [development setup](../README.md#development) first. Each check answers 
 
 The [composition observer](../tests/conformance/schema-composition.test.ts) covers every other key with `properties` and rejects unevaluated keys, so it can detect a missing annotation even when ordinary validation succeeds. The [alias observer](../tests/conformance/schema-aliases.test.ts) replays all 625 four-node maps as direct references and single-member `allOf` declarations. Both run against clients generated from OpenAPI 3.1 and 3.2.
 
+## Compare independent validators
+
+`mise run differential` runs the [recursive Hegel property](../tests/property/schema-differential.test.ts) with Ajv and jsonschema-rs. The first run downloads the pinned Python package through uv. The [validator](schema/validate.py) resolves schemas offline. The property nests keywords up to four levels deep and checks a recursive object against the original and reordered `allOf` branches. It also reverses the order of the input values to expose state left behind by a previous parse.
+
+An implementation can disagree with the standard. For example, Ajv 8.20 can retain evaluated keys from a failed `anyOf` branch. The [annotation rule](https://json-schema.org/draft/2020-12/json-schema-core#section-7.7.1.2) requires discarding them. The regression uses an explicit expected result and also checks it with jsonschema-rs. The comparison excludes format assertions, binary data, integer conversions and engine-specific regular expressions.
+
 ## Interpret the limits
 
 The proofs quantify over the stated mathematical models. The links to the TypeScript implementation are executable tests on concrete inputs. A new keyword, model transition or lowering rule needs an independent observation. Include a case where removing just that rule changes the result. An absent witness needs its own explanation. A mutation that fails to evaluate is an error even when all its defined results agree.
