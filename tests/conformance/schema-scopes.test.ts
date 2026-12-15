@@ -121,7 +121,7 @@ describe.each(schemaVersions)("OpenAPI %s dynamic scope", (openapi) => {
 
         expect(
           observed,
-          `${root} recursive markers: ${JSON.stringify(observed.node)}, expected ${node}`
+          `${root} selected ${JSON.stringify(observed)}`
         ).toStrictEqual({
           a: [a],
           b: [b],
