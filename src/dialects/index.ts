@@ -294,7 +294,11 @@ const operationsFor = (
       report
     );
 
-    const error = pathBindingError(normalised, request.parameters);
+    const error = pathBindingError(
+      graph.dialect,
+      normalised,
+      request.parameters
+    );
 
     if (error !== null) {
       throw new GenerationError("INPUT_PARAMETER", error, operation.location);
