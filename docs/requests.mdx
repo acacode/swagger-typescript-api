@@ -181,6 +181,8 @@ Omit optional fields with `undefined`. The empty string sends an empty text part
 
 Fetch converts lone CR and LF characters in field names and text parts to CRLF. With `maxLength: 3`, the client rejects `"a\nb"` before authorisation because `"a\r\nb"` has four characters. File contents and strings inside JSON parts keep their line breaks.
 
+Keep control characters out of field names and filenames. A horizontal tab is allowed. Fetch escapes line breaks and quotes in filenames. An odd number of trailing backslashes would leave a quoted parameter open, so the client rejects such names in native forms. Field names in ordered and nested forms must contain neither line breaks nor lone surrogates.
+
 The client checks `propertyNames` on the supplied keys and again after conversion. This includes keys sent as separate fields, keys in `deepObject` brackets and keys packed into a text part. A quote counts as one character even though the multipart header spells it `%22`. The client rejects names that collide during conversion or header escaping.
 
 For a field that accepts either a string or an integer, set `contentType: application/json` to preserve the choice. An array of these values sends one JSON part per item. In OpenAPI 3.1 and 3.2, `const` and `enum` can constrain the value even when `type` is absent. For example, a field with `const: "draft"` takes the string `"draft"`.
@@ -220,7 +222,7 @@ Set `multipart/mixed: { $ref: "#/components/mediaTypes/Gallery" }` under the ope
 await client.files.upload({ body: [{ title: "Cover" }, front, back] });
 ```
 
-`prefixEncoding` sets the encoding at each listed position. `itemEncoding` applies to the rest. Extra prefix entries have no effect on shorter arrays. Use `minItems` to require a part. For ordered `multipart/form-data`, each item must be an object with one declared property, which supplies the field name.
+`prefixEncoding` sets the encoding at each listed position. `itemEncoding` applies to the rest. Extra prefix entries have no effect on shorter arrays. Use `minItems` to require a part. For ordered `multipart/form-data`, each item must be an object with one declared property, which supplies the field name. Declare this media type explicitly. A range such as `multipart/*` cannot supply names for ordered parts.
 
 To nest a message, set the part's `contentType` to a concrete multipart type. Put `encoding` for named fields or `prefixEncoding` and `itemEncoding` for ordered parts inside that same entry. The client creates a separate boundary for each message and allows eight levels of nesting. A shared item schema that needs different binary fields at different positions must be split into separate `prefixItems`.
 
@@ -271,7 +273,7 @@ If parameters or credentials set cookies, provide `applyCookies(url, cookies, he
 
 In OpenAPI 3.2, a cookie declaration gives `applyCookies` a fourth argument with the complete header value in wire order, such as `colour=blue; colour=black`. In environments that allow a `Cookie` header, set it with `headers.set("Cookie", value)` when the argument is present. Browser cookie policy still applies.
 
-Use [`style: cookie`](https://spec.openapis.org/oas/v3.2.1.html#appendix-d-serializing-headers-and-cookies) for values already escaped for cookies. The client checks their characters and preserves existing escapes. The default `form` style percent-encodes values. OpenAPI 3.2 permits `allowReserved` for paths and form-style cookies as well as queries. Omit `explode` for cookies. Both styles reject `explode: false`.
+Use [`style: cookie`](https://spec.openapis.org/oas/v3.2.1.html#appendix-d-serializing-headers-and-cookies) for values already escaped for cookies. The client preserves existing escapes and one pair of surrounding double quotes. The [cookie grammar](https://www.rfc-editor.org/rfc/rfc6265.html#section-4.1.1) excludes spaces, commas and semicolons even inside quotes. The default `form` style percent-encodes values. OpenAPI 3.2 permits `allowReserved` for paths and form-style cookies as well as queries. Omit `explode` for cookies. Both styles reject `explode: false`.
 
 For earlier dialects the handler receives the original values and controls quoting and encoding.
 
