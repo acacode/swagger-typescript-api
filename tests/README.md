@@ -76,6 +76,12 @@ The models below cover [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#par
 | [Binary values](../spec/binary.spock) | 320 | [Raw uploads](conformance/binary.test.ts) require a file even without a size limit. Check request and reply octet limits on whole bodies, single files and either position in a pair, including equivalent bounds under references, negation and conditional schemas. |
 | [Multipart replies](../spec/replies.spock) | 702 | [Six statuses across four response branches](conformance/replies.test.ts) each receive 117 distinct messages. Vary legal headers across absent, single and repeated values. Isolate malformed inputs on a valid singleton. Check 21 failure causes and preserve the HTTP status and headers. |
 
+### Array annotations
+
+| Model | Inputs | What the observer checks |
+| --- | --: | --- |
+| [Evaluated indices](../spec/indices.spock) | 240 | [Four generated operations](conformance/indices.test.ts) expose the indices left for `unevaluatedItems` after `anyOf`, `prefixItems`, `items` and bounded `contains`. Reuse an array of up to three elements, reverse the branches and compare both modern dialects. |
+
 ### Shared behaviour and OpenAPI 3.2
 
 Use the [OpenAPI 3.2.1 specification](https://spec.openapis.org/oas/v3.2.1.html) for the added features. The [document checks](property/dialect-documents.test.ts) validate examples against the published schemas and check semantic restrictions separately. For example, the structural schema allows `explode: false` on a cookie but the [parameter rules](https://spec.openapis.org/oas/v3.2.1.html#parameter-object) forbid it. Counts below exclude the reset between inputs.
