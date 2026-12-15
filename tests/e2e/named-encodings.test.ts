@@ -528,13 +528,13 @@ describe("OpenAPI 3.2 named form responses", () => {
     for (const raw of [
       "id=1&tags=%22a%22",
       "tags=%22a%22&tags=%22b%22",
-      valid.replace("id=1", "id=0"),
+      "id=0&tags=%22a%22&tags=%22b%22",
       `${valid}&id=2`,
       `${valid}&other=3`,
-      valid.replace("%22a%22", "true"),
-      valid.replace("%22a%22", "%5B"),
-      valid.replace("%22a%22", "%22bad%zz%22"),
-      valid.replace("%22a%22", "%22%FF%22"),
+      "id=1&tags=true&tags=%22b%22",
+      "id=1&tags=%5B&tags=%22b%22",
+      "id=1&tags=%22bad%zz%22&tags=%22b%22",
+      "id=1&tags=%22%FF%22&tags=%22b%22",
       new Blob([valid.slice(0, -3), Uint8Array.of(255), "%22"]),
     ]) {
       await expect(download(raw)).resolves.toMatchObject({
