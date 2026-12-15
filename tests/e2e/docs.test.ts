@@ -117,7 +117,7 @@ ${schema}
     expect(JSON.parse(stdout)).toStrictEqual([true, false, false, false]);
   });
 
-  it("sends the documented whole query and reads a parsed event", async () => {
+  it("groups the event stream by its parent tag and sends the whole query", async () => {
     const requests = await page("requests");
     const responses = await page("responses");
 
@@ -127,17 +127,33 @@ ${schema}
     );
 
     const events = snippet(responses, "yaml events");
+    const plugin = snippet(await page("plugins"), "ts by-parent.ts");
     const cwd = await temporaryClientDirectory();
+    await writeFile(
+      join(cwd, "swagger-typescript-api.config.ts"),
+      `
+${plugin}
+export default {
+  source: { kind: "file", path: "events.yaml" },
+  plugins: [byParent],
+};
+`
+    );
     await writeFile(
       join(cwd, "events.yaml"),
       `
 openapi: 3.2.1
 info: { title: Updates, version: "1" }
+tags:
+  - name: updates
+    kind: nav
+  - name: logs
+    parent: updates
 paths:
-  /updates:
+  /logs:
     get:
       operationId: watch
-      tags: [updates]
+      tags: [logs]
 ${query}
       responses:
         "200":
@@ -149,7 +165,7 @@ ${events}
 `
     );
 
-    await runCli(cwd, "generate", "-p", "events.yaml");
+    await runCli(cwd, "generate");
 
     const { stdout } = await runExample(
       cwd,
@@ -169,7 +185,7 @@ ${events}
     );
 
     expect(stdout.trim().split("\n")).toStrictEqual([
-      "https://example.test/updates?topic=red+fox",
+      "https://example.test/logs?topic=red+fox",
       '3 update {"id":1}',
     ]);
   });
