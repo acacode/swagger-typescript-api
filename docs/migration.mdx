@@ -75,7 +75,7 @@ If your API uses [cookie parameters](/requests#authenticate-requests), provide `
 
 - Check required properties across `allOf` branches. The type can come from one branch and the requirement from another.
 - Use `bigint` for [signed 64-bit integers](/requests#send-large-integers-and-dates). Keep dates and timestamps as strings.
-- Pass [multipart uploads](/requests#upload-files) as objects. Move files out of nested JSON objects and declare a separate file field or file array. Omit optional text values with `undefined`.
+- Pass [named multipart fields](/requests#upload-files) as an object and [ordered parts](/requests#send-ordered-parts) as an array. Move files out of nested JSON objects and declare a separate file field or file array. Omit optional text values with `undefined`.
 - Install the optional [multipart response parser](/responses#read-multipart-responses) if your API declares typed multipart responses.
 - Read [server-sent events](/responses#read-server-sent-events) with `for await` and handle errors during iteration.
 

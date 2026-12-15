@@ -117,9 +117,9 @@ For OpenAPI 3.2 [sequential media](/responses#read-a-sequence), pass an array as
 
 For a raw upload such as `image/png`, pass a `Blob` as the body. A media range without a schema accepts a `Blob` of already encoded bytes. Use `new Blob()` for an empty file. Raw bytes have no representation for `null`, even when the schema allows it.
 
-For [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data), the client expects a `Blob` for `image/png` even if you omit the schema or use `schema: {}`. In OpenAPI 3.0, use `type: string` with `format: binary`. For raw binary data, `maxLength` limits the number of bytes per file. The client checks each file before authorisation.
+In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data) and 3.2, the client expects a `Blob` for `image/png` even if you omit the schema or use `schema: {}`. In OpenAPI 3.0, use `type: string` with `format: binary`. For raw binary data, `maxLength` limits the number of bytes per file. The client checks each file before authorisation.
 
-Pass a plain object for `multipart/form-data`. Use `File` to supply a filename or `Blob` for raw bytes. Fetch sets the multipart boundary. The client preserves other media type parameters and rejects a caller-supplied boundary. A prebuilt `FormData` cannot preserve the original types for validation.
+Pass a plain object for named `multipart/form-data` fields or an [array for ordered parts](#send-ordered-parts). Use `File` to supply a filename or `Blob` for raw bytes. Fetch sets the boundary for a named form. The client preserves other media type parameters and rejects a caller-supplied boundary. A prebuilt `FormData` cannot preserve the original types for validation.
 
 For example, this OpenAPI 3.1 request accepts several PNG files and a JSON object.
 
@@ -158,9 +158,9 @@ Declare files as separate fields. JSON cannot contain a `Blob`. To embed bytes i
 | --- | --- | --- |
 | [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object) | `in: formData` with `type: file` | `collectionFormat` defaults to `csv`. Use `multi` for repeated names. |
 | [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.4.html#encoding-object) | `type: string` with `format: binary` | One part per item under the same name |
-| [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#encoding-object) | Omit `type`, as in `items: {}` above | Repeated names by default. Explicit `style`, `explode` or `allowReserved` selects query-style serialisation without percent-encoding. |
+| [OpenAPI 3.1 and 3.2](https://spec.openapis.org/oas/v3.2.1.html#encoding-object) | Omit `type`, as in `items: {}` above | Repeated names by default. Explicit `style`, `explode` or `allowReserved` selects query-style serialisation without percent-encoding. |
 
-In OpenAPI 3.1 a `string` stays text even when it has a `contentMediaType`. Set `encoding.<field>.contentType` to specify a part's media type. For a range such as `image/*` or a list such as `image/png, image/jpeg`, supply a matching `Blob.type`. Use UTF-8 for text and JSON. Fetch sets each part's headers. Custom part headers and transfer encodings are unsupported.
+In OpenAPI 3.1 and 3.2 a `string` stays text even when it has a `contentMediaType`. Set `encoding.<field>.contentType` to specify a part's media type. For a range such as `image/*` or a list such as `image/png, image/jpeg`, supply a matching `Blob.type`. Use UTF-8 for text and JSON. Fetch sets each form part's headers. Custom form headers and transfer encodings are unsupported.
 
 `Blob` lowercases the entire media type, including parameter values. Given `image/png;note=Hi, image/gif`, choose `image/gif`. The client rejects `image/png;note=hi` before authorisation because `note` is case-sensitive.
 
@@ -170,15 +170,48 @@ Fetch converts lone CR and LF characters in field names and text parts to CRLF. 
 
 The client checks `propertyNames` on the supplied keys and again after conversion. This includes keys sent as separate fields, keys in `deepObject` brackets and keys packed into a text part. A quote counts as one character even though the multipart header spells it `%22`. The client rejects names that collide during conversion or header escaping.
 
-For a field that accepts either a string or an integer, set `contentType: application/json` to preserve the choice. An array of these values sends one JSON part per item. In OpenAPI 3.1, `const` and `enum` can constrain the value even when `type` is absent. For example, a field with `const: "draft"` takes the string `"draft"`.
+For a field that accepts either a string or an integer, set `contentType: application/json` to preserve the choice. An array of these values sends one JSON part per item. In OpenAPI 3.1 and 3.2, `const` and `enum` can constrain the value even when `type` is absent. For example, a field with `const: "draft"` takes the string `"draft"`.
 
-In OpenAPI 3.1, separate branches of the form schema can declare the same name differently. For example, if the selected branch declares `x` as an array of integers, `[1, 2]` sends two parts named `x`. If another branch declares `x` as an object, it sends one JSON part. An explicit JSON `contentType` applies to each part. A rule in `unevaluatedProperties` applies only to names left over after the successful branches have evaluated their fields.
+In OpenAPI 3.1 and 3.2, separate branches of the form schema can declare the same name differently. For example, if the selected branch declares `x` as an array of integers, `[1, 2]` sends two parts named `x`. If another branch declares `x` as an object, it sends one JSON part. An explicit JSON `contentType` applies to each part. A rule in `unevaluatedProperties` applies only to names left over after the successful branches have evaluated their fields.
 
 If a field can be either a file or text, declare it in each branch. The client treats `properties: { x: {} }` on the outer form as a file declaration that applies to every branch. A branch that also requires `x` to be a string would conflict with that declaration.
 
 If serialisation selects a different branch or field name, the parts must still satisfy the applicable schema, media type and repetition rule. For example, two separate text parts cannot become a single comma-separated part. The client rejects incompatible changes before calling `authorize`.
 
 Within a single field schema, alternatives must agree on whether to repeat the part. For dynamic names, check every matching `patternProperties` rule. A field cannot be both a file and a number. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
+
+### Send ordered parts
+
+In OpenAPI 3.2, describe [ordered multipart content](https://spec.openapis.org/oas/v3.2.1.html#encoding-by-position) as an array. For example, this reusable media type sends one JSON object followed by one or more images.
+
+```yaml ordered
+components:
+  mediaTypes:
+    Gallery:
+      schema:
+        type: array
+        minItems: 2
+        prefixItems:
+          - type: object
+            required: [title]
+            properties:
+              title: { type: string }
+        items: {}
+      prefixEncoding: [{ contentType: application/json }]
+      itemEncoding: { contentType: image/png }
+```
+
+Set `multipart/mixed: { $ref: "#/components/mediaTypes/Gallery" }` under the operation's request `content`. For an operation called `upload` in the `files` group, pass the images in the order the server should receive them.
+
+```ts ordered.ts
+await client.files.upload({ body: [{ title: "Cover" }, front, back] });
+```
+
+`prefixEncoding` sets the encoding at each listed position. `itemEncoding` applies to the rest. Extra prefix entries have no effect on shorter arrays. Use `minItems` to require a part. For ordered `multipart/form-data`, each item must be an object with one declared property, which supplies the field name.
+
+To nest a message, set the part's `contentType` to a concrete multipart type. Put `encoding` for named fields or `prefixEncoding` and `itemEncoding` for ordered parts inside that same entry. The client creates a separate boundary for each message and allows eight levels of nesting. A shared item schema that needs different binary fields at different positions must be split into separate `prefixItems`.
+
+For parts outside form data, required `Content-*` headers need a fixed printable ASCII string, for example `schema: { const: "<cover>" }` for `Content-ID`. The client sets `Content-Type` from the encoding. Send between one and 100,000 parts. The entire ordered upload must fit within 16 MiB including framing.
 
 ## Send large integers and dates
 

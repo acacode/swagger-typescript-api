@@ -59,7 +59,7 @@ Within each match, the client prefers the declaration with the most matching par
 
 ## Read multipart responses
 
-If any operation declares a `multipart/form-data` response with an object schema, install the parser in the application that uses the client.
+If any operation returns typed form data or [ordered multipart content](/requests#send-ordered-parts), install the parser in the application that uses the client.
 
 ```sh
 npm install @remix-run/multipart-parser@^1.1.3
@@ -75,7 +75,13 @@ Use `text/*` or JSON for scalar fields and JSON for objects. A missing `Content-
 
 If the connection fails while the client reads a multipart body, the call rejects. A malformed boundary, duplicate MIME parameter, repeated scalar field or parser limit produces an `invalid` body. The [parser](https://github.com/remix-run/remix/tree/main/packages/multipart-parser) defaults to 2 MiB per part, 8 KiB per header block, 1,000 parts and 41 MiB of part content in total.
 
-Without a response schema, the client uses [Fetch](https://fetch.spec.whatwg.org/#dom-body-formdata) and returns `FormData`. Uploads and schema-free responses need no extra package.
+Without a schema or item schema for `multipart/form-data`, the client uses [Fetch](https://fetch.spec.whatwg.org/#dom-body-formdata) and returns `FormData`. This case and uploads need no extra package.
+
+### Read ordered parts
+
+In OpenAPI 3.2, `schema` on `multipart/mixed` describes the entire array. With `itemSchema` alone, the client returns an async iterable. For example, use `itemSchema: {}` and `itemEncoding: { contentType: image/png }` to read images as individual `Blob` values. If both schemas are present, the client checks every part and then the array. Use the response's own encoding fields to check part media types and required headers such as `Content-Range`.
+
+Ordered responses allow 16 MiB per part. Complete ordered messages are limited to 16 MiB including framing and 100,000 parts. With a streamed response, header, part and validation failures can occur after earlier items have been read. Catch them around the loop.
 
 ## Read a sequence
 
