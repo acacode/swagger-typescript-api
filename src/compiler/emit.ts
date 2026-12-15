@@ -437,7 +437,7 @@ function typeEmitter(
     if (remaining < 0) {
       throw new GenerationError(
         "SCHEMA_EXPANSION",
-        "A single declaration exceeds 65536 type expressions.",
+        "A schema projection exceeds 65536 type expressions, including any generated aliases.",
         node.location
       );
     }
