@@ -44,7 +44,7 @@ const documented = <T extends ts.Node>(node: T, text?: string): T => {
   );
 };
 
-const scalar = (value: string | number, int64 = false) => {
+export const scalarLiteral = (value: string | number, int64 = false) => {
   if (isString(value)) {
     return f.createStringLiteral(value);
   }
@@ -83,7 +83,7 @@ const literalType = (value: JsonValue, int64 = false): ts.TypeNode => {
   }
 
   return f.createLiteralTypeNode(
-    value === null ? f.createNull() : scalar(value, int64)
+    value === null ? f.createNull() : scalarLiteral(value, int64)
   );
 };
 
@@ -376,7 +376,7 @@ const enumDeclarations = (
     return documented(
       f.createPropertyAssignment(
         f.createIdentifier(name),
-        scalar(member.value, member.int64)
+        scalarLiteral(member.value, member.int64)
       ),
       member.description
     );
