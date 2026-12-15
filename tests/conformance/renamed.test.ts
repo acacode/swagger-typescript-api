@@ -46,10 +46,19 @@ const uploads = {
   PngLast: [first(octets), second(png)],
 };
 
-function examples() {
+type Version = "3.1.2" | "3.2.1";
+
+function examples(version: Version) {
   const texts = pairs.flatMap(([source, target]) =>
     [false, true].map((pair) => ({
-      sample: { Text: [pair, source, target] },
+      // In 3.2 form applies to each primitive, so explode: false still
+      // yields the model's ordinary pair of one plain part per item.
+      sample: {
+        Text:
+          version === "3.2.1" && pair && [source, target].includes("Joined")
+            ? [pair, "Default", "Exploded"]
+            : [pair, source, target],
+      },
       value: pair ? ["hi", "bye"] : "hi",
       items: { type: "string" },
       from: styles[source],
@@ -72,8 +81,8 @@ function examples() {
   return [...texts, ...files];
 }
 
-function cases(source: string, target: string) {
-  return examples().flatMap(({ sample, items, from, to, value }) =>
+function cases(source: string, target: string, version: Version) {
+  return examples(version).flatMap(({ sample, items, from, to, value }) =>
     [true, false].map((changed) => {
       const name = changed ? source : "stable";
       const field = Array.isArray(value) ? { type: "array", items } : items;
@@ -149,49 +158,60 @@ function observe({ headers, bytes }: MultipartPart, name: string) {
 
 const initial = { input: "None", sent: false, parts: [] };
 
-describe("OpenAPI 3.1.2 multipart declarations selected by name normalisation", () => {
+async function capture(
+  version: Version,
+  source: string,
+  target: string,
+  wire: string
+) {
+  const rows = cases(source, target, version);
+
+  const send = await transport(
+    version,
+    rows.map(({ operation }) => operation)
+  );
+
+  const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+
+  for (const [index, { input, name, body }] of rows.entries()) {
+    const { request, hooks } = await send(
+      index,
+      { body },
+      `Multipart representation changed for ${name}`
+    );
+
+    expect(hooks).toBe(request ? "authorize,fetch" : "");
+    const fields = request ? await parts(request) : [];
+
+    const state = {
+      input: { Some: input },
+      sent: request !== undefined,
+      parts: fields.map((part) => observe(part, input.changed ? wire : name)),
+    };
+
+    trace.push(
+      { action: "submit", args: [input], state },
+      { action: "reset", args: [], state: initial }
+    );
+  }
+
+  expect(trace).toHaveLength(121);
+
+  return trace;
+}
+
+describe("OpenAPI multipart declarations selected by name normalisation", () => {
   it.each([
     ["LF", "a\nb", "a\r\nb", "a%0D%0Ab"],
     ["surrogate", "a\uD800b", "a\uFFFDb", "a\uFFFDb"],
   ] as const)(
     "preserves all effective representations (%s)",
     async (_kind, source, target, wire) => {
-      const rows = cases(source, target);
-
-      const send = await transport(
-        "3.1.2",
-        rows.map(({ operation }) => operation)
-      );
-
-      const trace: Observation[] = [
-        { action: "init", args: [], state: initial },
-      ];
-
-      for (const [index, { input, name, body }] of rows.entries()) {
-        const { request, hooks } = await send(
-          index,
-          { body },
-          `Multipart representation changed for ${name}`
-        );
-
-        expect(hooks).toBe(request ? "authorize,fetch" : "");
-        const fields = request ? await parts(request) : [];
-
-        const state = {
-          input: { Some: input },
-          sent: request !== undefined,
-          parts: fields.map((part) =>
-            observe(part, input.changed ? wire : name)
-          ),
-        };
-
-        trace.push(
-          { action: "submit", args: [input], state },
-          { action: "reset", args: [], state: initial }
-        );
-      }
-
-      await expect(checkAllTransitions("renamed", trace)).resolves.toBe(120);
+      const legacy = await capture("3.1.2", source, target, wire);
+      const current = await capture("3.2.1", source, target, wire);
+      await expect(
+        checkAllTransitions("renamed", legacy, current)
+      ).resolves.toBe(120);
     }
   );
 });
