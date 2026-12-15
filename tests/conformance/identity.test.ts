@@ -112,7 +112,7 @@ const fields = new Map([
   ["/oauth2MetadataUrl", "Metadata"],
 ]);
 
-function invalid(diagnostics: readonly Sta.Diagnostic[]) {
+function invalid(diagnostics: Sta.Generation["diagnostics"]) {
   assert.lengthOf(diagnostics, 1);
   const [error] = diagnostics;
   assert.isDefined(error);

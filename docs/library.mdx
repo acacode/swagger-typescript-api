@@ -38,6 +38,8 @@ for (const file of result.files) {
 
 Both outcomes include `diagnostics`. On success, `files` contains relative paths and file contents. On failure, `ok` is `false` and `files` is absent. Cancelling generation with `access.signal` returns an `ABORTED` diagnostic.
 
+TypeScript infers each item in the loops above. For a separate helper, use `Sta.Generation["diagnostics"][number]` for one diagnostic or `Sta.Success["files"][number]` for one file.
+
 Set `client: false` for [standalone contracts](/cli#choose-the-output). Choose one source.
 
 | Input | Source |
