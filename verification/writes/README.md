@@ -36,7 +36,7 @@ For each of the 107 writes, at least one input allows both updates to finish. Wh
 The table counts mutations in the original cohort. A skipped site is unreachable in that call. An unchanged expression is reachable but has no defined local difference. A masked change differs locally and disappears in the final state. A partial change can fail during evaluation and takes precedence over the other categories.
 
 | Model | Skipped | Unchanged | Masked | Partial | What constrains the result |
-| --- | ---: | ---: | ---: | ---: | --- |
+| --- | --: | --: | --: | --: | --- |
 | [escaping](../../spec/escaping.spock) | 36 | 42 | 8 | 0 | Each call fixes the encoding mode. Some paths never reach a form branch. Ordinary escaping can ignore a changed reserved character test. The 312 inputs cover twelve character classes and an optional second character. |
 | [exchange](../../spec/exchange.spock) | 0 | 6 | 0 | 0 | Guards and resets prevent stale credentials, cookies, wire values and results. The five statuses range from 200 to 404. |
 | [replies](../../spec/replies.spock) | 0 | 1 | 0 | 0 | Each of the six statuses is at least 200, even across the 117 message variants. |
@@ -46,7 +46,7 @@ The table counts mutations in the original cohort. A skipped site is unreachable
 | [publication](../../spec/publication.spock) | 0 | 2 | 1 | 0 | There are two paths. The install branch handles the target before pruning. An absent file cannot conflict and copying its absent digest has no visible effect. |
 | [branches](../../spec/branches.spock) | 0 | 0 | 0 | 1 | A conditional field can be empty. Removing the length guard also makes a defined local difference on other inputs. |
 | [headers](../../spec/headers.spock) | 0 | 0 | 0 | 1 | An empty header field has no first byte. Forcing the non-empty branch can fail before producing a successor. |
-| Total | 36 | 54 | 15 | 2 | |
+| Total | 36 | 54 | 15 | 2 |  |
 
 ## Challenge the domain
 
