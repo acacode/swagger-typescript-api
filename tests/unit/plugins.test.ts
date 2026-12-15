@@ -199,7 +199,11 @@ describe("Plugin return values", () => {
   });
 
   it.each([
-    ["method", "connect", "Invalid operation path or method"],
+    [
+      "method",
+      "connect",
+      'OpenAPI 3.1 does not define the operation field "connect".',
+    ],
     ["tags", [null], "Invalid operation ID or tags"],
     ["parameters", null, "Invalid operation view"],
     ["path", "/pets/{other}", "Invalid parameter transformation"],
