@@ -1,6 +1,6 @@
 import type * as z from "zod/mini";
 
-import { cookieName } from "./media.ts";
+import { httpToken } from "./media.ts";
 import type {
   ClientOptions,
   OAuthFlow,
@@ -425,7 +425,7 @@ function cookiePair(key: string, value: string): CookiePair {
       : value;
 
   if (
-    !cookieName.test(key) ||
+    !httpToken.test(key) ||
     /[^\u0021\u0023-\u002B\u002D-\u003A\u003C-\u005B\u005D-\u007E]/u.test(inner)
   ) {
     throw new TypeError(`Cannot encode cookie parameter ${key}`);
