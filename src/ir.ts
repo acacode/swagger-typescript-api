@@ -12,7 +12,7 @@ import type {
   ParameterDescriptor,
   SecurityRequirement,
   SecurityScheme,
-} from "./runtime/fetch.ts";
+} from "./runtime/types.ts";
 
 export type JsonValue = JSONType;
 
@@ -101,4 +101,4 @@ export interface ApiModel {
   operations: Operation[];
 }
 
-export type { OperationDescriptor } from "./runtime/fetch.ts";
+export type { OperationDescriptor } from "./runtime/types.ts";

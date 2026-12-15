@@ -6,7 +6,8 @@ import { assert, describe, expect, it, vi } from "vitest";
 
 import { generateApi, writeFiles } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
-import type { ClientOptions, request } from "../../src/runtime/fetch.ts";
+import type { request } from "../../src/runtime/fetch.ts";
+import type { ClientOptions } from "../../src/runtime/types.ts";
 import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import type { ExpectedIssue, ValidationCheck } from "./issues.ts";

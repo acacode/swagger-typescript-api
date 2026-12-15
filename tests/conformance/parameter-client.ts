@@ -6,11 +6,8 @@ import { assert, expect, vi } from "vitest";
 import { generateApi, writeFiles } from "../../src/index.ts";
 import type { OperationView } from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import type {
-  ClientOptions,
-  Credentials,
-  request,
-} from "../../src/runtime/fetch.ts";
+import type { request } from "../../src/runtime/fetch.ts";
+import type { ClientOptions, Credentials } from "../../src/runtime/types.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import type { Observation } from "./trace.ts";

@@ -10,7 +10,7 @@ import type {
   ClientOptions,
   Decoded,
   HttpCase,
-} from "../../src/runtime/fetch.ts";
+} from "../../src/runtime/types.ts";
 import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { invalidType } from "./issues.ts";

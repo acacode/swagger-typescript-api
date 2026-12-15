@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Plugin } from "../../src/index.ts";
 import { writeFiles } from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
-import type { ClientOptions, HttpCase } from "../../src/runtime/fetch.ts";
+import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { contents, doc, petApi, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 

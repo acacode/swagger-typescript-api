@@ -15,7 +15,7 @@ import type {
 import type {
   ClientOptions,
   SecurityContext,
-} from "../../src/runtime/fetch.ts";
+} from "../../src/runtime/types.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { invalidType, validationIssues } from "./issues.ts";
 import { observeTags } from "./tags.ts";

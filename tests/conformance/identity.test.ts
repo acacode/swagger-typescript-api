@@ -8,7 +8,7 @@ import type { Diagnostic } from "../../src/index.ts";
 import type {
   ClientOptions,
   SecurityContext,
-} from "../../src/runtime/fetch.ts";
+} from "../../src/runtime/types.ts";
 import openapi32 from "../../vendor/openapi/3.2.json" with { type: "json" };
 import { useJsonSchemaRs, validateBatch } from "../property/jsonschema-rs.ts";
 import { validateBase } from "../property/schema-base.ts";
