@@ -415,10 +415,21 @@ type Int64Validator = (schema: string) => string;
 
 interface ValidatorContext {
   depth: number;
+  paths: Map<string, number>;
   reference: (expr: TypeExpr) => string;
   inclusive: (members: TypeExpr[]) => TypeExpr[];
   int64: Int64Validator;
   features: Set<"int64" | "collectProperties" | "collectItems" | "sharedInt64">;
+}
+
+// Charge the local peak on entry. Descendants need only the path to their
+// reference, using the longest path when several branches share a target.
+function referenceOffsets({ depth, paths }: ValidatorContext) {
+  const offsets = [...paths].flatMap(([name, path]) =>
+    path < depth ? [`[${name}, ${depth - path}]`] : []
+  );
+
+  return offsets.length ? `, new Map([${offsets.join(",")}])` : "";
 }
 
 function scalar(expr: Extract<TypeExpr, string>, int64: Int64Validator) {
@@ -438,6 +449,11 @@ function scalar(expr: Extract<TypeExpr, string>, int64: Int64Validator) {
 }
 
 function layerDepth(kind: Exclude<TypeExpr, string>["kind"]) {
+  // These emit only their child expression, with no enclosing parser.
+  if (kind === "mapped" || kind === "untyped") {
+    return 0;
+  }
+
   if (kind === "array") {
     return 1;
   }
@@ -446,7 +462,7 @@ function layerDepth(kind: Exclude<TypeExpr, string>["kind"]) {
 }
 
 function schema(expr: TypeExpr, context: ValidatorContext, depth = 0): string {
-  const { reference, int64 } = context;
+  const { int64, paths } = context;
 
   if (isString(expr)) {
     return scalar(expr, int64);
@@ -458,6 +474,13 @@ function schema(expr: TypeExpr, context: ValidatorContext, depth = 0): string {
 
   context.depth = Math.max(context.depth, next);
 
+  const reference = (part: TypeExpr) => {
+    const name = context.reference(part);
+    paths.set(name, Math.max(paths.get(name) ?? 4, next));
+
+    return name;
+  };
+
   const emit = (part: TypeExpr) =>
     next >= 64 && !isString(part)
       ? reference(part)
@@ -465,7 +488,7 @@ function schema(expr: TypeExpr, context: ValidatorContext, depth = 0): string {
 
   switch (expr.kind) {
     case "checked": {
-      return checked(expr, emit, context);
+      return checked(expr, emit, { ...context, reference });
     }
 
     case "ref": {
@@ -487,7 +510,7 @@ function schema(expr: TypeExpr, context: ValidatorContext, depth = 0): string {
     }
 
     case "object": {
-      const object = objectValidator(expr, emit, context);
+      const object = objectValidator(expr, emit, { ...context, reference });
 
       const ignored = expr.fields
         .filter((field) => field.evaluated === false)
@@ -745,6 +768,7 @@ export function emitValidators(
 
     const context = {
       depth: 4,
+      paths: new Map<string, number>(),
       reference,
       int64,
       features,
@@ -767,9 +791,10 @@ export function emitValidators(
       code = schema(target, context);
     }
 
+    const offsets = referenceOffsets(context);
     const prefix = exposed.has(ref) ? "export " : "";
     declarations.push(
-      `${prefix}const ${ref.name} = /* @__PURE__ */ z.lazy((): z.ZodMiniType => boundedSchema(${code}, ${context.depth}));`
+      `${prefix}const ${ref.name} = /* @__PURE__ */ z.lazy((): z.ZodMiniType => boundedSchema(${code}, ${context.depth}, ${ref.name}${offsets}));`
     );
   }
 

@@ -326,6 +326,18 @@ const validationLimit = Symbol("Validation limit");
 // negated schema or a failed alternative before becoming a single Zod issue.
 let activeDepth = 0;
 let checks = 0;
+let reuses = 0;
+let activeOffsets: ReadonlyMap<z.ZodMiniType, number> | undefined;
+
+type Scalar = null | boolean | string | number | bigint;
+
+interface ScalarResult {
+  input: Scalar;
+  output: Scalar;
+  depth: number;
+}
+
+let scalarResults: Map<z.ZodMiniType, ScalarResult> | null = null;
 
 function checkValidation(depth: number, work = 1) {
   if (depth > 512) {
@@ -1347,28 +1359,98 @@ function restoreNumberAtIssuePath(
   return merged;
 }
 
+const isScalar = (value: DecodedBody["data"]): value is Scalar =>
+  value === null || isTextScalar(value) || isString(value);
+
+// A deeper caller has less stack available than the original validation.
+function previousScalar(target: z.ZodMiniType, value: Scalar) {
+  const previous = scalarResults?.get(target);
+
+  if (
+    !previous ||
+    activeDepth > previous.depth ||
+    !Object.is(previous.input, value)
+  ) {
+    return null;
+  }
+
+  reuses += 1;
+
+  if (reuses > 1_000_000) {
+    throw new TypeError(
+      "Validation exceeds the maximum number of reused results.",
+      {
+        cause: validationLimit,
+      }
+    );
+  }
+
+  return previous;
+}
+
+function validationCost(depth: number, target?: z.ZodMiniType) {
+  return depth - ((target && activeOffsets?.get(target)) ?? 0);
+}
+
 /** @public */
 export function boundedSchema(
   schema: z.ZodMiniType,
   depth: number,
-  decode = false
+  target?: z.ZodMiniType,
+  offsets?: ReadonlyMap<z.ZodMiniType, number>
 ) {
   return z.transform((value, context) => {
     const root = activeDepth === 0;
 
     if (root) {
       checks = 0;
+      reuses = 0;
     }
 
-    activeDepth += depth;
+    const parent = activeOffsets;
+    const cost = validationCost(depth, target);
+    activeDepth += cost;
+    activeOffsets = offsets;
+
+    // Public model schemas have no reference target. Re-entrant parses
+    // share the work limits but have their own scalar results.
+    const saved = scalarResults;
+
+    if (!target) {
+      scalarResults = null;
+    }
 
     try {
+      const scalar = isScalar(value) && !z.config().customError;
+      const previous = target && scalar ? previousScalar(target, value) : null;
+
+      if (previous) {
+        return previous.output;
+      }
+
       checkValidation(activeDepth);
+      const start = checks;
       const parsed = parseValue(schema, value, context);
 
-      return decode && !context.issues.length
-        ? decodedData(value, [parsed])
-        : parsed;
+      if (context.issues.length) {
+        return z.NEVER;
+      }
+
+      if (!target) {
+        return decodedData(value, [parsed]);
+      }
+
+      // Retain one successful scalar per validator only when it checked children.
+      if (scalar && checks > start && isScalar(parsed)) {
+        scalarResults ??= new Map();
+        scalarResults.set(target, {
+          input: value,
+          output: parsed,
+          depth: activeDepth,
+        });
+      }
+
+      return parsed;
     } catch (error) {
       if (
         !root ||
@@ -1386,7 +1468,12 @@ export function boundedSchema(
 
       return z.NEVER;
     } finally {
-      activeDepth -= depth;
+      activeOffsets = parent;
+      activeDepth -= cost;
+
+      if (root || !target) {
+        scalarResults = saved;
+      }
     }
   });
 }
@@ -1394,7 +1481,7 @@ export function boundedSchema(
 /** Public schemas keep the same additional fields and conversions as Fetch. @public */
 export function modelSchema<T>(schema: z.ZodMiniType): z.ZodMiniType<T>;
 export function modelSchema(schema: z.ZodMiniType) {
-  return boundedSchema(schema, 1, true);
+  return boundedSchema(schema, 1);
 }
 
 /** @public */
