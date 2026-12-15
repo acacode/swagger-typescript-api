@@ -14,15 +14,7 @@ async function start() {
 
   const child = spawn(
     uv,
-    [
-      "run",
-      "--quiet",
-      "--no-project",
-      "--with",
-      "jsonschema-rs==0.66.1",
-      "python",
-      "verification/schema/validate.py",
-    ],
+    ["run", "--quiet", "verification/schema/validate.py"],
     { stdio: ["pipe", "pipe", "inherit"] }
   );
 

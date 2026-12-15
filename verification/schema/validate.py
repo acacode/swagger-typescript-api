@@ -1,3 +1,7 @@
+# /// script
+# dependencies = ["jsonschema-rs==0.66.1"]
+# ///
+
 import json
 import sys
 
