@@ -12,7 +12,7 @@ import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Options, Report } from "../ir.ts";
 import { openResources, resourceUri } from "./resources.ts";
 import { schemaResources } from "./schema-resources.ts";
-import { isBoolean, isRecord, isString } from "./values.ts";
+import { isBoolean, isRecord, isString, maxSourceDepth } from "./values.ts";
 
 const arrayIndex = /^(?:0|[1-9]\d*)$/u;
 const invalidEscape = /~(?![01])/u;
@@ -76,40 +76,19 @@ const parseFragment = (fragment: string, source: NodeRef) => {
   );
 };
 
-const pointerParts = (pointer: string) =>
-  (pointer.startsWith("/") ? pointer.slice(1) : pointer)
-    .split("/")
-    .map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+function pointerParts(pointer: string, source: NodeRef) {
+  const path = pointer.startsWith("/") ? pointer.slice(1) : pointer;
+  const parts = path.split("/", maxSourceDepth + 1);
 
-function directTarget(
-  document: NodeRef,
-  pointer: string,
-  edge: Edge,
-  anchors?: ReadonlyMap<string, NodeRef>
-) {
-  const anchor = anchors?.get(pointer);
-
-  if (anchor) {
-    return anchor;
-  }
-
-  if (pointer.startsWith("/")) {
-    const target = child(document, ...pointerParts(pointer));
-
-    if (target.value !== undefined) {
-      return target;
-    }
-  }
-
-  if (edge.dynamic === true) {
+  if (parts.length > maxSourceDepth) {
     throw new GenerationError(
-      "REF_NOT_FOUND",
-      "Cannot find the dynamic reference target.",
-      edge.source.location
+      "REF_POINTER",
+      `A reference cannot exceed ${maxSourceDepth} path segments.`,
+      source.location
     );
   }
 
-  return null;
+  return parts.map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
 }
 
 const locate = (
@@ -126,19 +105,35 @@ const locate = (
   }
 
   const pointer = parseFragment(fragment, source);
-  const direct = directTarget(document, pointer, edge, anchors);
+  const anchor = anchors?.get(pointer);
 
-  if (direct) {
-    return direct;
+  if (anchor) {
+    return anchor;
   }
 
-  const parts = pointerParts(pointer);
+  const parts = pointerParts(pointer, source);
+
+  if (pointer.startsWith("/")) {
+    const target = child(document, ...parts);
+
+    if (target.value !== undefined) {
+      return target;
+    }
+  }
+
+  if (edge.dynamic === true) {
+    throw new GenerationError(
+      "REF_NOT_FOUND",
+      "Cannot find the dynamic reference target.",
+      source.location
+    );
+  }
 
   const candidates: NodeRef[] = [];
 
   // Some legacy generators stored the URI-encoded spelling in the component key.
   if (pointer !== fragment && fragment.startsWith("/")) {
-    candidates.push(child(document, ...pointerParts(fragment)));
+    candidates.push(child(document, ...pointerParts(fragment, source)));
   }
 
   if (!pointer.startsWith("/")) {
@@ -367,7 +362,7 @@ export const load = async (
       );
 
       if (path) {
-        start = enclosingSchema(graph, origin, pointerParts(path));
+        start = enclosingSchema(graph, origin, pointerParts(path, source));
       }
     }
 

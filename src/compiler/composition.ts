@@ -460,17 +460,29 @@ export function sharedScope(
   return needed.has(initial) ? initial : undefined;
 }
 
-// A single reference contributes no sibling constraints to project.
+const annotations = new Set([
+  "$comment",
+  "title",
+  "description",
+  "default",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
+  "example",
+  "examples",
+]);
+
 function singleReference(schema: Raw) {
   const parts = list(schema["allOf"]);
   const [part] = parts;
 
-  if (parts.length !== 1 || Object.keys(schema).length !== 1) {
+  if (parts.length !== 1 || !isRecord(part) || !isString(part["$ref"])) {
     return false;
   }
 
   return (
-    isRecord(part) && isString(part["$ref"]) && Object.keys(part).length === 1
+    Object.keys(part).every((key) => key === "$ref" || annotations.has(key)) &&
+    Object.keys(schema).every((key) => key === "allOf" || annotations.has(key))
   );
 }
 
