@@ -22,8 +22,8 @@ function validIdentifier(value: JsonValue, document: boolean): value is string {
     return false;
   }
 
-  // RFC 3986 permits a fragment on $self. JSON Schema forbids a non-empty one on $id.
-  return document || !/#./u.test(value);
+  // The OpenAPI 3.2 document schema forbids even an empty fragment on $self.
+  return document ? !value.includes("#") : !/#./u.test(value);
 }
 
 function absolute(value: string, base: string, source: NodeRef) {
