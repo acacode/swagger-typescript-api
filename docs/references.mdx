@@ -4,9 +4,11 @@ sidebarTitle: "Sources and references"
 description: "Resolve local and remote $ref targets, authenticate downloads and limit which resources can be read."
 ---
 
-By default, a `$ref` resolves relative to the document that contains it. In `spec/openapi.yaml`, `./models/pet.yaml#/Pet` selects the `Pet` key in `spec/models/pet.yaml`. After a redirect, the final URL is the base for relative references.
+By default, a `$ref` resolves relative to the document that contains it. In `spec/openapi.yaml`, `./models/pet.yaml#/Pet` selects the `Pet` key in `spec/models/pet.yaml`. After a redirect, the final URL is the retrieval URL.
 
-In OpenAPI 3.1, a schema's `$id` sets a new base for that schema and its children. With `$id: models/pet.json`, a reference to `owner.json` resolves beside `pet.json`. A fragment such as `#/$defs/Key` starts at the schema with that `$id`. Use `#pet` to refer to a schema with `$anchor: pet` in the same resource.
+In OpenAPI 3.2, [`$self`](https://spec.openapis.org/oas/v3.2.1.html#establishing-the-base-uri) identifies a document and sets the base for its references. For example, a document retrieved at `https://api.example/download/openapi.yaml` can declare `$self: /public/api.yaml`. A reference to `types.yaml` then resolves to `https://api.example/public/types.yaml`. A relative [server URL](https://spec.openapis.org/oas/v3.2.1.html#relative-references-in-api-urls) such as `./v1` still resolves to `https://api.example/download/v1`.
+
+In OpenAPI 3.1 and 3.2, a schema's `$id` sets a new base for that schema and its children. With `$id: models/pet.json`, a reference to `owner.json` resolves beside `pet.json`. A fragment such as `#/$defs/Key` starts at the schema with that `$id`. Use `#pet` to refer to a schema with `$anchor: pet` in the same resource.
 
 For recursive schemas, `$dynamicRef` first resolves like `$ref`. If the fragment names a `$dynamicAnchor`, the outermost schema resource in the current reference chain with that dynamic anchor supplies the target. This lets a stricter tree schema apply its own rules to each child of a reusable tree.
 
@@ -18,7 +20,7 @@ For recursive schemas, `$dynamicRef` first resolves like `$ref`. If the fragment
 | `same-source` | The default. Local references must stay under the entry file's real directory. Remote references must stay on the entry URL's origin. |
 | `allow-list` | The default boundary plus the explicit file roots and HTTP(S) origins you provide. |
 
-Only `allow-list` uses `roots` and `origins`. Supply directory paths in `roots` and HTTP(S) origins without paths or queries in `origins`. A missing root grants no access and does not affect the other roots. A schema's `$id` grants no extra access. Remote documents cannot load local files.
+Only `allow-list` uses `roots` and `origins`. Supply directory paths in `roots` and HTTP(S) origins without paths or queries in `origins`. A missing root grants no access and does not affect the other roots. Neither `$self` nor `$id` grants extra access. Remote documents cannot load local files.
 
 For an in-memory source with external references, set `baseUri` to an absolute URL. To use a local file as the base, import `pathToFileURL` from `node:url` and pass `pathToFileURL("./spec/openapi.yaml").href`.
 
