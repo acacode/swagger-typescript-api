@@ -530,6 +530,12 @@ const propertyFields = (
   return fields;
 };
 
+const sharedObject: TypeExpr = { kind: "object", fields: [] };
+
+// A sibling can declare all the fields and still accept non-objects.
+const objectConstraint = (schema: Raw): TypeExpr =>
+  schema["type"] === undefined ? "unknown" : sharedObject;
+
 export const objectType = (context: TranslationContext): TypeExpr => {
   const { graph, node, translate, warn, rules } = context;
   const keys = objectKeys(context);
@@ -571,7 +577,7 @@ export const objectType = (context: TranslationContext): TypeExpr => {
     }
 
     if (rules?.container === "object" && rules.declared.size) {
-      return "unknown";
+      return objectConstraint(context.schema);
     }
   }
 
