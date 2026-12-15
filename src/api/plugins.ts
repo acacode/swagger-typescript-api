@@ -233,8 +233,10 @@ function applyTransform(
     return { ...base, name, required, ...(encoding && { encoding }) };
   });
 
-  if (pathBindingError(dialect, path, parameters) !== null) {
-    throw new Error(invalidTransformation);
+  const pathError = pathBindingError(dialect, path, parameters);
+
+  if (pathError !== null) {
+    throw new Error(pathError);
   }
 
   const updated: Operation = {
