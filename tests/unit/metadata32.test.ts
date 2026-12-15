@@ -44,7 +44,7 @@ describe("OpenAPI 3.2 tag metadata", () => {
           transformOperation(op) {
             views.push(op);
 
-            return op;
+            return {};
           },
           emitExtra({ operations }) {
             views.push(...operations);
@@ -135,7 +135,7 @@ describe("OpenAPI 3.2 tag metadata", () => {
           transformOperation(op) {
             views.push(op);
 
-            return op;
+            return {};
           },
         },
       ],

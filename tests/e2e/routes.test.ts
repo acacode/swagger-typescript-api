@@ -129,7 +129,6 @@ describe("JSON parameters (#674)", () => {
           apiVersion: 1,
           name: "legacy",
           transformOperation: (op) => ({
-            ...op,
             parameters: op.parameters.map((param) =>
               param.name === "legacy" || param.name === "converted"
                 ? { ...param, encoding: "json" }

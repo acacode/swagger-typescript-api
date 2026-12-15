@@ -27,7 +27,7 @@ export async function observeTags(
         transformOperation(operation) {
           seen.push(operation);
 
-          return operation;
+          return {};
         },
       },
     ],

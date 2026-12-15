@@ -57,7 +57,7 @@ export async function declaration(
         transformOperation(operation) {
           operations.push(operation);
 
-          return operation;
+          return {};
         },
       },
     ],

@@ -82,6 +82,16 @@ export interface OperationView {
   }[];
 }
 
+type EditableField = "method" | "path" | "tags" | "parameters";
+
+export type OperationPatch = Partial<Pick<OperationView, EditableField>> & {
+  readonly operationId?: string | null;
+} & {
+  readonly [
+    Key in Exclude<keyof OperationView, EditableField | "operationId">
+  ]?: never;
+};
+
 export interface SymbolView {
   readonly suggested: string;
   readonly role: "model" | "group" | "method" | "input" | "result" | "enum-key";
@@ -115,7 +125,7 @@ export interface ProgramView {
 export interface Plugin {
   readonly apiVersion: 1;
   readonly name: string;
-  transformOperation?(operation: OperationView): OperationView | null;
+  transformOperation?(operation: OperationView): OperationPatch | null;
   mapScalar?(scalar: ScalarView): ScalarMapping | undefined;
   proposeName?(symbol: SymbolView): string | undefined;
   emitExtra?(program: ProgramView): readonly GeneratedFile[];

@@ -58,7 +58,7 @@ describe("Public API", () => {
         expect(Object.isFrozen(op.source)).toBeTruthy();
         expect(Object.isFrozen(op.parameters)).toBeTruthy();
 
-        return op.method === "put" ? { ...op, operationId: "save" } : null;
+        return op.method === "put" ? { operationId: "save" } : null;
       },
       proposeName: (symbol) =>
         symbol.role === "method" ? "persist" : undefined,
@@ -77,7 +77,7 @@ describe("Public API", () => {
           transformOperation: (op) => {
             expect(op.operationId).toBe("save");
 
-            return { ...op, tags: ["public"] };
+            return { tags: ["public"] };
           },
           proposeName: (symbol) =>
             symbol.role === "method" ? "ignored" : undefined,
