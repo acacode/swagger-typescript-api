@@ -83,6 +83,7 @@ Use the [OpenAPI 3.2.1 specification](https://spec.openapis.org/oas/v3.2.1.html)
 | Model | Inputs | What the observer checks |
 | --- | --: | --- |
 | [Shared operation](../spec/equivalence.spock) | 240 | [Five versions](conformance/equivalence.test.ts) run 48 inputs each. Compare all ten pairs for path and operation parameters, UTF-8 bytes, validation before authorisation, response status and invalid bodies. |
+| [HTTP methods](../spec/operations.spock) | 270 | [Operations and overrides](conformance/operations.test.ts) check case-sensitive method names, `QUERY` bodies, relative Path Item references under `$self`, security scheme URIs, plugin views and Fetch restrictions. Hegel checks tag hierarchies separately. |
 | [Whole query](../spec/wholequery.spock) | 70 | [24 declarations and 46 calls](conformance/wholequery.test.ts) check parameter overrides, query exclusivity, absent and empty queries, text, JSON, forms and reserved path characters. |
 | [Cookies](../spec/cookies.spock) | 80 | [10 declarations and 70 calls](conformance/cookies.test.ts) compare grouped values, literal and escaped bytes, repeated names, credential replacement and the header passed to the cookie hook. |
 | [Streaming records](../spec/records.spock) | 258 | [SSE, JSON Lines and JSON Text Sequences](conformance/records.test.ts) arrive in one chunk and in single bytes. Check up to three records, per-item and whole-array validation, incomplete records, event IDs and cancellation. |
