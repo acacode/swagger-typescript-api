@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import swagger from "../../vendor/openapi/2.0.json" with { type: "json" };
 import openapi30 from "../../vendor/openapi/3.0.json" with { type: "json" };
@@ -259,10 +259,10 @@ describe("OpenAPI 3.2 declaration rules", () => {
   it.each(controls)(
     "rejects $name at its source",
     async ({ good, bad, code, pointer }) => {
-      await expect(generateApi({ source: doc(good) })).resolves.toMatchObject({
+      await expect(Sta.generate({ source: doc(good) })).resolves.toMatchObject({
         ok: true,
       });
-      await expect(generateApi({ source: doc(bad) })).resolves.toMatchObject({
+      await expect(Sta.generate({ source: doc(bad) })).resolves.toMatchObject({
         ok: false,
         diagnostics: [{ code, severity: "error", source: { pointer } }],
       });

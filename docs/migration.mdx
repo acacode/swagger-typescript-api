@@ -12,7 +12,7 @@ npx sta generate -p ./pets.yaml -o ./generated-next
 
 ## Update generation settings
 
-Both CLI names still work. The default output directory has changed from the working directory to `./generated`. Explicit flags now take precedence over [configuration](/cli#save-a-configuration).
+Both CLI names still work. The default output directory has changed from the working directory to `./generated`. In [TypeScript configuration files](/cli#save-a-configuration), import `defineConfig` from `swagger-typescript-api` and export `defineConfig({ ... })` as the default. Explicit flags take precedence.
 
 | v13 option | What to do |
 | --- | --- |
@@ -31,24 +31,24 @@ Both CLI names still work. The default output directory has changed from the wor
 
 ## Update generation scripts
 
-The package ships ES modules only. Use a named import or call `await import("swagger-typescript-api")` inside an async CommonJS function.
+The package ships ES modules only. Replace `generateApi` with `generate` and use `write` to save the result. In CommonJS, load the package with `await import("swagger-typescript-api")` inside an async function.
 
 ```ts
-import { generateApi, writeFiles } from "swagger-typescript-api";
+import * as Sta from "swagger-typescript-api";
 
-const result = await generateApi({
+const result = await Sta.generate({
   source: { kind: "file", path: "./pets.yaml" },
 });
 
 if (!result.ok) {
   throw new Error(result.diagnostics.map((d) => d.message).join("\n"));
 }
-await writeFiles(result, { directory: "./generated-next" });
+await Sta.write(result, { directory: "./generated-next" });
 ```
 
 - Replace `input`, `url`, or `spec` with one [source](/library#read-a-specification). Pass [download headers](/references#read-a-protected-specification) in the second argument.
 - Replace `generateClient: false` with `client: false`. Remove `httpClientType` and `fileName`.
-- Replace `output` and `cleanOutput` with `directory` and `clean` in [writeFiles](/library#write-files-safely). For in-memory output, read `file.path` and `file.content`.
+- Replace `output` and `cleanOutput` with `directory` and `clean` in [Sta.write](/library#write-files-safely). For in-memory output, read `file.path` and `file.content`.
 
 ## Change how you call the API
 

@@ -1,17 +1,38 @@
-import { generateApi } from "swagger-typescript-api";
+import { defineConfig, generate, write } from "swagger-typescript-api";
 import "swagger-typescript-api/cli";
 
 const source = { kind: "file", path: "schema.json" } as const;
-const result = await generateApi({ source });
+
+// The CLI can supply the input and destination while the file configures plugins.
+defineConfig({
+  access: { roots: ["./schemas"] },
+  output: { clean: true },
+  plugins: [
+    {
+      name: "public",
+      transformOperation: (op) => (op.tags.includes("internal") ? null : {}),
+    },
+  ],
+});
+
+// @ts-expect-error The output directory belongs under output.
+defineConfig({ source, directory: "out" });
+
+// @ts-expect-error The clean option must be a boolean.
+defineConfig({ output: { clean: "yes" } });
+
+const result = await generate({ source });
 
 if (result.ok) {
+  await write(result, { directory: "out" });
+
   for (const file of result.files) {
     file.content.toUpperCase();
   }
 }
 
 // @ts-expect-error The legacy transport selector is no longer accepted.
-await generateApi({ source, httpClientType: "axios" });
+await generate({ source, httpClientType: "axios" });
 
 // @ts-expect-error The generator always emits TypeScript.
-await generateApi({ source, target: "js" });
+await generate({ source, target: "js" });

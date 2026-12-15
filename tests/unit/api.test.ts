@@ -11,13 +11,12 @@ import { join } from "node:path";
 import { format } from "oxfmt";
 import { describe, expect, it } from "vitest";
 
-import type { Plugin, Success } from "../../src/index.ts";
-import { generateApi, writeFiles, WriteError } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { contents, doc, petApi, pets, success } from "../support.ts";
 import { temporaryDirectory } from "../temporary.ts";
 
-const files = (...paths: string[]): Success => ({
+const files = (...paths: string[]): Sta.Success => ({
   ok: true,
   diagnostics: [],
   files: paths.map((path) => ({ path, content: path })),
@@ -30,7 +29,7 @@ const messageDeclaration = async (description: string) => {
     components: { schemas: { Message: { type: "string", description } } },
   });
 
-  const result = await generateApi({ source, client: false });
+  const result = await Sta.generate({ source, client: false });
 
   return contents(success(result), "index.ts");
 };
@@ -51,9 +50,8 @@ describe("Public API", () => {
   );
 
   it("program views are immutable, transformations are ordered and proposals stop at the first match", async () => {
-    const first: Plugin = {
+    const first: Sta.Plugin = {
       name: "first",
-      apiVersion: 1,
       transformOperation: (op) => {
         expect(Object.isFrozen(op.source)).toBeTruthy();
         expect(Object.isFrozen(op.parameters)).toBeTruthy();
@@ -73,7 +71,6 @@ describe("Public API", () => {
         first,
         {
           name: "second",
-          apiVersion: 1,
           transformOperation: (op) => {
             expect(op.operationId).toBe("save");
 
@@ -123,7 +120,7 @@ describe("Public API", () => {
       components: petApi.components,
     });
 
-    const result = success(await generateApi({ source }));
+    const result = success(await Sta.generate({ source }));
 
     const issues = await consumerDiagnostics(
       result,
@@ -147,7 +144,7 @@ describe("Public API", () => {
       },
     });
 
-    const result = success(await generateApi({ source }));
+    const result = success(await Sta.generate({ source }));
 
     const issues = await consumerDiagnostics(
       result,
@@ -192,7 +189,7 @@ describe("Public API", () => {
       },
     });
 
-    const result = success(await generateApi({ source }));
+    const result = success(await Sta.generate({ source }));
 
     const issues = await consumerDiagnostics(
       result,
@@ -208,9 +205,9 @@ describe("Public API", () => {
     expect(issues).toStrictEqual([]);
   });
 
-  it("broken and incompatible plugins cannot publish partial results", async () => {
+  it("broken plugins cannot publish partial results", async () => {
     for (const plugin of [
-      { apiVersion: 2 },
+      { mapScalar: false },
       { proposeName: () => "bad; call()" },
       { transformOperation: () => {} },
       { emitExtra: () => [{ path: "INDEX.TS", content: "" }] },
@@ -227,11 +224,11 @@ describe("Public API", () => {
     ]) {
       const config = {
         source: doc(petApi),
-        plugins: [{ apiVersion: 1, name: "broken", ...plugin }],
+        plugins: [{ name: "broken", ...plugin }],
       };
 
       // @ts-expect-error Exercise invalid plugins supplied by JavaScript callers.
-      const result = await generateApi(config);
+      const result = await Sta.generate(config);
       expect(result).toMatchObject({ ok: false });
       expect(result).not.toHaveProperty("files");
       expect(result.diagnostics.at(-1)?.message).toContain("broken");
@@ -248,18 +245,19 @@ describe("Public API", () => {
     [{ format: false }, "Unknown generation option format"],
     [{ groupBy: { pathSegment: 0 } }, "Unknown generation option groupBy"],
     [{ target: "js" }, "Unknown generation option target"],
+    [{ plugins: [{ name: " " }] }, "Every plugin needs a name."],
     [
       { source: { ...doc(petApi), url: "https://example.test" } },
       "Unknown source option url",
     ],
     [{ source: { kind: "document" } }, "Invalid source"],
     [
-      { plugins: [{ name: "example", apiVersion: 1, emitExtra: 42 }] },
+      { plugins: [{ name: "example", emitExtra: 42 }] },
       "Invalid emitExtra hook on plugin example",
     ],
   ])("explains invalid options %j", async (changes, message) => {
     // @ts-expect-error Exercise invalid options supplied by JavaScript callers.
-    const result = await generateApi({ source: doc(petApi), ...changes });
+    const result = await Sta.generate({ source: doc(petApi), ...changes });
     expect(result.ok).toBeFalsy();
     expect(result.diagnostics[0]?.code).toBe("INVALID_OPTION");
     expect(result.diagnostics[0]?.message).toContain(message);
@@ -267,7 +265,7 @@ describe("Public API", () => {
   });
 
   it("rejects invalid source access before trying to read a file", async () => {
-    const result = await generateApi(
+    const result = await Sta.generate(
       { source: { kind: "file", path: "missing.yaml" } },
       { roots: [""] }
     );
@@ -286,7 +284,7 @@ describe("Public API", () => {
       { ...files("Api.ts"), files: [{ path: "Api.ts", content: 0 }] },
     ]) {
       // @ts-expect-error Invalid input from a JavaScript caller.
-      await expect(writeFiles(invalid, { directory })).rejects.toThrow(
+      await expect(Sta.write(invalid, { directory })).rejects.toThrow(
         "Expected a successful generation"
       );
     }
@@ -299,15 +297,15 @@ describe("Public API", () => {
   it("checks ownership and hashes for files named __proto__", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
-    await writeFiles(files("__proto__"), options);
-    const report = await writeFiles(files("Api.ts"), options);
+    await Sta.write(files("__proto__"), options);
+    const report = await Sta.write(files("Api.ts"), options);
     expect(report.removed).toStrictEqual(["__proto__"]);
 
     await writeFile(
       join(directory, ".sta-manifest.json"),
       '{"version":1,"files":{"__proto__":"bad"}}'
     );
-    await expect(writeFiles(files("other.ts"), options)).rejects.toThrow(
+    await expect(Sta.write(files("other.ts"), options)).rejects.toThrow(
       "Invalid manifest hash"
     );
   });
@@ -320,12 +318,12 @@ describe("Public API", () => {
     async (before, after) => {
       const directory = await temporaryDirectory();
       const options = { directory, clean: true };
-      await writeFiles(files(before), options);
+      await Sta.write(files(before), options);
       await expect(
-        writeFiles(files(after), { directory })
-      ).rejects.toBeInstanceOf(WriteError);
+        Sta.write(files(after), { directory })
+      ).rejects.toBeInstanceOf(Sta.WriteError);
 
-      const report = await writeFiles(files(after), options);
+      const report = await Sta.write(files(after), options);
       expect(report).toStrictEqual({ written: [after], removed: [before] });
       const names = await readdir(directory);
       expect(names.filter((name) => name.endsWith(".ts"))).toStrictEqual([
@@ -334,7 +332,7 @@ describe("Public API", () => {
       await expect(readFile(join(directory, after), "utf-8")).resolves.toBe(
         after
       );
-      await expect(writeFiles(files(after), options)).resolves.toStrictEqual({
+      await expect(Sta.write(files(after), options)).resolves.toStrictEqual({
         written: [after],
         removed: [],
       });
@@ -344,9 +342,9 @@ describe("Public API", () => {
   it("tracks the new spelling after a case-only rename during clean", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
-    await writeFiles(files("Pet.ts"), options);
+    await Sta.write(files("Pet.ts"), options);
 
-    await expect(writeFiles(files("pet.ts"), options)).resolves.toStrictEqual({
+    await expect(Sta.write(files("pet.ts"), options)).resolves.toStrictEqual({
       written: ["pet.ts"],
       removed: ["Pet.ts"],
     });
@@ -357,7 +355,7 @@ describe("Public API", () => {
     await expect(readFile(join(directory, "pet.ts"), "utf-8")).resolves.toBe(
       "pet.ts"
     );
-    await expect(writeFiles(files("dog.ts"), options)).resolves.toStrictEqual({
+    await expect(Sta.write(files("dog.ts"), options)).resolves.toStrictEqual({
       written: ["dog.ts"],
       removed: ["pet.ts"],
     });
@@ -366,10 +364,10 @@ describe("Public API", () => {
   it("preserves a manually written destination in a case-only rename", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
-    await writeFiles(files("Pet.ts"), options);
+    await Sta.write(files("Pet.ts"), options);
     await writeFile(join(directory, "pet.ts"), "handmade");
-    await expect(writeFiles(files("pet.ts"), options)).rejects.toBeInstanceOf(
-      WriteError
+    await expect(Sta.write(files("pet.ts"), options)).rejects.toBeInstanceOf(
+      Sta.WriteError
     );
     await expect(readFile(join(directory, "pet.ts"), "utf-8")).resolves.toBe(
       "handmade"
@@ -384,17 +382,17 @@ describe("Public API", () => {
     const original = join(directory, before);
     await writeFile(original, "handmade");
     await expect(
-      writeFiles(files(after), { directory, clean: true })
-    ).rejects.toBeInstanceOf(WriteError);
+      Sta.write(files(after), { directory, clean: true })
+    ).rejects.toBeInstanceOf(Sta.WriteError);
     await expect(readFile(original, "utf-8")).resolves.toBe("handmade");
   });
 
   it("allows a missing stale spelling during clean", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
-    await writeFiles(files("Pet.ts"), options);
+    await Sta.write(files("Pet.ts"), options);
     await unlink(join(directory, "Pet.ts"));
-    await expect(writeFiles(files("pet.ts"), options)).resolves.toStrictEqual({
+    await expect(Sta.write(files("pet.ts"), options)).resolves.toStrictEqual({
       written: ["pet.ts"],
       removed: [],
     });
@@ -407,19 +405,19 @@ describe("Public API", () => {
     const read = async (name: string) =>
       await readFile(join(directory, name), "utf-8");
 
-    await writeFiles(files("a.ts", "nested/b.ts", "c.ts"), options);
+    await Sta.write(files("a.ts", "nested/b.ts", "c.ts"), options);
     await writeFile(join(directory, "a.ts"), "my changes");
     await writeFile(join(directory, "mine.txt"), "handmade");
 
     for (const path of ["a.ts", "mine.txt", "../evil", "A.ts"]) {
-      const write = writeFiles(files("new.ts", path), options);
-      await expect(write).rejects.toBeInstanceOf(WriteError);
+      const write = Sta.write(files("new.ts", path), options);
+      await expect(write).rejects.toBeInstanceOf(Sta.WriteError);
       await expect(read("new.ts")).rejects.toMatchObject({ code: "ENOENT" });
       await expect(read("c.ts")).resolves.toBe("c.ts");
     }
 
-    await writeFiles(files("d.ts"), { directory });
-    const report = await writeFiles(files("d.ts"), options);
+    await Sta.write(files("d.ts"), { directory });
+    const report = await Sta.write(files("d.ts"), options);
     expect(report.removed.toSorted()).toStrictEqual(["c.ts", "nested/b.ts"]);
     await expect(read("a.ts")).resolves.toBe("my changes");
     await expect(read("mine.txt")).resolves.toBe("handmade");
@@ -431,15 +429,14 @@ describe("Public API", () => {
     await mkdir(directory);
     await symlink(dir, join(directory, "link"), "dir");
     await expect(
-      writeFiles(files("link/a.ts"), { directory })
-    ).rejects.toBeInstanceOf(WriteError);
+      Sta.write(files("link/a.ts"), { directory })
+    ).rejects.toBeInstanceOf(Sta.WriteError);
 
     const outputs = ["a.ts", "b.ts", "c.ts"];
 
     const reports = await Promise.all(
       outputs.map(
-        async (path) =>
-          await writeFiles(files(path), { directory, clean: true })
+        async (path) => await Sta.write(files(path), { directory, clean: true })
       )
     );
 
@@ -453,7 +450,7 @@ describe("Public API", () => {
       outputs.filter((path) => !removed.includes(path))
     );
 
-    const final = await writeFiles(files(), { directory, clean: true });
+    const final = await Sta.write(files(), { directory, clean: true });
     expect(final.removed).toStrictEqual(remaining);
   });
 
@@ -464,7 +461,7 @@ describe("Public API", () => {
       { paths: null },
       { components: "wrong" },
     ]) {
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: doc({ openapi: "3.1.0", ...invalid }),
       });
 
@@ -476,9 +473,7 @@ describe("Public API", () => {
 
   it("retains a usable empty client when plugins remove every operation", async () => {
     const result = await pets({
-      plugins: [
-        { name: "empty", apiVersion: 1, transformOperation: () => null },
-      ],
+      plugins: [{ name: "empty", transformOperation: () => null }],
     });
 
     const issues = await consumerDiagnostics(

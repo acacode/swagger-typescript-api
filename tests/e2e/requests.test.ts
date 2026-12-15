@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { doc, pets } from "../support.ts";
@@ -29,7 +29,7 @@ async function generate(post: Raw, version = "3.1.2") {
   });
 
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => {

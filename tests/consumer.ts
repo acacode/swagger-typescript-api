@@ -7,13 +7,12 @@ import {
   ScriptTarget,
 } from "typescript/async";
 
-import type { Success } from "../src/index.ts";
-import { writeFiles } from "../src/index.ts";
+import * as Sta from "../src/index.ts";
 import { active, withCompiler } from "../src/typescript.ts";
 import { temporaryClientDirectory } from "./temporary.ts";
 
 export async function consumerDiagnostics(
-  result: Success,
+  result: Sta.Success,
   example: string,
   ambient = ""
 ) {
@@ -32,7 +31,7 @@ export async function consumerDiagnostics(
     const directory = await temporaryClientDirectory();
     const consumer = join(directory, "consumer.ts");
     const external = join(directory, "external.d.ts");
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
     await writeFile(external, ambient);
     await writeFile(
       consumer,

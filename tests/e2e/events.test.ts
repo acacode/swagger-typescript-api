@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type {
   CallOptions,
@@ -63,7 +63,7 @@ async function send(
   signal?: AbortSignal
 ) {
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source: source(content) }), { directory });
+  await Sta.write(await pets({ source: source(content) }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => { messages: { send: Send } };

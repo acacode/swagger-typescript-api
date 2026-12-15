@@ -6,8 +6,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import type { Source } from "../../src/index.ts";
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import swagger from "../../vendor/openapi/2.0.json" with { type: "json" };
@@ -48,9 +47,9 @@ const token = gs.text({ alphabet: "ab09-", maxSize: 16 });
 
 type Read = (input: JsonValue) => Promise<HttpCase<string, number, unknown>>;
 
-async function generateClient(source: Source) {
+async function generateClient(source: Sta.Source) {
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => { items: { read: Read } };

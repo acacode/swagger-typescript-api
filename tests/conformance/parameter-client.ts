@@ -3,8 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { assert, expect, vi } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
-import type { OperationView } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type { request } from "../../src/runtime/fetch.ts";
 import type { ClientOptions, Credentials } from "../../src/runtime/types.ts";
@@ -42,15 +41,14 @@ export async function declaration(
   const post = { parameters, responses };
   const path = parameters[0]?.["in"] === "path" ? "/{x}" : "/";
   const paths = { [path]: { parameters: inherited, post } };
-  const operations: OperationView[] = [];
+  const operations: Sta.OperationView[] = [];
 
-  const result = await generateApi({
+  const result = await Sta.generate({
     source: doc({ openapi, info, paths }),
     client: false,
     plugins: [
       {
         name: "parameters",
-        apiVersion: 1,
         transformOperation(operation) {
           operations.push(operation);
 
@@ -125,7 +123,7 @@ export async function parameterClient(
   });
 
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: CreateClient;

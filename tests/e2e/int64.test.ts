@@ -6,7 +6,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
@@ -226,7 +226,7 @@ interface Client {
 async function generate() {
   const directory = await temporaryClientDirectory();
   const result = await pets({ source });
-  await writeFiles(result, { directory });
+  await Sta.write(result, { directory });
 
   return await vi.importActual<{
     BatchSchema: z.ZodMiniType;
@@ -798,7 +798,7 @@ describe("Signed int64 wire values (#687)", () => {
   ])(
     "diagnoses an unsafe int64 constraint inherited through a reference %j",
     async (constraint) => {
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: doc({
           openapi: "3.1.0",
           paths: {},

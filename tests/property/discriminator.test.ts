@@ -6,7 +6,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -37,7 +37,7 @@ describe("OpenAPI 3.2 discriminator hints", () => {
 
     const source = doc({ openapi: "3.2.1", components: { schemas } });
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     const { InclusiveSchema, ExclusiveSchema } = await vi.importActual<{
       InclusiveSchema: Schema;

@@ -2,7 +2,7 @@ import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { request } from "../../src/runtime/fetch.ts";
 import { contents, doc, success } from "../support.ts";
 
@@ -24,7 +24,7 @@ async function renderProperties(order: string[]) {
   const get = { responses: { 200: { description: "OK", content } } };
   const source = doc({ openapi: "3.1.0", paths: { "/data": { get } } });
 
-  return success(await generateApi({ source })).files;
+  return success(await Sta.generate({ source })).files;
 }
 
 describe("Generator properties", () => {
@@ -104,7 +104,7 @@ describe("Generator properties", () => {
           });
 
           return contents(
-            success(await generateApi({ source, client: false }))
+            success(await Sta.generate({ source, client: false }))
           );
         };
 

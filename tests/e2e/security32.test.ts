@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { listen } from "../http.ts";
@@ -76,7 +76,7 @@ describe("OpenAPI 3.2 security metadata", () => {
 
     const result = await pets({ source });
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -184,7 +184,7 @@ describe("OpenAPI 3.2 security metadata", () => {
     });
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -221,7 +221,7 @@ describe("OpenAPI 3.2 security metadata", () => {
     };
 
     await expect(
-      generateApi({ source, references: "document" })
+      Sta.generate({ source, references: "document" })
     ).resolves.toMatchObject({
       ok: false,
       diagnostics: [
@@ -242,7 +242,7 @@ describe("OpenAPI 3.2 security metadata", () => {
         paths: { "/jobs": { get: { responses } } },
       });
 
-      await expect(generateApi({ source })).resolves.toMatchObject({
+      await expect(Sta.generate({ source })).resolves.toMatchObject({
         ok: false,
         diagnostics: [{ code, source: { pointer: `/security/0/${pointer}` } }],
       });
@@ -332,7 +332,7 @@ describe("OpenAPI 3.2 security metadata", () => {
     "rejects invalid scheme metadata at $pointer",
     async ({ value, pointer }) => {
       await expect(
-        generateApi({ source: secured(value) })
+        Sta.generate({ source: secured(value) })
       ).resolves.toMatchObject({
         ok: false,
         diagnostics: [
@@ -360,7 +360,7 @@ describe("OpenAPI 3.2 security metadata", () => {
 
     const result = await pets({ source });
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -402,7 +402,7 @@ describe("OpenAPI 3.2 security metadata", () => {
 
     const result = await pets({ source });
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,

@@ -5,7 +5,7 @@ import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, expect, it, vi } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type {
   ClientOptions,
@@ -84,7 +84,7 @@ type CreateClient = (options: ClientOptions) => {
 async function generated(message: JsonValue, reply?: JsonValue) {
   const result = await pets({ source: source(message, reply) });
   const directory = await temporaryClientDirectory();
-  await writeFiles(result, { directory });
+  await Sta.write(result, { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: CreateClient;
@@ -401,7 +401,7 @@ describe("decoding tagged nested forms", () => {
     for (const alternative of alternatives) {
       const response = media({ type: "object", ...alternative });
 
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: source(media(shared), response),
       });
 
@@ -593,7 +593,7 @@ describe("decoding tagged nested forms", () => {
       [many, { ...single, properties: { which: { const: "a" }, tags: text } }],
       [{ properties: { tags: list } }, { properties: { tags: text } }],
     ]) {
-      const result = await generateApi({
+      const result = await Sta.generate({
         source: source(media(shared), media({ type: "object", oneOf })),
       });
 

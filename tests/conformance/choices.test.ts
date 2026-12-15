@@ -1,6 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
-import { generateApi } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { doc, schemaVersions } from "../support.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -117,7 +117,7 @@ async function diagnose(openapi: string, { requestBody, media }: Sample) {
     paths: { "/send": { post } },
   });
 
-  const result = await generateApi({ source });
+  const result = await Sta.generate({ source });
 
   const pointer = `/paths/~1send/post/requestBody/content/${media.replace("/", "~1")}/encoding/v/contentType`;
   expect(result.diagnostics).toMatchObject(

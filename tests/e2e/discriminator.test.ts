@@ -5,8 +5,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
-import type { Success } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import dialect31 from "../../vendor/openapi/3.1-dialect.json" with { type: "json" };
@@ -19,9 +18,9 @@ type Hint = z.ZodMiniType & {
   discriminator: (value: Raw) => string | undefined;
 };
 
-async function load<T>(result: Success) {
+async function load<T>(result: Sta.Success) {
   const directory = await temporaryClientDirectory();
-  await writeFiles(result, { directory });
+  await Sta.write(result, { directory });
 
   return await vi.importActual<T>(
     pathToFileURL(join(directory, "index.ts")).href
@@ -351,7 +350,7 @@ components:
         Pet: { ...schema, discriminator },
       });
 
-      await expect(generateApi({ source })).resolves.toMatchObject({
+      await expect(Sta.generate({ source })).resolves.toMatchObject({
         ok: false,
         diagnostics: [
           {
@@ -376,7 +375,7 @@ components:
       },
     });
 
-    await expect(generateApi({ source })).resolves.toMatchObject({
+    await expect(Sta.generate({ source })).resolves.toMatchObject({
       ok: false,
       diagnostics: [
         {
@@ -399,7 +398,7 @@ components:
       },
     });
 
-    await expect(generateApi({ source })).resolves.toMatchObject({
+    await expect(Sta.generate({ source })).resolves.toMatchObject({
       ok: false,
       diagnostics: [
         {
@@ -463,7 +462,7 @@ components:
     expect(PetSchema).not.toHaveProperty("discriminator");
 
     const contracts = success(
-      await generateApi({ source: api(schemas), client: false })
+      await Sta.generate({ source: api(schemas), client: false })
     );
 
     await expect(

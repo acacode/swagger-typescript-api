@@ -4,8 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import type { GenerateOptions } from "../../../src/index.ts";
-import { generateApi } from "../../../src/index.ts";
+import * as Sta from "../../../src/index.ts";
 import type { Raw } from "../../../src/ir.ts";
 import { consumerDiagnostics } from "../../consumer.ts";
 import { contents, doc, success } from "../../support.ts";
@@ -13,11 +12,11 @@ import { temporaryDirectory } from "../../temporary.ts";
 
 async function contracts(
   schemas: Raw,
-  settings: Partial<Pick<GenerateOptions, "source" | "plugins">> = {},
+  settings: Partial<Pick<Sta.GenerateOptions, "source" | "plugins">> = {},
   openapi = "3.1.0"
 ) {
   return success(
-    await generateApi({
+    await Sta.generate({
       source: doc({ openapi, components: { schemas }, paths: {} }),
       client: false,
       ...settings,
@@ -320,7 +319,7 @@ describe("Schema types", () => {
       paths: { "/form": { post } },
     });
 
-    const result = success(await generateApi({ source }));
+    const result = success(await Sta.generate({ source }));
     const types = contents(result, "contracts.ts");
 
     // Level1, Level1MultipartInput and Level1Multipart each declare flag1 once.
@@ -1176,7 +1175,7 @@ components:
         ? doc({ swagger: version, definitions: schemas })
         : doc({ openapi: version, components: { schemas } });
 
-      const result = success(await generateApi({ source, client: false }));
+      const result = success(await Sta.generate({ source, client: false }));
 
       const issues = await consumerDiagnostics(
         result,
@@ -1232,7 +1231,7 @@ components:
       },
     });
 
-    const result = success(await generateApi({ source }));
+    const result = success(await Sta.generate({ source }));
 
     const issues = await consumerDiagnostics(
       result,
@@ -1319,7 +1318,6 @@ components:
       {
         plugins: [
           {
-            apiVersion: 1,
             name: "first",
             mapScalar: ({ format }) =>
               format === undefined
@@ -1329,7 +1327,6 @@ components:
               role === "enum-key" ? "Choice" : undefined,
           },
           {
-            apiVersion: 1,
             name: "second",
             mapScalar: () => "unknown",
             proposeName: ({ role }) =>
@@ -1390,7 +1387,7 @@ components:
       components: { schemas: { Loop: { allOf: [ref("Loop")] } } },
     });
 
-    await expect(generateApi({ source })).resolves.toMatchObject({
+    await expect(Sta.generate({ source })).resolves.toMatchObject({
       ok: false,
       diagnostics: [
         {
@@ -1454,7 +1451,6 @@ components:
       {
         plugins: [
           {
-            apiVersion: 1,
             name: "rename",
             proposeName: ({ suggested }) =>
               suggested === "Alpha" ? "Omega" : undefined,
@@ -1509,7 +1505,6 @@ components:
         plugins: [
           {
             name: "input-only",
-            apiVersion: 1,
             mapScalar: ({ direction, format }) =>
               direction === "input" && format !== undefined
                 ? {

@@ -1,17 +1,14 @@
-import { generateApi } from "../src/index.ts";
-import type {
-  GenerateOptions,
-  Generation,
-  Success,
-  Source,
-} from "../src/index.ts";
+import * as Sta from "../src/index.ts";
 import type { JsonValue } from "../src/ir.ts";
 
-export const doc = (value: JsonValue): Source => ({ kind: "document", value });
+export const doc = (value: JsonValue): Sta.Source => ({
+  kind: "document",
+  value,
+});
 
 export const schemaVersions = ["3.1.2", "3.2.1"] as const;
 
-export function success(result: Generation): Success {
+export function success(result: Sta.Generation): Sta.Success {
   if (!result.ok) {
     throw new Error(JSON.stringify(result.diagnostics));
   }
@@ -19,7 +16,7 @@ export function success(result: Generation): Success {
   return result;
 }
 
-export function contents(result: Success, path = "index.ts") {
+export function contents(result: Sta.Success, path = "index.ts") {
   const file = result.files.find((f) => f.path === path);
 
   if (!file) {
@@ -98,6 +95,6 @@ export const petApi = {
   },
 };
 
-export async function pets(options: Partial<GenerateOptions> = {}) {
-  return success(await generateApi({ source: doc(petApi), ...options }));
+export async function pets(options: Partial<Sta.GenerateOptions> = {}) {
+  return success(await Sta.generate({ source: doc(petApi), ...options }));
 }

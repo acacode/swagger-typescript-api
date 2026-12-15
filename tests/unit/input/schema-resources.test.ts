@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { generateApi, writeFiles } from "../../../src/index.ts";
+import * as Sta from "../../../src/index.ts";
 import { consumerDiagnostics } from "../../consumer.ts";
 import { listen } from "../../http.ts";
 import { success } from "../../support.ts";
@@ -40,14 +40,14 @@ describe("OpenAPI 3.1 schema resources", () => {
     };
 
     const result = success(
-      await generateApi({
+      await Sta.generate({
         ...document({ openapi: "3.1.1", components: { schemas } }),
         references: "document",
       })
     );
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { TreeSchema, StrictSchema } = await vi.importActual<{
       TreeSchema: z.ZodMiniType;
@@ -86,14 +86,14 @@ describe("OpenAPI 3.1 schema resources", () => {
     };
 
     const result = success(
-      await generateApi({
+      await Sta.generate({
         ...document({ openapi: "3.1.1", components: { schemas } }),
         references: "document",
       })
     );
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { BaseSchema, TextSchema, CountSchema } = await vi.importActual<{
       BaseSchema: z.ZodMiniType;
@@ -203,7 +203,7 @@ describe("OpenAPI 3.1 schema resources", () => {
     };
 
     const result = success(
-      await generateApi({
+      await Sta.generate({
         ...document({ openapi: "3.1.0", components: { schemas } }),
         references: "document",
         client: false,

@@ -42,7 +42,6 @@ describe("OpenAPI 3.2 parameters", () => {
       plugins: [
         {
           name: "identity",
-          apiVersion: 1,
           transformOperation(op) {
             expect(op.parameters).toStrictEqual([{ ...query, required: true }]);
 

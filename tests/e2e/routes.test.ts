@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
@@ -49,7 +49,7 @@ describe("Swagger routing", () => {
       );
 
       const directory = await temporaryClientDirectory();
-      await writeFiles(await pets({ source }), { directory });
+      await Sta.write(await pets({ source }), { directory });
 
       const { stdout } = await runExample(
         directory,
@@ -120,7 +120,6 @@ describe("JSON parameters (#674)", () => {
       source,
       plugins: [
         {
-          apiVersion: 1,
           name: "json",
           transformOperation: ({ parameters: fields }) => ({
             parameters: fields.map((field) => ({ ...field, encoding: "json" })),
@@ -130,7 +129,7 @@ describe("JSON parameters (#674)", () => {
     });
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,
@@ -206,7 +205,6 @@ describe("JSON parameters (#674)", () => {
       source,
       plugins: [
         {
-          apiVersion: 1,
           name: "legacy",
           transformOperation: (op) => ({
             parameters: op.parameters.map((param) =>
@@ -220,7 +218,7 @@ describe("JSON parameters (#674)", () => {
     });
 
     const directory = await temporaryClientDirectory();
-    await writeFiles(result, { directory });
+    await Sta.write(result, { directory });
 
     const { stdout } = await runExample(
       directory,

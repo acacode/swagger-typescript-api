@@ -52,7 +52,6 @@ describe("operation documentation", () => {
         }),
         plugins: [
           {
-            apiVersion: 1,
             name: "move",
             transformOperation: () => ({
               method: "patch",

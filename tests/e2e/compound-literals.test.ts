@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets, schemaVersions } from "../support.ts";
@@ -203,7 +203,7 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
 
   async function generate() {
     const directory = await temporaryClientDirectory();
-    await writeFiles(await pets({ source }), { directory });
+    await Sta.write(await pets({ source }), { directory });
 
     return await vi.importActual<
       {
@@ -362,7 +362,7 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
   });
 
   it("diagnoses unsafe int64 leaves through references", async () => {
-    const result = await generateApi({
+    const result = await Sta.generate({
       source: doc({
         openapi,
         paths: {},

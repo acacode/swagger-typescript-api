@@ -5,7 +5,7 @@ import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
@@ -32,7 +32,7 @@ async function generate(schema: Raw) {
 
   const source = doc({ openapi: "3.1.0", paths: { "/items": { post } } });
   const directory = await temporaryClientDirectory();
-  await writeFiles(await pets({ source }), { directory });
+  await Sta.write(await pets({ source }), { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (config: ClientOptions) => { items: { submit: Submit } };

@@ -8,18 +8,18 @@ Use the library to generate files in memory, inspect diagnostics, or integrate w
 
 | Where to pass settings | Options | CLI config equivalent |
 | --- | --- | --- |
-| `generateApi(options, access)`, first argument | `source` (required), `client`, `references`, `plugins` | Top-level fields |
-| `generateApi(options, access)`, optional second argument | `headers`, `signal`, `roots`, `origins` | `access` |
-| `writeFiles(result, options)`, second argument | `directory` (required), `clean` | `write` |
+| `Sta.generate(options, access)`, first argument | `source` (required), `client`, `references`, `plugins` | Top-level fields |
+| `Sta.generate(options, access)`, optional second argument | `headers`, `signal`, `roots`, `origins` | `access` |
+| `Sta.write(result, options)`, second argument | `directory` (required), `clean` | `output` |
 
 ## Read a specification
 
-Pass one `source` to `generateApi`. This example uses the [quickstart file](/) and prints the output paths without writing anything.
+Pass one `source` to `Sta.generate`. This example uses the [quickstart file](/) and prints the output paths without writing anything.
 
 ```ts
-import { generateApi } from "swagger-typescript-api";
+import * as Sta from "swagger-typescript-api";
 
-const result = await generateApi({
+const result = await Sta.generate({
   source: { kind: "file", path: "./pets.yaml" },
 });
 
@@ -52,19 +52,17 @@ For an in-memory document with external references, add a `baseUri` such as `"ht
 
 ## Write files safely
 
-After the success check above, pass the result to `writeFiles`. Start in a fresh directory when migrating an existing client.
+After the success check above, pass the result to `Sta.write`. Start in a fresh directory when migrating an existing client.
 
 ```ts
-import { writeFiles, WriteError } from "swagger-typescript-api";
-
 try {
-  const report = await writeFiles(result, {
+  const report = await Sta.write(result, {
     directory: "./generated",
     clean: true,
   });
   console.log(report.written, report.removed);
 } catch (error) {
-  if (error instanceof WriteError) {
+  if (error instanceof Sta.WriteError) {
     console.error(error.message, error.report);
   }
   throw error;

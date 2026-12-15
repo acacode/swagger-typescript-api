@@ -43,7 +43,6 @@ const sourceSchema = z
 
 const pluginMetadata = z.object({
   name: nonBlank,
-  apiVersion: z.literal(1),
   transformOperation: z.function().optional(),
   mapScalar: z.function().optional(),
   proposeName: z.function().optional(),
@@ -59,15 +58,12 @@ const plugin = z.transform((value: Plugin, ctx) => {
   }
 
   const key = result.error.issues[0]?.path[0];
-  let message = "Every plugin needs a name.";
 
-  if (key === "apiVersion") {
-    message = `Plugin ${value.name} requires apiVersion 1.`;
-  } else if (key !== undefined && key !== "name") {
-    message = `Invalid ${String(key)} hook on plugin ${value.name}`;
-  }
-
-  ctx.addIssue(message);
+  ctx.addIssue(
+    key === undefined || key === "name"
+      ? "Every plugin needs a name."
+      : `Invalid ${String(key)} hook on plugin ${value.name}`
+  );
 
   return z.NEVER;
 });

@@ -37,12 +37,12 @@ For an in-memory source with external references, set `baseUri` to an absolute U
 Use the raw document URL. Pass headers to the generator and keep tokens out of the specification and committed configuration.
 
 ```ts
-import { generateApi } from "swagger-typescript-api";
+import * as Sta from "swagger-typescript-api";
 
 const token = process.env["SPEC_TOKEN"];
 if (!token) throw new Error("Set SPEC_TOKEN before generating");
 
-const result = await generateApi(
+const result = await Sta.generate(
   {
     source: { kind: "url", url: "https://api.example.com/openapi.yaml" },
     references: "allow-list",
@@ -61,7 +61,7 @@ The generator sends the headers to the entry URL and other requests on that orig
 
 ## Share schemas between directories
 
-For a source under `spec/` that refers to `../shared/pet.yaml`, use a narrow extra root. In the CLI config, `access` holds the same settings as the second argument to `generateApi`.
+For a source under `spec/` that refers to `../shared/pet.yaml`, use a narrow extra root. In the CLI config, `access` holds the same settings as the second argument to `Sta.generate`.
 
 ```json swagger-typescript-api.config.json
 {

@@ -3,8 +3,7 @@ import { pathToFileURL } from "node:url";
 
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 
-import { generateApi, writeFiles } from "../../src/index.ts";
-import type { Diagnostic } from "../../src/index.ts";
+import * as Sta from "../../src/index.ts";
 import type {
   ClientOptions,
   SecurityContext,
@@ -113,7 +112,7 @@ const fields = new Map([
   ["/oauth2MetadataUrl", "Metadata"],
 ]);
 
-function invalid(diagnostics: readonly Diagnostic[]) {
+function invalid(diagnostics: readonly Sta.Diagnostic[]) {
   assert.lengthOf(diagnostics, 1);
   const [error] = diagnostics;
   assert.isDefined(error);
@@ -188,7 +187,7 @@ type CreateClient = (options: ClientOptions) => {
 };
 
 async function compile(value: ReturnType<typeof document>) {
-  const result = await generateApi({
+  const result = await Sta.generate({
     source: { kind: "document", baseUri, value },
   });
 
@@ -198,7 +197,7 @@ async function compile(value: ReturnType<typeof document>) {
 
   assert.isEmpty(result.diagnostics);
   const directory = await temporaryClientDirectory();
-  await writeFiles(result, { directory });
+  await Sta.write(result, { directory });
   const entry = pathToFileURL(join(directory, "index.ts")).href;
 
   return await vi.importActual<{ createClient: CreateClient }>(entry);
