@@ -15,7 +15,7 @@ The driver builds the [pinned Spock source](https://github.com/leostera/spock/tr
 
 `inventory.json` counts the stock write opportunities in every model. At `65969d0`, Spock finds a distinguishing input for 753 of 860 writes. The test investigates the other 107. Each opportunity ID identifies one mutation at one call site. Several calls can share a source line.
 
-For each affected model, `evidence.json` records the source, replacement, state counts and five solver results per write. A query under `sat` has two independently selected examples. The Z3 model gives a reachable pre-state and action arguments. The VM replay gives an original prefix and a triggering call. They can differ. An absent query in that list returned UNSAT. Rerun the corresponding file with `z3 -smt2 "$out/headers/undefined.smt2"`, for example.
+For each affected model, `evidence.json` records the source, replacement, state counts and five solver results per write. A query under `sat` has two independently selected examples. The Z3 model gives a reachable pre-state and action arguments. The VM replay gives an original prefix and a triggering call. They can differ. An absent query in a completed report returned UNSAT. Rerun the corresponding file with `z3 -smt2 "$out/headers/undefined.smt2"`, for example. An UNKNOWN result stops the run and leaves the query name and solver reason in a neighbouring `.unknown.json` file.
 
 | Query | Condition on an enabled action |
 | --- | --- |
@@ -33,11 +33,28 @@ For `site` and `local`, a marker on the changed expression runs through Spock's 
 
 For each of the 107 writes, at least one input allows both updates to finish. Whenever both updates finish they agree on the entire state. Only 105 preserve definedness everywhere in the model.
 
-- The 36 skipped sites in `escaping` belong to specific calls. A path call cannot take a form-only branch.
-- At 54 sites evaluation occurs but no defined local change is possible. For example, `exchange` and `replies` use only statuses at or above 200. A separate model copy adds 199 and exposes the dropped lower bound. Native Fetch responses cannot supply that input.
-- In 15 cases a local change disappears in the full update. For example, overlapping field rules can still reject the same record.
-- In `branches` and `headers`, removing the empty-field check exposes index zero of an empty sequence. Only the `branches` mutation also has a defined local difference. The driver checks both faulty copies with the stock CLI and requires the specific evaluation error.
+The table counts mutations in the original cohort. A skipped site is unreachable in that call. An unchanged expression is reachable but has no defined local difference. A masked change differs locally and disappears in the final state. A partial change can fail during evaluation and takes precedence over the other categories.
 
-The controls include an always-undefined mutation, a real successor difference and a difference possible only with a refused call or an unreachable state. Removing the guard must expose a concrete difference.
+| Model | Skipped | Unchanged | Masked | Partial | What constrains the result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| [escaping](../../spec/escaping.spock) | 36 | 42 | 8 | 0 | Each call fixes the encoding mode. Some paths never reach a form branch. Ordinary escaping can ignore a changed reserved character test. The 312 inputs cover twelve character classes and an optional second character. |
+| [exchange](../../spec/exchange.spock) | 0 | 6 | 0 | 0 | Guards and resets prevent stale credentials, cookies, wire values and results. The five statuses range from 200 to 404. |
+| [replies](../../spec/replies.spock) | 0 | 1 | 0 | 0 | Each of the six statuses is at least 200, even across the 117 message variants. |
+| [fields](../../spec/fields.spock) | 0 | 0 | 2 | 0 | A second record test still excludes a non-record wherever the suffix or named constraint contributes to acceptance. |
+| [objects](../../spec/objects.spock) | 0 | 2 | 4 | 0 | Four keys, three additional-property policies and overlapping branches constrain which keys can remain unevaluated after success. |
+| [representations](../../spec/representations.spock) | 0 | 1 | 0 | 0 | The affected call passes the record shape explicitly. Other calls may use a different shape. |
+| [publication](../../spec/publication.spock) | 0 | 2 | 1 | 0 | There are two paths. The install branch handles the target before pruning. An absent file cannot conflict and copying its absent digest has no visible effect. |
+| [branches](../../spec/branches.spock) | 0 | 0 | 0 | 1 | A conditional field can be empty. Removing the length guard also makes a defined local difference on other inputs. |
+| [headers](../../spec/headers.spock) | 0 | 0 | 0 | 1 | An empty header field has no first byte. Forcing the non-empty branch can fail before producing a successor. |
+| Total | 36 | 54 | 15 | 2 | |
+
+## Challenge the domain
+
+The driver keeps the original models intact. Under `wider/` it checks the same write IDs in three modified copies. Each must yield a distinguishing call in the VM and in Z3.
+
+- In `exchange` and `replies`, admitting 199 exposes the dropped lower bound. The [Fetch constructor](https://fetch.spec.whatwg.org/#initialize-a-response) accepts statuses from 200 to 599. This experiment concerns constructed responses. Opaque and network-error responses with status zero are outside the model.
+- In `publication`, a third, unowned path exposes the dropped condition on the path to remove. Repeating a successful publication of the client suffices. A [writer regression](../../tests/unit/writer.test.ts) checks the three files on disk.
+
+Other controls include an always-undefined mutation, a real successor difference and a difference possible only with a refused call or an unreachable state. Removing the guard must expose a concrete difference. The stock CLI must reproduce the two partial changes as attempts to read index zero of an empty sequence.
 
 These conclusions concern the finite models. The [conformance tests](../../tests/README.md) separately compare generated code with the original transitions. Review any drift in `$out/cohort.json` against [the checked-in inventory](cohort.json). Inspect the new queries, source bounds and replays before accepting a changed inventory.
