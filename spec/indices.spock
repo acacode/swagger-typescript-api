@@ -1,0 +1,179 @@
+// JSON Schema Draft 2020-12 Core §§10.2.1.2, 10.3.1 and 11.2.
+// The first branch checks a string prefix. The second uses contains
+// for positive integers, with minContains 0 or 1 and maxContains 1.
+type Cell =
+    | Missing
+    | Positive
+    | Negative
+    | Text
+
+type Items =
+    | Omitted
+    | Open
+    | Integers
+
+struct Input {
+    a: Cell,
+    b: Cell,
+    c: Cell,
+    items: Items,
+    minimum: Int,
+}
+
+// The typed closure runs only when the union succeeded. An empty set
+// means every remaining item passed its integer check.
+type Result =
+    | Neither
+    | Checked(Set<Int>)
+
+fn index(position: Int, included: Bool) -> Set<Int> {
+    if included { {position} } else { {} }
+}
+
+fn positions(a: Bool, b: Bool, c: Bool) -> Set<Int> {
+    index(0, a) | index(1, b) | index(2, c)
+}
+
+fn hit(value: Cell) -> Int {
+    if value == Positive { 1 } else { 0 }
+}
+
+struct State {
+    input: Option<Input>,
+    invalid: Set<Int>,
+    counted: Bool,
+    remaining: Set<Int>,
+    result: Result,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, invalid: {}, counted: false, remaining: {}, result: Neither }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action parse(self, input: Input) -> State {
+        require self.input == None;
+        require input.a != Missing || input.b == Missing;
+        require input.b != Missing || input.c == Missing;
+        let typed = input.items == Integers;
+        let invalid = positions(
+            input.a in {Positive, Negative},
+            typed && input.b == Text,
+            typed && input.c == Text
+        );
+        let prefix = invalid == {};
+        let count = hit(input.a) + hit(input.b) + hit(input.c);
+        let counted = count >= input.minimum && count <= 1;
+
+        // A failed prefix implies index zero exists. Only an explicit
+        // items keyword can contribute annotations beyond the prefix.
+        let covered = prefix && input.items != Omitted;
+        let a = !prefix && !(counted && input.a == Positive);
+        let b = input.b != Missing && !covered && !(counted && input.b == Positive);
+        let c = input.c != Missing && !covered && !(counted && input.c == Positive);
+        // A neutral true branch allows the false closure to report every
+        // remaining index even when neither of the other branches passed.
+        let remaining = positions(a, b, c);
+        let result = if prefix || counted {
+            Checked(positions(a && input.a == Text, b && input.b == Text, c && input.c == Text))
+        } else {
+            Neither
+        };
+        State { input: Some(input), invalid, counted, remaining, result }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any a: Cell,
+            b: Cell,
+            c: Cell,
+            items: Items,
+            minimum in {0, 1} {
+                self.parse(Input { a, b, c, items, minimum })
+            },
+            self.reset(),
+        }
+    }
+
+    fn branches(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => {
+                let x = i.a == Positive;
+                let y = i.b == Positive;
+                let z = i.c == Positive;
+                let pair = (x && y) || (x && z) || (y && z);
+                self.counted == (!pair && (i.minimum == 0 || x || y || z))
+                && self.invalid - {0, 1, 2} == {}
+                && (0 in self.invalid) == (i.a != Missing && i.a != Text)
+                && (1 in self.invalid) == (i.b == Text && i.items == Integers)
+                && (2 in self.invalid) == (i.c == Text && i.items == Integers)
+            },
+        }
+    }
+
+    fn annotations(self) -> Bool {
+        match self.input {
+            None => self.remaining == {},
+            Some(i) => {
+                let failed = self.invalid != {};
+                let partial = failed || i.items == Omitted;
+                self.remaining - {0, 1, 2} == {}
+                && (0 in self.remaining) == (failed && (i.a != Positive || !self.counted))
+                && (1 in self.remaining) == (
+                    partial
+                    && match i.b {
+                        Missing => false,
+                        Positive => !self.counted,
+                        _ => true,
+                    }
+                )
+                && (2 in self.remaining) == (
+                    partial
+                    && match i.c {
+                        Missing => false,
+                        Positive => !self.counted,
+                        _ => true,
+                    }
+                )
+            },
+        }
+    }
+
+    fn closure(self) -> Bool {
+        match self.input {
+            None => self.result == Neither,
+            Some(i) => {
+                let prefix = self.invalid == {};
+                match self.result {
+                    Neither => !prefix && !self.counted,
+                    Checked(errors) => (prefix || self.counted)
+                    && errors - self.remaining == {}
+                    && (0 in errors) == (!prefix && i.a == Text)
+                    && (1 in errors) == (i.b == Text && !(prefix && i.items == Open))
+                    && (2 in errors) == (i.c == Text && !(prefix && i.items == Open)),
+                }
+            },
+        }
+    }
+}
+
+model indices {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::branches,
+        State::annotations,
+        State::closure,
+    ];
+    deadlock = false;
+}
