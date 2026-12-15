@@ -132,7 +132,46 @@ function message(boundary: string, ...parts: BlobPart[]) {
   ]);
 }
 
+async function expectMultipartRequest(
+  fetch: Awaited<ReturnType<typeof client>>["fetch"],
+  parts: Blob[]
+) {
+  expect(fetch).toHaveBeenCalledOnce();
+  const [request] = fetch.mock.calls[0] ?? [];
+  assert.instanceOf(request, Request);
+  const header = request.headers.get("content-type");
+
+  const boundary = /^multipart\/mixed; boundary=(?<boundary>[\w-]+)$/u.exec(
+    header ?? ""
+  )?.groups?.["boundary"];
+
+  assert.isDefined(boundary);
+  await expect(request.arrayBuffer()).resolves.toStrictEqual(
+    await message(boundary, ...parts).arrayBuffer()
+  );
+}
+
 describe("OpenAPI 3.2 ordered multipart", () => {
+  it.each([-1, 0.5, 1.5])(
+    "keeps the codec and array validator consistent for malformed maxItems %s",
+    async (maxItems) => {
+      const body = ["one", "two", "three"];
+      const encoding = { contentType: "text/plain" };
+
+      const { exchange, respond, fetch } = await client({
+        schema: { type: "array", items: text, maxItems },
+        prefixEncoding: [encoding, encoding],
+        itemEncoding: encoding,
+      });
+
+      const parts = body.map((item) => frame("text/plain", item));
+      respond(message("inner", ...parts));
+      const reply = await exchange({ body });
+      await expectMultipartRequest(fetch, parts);
+      expect(reply.body).toMatchObject({ kind: "decoded", data: body });
+    }
+  );
+
   it("encodes schema and media prefixes independently and preserves opaque bytes", async () => {
     const { exchange, fetch, respond } = await client(gallery);
 
@@ -153,18 +192,7 @@ describe("OpenAPI 3.2 ordered multipart", () => {
       body: [{ title: "桜" }, image, "猫\n", "blue"],
     });
 
-    const [request] = fetch.mock.calls[0] ?? [];
-    assert.instanceOf(request, Request);
-    const header = request.headers.get("content-type");
-
-    const boundary = /^multipart\/mixed; boundary=(?<boundary>[\w-]+)$/u.exec(
-      header ?? ""
-    )?.groups?.["boundary"];
-
-    assert.isDefined(boundary);
-    await expect(request.arrayBuffer()).resolves.toStrictEqual(
-      await message(boundary, ...parts).arrayBuffer()
-    );
+    await expectMultipartRequest(fetch, parts);
     assert(reply.body.kind === "decoded");
     const { data } = reply.body;
     assert(Array.isArray(data));
