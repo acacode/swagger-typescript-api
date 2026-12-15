@@ -1384,17 +1384,21 @@ function previousScalar(target: z.ZodMiniType, value: Scalar) {
   return previous;
 }
 
-function validationCost(depth: number, target?: z.ZodMiniType) {
-  return depth - ((target && activeOffsets?.get(target)) ?? 0);
+function validationCost(depth: number, cachedValidator: z.ZodMiniType | null) {
+  return (
+    depth - ((cachedValidator && activeOffsets?.get(cachedValidator)) ?? 0)
+  );
 }
 
 /** @public */
 export function boundedSchema(
   schema: z.ZodMiniType,
   depth: number,
-  target?: z.ZodMiniType,
+  cachedValidator: z.ZodMiniType | null,
   offsets?: ReadonlyMap<z.ZodMiniType, number>
 ) {
+  const publicModel = cachedValidator === null;
+
   return z.transform((value, context) => {
     const root = activeDepth === 0;
 
@@ -1404,19 +1408,21 @@ export function boundedSchema(
     }
 
     const parent = activeOffsets;
-    const cost = validationCost(depth, target);
+    const cost = validationCost(depth, cachedValidator);
     activeDepth += cost;
     activeOffsets = offsets;
 
     const saved = scalarResults;
 
-    if (!target) {
+    if (publicModel) {
       scalarResults = null;
     }
 
     try {
       const scalar = isScalar(value) && !z.config().customError;
-      const previous = target && scalar ? previousScalar(target, value) : null;
+
+      const previous =
+        !publicModel && scalar ? previousScalar(cachedValidator, value) : null;
 
       if (previous) {
         return previous.output;
@@ -1430,13 +1436,13 @@ export function boundedSchema(
         return z.NEVER;
       }
 
-      if (!target) {
+      if (publicModel) {
         return decodedData(value, [parsed]);
       }
 
       if (scalar && checks > start && isScalar(parsed)) {
         scalarResults ??= new Map();
-        scalarResults.set(target, {
+        scalarResults.set(cachedValidator, {
           input: value,
           output: parsed,
           depth: activeDepth,
@@ -1464,7 +1470,7 @@ export function boundedSchema(
       activeOffsets = parent;
       activeDepth -= cost;
 
-      if (root || !target) {
+      if (root || publicModel) {
         scalarResults = saved;
       }
     }
@@ -1474,7 +1480,7 @@ export function boundedSchema(
 /** Public schemas keep the same additional fields and conversions as Fetch. @public */
 export function modelSchema<T>(schema: z.ZodMiniType): z.ZodMiniType<T>;
 export function modelSchema(schema: z.ZodMiniType) {
-  return boundedSchema(schema, 1);
+  return boundedSchema(schema, 1, null);
 }
 
 /** @public */

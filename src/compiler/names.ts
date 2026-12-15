@@ -210,7 +210,12 @@ function* aliasOrder(byId: Map<string, TypeDeclaration>, direction: Direction) {
 
     if (declaration && !done.has(entry)) {
       active.add(entry);
-      const dependencies = references(declaration[direction], "aliases");
+
+      const dependencies = references(
+        declaration[direction],
+        "sameValueOccurrences"
+      );
+
       pending.push({ declaration, dependencies });
 
       for (const id of dependencies) {
