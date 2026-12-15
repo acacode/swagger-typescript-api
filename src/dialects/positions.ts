@@ -12,7 +12,6 @@ const {
   openapi31,
   openapi32,
   draft2020,
-  schemaDialects,
   swaggerMethods,
   openapi30Methods,
   anchorPattern,
@@ -115,7 +114,13 @@ export interface VirtualNode extends NodeRef {
   readonly children?: ReadonlyMap<string, VirtualNode>;
   // Keep authored constraints distinct from implicit parameter validation.
   readonly declaredSchema?: Raw;
+  readonly discriminatorFields?: readonly string[];
 }
+
+export const supportsDefaultMapping = (graph: Graph, node: VirtualNode) =>
+  (node.discriminatorFields ?? graph.dialect.schema.discriminator).includes(
+    "defaultMapping"
+  );
 
 export interface Position {
   node: NodeRef;
@@ -166,15 +171,22 @@ export const dialectOf = (root: NodeRef): Graph["dialect"] => {
   );
 };
 
+const schemaDialects = [
+  draft2020,
+  ...openApiProfiles
+    .filter(({ jsonSchema2020 }) => jsonSchema2020)
+    .map(({ schema }) => schema),
+];
+
 export function schemaDialect(source: NodeRef) {
   const { value } = source;
 
-  if (value === draft2020) {
-    return "json-schema";
-  }
+  if (isString(value)) {
+    const dialect = schemaDialects.find(({ ids }) => ids.includes(value));
 
-  if (isString(value) && schemaDialects.includes(value)) {
-    return "openapi";
+    if (dialect) {
+      return dialect;
+    }
   }
 
   throw new GenerationError(
@@ -498,7 +510,7 @@ export function* scan(
       addMapping(graph.child(mapping, key));
     }
 
-    if (graph.dialect.fields.discriminator.includes("defaultMapping")) {
+    if (supportsDefaultMapping(graph, node)) {
       addMapping(graph.child(discriminator, "defaultMapping"));
     }
   }

@@ -73,7 +73,11 @@ function encodingFields(defs: Definitions) {
   } as const;
 }
 
-function syntax(document: DocumentSchema, meta: typeof meta31 | typeof meta32) {
+function syntax(
+  document: DocumentSchema,
+  meta: typeof meta31 | typeof meta32,
+  ...aliases: string[]
+) {
   const { $defs: defs } = document;
   const components = defs.components.properties;
 
@@ -247,6 +251,9 @@ function syntax(document: DocumentSchema, meta: typeof meta31 | typeof meta32) {
       tag: Object.keys(defs.tag.properties),
       server: Object.keys(defs.server.properties),
       response: Object.keys(defs.response.properties),
+    },
+    schema: {
+      ids: [document.properties.jsonSchemaDialect.default, ...aliases],
       discriminator: Object.keys(meta.$defs.discriminator.properties),
     },
     encoding: encodingFields(defs),
@@ -262,12 +269,7 @@ export function dialectTables() {
   }
 
   return {
-    draft2020: core.$schema,
-    schemaDialects: [
-      dialect31.$id,
-      "https://spec.openapis.org/oas/3.1/dialect/base",
-      dialect32.$id,
-    ],
+    draft2020: { ids: [core.$schema], discriminator: null },
     anchorPattern: core.$defs.anchorString.pattern,
     swaggerMethods: operationNames(
       swagger.definitions.pathItem.properties,
@@ -277,7 +279,11 @@ export function dialectTables() {
       openapi30.definitions.PathItem.properties,
       "#/definitions/Operation"
     ),
-    openapi31: syntax(openapi31, meta31),
+    openapi31: syntax(
+      openapi31,
+      meta31,
+      "https://spec.openapis.org/oas/3.1/dialect/base"
+    ),
     openapi32: syntax(openapi32, meta32),
   };
 }
