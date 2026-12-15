@@ -130,7 +130,7 @@ interface MediaValidation<Validator> {
   validator?: Validator;
   itemValidator?: Validator;
   formValidators?: readonly { validator?: Validator }[];
-  sequence?: "sse" | "jsonl" | "json-seq";
+  sequence?: "sse" | "jsonl" | "ndjson" | "json-seq";
   complete?: boolean;
 }
 
@@ -4422,7 +4422,12 @@ function jsonSequenceParser() {
   };
 }
 
-function parseJsonLine(line: string) {
+// NDJSON §3.1 requires LF after each text and permits CR only as part of CRLF.
+function parseNdjson(line: string, end: number) {
+  if (end !== lineFeed) {
+    throw new SyntaxError("Missing final newline in NDJSON");
+  }
+
   if (line.replace(/\r$/u, "").includes("\r")) {
     throw new SyntaxError("Unexpected carriage return in JSON line");
   }
@@ -4439,8 +4444,10 @@ function recordFormat(media: ResponseMedia) {
     };
   }
 
-  if (media.sequence === "jsonl") {
-    return { separator: lineFeed, parse: parseJsonLine, json: true };
+  if (media.sequence === "jsonl" || media.sequence === "ndjson") {
+    const parse = media.sequence === "jsonl" ? parseJson : parseNdjson;
+
+    return { separator: lineFeed, parse, json: true };
   }
 
   return { separator: carriageReturn, parse: eventParser(media), json: false };

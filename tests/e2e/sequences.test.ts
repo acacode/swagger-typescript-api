@@ -831,6 +831,46 @@ describe("OpenAPI 3.2 sequential media", () => {
     await expect(reader.next()).rejects.toThrow(TypeError);
   });
 
+  it("allows CR as JSON Lines whitespace but not inside a JSON string", async () => {
+    const { exchange } = await client(
+      "Application/JSONL; charset=utf-8",
+      { itemSchema: true },
+      '{"a":\r1}\r\n"a\rb"\n'
+    );
+
+    const reader = iterator(await exchange({}));
+    await expect(reader.next()).resolves.toMatchObject({ value: { a: 1 } });
+    await expect(reader.next()).rejects.toThrow(SyntaxError);
+  });
+
+  it("requires a final LF for the NDJSON alias with parameters", async () => {
+    const type = "Application/NDJSON; charset=utf-8";
+
+    const { exchange } = await client(
+      type,
+      { itemSchema: true },
+      '"a\\rb"\r\n0'
+    );
+
+    const reader = iterator(await exchange({}));
+    await expect(reader.next()).resolves.toMatchObject({ value: "a\rb" });
+    await expect(reader.next()).rejects.toMatchObject({
+      name: "SyntaxError",
+      message: "Missing final newline in NDJSON",
+    });
+
+    const complete = await client(type, { schema: true }, '{"a":\r1}\n');
+    await expect(complete.exchange({})).resolves.toMatchObject({
+      body: {
+        kind: "invalid",
+        cause: {
+          name: "SyntaxError",
+          message: "Unexpected carriage return in JSON line",
+        },
+      },
+    });
+  });
+
   it("accepts an optional final JSONL newline and self-delimited JSON text sequences", async () => {
     const jsonl = await client(
       "application/jsonl",

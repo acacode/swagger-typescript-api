@@ -311,8 +311,8 @@ const responseMedia = (graph: Graph, item: Media): Media => {
 
 const sequenceFormats = new Map<string, Media["sequence"]>([
   ["text/event-stream", "sse"],
-  ["application/x-ndjson", "jsonl"],
-  ["application/ndjson", "jsonl"],
+  ["application/x-ndjson", "ndjson"],
+  ["application/ndjson", "ndjson"],
   ["application/jsonl", "jsonl"],
   ["application/json-seq", "json-seq"],
 ]);
