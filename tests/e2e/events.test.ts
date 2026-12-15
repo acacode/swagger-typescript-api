@@ -212,6 +212,28 @@ describe("Generated event streams (#1819)", () => {
     await expect(iterator.next()).resolves.toMatchObject({ done: true });
   });
 
+  it("keeps untyped array constraints open to other JSON event values", async () => {
+    const result = await pets({
+      source: source({
+        [eventType]: { schema: { contains: { type: "integer" } } },
+      }),
+    });
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      declare const reply: api.SendResult;
+      if (reply.body.kind === "decoded") {
+        for await (const event of reply.body.data) {
+          type Data = Assert<Equal<typeof event.data, unknown>>;
+        }
+      }
+    `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
   it.each([
     { patternProperties: { "^score": { type: "integer" } } },
     { unevaluatedProperties: { type: "integer" } },
@@ -239,7 +261,11 @@ describe("Generated event streams (#1819)", () => {
     });
   });
 
-  it.each<[string, number, JsonValue, JsonValue]>([
+  it.each<[string, JsonValue, JsonValue, JsonValue]>([
+    ["contains", { type: "integer" }, [1], ["1"]],
+    ["dependentRequired", { tag: ["count"] }, { tag: 1, count: 1 }, { tag: 1 }],
+    ["unevaluatedItems", false, [], [1]],
+    ["uniqueItems", true, [0, false], [0, 0]],
     ["minItems", 1, [1], []],
     ["maxItems", 0, [], [1]],
     ["minProperties", 1, { a: 1 }, {}],
