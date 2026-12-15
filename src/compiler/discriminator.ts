@@ -102,8 +102,6 @@ function invalid(source: NodeRef, message: string): never {
   throw new GenerationError("INPUT_DISCRIMINATOR", message, source.location);
 }
 
-// The empty object is a witness for an optional tag, not a way to decide
-// every schema. Other required properties can make this test inconclusive.
 function acceptsEmpty(schema: Raw) {
   if (schema["enum"] !== undefined || schema["const"] !== undefined) {
     return null;

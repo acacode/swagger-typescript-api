@@ -1222,8 +1222,6 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       wire.inherited.push(JSON.stringify([schema.id, entry.id]));
       wire.children.set(schema.id, nested.wire);
 
-      // Each occurrence needs its own evaluation, even when one schema
-      // supplies several positions or repeated forms.
       let { descriptor } = nested;
 
       if (context.request && "branches" in descriptor) {

@@ -68,7 +68,6 @@ describe.each(schemaVersions)("OpenAPI %s recursive references", (openapi) => {
         z.tuple([suite, suite])
       );
 
-      // Each ordered pair can have neither, either or both edge kinds.
       expect(
         new Set(pairs.graphs.map((graph) => JSON.stringify(graph.edges))).size
       ).toBe(4 ** 4);

@@ -264,8 +264,6 @@ interface Part {
   raw: boolean;
 }
 
-// An index can share its value type with several fields and the catchall.
-// Compare each shape by its immediate children, never by expanding every path.
 export function typeKeys(mode: "binding" | "index") {
   const seen = new Map<object, number>();
   const ids = new Map<string, number>();
@@ -432,7 +430,6 @@ export function references(
       continue;
     }
 
-    // The alias budget counts repeated checks of the same instance.
     if (traversal !== "aliases") {
       seen.add(current);
     }

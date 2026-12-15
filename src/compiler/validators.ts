@@ -160,8 +160,6 @@ function arrayValidator(
   return count === 0 ? validator : `evaluatedItems(${validator}, ${count})`;
 }
 
-// Consecutive catchalls consume a key at each step. The generated walker
-// can apply their shared object rules without nesting a parser per key.
 function dictionary(expr: TypeExpr, { reference }: ValidatorContext) {
   let levels = 0;
   let current = expr;
@@ -422,8 +420,6 @@ interface ValidatorContext {
   features: Set<"int64" | "collectProperties" | "collectItems" | "sharedInt64">;
 }
 
-// Charge the local peak on entry. Descendants need only the path to their
-// reference, using the longest path when several branches share a target.
 function referenceOffsets({ depth, paths }: ValidatorContext) {
   const offsets = [...paths].flatMap(([name, path]) =>
     path < depth ? [`[${name}, ${depth - path}]`] : []
@@ -449,7 +445,6 @@ function scalar(expr: Extract<TypeExpr, string>, int64: Int64Validator) {
 }
 
 function layerDepth(kind: Exclude<TypeExpr, string>["kind"]) {
-  // These emit only their child expression, with no enclosing parser.
   if (kind === "mapped" || kind === "untyped") {
     return 0;
   }
