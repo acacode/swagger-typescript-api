@@ -276,7 +276,7 @@ const cookies = {
 function dictionary<T>(
   style: string,
   values: Record<string, T>,
-  capture: (value: T) => object,
+  capture: (value: T) => readonly unknown[],
   kind: "Rendered" | "Document" = "Rendered"
 ) {
   return Object.entries(values).map(

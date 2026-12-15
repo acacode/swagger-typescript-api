@@ -106,8 +106,10 @@ impl State {
 
     action next(self) -> State {
         any {
-            any input: Input {
-                self.run(input)
+            any first: Atom,
+            second: Option<Atom> {
+                self.run(Input { legacy: false, first, second }),
+                self.run(Input { legacy: true, first, second }),
             },
             self.reset(),
         }

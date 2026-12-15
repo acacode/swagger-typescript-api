@@ -34,7 +34,17 @@ const faults = [
     "owned.delete(alias);",
     "void alias;",
     "publication > replays Install failure and replacement of Client with New",
-    'files: observed [["Client",{"bytes":"Absent"',
+    {
+      path: "files",
+      spec: [
+        ["Client", { bytes: "New" }],
+        ["Schema", { bytes: "New" }],
+      ],
+      seen: [
+        ["Client", { bytes: "Absent" }],
+        ["Schema", { bytes: "New" }],
+      ],
+    },
   ],
   [
     "wholequery",
@@ -42,7 +52,7 @@ const faults = [
     'return body || "?";',
     "return body;",
     "Whole query strings > reserves the entire query and keeps path expansion inside the segment",
-    'result: observed {"Sent":"NoQuery"} != spec {"Sent":"Question"}',
+    { path: "result", spec: { Sent: "Question" }, seen: { Sent: "NoQuery" } },
   ],
   [
     "indices",
@@ -50,7 +60,7 @@ const faults = [
     "return matched ? { data, [indices]: matched } : data;",
     "return matched ? { data, [indices]: true } : data;",
     "OpenAPI 3.2.1 array annotations > tracks the indices retained by anyOf (reversed = false)",
-    "remaining: observed [] != spec [1]",
+    { path: "remaining", spec: [1], seen: [] },
   ],
   [
     "records",
@@ -58,7 +68,17 @@ const faults = [
     "fields = id ? { id } : {};",
     "fields = {};",
     "OpenAPI 3.2.1 sequential records > checks ordered records and termination (single-byte chunks = false)",
-    'values: observed [{"value":"Alpha","identified":true},{"value":"Beta","identified":false}]',
+    {
+      path: "values",
+      spec: [
+        { value: "Alpha", identified: true },
+        { value: "Beta", identified: true },
+      ],
+      seen: [
+        { value: "Alpha", identified: true },
+        { value: "Beta", identified: false },
+      ],
+    },
   ],
   [
     "streams",
@@ -82,7 +102,7 @@ const faults = [
     'kind === "schemas" ? "$id" : identity',
     'kind === "schemas" ? "$id" : undefined',
     "OpenAPI 3.2 device authorisation > observes reference reads, original diagnostics and effective scheme metadata",
-    'reads: observed ["Retrieved"] != spec ["Logical"]',
+    { path: "reads", spec: ["Logical"], seen: ["Retrieved"] },
   ],
   [
     "schema-integers",
@@ -143,6 +163,55 @@ async function workspace() {
   return cwd;
 }
 
+const difference = z.object({
+  path: z.string(),
+  spec: z.unknown(),
+  seen: z.unknown(),
+});
+
+const divergence = z.object({
+  kind: z.literal("diverges"),
+  misses: z.tuple([
+    z.object({
+      why: z.object({
+        kind: z.literal("differs"),
+        differences: z.array(difference),
+      }),
+    }),
+  ]),
+});
+
+async function checkDifference(
+  file: string,
+  expected: z.infer<typeof difference>
+) {
+  const json = await readFile(file, "utf-8");
+
+  const {
+    misses: [{ why }],
+  } = divergence.parse(JSON.parse(json));
+
+  expect(
+    why.differences.find(({ path }) => path === expected.path)
+  ).toMatchObject(expected);
+}
+
+async function checkDiagnostic(
+  failed: ReturnType<typeof execute>,
+  diagnostic: (typeof faults)[number][5],
+  file: string
+) {
+  const mismatch = z.safeParse(difference, diagnostic);
+
+  if (mismatch.success) {
+    await checkDifference(file, mismatch.data);
+
+    return;
+  }
+
+  await expect(failed).rejects.toThrow(z.parse(z.string(), diagnostic));
+}
+
 const enabled = process.env["STA_SENSITIVITY"] === "1";
 
 describe.runIf(enabled)("Implementation sensitivity", () => {
@@ -159,6 +228,7 @@ describe.runIf(enabled)("Implementation sensitivity", () => {
         ...process.env,
         FORCE_COLOR: "0",
         STA_LEAN: "1",
+        STA_SPOCK_FAILURE: join(cwd, "divergence.json"),
         STA_JSONSCHEMA_RS: "0",
       };
 
@@ -199,7 +269,7 @@ describe.runIf(enabled)("Implementation sensitivity", () => {
       await writeFile(file, original.replace(source, mutant));
       const failed = run("failed");
       await expect(failed).rejects.toMatchObject({ code: 1 });
-      await expect(failed).rejects.toThrow(diagnostic);
+      await checkDiagnostic(failed, diagnostic, env.STA_SPOCK_FAILURE);
       await check("failed");
     }
   );

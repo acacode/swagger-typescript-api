@@ -36,7 +36,7 @@ fn permits(rule: Rule, value: Payload) -> Bool {
     match rule {
         Raw => value in {Byte, Double},
         Bounded => value == Byte,
-        Impossible => false,
+        Impossible | Ordered | EitherOrder => false,
         Constant => value == X,
         Letters => value in {X, Y},
         Mixed => value in {X, One, Truth},
@@ -44,8 +44,6 @@ fn permits(rule: Rule, value: Payload) -> Bool {
         Flag => value == Truth,
         Record => value == ObjectValue,
         NullOnly => value == Nil,
-        Ordered => false,
-        EitherOrder => false,
     }
 }
 

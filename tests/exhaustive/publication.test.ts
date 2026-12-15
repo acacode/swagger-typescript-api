@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 
+import { assertConforms } from "tear-spock";
 import { describe, expect, it } from "vitest";
 
 import type { Operation } from "../conformance/publication.ts";
@@ -37,7 +38,8 @@ describe("publication state space", () => {
 
           const previous = events.at(-2)?.state;
           expect(traceKey(previous)).toBe(before);
-          await expect(events).toConformTo("spec/publication.spock", {
+          await assertConforms(events, {
+            spec: "spec/publication.spock",
             requireAllActions: false,
             requireAllFields: true,
             maxStutters: 0,

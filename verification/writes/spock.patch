@@ -1,107 +1,29 @@
---- a/crates/spock/src/generate.rs
-+++ b/crates/spock/src/generate.rs
-@@ -405,4 +405,14 @@
-     };
-     let (program, sources) = load_snapshot(&args.spec, &root, args.model.as_deref())?;
-+    if let Ok(path) = std::env::var("WRITE_SMT") {
-+        let names: Vec<String> = std::env::var("WRITE_GOALS").unwrap()
-+            .split(',').map(String::from).collect();
-+        let report = spock_engine::check(&program, &spock_engine::Options::exact());
-+        assert!(report.outcome == spock_engine::Outcome::Ok && report.unchecked.is_empty());
-+        let states = spock_engine::writes::DOMAIN.get().unwrap();
-+        assert_eq!(states.len() as u64, report.distinct);
-+        let augmented = spock_engine::writes::inspect(&program, &names);
-+        spock_smt::obligations::export(&augmented, states, &names, &path);
-+    }
-     if program.probability_model()? {
-         return Err("generate does not support random models; trace cannot replay them".into());
---- a/crates/spock_engine/src/search.rs
-+++ b/crates/spock_engine/src/search.rs
-@@ -1252,4 +1252,12 @@
-                 None => search.levels(),
-             };
-+            // Only the original, unreduced BFS supplies the domain for write queries.
-+            if !cover && std::env::var_os("WRITE_SMT").is_some() && outcome == Outcome::Ok {
-+                assert!(!options.coi && !options.por && !search.budget_spent);
-+                let states = search.frontiers.iter().flat_map(|level| level.iter())
-+                    .map(|id| Value::Struct(program.state, search.values(*id).fields))
-+                    .collect();
-+                crate::writes::DOMAIN.set(states).expect("one original check per process");
-+            }
-             // Every level is still kept, so the coverage walks them again before the graph
-             // checks; it is kept only if they pass too.
 --- a/crates/spock_engine/src/writes.rs
 +++ b/crates/spock_engine/src/writes.rs
-@@ -38,4 +38,50 @@
+@@ -38,4 +38,8 @@
  use crate::report::{Coverage, Options, Outcome, Report, State};
- use crate::requires::{binds, each_child};
+ use crate::requires::{ProbeTarget, bind_goal_probes, each_child, reachable_binds};
 +
-+pub static DOMAIN: std::sync::OnceLock<Vec<spock_ir::Value>> = std::sync::OnceLock::new();
-+
-+#[derive(Clone, Copy, PartialEq, Eq)]
-+enum Probe { Difference, Equal, Undefined, Site, Local }
-+
-+fn probe() -> Probe {
-+    static MODE: std::sync::OnceLock<Probe> = std::sync::OnceLock::new();
-+    *MODE.get_or_init(|| match std::env::var("WRITE_PROBE").as_deref() {
-+        Err(_) | Ok("different") => Probe::Difference,
-+        Ok("same") => Probe::Equal,
-+        Ok("undefined") => Probe::Undefined,
-+        Ok("site") => Probe::Site,
-+        Ok("local") => Probe::Local,
-+        _ => panic!("unrecognised write probe"),
-+    })
-+}
-+
-+// Even a failing shadow let must satisfy subsequent original guards.
-+fn blocked(tail: &Step, state: &Expr) -> Step {
-+    fn stutter(step: &mut Step, state: &Expr) {
-+        if let Step::Yield(value) = step {
-+            *value = state.clone();
-+        } else {
-+            crate::requires::each_child_mut(step, &mut |s| stutter(s, state));
-+        }
-+    }
-+    match probe() {
-+        Probe::Difference | Probe::Equal => Step::Stop,
-+        _ => {
-+            let mut step = tail.clone();
-+            stutter(&mut step, state);
-+            step
-+        }
-+    }
-+}
-+
-+pub fn inspect(program: &Program, names: &[String]) -> Program {
-+    let (mut out, goals, truncated) = augment(program, program.actions.len());
-+    assert!(truncated.is_empty());
-+    let chosen: Vec<_> = goals.iter()
-+        .filter(|goal| names.contains(&out.actions[goal.goal.index()].name)).collect();
-+    assert_eq!(chosen.len(), names.len());
-+    bind_goals(&mut out.actions[program.model.next.index()].body, &chosen);
-+    out
-+}
++#[path = "probes.rs"]
++mod probes;
++pub use probes::inspect;
 
  /// A kind of wrong version of an expression.
-@@ -565,5 +611,8 @@
+@@ -562,5 +566,8 @@
                              cond,
                              then: Box::new(inner),
 -                            otherwise: Box::new(Step::Stop),
-+                            otherwise: Box::new(blocked(then, &Expr {
++                            otherwise: Box::new(probes::blocked(then, &Expr {
 +                                kind: ExprKind::Local(LocalId(0)),
 +                                ty: locals[0].ty, span: value.span,
 +                            })),
                          },
                      }
-@@ -586,9 +635,13 @@
+@@ -583,9 +590,9 @@
              let differs = Step::If {
                  cond: Expr {
 -                    kind: ExprKind::Binary(BinOp::Ne, Box::new(e.clone()), Box::new(other)),
-+                    kind: match probe() {
-+                        Probe::Equal => ExprKind::Binary(BinOp::Eq, Box::new(e.clone()), Box::new(other)),
-+                        Probe::Difference => ExprKind::Binary(BinOp::Ne, Box::new(e.clone()), Box::new(other)),
-+                        _ => ExprKind::Bool(false),
-+                    },
++                    kind: probes::comparison(e.clone(), other),
                      ty: bool_ty,
                      span,
                  },
@@ -109,51 +31,24 @@
 +                then: Box::new(Step::Yield(this.clone())),
                  otherwise: Box::new(Step::Stop),
              };
-@@ -596,5 +649,5 @@
+@@ -593,5 +600,5 @@
                  None => differs,
                  Some(cond) => {
 -                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(Step::Stop) }
-+                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(blocked(step, &this)) }
++                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(probes::blocked(step, &this)) }
                  }
              }
-@@ -876,4 +929,20 @@
+@@ -873,4 +880,5 @@
          _ => {}
      }
-+    // Mark the expression before lifting it into the caller. Keep the original
-+    // value downstream so unrelated failures cannot look like a local change.
-+    if matches!(probe(), Probe::Site | Probe::Local) {
-+        let ty = program.intern(spock_ir::Type::Bool);
-+        for v in &mut out {
-+            let cond = Expr {
-+                kind: ExprKind::Bool(false), ty,
-+                span: Span { file: u32::MAX, ..e.span },
-+            };
-+            v.expr.kind = ExprKind::If {
-+                cond: Box::new(cond),
-+                then: Box::new(v.expr.clone()),
-+                otherwise: Box::new(e.clone()),
-+            };
-+        }
-+    }
++    probes::mark(program, e, &mut out);
      // Each part's wrong versions, in place.
      let mut probe = e.clone();
-@@ -1096,4 +1165,19 @@
+@@ -1076,4 +1084,7 @@
      /// Where `e` is defined, or `None` where it always is.
      fn defined(&mut self, e: &Expr) -> Option<Expr> {
-+        // Reuse the definer's short-circuit and match semantics. A failed
-+        // synthetic check witnesses evaluation or a defined change in value.
-+        if let ExprKind::If { cond, then, otherwise } = &e.kind
-+            && cond.span.file == u32::MAX && matches!(cond.kind, ExprKind::Bool(false))
-+        {
-+            if probe() == Probe::Site {
-+                return Some(self.mk(ExprKind::Bool(false), e.span));
-+            }
-+            let defined = self.defined(then);
-+            let equal = self.mk(ExprKind::Binary(BinOp::Eq, then.clone(), otherwise.clone()), e.span);
-+            return Some(match defined {
-+                None => equal,
-+                Some(d) => self.mk(ExprKind::Binary(BinOp::Implies, Box::new(d), Box::new(equal)), e.span),
-+            });
++        if let Some(test) = self.probe_condition(e) {
++            return Some(test);
 +        }
          let span = e.span;
          match &e.kind {
@@ -167,7 +62,7 @@
  mod prove;
 --- a/crates/spock_smt/src/symbolic.rs
 +++ b/crates/spock_smt/src/symbolic.rs
-@@ -1686,5 +1686,5 @@
+@@ -1657,5 +1657,5 @@
  }
 
 -fn encode_value_smt(enc: &Encoded<'_>, ty: spock_ir::Ty, val: &spock_ir::Value) -> Option<String> {

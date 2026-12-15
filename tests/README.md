@@ -24,15 +24,19 @@ Avoid snapshots of entire generated files. A change to whitespace or declaration
 
 After [setting up the project](../README.md#development), run `mise run conformance`. This runs `mise run models` and `bun run test tests/conformance`. CI runs the models once and includes the Vitest tests on every supported Node.js version.
 
-[Spock](https://github.com/leostera/spock) explores every reachable state of each finite model. Z3 proves its safety properties by induction. The proof concerns the model. Vitest checks the implementation by recording what generated clients, validators and `writeFiles` actually do.
+[Spock](https://github.com/leostera/spock) explores every reachable state of each finite model. Z3 proves its safety properties by induction. Vitest checks the implementation by recording what generated clients, validators and `writeFiles` actually do.
+
+`spock test --mode drive` chooses operations from the [projection](../spec/projection.spock) and [publication](../spec/publication.spock) models and sends them to the same hosts that Tear uses. Each run starts from a fresh client or directory. Spock checks the observed state after each step and shrinks failing histories. To replay one seed, run `bun run spock test --test projection_drive --seed 3`. Tear also samples histories independently with its own choice weights and seed.
 
 Run `mise run induction` to check the Lean theorems and compare their executable examples with generated clients. The [verification guide](../verification/README.md) gives the assumptions for each proof and the limits of the implementation checks.
 
 Run `mise run differential` to compare [recursive schema trees](property/schema-differential.test.ts) and [graphs with shared references](property/schema-graphs.test.ts) with jsonschema-rs. The ordinary test run compares a subset with Ajv. Both runs exercise OpenAPI 3.1 and 3.2. Keep a reduced failure as a regression even if a later seed avoids it.
 
+To inspect the inputs Hegel tried, set `out=$(mktemp -d)` and run `HEGEL_OBSERVABILITY="$out" mise run differential`. Hegel writes individual cases and per-property statistics to separate JSON Lines files in that directory.
+
 Run `mise run sensitivity` to check that [twelve implementation faults](verification/sensitivity.test.ts) produce the expected failures in isolated copies. The check runs each selected test twice. Renaming a test or changing the implementation may require updating its fault and diagnostic. First confirm the original behaviour passes, then check that the same observation catches the new fault.
 
-[The trace helper](conformance/trace.ts) checks every observation against `spock types`, including nested arguments, discriminated unions and option tags. The `vitest-spock` matcher requires all actions and fields and allows no stuttering steps. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
+[The trace helper](conformance/trace.ts) checks every observation against `spock x types`, including nested arguments, discriminated unions and option tags. Vitest uses `tear-spock` to require all actions and fields and disallow stuttering. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
 
 ### State and history
 
@@ -106,7 +110,7 @@ Use the [OpenAPI 3.2.1 specification](https://spec.openapis.org/oas/v3.2.1.html)
 ### Check a new rule
 
 1. Identify the specification and dialect. Separate invalid declarations from undefined behaviour and client limitations. For example, of the 288 [style declarations](../spec/styles.spock) per version, 99 have defined expansions, 171 use a style in the wrong location and 18 have undefined combinations of shape and `explode`. The client rejects the latter two groups for different reasons.
-2. Extend an existing model or add `spec/<name>.spock` and `tests/conformance/<name>.test.ts`. Link the pair here. Keep the expected results independent of production helpers. The [inventory test](conformance/trace.test.ts) checks model names, files and input counts for models with a reset action. It runs `spock generate` and fails if an action is hidden or candidate generation is truncated.
+2. Extend an existing model or add `spec/<name>.spock` and `tests/conformance/<name>.test.ts`. Link the pair here. Keep the expected results independent of production helpers. The [inventory test](conformance/trace.test.ts) checks model names, files and input counts. It fails on any `spock lint` finding, including an unreachable branch or redundant guard.
 3. Check the public effect. For example, decoding a form before inspecting its bytes can hide a missing part header or an escaped separator. An empty array can satisfy the schema but cannot produce a required repeated part. Include a valid input that differs only in the field under test.
 4. In a temporary checkout, change the model transition while leaving its invariant intact. Confirm that exploration or proof fails. Restore the model and break only the implementation. The corresponding Vitest test should fail on a concrete observation. Replay after restoring the implementation.
 
@@ -116,11 +120,11 @@ For every expected body or parameter validation failure, pass [`validationIssues
 
 For a shared rule, compare the same input with the constraint written inline, referenced from another operation and reused under different conditions. Check values below, at and above the limit in each unit. For instance, `😀` is one Unicode code point and four UTF-8 bytes. Changing the order of operations must preserve both the request bytes and any rejection before authorisation.
 
-The inventory runs `spock generate --search` on models with guards or comparison mutations. Put each guard on the action. Repeating it in `next` can hide the very input that would exercise it. Each guard needs a distinct sequence ending in a call that is refused when only that guard fails.
+The [write verification job](../verification/writes/README.md) uses Spock's coverage engine to check guards and mutations. It rejects hidden actions, unsupported probes and truncated searches. Put each guard on the action. Repeating it in `next` can hide the input that would exercise it. Each guard needs a distinct sequence ending in a call refused when only that guard fails.
 
-Each `boundary` or `flip` write needs an allowed example that distinguishes the changed comparison. For example, checking 200 and 404 alone misses a client that treats 300 as a success. Several comparisons can share an example. The inventory checks all arguments against `spock types` and runs the search with `SPOCK_VM=1` to avoid compilation overhead.
+Each `boundary` or `flip` write needs an allowed example that distinguishes the changed comparison. For example, checking 200 and 404 alone misses a client that treats 300 as a success. Several comparisons can share an example. Vitest checks the arguments of every guard and comparison witness against `spock x types` and compares the state and transition counts with the stock CLI.
 
-To investigate a missing example, run `bun run spock generate spec/replies.spock --model replies --search --json`. A missing example is inconclusive. For writes, [run the Z3 probes](../verification/writes/README.md) to check whether the expression is reachable, whether both versions are defined and whether the final states can differ. A new unresolved write or a changed set of assumptions fails CI until you review the evidence.
+To investigate a missing example, [run the Z3 probes](../verification/writes/README.md) and inspect `models.replies.opportunities` in `inventory.json` for the replies model. A missing example alone is inconclusive. A new unresolved write or a change to the recorded assumptions fails CI until you review the evidence.
 
 ### Limits
 
