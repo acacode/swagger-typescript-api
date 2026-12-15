@@ -1,6 +1,6 @@
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { isRecord, isString, list, strings } from "../input/values.ts";
-import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
+import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { checkSchemaDepth } from "./limits.ts";
 import type { TypeExpr } from "./types.ts";
 
@@ -25,7 +25,7 @@ export function hidden(node: NodeRef, graph: Graph, direction: Direction) {
 }
 
 // A reference may supply the format while a sibling supplies the type.
-function int64Type(layers: Iterable<{ schema: Raw }>) {
+export function int64Type(layers: Iterable<{ schema: Raw }>) {
   let integer = false;
   let format = false;
 
@@ -98,6 +98,7 @@ type Position =
 export interface Composition {
   key: string;
   sharedTargets: Set<string>;
+  literalRoots?: NodeRef[];
   int64: boolean;
   sharedInt64Root?: string;
   projectKeys: boolean;
@@ -113,6 +114,12 @@ export interface Composition {
 const restrictsKeys = (schema: Raw) =>
   schema["additionalProperties"] === false ||
   schema["propertyNames"] !== undefined;
+
+const compound = (value: JsonValue | undefined) =>
+  isRecord(value) || Array.isArray(value);
+
+const compoundLiterals = (schema: Raw) =>
+  compound(schema["const"]) || list(schema["enum"]).some(compound);
 
 function hasSiblings(graph: Graph, schema: Raw) {
   if (!graph.dialect.jsonSchema2020 || !isString(schema["$ref"])) {
@@ -130,7 +137,9 @@ function hasSiblings(graph: Graph, schema: Raw) {
       "prefixItems",
       "items",
       "additionalProperties",
-    ].some((key) => schema[key] !== undefined) || restrictsKeys(schema)
+    ].some((key) => schema[key] !== undefined) ||
+    restrictsKeys(schema) ||
+    compoundLiterals(schema)
   );
 }
 
@@ -206,11 +215,11 @@ function sharedTargets(graph: Graph, layers: Layer[]) {
   return shared;
 }
 
-function* propertyGroups(
+function groupProperties(
   graph: Graph,
   layers: Layer[],
   properties: Map<string, NodeRef[]>
-): Generator<[Position, NodeRef[]]> {
+) {
   const extras: NodeRef[] = [];
   const dynamic: NodeRef[] = [];
   let dictionaries = 0;
@@ -249,25 +258,19 @@ function* propertyGroups(
     }
   }
 
-  yield* properties;
-
-  // Only catchalls without patterns are shared unconditionally. Other
-  // overlaps depend on the key and must be resolved during validation.
-  if (dynamic.length && dictionaries > 1) {
-    yield [matchingProperties, [...dynamic, ...extras]];
-  }
-
-  yield [otherProperties, extras];
+  return { extras, dynamic, dictionaries };
 }
 
-function* childGroups(
-  graph: Graph,
-  layers: Layer[],
-  properties: Map<string, NodeRef[]>,
-  prefix: NodeRef[][]
-): Generator<[Position, NodeRef[]]> {
-  yield* propertyGroups(graph, layers, properties);
+function groupItems(graph: Graph, layers: Layer[], prefix: NodeRef[][]) {
   const items: NodeRef[] = [];
+
+  for (const { node, schema } of layers) {
+    const count = list(schema["prefixItems"]).length;
+
+    for (const [index, group] of prefix.slice(0, count).entries()) {
+      group.push(graph.child(node, "prefixItems", index));
+    }
+  }
 
   for (const { node, schema } of layers) {
     if (isRecord(schema["items"])) {
@@ -280,13 +283,108 @@ function* childGroups(
     }
   }
 
+  return items;
+}
+
+export function literalChildren(
+  graph: Graph,
+  roots: NodeRef[],
+  value: JsonValue[] | Raw,
+  mode: "unconditional" | "declarations"
+) {
+  const groups = new Map<string, NodeRef[]>();
+  const layers = [...schemaLayers(graph, roots, mode)];
+
+  if (Array.isArray(value)) {
+    const items = value.map((): NodeRef[] => []);
+    groupItems(graph, layers, items);
+
+    for (const [index, group] of items.entries()) {
+      groups.set(String(index), group);
+    }
+  } else {
+    const applicable = layers.filter(({ schema }) =>
+      strings(schema["required"]).every((name) => Object.hasOwn(value, name))
+    );
+
+    for (const name of Object.keys(value)) {
+      groups.set(
+        name,
+        applicable.flatMap(({ node, schema }) => {
+          const { properties } = schema;
+
+          return isRecord(properties) && Object.hasOwn(properties, name)
+            ? [graph.child(node, "properties", name)]
+            : [];
+        })
+      );
+    }
+
+    groupProperties(graph, applicable, groups);
+  }
+
+  const keyword = Array.isArray(value)
+    ? "unevaluatedItems"
+    : "unevaluatedProperties";
+
+  const fallback = Array.isArray(value) ? "items" : "additionalProperties";
+
+  for (const { node, schema } of layers) {
+    const composed =
+      layers.length > 1 ||
+      ["anyOf", "oneOf", "if", "contains", "dependentSchemas"].some(
+        (key) => schema[key] !== undefined
+      );
+
+    if (
+      !isRecord(schema[keyword]) ||
+      schema[fallback] !== undefined ||
+      (mode === "unconditional" && composed)
+    ) {
+      continue;
+    }
+
+    const child = graph.child(node, keyword);
+
+    for (const group of groups.values()) {
+      if (group.length === 0) {
+        group.push(child);
+      }
+    }
+  }
+
+  return groups;
+}
+
+function* childGroups(
+  graph: Graph,
+  layers: Layer[],
+  properties: Map<string, NodeRef[]>,
+  prefix: NodeRef[][]
+): Generator<[Position, NodeRef[]]> {
+  const { extras, dynamic, dictionaries } = groupProperties(
+    graph,
+    layers,
+    properties
+  );
+
+  yield* properties;
+
+  // Only catchalls without patterns are shared unconditionally. Other
+  // overlaps depend on the key and must be resolved during validation.
+  if (dynamic.length && dictionaries > 1) {
+    yield [matchingProperties, [...dynamic, ...extras]];
+  }
+
+  yield [otherProperties, extras];
+  const items = groupItems(graph, layers, prefix);
   yield* prefix.entries();
   yield [remainingItems, items];
 }
 
 function collect(graph: Graph, layers: Layer[], direction: Direction) {
   const properties = new Map<string, NodeRef[]>();
-  const prefix: NodeRef[][] = [];
+  let prefixLength = 0;
   const required = new Set<string>();
   const excluded = new Set<string>();
   const shared = new Set<string>();
@@ -319,11 +417,7 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
       }
     }
 
-    for (const index of list(part["prefixItems"]).keys()) {
-      const group = prefix[index] ?? [];
-      group.push(graph.child(node, "prefixItems", index));
-      prefix[index] = group;
-    }
+    prefixLength = Math.max(prefixLength, list(part["prefixItems"]).length);
   }
 
   const overlap = [...required, ...excluded].some((name) => shared.has(name));
@@ -349,11 +443,16 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
       projectKeys,
       container: containerScope(graph, layers),
       declared,
-      prefixLength: prefix.length,
+      prefixLength,
       required,
       hidden: excluded,
     },
-    groups: childGroups(graph, layers, properties, prefix),
+    groups: childGroups(
+      graph,
+      layers,
+      properties,
+      Array.from({ length: prefixLength }, () => [])
+    ),
   };
 }
 
@@ -414,7 +513,19 @@ export function sharedScope(
 
     scopes.set(key, result);
 
-    if (rules.int64 || rules.projectKeys || rules.container !== undefined) {
+    if (
+      layers.size > 1 &&
+      [...layers.values()].some(({ schema }) => compoundLiterals(schema))
+    ) {
+      result.literalRoots = nodes;
+    }
+
+    if (
+      result.literalRoots ||
+      rules.int64 ||
+      rules.projectKeys ||
+      rules.container !== undefined
+    ) {
       needed.add(result);
     }
 
@@ -458,6 +569,28 @@ export function sharedScope(
   }
 
   return needed.has(initial) ? initial : undefined;
+}
+
+export function literalChoice(
+  graph: Graph,
+  parent: NodeRef,
+  branch: NodeRef,
+  direction: Direction
+) {
+  const schema = parent.value;
+
+  const constrained =
+    isRecord(schema) &&
+    (containerHint(schema) !== undefined ||
+      Array.isArray(schema["allOf"]) ||
+      isString(schema["$ref"]));
+
+  return constrained &&
+    [...conjuncts(graph, branch)].some((layer) =>
+      compoundLiterals(layer.schema)
+    )
+    ? sharedScope(graph, [parent, branch], direction)
+    : undefined;
 }
 
 const aliasMetadata = new Set([

@@ -10,7 +10,7 @@ import type {
   Report,
 } from "../ir.ts";
 import type { Composition } from "./composition.ts";
-import { composition, containerHint } from "./composition.ts";
+import { composition, containerHint, literalChoice } from "./composition.ts";
 import { invalidPattern, withBinaryLimit, withChecks } from "./constraints.ts";
 import type { TranslationContext } from "./containers.ts";
 import {
@@ -32,6 +32,7 @@ import {
   inferredType,
   legacyNullable,
   literals,
+  projectLiteral,
 } from "./literals.ts";
 import type { Wire } from "./multipart.ts";
 import {
@@ -94,14 +95,21 @@ function enumerationOf(graph: Graph, node: NodeRef): Enumeration | undefined {
   };
 }
 
-const literalUnion = (members: Member[]): TypeExpr =>
+const literalUnion = (
+  members: Member[],
+  context?: TranslationContext
+): TypeExpr =>
   union(
-    members.map(({ value, int64, description, label }) => ({
-      value,
-      ...(int64 === true && { int64 }),
-      kind: "literal",
-      docs: [label, description].filter(Boolean).join(" "),
-    }))
+    members.map(({ value, int64, description, label }): TypeExpr => {
+      const projection = int64 ?? (context && projectLiteral(context, value));
+
+      return {
+        value,
+        ...(projection !== undefined && { int64: projection }),
+        kind: "literal",
+        docs: [label, description].filter(Boolean).join(" "),
+      };
+    })
   );
 
 const binaryWire = (wire: Wire) =>
@@ -207,7 +215,7 @@ function untypedContainer(context: TranslationContext): TypeExpr {
 }
 
 const compose = (
-  { graph, node, schema, translate, warn }: TranslationContext,
+  { graph, node, schema, translate, warn, direction }: TranslationContext,
   base: boolean
 ): TypeExpr[] => {
   const parts: TypeExpr[] = [];
@@ -217,13 +225,14 @@ const compose = (
       continue;
     }
 
-    const branches = list(schema[key]).map((_, index) =>
-      translate(
-        graph.child(node, key, index),
-        `${modelName(key)}${index}`,
-        key === "allOf" ? key : undefined
-      )
-    );
+    const branches = list(schema[key]).map((_, index) => {
+      const branch = graph.child(node, key, index);
+
+      const scope =
+        key === "allOf" ? key : literalChoice(graph, node, branch, direction);
+
+      return translate(branch, `${modelName(key)}${index}`, scope);
+    });
 
     // Repeated references change the match count only for exclusive unions.
     const members = key === "oneOf" ? branches : uniqueBranches(branches);
@@ -468,7 +477,7 @@ export class TypeTranslator {
       !rules.projectKeys &&
       !rules.children.size;
 
-    if (onlyContainerNarrowing) {
+    if (onlyContainerNarrowing && !rules.literalRoots) {
       if (!isRecord(target.value) || target.value["type"] !== undefined) {
         return model;
       }
@@ -588,7 +597,7 @@ export class TypeTranslator {
       const values = literals(schema);
 
       if (values) {
-        parts.push(literalUnion(values));
+        parts.push(literalUnion(values, context));
       }
 
       const types = inferredType(schema);
