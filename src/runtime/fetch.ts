@@ -2,7 +2,7 @@ import * as z from "zod/mini";
 
 export type SecurityRequirement = Readonly<Record<string, readonly string[]>>;
 
-export interface ParameterPlan {
+export interface ParameterDescriptor {
   name: string;
   in: "path" | "query" | "header" | "cookie";
   required: boolean;
@@ -15,7 +15,7 @@ export interface ParameterPlan {
 }
 
 type ParameterStyle = Pick<
-  ParameterPlan,
+  ParameterDescriptor,
   "style" | "explode" | "allowReserved" | "itemStyles"
 >;
 
@@ -44,7 +44,7 @@ type MultipartFields = Readonly<{
   rules?: readonly (PartSelector & Part)[];
 }>;
 
-export type MultipartPlan = MultipartFields &
+export type MultipartDescriptor = MultipartFields &
   Readonly<{
     branches?: readonly (MultipartFields & { id: string })[];
   }>;
@@ -59,7 +59,7 @@ type MultipartParser = (
   options: { boundary: string }
 ) => AsyncIterable<ParsedPart>;
 
-export interface RequestPlan<
+export interface OperationDescriptor<
   Validator = z.ZodMiniType,
   Parser = MultipartParser,
 > {
@@ -67,14 +67,14 @@ export interface RequestPlan<
   path: string;
   operationId: string;
   server?: string;
-  parameters: readonly (ParameterPlan & { validator?: Validator })[];
+  parameters: readonly (ParameterDescriptor & { validator?: Validator })[];
   security: readonly SecurityRequirement[];
   body?: {
     required: boolean;
     media: readonly {
       type: string;
       validator?: Validator;
-      form?: MultipartPlan;
+      form?: MultipartDescriptor;
       urlEncoded?: FormEncodings;
     }[];
   };
@@ -84,7 +84,7 @@ export interface RequestPlan<
       type: string;
       binary?: boolean;
       events?: "text" | "json";
-      form?: MultipartPlan & { parse: Parser };
+      form?: MultipartDescriptor & { parse: Parser };
       validator?: Validator;
     }[];
   }[];
@@ -1288,7 +1288,7 @@ function checkStyleValues(
 function parameterFields(
   field: WireField,
   encoding: ParameterStyle | Part | "text" | undefined,
-  location: ParameterPlan["in"] | "formData"
+  location: ParameterDescriptor["in"] | "formData"
 ) {
   const [name, value] = field;
   const styled = isRecord(encoding);
@@ -1341,7 +1341,7 @@ const nonFormPair = (name: string, text: string) =>
   text === "" ? name : `${name}=${text}`;
 
 const simpleParameter = (
-  { in: location, style, explode = false }: ParameterPlan,
+  { in: location, style, explode = false }: ParameterDescriptor,
   { name, isObject, fields, escaped }: ReturnType<typeof parameterFields>
 ) => {
   const encode = (text: string) =>
@@ -1382,7 +1382,7 @@ const namedParameters = (
     explode = style === "form",
     allowReserved = false,
   }: ParameterStyle & {
-    in: ParameterPlan["in"] | "formData";
+    in: ParameterDescriptor["in"] | "formData";
   },
   { name, isObject, fields, escaped }: ReturnType<typeof parameterFields>
 ): [string, string][] => {
@@ -1458,7 +1458,7 @@ function requestJson(
 }
 
 function requestParameter(
-  parameter: RequestPlan["parameters"][number],
+  parameter: OperationDescriptor["parameters"][number],
   value: WireField[1]
 ): ReturnType<typeof parameterFields> | undefined {
   const { name, in: location, required, encoding, validator } = parameter;
@@ -1518,7 +1518,11 @@ function appendCookie(cookies: CookieMap, key: string, value: string) {
 // RFC 9110 §5.5 permits space and tab only inside an HTTP field value.
 const invalidHeaderValue = /^[ \t]|[ \t]$|[^\t\u0020-\u007E\u0080-\u00FF]/u;
 
-const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
+const buildRequest = (
+  base: string,
+  operation: OperationDescriptor,
+  input: RequestInput
+) => {
   if (!/^https?:\/\//iu.test(base)) {
     throw new TypeError(
       "Provide an absolute HTTP(S) baseUrl for this operation"
@@ -1537,9 +1541,9 @@ const buildRequest = (base: string, plan: RequestPlan, input: RequestInput) => {
     cookie: input.cookies,
   };
 
-  let { path } = plan;
+  let { path } = operation;
 
-  for (const parameter of plan.parameters) {
+  for (const parameter of operation.parameters) {
     const { in: location, name } = parameter;
     const field = requestParameter(parameter, ownValue(fields[location], name));
 
@@ -1764,7 +1768,7 @@ export const mediaParameters = (header: string, mode?: "request" | "range") => {
   return headerParameters(header, mode ? "content type" : undefined);
 };
 
-type ResponseMedia = RequestPlan["responses"][number]["media"][number];
+type ResponseMedia = OperationDescriptor["responses"][number]["media"][number];
 
 function matchMedia<T extends { type: string }>(
   media: readonly T[],
@@ -1841,8 +1845,8 @@ function commonPart(name: string, part: Part | undefined, other: Part) {
   return other;
 }
 
-export function* matchingParts(plan: MultipartFields, name: string) {
-  const named = ownValue(plan.fields, name);
+export function* matchingParts(descriptor: MultipartFields, name: string) {
+  const named = ownValue(descriptor.fields, name);
 
   if (named) {
     yield named;
@@ -1850,21 +1854,22 @@ export function* matchingParts(plan: MultipartFields, name: string) {
     return;
   }
 
-  if (plan.additional) {
-    yield plan.additional;
+  if (descriptor.additional) {
+    yield descriptor.additional;
   }
 
-  for (const rule of plan.rules ?? []) {
+  for (const rule of descriptor.rules ?? []) {
     if (matchesPart(rule, name)) {
       yield rule;
     }
   }
 }
 
-function partFor(plan: MultipartFields, name: string) {
+function partFor(descriptor: MultipartFields, name: string) {
   let part: Part | undefined;
 
-  const matches = ownValue(plan.overrides, name) ?? matchingParts(plan, name);
+  const matches =
+    ownValue(descriptor.overrides, name) ?? matchingParts(descriptor, name);
 
   for (const other of matches) {
     part = commonPart(name, part, other);
@@ -2009,17 +2014,17 @@ function unrestrictedKind(types: readonly string[]) {
 }
 
 function requestPart(
-  plan: MultipartPlan,
+  descriptor: MultipartDescriptor,
   [name, value]: WireField,
   active: EvaluatedBranches | undefined
 ): Part | undefined {
-  let result = partFor(plan, name);
+  let result = partFor(descriptor, name);
 
-  if (!plan.branches) {
+  if (!descriptor.branches) {
     return result;
   }
 
-  for (const branch of plan.branches) {
+  for (const branch of descriptor.branches) {
     if (active?.get(branch.id)?.has(name) !== true) {
       continue;
     }
@@ -2043,7 +2048,7 @@ function requestPart(
   // An unrestricted key has no declared type or cardinality of its own.
   const repeated = Array.isArray(value);
 
-  for (const { fields } of plan.branches) {
+  for (const { fields } of descriptor.branches) {
     const part = ownValue(fields, name);
 
     if (part?.style !== undefined) {
@@ -2240,7 +2245,7 @@ function appendStyled(
 }
 
 function multipartBody(
-  plan: MultipartPlan,
+  descriptor: MultipartDescriptor,
   fields: WireField[],
   active: EvaluatedBranches | undefined
 ) {
@@ -2298,7 +2303,7 @@ function multipartBody(
       continue;
     }
 
-    const part = requestPart(plan, field, active);
+    const part = requestPart(descriptor, field, active);
 
     if (part?.style !== undefined) {
       const result = appendStyled(form, reserve, part, field);
@@ -2404,7 +2409,7 @@ function decodePart(
 
 async function readMultipart(
   response: Response,
-  plan: MultipartPlan & { parse: MultipartParser }
+  descriptor: MultipartDescriptor & { parse: MultipartParser }
 ) {
   const header = response.headers.get("content-type") ?? "";
   const boundary = multipartParameters(header, multipartHeader).get("boundary");
@@ -2419,7 +2424,7 @@ async function readMultipart(
 
   const fields = new Map<string, unknown>();
 
-  for await (const part of plan.parse(response.body, { boundary })) {
+  for await (const part of descriptor.parse(response.body, { boundary })) {
     const { headers } = part;
     const disposition = headers["content-disposition"] ?? "";
     const parameters = headerParameters(disposition, "disposition");
@@ -2434,7 +2439,7 @@ async function readMultipart(
       throw new TypeError("Invalid or unsupported form-data part headers");
     }
 
-    const field = partFor(plan, name);
+    const field = partFor(descriptor, name);
 
     // RFC 7578 §4.2: ignore filename* and any directory components.
     const filename = parameters.get("filename")?.split(/[\\/]/u).at(-1);
@@ -2461,15 +2466,16 @@ async function readMultipart(
 }
 
 const selectMedia = (
-  plan: NonNullable<RequestPlan["body"]>,
+  descriptor: NonNullable<OperationDescriptor["body"]>,
   contentType: string | undefined,
   body: RequestInput["body"]
 ) => {
-  const single = plan.media.length === 1 ? plan.media[0] : undefined;
+  const single =
+    descriptor.media.length === 1 ? descriptor.media[0] : undefined;
 
-  if (!plan.media.some(({ type }) => mediaType(type).includes("*"))) {
+  if (!descriptor.media.some(({ type }) => mediaType(type).includes("*"))) {
     const fixed =
-      single ?? plan.media.find((item) => item.type === contentType);
+      single ?? descriptor.media.find((item) => item.type === contentType);
 
     if (!fixed) {
       throw new TypeError("Choose a declared request contentType");
@@ -2489,7 +2495,7 @@ const selectMedia = (
 
   if (isString(type)) {
     const parameters = mediaParameters(type, "request");
-    const selected = matchMedia(plan.media, type, parameters);
+    const selected = matchMedia(descriptor.media, type, parameters);
 
     if (selected) {
       return { media: selected.media, type, parameters };
@@ -2616,18 +2622,18 @@ function partChanged(
 }
 
 const requestBody = (
-  plan: RequestPlan["body"],
+  descriptor: OperationDescriptor["body"],
   { body, contentType }: RequestInput
 ) => {
-  if (!plan || body === undefined) {
-    if (plan?.required === true || contentType !== undefined) {
+  if (!descriptor || body === undefined) {
+    if (descriptor?.required === true || contentType !== undefined) {
       throw new TypeError("Missing request body");
     }
 
     return null;
   }
 
-  const selected = selectMedia(plan, contentType, body);
+  const selected = selectMedia(descriptor, contentType, body);
 
   const {
     type,
@@ -3008,12 +3014,12 @@ async function decodeBody(
 }
 
 function decodeResponse<Result extends WireResult>(
-  plan: RequestPlan,
+  operation: OperationDescriptor,
   response: Response,
   signal?: AbortSignal
 ): Promise<Result>;
 async function decodeResponse(
-  plan: RequestPlan,
+  operation: OperationDescriptor,
   response: Response,
   signal?: AbortSignal
 ): Promise<WireResult> {
@@ -3021,13 +3027,14 @@ async function decodeResponse(
   const keys = [String(status), `${Math.floor(status / 100)}XX`, "default"];
 
   const branch = keys
-    .map((key) => plan.responses.find((entry) => entry.status === key))
+    .map((key) => operation.responses.find((entry) => entry.status === key))
     .find(Boolean);
 
   const result = { status, ok, headers, match: branch?.status ?? null };
 
   const noBody =
-    plan.method.toUpperCase() === "HEAD" || [204, 205, 304].includes(status);
+    operation.method.toUpperCase() === "HEAD" ||
+    [204, 205, 304].includes(status);
 
   if (noBody || branch?.media.length === 0 || (!branch && !response.body)) {
     discard(response.body);
@@ -3049,25 +3056,30 @@ async function decodeResponse(
 /** @public */
 export const request = async <Result extends WireResult>(
   config: ClientOptions,
-  plan: RequestPlan,
+  operation: OperationDescriptor,
   input: RequestInput,
   call?: CallOptions
 ): Promise<Result> => {
   const signal = call?.signal;
   signal?.throwIfAborted();
-  const method = plan.method.toUpperCase();
+  const method = operation.method.toUpperCase();
 
   const { url, cookies, headers } = buildRequest(
-    config.baseUrl ?? plan.server ?? "",
-    plan,
+    config.baseUrl ?? operation.server ?? "",
+    operation,
     input
   );
 
-  const payload = requestBody(plan.body, input);
+  const payload = requestBody(operation.body, input);
 
   await authorizeRequest(
     config,
-    { method, url, operationId: plan.operationId, security: plan.security },
+    {
+      method,
+      url,
+      operationId: operation.operationId,
+      security: operation.security,
+    },
     headers,
     cookies,
     signal
@@ -3103,7 +3115,7 @@ export const request = async <Result extends WireResult>(
   }
 
   const response = await (config.fetch ?? globalThis.fetch)(message);
-  const result = await decodeResponse<Result>(plan, response, signal);
+  const result = await decodeResponse<Result>(operation, response, signal);
   signal?.throwIfAborted();
 
   return result;

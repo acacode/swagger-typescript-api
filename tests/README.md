@@ -10,6 +10,7 @@ Run `bun run typecheck` to check the source, tests, and tool configuration toget
 | --- | --- | --- |
 | OpenAPI input and references | [Input tests](unit/input) | The resolved document, the diagnostic code and location, or the requests received by a local server |
 | Generated types | [Schema tests](unit/compiler/schemas.test.ts) | A consumer can import and use the generated types. Include a rejected use with `@ts-expect-error` when the types must exclude a value. |
+| Runtime names | [Schema exports](e2e/schemas.test.ts) | Give a schema the same name as a runtime descriptor. Check that the consumer can use the renamed schema and cannot import the descriptor from the client entry point. |
 | Fetch behaviour | [Transport tests](unit/runtime/fetch.test.ts) | The URL, headers, and body sent over HTTP, or the result the caller receives |
 | Generated validation | [Client validation tests](e2e/validation.test.ts) | Invalid inputs fail before authorisation. Invalid responses retain their status and headers. |
 | Request encoding | [Parameters and forms](e2e/requests.test.ts), [media ranges](e2e/request-media.test.ts) and [encoded uploads](e2e/encoded-upload.test.ts) | Check which fields, bytes and media type reach Fetch. Missing required fields and ambiguous media types must fail before authorisation. |

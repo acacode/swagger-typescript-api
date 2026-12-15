@@ -4,14 +4,14 @@ import type { JsonValue, NodeRef } from "../ir.ts";
 export interface Field {
   name: string;
   required: boolean;
-  type: Expr;
+  type: TypeExpr;
   docs?: string;
   evaluated?: false;
 }
 
 interface PropertyPattern {
   source: string;
-  type: Expr;
+  type: TypeExpr;
 }
 
 export interface Member {
@@ -57,11 +57,16 @@ export type Constraint =
   | { kind: "shareRequiredInt64" }
   | { kind: "formBranch"; id: string }
   | ArrayBounds
-  | { kind: "not"; schema: Expr }
-  | { kind: "propertyNames"; schema: ArrayExpr }
-  | { kind: "dependent"; name: string; schema: Expr }
-  | { kind: "if"; condition: Expr; consequent: Expr; alternative: Expr }
-  | { kind: "unevaluatedProperties"; schema: Expr; id?: string };
+  | { kind: "not"; schema: TypeExpr }
+  | { kind: "propertyNames"; schema: ArrayTypeExpr }
+  | { kind: "dependent"; name: string; schema: TypeExpr }
+  | {
+      kind: "if";
+      condition: TypeExpr;
+      consequent: TypeExpr;
+      alternative: TypeExpr;
+    }
+  | { kind: "unevaluatedProperties"; schema: TypeExpr; id?: string };
 
 export interface ArrayBounds {
   kind: "array";
@@ -69,21 +74,21 @@ export interface ArrayBounds {
   max?: number;
 }
 
-export interface ArrayExpr extends ArrayBounds {
-  prefix: Expr[];
-  item: Expr;
+export interface ArrayTypeExpr extends ArrayBounds {
+  prefix: TypeExpr[];
+  item: TypeExpr;
 }
 
 interface Untyped {
   kind: "untyped";
-  text: Expr;
-  number: Expr;
-  array: Expr;
-  object: Expr;
+  text: TypeExpr;
+  number: TypeExpr;
+  array: TypeExpr;
+  object: TypeExpr;
 }
 
 // Only the TypeScript projection limits how many repeated items to spell out.
-export function tupleLength({ prefix, min, max }: ArrayExpr) {
+export function tupleLength({ prefix, min, max }: ArrayTypeExpr) {
   const limit = Math.max(128, prefix.length);
 
   return max !== undefined && max <= limit
@@ -91,37 +96,38 @@ export function tupleLength({ prefix, min, max }: ArrayExpr) {
     : Math.min(limit, Math.max(min, prefix.length));
 }
 
-export type Expr =
+export type TypeExpr =
   | Scalar
   | "never"
-  | { kind: "checked"; type: Expr; constraint: Constraint }
+  | { kind: "checked"; type: TypeExpr; constraint: Constraint }
   | { kind: "literal"; value: JsonValue; docs?: string; int64?: boolean }
   | { kind: "ref"; id: string }
   | { kind: "mapped"; id?: string; wire: Scalar }
   | Untyped
-  | ArrayExpr
+  | ArrayTypeExpr
   | {
       kind: "object";
       fields: Field[];
-      index?: Expr;
-      additional?: Expr;
+      index?: TypeExpr;
+      additional?: TypeExpr;
       patterns?: PropertyPattern[];
     }
-  | { kind: "union" | "intersection" | "anyOf" | "oneOf"; members: Expr[] };
+  | { kind: "union" | "intersection" | "anyOf" | "oneOf"; members: TypeExpr[] };
 
-export const isEnumeration = (expr: Expr | Enumeration): expr is Enumeration =>
-  !isString(expr) && expr.kind === "enum";
+export const isEnumeration = (
+  expr: TypeExpr | Enumeration
+): expr is Enumeration => !isString(expr) && expr.kind === "enum";
 
-export interface Declaration {
+export interface TypeDeclaration {
   id: string;
   node: NodeRef;
   suggested: string;
   exact: boolean;
-  output: Expr | Enumeration;
-  input: Expr | Enumeration;
+  output: TypeExpr | Enumeration;
+  input: TypeExpr | Enumeration;
 }
 
-export interface External {
+export interface TypeImport {
   from: string;
   name: string;
 }
@@ -143,15 +149,28 @@ export const annotation = (value: JsonValue | undefined): string => {
     .join("\n");
 };
 
-export const literal = (value: JsonValue): Expr => ({ kind: "literal", value });
+export const literal = (value: JsonValue): TypeExpr => ({
+  kind: "literal",
+  value,
+});
 
-export const anyObject: Expr = { kind: "object", fields: [], index: "unknown" };
-const anyArray: Expr = { kind: "array", min: 0, prefix: [], item: "unknown" };
+export const anyObject: TypeExpr = {
+  kind: "object",
+  fields: [],
+  index: "unknown",
+};
+
+const anyArray: TypeExpr = {
+  kind: "array",
+  min: 0,
+  prefix: [],
+  item: "unknown",
+};
 
 export function alternatives(
   type: Untyped,
   traversal: Traversal = "all"
-): Expr[] {
+): TypeExpr[] {
   let { object } = type;
 
   if (object === "unknown") {
@@ -171,7 +190,7 @@ export function alternatives(
   ];
 }
 
-export const union = (expressions: Expr[]): Expr => {
+export const union = (expressions: TypeExpr[]): TypeExpr => {
   const members = expressions.filter((value) => value !== "never");
 
   if (members.includes("unknown")) {
@@ -185,7 +204,7 @@ export const union = (expressions: Expr[]): Expr => {
   return { kind: "union", members };
 };
 
-export const intersect = (expressions: Expr[]): Expr => {
+export const intersect = (expressions: TypeExpr[]): TypeExpr => {
   const members = [...new Set(expressions)].filter(
     (value) => value !== "unknown"
   );
@@ -227,7 +246,7 @@ export const intersect = (expressions: Expr[]): Expr => {
 type Traversal = "all" | "aliases" | "types";
 
 function nestedTypes(
-  expr: Extract<Expr, { kind: "array" | "object" }>,
+  expr: Extract<TypeExpr, { kind: "array" | "object" }>,
   traversal: Traversal
 ) {
   switch (expr.kind) {
@@ -257,7 +276,7 @@ function nestedTypes(
 function checkedReferences(
   constraint: Constraint,
   traversal: Traversal
-): Expr[] {
+): TypeExpr[] {
   if (traversal === "types") {
     return [];
   }
@@ -281,14 +300,14 @@ function checkedReferences(
 }
 
 export function references(
-  expr: Expr | Enumeration,
+  expr: TypeExpr | Enumeration,
   traversal: Traversal = "all"
 ): string[] {
   if (isString(expr)) {
     return [];
   }
 
-  const visit = (child: Expr) => references(child, traversal);
+  const visit = (child: TypeExpr) => references(child, traversal);
 
   switch (expr.kind) {
     case "mapped":

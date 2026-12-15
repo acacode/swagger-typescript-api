@@ -18,7 +18,7 @@ import {
   matchingParts,
   mediaType,
 } from "../runtime/fetch.ts";
-import type { MultipartPlan } from "../runtime/fetch.ts";
+import type { MultipartDescriptor } from "../runtime/fetch.ts";
 import { propertyPatterns } from "./composition.ts";
 import { fallbackKeyword } from "./containers.ts";
 import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
@@ -560,7 +560,7 @@ type Defaults = ReadonlyMap<string, Part>;
 
 interface FormContext {
   wire: FormWire;
-  plan: MultipartPlan;
+  descriptor: MultipartDescriptor;
   layers: Layer[];
   inherited: Defaults;
 }
@@ -570,7 +570,7 @@ function enclosingParts(context: FormContext, names: string[]) {
 
   for (const name of names) {
     const part =
-      [...matchingParts(context.plan, name)].find(typedPart) ??
+      [...matchingParts(context.descriptor, name)].find(typedPart) ??
       context.inherited.get(name);
 
     if (part) {
@@ -647,12 +647,12 @@ function scopedForms(
     layers: Layer[],
     wire: FormWire,
     inherited: Defaults
-  ) => MultipartPlan,
+  ) => MultipartDescriptor,
   mark: (
     wire: FormWire,
     node: NodeRef,
-    plan: MultipartPlan
-  ) => MultipartPlan & { id: string }
+    descriptor: MultipartDescriptor
+  ) => MultipartDescriptor & { id: string }
 ) {
   const { children, names } = childScopes(graph, choices);
   const compiled = new Map<string, FormWire>();
@@ -684,9 +684,9 @@ function scopedForms(
 
       if (!existing) {
         compiled.set(key, wire);
-        const plan = scope(layers, wire, inherited);
-        variants.push(mark(wire, node, plan));
-        queue.push({ layers, wire, plan, inherited });
+        const descriptor = scope(layers, wire, inherited);
+        variants.push(mark(wire, node, descriptor));
+        queue.push({ layers, wire, descriptor, inherited });
       }
     }
   }
@@ -731,8 +731,8 @@ function projectFiles(wire: FormWire, values: NodeRef[], layers: Layer[]) {
 
 // Keep projection identities independent of traversal order. A cycle
 // through a reference reuses a scope already visited in this walk.
-function projectionKeys(forms: Map<Media, FormWire>, typed: Set<string>) {
-  const queue = new Set(forms.values());
+function projectionKeys(wires: Map<Media, FormWire>, typed: Set<string>) {
+  const queue = new Set(wires.values());
 
   for (const wire of queue) {
     const files = [...wire.binary].filter((id) => typed.has(id)).toSorted();
@@ -751,10 +751,10 @@ function projectionKeys(forms: Map<Media, FormWire>, typed: Set<string>) {
   }
 }
 
-export function multipartModels({ graph, operations }: ApiModel) {
-  const plans = new Map<Media, MultipartPlan>();
+export function translateMultipart({ graph, operations }: ApiModel) {
+  const descriptors = new Map<Media, MultipartDescriptor>();
   const branches = new Map<string, string>();
-  const forms = new Map<Media, FormWire>();
+  const wires = new Map<Media, FormWire>();
   const typed = new Set<string>();
   let usesMultipartParser = false;
 
@@ -769,16 +769,20 @@ export function multipartModels({ graph, operations }: ApiModel) {
     }
   }
 
-  function mark(wire: FormWire, node: NodeRef, part: MultipartPlan) {
+  function mark(
+    wire: FormWire,
+    node: NodeRef,
+    descriptor: MultipartDescriptor
+  ) {
     const key = JSON.stringify([node.id, wire.inherited.toSorted()]);
     const id = branches.get(key) ?? String(branches.size);
     branches.set(key, id);
     wire.branches.set(node.id, id);
 
-    return { id, ...part };
+    return { id, ...descriptor };
   }
 
-  function plan(media: Media, root: NodeRef, request: boolean) {
+  function addForm(media: Media, root: NodeRef, request: boolean) {
     const declarations = fieldLayers(graph, [root]);
     const { encoding } = media;
     const encodings = new Map<string, Encoding>();
@@ -883,13 +887,13 @@ export function multipartModels({ graph, operations }: ApiModel) {
 
     const scoped = request && graph.dialect === "3.1";
     const shared = scoped && canShareField(graph, declarations);
-    const fallbacks: (MultipartPlan & { id: string })[] = [];
+    const fallbacks: (MultipartDescriptor & { id: string })[] = [];
 
     function scope(
       layers: Layer[],
       wire: FormWire,
       inherited: Defaults
-    ): MultipartPlan {
+    ): MultipartDescriptor {
       const remaining: NodeRef[] | undefined = scoped ? [] : undefined;
 
       // An untyped limit can apply to several differently typed names.
@@ -951,17 +955,17 @@ export function multipartModels({ graph, operations }: ApiModel) {
 
     const variants = scopedForms(
       graph,
-      { plan: base, wire: rootWire, layers, inherited },
+      { descriptor: base, wire: rootWire, layers, inherited },
       choices,
       scope,
       mark
     );
 
     variants.push(...fallbacks);
-    forms.set(media, rootWire);
+    wires.set(media, rootWire);
 
     if (!variants.length) {
-      plans.set(media, base);
+      descriptors.set(media, base);
 
       return;
     }
@@ -972,19 +976,19 @@ export function multipartModels({ graph, operations }: ApiModel) {
       projected.add(node.id);
     }
 
-    function applyEncodings<T extends MultipartPlan>(scopePlan: T) {
-      if (!encodings.size || !(scopePlan.additional || scopePlan.rules)) {
-        return scopePlan;
+    function applyEncodings<T extends MultipartDescriptor>(descriptor: T) {
+      if (!encodings.size || !(descriptor.additional || descriptor.rules)) {
+        return descriptor;
       }
 
       const overrides: [string, Part[]][] = [];
 
       for (const [name, options] of encodings) {
-        if (Object.hasOwn(scopePlan.fields, name)) {
+        if (Object.hasOwn(descriptor.fields, name)) {
           continue;
         }
 
-        const matches = [...matchingParts(scopePlan, name)];
+        const matches = [...matchingParts(descriptor, name)];
 
         if (matches.length) {
           overrides.push([
@@ -995,11 +999,11 @@ export function multipartModels({ graph, operations }: ApiModel) {
       }
 
       return overrides.length
-        ? { ...scopePlan, overrides: Object.fromEntries(overrides) }
-        : scopePlan;
+        ? { ...descriptor, overrides: Object.fromEntries(overrides) }
+        : descriptor;
     }
 
-    plans.set(media, {
+    descriptors.set(media, {
       ...applyEncodings(base),
       branches: variants.map(applyEncodings),
     });
@@ -1008,21 +1012,21 @@ export function multipartModels({ graph, operations }: ApiModel) {
   for (const op of operations) {
     for (const media of op.body?.content ?? []) {
       if (media.schema && mediaType(media.type) === "multipart/form-data") {
-        plan(media, media.schema, true);
+        addForm(media, media.schema, true);
       }
     }
 
     for (const response of op.responses) {
       for (const media of response.content) {
         if (media.schema && mediaType(media.type) === "multipart/form-data") {
-          plan(media, media.schema, false);
+          addForm(media, media.schema, false);
           usesMultipartParser = true;
         }
       }
     }
   }
 
-  projectionKeys(forms, typed);
+  projectionKeys(wires, typed);
 
-  return { plans, forms, usesMultipartParser };
+  return { descriptors, wires, usesMultipartParser };
 }

@@ -8,7 +8,7 @@ import type {
 } from "./api/contracts.ts";
 import type {
   FormEncodings,
-  ParameterPlan,
+  ParameterDescriptor,
   SecurityRequirement,
 } from "./runtime/fetch.ts";
 
@@ -47,7 +47,7 @@ export class GenerationError extends Error {
   }
 }
 
-export interface Parameter extends ParameterPlan {
+export interface Parameter extends ParameterDescriptor {
   schema: NodeRef;
   description?: string;
 }
@@ -91,4 +91,7 @@ export interface ApiModel {
   operations: Operation[];
 }
 
-export type { SecurityRequirement, RequestPlan } from "./runtime/fetch.ts";
+export type {
+  SecurityRequirement,
+  OperationDescriptor,
+} from "./runtime/fetch.ts";

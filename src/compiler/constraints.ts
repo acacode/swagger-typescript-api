@@ -6,8 +6,8 @@ import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import { multipleOf } from "../runtime/fetch.ts";
 import { propertyPatterns, unicodePattern, usesInt64 } from "./composition.ts";
-import type { Context } from "./containers.ts";
-import type { Constraint, Expr, NumberRule, StringRule } from "./types.ts";
+import type { TranslationContext } from "./containers.ts";
+import type { Constraint, TypeExpr, NumberRule, StringRule } from "./types.ts";
 
 function numericChecks(schema: Raw): NumberRule[] {
   const checks: NumberRule[] = [];
@@ -48,13 +48,19 @@ const validLength = (value: JsonValue | undefined): value is number =>
   isNumber(value) && Number.isInteger(value) && value >= 0;
 
 // OAS 3.0.4 and 3.1.2 §4.4.2 define maxLength in octets for raw data.
-export function withBinaryLimit(type: Expr, max: JsonValue | undefined): Expr {
+export function withBinaryLimit(
+  type: TypeExpr,
+  max: JsonValue | undefined
+): TypeExpr {
   return validLength(max)
     ? { kind: "checked", type, constraint: { kind: "binary", max } }
     : type;
 }
 
-function stringChecks(schema: Raw, warn?: Context["warn"]): StringRule[] {
+function stringChecks(
+  schema: Raw,
+  warn?: TranslationContext["warn"]
+): StringRule[] {
   const checks: StringRule[] = [];
 
   for (const kind of ["minLength", "maxLength"] as const) {
@@ -132,10 +138,10 @@ export function scalarPredicate(schema: Raw) {
 }
 
 export function withChecks(
-  type: Expr,
-  { schema, warn, graph, node, rules }: Context,
+  type: TypeExpr,
+  { schema, warn, graph, node, rules }: TranslationContext,
   kind: "number" | "string"
-): Expr {
+): TypeExpr {
   const constraint: Constraint =
     kind === "string"
       ? { kind, rules: stringChecks(schema, warn) }

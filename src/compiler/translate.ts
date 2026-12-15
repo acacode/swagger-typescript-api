@@ -12,7 +12,7 @@ import type {
 import type { Composition } from "./composition.ts";
 import { composition, containerHint } from "./composition.ts";
 import { invalidPattern, withBinaryLimit, withChecks } from "./constraints.ts";
-import type { Context } from "./containers.ts";
+import type { TranslationContext } from "./containers.ts";
 import {
   arrayType,
   objectChecks,
@@ -29,29 +29,34 @@ import {
   literals,
 } from "./literals.ts";
 import type { Wire } from "./multipart.ts";
-import { childWire, filePart, multipartModels, wireKey } from "./multipart.ts";
+import {
+  childWire,
+  filePart,
+  translateMultipart,
+  wireKey,
+} from "./multipart.ts";
 import { modelName } from "./names.ts";
 import { mapScalar } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
 import type {
-  Declaration,
+  TypeDeclaration,
   Enumeration,
   EnumMember,
-  Expr,
-  External,
+  TypeExpr,
+  TypeImport,
   Member,
 } from "./types.ts";
 import { getString, intersect, literal, union } from "./types.ts";
 
-type Role = "model" | "base" | "enum";
+type DeclarationRole = "model" | "base" | "enum";
 
-interface Pending {
+interface PendingDeclaration {
   node: NodeRef;
-  input?: Expr;
-  output?: Expr;
+  input?: TypeExpr;
+  output?: TypeExpr;
   suggested: string;
   exact: boolean;
-  role: Role;
+  role: DeclarationRole;
   wire: Wire;
 }
 
@@ -83,7 +88,7 @@ function enumerationOf(graph: Graph, node: NodeRef): Enumeration | undefined {
   };
 }
 
-const literalUnion = (members: Member[]): Expr =>
+const literalUnion = (members: Member[]): TypeExpr =>
   union(
     members.map(({ value, int64, description, label }) => ({
       value,
@@ -109,7 +114,10 @@ const shouldDeclareDictionary = ({ value }: NodeRef) =>
   isRecord(value) &&
   Object.values(value).some((item) => isRecord(item) || Array.isArray(item));
 
-const nullable = ({ graph, schema }: Context, result: Expr): Expr =>
+const nullable = (
+  { graph, schema }: TranslationContext,
+  result: TypeExpr
+): TypeExpr =>
   legacyNullable(graph, schema) ? union([result, literal(null)]) : result;
 
 const constraints = [
@@ -152,8 +160,8 @@ const supportsFinite = (schema: Raw): boolean => {
   );
 };
 
-const uniqueBranches = (members: Expr[]) => {
-  const unique = new Map<string | number, Expr>();
+const uniqueBranches = (members: TypeExpr[]) => {
+  const unique = new Map<string | number, TypeExpr>();
 
   for (const [index, member] of members.entries()) {
     const key = !isString(member) && member.kind === "ref" ? member.id : index;
@@ -163,7 +171,7 @@ const uniqueBranches = (members: Expr[]) => {
   return [...unique.values()];
 };
 
-function untypedContainer(context: Context): Expr {
+function untypedContainer(context: TranslationContext): TypeExpr {
   const { rules, schema } = context;
 
   if (rules?.container === "object") {
@@ -193,10 +201,10 @@ function untypedContainer(context: Context): Expr {
 }
 
 const compose = (
-  { graph, node, schema, lower, warn }: Context,
+  { graph, node, schema, translate, warn }: TranslationContext,
   base: boolean
-): Expr[] => {
-  const parts: Expr[] = [];
+): TypeExpr[] => {
+  const parts: TypeExpr[] = [];
 
   for (const key of ["oneOf", "anyOf", "allOf"] as const) {
     if (!Array.isArray(schema[key]) || (base && key !== "allOf")) {
@@ -204,7 +212,7 @@ const compose = (
     }
 
     const branches = list(schema[key]).map((_, index) =>
-      lower(
+      translate(
         graph.child(node, key, index),
         `${modelName(key)}${index}`,
         key === "allOf" ? key : undefined
@@ -232,7 +240,7 @@ const compose = (
   return parts;
 };
 
-function wireConstraints(base: Expr, context: WireContext): Expr {
+function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
   const branches =
     !isString(context.wire) &&
     context.wire.kind === "form" &&
@@ -250,11 +258,11 @@ function wireConstraints(base: Expr, context: WireContext): Expr {
   return withBinaryLimit(type, binaryMaxLength(context));
 }
 
-export class Planner {
-  readonly imports = new Map<string, External>();
-  readonly media: ReturnType<typeof multipartModels>;
+export class TypeTranslator {
+  readonly imports = new Map<string, TypeImport>();
+  readonly multipart: ReturnType<typeof translateMultipart>;
   private readonly branches = new Map<string, Set<string>>();
-  private readonly pending = new Map<string, Pending>();
+  private readonly pending = new Map<string, PendingDeclaration>();
   private readonly warned = new Set<string>();
   private readonly model: ApiModel;
   private readonly options: Options;
@@ -262,7 +270,7 @@ export class Planner {
 
   constructor(model: ApiModel, options: Options, report: Report) {
     this.model = model;
-    this.media = multipartModels(model);
+    this.multipart = translateMultipart(model);
     this.options = options;
     this.report = report;
 
@@ -274,10 +282,10 @@ export class Planner {
   private declare(
     node: NodeRef,
     name: string,
-    role: Role = "model",
+    role: DeclarationRole = "model",
     wire: Wire = "json",
     projection?: string
-  ): Expr {
+  ): TypeExpr {
     const binary = binaryWire(wire);
 
     const split = binary || (!isString(wire) && wire.projected.has(node.id));
@@ -319,7 +327,7 @@ export class Planner {
     }
   }
 
-  private scalar(context: WireContext, type: string): Expr {
+  private scalar(context: WireContext, type: string): TypeExpr {
     const { warn, schema } = context;
 
     switch (type) {
@@ -403,7 +411,7 @@ export class Planner {
     wire: Wire,
     direction: Direction,
     rules: Composition | undefined
-  ): Expr {
+  ): TypeExpr {
     const target = this.model.graph.resolve(node, ref);
     const name = sourceName(target);
 
@@ -455,7 +463,7 @@ export class Planner {
 
     rules.projections.set(id, undefined);
 
-    const type = this.lower(
+    const type = this.translate(
       target,
       direction,
       modelName(name),
@@ -475,13 +483,13 @@ export class Planner {
       declaration[direction] = type;
     }
 
-    const result: Expr = declaration ? { kind: "ref", id } : type;
+    const result: TypeExpr = declaration ? { kind: "ref", id } : type;
     rules.projections.set(id, result);
 
     return result;
   }
 
-  private finiteMembers({ node, schema, graph, rules }: Context) {
+  private finiteMembers({ node, schema, graph, rules }: TranslationContext) {
     const members =
       supportsFinite(schema) || rules?.int64 === true
         ? finite(graph, node, rules?.int64)
@@ -503,7 +511,7 @@ export class Planner {
     return members;
   }
 
-  private opaqueBody(context: WireContext, reference?: Expr): Expr {
+  private opaqueBody(context: WireContext, reference?: TypeExpr): TypeExpr {
     const parts = compose(context, false);
     const types = inferredType(context.schema);
 
@@ -518,7 +526,11 @@ export class Planner {
     return nullable(context, parts.length ? intersect(parts) : "Blob");
   }
 
-  private body(context: WireContext, base: boolean, reference?: Expr): Expr {
+  private body(
+    context: WireContext,
+    base: boolean,
+    reference?: TypeExpr
+  ): TypeExpr {
     const { node, schema, graph, warn } = context;
 
     const members = this.finiteMembers(context);
@@ -568,7 +580,7 @@ export class Planner {
 
     if (schema["if"] !== undefined) {
       const branch = (keyword: string) =>
-        context.lower(graph.child(node, keyword), modelName(keyword));
+        context.translate(graph.child(node, keyword), modelName(keyword));
 
       parts.push({
         kind: "checked",
@@ -605,7 +617,7 @@ export class Planner {
     }
 
     warn("This not constraint cannot be excluded from an unrestricted type.");
-    const excluded = context.lower(negated, "Excluded");
+    const excluded = context.translate(negated, "Excluded");
 
     return {
       kind: "checked",
@@ -626,15 +638,15 @@ export class Planner {
     }
   }
 
-  lower(
+  translate(
     node: NodeRef,
     direction: Direction,
     hint: string,
     wire: Wire,
-    role?: Role,
+    role?: DeclarationRole,
     parent?: NodeRef,
     inheritedRules?: Composition
-  ): Expr {
+  ): TypeExpr {
     const schema = node.value;
 
     if (wire === "raw" || filePart(wire, node)) {
@@ -642,7 +654,15 @@ export class Planner {
       // condition or negated schema stays a string.
       return intersect([
         "Blob",
-        this.lower(node, direction, hint, "file", role, parent, inheritedRules),
+        this.translate(
+          node,
+          direction,
+          hint,
+          "file",
+          role,
+          parent,
+          inheritedRules
+        ),
       ]);
     }
 
@@ -679,7 +699,7 @@ export class Planner {
       warn: (message) => {
         this.warn(node, message);
       },
-      lower: (child, suffix, scope) => {
+      translate: (child, suffix, scope) => {
         const name = hint + suffix;
         const childMode = childWire(wire, node, child);
 
@@ -689,7 +709,7 @@ export class Planner {
 
         const projection = scope === "dictionary" ? undefined : scope;
 
-        return this.lower(
+        return this.translate(
           child,
           direction,
           name,
@@ -732,8 +752,8 @@ export class Planner {
     );
   }
 
-  declarations(): Declaration[] {
-    const declarations: Declaration[] = [];
+  declarations(): TypeDeclaration[] {
+    const declarations: TypeDeclaration[] = [];
 
     // New external targets and extracted enums are interned while draining this queue.
     for (const [id, pending] of this.pending) {
@@ -748,11 +768,11 @@ export class Planner {
         output:
           pending.output ??
           enumeration ??
-          this.lower(node, "output", suggested, wire, role),
+          this.translate(node, "output", suggested, wire, role),
         input:
           pending.input ??
           enumeration ??
-          this.lower(node, "input", suggested, wire, role),
+          this.translate(node, "input", suggested, wire, role),
       });
     }
 

@@ -11,11 +11,11 @@ import {
   mediaParameters,
   mediaType,
 } from "../runtime/fetch.ts";
-import type { FormEncodings, MultipartPlan } from "../runtime/fetch.ts";
+import type { FormEncodings, MultipartDescriptor } from "../runtime/fetch.ts";
 import { fields, schemaLayers } from "./positions.ts";
 import { evaluateSchema } from "./predicate.ts";
 
-export type Part = MultipartPlan["fields"][string];
+export type Part = MultipartDescriptor["fields"][string];
 
 const definition = encodingFields();
 const encoding = z.fromJSONSchema(definition);

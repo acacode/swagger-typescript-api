@@ -8,7 +8,7 @@ import type {
 } from "../compiler/validators.ts";
 import type {
   Operation,
-  RequestPlan,
+  OperationDescriptor,
   ResponseInfo,
   Media,
   Direction,
@@ -283,11 +283,11 @@ function responseType(
   };
 }
 
-function requestPlan(
+function operationDescriptor(
   lookup: ValidatorLookup,
   op: Operation,
   method: string,
-  forms: SchemaCompiler["forms"]
+  multipartDescriptors: SchemaCompiler["multipartDescriptors"]
 ) {
   const validation = (site: ValidationSite, direction: Direction) => {
     const validator = lookup(site, direction);
@@ -300,16 +300,18 @@ function requestPlan(
     path: op.path,
     operationId: op.operationId ?? method,
     ...(op.server !== undefined && { server: op.server }),
-    parameters: op.parameters.map(({ schema, description: _, ...wire }) => ({
-      ...wire,
-      ...validation(schema, "input"),
-    })),
+    parameters: op.parameters.map(
+      ({ schema, description: _, ...parameter }) => ({
+        ...parameter,
+        ...validation(schema, "input"),
+      })
+    ),
     security: op.security,
     ...(op.body && {
       body: {
         required: op.body.required,
         media: op.body.content.map((media) => {
-          const form = forms.get(media);
+          const form = multipartDescriptors.get(media);
 
           return {
             type: media.type,
@@ -324,7 +326,7 @@ function requestPlan(
       status,
       media: content.map((media) => {
         const { type, binary, events } = media;
-        const form = forms.get(media);
+        const form = multipartDescriptors.get(media);
 
         return {
           type,
@@ -340,7 +342,7 @@ function requestPlan(
         };
       }),
     })),
-  } satisfies RequestPlan<RuntimeRef, RuntimeRef>;
+  } satisfies OperationDescriptor<RuntimeRef, RuntimeRef>;
 }
 
 const alias = (name: string, type: ts.TypeNode) =>
@@ -351,7 +353,7 @@ const alias = (name: string, type: ts.TypeNode) =>
     type
   );
 
-export function planOperation(
+export function compileOperation(
   compiler: SchemaCompiler,
   op: Operation,
   method: string,
@@ -375,8 +377,8 @@ export function planOperation(
   return {
     method,
     comment: `/** ${commentText(docs)} */\n`,
-    wire: (lookup: ValidatorLookup) =>
-      requestPlan(lookup, op, method, compiler.forms),
+    descriptor: (lookup: ValidatorLookup) =>
+      operationDescriptor(lookup, op, method, compiler.multipartDescriptors),
     required:
       op.parameters.some((p) => p.required) || op.body?.required === true,
     declarations(inputName: string, resultName: string) {
