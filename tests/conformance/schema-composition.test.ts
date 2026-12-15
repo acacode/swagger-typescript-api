@@ -36,8 +36,8 @@ describe.each(schemaVersions)("OpenAPI %s schema composition", (openapi) => {
   });
 
   const replay = z.object({
-    keys: z.array(z.string()).check(z.minLength(1)),
-    examples: z.array(example).check(z.minLength(1)),
+    keys: z.array(z.string()).check(z.minLength(4)),
+    examples: z.array(example).check(z.minLength(12)),
   });
 
   it.runIf(process.env["STA_LEAN"] === "1")(
@@ -70,6 +70,10 @@ describe.each(schemaVersions)("OpenAPI %s schema composition", (openapi) => {
 
       for (const [index, { schema, cases }] of examples.entries()) {
         const name = `Sample${index}`;
+
+        // Each key is absent, zero, one or the empty string.
+        const inputs = cases.map(({ value }) => JSON.stringify(value));
+        expect(new Set(inputs).size).toBe(4 ** keys.length);
 
         for (const { value, evaluated } of cases) {
           const observed = accepts(name, value)

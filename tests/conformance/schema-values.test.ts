@@ -6,7 +6,7 @@ import { schemaVersions } from "../support.ts";
 import { leanExamples } from "./lean.ts";
 
 const replay = z.object({
-  values: z.array(z.json()).check(z.minLength(1)),
+  values: z.array(z.json()).check(z.minLength(336)),
   cases: z
     .array(
       z.object({
@@ -14,7 +14,7 @@ const replay = z.object({
         accepted: z.array(z.boolean()),
       })
     )
-    .check(z.minLength(1)),
+    .check(z.minLength(15)),
 });
 
 describe.each(schemaVersions)("OpenAPI %s nested values", (openapi) => {
@@ -23,6 +23,10 @@ describe.each(schemaVersions)("OpenAPI %s nested values", (openapi) => {
     { timeout: 60_000 },
     async () => {
       const { values, cases } = await leanExamples("Values", replay);
+
+      expect(new Set(values.map((value) => JSON.stringify(value))).size).toBe(
+        values.length
+      );
 
       const schemas = Object.fromEntries(
         cases.map(({ schema }, i) => [`Sample${i}`, schema])

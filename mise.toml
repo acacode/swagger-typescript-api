@@ -13,7 +13,7 @@ run = "python3 verification/writes/check.py"
 [tasks.induction]
 tools = { lean = "4.37.0" }
 env.STA_LEAN = "1"
-run = "bun run test tests/conformance/schema-composition.test.ts tests/conformance/schema-aliases.test.ts"
+run = "bun run test tests/conformance/schema-*.test.ts"
 
 [tasks.differential]
 tools = { uv = "0.13.15" }
