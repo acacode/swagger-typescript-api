@@ -70,7 +70,7 @@ function enumerationOf(graph: Graph, node: NodeRef): Enumeration | undefined {
     return undefined;
   }
 
-  if (schema["$ref"] !== undefined && graph.dialect !== "3.1") {
+  if (schema["$ref"] !== undefined && !graph.dialect.jsonSchema2020) {
     return undefined;
   }
 
@@ -104,10 +104,10 @@ const binaryWire = (wire: Wire) =>
 function binaryMaxLength({ wire, graph, schema }: WireContext) {
   // A form predicate and a JSON string can share an untyped constraint.
   // The octet check only runs when the actual value is a Blob.
-  const legacy = graph.dialect === "3.0" && schema["format"] === "binary";
+  const legacy = !graph.dialect.jsonSchema2020 && schema["format"] === "binary";
   const applies = schema["type"] === undefined || legacy || binaryWire(wire);
 
-  return graph.dialect !== "2.0" && applies ? schema["maxLength"] : undefined;
+  return !graph.dialect.swagger && applies ? schema["maxLength"] : undefined;
 }
 
 const shouldDeclareDictionary = ({ value }: NodeRef) =>
@@ -566,7 +566,7 @@ export class TypeTranslator {
           withChecks("unknown", context, "number"),
           untypedArrayBounds(schema)
         );
-      } else if (graph.dialect === "3.1" && schema["type"] === undefined) {
+      } else if (graph.dialect.jsonSchema2020 && schema["type"] === undefined) {
         // Object and array keywords do not apply to raw bytes.
         parts.push(
           context.wire === "file" ? "Blob" : untypedContainer(context)
@@ -685,7 +685,7 @@ export class TypeTranslator {
       ? this.reference(node, ref, parent, wire, direction, rules)
       : undefined;
 
-    if (reference !== undefined && graph.dialect !== "3.1") {
+    if (reference !== undefined && !graph.dialect.jsonSchema2020) {
       return reference;
     }
 

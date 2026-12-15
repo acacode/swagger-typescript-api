@@ -152,7 +152,7 @@ function narrowTypes(
 }
 
 function fieldLayers(graph: Graph, roots: NodeRef[]): FieldLayer[] {
-  const modern = graph.dialect === "3.1";
+  const modern = graph.dialect.jsonSchema2020;
 
   return roots.flatMap((root) => {
     const entries = [...schemaLayers(graph, root, "declarations")];
@@ -217,7 +217,7 @@ function fieldType(entries: FieldLayer[], json = false) {
 function checkTransfer(graph: Graph, items: Layer[]) {
   for (const { node, schema } of items) {
     if (
-      graph.dialect === "3.1"
+      graph.dialect.jsonSchema2020
         ? schema["contentEncoding"] !== undefined
         : schema["format"] === "byte"
     ) {
@@ -230,7 +230,7 @@ function checkTransfer(graph: Graph, items: Layer[]) {
 }
 
 const binaryString = (graph: Graph, parts: Layer[]) =>
-  graph.dialect !== "3.1" &&
+  !graph.dialect.jsonSchema2020 &&
   parts.some(({ schema }) => schema["format"] === "binary");
 
 function partType(
@@ -255,7 +255,7 @@ function representation(
   source: NodeRef
 ): Part["kind"] {
   if (
-    graph.dialect === "3.1" ||
+    graph.dialect.jsonSchema2020 ||
     parts.some(({ types }) => types.includes("string"))
   ) {
     checkTransfer(graph, parts);
@@ -279,7 +279,7 @@ function representation(
     }
 
     case undefined: {
-      if (graph.dialect === "3.1") {
+      if (graph.dialect.jsonSchema2020) {
         return "binary";
       }
 
@@ -349,7 +349,7 @@ function partValues(graph: Graph, roots: NodeRef[], entries: FieldLayer[]) {
 
     // Literal arrays can supply missing item types. The generated validator
     // still checks the complete array, including order.
-    if (graph.dialect === "3.1") {
+    if (graph.dialect.jsonSchema2020) {
       const names = literalItemTypes(schema);
 
       if (names) {
@@ -364,7 +364,7 @@ function partValues(graph: Graph, roots: NodeRef[], entries: FieldLayer[]) {
 
   let items = fieldLayers(graph, nodes);
 
-  if (graph.dialect === "3.1") {
+  if (graph.dialect.jsonSchema2020) {
     checkTransfer(graph, entries);
     items = narrowTypes([...items, ...hints], (type) =>
       roots.some((root) => possibleItem(graph, root, type))
@@ -398,7 +398,10 @@ function fallback(graph: Graph, layer: Layer) {
       : null;
   }
 
-  if (graph.dialect !== "3.1" || !isRecord(schema["unevaluatedProperties"])) {
+  if (
+    !graph.dialect.jsonSchema2020 ||
+    !isRecord(schema["unevaluatedProperties"])
+  ) {
     return null;
   }
 
@@ -461,7 +464,7 @@ function dynamicFields(
   remaining?: NodeRef[]
 ) {
   const patterns = (node: NodeRef) =>
-    graph.dialect === "3.1"
+    graph.dialect.jsonSchema2020
       ? propertyPatterns(graph, node).flatMap(({ pattern, child }) =>
           pattern ? [{ pattern: pattern.source, child }] : []
         )
@@ -855,7 +858,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
 
       if (kind !== "binary") {
         requireTyped(wire, values);
-      } else if (graph.dialect === "3.1") {
+      } else if (graph.dialect.jsonSchema2020) {
         projectFiles(wire, values, [
           ...declarations,
           ...fieldsOfValue,
@@ -863,7 +866,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
         ]);
       }
 
-      if (graph.dialect === "2.0" && repeated) {
+      if (graph.dialect.swagger && repeated) {
         return request
           ? swaggerArray(graph, fieldsOfValue[0]?.node ?? root, part)
           : part;
@@ -885,7 +888,7 @@ export function translateMultipart({ graph, operations }: ApiModel) {
       return result;
     }
 
-    const scoped = request && graph.dialect === "3.1";
+    const scoped = request && graph.dialect.jsonSchema2020;
     const shared = scoped && canShareField(graph, declarations);
     const fallbacks: (MultipartDescriptor & { id: string })[] = [];
 

@@ -8,38 +8,86 @@ import { conditionalBranches } from "./predicate.ts";
 export const fields = (node: NodeRef): Raw =>
   isRecord(node.value) ? node.value : {};
 
-const {
-  methods: dialectMethods,
-  traversedSections,
-  positions,
-  parameterStyles,
-  statusPattern,
-  anchorPattern,
-} = dialectTables();
+const { classic, extended, swaggerMethods, openapi30Methods, anchorPattern } =
+  dialectTables();
 
-const styles = new Map(parameterStyles);
+type Immutable<T> = { readonly [K in keyof T]: Immutable<T[K]> };
+
+function freeze<T extends JsonValue>(value: T): Immutable<T> {
+  if (Array.isArray(value) || isRecord(value)) {
+    for (const child of Object.values(value)) {
+      freeze(child);
+    }
+
+    Object.freeze(value);
+  }
+
+  return value;
+}
+
+type Version = "2.0" | "3.0" | "3.1" | "3.2";
+
+function profile(
+  version: Version,
+  syntax: typeof classic,
+  methods = syntax.methods
+) {
+  const swagger = version === "2.0";
+  const modern = version === "3.1" || version === "3.2";
+
+  return freeze({
+    ...syntax,
+    version,
+    swagger,
+    jsonSchema2020: modern,
+    referenceDescriptions: modern,
+    multipartStyles: modern,
+    extended: version === "3.2",
+    methods,
+    // Keep accepting TRACE in Swagger, with the existing legacy diagnostic.
+    operationKeys: syntax.methods,
+    parameterLocations: syntax.parameterLocations.filter(
+      (key) => !swagger || key !== "cookie"
+    ),
+  });
+}
+
+export type Dialect = ReturnType<typeof profile>;
+
+const swaggerProfile = profile("2.0", classic, swaggerMethods);
+
+const openApiProfiles = [
+  profile("3.0", classic, openapi30Methods),
+  profile("3.1", classic),
+  profile("3.2", extended),
+];
 
 export const isParameterLocation = (
   graph: Graph,
   value: JsonValue | undefined
 ): value is Parameter["in"] =>
   isString(value) &&
-  styles.has(value) &&
-  !(graph.dialect === "2.0" && value === "cookie");
+  value !== "querystring" &&
+  graph.dialect.parameterLocations.includes(value);
 
-export const isParameterStyle = (location: Parameter["in"], value: JsonValue) =>
-  isString(value) && styles.get(location)?.includes(value) === true;
+export const isParameterStyle = (
+  graph: Graph,
+  location: Parameter["in"],
+  value: JsonValue
+) =>
+  isString(value) &&
+  graph.dialect.parameterStyles[location]?.includes(value) === true;
 
-const responseCode = new RegExp(statusPattern, "u");
+const classicStatus = new RegExp(classic.statusPattern, "u");
+const extendedStatus = new RegExp(extended.statusPattern, "u");
 export const schemaAnchor = new RegExp(anchorPattern, "u");
 
-export const isResponseKey = (key: string) =>
-  key === "default" || responseCode.test(key);
-
-export const methods = [...new Set(Object.values(dialectMethods).flat())];
+export const isResponseKey = (graph: Graph, key: string) =>
+  key === "default" ||
+  (graph.dialect.extended ? extendedStatus : classicStatus).test(key);
 
 export const supportsMethod = (graph: Graph, method: string) =>
-  dialectMethods[graph.dialect].includes(method);
+  graph.dialect.methods.includes(method);
 
 export interface VirtualNode extends NodeRef {
   // A Swagger form groups independent parameter nodes, each with its own source URI.
@@ -61,7 +109,7 @@ export interface Edge {
   dynamic?: boolean;
 }
 
-const openApiVersion = /^3\.[01](?:\.\d+)?$/u;
+const openApiVersion = /^(?<version>3\.\d+)(?:\.\d+)?$/u;
 
 export const dialectOf = (root: NodeRef): Graph["dialect"] => {
   const { openapi, components, swagger, definitions } = fields(root);
@@ -77,17 +125,22 @@ export const dialectOf = (root: NodeRef): Graph["dialect"] => {
     );
   }
 
-  if (swagger === "2.0") {
-    return "2.0";
+  if (swagger === swaggerProfile.version) {
+    return swaggerProfile;
   }
 
-  if (isString(openapi) && openApiVersion.test(openapi)) {
-    return openapi.startsWith("3.1") ? "3.1" : "3.0";
+  if (isString(openapi)) {
+    const minor = openApiVersion.exec(openapi)?.groups?.["version"];
+    const dialect = openApiProfiles.find(({ version }) => version === minor);
+
+    if (dialect) {
+      return dialect;
+    }
   }
 
   throw new GenerationError(
     "INPUT_DIALECT",
-    "Expected Swagger 2.0, OpenAPI 3.0 or OpenAPI 3.1.",
+    "Expected Swagger 2.0, OpenAPI 3.0, OpenAPI 3.1 or OpenAPI 3.2.",
     root.location
   );
 };
@@ -115,18 +168,18 @@ function rootPositions(
 
   const components = graph.child(node, "components");
 
-  for (const section of traversedSections) {
+  for (const section of graph.dialect.sections) {
     requireMap(graph.child(components, section));
   }
 
   many(graph.child(node, "paths"), "pathItems", true);
 
-  if (graph.dialect === "2.0") {
+  if (graph.dialect.swagger) {
     many(graph.child(node, "definitions"), "schemas");
     many(graph.child(node, "parameters"), "parameters");
     many(graph.child(node, "responses"), "responses");
   } else {
-    for (const section of traversedSections) {
+    for (const section of graph.dialect.sections) {
       many(graph.child(components, section), section);
     }
 
@@ -148,7 +201,7 @@ function children(
   graph: Graph,
   { node, kind }: Position,
   enqueue: Enqueue,
-  slots?: typeof positions.schemas
+  slots?: Dialect["positions"]["schemas"]
 ) {
   const many = (group: NodeRef, target: Target, skipExtensions = false) => {
     if (!Array.isArray(group.value) && !isRecord(group.value)) {
@@ -176,7 +229,7 @@ function children(
 
   const data = fields(node);
 
-  for (const [key, target, mode] of slots ?? positions[kind]) {
+  for (const [key, target, mode] of slots ?? graph.dialect.positions[kind]) {
     const value = data[key];
 
     if (value === undefined || (mode === "list" && !Array.isArray(value))) {
@@ -193,6 +246,8 @@ function children(
     }
   }
 }
+
+const { positions } = classic;
 
 const alternatives = positions.schemas.filter(([key]) =>
   ["allOf", "anyOf", "oneOf"].includes(key)
@@ -253,9 +308,11 @@ export function* schemaLayers(
   mode: keyof typeof schemaPositions
 ) {
   const scope =
-    mode === "declarations" && graph.dialect !== "3.1" ? "alternatives" : mode;
+    mode === "declarations" && !graph.dialect.jsonSchema2020
+      ? "alternatives"
+      : mode;
 
-  const required = scope === "unconditional" && graph.dialect === "3.1";
+  const required = scope === "unconditional" && graph.dialect.jsonSchema2020;
 
   const conditions =
     scope === "declarations" || required
@@ -290,7 +347,7 @@ export function* schemaLayers(
       enqueue(graph.resolve(node, ref));
     }
 
-    if (graph.dialect === "3.1" || !isString(ref)) {
+    if (graph.dialect.jsonSchema2020 || !isString(ref)) {
       yield { node, schema, parent };
 
       children(
@@ -315,6 +372,12 @@ export function* schemaLayers(
   }
 }
 
+const allowsReference = (kind: Position["kind"]): kind is Section =>
+  kind !== "root" &&
+  kind !== "operation" &&
+  kind !== "media" &&
+  kind !== "encoding";
+
 // Walk only positions defined by the dialect. Example, default and extension values are data.
 export const scan = (
   graph: Graph,
@@ -325,12 +388,7 @@ export const scan = (
   const data = fields(node);
   const edges: Edge[] = [];
 
-  if (
-    kind !== "root" &&
-    kind !== "operation" &&
-    kind !== "media" &&
-    Object.hasOwn(data, "$ref")
-  ) {
+  if (allowsReference(kind) && Object.hasOwn(data, "$ref")) {
     const source = graph.child(node, "$ref");
 
     if (!isString(data["$ref"])) {
@@ -345,7 +403,7 @@ export const scan = (
 
     if (
       kind !== "pathItems" &&
-      !(kind === "schemas" && graph.dialect === "3.1")
+      !(kind === "schemas" && graph.dialect.jsonSchema2020)
     ) {
       return edges;
     }
@@ -353,7 +411,7 @@ export const scan = (
 
   if (
     kind === "schemas" &&
-    graph.dialect === "3.1" &&
+    graph.dialect.jsonSchema2020 &&
     Object.hasOwn(data, "$dynamicRef")
   ) {
     const source = graph.child(node, "$dynamicRef");
@@ -373,17 +431,26 @@ export const scan = (
   children(graph, position, enqueue);
 
   if (kind === "schemas" && isRecord(data["discriminator"])) {
-    const mapping = graph.child(node, "discriminator", "mapping");
+    const discriminator = graph.child(node, "discriminator");
+    const mapping = graph.child(discriminator, "mapping");
 
-    for (const [key, ref] of Object.entries(fields(mapping))) {
-      if (isString(ref)) {
+    const addMapping = (source: NodeRef) => {
+      if (isString(source.value)) {
         edges.push({
-          ref,
-          source: graph.child(mapping, key),
+          ref: source.value,
+          source,
           section: "schemas",
           mapping: true,
         });
       }
+    };
+
+    for (const key of Object.keys(fields(mapping))) {
+      addMapping(graph.child(mapping, key));
+    }
+
+    if (graph.dialect.extended) {
+      addMapping(graph.child(discriminator, "defaultMapping"));
     }
   }
 

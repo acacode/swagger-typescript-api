@@ -17,7 +17,7 @@ import type { Member } from "./types.ts";
 import { getString } from "./types.ts";
 
 export const legacyNullable = (graph: Graph, schema: Raw): boolean =>
-  graph.dialect !== "3.1" &&
+  !graph.dialect.jsonSchema2020 &&
   (schema["nullable"] === true || schema["x-nullable"] === true);
 
 const typesOf = (schema: Raw): string[] => {
@@ -212,7 +212,7 @@ function candidates(
     const inherited = candidates(graph, graph.resolve(node, ref), ancestors);
 
     if (
-      graph.dialect !== "3.1" ||
+      !graph.dialect.jsonSchema2020 ||
       (inherited && !Array.isArray(schema["enum"]))
     ) {
       return inherited;
@@ -312,7 +312,10 @@ export const finite = (
   }
 
   // A referenced or inherited enum may be nullable even when the enclosing node is not.
-  if (graph.dialect !== "3.1" && !members.some(({ value }) => value === null)) {
+  if (
+    !graph.dialect.jsonSchema2020 &&
+    !members.some(({ value }) => value === null)
+  ) {
     members.push(memberOf(null));
   }
 

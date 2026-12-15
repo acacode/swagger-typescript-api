@@ -446,7 +446,7 @@ get:
     ).rejects.toMatchObject({
       code: "INPUT_MIXED",
     });
-    await expect(read(document({ openapi: "3.2.0" }))).rejects.toMatchObject({
+    await expect(read(document({ openapi: "3.3.0" }))).rejects.toMatchObject({
       code: "INPUT_DIALECT",
     });
   });

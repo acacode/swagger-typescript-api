@@ -114,7 +114,7 @@ const restrictsKeys = (schema: Raw) =>
   schema["propertyNames"] !== undefined;
 
 function hasSiblings(graph: Graph, schema: Raw) {
-  if (graph.dialect !== "3.1" || !isString(schema["$ref"])) {
+  if (!graph.dialect.jsonSchema2020 || !isString(schema["$ref"])) {
     return false;
   }
 
@@ -142,7 +142,7 @@ function containerScope(
   graph: Graph,
   layers: Layer[]
 ): Composition["container"] {
-  if (graph.dialect !== "3.1") {
+  if (!graph.dialect.jsonSchema2020) {
     return undefined;
   }
 

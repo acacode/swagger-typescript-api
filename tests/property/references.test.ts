@@ -3,10 +3,10 @@ import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
-import openapi from "../../vendor/openapi/3.1.json" with { type: "json" };
+import openapi31 from "../../vendor/openapi/3.1.json" with { type: "json" };
 import { document, read } from "../unit/input/helpers.ts";
 
-const methods = Object.entries(openapi.$defs["path-item"].properties)
+const methods = Object.entries(openapi31.$defs["path-item"].properties)
   .filter(([, rule]) => "$ref" in rule && rule.$ref === "#/$defs/operation")
   .map(([key]) => key);
 
@@ -31,7 +31,81 @@ function nest(path: (string | number)[], value: JsonValue) {
   return result;
 }
 
+const pointerOf = (path: (string | number)[]) =>
+  path
+    .map(
+      (part) => `/${String(part).replaceAll("~", "~0").replaceAll("/", "~1")}`
+    )
+    .join("");
+
 describe("OpenAPI schema references", () => {
+  it("tracks item schemas and encoding headers through nested media in 3.2 only", async () => {
+    await new Hegel(async (tc) => {
+      const name = tc.draw(
+        gs.text({ alphabet: "a~/水", minSize: 1, maxSize: 8 })
+      );
+
+      const root = tc.draw(
+        gs.sampledFrom([
+          ["components", "mediaTypes", "Upload"],
+          [
+            "components",
+            "requestBodies",
+            "Upload",
+            "content",
+            "multipart/form-data",
+          ],
+        ])
+      );
+
+      const encoding = gs.sampledFrom([
+        ["encoding", name],
+        ["prefixEncoding", 0],
+        ["itemEncoding"],
+      ]);
+
+      const headers = [
+        ...tc.draw(gs.arrays(encoding, { minSize: 1, maxSize: 5 })).flat(),
+        "headers",
+        "X-Info",
+      ];
+
+      const suffix = tc.draw(
+        gs.sampledFrom([
+          ["itemSchema"],
+          headers,
+          [...headers, "schema"],
+          [...headers, "content", "application/json", "itemSchema"],
+        ])
+      );
+
+      const path = [...root, ...suffix];
+
+      const example = {
+        example: missing,
+        examples: { sample: { value: missing } },
+        "x-sample": missing,
+      };
+
+      const input = (openapi: string, leaf: JsonValue) =>
+        document({ openapi, components: nest(path.slice(1), leaf) });
+
+      await expect(read(input("3.2.1", example))).resolves.toMatchObject({
+        diagnostics: [],
+      });
+      await expect(read(input("3.1.2", missing))).resolves.toMatchObject({
+        diagnostics: [],
+      });
+      await expect(read(input("3.2.1", missing))).rejects.toMatchObject({
+        code: "REF_NOT_FOUND",
+        source: { pointer: pointerOf([...path, "$ref"]) },
+      });
+    })
+      .settings({ testCases: 100 })
+      .databaseKey("sta.encoding-reference-pointers")
+      .run();
+  });
+
   it("distinguishes invalid schemas and broken references from example data at any depth", async () => {
     await new Hegel(async (tc) => {
       const name = tc.draw(gs.text({ alphabet: "a~/水", maxSize: 8 }));
@@ -76,11 +150,7 @@ describe("OpenAPI schema references", () => {
       const input = (leaf: JsonValue) =>
         document({ openapi: "3.1.0", paths: { "/items": nest(path, leaf) } });
 
-      const pointer = ["paths", "/items", ...path]
-        .map(
-          (key) => `/${String(key).replaceAll("~", "~0").replaceAll("/", "~1")}`
-        )
-        .join("");
+      const pointer = pointerOf(["paths", "/items", ...path]);
 
       const invalid = tc.draw(gs.sampledFrom([null, 0, "string"]));
       await expect(read(input(data))).resolves.toMatchObject({

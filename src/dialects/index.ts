@@ -16,7 +16,7 @@ import type {
 } from "../ir.ts";
 import { description, responses } from "./content.ts";
 import { inputs } from "./parameters.ts";
-import { fields, methods, supportsMethod } from "./positions.ts";
+import { fields, supportsMethod } from "./positions.ts";
 
 const securityRequirements = z.array(entriesOf(z.array(z.string())));
 
@@ -239,7 +239,7 @@ const operationsFor = (
   const pathParameters = pathOwner(graph, entry, "parameters");
   const pathServers = pathOwner(graph, entry, "servers");
 
-  for (const method of methods) {
+  for (const method of graph.dialect.operationKeys) {
     const owner = pathOwner(graph, entry, method);
     const operation = graph.child(owner, method);
 
@@ -266,10 +266,9 @@ const operationsFor = (
 
     const { operationId, deprecated, tags, summary } = operation.value;
 
-    const route =
-      graph.dialect === "2.0"
-        ? swaggerServer(graph, path, operation)
-        : { path, ...openApiServer(graph, pathServers, operation) };
+    const route = graph.dialect.swagger
+      ? swaggerServer(graph, path, operation)
+      : { path, ...openApiServer(graph, pathServers, operation) };
 
     const request = inputs(graph, pathParameters, operation, report);
 
@@ -296,10 +295,9 @@ const operationsFor = (
 export const normalise = (graph: Graph, report: Report): ApiModel => {
   const { root } = graph;
 
-  const group =
-    graph.dialect === "2.0"
-      ? graph.child(root, "definitions")
-      : graph.child(root, "components", "schemas");
+  const group = graph.dialect.swagger
+    ? graph.child(root, "definitions")
+    : graph.child(root, "components", "schemas");
 
   const schemas = new Map(
     Object.keys(fields(group)).map((name) => [name, graph.child(group, name)])
