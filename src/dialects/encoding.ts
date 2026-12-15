@@ -199,7 +199,7 @@ export function supportsQueryStyle(
 
   const byItem = property !== undefined && graph.dialect.form.byItem;
 
-  function literal(value: JsonValue) {
+  function literal(value: JsonValue, position: "parameter" | "field" | "item") {
     if (!Array.isArray(value) && !isRecord(value)) {
       return false;
     }
@@ -210,17 +210,19 @@ export function supportsQueryStyle(
       return false;
     }
 
-    if (!byItem) {
+    if (position === "parameter") {
       return true;
     }
 
     const members = Object.values(value);
 
-    return (
-      members.length > 0 &&
-      members.every(
-        (item) => item !== null && !Array.isArray(item) && !isRecord(item)
-      )
+    // Empty fields can be omitted. Dropping one item would shorten its array.
+    if (position === "item" && members.length === 0) {
+      return false;
+    }
+
+    return members.every(
+      (item) => item !== null && !Array.isArray(item) && !isRecord(item)
     );
   }
 
@@ -255,7 +257,9 @@ export function supportsQueryStyle(
       return false;
     }
 
-    return checkLiterals(declaration, literal);
+    return checkLiterals(declaration, (value) =>
+      literal(value, byItem ? "item" : "parameter")
+    );
   }
 
   if (property === undefined) {
@@ -285,8 +289,8 @@ export function supportsQueryStyle(
 
     return checkLiterals(declaration, (value) =>
       Array.isArray(value)
-        ? array && value.every(literal)
-        : object && literal(value)
+        ? array && value.every((item) => literal(item, "item"))
+        : object && literal(value, "field")
     );
   }
 
