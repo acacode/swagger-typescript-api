@@ -14,6 +14,7 @@ import type {
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { runExample } from "./process.ts";
 
 const lines = "application/x-ndjson";
 const seq = "application/json-seq";
@@ -370,6 +371,104 @@ describe("OpenAPI 3.2 sequential media", () => {
     await expect(exchange({ body: [1n, 2] })).resolves.toMatchObject({
       body: { kind: "decoded", data: [1n, 2] },
     });
+  });
+
+  it("keeps a shared item constraint on both streamed and projected sequences", async () => {
+    const itemSchema = { $ref: "#/components/schemas/Count" };
+
+    const mediaTypes = {
+      Mixed: {
+        schema: { ...batch, prefixItems: [int64], items: integer },
+        itemSchema,
+      },
+      Uniform: { schema: { type: "array", items: int64 }, itemSchema },
+      Stream: { itemSchema },
+    };
+
+    const content = {
+      [lines]: { $ref: "#/components/mediaTypes/Mixed" },
+      "application/ndjson": { $ref: "#/components/mediaTypes/Uniform" },
+      "application/jsonl": { $ref: "#/components/mediaTypes/Stream" },
+    };
+
+    const post = {
+      operationId: "exchange",
+      requestBody: { content },
+      responses: { 200: { description: "Counts", content } },
+    };
+
+    const result = await pets({
+      source: doc({
+        openapi: "3.2.1",
+        components: {
+          mediaTypes,
+          schemas: { Count: { ...integer, minimum: 0 } },
+        },
+        paths: { "/feed": { post } },
+      }),
+    });
+
+    const inputs = `
+      const mixed: api.ExchangeInput = { contentType: "application/x-ndjson", body: [1n, 2] };
+      const uniform: api.ExchangeInput = { contentType: "application/ndjson", body: [1n, 2n] };
+      const stream: api.ExchangeInput = { contentType: "application/jsonl", body: [1, 2] };
+    `;
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      ${inputs}
+      // @ts-expect-error The standalone item schema has no int64 projection.
+      const invalid: api.ExchangeInput = { contentType: "application/jsonl", body: [1n] };
+      declare const reply: api.ExchangeResult;
+      if (reply.body.kind === "decoded" && reply.body.contentType === "application/jsonl") {
+        const values: AsyncIterable<number> = reply.body.data;
+      }
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+    const directory = await temporaryClientDirectory();
+    await writeFiles(result, { directory });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { createClient } from "./index.ts";
+      import type * as api from "./index.ts";
+      let wire = "1\\n2\\n";
+      let calls = 0;
+      const { exchange } = createClient({
+        baseUrl: "https://example.test",
+        fetch(input, init) {
+          calls++;
+          const type = new Request(input, init).headers.get("content-type");
+          return new Response(wire, { headers: { "Content-Type": type } });
+        },
+      }).feed;
+      ${inputs}
+      for (const input of [mixed, uniform, stream]) {
+        const body = [input.body[0], -input.body[1]];
+        await assert.rejects(exchange({ ...input, body }), TypeError);
+      }
+      assert.equal(calls, 0);
+      for (const input of [mixed, uniform]) {
+        const { body } = await exchange(input);
+        assert.deepEqual(body.data, input.body);
+      }
+      wire = "1\\n-1\\n";
+      for (const input of [mixed, uniform]) {
+        assert.equal((await exchange(input)).body.kind, "invalid");
+      }
+      const { body } = await exchange(stream);
+      const records = body.data[Symbol.asyncIterator]();
+      assert.deepEqual(await records.next(), { done: false, value: 1 });
+      await assert.rejects(records.next(), error => error.issues[0].code === "too_small");
+    `
+    );
+
+    expect(stdout).toBe("");
   });
 
   it("preserves the raw token for both whole and item validators", async () => {
