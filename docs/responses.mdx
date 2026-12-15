@@ -47,7 +47,7 @@ Use `ok` to distinguish success and failure when both use the `default` response
 | `untyped` | The server sent a body for an unmatched status, or the media type was missing or unmatched. | `body.data` has type `unknown`. Check `body.data instanceof Blob` before calling `body.data.text()`. |
 | `invalid` | Parsing or schema validation failed. A zero-byte body with a matching JSON media type fails parsing. | Inspect `body.cause` for the parse error or Zod issues. |
 
-In JSON, `int64` integers become `bigint` values. Quoted numbers fail integer validation. [Dates and timestamps](/requests#send-large-integers-and-dates) stay as strings. In OpenAPI 3.1, JSON strings with `format: binary` also stay as strings.
+In JSON, `int64` integers become `bigint` values. Quoted numbers fail integer validation. [Dates and timestamps](/requests#send-large-integers-and-dates) stay as strings. In OpenAPI 3.1 and 3.2, JSON strings with `format: binary` also stay as strings.
 
 For a raw binary response such as `application/octet-stream`, the client returns a `Blob`. An array or integer schema alone does not tell the client how to convert those bytes into JSON values. For raw files, `maxLength` counts bytes. The check happens after reading each file, so it does not limit the amount of memory used to download it.
 
@@ -77,12 +77,34 @@ If the connection fails while the client reads a multipart body, the call reject
 
 Without a response schema, the client uses [Fetch](https://fetch.spec.whatwg.org/#dom-body-formdata) and returns `FormData`. Uploads and schema-free responses need no extra package.
 
+## Read a sequence
+
+OpenAPI 3.2 distinguishes [complete and streaming content](https://spec.openapis.org/oas/v3.2.1.html#complete-vs-streaming-content). Declare the exact media type. The client recognises `text/event-stream`, `application/jsonl`, `application/x-ndjson`, `application/ndjson`, `application/json-seq` and subtypes ending in `+json-seq`.
+
+- With `itemSchema` alone, the client returns an async iterable. It validates each item as you read it. Catch parse and validation errors around the `for await` loop. Omitting both schemas also gives you an async iterable.
+- With `schema`, the client reads the complete sequence into an array. It also checks `itemSchema` if present. A validation failure gives you an `invalid` body. Omit `schema` for streams that never end.
+
+The client limits each record to 1 MiB. [Uploads](/requests#send-a-sequence) and complete responses also have limits of 16 MiB and 100,000 items.
+
 ## Read server-sent events
 
-Declare `text/event-stream` explicitly to receive an async iterable when the headers arrive. A `text/*` wildcard reads the response as text. For a `watch` operation tagged `updates`, this loop reads the first event and closes the stream.
+In OpenAPI 3.2, `itemSchema` describes the [parsed event](https://spec.openapis.org/oas/v3.2.1.html#special-considerations-for-server-sent-events). This reusable declaration checks that each event has non-empty data.
 
-```ts
-const reply = await client.updates.watch();
+```yaml events
+components:
+  mediaTypes:
+    Updates:
+      itemSchema:
+        type: object
+        required: [data]
+        properties:
+          data: { type: string, minLength: 1 }
+```
+
+Under the response's `content`, set `text/event-stream: { $ref: "#/components/mediaTypes/Updates" }`. A `text/*` wildcard reads the response as text. For a `watch` operation tagged `updates` with the [whole query](/requests#send-the-whole-query) shown earlier, this loop reads the first event and releases the stream.
+
+```ts watch.ts
+const reply = await client.updates.watch({ query: { topic: "red fox" } });
 if (
   reply.match === "200" &&
   reply.body.kind === "decoded" &&
@@ -95,13 +117,13 @@ if (
 }
 ```
 
-Each event has an `event` name (default `"message"`), the latest `id` and its `data`. Declare the schema of one event under `text/event-stream`. Omit the schema or use `type: string` for text. For JSON events, the client joins the data lines, parses the JSON and validates each event.
+Each event has an `event` name (default `"message"`), the latest `id` and a `data` string. The client joins multiple data lines with LF. Parse JSON in `data` explicitly if your application expects it. A valid `retry` is a non-negative safe integer in milliseconds. The client does not reconnect automatically. Breaking out of the loop or aborting the call releases the stream.
 
-When the schema omits `type`, object, array and numeric constraints such as `dependentSchemas`, `minItems` or `minimum` also select JSON decoding. A string constraint such as `maxLength` alone keeps the data as text.
+### Earlier versions
 
-For OpenAPI 3.1 conditionals, the client uses the result schemas in `then` and `else` to choose how to decode the stream. With `if: true`, only `then` contributes. If the condition depends on the event, either result can select JSON. In that case, send each string as a quoted JSON value.
+Before OpenAPI 3.2, the client interprets `schema` under `text/event-stream` as the type of one event's **data**. Omit it or use `type: string` for text. For JSON events, the client joins the data lines, parses the JSON and validates each value. When upgrading a document, move event validation to `itemSchema` and check any JSON inside `data` in your application.
 
-Handle read, parse and validation errors around the `for await` loop. They occur after the initial request has resolved. Breaking out of the loop or aborting the call releases the stream. The client does not reconnect automatically.
+Object, array and numeric constraints such as `dependentSchemas`, `minItems` or `minimum` also select JSON decoding. A string constraint such as `maxLength` alone keeps the data as text. For OpenAPI 3.1 conditionals, either possible result can select JSON. With `if: true`, only `then` contributes.
 
 ## Handle a cancelled call
 

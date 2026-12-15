@@ -23,6 +23,7 @@ Read standard error for the diagnostic code. In library code, check `result.diag
 | `INPUT_MULTIPART` | Check that the [form schema](/requests#upload-files) is an object and each encoding names a field. If a field can be a single value or an array, put those declarations in separate branches of the OpenAPI 3.1 request body schema. Remove custom part headers and transfer encodings. `Blob` lowercases media types, so avoid parameter values whose meaning depends on capital letters. |
 | `INPUT_PARAMETER` | Check the [style and location](/requests#pass-parameters-by-location). Remove duplicates from the same list and set `required: true` for path parameters. In OpenAPI 3, use `schema` with any style options, or `content` with a single concrete media type. For Swagger arrays, check `items` and `collectionFormat` at each level. |
 | `INPUT_STATUS` | Use a three-digit status such as `200`, a range such as `2XX` with capital Xs, or `default` in lower case. |
+| `INPUT_ITEM_SCHEMA` | Use `itemSchema` with a supported [sequential media type](/responses#read-a-sequence). For a single JSON array, put `items` under `schema`. |
 | `INPUT_SERVER` | Give each variable in the server URL a string `default`. |
 | `INPUT_SECURITY` | Supply an array of security requirements. Map each scheme name to a list of scopes. Use `[]` for no scopes. |
 | `INPUT_SCHEMA` | Check the reported `int64` constant, enum member, or bound. Use safe integer literals in the specification. Omit the standard signed 64-bit bounds because `int64` enforces them. |

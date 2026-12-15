@@ -36,7 +36,7 @@ An operation can override a parameter from its Path Item by using the same name 
 
 Pass raw path values so the client can encode them once. The client rejects a path segment that expands to `.` or `..` because URL normalisation would change the destination. Names such as `report.pdf` work as usual.
 
-In OpenAPI 3, [parameter styles](https://spec.openapis.org/oas/v3.1.2.html#style-examples) depend on the location. The defaults are `simple` for paths and headers and `form` for queries and cookies. Only `form` defaults to `explode: true`. For a query object such as `filter: { colour: "blue" }`, use `style: deepObject` with `explode: true` to send `filter%5Bcolour%5D=blue`. Use `pipeDelimited` or `spaceDelimited` with `explode: false` for flat arrays or objects.
+In OpenAPI 3, [parameter styles](https://spec.openapis.org/oas/v3.2.1.html#style-examples) depend on the location. The defaults are `simple` for paths and headers and `form` for queries and cookies. Both `form` and the OpenAPI 3.2 `cookie` style default to `explode: true`. For a query object such as `filter: { colour: "blue" }`, use `style: deepObject` with `explode: true` to send `filter%5Bcolour%5D=blue`. OpenAPI 3.2 ignores `explode` on `deepObject`. Use `pipeDelimited` or `spaceDelimited` with `explode: false` for flat arrays or objects.
 
 OpenAPI 3 ignores header parameters named `Accept`, `Content-Type` or `Authorization`. Choose the [request media type](#send-a-body) with `contentType` and supply credentials through [`authorize`](#authenticate-requests).
 
@@ -53,6 +53,28 @@ For optional parameters and URL-encoded fields that allow `null`, the client omi
 An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends a single JSON value. For example, `{ query: { q: [1, 2] } }` becomes `?q=%5B1%2C2%5D`, and an empty array becomes `?q=%5B%5D`. A regular array parameter with the default OpenAPI 3 form encoding sends `?q=1&q=2`. A [plugin](/plugins#encode-one-query-parameter-as-json) can override the encoding for a specific operation.
 
 For other parameter media types, supply a single text value. For example, pass serialised XML for `application/xml`. If you specify a charset, use UTF-8.
+
+### Send the whole query
+
+In OpenAPI 3.2, use one [`querystring` parameter](https://spec.openapis.org/oas/v3.2.1.html#parameter-object) to describe the entire query. Pass its value directly in `query`. For example, `{ query: { topic: "red fox" } }` sends `?topic=red+fox` with this operation fragment.
+
+```yaml querystring
+parameters:
+  - in: querystring
+    name: filter
+    required: true
+    content:
+      application/x-www-form-urlencoded:
+        schema:
+          type: object
+          required: [topic]
+          properties:
+            topic: { type: string }
+```
+
+The name identifies the declaration and never appears in the URL. Choose one media type in `content`. Form fields use [form encoding](#send-a-body). JSON and `+json` media types send a single percent-encoded JSON value. For `text/*` and `application/jsonpath`, pass a string.
+
+Do not combine a whole query with named `query` parameters, an existing query on the base URL or query credentials. The client rejects the conflict before Fetch.
 
 ## Send a body
 
@@ -80,6 +102,10 @@ To send a URL-encoded field as JSON, set its `contentType` to `application/json`
 For formats such as `application/xml`, declare a string schema and supply the serialised text. The client treats unrecognised application subtypes as binary. For example, to send TOML as text, give `application/toml` a `schema: { type: string }`. The client rejects structured bodies when it has no serialiser for the media type.
 
 The client encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `UTF-8`. For a raw `Blob`, supply bytes that match the declared media type.
+
+### Send a sequence
+
+For OpenAPI 3.2 [sequential media](/responses#read-a-sequence), pass an array as `body`. The client checks the items and the complete array before sending. For example, `[1, 2]` with `application/jsonl` sends two lines. For `text/event-stream`, supply an array of events with string `data` and optional `event`, `id` and `retry` fields. Use LF for line breaks in `data`.
 
 ## Upload files
 
@@ -187,7 +213,11 @@ The client uses the first alternative with credentials for every scheme in it. A
 
 If parameters or credentials set cookies, provide `applyCookies(url, cookies, headers)` to apply them in your environment. A name with one value maps to a string. Repeated names map to an ordered array of strings. For example, an exploded `colour` array gives the handler `{ colour: ["blue", "black"] }`. A credential replaces any parameter values with the same name. Without a handler, the call rejects before Fetch.
 
-The handler receives the original values. It is responsible for [quoting and encoding cookies](https://spec.openapis.org/oas/v3.1.2.html#appendix-d-serializing-headers-and-cookies) for your server. Use values that Fetch can represent for HTTP headers.
+In OpenAPI 3.2, a cookie declaration gives `applyCookies` a fourth argument with the complete header value in wire order, such as `colour=blue; colour=black`. In environments that allow a `Cookie` header, set it with `headers.set("Cookie", value)` when the argument is present. Browser cookie policy still applies.
+
+Use [`style: cookie`](https://spec.openapis.org/oas/v3.2.1.html#appendix-d-serializing-headers-and-cookies) for values already escaped for cookies. The client checks their characters and preserves existing escapes. The default `form` style percent-encodes values. OpenAPI 3.2 permits `allowReserved` for paths and form-style cookies as well as queries. Omit `explode` for cookies. Both styles reject `explode: false`.
+
+For earlier dialects the handler receives the original values and controls quoting and encoding.
 
 If your API needs a common header on every call, supply a Fetch wrapper. Preserve the incoming request and its signal when forwarding it.
 
