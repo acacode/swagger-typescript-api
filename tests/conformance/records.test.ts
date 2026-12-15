@@ -181,18 +181,22 @@ const data = new Map([
   ["12345678901234567", "Long"],
 ]);
 
-function observe(value: Entry, media: string) {
+function observe(value: Entry, media: string, index: number) {
   const token = data.get(value.data);
   assert.isDefined(token, value.data);
 
   const identified = value.id === "k";
 
-  const fields =
-    token === "Alpha" ? { event: "edit", retry: 3 } : { event: "message" };
+  // Only the Two tail has a third record, which explicitly clears the id.
+  const fields = {
+    ...(token === "Alpha" && { event: "edit", retry: 3 }),
+    ...(identified && { id: "k" }),
+    ...(index === 2 && { id: "" }),
+  };
 
   expect(value).toStrictEqual({
     data: value.data,
-    ...(media === "Events" && { id: identified ? "k" : "", ...fields }),
+    ...(media === "Events" && fields),
   });
 
   return { value: token, identified };
@@ -309,7 +313,7 @@ async function readBody(body: Reply["body"], media: string, open: boolean) {
   if (Array.isArray(body.data)) {
     return {
       body: "Batch",
-      values: body.data.map((v) => observe(v, media)),
+      values: body.data.map((v, index) => observe(v, media, index)),
       issue: "Clear",
     };
   }
@@ -335,7 +339,7 @@ async function readBody(body: Reply["body"], media: string, open: boolean) {
 
   return {
     body: "Iterator",
-    values: entries.map((v) => observe(v, media)),
+    values: entries.map((v, index) => observe(v, media, index)),
     issue,
   };
 }
@@ -455,7 +459,7 @@ describe("OpenAPI 3.2.1 sequential records", () => {
       // @ts-expect-error A first item is not synchronously indexable.
       stream.body.data[0];
       for await (const event of stream.body.data) {
-        const id: string = event.id;
+        const id: string | undefined = event.id;
         const text: string = event.data;
       }
     }

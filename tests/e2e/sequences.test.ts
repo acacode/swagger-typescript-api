@@ -19,8 +19,28 @@ const lines = "application/x-ndjson";
 const seq = "application/json-seq";
 const sse = "text/event-stream";
 const integer = { type: "integer" };
+const string = { type: "string" };
+
+const dataOnly = {
+  type: "object",
+  required: ["data"],
+  properties: { data: string },
+  additionalProperties: false,
+};
+
 const item = { $ref: "#/components/schemas/Entry" };
 const batch = { type: "array", minItems: 2, maxItems: 2 };
+
+function requiredEventField(key: "event" | "id") {
+  return {
+    schema: { type: "array" },
+    itemSchema: {
+      ...dataOnly,
+      required: ["data", key],
+      properties: { data: string, [key]: string },
+    },
+  };
+}
 
 function source(type: string, media: JsonValue) {
   const content = { [type]: { $ref: "#/components/mediaTypes/Stream" } };
@@ -437,13 +457,214 @@ describe("OpenAPI 3.2 sequential media", () => {
     });
   });
 
+  it("accepts a closed data-only SSE record without adding fields", async () => {
+    const media = {
+      schema: { type: "array", items: dataOnly },
+      itemSchema: dataOnly,
+    };
+
+    const { exchange, fetch } = await client(sse, media, "data: just\n\n");
+    const body = [{ data: "just" }];
+    const reply = await exchange({ body });
+    expect(reply.body).toStrictEqual({
+      kind: "decoded",
+      contentType: sse,
+      data: body,
+    });
+    const [request] = fetch.mock.calls[0] ?? [];
+    await expect(new Request(request ?? "").text()).resolves.toBe(
+      "data: just\n\n"
+    );
+
+    const extra = await client(sse, media, "event: message\ndata: just\n\n");
+    await expect(extra.exchange({})).resolves.toMatchObject({
+      body: {
+        kind: "invalid",
+        cause: { issues: [{ code: "invalid_type", path: ["event"] }] },
+      },
+    });
+  });
+
+  it("matches the OpenAPI 3.2.1 event stream example when the schema excludes id", async () => {
+    const media = {
+      itemSchema: {
+        ...dataOnly,
+        required: ["data", "event"],
+        properties: {
+          data: string,
+          event: { enum: ["addString", "addInt64", "addJSON"] },
+          retry: integer,
+        },
+      },
+    };
+
+    const wire =
+      "event: addString\ndata: This data is formatted\ndata: across two lines\nretry: 5\n\n" +
+      "event: addInt64\ndata: 1234\nunknownField: this is ignored\n\n" +
+      ': This is a comment\nevent: addJSON\ndata: {"foo": 42}\n\n';
+
+    const body = [
+      {
+        event: "addString",
+        data: "This data is formatted\nacross two lines",
+        retry: 5,
+      },
+      { event: "addInt64", data: "1234" },
+      { event: "addJSON", data: '{"foo": 42}' },
+    ];
+
+    const { exchange, fetch } = await client(sse, media, wire);
+    const reply = await exchange({ body });
+
+    if (reply.body.kind !== "decoded") {
+      throw new Error("Expected a decoded event stream");
+    }
+
+    await expect(collect(reply.body.data)).resolves.toStrictEqual(body);
+    const [request] = fetch.mock.calls[0] ?? [];
+    await expect(new Request(request ?? "").text()).resolves.toBe(
+      "event: addString\nretry: 5\ndata: This data is formatted\ndata: across two lines\n\n" +
+        "event: addInt64\ndata: 1234\n\n" +
+        'event: addJSON\ndata: {"foo": 42}\n\n'
+    );
+  });
+
+  it.each(["event", "id"] as const)(
+    "rejects omitted required SSE %s in both directions",
+    async (key) => {
+      const { exchange, fetch, authorize } = await client(
+        sse,
+        requiredEventField(key),
+        "data: missing\n\n"
+      );
+
+      const failure = { issues: [{ code: "invalid_type", path: [key] }] };
+      await expect(
+        exchange({ body: [{ data: "missing" }] })
+      ).rejects.toMatchObject({ cause: failure });
+      expect(authorize).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      await expect(exchange({})).resolves.toMatchObject({
+        body: { kind: "invalid", cause: failure },
+      });
+    }
+  );
+
+  it("preserves required SSE ids in the generated input and output types", async () => {
+    const result = await pets({
+      source: source(sse, requiredEventField("id")),
+    });
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const input: api.ExchangeInput = { body: [{id:"x", data:"one"}] };
+        // @ts-expect-error This schema requires an explicit id for each input record.
+        const invalid: api.ExchangeInput = { body: [{id:"x", data:"one"}, {data:"two"}] };
+        declare const reply: api.ExchangeResult;
+        if (reply.body.kind === "decoded") {
+          for (const event of reply.body.data) {
+            const id: string = event.id;
+            const data: string = event.data;
+          }
+        }
+        `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("requires explicit input ids while accepting effective ids in the parsed response", async () => {
+    const wire = "id: x\n\ndata: one\n\ndata: two\n\nid:\ndata: reset\n\n";
+
+    const { exchange, fetch, authorize } = await client(
+      sse,
+      requiredEventField("id"),
+      wire
+    );
+
+    const first = { id: "x", data: "one" };
+    await expect(
+      exchange({ body: [first, { data: "two" }] })
+    ).rejects.toMatchObject({
+      message: "Invalid request body item 1",
+      cause: { issues: [{ code: "invalid_type", path: ["id"] }] },
+    });
+    expect(authorize).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+
+    const body = [first, { id: "x", data: "two" }, { id: "", data: "reset" }];
+    const reply = await exchange({ body });
+    expect(reply.body).toStrictEqual({
+      kind: "decoded",
+      contentType: sse,
+      data: body,
+    });
+    const [request] = fetch.mock.calls[0] ?? [];
+    await expect(new Request(request ?? "").text()).resolves.toBe(
+      "id: x\ndata: one\n\nid: x\ndata: two\n\nid: \ndata: reset\n\n"
+    );
+  });
+
+  it("distinguishes absent, inherited and explicitly empty SSE fields", async () => {
+    const wire =
+      "\uFEFFid: first\nevent: ignored\nretry: 8\n\n" +
+      "data\n\nid: second\nevent: before\nevent:\ndata: changed\n\n" +
+      "id: bad\0value\ndata: kept\n\nid\nevent\ndata: cleared\n\n" +
+      "data: missing\n\nid: third\n\nid:\n\ndata: reset\n\n";
+
+    const { exchange } = await client(sse, { schema: true }, wire);
+    const reply = await exchange({});
+    expect(reply.body).toStrictEqual({
+      kind: "decoded",
+      contentType: sse,
+      data: [
+        { id: "first", data: "" },
+        { id: "second", event: "", data: "changed" },
+        { id: "second", data: "kept" },
+        { id: "", event: "", data: "cleared" },
+        { data: "missing" },
+        { data: "reset" },
+      ],
+    });
+  });
+
+  it("checks inherited ids against the second item and the complete SSE array", async () => {
+    const wire = "id: first\ndata: one\n\ndata: two\n\n";
+    const body = [{ id: "first", data: "one" }, { data: "two" }];
+
+    const second = {
+      type: "object",
+      if: { properties: { data: { const: "one" } } },
+      else: dataOnly,
+    };
+
+    const array = { type: "array", prefixItems: [true, dataOnly] };
+
+    for (const [media, path] of [
+      [{ itemSchema: second, schema: { type: "array" } }, ["id"]],
+      [{ schema: array }, [1, "id"]],
+    ] as const) {
+      const { exchange, fetch, authorize } = await client(sse, media, wire);
+      const failure = { issues: [{ code: "invalid_type", path }] };
+      await expect(exchange({ body })).rejects.toMatchObject({
+        cause: failure,
+      });
+      expect(authorize).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+      await expect(exchange({})).resolves.toMatchObject({
+        body: { kind: "invalid", cause: failure },
+      });
+    }
+  });
+
   it("parses SSE fields before validation and never dispatches partial data at EOF", async () => {
     const media = {
       schema: { type: "array", minItems: 2 },
       itemSchema: {
         type: "object",
         required: ["data"],
-        properties: { data: { type: "string" }, retry: integer },
+        properties: { data: string, event: { const: "edit" }, retry: integer },
       },
     };
 
@@ -461,7 +682,7 @@ describe("OpenAPI 3.2 sequential media", () => {
     expect(reply.body).toStrictEqual({
       kind: "decoded",
       contentType: sse,
-      data: [body[0], { event: "message", id: "42", data: "" }],
+      data: [body[0], { id: "42", data: "" }],
     });
     const [request] = fetch.mock.calls[0] ?? [];
     await expect(new Request(request ?? "").text()).resolves.toBe(
@@ -473,8 +694,9 @@ describe("OpenAPI 3.2 sequential media", () => {
     const { stream, cancel } = open("data: 猫\r\ndata: 🐾\r\n\r\n");
     const { exchange } = await client(sse, {}, stream);
     const reader = iterator(await exchange({}));
-    await expect(reader.next()).resolves.toMatchObject({
-      value: { id: "", event: "message", data: "猫\n🐾" },
+    await expect(reader.next()).resolves.toStrictEqual({
+      done: false,
+      value: { data: "猫\n🐾" },
     });
     await reader.return?.();
     expect(cancel).toHaveBeenCalledOnce();
@@ -575,6 +797,7 @@ describe("OpenAPI 3.2 sequential media", () => {
       {
         itemSchema: {
           type: "object",
+          required: ["event"],
           properties: { event: { const: "create" } },
         },
       },
@@ -661,8 +884,12 @@ describe("OpenAPI 3.2 sequential media", () => {
         if (reply.body.kind === "decoded") {
           for await (const event of reply.body.data) {
             const data: string = event.data;
-            const name: string = event.event;
-            const id: string = event.id;
+            const name: string | undefined = event.event;
+            const id: string | undefined = event.id;
+            // @ts-expect-error Event names are optional without a required field.
+            const requiredName: string = event.event;
+            // @ts-expect-error The stream may never set an ID.
+            const requiredId: string = event.id;
             const retry: number | undefined = event.retry;
           }
         }
