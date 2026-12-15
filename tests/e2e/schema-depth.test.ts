@@ -310,6 +310,25 @@ describe("schema depth", () => {
     });
   });
 
+  it("counts both container aliases towards the schema projection limit", async () => {
+    // Each tuple tree takes 1 + 32 + 32² + 32³ expressions.
+    const tree = nested(3, { type: "integer" }, (items) => ({
+      type: "array",
+      maxItems: 32,
+      items,
+    }));
+
+    const Mixed = { properties: { row: tree }, items: tree };
+    const result = await generateApi({ source: sourceOf({ Mixed }) });
+    expect(result.ok).toBeFalsy();
+    expect(result.diagnostics.at(-1)).toMatchObject({
+      code: "SCHEMA_EXPANSION",
+      message:
+        "A schema projection exceeds 65536 type expressions, including any generated aliases.",
+      source: { pointer: "/components/schemas/Mixed" },
+    });
+  });
+
   it("limits multiplicative tuple expansion before printing the types", async () => {
     let matrix: Raw = { type: "integer" };
 
