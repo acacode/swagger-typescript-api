@@ -10,6 +10,20 @@ export const isRecord = (value: JsonValue | undefined): value is Raw =>
 export const isString = (value: unknown): value is string =>
   typeof value === "string";
 
+// WHATWG URL parsing can strip whitespace and turn backslashes into separators.
+const identifier = /^(?:[A-Za-z\d._~:/?#[\]@!$&'()*+,;=-]|%[\dA-Fa-f]{2})*$/u;
+const invalidScheme = /^(?![A-Za-z][A-Za-z\d+.-]*:)[^:/?#]*:/u;
+const missingAuthority = /^https?:(?!\/\/[^/?#])/iu;
+
+export function isUriReference(value: string) {
+  return (
+    identifier.test(value) &&
+    !invalidScheme.test(value) &&
+    !missingAuthority.test(value) &&
+    value.indexOf("#") === value.lastIndexOf("#")
+  );
+}
+
 export const isNumber = (value: unknown): value is number =>
   typeof value === "number";
 
