@@ -90,7 +90,7 @@ describe.each(schemaVersions)("OpenAPI %s recursive references", (openapi) => {
               (i) => `/components/schemas/${prefix}${i}`
             );
 
-            rejections.push(checkCycle(openapi, group, pointers));
+            rejections.push({ group, pointers });
             continue;
           }
 
@@ -104,7 +104,11 @@ describe.each(schemaVersions)("OpenAPI %s recursive references", (openapi) => {
         }
       }
 
-      await Promise.all(rejections);
+      await Promise.all(
+        rejections.map(({ group, pointers }) =>
+          checkCycle(openapi, group, pointers)
+        )
+      );
       const accepts = await validators(openapi, schemas);
 
       for (const { name, values, accepted } of checks) {

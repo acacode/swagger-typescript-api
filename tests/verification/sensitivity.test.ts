@@ -104,7 +104,7 @@ const faults = [
     "return bind(anchors.get(name) ?? target, anchors);",
     "return bind(target, anchors);",
     "OpenAPI 3.2.1 dynamic scope > inherits each outermost dynamic anchor and preserves static targets across recursion",
-    'Root0 recursive markers: ["outer","middle","default","plain","base"], expected outer',
+    '"node":["outer","middle","default","plain","base"]',
   ],
 ] as const;
 
