@@ -21,7 +21,10 @@
   },
   "navigation": {
     "groups": [
-      { "group": "Get started", "pages": ["index", "migration"] },
+      {
+        "group": "Get started",
+        "pages": ["index", "architecture", "migration"]
+      },
       {
         "group": "Generate code",
         "pages": ["cli", "library", "types", "references", "plugins"]

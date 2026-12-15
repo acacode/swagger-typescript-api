@@ -1,0 +1,102 @@
+---
+title: "How the generator works"
+sidebarTitle: "Architecture"
+description: "Follow a single OpenAPI operation through the compiler, the generated TypeScript files, and a Fetch call."
+---
+
+The generator compiles a Swagger or OpenAPI document into TypeScript. Each generated method tells a shared Fetch runtime how to send its request and read its response. Your application can run the client without loading the specification or the compiler.
+
+In the [quickstart](/#describe-an-endpoint), `GET /pets/{id}` requires an integer and can return a `Pet`. The compiler generates a method called `getPet`. When you call it, the runtime validates the ID and checks the decoded response against the declared schema.
+
+## The compiler pipeline
+
+The CLI in `src/cli.ts` calls the same [`generateApi` function](/library#read-a-specification) as a library consumer. This function in `src/index.ts` coordinates generation and collects diagnostics.
+
+```mermaid
+flowchart TD
+	accTitle: Generating a Fetch client
+	accDescr: The generator resolves references and normalises the document. Schema expressions supply types and validators. The operation descriptors link to those validators and determine which Fetch helpers to include.
+	A["Swagger or OpenAPI"] -->|Resolve references| B["Reference graph"]
+	B -->|Normalise| C["ApiModel"]
+	C -->|Translate schemas| D["TypeExpr"]
+	D --> E["TypeScript declarations"]
+	D --> F["Zod Mini validators"]
+	C -->|Compile operations| G["Operation descriptors"]
+	F --> G
+	G -->|Select helpers| H["Fetch runtime"]
+```
+
+### Reference resolution
+
+The loader in `src/input/graph.ts` follows references within the configured [access boundaries](/references#choose-a-boundary). It represents each node with a `NodeRef`, which retains the source URI and JSON Pointer for diagnostics.
+
+The `200` response of `getPet` contains a `$ref` to `#/components/schemas/Pet`. Other operations can refer to the same node. Keeping these links in a graph lets a model refer to itself without expanding it indefinitely. A cycle of aliases with no concrete target produces a [diagnostic](/troubleshooting#the-cli-reports-a-warning-or-error).
+
+### Normalisation
+
+At build time, Bun runs the macros in `src/assets.ts`. They extract syntax rules from the OpenAPI schemas and JSON Schema vocabularies in `vendor/`. These rules identify HTTP methods, parameter styles, and locations where a nested schema can occur.
+
+At generation time, `src/dialects/positions.ts` selects the rules for the document version. The `normalise` function in `src/dialects/index.ts` translates each operation into a common form. For example, a Swagger body parameter and an OpenAPI `requestBody` both become `Operation.body`.
+
+The resulting `ApiModel` in `src/ir.ts` holds the graph, named schemas, tag definitions, and operations. The [`transformOperation` hook](/plugins#choose-a-hook) runs before the generator groups operations and assigns names.
+
+## Why types and validators share a representation
+
+The schema compiler in `src/compiler/translate.ts` represents the shape and constraints of a value as a `TypeExpr`. Both `src/compiler/emit.ts` and `src/compiler/validators.ts` read that expression. The first produces TypeScript declarations. The second generates Zod Mini validators that can enforce additional constraints at runtime.
+
+For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `string`. The generator reports a `SCHEMA_APPROXIMATION` warning at that field. Both `PetSchema` and the client now reject an empty name.
+
+The compiler also considers the direction and [media type](/types#dates-and-files) of each use. Suppose a new `POST /pets` operation uses `Pet` for both its request and response. If you mark the required `id` field as `readOnly`, the compiler generates a `PetInput` without `id`. The response type `Pet` still requires it.
+
+## How an operation becomes a method
+
+The emitter in `src/emit/operations.ts` derives the input type, result type, and `OperationDescriptor` from the same operation. The descriptor is an object that the generated method passes to the runtime. It holds the HTTP method, path, security requirements, and rules for parameters, request bodies, and responses.
+
+For `getPet`, a `ParameterDescriptor` marks `id` as a required path parameter. The `200` case links `application/json` to the validator for `Pet`. The `404` case declares no body. For operations with [named file uploads](/requests#upload-files), a `MultipartDescriptor` describes how to encode each field. The compiler and the runtime share these internal definitions in `src/runtime/types.ts`.
+
+### Generated modules
+
+The [quickstart command](/#generate-the-files) produces these modules.
+
+| Module | Role in `getPet` |
+| --- | --- |
+| `index.ts` | Exports `createClient`, `PetSchema`, and the contracts. The client exposes the `pets` group. |
+| `contracts.ts` | Declares `Pet`, `GetPetInput`, and `GetPetResult`. |
+| `pets.ts` | Passes the descriptor, client configuration, and call arguments to `runtime.request`. |
+| `runtime.ts` | Contains the validators and the shared code that builds a Fetch request and decodes the response. |
+
+The emitter uses the TypeScript compiler API to print declarations and descriptor objects. It selects request encoders and response readers separately in `src/emit/resource.ts`. It then includes the helpers those functions and validators depend on. The Pets client can read JSON without including a multipart reader.
+
+With [`--no-client`](/cli#choose-the-output), the generator emits the contracts in `index.ts` and omits the runtime and validators.
+
+### File ownership
+
+Oxfmt formats the built-in files before [`emitExtra`](/plugins#choose-a-hook) can add files. On success, `generateApi` returns the files in memory. If generation fails, it returns diagnostics without files.
+
+The CLI passes a successful result to [`writeFiles`](/library#write-files-safely). The writer in `src/api/writer.ts` checks file hashes against `.sta-manifest.json` to detect manual edits. It replaces one file at a time, so an interrupted write can leave a mixture of old and new files.
+
+## What happens when you call `getPet`
+
+The generated request function comes from `src/runtime/fetch.ts`. Each method supplies its own descriptor, so the runtime needs no OpenAPI version checks.
+
+1. For `client.pets.getPet({ path: { id: 42 } })`, the runtime checks the required integer and builds the path `/pets/42`. Invalid input stops the call before authorisation or network access.
+2. The runtime applies any [credentials and cookies](/requests#authenticate-requests), constructs a `Request`, and calls the configured Fetch function or the global `fetch`.
+3. The response status selects a case. The runtime tries an exact status, a range such as `2XX`, then `default`. The response's `Content-Type` selects the decoder within that case.
+4. For a matching JSON response, the decoder parses the body and runs the selected validator. The result keeps the HTTP status and headers even if validation fails.
+
+The [response type](/responses#inspect-the-body) separates the matched HTTP case from the outcome of decoding.
+
+| Response to `getPet`                     | `reply.match` | `reply.body.kind` |
+| ---------------------------------------- | ------------- | ----------------- |
+| 200 with a valid JSON pet                | `"200"`       | `"decoded"`       |
+| 200 with JSON missing `name`             | `"200"`       | `"invalid"`       |
+| 200 with an undeclared `text/plain` body | `"200"`       | `"untyped"`       |
+| 404 with no body                         | `"404"`       | `"empty"`         |
+
+A network failure rejects the call because there is no HTTP response to inspect.
+
+## How the project checks the design
+
+The Spock model in `spec/exchange.spock` specifies the order of validation, authorisation, and Fetch. For example, an out-of-range [`int64` value](/types#why-int64-uses-bigint) must stop the request before authorisation. The test in `tests/conformance/exchange.test.ts` records calls made by a generated client and compares them with the model.
+
+The proofs cover the modelled rules and their assumptions. The implementation checks cover the inputs and histories the tests exercise. See `verification/README.md` for the proof boundaries and `tests/README.md` for the corresponding tests.
