@@ -50,6 +50,7 @@ HTTP errors also return a result. Check `reply.match` and `reply.body.kind` befo
 
 - [CLI and configuration](docs/cli.mdx) covers flags, naming, enum values, and model validation.
 - [Library](docs/library.mdx) shows how to inspect diagnostics and write files with `generateApi` and `writeFiles`.
+- [Type mappings](docs/types.mdx) explains why `int64` integers use `bigint` and how the client handles dates and files.
 - [Sources and references](docs/references.mdx) covers protected specifications and external `$ref` targets.
 - [Plugins](docs/plugins.mdx) shows how to filter operations, change names, and add files.
 - [Requests](docs/requests.mdx) covers inputs, authentication, and uploads.
