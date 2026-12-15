@@ -517,6 +517,15 @@ function replyFields(
     );
   }
 
+  // A branch with no explicit type can still accept non-object instances.
+  if (
+    ["string", "number", "boolean", "null", "array"].some((type) =>
+      possibleType(graph, root, type)
+    )
+  ) {
+    return null;
+  }
+
   const codecs = new Map<string, FormEncodings[string]>(
     Object.entries(
       encoding.value === undefined ? {} : formEncodings(graph, encoding, root)
