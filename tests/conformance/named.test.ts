@@ -1,0 +1,451 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { assert, describe, expect, it, vi } from "vitest";
+import * as z from "zod/mini";
+
+import { writeFiles } from "../../src/index.ts";
+import type { JsonValue, Raw } from "../../src/ir.ts";
+import type {
+  ClientOptions,
+  Decoded,
+  HttpCase,
+} from "../../src/runtime/fetch.ts";
+import { doc, pets } from "../support.ts";
+import { temporaryClientDirectory } from "../temporary.ts";
+import { invalidType, validationIssues } from "./issues.ts";
+import { parameterTrace } from "./parameter-client.ts";
+import { checkAllTransitions } from "./trace.ts";
+import { parts, transport } from "./transport.ts";
+
+const form = "application/x-www-form-urlencoded";
+const multipart = "multipart/form-data";
+const json = "application/json";
+const targets = ["Form", "Query", "Multipart"] as const;
+
+type Target = (typeof targets)[number];
+
+type RecordStep = ReturnType<typeof parameterTrace>["record"];
+
+const text = { type: "string" };
+const strings = { type: "array", items: text };
+const rows = { type: "array", items: strings };
+const packed = { style: "form", explode: false };
+const quoted = { contentType: json };
+
+function field(v: JsonValue, encoding?: Raw) {
+  return {
+    schema: {
+      type: "object",
+      required: ["v"],
+      properties: { v, unused: strings },
+    },
+    encoding: { unused: quoted, ...(encoding && { v: encoding }) },
+  };
+}
+
+const layouts = {
+  Single: field(text, packed),
+  Packed: field(strings, packed),
+  Quoted: field(strings, quoted),
+  Rows: field(rows),
+  Pipes: field(rows, { style: "pipeDelimited", explode: false }),
+  Split: field(rows, { style: "form", explode: true }),
+};
+
+function operation(target: Target, media: JsonValue) {
+  const content = { [target === "Multipart" ? multipart : form]: media };
+
+  return target === "Query"
+    ? {
+        parameters: [
+          { name: "filter", in: "querystring", required: true, content },
+        ],
+      }
+    : { requestBody: { required: true, content } };
+}
+
+// Invert complete fields. A space in a styled item is %20, whereas JSON
+// content uses the form serializer and escapes the quotes as data.
+const fields = new Map([
+  ["v=a%20b%2B", "A"],
+  ["v=%E9%9B%AA%26", "B"],
+  ["v=%22a+b%2B%22", "QuotedA"],
+  ["v=%22%E9%9B%AA%26%22", "QuotedB"],
+  ["v=%5B%22a+b%2B%22%2C%22x%22%5D", "RowA"],
+  ["v=%5B%22%E9%9B%AA%26%22%2C%22y%22%5D", "RowB"],
+  ["v=a%20b%2B%7Cx", "PipeA"],
+  ["v=%E9%9B%AA%26%7Cy", "PipeB"],
+  ["v=a%20b%2B,%E9%9B%AA%26", "Joined"],
+]);
+
+const values = new Map([
+  ["a b+", "A"],
+  ["雪&", "B"],
+  ['"a b+"', "QuotedA"],
+  ['"雪&"', "QuotedB"],
+  ['["a b+","x"]', "RowA"],
+  ['["雪&","y"]', "RowB"],
+  ["a b+|x", "PipeA"],
+  ["雪&|y", "PipeB"],
+  ["a b+,雪&", "Joined"],
+]);
+
+function token(table: Map<string, string>, raw: string) {
+  const found = table.get(raw);
+  assert.isDefined(found, raw);
+
+  return found;
+}
+
+async function capture(request: Request, target: Target, index: number) {
+  const url = `https://wire.test/op${index}`;
+
+  if (target === "Query") {
+    assert.isNull(request.body);
+    assert.isNull(request.headers.get("content-type"));
+    assert.isTrue(request.url.startsWith(`${url}?`));
+
+    return request.url
+      .slice(url.length + 1)
+      .split("&")
+      .map((pair) => token(fields, pair));
+  }
+
+  assert.strictEqual(request.url, url);
+
+  if (target === "Form") {
+    assert.strictEqual(request.headers.get("content-type"), form);
+    const raw = Buffer.from(await request.arrayBuffer()).toString("latin1");
+
+    return raw.split("&").map((pair) => token(fields, pair));
+  }
+
+  const entries = await parts(request);
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+  return entries.map(({ bytes, headers }) => {
+    const value = token(values, decoder.decode(bytes));
+
+    const typed = value.startsWith("Quoted") || value.startsWith("Row");
+    expect({ ...headers }).toStrictEqual({
+      "content-disposition": 'form-data; name="v"',
+      ...(typed && { "content-type": json }),
+    });
+
+    return value;
+  });
+}
+
+const order = { One: [0], Pair: [0, 1], Reverse: [1, 0] };
+
+function* attempts(layout: string, target: Target) {
+  const a = "a b+";
+  const b = "雪&";
+
+  if (layout === "Single") {
+    yield { input: { Single: target }, v: a };
+
+    return;
+  }
+
+  if (layout === "Split") {
+    yield {
+      input: { Reject: [target, "SplitRow"] },
+      v: [[a, b]],
+      reason: "Expected one field named v per item",
+    };
+
+    return;
+  }
+
+  const items =
+    layout === "Pipes" || layout === "Rows"
+      ? [
+          [a, "x"],
+          [b, "y"],
+        ]
+      : [a, b];
+
+  for (const [sequence, indices] of Object.entries(order)) {
+    yield {
+      input: { Encode: [target, layout, sequence] },
+      v: indices.map((i) => items[i]),
+    };
+  }
+
+  if (layout !== "Quoted") {
+    return;
+  }
+
+  const reason =
+    target === "Query"
+      ? "Invalid querystring parameter filter"
+      : "Invalid request body";
+
+  const sparse = [a];
+  sparse.length = 2;
+  Object.setPrototypeOf(sparse, Object.assign([], { 1: b }));
+
+  yield {
+    input: { Reject: [target, "Sparse"] },
+    v: sparse,
+    reason: "Missing array item for v",
+  };
+  yield {
+    input: { Reject: [target, "WrongItem"] },
+    v: [a, false],
+    reason,
+    inspect: validationIssues(invalidType("string", "v", 1)),
+  };
+  yield {
+    input: { Reject: [target, "Empty"] },
+    v: [],
+    ...(target === "Multipart"
+      ? { reason: "Expected at least one multipart value for v" }
+      : { reason, inspect: validationIssues(invalidType("array", "v")) }),
+  };
+}
+
+async function requests(record: RecordStep) {
+  const cases = targets.flatMap((target) =>
+    Object.entries(layouts).map(([layout, media]) => ({
+      target,
+      layout,
+      plan: operation(target, media),
+    }))
+  );
+
+  const send = await transport(
+    "3.2.1",
+    cases.map((c) => c.plan)
+  );
+
+  for (const [index, { target, layout }] of cases.entries()) {
+    for (const { input, v, reason, inspect } of attempts(layout, target)) {
+      const data = target === "Query" ? { query: { v } } : { body: { v } };
+      const { hooks, request } = await send(index, data, reason, inspect);
+
+      const result = request
+        ? { Sent: await capture(request, target, index) }
+        : "Refused";
+
+      assert.strictEqual(hooks, request ? "authorize,fetch" : "");
+      record(input, result, request ? ["Authorize", "Fetch"] : []);
+    }
+  }
+
+  const legacy = await transport("3.1.2", [
+    operation("Form", layouts.Packed),
+    operation("Multipart", layouts.Packed),
+  ]);
+
+  for (const [index, media] of ["UrlBody", "MimeBody"].entries()) {
+    const { request, hooks } = await legacy(index, {
+      body: { v: ["a b+", "雪&"] },
+    });
+
+    assert.isDefined(request);
+    assert.strictEqual(hooks, "authorize,fetch");
+
+    const sent = await capture(
+      request,
+      index === 0 ? "Form" : "Multipart",
+      index
+    );
+
+    record({ Legacy: media }, { Sent: sent }, ["Authorize", "Fetch"]);
+  }
+}
+
+const readersByName = {
+  Scalar: field(text),
+  Strings: layouts.Packed,
+  JsonStrings: layouts.Quoted,
+  JsonRows: layouts.Rows,
+};
+
+type Reply = HttpCase<
+  string,
+  number,
+  Decoded<string, { v: string | string[] | string[][] }>
+>;
+
+type CreateClient = (options: ClientOptions) => {
+  wire: Record<string, () => Promise<Reply>>;
+};
+
+async function readers() {
+  const paths: Raw = {};
+
+  for (const [reader, media] of Object.entries(readersByName)) {
+    const content = { [form]: media, [multipart]: media };
+    const responses = { "2XX": { description: "Read", content } };
+    const operationId = `read${reader}`;
+    paths[`/${operationId}`] = {
+      get: { operationId, tags: ["wire"], responses },
+    };
+  }
+
+  const source = doc({ openapi: "3.2.1", paths });
+  const directory = await temporaryClientDirectory();
+  await writeFiles(await pets({ source }), { directory });
+
+  const { createClient } = await vi.importActual<{
+    createClient: CreateClient;
+  }>(pathToFileURL(join(directory, "index.ts")).href);
+
+  return createClient;
+}
+
+// External responses use literal MIME parts and URL-encoded values. A
+// valid first item precedes malformed JSON and wrong-type second items.
+const plain = [
+  ["a+b%2B", "a b+"],
+  ["%E9%9B%AA%26", "雪&"],
+] as const;
+
+const stringsOnWire = [
+  ["%22a+b%2B%22", '"a b+"'],
+  ["%22%E9%9B%AA%26%22", '"雪&"'],
+] as const;
+
+const rowsOnWire = [
+  ["%5B%22a+b%2B%22%2C%22x%22%5D", '["a b+","x"]'],
+  ["%5B%22%E9%9B%AA%26%22%2C%22y%22%5D", '["雪&","y"]'],
+] as const;
+
+function* messages(media: string) {
+  for (const [reader, pair] of Object.entries({
+    Scalar: plain,
+    Strings: plain,
+    JsonStrings: stringsOnWire,
+    JsonRows: rowsOnWire,
+  })) {
+    for (const [sequence, indices] of Object.entries(order)) {
+      const items = indices.map((i) => (i === 0 ? pair[0] : pair[1]));
+      yield { input: { Decode: [media, reader, sequence] }, reader, items };
+    }
+  }
+
+  for (const valid of [false, true]) {
+    const last = valid
+      ? (["false", "false"] as const)
+      : (["%5B", "["] as const);
+
+    yield {
+      input: { BadJson: [media, valid] },
+      reader: "JsonStrings",
+      items: [stringsOnWire[0], last],
+    };
+  }
+}
+
+function responseBytes(
+  items: readonly (readonly [string, string])[],
+  type: string,
+  typed: boolean
+) {
+  if (type === form) {
+    return items.map(([value]) => `v=${value}`).join("&");
+  }
+
+  const header = typed ? "Content-Type: application/json\r\n" : "";
+
+  const partsOnWire = items.map(
+    ([, value]) =>
+      `--Named\r\nContent-Disposition: form-data; name="v"\r\n${header}\r\n${value}\r\n`
+  );
+
+  return `${partsOnWire.join("")}--Named--\r\n`;
+}
+
+function item(value: string | string[]) {
+  if (Array.isArray(value)) {
+    return token(values, JSON.stringify(value));
+  }
+
+  assert.include(["a b+", "雪&"], value);
+
+  return token(values, value);
+}
+
+function decoded(body: Reply["body"], type: string) {
+  if (body.kind === "invalid") {
+    assert.notProperty(body, "data");
+
+    if (body.cause instanceof z.core.$ZodError) {
+      validationIssues(invalidType("string", "v", 1))(body);
+
+      return "Schema";
+    }
+
+    if (body.cause instanceof SyntaxError) {
+      return "Syntax";
+    }
+
+    assert.instanceOf(body.cause, TypeError);
+    const format = type === form ? "URL-encoded" : "multipart";
+    assert.strictEqual(
+      body.cause.message,
+      `Unexpected repeated ${format} field v`
+    );
+
+    return "Duplicate";
+  }
+
+  assert(body.kind === "decoded");
+  assert.strictEqual(body.contentType, type);
+  assert.deepStrictEqual(Object.keys(body.data), ["v"]);
+  const { v } = body.data;
+
+  return Array.isArray(v) ? { List: v.map(item) } : { Atom: item(v) };
+}
+
+async function replies(record: RecordStep) {
+  const createClient = await readers();
+
+  for (const [media, type] of Object.entries({
+    UrlBody: form,
+    MimeBody: multipart,
+  })) {
+    const contentType = type === form ? form : `${multipart}; boundary=Named`;
+    const headers = { "Content-Type": contentType, "X-Revision": "named" };
+
+    for (const { input, reader, items } of messages(media)) {
+      const bytes = responseBytes(items, type, reader.startsWith("Json"));
+      const hooks: string[] = [];
+      const operationId = `read${reader}`;
+
+      const { wire } = createClient({
+        baseUrl: "https://wire.test",
+        async fetch(request) {
+          hooks.push("Fetch");
+          assert.instanceOf(request, Request);
+          assert.strictEqual(request.method, "GET");
+          assert.strictEqual(request.url, `https://wire.test/${operationId}`);
+
+          return await Promise.resolve(
+            new Response(bytes, { status: 207, headers })
+          );
+        },
+      });
+
+      const read = wire[operationId];
+      assert.isDefined(read);
+      const reply = await read();
+      expect(reply).toMatchObject({ status: 207, ok: true, match: "2XX" });
+      expect([...reply.headers]).toStrictEqual([...new Headers(headers)]);
+      record(input, decoded(reply.body, type), hooks);
+    }
+  }
+}
+
+describe("Encoding by name", () => {
+  it("checks one encoded value per named array item", async () => {
+    const { trace, record } = parameterTrace();
+    await requests(record);
+    await replies(record);
+    await expect(checkAllTransitions("named", trace)).resolves.toBe(162);
+  });
+});
