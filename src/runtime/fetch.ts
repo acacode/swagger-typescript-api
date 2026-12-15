@@ -2083,6 +2083,10 @@ function encodeCookie(
 // RFC 9110 §5.5 permits space and tab only inside an HTTP field value.
 const invalidHeaderValue = /^[ \t]|[ \t]$|[^\t\u0020-\u007E\u0080-\u00FF]/u;
 
+// URL.search returns "" for both an omitted query and a trailing question mark.
+const wholeSearch = (url: URL) =>
+  url.search || (url.href.split("#", 1)[0]?.endsWith("?") === true ? "?" : "");
+
 function requestUrl(base: string, whole: boolean) {
   if (!/^https?:\/\//iu.test(base)) {
     throw new TypeError(
@@ -2092,7 +2096,7 @@ function requestUrl(base: string, whole: boolean) {
 
   const url = new URL(base);
 
-  if (whole && url.search) {
+  if (whole && wholeSearch(url)) {
     throw new TypeError(
       "Cannot combine a querystring parameter with a base URL query"
     );
@@ -4834,11 +4838,13 @@ export const request = async <Result extends WireResult>(
   const { url, headers, querystring } = target;
   checkMethod(url, method);
 
+  let search: string | undefined;
+
   if (querystring) {
     url.search = wholeQuery(querystring, input.query);
+    search = wholeSearch(url);
   }
 
-  const { search } = url;
   const payload = requestBody(operation.body, input);
 
   const credentials = await authorizeRequest(
@@ -4852,7 +4858,7 @@ export const request = async <Result extends WireResult>(
 
   applyCookies(config, target, credentials);
 
-  if (querystring && url.search !== search) {
+  if (search !== undefined && wholeSearch(url) !== search) {
     throw new TypeError(
       "Cannot change a querystring parameter in a request hook"
     );
