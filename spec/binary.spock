@@ -123,10 +123,12 @@ impl State {
     action next(self) -> State {
         any {
             any bound: Bound,
-            place: Place,
             upload: Upload,
             download: Sample {
-                self.exchange(Input { bound, place, upload, download })
+                self.exchange(Input { bound, place: Body, upload, download }),
+                self.exchange(Input { bound, place: Part, upload, download }),
+                self.exchange(Input { bound, place: First, upload, download }),
+                self.exchange(Input { bound, place: Last, upload, download }),
             },
             self.reset(),
         }

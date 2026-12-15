@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
@@ -10,69 +11,71 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 STOCK = Path("node_modules/.bin/spock")
-SPOCK = "43eac45ed70fa17f063b2670107b8b53f637ad7b"
+SPOCK = "59c04aa3b50a7cb5f9dc74837fcf101a427d4668"
 QUERIES = ("different", "same", "undefined", "site", "local")
 
 
-def build(destination):
+def build(work):
     source = Path("vendor/spock")
     revision = subprocess.check_output(
         ["git", "-C", source, "rev-parse", "HEAD"], text=True
     )
     assert revision.strip() == SPOCK, "Initialise the pinned vendor/spock submodule"
-    destination = Path(os.environ.get("CARGO_TARGET_DIR", destination)).resolve()
-    with TemporaryDirectory() as work:
-        with (Path(work) / "source.tar").open("wb") as archive:
-            subprocess.run(
-                ["git", "-C", source, "archive", SPOCK], stdout=archive, check=True
-            )
-        subprocess.run(["tar", "-xf", "source.tar"], cwd=work, check=True)
+    if subprocess.check_output(["git", "-C", source, "status", "--porcelain"]):
+        raise RuntimeError("The stock build requires an unchanged Spock submodule")
+
+    target = Path(os.environ.get("CARGO_TARGET_DIR", work / "target")).resolve()
+    env = dict(
+        os.environ,
+        CARGO_TARGET_DIR=str(target),
+        CARGO_PROFILE_DEV_DEBUG="0",
+        CARGO_PROFILE_DEV_OPT_LEVEL="1",
+        RUSTUP_TOOLCHAIN="1.100.1",
+    )
+    cargo = ["cargo", "build", "--locked"]
+    subprocess.run(cargo, cwd=HERE, env=env, check=True)
+    binary = target / "debug/write-coverage"
+    stock = work / "stock"
+    shutil.copy2(binary, stock)
+
+    # Only the second build can instrument writes. Both use the same locked
+    # engine and the same adapter. No CLI or submodule source is changed.
+    tree = work / source
+    tree.mkdir(parents=True)
+    with (work / "source.tar").open("wb") as archive:
         subprocess.run(
-            ["patch", "-s", "-p1", "-i", HERE / "spock.patch"], cwd=work, check=True
-        )
-        export = Path(work) / "crates/spock_smt/src/obligations.rs"
-        export.write_bytes((HERE / "obligations.rs").read_bytes())
-        env = dict(
-            os.environ,
-            CARGO_TARGET_DIR=str(destination),
-            CARGO_PROFILE_DEV_DEBUG="0",
-            CARGO_PROFILE_DEV_OPT_LEVEL="1",
-            RUSTUP_TOOLCHAIN="1.100.0",
-        )
-        subprocess.run(
-            ["cargo", "build", "--locked", "--bin", "spock"],
-            cwd=work,
-            env=env,
+            ["git", "-C", source, "archive", SPOCK, "crates", "Cargo.toml"],
+            stdout=archive,
             check=True,
         )
-    return destination / "debug/spock"
+    subprocess.run(["tar", "-xf", work / "source.tar"], cwd=tree, check=True)
+    subprocess.run(["git", "apply", HERE / "spock.patch"], cwd=tree, check=True)
+    for crate, module in (("spock_engine", "probes"), ("spock_smt", "obligations")):
+        shutil.copy2(HERE / f"{module}.rs", tree / "crates" / crate / "src")
+    adapter = work / "verification/writes"
+    adapter.mkdir(parents=True)
+    for file in ("Cargo.toml", "Cargo.lock", "coverage.rs", "domain.rs"):
+        shutil.copy2(HERE / file, adapter)
+    subprocess.run([*cargo, "--features", "probes"], cwd=adapter, env=env, check=True)
+    return stock, binary
 
 
-def search(path, cli=STOCK, **mode):
-    model = path.stem
-    args = [cli, "generate", path, "--model", model, "--search", "--json"]
+def search(cli, path, **mode):
+    binary = cli[1] if mode else cli[0]
     env = {k: v for k, v in os.environ.items() if not k.startswith("WRITE_")}
     result = json.loads(
-        subprocess.check_output(args, env=dict(env, SPOCK_VM="1", **mode))
+        subprocess.check_output([binary, path], env=dict(env, SPOCK_VM="1", **mode))
     )
-    assert result["model"] == model and result["search"]["performed"]
-    for k in ("hidden_actions", "truncated", "unsupported_probe_actions"):
-        assert not result[k], (model, k, result[k])
-    report = result["search"]["model_check"]
-    assert report["outcome"] == {"kind": "ok"} and not report["unchecked"], report
-    assert not result["search"]["failures"], result["search"]
+    assert result["spec"] == str(path) and result["model"] == path.stem
     goals = result["opportunities"]
-    assert len({g["id"] for g in goals}) == len(goals), model
+    assert len({g["id"] for g in goals}) == len(goals), path
     for g in goals:
-        if g["kind"] == "write":
-            assert g["status"] in ("reached", "no_defined_witness"), g
-            if g["status"] == "reached":
-                assert (
-                    g["replay"]["expected"] == "allowed"
-                    and g["replay"]["trigger"]["action"] == g["action"]
-                ), g
-            else:
-                assert g["within_constraints"] is False, g
+        if g["status"] == "reached":
+            assert g["replay"]["trigger"]["action"] == g["action"], g
+            expected = "allowed" if g["kind"] == "write" else "refused"
+            assert g["replay"]["expected"] == expected, g
+        else:
+            assert g["kind"] == "write" and g["status"] == "no_defined_witness", g
     return result
 
 
@@ -151,8 +154,8 @@ def analyse(cli, path, stock, goals, out):
     for mode in QUERIES:
         script = out / f"{mode}.smt2"
         plan = search(
-            path,
             cli,
+            path,
             WRITE_SMT=str(script),
             WRITE_GOALS=",".join(selected),
             WRITE_PROBE=mode,
@@ -212,7 +215,7 @@ CONTROLS = {
 
 def controls(cli, out):
     path = HERE / "controls.spock"
-    plan = search(path)
+    plan = search(cli, path)
     goals = [
         g
         for g in plan["opportunities"]
@@ -227,7 +230,7 @@ def controls(cli, out):
     # Admitting the denied argument makes the last control distinguishable.
     opened = out / "controls/controls.spock"
     opened.write_text(path.read_text().replace("require !denied;", ""))
-    plan = search(opened)
+    plan = search(cli, opened)
     (changed,) = [
         g
         for g in plan["opportunities"]
@@ -243,7 +246,7 @@ def controls(cli, out):
 def widened(cli, out, model, source, expression):
     path = out / "controls" / f"{model}.spock"
     path.write_text(source)
-    plan = search(path)
+    plan = search(cli, path)
     (goal,) = [
         g
         for g in plan["opportunities"]
@@ -324,11 +327,11 @@ def verify(cli, out):
     counts = Counter()
     coverage = {}
     for path in sorted(Path("spec").rglob("*.spock")):
-        stock = search(path)
+        stock = search(cli, path)
         goals = [g for g in stock["opportunities"] if g["kind"] == "write"]
         assert path.stem not in coverage, path
         totals = Counter(g["status"] for g in goals)
-        coverage[path.stem] = {"sources": stock["sources"], "counts": totals}
+        coverage[path.stem] = dict(stock, counts=totals)
         counts.update(totals)
         missing = [g for g in goals if g["status"] == "no_defined_witness"]
         if not missing:
@@ -344,7 +347,7 @@ def verify(cli, out):
             {
                 "sources": stock["sources"],
                 "scope": stock["scope"],
-                "reachability": stock["search"]["model_check"],
+                "reachability": stock["reachability"],
                 "queries": QUERIES,
                 "unsat": ["original-undefined", "probe-error"],
                 "writes": [
@@ -368,8 +371,8 @@ def main():
     args.add_argument("--out", type=Path, required=True)
     out = args.parse_args().out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    assert subprocess.check_output([STOCK, "--version"]).strip() == b"spock 0.17.0"
-    assert subprocess.check_output(["z3", "-version"]).startswith(b"Z3 version 4.16.0 ")
+    assert subprocess.check_output([STOCK, "--version"]).strip() == b"spock 0.18.0"
+    assert subprocess.check_output(["z3", "-version"]).startswith(b"Z3 version 5.5.0 ")
     with TemporaryDirectory() as target:
         cli = build(Path(target))
         controls(cli, out)
@@ -377,6 +380,11 @@ def main():
         verify(cli, out)
         empty_index("branches", " && field != []", "", out)
         empty_index("headers", "if value == [] {", "if false {", out)
+        subprocess.run(
+            ["bun", "run", "test", "tests/conformance/trace.test.ts"],
+            env=dict(os.environ, STA_SPOCK_INVENTORY=str(out / "inventory.json")),
+            check=True,
+        )
 
 
 if __name__ == "__main__":

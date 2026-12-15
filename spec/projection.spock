@@ -83,3 +83,16 @@ model projection {
     ];
     deadlock = false;
 }
+
+test projection_drive {
+    model = projection;
+    mode = drive;
+    runtime = node;
+    entry = "tests/conformance/projection.tear.ts";
+    args = ["--spock"];
+    strategy = coverage;
+    seeds = 16;
+    steps = 12;
+    coverage = strict;
+    expect = ok;
+}

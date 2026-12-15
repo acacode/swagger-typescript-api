@@ -9,7 +9,12 @@ use spock_ir::{Program, Value};
 fn ask(out: &mut Source, name: &str, terms: &[String], arity: usize) {
     writeln!(out, "(echo \"{name}\")");
     writeln!(out, "(assert {})", smt_or(terms));
-    writeln!(out, "(check-sat)");
+    // Split the finite disjunction before solving sequence constraints. After
+    // simplification a single case may remain, so splitting is optional.
+    writeln!(
+        out,
+        "(check-sat-using (then simplify solve-eqs (or-else split-clause skip) smt))"
+    );
     let args = (0..arity).map(|i| format!(" arg{i}")).collect::<String>();
     // The driver requests values only after a satisfiable query.
     writeln!(out, "; (get-value (s_cur{args}))");

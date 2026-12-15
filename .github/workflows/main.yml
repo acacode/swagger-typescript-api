@@ -20,7 +20,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: git submodule update --init vendor/json-schema-test-suite
       - name: Set-up Mise
-        uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           cache: false
       - run: bun install --frozen-lockfile
@@ -50,18 +50,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: git submodule update --init vendor/spock
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
           cache: false
       - run: bun install --frozen-lockfile
-      - run: rustup toolchain install 1.100.0 --profile minimal
+      - run: rustup toolchain install 1.100.1 --profile minimal
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             ${{ runner.temp }}/spock-target
-          key: spock-${{ runner.os }}-${{ runner.arch }}-1.100.0-${{ hashFiles('vendor/spock/Cargo.lock', 'verification/writes/spock.patch', 'verification/writes/obligations.rs') }}
+          key: spock-${{ runner.os }}-${{ runner.arch }}-1.100.1-${{ hashFiles('verification/writes/Cargo.*', 'verification/writes/*.rs', 'verification/writes/spock.patch', 'vendor/spock/Cargo.toml') }}
       - run: mise run writes --out "$RUNNER_TEMP/write-proofs"
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/spock-target
