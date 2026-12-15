@@ -137,4 +137,41 @@ describe("reference path bounds", () => {
       );
     }
   });
+
+  it("indexes repeated positions in each resource and visits children before siblings", async () => {
+    const shared = { $anchor: "item", type: "integer" };
+
+    const first = {
+      $id: "https://example.test/first",
+      $defs: { inner: shared },
+      $ref: "#item",
+    };
+
+    const second = {
+      $id: "https://example.test/second",
+      $defs: { inner: shared },
+      $ref: "#item",
+    };
+
+    const schemas = { First: first, Second: second };
+
+    const { graph } = await read(
+      document({ openapi, components: { schemas } })
+    );
+
+    for (const key of ["First", "Second"]) {
+      const entry = graph.child(graph.root, "components", "schemas", key);
+      expect(graph.resolve(entry, "#item").location.pointer).toBe(
+        `/components/schemas/${key}/$defs/inner`
+      );
+    }
+
+    const duplicate = { First: { $defs: { inner: shared } }, Second: shared };
+    await expect(
+      read(document({ openapi, components: { schemas: duplicate } }))
+    ).rejects.toMatchObject({
+      code: "REF_AMBIGUOUS",
+      source: { uri, pointer: "/components/schemas/Second/$anchor" },
+    });
+  });
 });

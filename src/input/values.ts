@@ -48,20 +48,33 @@ interface Size {
   count: number;
 }
 
+interface SourceEntry {
+  value: unknown;
+  pointer: string;
+  parent: Size;
+}
+
+interface SourceFrame extends SourceEntry {
+  value: object;
+  children: Iterator<[string | number, unknown]>;
+  size: Size;
+}
+
+function include(parent: Size, child: Size) {
+  parent.height = Math.max(parent.height, child.height + 1);
+  parent.count += child.count;
+}
+
 export const maxSourceDepth = 512;
 
 function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
   const sizes = new WeakMap<object, Size | null>();
+  const stack: SourceFrame[] = [];
   let shared = 0;
 
   // Only container edges count towards the existing JSON Pointer limit.
   // A repeated value has a different depth at each use.
-  function visit(
-    value: unknown,
-    pointer: string,
-    depth: number,
-    parent: Size
-  ): value is JsonValue {
+  function enter({ value, pointer, parent }: SourceEntry) {
     if (value === null || isString(value) || isBoolean(value)) {
       parent.count += 1;
 
@@ -78,13 +91,13 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
       return false;
     }
 
-    let size = sizes.get(value);
+    const size = sizes.get(value);
 
     if (size === null) {
       return false;
     }
 
-    if (depth + (size?.height ?? 0) > maxSourceDepth) {
+    if (stack.length + (size?.height ?? 0) > maxSourceDepth) {
       throw new GenerationError(
         "INPUT_DEPTH",
         `Source nesting exceeds ${maxSourceDepth} levels.`,
@@ -102,32 +115,63 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
           { ...source, pointer }
         );
       }
-    } else {
-      sizes.set(value, null);
-      size = { height: 0, count: 1 };
 
-      const children = Array.isArray(value)
-        ? value.entries()
-        : Object.entries(value);
+      include(parent, size);
 
-      for (const [key, child] of children) {
-        const part = String(key).replaceAll("~", "~0").replaceAll("/", "~1");
-
-        if (!visit(child, `${pointer}/${part}`, depth + 1, size)) {
-          return false;
-        }
-      }
-
-      sizes.set(value, size);
+      return true;
     }
 
-    parent.height = Math.max(parent.height, size.height + 1);
-    parent.count += size.count;
+    sizes.set(value, null);
+
+    const children = Array.isArray(value)
+      ? value.entries()
+      : Object.entries(value).values();
+
+    stack.push({
+      value,
+      children,
+      pointer,
+      size: { height: 0, count: 1 },
+      parent,
+    });
 
     return true;
   }
 
-  return visit(root, source.pointer, 0, { height: 0, count: 0 });
+  if (
+    !enter({
+      value: root,
+      pointer: source.pointer,
+      parent: { height: 0, count: 0 },
+    })
+  ) {
+    return false;
+  }
+
+  for (let frame = stack.at(-1); frame; frame = stack.at(-1)) {
+    const child = frame.children.next();
+
+    if (child.done === true) {
+      sizes.set(frame.value, frame.size);
+      include(frame.parent, frame.size);
+      stack.pop();
+    } else {
+      const [key, value] = child.value;
+      const part = String(key).replaceAll("~", "~0").replaceAll("/", "~1");
+
+      if (
+        !enter({
+          value,
+          pointer: `${frame.pointer}/${part}`,
+          parent: frame.size,
+        })
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
 
 export const documentAt = (source: SourceLocation) =>

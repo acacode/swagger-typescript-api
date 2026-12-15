@@ -115,14 +115,9 @@ export function schemaResources(
     return scope;
   }
 
-  function indexSchemaPositions(position: Position, parent?: Resource) {
+  function registerPosition(position: Position, parent?: Resource) {
     const { node, kind } = position;
     const key = `${kind}:${node.id}`;
-    const existing = scopes.get(key);
-
-    if (!graph.dialect.jsonSchema2020 || existing) {
-      return existing;
-    }
 
     checkDepth(node);
     const schema = kind === "schemas" ? fields(node) : {};
@@ -153,11 +148,45 @@ export function schemaResources(
       register(scope.anchors, name, node, source);
     }
 
-    scan(graph, position, (child) => {
-      indexSchemaPositions(child, scope);
-    });
-
     return scope;
+  }
+
+  function indexSchemaPositions(
+    position: Position,
+    parent?: Resource
+  ): Resource | undefined {
+    if (!graph.dialect.jsonSchema2020) {
+      return undefined;
+    }
+
+    const stack: { scope: Resource; positions: Iterator<Position> }[] = [];
+
+    function enter(current: Position, inherited?: Resource) {
+      const existing = scopes.get(`${current.kind}:${current.node.id}`);
+
+      if (existing) {
+        return existing;
+      }
+
+      const scope = registerPosition(current, inherited);
+      stack.push({ scope, positions: scan(graph, current) });
+
+      return scope;
+    }
+
+    const root = enter(position, parent);
+
+    for (let frame = stack.at(-1); frame; frame = stack.at(-1)) {
+      const next = frame.positions.next();
+
+      if (next.done === true) {
+        stack.pop();
+      } else {
+        enter(next.value, frame.scope);
+      }
+    }
+
+    return root;
   }
 
   function documentScope(node: NodeRef, section: string) {

@@ -150,8 +150,6 @@ export const dialectOf = (root: NodeRef): Graph["dialect"] => {
   );
 };
 
-type Enqueue = (position: Position) => void;
-
 const requireMap = (node: NodeRef) => {
   if (node.value !== undefined && !isRecord(node.value)) {
     throw new GenerationError(
@@ -162,11 +160,24 @@ const requireMap = (node: NodeRef) => {
   }
 };
 
-function rootPositions(
+function* many(
   graph: Graph,
-  node: NodeRef,
-  many: (group: NodeRef, target: Target, skipExtensions?: boolean) => void
+  group: NodeRef,
+  target: Target,
+  skipExtensions = false
 ) {
+  if (!Array.isArray(group.value) && !isRecord(group.value)) {
+    return;
+  }
+
+  for (const key of Object.keys(group.value)) {
+    if (!skipExtensions || !key.startsWith("x-")) {
+      yield { kind: target, node: graph.child(group, key) };
+    }
+  }
+}
+
+function* rootPositions(graph: Graph, node: NodeRef) {
   for (const key of ["paths", "components", "definitions", "webhooks"]) {
     requireMap(graph.child(node, key));
   }
@@ -177,18 +188,18 @@ function rootPositions(
     requireMap(graph.child(components, section));
   }
 
-  many(graph.child(node, "paths"), "pathItems", true);
+  yield* many(graph, graph.child(node, "paths"), "pathItems", true);
 
   if (graph.dialect.swagger) {
-    many(graph.child(node, "definitions"), "schemas");
-    many(graph.child(node, "parameters"), "parameters");
-    many(graph.child(node, "responses"), "responses");
+    yield* many(graph, graph.child(node, "definitions"), "schemas");
+    yield* many(graph, graph.child(node, "parameters"), "parameters");
+    yield* many(graph, graph.child(node, "responses"), "responses");
   } else {
     for (const section of graph.dialect.sections) {
-      many(graph.child(components, section), section);
+      yield* many(graph, graph.child(components, section), section);
     }
 
-    many(graph.child(node, "webhooks"), "pathItems", true);
+    yield* many(graph, graph.child(node, "webhooks"), "pathItems", true);
   }
 }
 
@@ -202,32 +213,19 @@ export const checkDepth = (node: NodeRef) => {
   }
 };
 
-function children(
+function* children(
   graph: Graph,
   { node, kind }: Position,
-  enqueue: Enqueue,
   slots?: Dialect["positions"]["schemas"]
 ) {
-  const many = (group: NodeRef, target: Target, skipExtensions = false) => {
-    if (!Array.isArray(group.value) && !isRecord(group.value)) {
-      return;
-    }
-
-    for (const key of Object.keys(group.value)) {
-      if (!skipExtensions || !key.startsWith("x-")) {
-        enqueue({ kind: target, node: graph.child(group, key) });
-      }
-    }
-  };
-
   if (kind === "root") {
-    rootPositions(graph, node, many);
+    yield* rootPositions(graph, node);
 
     return;
   }
 
   if (kind === "callbacks") {
-    many(node, "pathItems", true);
+    yield* many(graph, node, "pathItems", true);
 
     return;
   }
@@ -245,9 +243,9 @@ function children(
     const tuple = kind === "schemas" && key === "items" && Array.isArray(value);
 
     if (mode === "one" && !tuple) {
-      enqueue({ kind: target, node: child });
+      yield { kind: target, node: child };
     } else {
-      many(child, target, target === "responses");
+      yield* many(graph, child, target, target === "responses");
     }
   }
 }
@@ -288,11 +286,11 @@ export function enclosingSchema(graph: Graph, root: NodeRef, path: string[]) {
   const reachable = new Set([node.id]);
 
   for (const parent of ancestors.toReversed()) {
-    children(graph, { node: parent, kind: "schemas" }, (child) => {
+    for (const child of children(graph, { node: parent, kind: "schemas" })) {
       if (reachable.has(child.node.id)) {
         reachable.add(parent.id);
       }
-    });
+    }
   }
 
   return ancestors.find((parent) => reachable.has(parent.id)) ?? node;
@@ -332,6 +330,33 @@ export function* schemaLayers(
 
   const seen = new Set<string>();
 
+  function enqueue(parent: NodeRef, nodes: Iterable<NodeRef>) {
+    for (const node of nodes) {
+      queue.push({ node, parent });
+    }
+  }
+
+  function enqueueChildren(node: NodeRef, schema: Raw) {
+    for (const child of children(
+      graph,
+      { node, kind: "schemas" },
+      schemaPositions[scope]
+    )) {
+      queue.push({ node: child.node, parent: node });
+    }
+
+    if (required) {
+      enqueue(node, singleChoices(graph, node, schema));
+    }
+
+    if (conditions) {
+      enqueue(
+        node,
+        conditionalBranches(graph, node, schema, conditions, required)
+      );
+    }
+  }
+
   for (const { node, parent } of queue) {
     const schema = node.value;
 
@@ -342,37 +367,14 @@ export function* schemaLayers(
     seen.add(node.id);
     const ref = schema["$ref"];
 
-    const enqueue = (...nodes: NodeRef[]) => {
-      for (const child of nodes) {
-        queue.push({ node: child, parent: node });
-      }
-    };
-
     if (isString(ref)) {
-      enqueue(graph.resolve(node, ref));
+      queue.push({ node: graph.resolve(node, ref), parent: node });
     }
 
     if (graph.dialect.jsonSchema2020 || !isString(ref)) {
       yield { node, schema, parent };
 
-      children(
-        graph,
-        { node, kind: "schemas" },
-        ({ node: child }) => {
-          enqueue(child);
-        },
-        schemaPositions[scope]
-      );
-
-      if (required) {
-        enqueue(...singleChoices(graph, node, schema));
-      }
-
-      if (conditions) {
-        enqueue(
-          ...conditionalBranches(graph, node, schema, conditions, required)
-        );
-      }
+      enqueueChildren(node, schema);
     }
   }
 }
@@ -384,11 +386,10 @@ const allowsReference = (kind: Position["kind"]): kind is Section =>
   kind !== "encoding";
 
 // Walk only positions defined by the dialect. Example, default and extension values are data.
-export const scan = (
+export function* scan(
   graph: Graph,
-  position: Position,
-  enqueue: Enqueue
-): Edge[] => {
+  position: Position
+): Generator<Position, Edge[]> {
   const { node, kind } = position;
   const data = fields(node);
   const edges: Edge[] = [];
@@ -433,7 +434,7 @@ export const scan = (
     edges.push({ source, ref, section: kind, mapping: false, dynamic: true });
   }
 
-  children(graph, position, enqueue);
+  yield* children(graph, position);
 
   if (kind === "schemas" && isRecord(data["discriminator"])) {
     const discriminator = graph.child(node, "discriminator");
@@ -460,4 +461,4 @@ export const scan = (
   }
 
   return edges;
-};
+}
