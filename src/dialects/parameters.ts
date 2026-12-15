@@ -1,6 +1,13 @@
 import { isBoolean, isRecord, isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
-import type { Graph, NodeRef, Operation, Parameter, Report } from "../ir.ts";
+import type {
+  Graph,
+  JsonValue,
+  NodeRef,
+  Operation,
+  Parameter,
+  Report,
+} from "../ir.ts";
 import { isJsonMediaType, mediaType } from "../runtime/fetch.ts";
 import {
   description,
@@ -489,18 +496,37 @@ const swaggerBody = (
 
 const ignoredHeaders = new Set(["accept", "authorization", "content-type"]);
 
-function parameterIdentity(graph: Graph, node: NodeRef) {
-  const { in: location, name } = fields(node);
+export function parameterIdentity(
+  location: JsonValue | undefined,
+  name: JsonValue | undefined
+) {
+  return JSON.stringify([
+    location,
+    location === "header" && isString(name) ? name.toLowerCase() : name,
+  ]);
+}
 
-  if (location === "header" && isString(name)) {
-    const header = name.toLowerCase();
+export function pathBindingError(
+  path: string,
+  parameters: readonly Parameter[]
+) {
+  const placeholders = new Set(path.match(/\{[^{}]*\}/gu));
 
-    return !graph.dialect.swagger && ignoredHeaders.has(header)
-      ? undefined
-      : JSON.stringify([location, header]);
+  for (const parameter of parameters) {
+    if (parameter.in !== "path") {
+      continue;
+    }
+
+    if (!parameter.required || !placeholders.delete(`{${parameter.name}}`)) {
+      return `Expected a matching placeholder and required path parameter for "${parameter.name}".`;
+    }
   }
 
-  return JSON.stringify([location, name]);
+  const [missing] = placeholders;
+
+  return missing === undefined
+    ? null
+    : `Missing path parameter for ${missing}.`;
 }
 
 function checkQueryLocations(parameters: Iterable<ReturnType<typeof follow>>) {
@@ -545,11 +571,18 @@ const merged = (
     for (const key of Object.keys(group.value)) {
       const entry = graph.child(group, key);
       const parameter = follow(graph, entry, "parameters");
-      const identity = parameterIdentity(graph, parameter.node);
+      const { in: location, name } = fields(parameter.node);
 
-      if (identity === undefined) {
+      if (
+        location === "header" &&
+        !graph.dialect.swagger &&
+        isString(name) &&
+        ignoredHeaders.has(name.toLowerCase())
+      ) {
         continue;
       }
+
+      const identity = parameterIdentity(location, name);
 
       if (seen.has(identity)) {
         throw new GenerationError(
@@ -561,7 +594,6 @@ const merged = (
 
       checkDeclaration(graph, parameter.node, report);
       const overridden = result.get(identity);
-      const location = fields(parameter.node)["in"];
 
       if (
         overridden &&

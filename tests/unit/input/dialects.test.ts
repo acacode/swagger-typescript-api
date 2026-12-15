@@ -6,6 +6,44 @@ import openapi31 from "../../../vendor/openapi/3.1.json" with { type: "json" };
 import { document, read } from "./helpers.ts";
 
 describe("Swagger and OpenAPI dialects", () => {
+  it.each([{ names: [] }, { names: ["other"] }, { names: ["id", "extra"] }])(
+    "checks path bindings after merging parameters %j",
+    async ({ names }) => {
+      const parameters = names.map((name) => ({
+        in: "path",
+        name,
+        required: true,
+        schema: { type: "string" },
+      }));
+
+      const { source } = document({
+        openapi: "3.2.1",
+        paths: { "/items/{id}": { parameters, get: {} } },
+      });
+
+      for (const plugins of [
+        [],
+        [
+          {
+            apiVersion: 1 as const,
+            name: "observe",
+            transformOperation: () => ({}),
+          },
+        ],
+      ]) {
+        await expect(generateApi({ source, plugins })).resolves.toMatchObject({
+          ok: false,
+          diagnostics: [
+            {
+              code: "INPUT_PARAMETER",
+              source: { pointer: "/paths/~1items~1{id}/get" },
+            },
+          ],
+        });
+      }
+    }
+  );
+
   it.each([
     { content: {} },
     { content: { "application/json": {}, "text/plain": {} } },

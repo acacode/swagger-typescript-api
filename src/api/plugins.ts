@@ -2,6 +2,7 @@ import * as ts from "typescript/ast";
 import * as z from "zod";
 
 import { additionalMethodError } from "../dialects/methods.ts";
+import { parameterIdentity, pathBindingError } from "../dialects/parameters.ts";
 import type { Dialect } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Operation } from "../ir.ts";
@@ -14,13 +15,18 @@ import type {
 } from "./contracts.ts";
 import { checkPaths, generatedFiles } from "./paths.ts";
 
-export function callPlugin<T>(plugin: Plugin, run: () => T): T {
+export function callPlugin<T>(
+  plugin: Plugin,
+  run: () => T,
+  source?: Operation["source"]
+): T {
   try {
     return run();
   } catch (error) {
     throw new GenerationError(
       "PLUGIN_ERROR",
-      `Plugin ${plugin.name} failed. ${error instanceof Error ? error.message : String(error)}`
+      `Plugin ${plugin.name} failed. ${error instanceof Error ? error.message : String(error)}`,
+      source
     );
   }
 }
@@ -194,7 +200,7 @@ function applyTransform(
 
   const { operationId: _, ...rest } = op;
 
-  const placeholders = new Set(path.match(/\{[^{}]*\}/gu));
+  const seen = new Set<string>();
 
   const parameters = op.parameters.map((param, index) => {
     const item = edits[index];
@@ -203,14 +209,14 @@ function applyTransform(
       throw new Error(invalidParameter);
     }
 
-    if (
-      param.in === "path" &&
-      (!item.required || !placeholders.delete(`{${item.name}}`))
-    ) {
-      throw new Error(invalidTransformation);
+    const { encoding, name, required } = item;
+    const identity = parameterIdentity(item.in, name);
+
+    if (seen.has(identity)) {
+      throw new Error(`Duplicate ${item.in} parameter "${name}".`);
     }
 
-    const { encoding, name, required } = item;
+    seen.add(identity);
 
     if (param.in === "querystring") {
       if (encoding !== param.encoding) {
@@ -225,7 +231,7 @@ function applyTransform(
     return { ...base, name, required, ...(encoding && { encoding }) };
   });
 
-  if (placeholders.size > 0) {
+  if (pathBindingError(path, parameters) !== null) {
     throw new Error(invalidTransformation);
   }
 
@@ -261,13 +267,17 @@ export function transformOperations(
 
       const previous = op;
 
-      const updated = callPlugin(plugin, () => {
-        const result = transform(operationView(previous, tagDefinitions));
+      const updated = callPlugin(
+        plugin,
+        () => {
+          const result = transform(operationView(previous, tagDefinitions));
 
-        return result === null
-          ? null
-          : applyTransform(previous, result, dialect);
-      });
+          return result === null
+            ? null
+            : applyTransform(previous, result, dialect);
+        },
+        previous.source
+      );
 
       if (updated === null) {
         return [];

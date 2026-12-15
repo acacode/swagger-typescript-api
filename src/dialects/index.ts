@@ -13,7 +13,7 @@ import type {
 } from "../ir.ts";
 import { description, responses } from "./content.ts";
 import { additionalMethodError } from "./methods.ts";
-import { inputs } from "./parameters.ts";
+import { inputs, pathBindingError } from "./parameters.ts";
 import { fields, supportsMethod } from "./positions.ts";
 import { securityFor } from "./security.ts";
 import { tagDefinitions } from "./tags.ts";
@@ -287,12 +287,25 @@ const operationsFor = (
 
     const request = inputs(graph, pathParameters, operation, report);
 
+    const normalised = normalisePath(
+      route.path,
+      operation,
+      request.parameters,
+      report
+    );
+
+    const error = pathBindingError(normalised, request.parameters);
+
+    if (error !== null) {
+      throw new GenerationError("INPUT_PARAMETER", error, operation.location);
+    }
+
     result.push({
       source: operation.location,
       method,
       wireMethod,
       ...route,
-      path: normalisePath(route.path, operation, request.parameters, report),
+      path: normalised,
       ...(isString(operationId) && { operationId }),
       deprecated: deprecated === true,
       extensions: extensions(operation.value),
