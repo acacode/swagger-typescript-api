@@ -2142,10 +2142,15 @@ function requestParameter(
 type CookiePair = [string, string];
 
 function cookiePair(key: string, value: string): CookiePair {
-  // RFC 6265 §4.1.1 cookie-octet excludes whitespace, quotes, comma, semicolon and backslash.
+  // RFC 6265 §4.1.1 permits one pair of quotes around the same cookie-octets.
+  const inner =
+    value.length >= 2 && value.startsWith('"') && value.endsWith('"')
+      ? value.slice(1, -1)
+      : value;
+
   if (
     !cookieName.test(key) ||
-    /[^\u0021\u0023-\u002B\u002D-\u003A\u003C-\u005B\u005D-\u007E]/u.test(value)
+    /[^\u0021\u0023-\u002B\u002D-\u003A\u003C-\u005B\u005D-\u007E]/u.test(inner)
   ) {
     throw new TypeError(`Cannot encode cookie parameter ${key}`);
   }
