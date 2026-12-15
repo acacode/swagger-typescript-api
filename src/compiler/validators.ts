@@ -561,6 +561,56 @@ function enumValidator(
   return model.nullable ? `z.nullable(${validator})` : validator;
 }
 
+const discriminatorHelper = (name: string) => `
+function ${name}<S extends z.ZodMiniType, const N extends string = never, const D extends string | undefined = undefined>(
+  schema: S, property: string, entries: readonly (readonly [string, N])[], fallback: D,
+) {
+  const names = new Map(entries);
+
+  return Object.assign(schema, {
+    /** Suggests a generated model name. Use parse or safeParse to validate the value. */
+    discriminator(value: unknown): N | D {
+      const tag = isRecord(value) ? ownValue(value, property) : undefined;
+
+      return (isString(tag) ? names.get(tag) : undefined) ?? fallback;
+    },
+  });
+}`;
+
+function modelValidator(
+  model: TypeBinding,
+  ref: RuntimeRef,
+  env: TypeEnvironment,
+  helper: string
+) {
+  const { identifier, direction, declaration } = model;
+  const validator = `/* @__PURE__ */ modelSchema<Contracts.${identifier}>(${ref.name})`;
+  const hint = declaration.discriminator;
+
+  if (!hint) {
+    return validator;
+  }
+
+  const nameOf = (id: string) => {
+    const name = env.identifiers[direction].get(id);
+
+    if (name === undefined) {
+      throw new Error("Unbound discriminator target");
+    }
+
+    return name;
+  };
+
+  const mapping = [...hint.mapping].map(([key, id]) => [key, nameOf(id)]);
+
+  const fallback =
+    hint.fallback === undefined
+      ? "undefined"
+      : JSON.stringify(nameOf(hint.fallback));
+
+  return `/* @__PURE__ */ ${helper}(${validator}, ${JSON.stringify(hint.property)}, ${JSON.stringify(mapping)}, ${fallback})`;
+}
+
 export function emitValidators(
   roots: ValidationRoot[],
   env: TypeEnvironment,
@@ -575,7 +625,7 @@ export function emitValidators(
   const lookup: ValidatorLookup = (site, direction) =>
     refs[direction].get(site);
 
-  const named = new Map<string, RuntimeRef>();
+  const named = new Map<string, string>();
 
   if (!client || (!roots.length && !env.models.length)) {
     return { imports: [], source: "", lookup, named };
@@ -665,8 +715,11 @@ export function emitValidators(
     return ref;
   }
 
+  const helper = unique("withDiscriminator");
+
   for (const model of env.models) {
-    named.set(model.identifier, register(model, model.direction));
+    const ref = register(model, model.direction);
+    named.set(model.identifier, modelValidator(model, ref, env, helper));
   }
 
   for (const { site, direction, expr } of roots) {
@@ -718,6 +771,10 @@ export function emitValidators(
     declarations.push(
       `${prefix}const ${ref.name} = /* @__PURE__ */ z.lazy((): z.ZodMiniType => boundedSchema(${code}, ${context.depth}));`
     );
+  }
+
+  if (env.models.some(({ declaration }) => declaration.discriminator)) {
+    declarations.unshift(discriminatorHelper(helper));
   }
 
   const imports: string[] = [];

@@ -242,11 +242,12 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
   contracts.push(...types);
   add("contracts", contracts.length ? contracts : ["export {};"]);
 
-  const schemas = [...schema.validators.named].map(([identifier, ref]) => ({
-    name: unique(`${identifier}Schema`),
-    identifier,
-    ref,
-  }));
+  const schemas = [...schema.validators.named].map(
+    ([identifier, validator]) => ({
+      name: unique(`${identifier}Schema`),
+      validator,
+    })
+  );
 
   names.push(...schemas.map(({ name }) => name));
 
@@ -265,8 +266,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     runtime.source,
     schema.validators.source,
     ...schemas.map(
-      ({ name, identifier, ref }) =>
-        `export const ${name} = /* @__PURE__ */ modelSchema<Contracts.${identifier}>(${ref.name});`
+      ({ name, validator }) => `export const ${name} = ${validator};`
     ),
   ]);
 

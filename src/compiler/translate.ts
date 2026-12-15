@@ -20,7 +20,11 @@ import {
   objectType,
   untypedArrayBounds,
 } from "./containers.ts";
-import { discriminatorBranches, sourceName } from "./discriminator.ts";
+import {
+  discriminatorBranches,
+  discriminatorHint,
+  sourceName,
+} from "./discriminator.ts";
 import { compilerGraph, checkSchemaDepth, constraintTarget } from "./limits.ts";
 import {
   acceptsAll,
@@ -41,6 +45,7 @@ import { mapScalar } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
 import type {
   TypeDeclaration,
+  DiscriminatorHint,
   Enumeration,
   EnumMember,
   TypeExpr,
@@ -282,6 +287,7 @@ function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
 export class TypeTranslator {
   readonly imports = new Map<string, TypeImport>();
   readonly multipart: ReturnType<typeof translateMultipart>;
+  private readonly hints = new Map<string, DiscriminatorHint | undefined>();
   private readonly branches = new Map<string, Set<string>>();
   private readonly pending = new Map<string, PendingDeclaration>();
   private readonly warned = new Set<string>();
@@ -307,7 +313,7 @@ export class TypeTranslator {
     role: DeclarationRole = "model",
     wire: Wire = "json",
     projection?: string
-  ): TypeExpr {
+  ) {
     const binary = binaryWire(wire);
 
     const split = binary || (!isString(wire) && wire.projected.has(node.id));
@@ -328,7 +334,7 @@ export class TypeTranslator {
       });
     }
 
-    return { kind: "ref", id };
+    return { kind: "ref", id } as const;
   }
 
   private warn(
@@ -401,19 +407,23 @@ export class TypeTranslator {
     }
   }
 
-  private declareDiscriminatorTargets(node: NodeRef, schema: Raw) {
-    const { discriminator } = schema;
+  private discriminator(node: NodeRef) {
+    if (
+      isRecord(node.value) &&
+      node.value["discriminator"] !== undefined &&
+      !this.hints.has(node.id)
+    ) {
+      const hint = discriminatorHint(
+        this.model,
+        node,
+        (target) => this.declare(target, sourceName(target)).id,
+        this.report
+      );
 
-    if (!isRecord(discriminator) || !isRecord(discriminator["mapping"])) {
-      return;
+      this.hints.set(node.id, hint);
     }
 
-    for (const ref of Object.values(discriminator["mapping"])) {
-      if (isString(ref)) {
-        const target = this.model.graph.resolve(node, ref, "discriminator");
-        this.declare(target, sourceName(target));
-      }
-    }
+    return this.hints.get(node.id);
   }
 
   private inheritsDiscriminatorBase(parent: NodeRef, target: NodeRef) {
@@ -760,7 +770,7 @@ export class TypeTranslator {
       );
     }
 
-    this.declareDiscriminatorTargets(node, schema);
+    this.discriminator(node);
 
     if (acceptsAll(schema["not"])) {
       return "never";
@@ -794,8 +804,12 @@ export class TypeTranslator {
       const enumeration =
         wire === "opaque" ? undefined : enumerationOf(this.model.graph, node);
 
+      const discriminator =
+        role === "model" ? this.discriminator(node) : undefined;
+
       declarations.push({
         ...pending,
+        ...(discriminator && { discriminator }),
         id,
         output:
           pending.output ??
