@@ -604,6 +604,38 @@ describe("OpenAPI 3.2 named form responses", () => {
     });
   });
 
+  it("leaves a URL-encoded response raw when an alternative permits text", async () => {
+    const object = { type: "object", properties: { x: text } };
+
+    for (const schema of [
+      { anyOf: [{ type: "object" }, {}] },
+      { anyOf: [object, {}] },
+      { oneOf: [object, true] },
+      { anyOf: [object, { minLength: 1 }] },
+    ]) {
+      const download = await responseClient({ schema });
+
+      await expect(download("x=a+b")).resolves.toMatchObject({
+        body: { kind: "decoded", data: "x=a+b" },
+      });
+    }
+  });
+
+  it("recognises object-only URL-encoded responses through applicators", async () => {
+    const object = { type: "object", properties: { x: text } };
+
+    for (const schema of [
+      { allOf: [object, {}] },
+      { ...object, anyOf: [{}, { minProperties: 1 }] },
+    ]) {
+      const download = await responseClient({ schema });
+
+      await expect(download("x=a+b")).resolves.toMatchObject({
+        body: { kind: "decoded", data: { x: "a b" } },
+      });
+    }
+  });
+
   it("handles declared dictionary fields and leaves untyped strings untouched", async () => {
     const download = await responseClient({
       schema: {
