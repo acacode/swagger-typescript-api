@@ -41,7 +41,7 @@
     "knip": "knip --no-suppressions && knip --strict --no-suppressions",
     "fix": "ultracite fix",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --exclude 'tests/pack/**' --exclude 'tests/exhaustive/**'",
+    "test": "vitest run --exclude 'vendor/**' --exclude 'tests/pack/**' --exclude 'tests/exhaustive/**'",
     "test:exhaustive": "vitest run tests/exhaustive",
     "test:models": "spock fmt --check && spock check --exact --no-gpu --no-cache --ignore-expect && spock prove --no-cache",
     "test:pack": "vitest run tests/pack",
