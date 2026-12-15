@@ -55,6 +55,8 @@ The driver keeps the original models intact. Under `wider/` it checks the same w
 - In `exchange` and `replies`, admitting 199 exposes the dropped lower bound. The [Fetch constructor](https://fetch.spec.whatwg.org/#initialize-a-response) accepts statuses from 200 to 599. This experiment concerns constructed responses. Opaque and network-error responses with status zero are outside the model.
 - In `publication`, a third, unowned path exposes the dropped condition on the path to remove. Repeating a successful publication of the client suffices. A [writer regression](../../tests/unit/writer.test.ts) checks the three files on disk.
 
+The [escaping observer](../../tests/conformance/escaping.test.ts) checks the twelve symbolic character classes with 769 concrete inputs per version. They include every ASCII character, all pairs of hexadecimal digits in percent escapes, examples of Unicode and malformed percent escapes, and every ordered pair of classes. This tests the choice of representatives separately from the 86 proofs about fixed encoding modes. Arbitrary Unicode strings remain outside the finite model.
+
 Other controls include an always-undefined mutation, a real successor difference and a difference possible only with a refused call or an unreachable state. Removing the guard must expose a concrete difference. The stock CLI must reproduce the two partial changes as attempts to read index zero of an empty sequence.
 
 These conclusions concern the finite models. The [conformance tests](../../tests/README.md) separately compare generated code with the original transitions. Review any drift in `$out/cohort.json` against [the checked-in inventory](cohort.json). Inspect the new queries, source bounds and replays before accepting a changed inventory.
