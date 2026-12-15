@@ -41,6 +41,50 @@ describe("generated files", () => {
     syncBuiltinESMExports();
   });
 
+  it("scans each output directory once when regenerating siblings", async () => {
+    const directory = await temporaryDirectory();
+
+    const files: Record<string, string> = {};
+
+    for (let index = 0; index < 32; index += 1) {
+      files[`file${index}.ts`] = "root";
+      files[`nested/file${index}.ts`] = "nested";
+    }
+
+    const result = output(files);
+    await writeFiles(result, { directory });
+
+    const scans = vi.spyOn(fs, "readdir");
+    syncBuiltinESMExports();
+    const report = await writeFiles(result, { directory });
+    expect(report.written).toStrictEqual(Object.keys(files));
+    expect(scans).toHaveBeenCalledTimes(2);
+    expect(scans).toHaveBeenCalledWith(directory);
+    expect(scans).toHaveBeenCalledWith(join(directory, "nested"));
+  });
+
+  it.each([
+    ["I.ts", "ı.ts"],
+    ["ı.ts", "I.ts"],
+  ])(
+    "rejects a second folded alias when the writer owns %s",
+    async (owned, unowned) => {
+      const directory = await temporaryDirectory();
+      const options = { directory, clean: true };
+      await writeFiles(output({ [owned]: "old" }), options);
+      const other = join(directory, unowned);
+      await fs.writeFile(other, "mine", { flag: "wx" });
+
+      await expect(
+        writeFiles(output({ "i.ts": "new" }), options)
+      ).rejects.toThrow("Case conflict at i.ts");
+      await expect(fs.readFile(other, "utf-8")).resolves.toBe("mine");
+      await expect(fs.readFile(join(directory, owned), "utf-8")).resolves.toBe(
+        "old"
+      );
+    }
+  );
+
   it("prunes the obsolete file and leaves a third, unowned path alone", async () => {
     const directory = await temporaryDirectory();
     const options = { directory, clean: true };
@@ -99,20 +143,22 @@ describe("generated files", () => {
 
     const next = output({ "a.ts": "new", "c.ts": "new", "b.ts": "new" });
     await interrupt(directory, next, "b.ts");
-    await expect(fs.readFile(join(directory, "a.ts"), "utf-8")).resolves.toBe(
-      "new"
-    );
-    await expect(fs.readFile(join(directory, "b.ts"), "utf-8")).resolves.toBe(
-      "old"
-    );
-    await expect(fs.readFile(join(directory, "c.ts"), "utf-8")).resolves.toBe(
-      "new"
+
+    const contents = await Promise.all(
+      ["a.ts", "b.ts", "c.ts"].map(
+        async (name) => await fs.readFile(join(directory, name), "utf-8")
+      )
     );
 
+    expect(contents).toStrictEqual(["new", "old", "new"]);
+
+    const scans = vi.spyOn(fs, "readdir");
+    syncBuiltinESMExports();
     await expect(writeFiles(next, options)).resolves.toStrictEqual({
       written: ["a.ts", "c.ts", "b.ts"],
       removed: ["stale.ts"],
     });
+    expect(scans).toHaveBeenCalledExactlyOnceWith(directory);
     await expect(fs.readFile(join(directory, "b.ts"), "utf-8")).resolves.toBe(
       "new"
     );
