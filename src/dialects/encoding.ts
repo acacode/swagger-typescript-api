@@ -298,6 +298,37 @@ function formContentType(node: NodeRef, value: string) {
   return codecs.has("json") ? "json" : "text";
 }
 
+function formCodec(
+  graph: Graph,
+  schema: NodeRef,
+  name: string,
+  source: NodeRef
+) {
+  const data = graph.dialect.extended
+    ? fields(source)
+    : checkedEncoding(graph, source, "URL-encoded");
+
+  const style = parameterStyle(data);
+
+  if (Object.keys(style).length) {
+    if (!supportsQueryStyle(graph, schema, style, name)) {
+      throw new GenerationError(
+        "INPUT_BODY",
+        `The ${style.style} style has no defined representation for this field and explode setting.`,
+        source.location
+      );
+    }
+
+    return style;
+  }
+
+  const { contentType } = data;
+
+  return isString(contentType)
+    ? formContentType(graph.child(source, "contentType"), contentType)
+    : undefined;
+}
+
 export function formEncodings(
   graph: Graph,
   node: NodeRef,
@@ -334,26 +365,9 @@ export function formEncodings(
       );
     }
 
-    const data = graph.dialect.extended
-      ? fields(source)
-      : checkedEncoding(graph, source, "URL-encoded");
+    const codec = formCodec(graph, schema, name, source);
 
-    const style = parameterStyle(data);
-    const { contentType } = data;
-
-    if (Object.keys(style).length) {
-      if (!supportsQueryStyle(graph, schema, style, name)) {
-        throw new GenerationError(
-          "INPUT_BODY",
-          `The ${style.style} style has no defined representation for this field and explode setting.`,
-          source.location
-        );
-      }
-
-      entries.push([name, graph.dialect.extended ? { item: style } : style]);
-    } else if (isString(contentType)) {
-      const type = graph.child(source, "contentType");
-      const codec = formContentType(type, contentType);
+    if (codec !== undefined) {
       entries.push([name, graph.dialect.extended ? { item: codec } : codec]);
     }
   }

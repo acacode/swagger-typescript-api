@@ -479,15 +479,14 @@ async function declare(encoding: JsonValue) {
   const base =
     "/paths/~1mail/post/requestBody/content/multipart~1mixed/prefixEncoding/0/prefixEncoding";
 
-  const conflict = "Use either named or positional multipart encodings.";
-  const mixedModes = result.diagnostics[0]?.message === conflict;
+  const mixedModes = result.diagnostics[0]?.source?.pointer === base;
 
   expect(result.diagnostics).toStrictEqual([
     {
       severity: "error",
       code: "INPUT_MULTIPART",
       message: mixedModes
-        ? conflict
+        ? "Use either named or positional encodings."
         : "A required multipart request header needs a fixed string value.",
       source: {
         uri: "memory:/openapi",
