@@ -47,7 +47,7 @@ Use `ok` to distinguish success and failure when both use the `default` response
 | `untyped` | The server sent a body for an unmatched status, or the media type was missing or unmatched. | `body.data` has type `unknown`. Check `body.data instanceof Blob` before calling `body.data.text()`. |
 | `invalid` | Parsing or schema validation failed. A zero-byte body with a matching JSON media type fails parsing. | Inspect `body.cause` for the parse error or Zod issues. |
 
-In JSON, `int64` integers become `bigint` values. Quoted numbers fail integer validation. [Dates and timestamps](/requests#send-large-integers-and-dates) stay as strings. In OpenAPI 3.1 and 3.2, JSON strings with `format: binary` also stay as strings.
+In JSON, [`int64` integers](/types#why-int64-uses-bigint) become `bigint` values, even for small IDs such as `42n`. Quoted numbers fail integer validation. [Dates and timestamps](/types#dates-and-files) stay as strings. In OpenAPI 3.1 and 3.2, JSON strings with `format: binary` also stay as strings.
 
 For a raw binary response such as `application/octet-stream`, the client returns a `Blob`. An array or integer schema alone does not tell the client how to convert those bytes into JSON values. For raw files, `maxLength` counts bytes. The check happens after reading each file, so it does not limit the amount of memory used to download it.
 

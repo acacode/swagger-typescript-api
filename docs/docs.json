@@ -24,7 +24,7 @@
       { "group": "Get started", "pages": ["index", "migration"] },
       {
         "group": "Generate code",
-        "pages": ["cli", "library", "references", "plugins"]
+        "pages": ["cli", "library", "types", "references", "plugins"]
       },
       {
         "group": "Use the client",
