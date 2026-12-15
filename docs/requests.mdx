@@ -271,6 +271,8 @@ The client uses the first alternative with credentials for every scheme in it. A
 
 If parameters or credentials set cookies, provide `applyCookies(url, cookies, headers)` to apply them in your environment. A name with one value maps to a string. Repeated names map to an ordered array of strings. For example, an exploded `colour` array gives the handler `{ colour: ["blue", "black"] }`. A credential replaces any parameter values with the same name. Without a handler, the call rejects before Fetch.
 
+Both hooks can return promises. The client waits for each hook before sending the request. If a hook rejects or you abort the call while a hook is pending, the request stays unsent. Aborting stops the wait. It cannot stop work the hook has already started.
+
 In OpenAPI 3.2, a cookie declaration gives `applyCookies` a fourth argument with the complete header value in wire order, such as `colour=blue; colour=black`. In environments that allow a `Cookie` header, set it with `headers.set("Cookie", value)` when the argument is present. Browser cookie policy still applies.
 
 Use [`style: cookie`](https://spec.openapis.org/oas/v3.2.1.html#appendix-d-serializing-headers-and-cookies) for values already escaped for cookies. The client preserves existing escapes and one pair of surrounding double quotes. The [cookie grammar](https://www.rfc-editor.org/rfc/rfc6265.html#section-4.1.1) excludes spaces, commas and semicolons even inside quotes. The default `form` style percent-encodes values. OpenAPI 3.2 permits `allowReserved` for paths and form-style cookies as well as queries. Omit `explode` for cookies. Both styles reject `explode: false`.
