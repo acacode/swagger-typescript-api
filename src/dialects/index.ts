@@ -55,7 +55,8 @@ function extensionReader() {
     );
 }
 
-const placeholder = /\{(?<name>[\w.-]+)\}/gu;
+const legacyPlaceholder = /\{(?<name>[\w.-]+)\}/gu;
+const serverPlaceholder = /\{(?<name>[^{}]+)\}/gu;
 
 const remoteServer = (path: string, node: NodeRef) => {
   const url = URL.parse(path, node.location.uri);
@@ -84,7 +85,20 @@ const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
       return {};
     }
 
+    const unique = graph.dialect.uniqueTemplateExpressions;
+    const placeholder = unique ? serverPlaceholder : legacyPlaceholder;
+    const seen = new Set<string>();
+
     const server = url.replaceAll(placeholder, (_, key: string) => {
+      if (unique && seen.has(key)) {
+        throw new GenerationError(
+          "INPUT_SERVER",
+          `Repeated server variable {${key}}.`,
+          graph.child(node, "url").location
+        );
+      }
+
+      seen.add(key);
       const fallback = graph.child(node, "variables", key, "default");
 
       if (!isString(fallback.value)) {

@@ -6,6 +6,43 @@ import openapi31 from "../../../vendor/openapi/3.1.json" with { type: "json" };
 import { document, read } from "./helpers.ts";
 
 describe("Swagger and OpenAPI dialects", () => {
+  it("requires distinct server variables for OpenAPI 3.2", async () => {
+    const paths = { "/items": { get: {} } };
+    const variables = { region: { default: "eu" }, 版: { default: "v1" } };
+    const servers = [{ url: "https://{region}.example/{region}", variables }];
+
+    const previous = await read(document({ openapi: "3.1.2", paths, servers }));
+    expect(previous.operations[0]?.server).toBe("https://eu.example/eu");
+
+    for (const url of [
+      "https://{region}.example/{region}",
+      "https://api.example/{版}/{版}",
+    ]) {
+      const source = document({
+        openapi: "3.2.1",
+        paths,
+        servers: [{ url, variables }],
+      });
+
+      await expect(generateApi(source)).resolves.toMatchObject({
+        ok: false,
+        diagnostics: [
+          { code: "INPUT_SERVER", source: { pointer: "/servers/0/url" } },
+        ],
+      });
+    }
+
+    const resolved = await read(
+      document({
+        openapi: "3.2.1",
+        paths,
+        servers: [{ url: "https://{region}.example/{版}", variables }],
+      })
+    );
+
+    expect(resolved.operations[0]?.server).toBe("https://eu.example/v1");
+  });
+
   it("rejects repeated 3.2 path expressions in source and transformed paths", async () => {
     const parameters = [
       { in: "path", name: "id", required: true, schema: { type: "string" } },
