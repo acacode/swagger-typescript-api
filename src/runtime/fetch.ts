@@ -4043,20 +4043,25 @@ const eventData = (media: ResponseMedia, text: string) => {
   return decodedData(data, [sequenceProjection(media.validator, data)]);
 };
 
+interface EventFields {
+  event?: string;
+  id?: string;
+  retry?: number;
+}
+
 const eventParser = (media: ResponseMedia) => {
-  let retry: number | null = null;
-  let id = "";
-  let event = "";
+  let fields: EventFields = {};
   let data: string[] = [];
 
   return (
     line: string
-  ): (ServerEvent<unknown> & { retry?: number }) | undefined => {
+  ): ServerEvent<unknown> | (EventFields & { data: string }) | undefined => {
     if (!line) {
-      const delay = retry === null ? {} : { retry };
-      retry = null;
-      const name = event || "message";
-      event = "";
+      const current = fields;
+      const { id = "", event = "" } = current;
+
+      // An empty id belongs to this block and clears the inherited id.
+      fields = id ? { id } : {};
 
       if (!data.length) {
         return undefined;
@@ -4065,12 +4070,17 @@ const eventParser = (media: ResponseMedia) => {
       const text = data.join("\n");
       data = [];
 
-      return {
-        id,
-        event: name,
-        data: media.events ? eventData(media, text) : text,
-        ...delay,
-      };
+      // Earlier versions expose MessageEvent defaults. OAS 3.2 validates
+      // the parsed fields themselves (§4.14.6.3).
+      if (media.events) {
+        return {
+          id,
+          event: event || "message",
+          data: eventData(media, text),
+        };
+      }
+
+      return { ...current, data: text };
     }
 
     const colon = line.indexOf(":");
@@ -4080,17 +4090,17 @@ const eventParser = (media: ResponseMedia) => {
     if (field === "data") {
       data.push(value);
     } else if (field === "event") {
-      event = value;
+      fields.event = value;
     } else if (field === "id" && !value.includes("\0")) {
-      id = value;
+      fields.id = value;
     } else if (
       field === "retry" &&
       media.sequence === "sse" &&
       /^\d+$/u.test(value)
     ) {
-      retry = Number(value);
+      fields.retry = Number(value);
 
-      if (!Number.isSafeInteger(retry)) {
+      if (!Number.isSafeInteger(fields.retry)) {
         throw new RangeError("Event retry exceeds the safe integer range");
       }
     }

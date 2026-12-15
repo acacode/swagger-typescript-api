@@ -55,14 +55,13 @@ function describe<T extends ts.Node>(node: T, description?: string): T {
   );
 }
 
-function eventRecord(direction: Direction) {
-  const required = direction === "output";
+function eventRecord() {
   const text = () => f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
 
   return object(
     prop("data", true, text()),
-    prop("event", required, text()),
-    prop("id", required, text()),
+    prop("event", false, text()),
+    prop("id", false, text()),
     prop("retry", false, f.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword))
   );
 }
@@ -100,7 +99,7 @@ function payload(
       }
 
       if (media.sequence === "sse") {
-        types.push(eventRecord(direction));
+        types.push(eventRecord());
       }
 
       const element = types.length

@@ -182,7 +182,7 @@ describe("Generated event streams (#1819)", () => {
     "preserves text and ignores comments, retry and incomplete events with %j",
     async (item) => {
       const body = new Response(
-        ': ping\nretry: 50\nevent: unused\n\nid: 8\ndata:  a:b\rdata:c\n\nid: bad\0id\nevent: update\ndata: {"raw":true}\n\nid\ndata\n\ndata: incomplete\n'
+        ': ping\nretry: 50\nevent: unused\n\nevent:\ndata: initial\n\nid: 8\ndata:  a:b\rdata:c\n\nid: bad\0id\nevent: update\ndata: {"raw":true}\n\nid\ndata\n\ndata: incomplete\n'
       );
 
       const received = [];
@@ -192,6 +192,7 @@ describe("Generated event streams (#1819)", () => {
       }
 
       expect(received).toStrictEqual([
+        { id: "", event: "message", data: "initial" },
         { id: "8", event: "message", data: " a:b\nc" },
         { id: "8", event: "update", data: '{"raw":true}' },
         { id: "", event: "message", data: "" },
