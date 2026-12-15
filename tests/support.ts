@@ -9,6 +9,8 @@ import type { JsonValue } from "../src/ir.ts";
 
 export const doc = (value: JsonValue): Source => ({ kind: "document", value });
 
+export const schemaVersions = ["3.1.2", "3.2.1"] as const;
+
 export function success(result: Generation): Success {
   if (!result.ok) {
     throw new Error(JSON.stringify(result.diagnostics));
