@@ -19,6 +19,7 @@ const lines = "application/x-ndjson";
 const seq = "application/json-seq";
 const sse = "text/event-stream";
 const integer = { type: "integer" };
+const int64 = { ...integer, format: "int64" };
 const string = { type: "string" };
 
 const dataOnly = {
@@ -300,6 +301,74 @@ describe("OpenAPI 3.2 sequential media", () => {
     const reader = iterator(await exchange({ body: [] }));
     await expect(reader.next()).rejects.toMatchObject({
       issues: [{ path: [] }],
+    });
+  });
+
+  it.each([
+    { items: integer, itemSchema: int64 },
+    { items: int64, itemSchema: integer },
+  ])(
+    "shares int64 across $items and $itemSchema",
+    async ({ items, itemSchema }) => {
+      const media = {
+        schema: { type: "array", items: { ...items, minimum: 0 } },
+        itemSchema: { ...itemSchema, maximum: 8 },
+      };
+
+      const result = await pets({ source: source(lines, media) });
+      await expect(
+        consumerDiagnostics(
+          result,
+          `
+        const input: api.ExchangeInput = { body: [1n] };
+        // @ts-expect-error The integer is represented by a bigint.
+        const invalid: api.ExchangeInput = { body: [1] };
+        declare const result: api.ExchangeResult;
+        if (result.body.kind === "decoded") {
+          const values: bigint[] = result.body.data;
+        }
+        `
+        )
+      ).resolves.toStrictEqual([]);
+
+      const { exchange, fetch } = await client(lines, media, "1\n");
+      await expect(exchange({ body: [-1n] })).rejects.toThrow(TypeError);
+      await expect(exchange({ body: [9n] })).rejects.toThrow(TypeError);
+      await expect(exchange({ body: [1n] })).resolves.toMatchObject({
+        body: { kind: "decoded", data: [1n] },
+      });
+      const [request] = fetch.mock.calls[0] ?? [];
+      await expect(new Request(request ?? "").text()).resolves.toBe("1\n");
+    }
+  );
+
+  it("projects mixed int64 prefixes at their own positions", async () => {
+    const media = {
+      schema: { ...batch, prefixItems: [int64], items: integer },
+      itemSchema: { ...integer, minimum: 0 },
+    };
+
+    const result = await pets({ source: source(lines, media) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const input: api.ExchangeInput = { body: [1n, 2] };
+        // @ts-expect-error Only the first slot has an int64 format.
+        const invalid: api.ExchangeInput = { body: [1n, 2n] };
+        declare const result: api.ExchangeResult;
+        if (result.body.kind === "decoded") {
+          const values: [bigint, number] = result.body.data;
+        }
+        `
+      )
+    ).resolves.toStrictEqual([]);
+
+    const { exchange } = await client(lines, media, "1\n2\n");
+    await expect(exchange({ body: [-1n, 2] })).rejects.toThrow(TypeError);
+    await expect(exchange({ body: [1n, -2] })).rejects.toThrow(TypeError);
+    await expect(exchange({ body: [1n, 2] })).resolves.toMatchObject({
+      body: { kind: "decoded", data: [1n, 2] },
     });
   });
 
