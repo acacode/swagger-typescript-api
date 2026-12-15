@@ -95,13 +95,15 @@ The client accepts UTF-8 filenames, keeps the final path component and leaves pe
 
 Use `text/*` or JSON for scalar fields and JSON for objects. A missing `Content-Type` means `text/plain`. Other media types, such as `image/png`, require a binary field. Each part must have a concrete media type if it supplies one.
 
+A `Blob` or `File` converts its type to lower case. For binary parts the client rejects a type if that conversion could change a parameter value, such as `profile=V2`. The media type, parameter names and charset are case-insensitive. A complete response keeps the status and headers with an `invalid` body. An item stream fails at the affected part.
+
 If the connection fails while the client reads a multipart body, the call rejects. A malformed boundary, duplicate MIME parameter, repeated scalar field or parser limit produces an `invalid` body. The [parser](https://github.com/remix-run/remix/tree/main/packages/multipart-parser) defaults to 2 MiB per part, 8 KiB per header block, 1,000 parts and 41 MiB of part content in total.
 
 Without a schema or item schema for `multipart/form-data`, the client uses [Fetch](https://fetch.spec.whatwg.org/#dom-body-formdata) and returns `FormData`. This case and uploads need no extra package.
 
 ### Read ordered parts
 
-In OpenAPI 3.2, `schema` on `multipart/mixed` describes the entire array. With `itemSchema` alone, the client returns an async iterable. For example, use `itemSchema: {}` and `itemEncoding: { contentType: image/png }` to read images as individual `Blob` values. If both schemas are present, the client checks every part and then the array. Use the response's own encoding fields to check part media types and required headers such as `Content-Range`.
+In OpenAPI 3.2, `schema` on `multipart/mixed` describes the entire array. With `itemSchema` alone, the client returns an async iterable. For example, use `itemSchema: {}` and `itemEncoding: { contentType: image/png }` to read images as individual `Blob` values. If both schemas are present, the client checks every part and then the array. Use the response's own encoding fields to check part media types and required headers such as `Content-Range`. Declare ordered `multipart/form-data` explicitly so the client can check field names.
 
 Ordered responses allow 16 MiB per part. Complete ordered messages are limited to 16 MiB including framing and 100,000 parts. With a streamed response, header, part and validation failures can occur after earlier items have been read. Catch them around the loop.
 
