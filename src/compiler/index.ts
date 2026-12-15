@@ -76,7 +76,16 @@ export const createCompiler = (
         wire = nested ?? root ?? "json";
       }
 
-      const expr = translator.translate(node, direction, hint, wire);
+      const expr =
+        media?.sequence && media.schema && media.itemSchema
+          ? translator.sequence(
+              node,
+              media.schema,
+              media.itemSchema,
+              direction,
+              hint
+            )
+          : translator.translate(node, direction, hint, wire);
 
       if (options.client && expr !== "unknown") {
         const site = node === media?.itemSchema ? node : (media ?? node);

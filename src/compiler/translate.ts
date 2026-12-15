@@ -10,7 +10,13 @@ import type {
   Report,
 } from "../ir.ts";
 import type { Composition } from "./composition.ts";
-import { composition, containerHint, literalChoice } from "./composition.ts";
+import {
+  composition,
+  containerHint,
+  literalChoice,
+  remainingItems,
+  sharedScope,
+} from "./composition.ts";
 import { invalidPattern, withBinaryLimit, withChecks } from "./constraints.ts";
 import type { TranslationContext } from "./containers.ts";
 import {
@@ -692,6 +698,53 @@ export class TypeTranslator {
     if (unsupported.length > 0) {
       this.warn(node, `TypeScript cannot enforce ${unsupported.join(", ")}.`);
     }
+  }
+
+  sequence(
+    node: NodeRef,
+    schema: NodeRef,
+    item: NodeRef,
+    direction: Direction,
+    hint: string
+  ): TypeExpr {
+    // itemSchema applies to every position, including prefixItems. Retain its
+    // original node for reference resolution and diagnostics.
+    const array: VirtualNode = {
+      id: `${item.id}\0sequence`,
+      location: item.location,
+      value: { type: "array", items: item.value ?? true },
+      children: new Map([["items", item]]),
+    };
+
+    const scope = sharedScope(
+      this.model.graph,
+      [schema, array],
+      direction,
+      "sequence"
+    );
+
+    const project = (root: NodeRef, rules?: Composition) =>
+      this.translate(
+        root,
+        direction,
+        hint,
+        "json",
+        undefined,
+        undefined,
+        rules
+      );
+
+    // A single item validator cannot express different conversions by index.
+    if (scope && scope.prefixLength && scope.children.size) {
+      return node === item
+        ? "unknown"
+        : intersect([project(schema, scope), project(array, scope)]);
+    }
+
+    return project(
+      node,
+      node === item ? scope?.children.get(remainingItems) : scope
+    );
   }
 
   translate(

@@ -542,7 +542,8 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
 export function sharedScope(
   graph: Graph,
   roots: NodeRef[],
-  direction: Direction
+  direction: Direction,
+  mode: "composition" | "sequence" = "composition"
 ) {
   const scopes = new Map<string, Composition>();
 
@@ -648,7 +649,11 @@ export function sharedScope(
     }
   }
 
-  return needed.has(initial) ? initial : undefined;
+  // Keep item diagnostics local when the sequence needs no shared conversion.
+  const selected =
+    mode === "sequence" && !initial.literalRoots ? numeric : needed;
+
+  return selected.has(initial) ? initial : undefined;
 }
 
 export function literalChoice(
