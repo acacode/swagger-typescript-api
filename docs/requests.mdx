@@ -24,7 +24,7 @@ For Swagger 2.0, the client uses `host`, `schemes`, and `basePath`. Without `hos
 
 OpenAPI 3.2 adds a [`query` operation](https://spec.openapis.org/oas/v3.2.1.html#path-item-object) for requests using the HTTP method `QUERY`. Declare its body with `requestBody` and pass it to the client as `body`. An [`in: query` parameter](#pass-parameters-by-location) still goes in the URL.
 
-For other methods, put the exact case-sensitive name under `additionalOperations`, for example `SEARCH`. Use the standard fields for methods such as `GET` and `QUERY`. Fetch forbids `CONNECT`, `TRACE` and `TRACK`, and disallows bodies on `GET` and `HEAD`. If your runtime changes the spelling of an extension method, the client rejects the call before authorisation.
+For other methods, put the exact case-sensitive name under `additionalOperations`, for example `SEARCH`. Use the standard fields for methods such as `GET` and `QUERY`. Fetch forbids `CONNECT`, `TRACE` and `TRACK`, and disallows bodies on `GET` and `HEAD`. Before authorisation, the client checks whether the built-in `Request` constructor changes the case of a mixed-case or lower-case method. If it does, the call fails. A custom `fetch` implementation must preserve the method on the supplied request.
 
 ## Pass parameters by location
 
