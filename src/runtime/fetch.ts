@@ -91,6 +91,13 @@ export type MultipartDescriptor = MultipartFields &
   Readonly<{
     branches?: readonly (MultipartFields & { id: string })[];
     scope?: number;
+    tagged?: {
+      name: string;
+      alternatives: readonly {
+        values: readonly string[];
+        form: MultipartFields;
+      }[];
+    };
   }>;
 
 export type MultipartSequence = Readonly<{
@@ -4607,6 +4614,78 @@ function validatePartHeaders(
   }
 }
 
+// Nested named forms are complete messages. Buffer the parsed parts so
+// even a tag in the last position governs the first field.
+async function taggedParts(
+  stream: AsyncIterable<ParsedPart>,
+  tag: NonNullable<MultipartDescriptor["tagged"]>
+) {
+  const parts: ParsedPart[] = [];
+  let descriptor: MultipartFields | undefined;
+
+  for await (const part of stream) {
+    parts.push(part);
+
+    if (descriptor || namedField(part, { fields: {} }).name !== tag.name) {
+      continue;
+    }
+
+    const type = part.headers[contentTypeHeader] ?? plainText;
+
+    const value = decodePart(
+      part,
+      undefined,
+      undefined,
+      type,
+      multipartParameters(type, partMedia)
+    );
+
+    descriptor = isString(value)
+      ? tag.alternatives.find(({ values }) => values.includes(value))?.form
+      : undefined;
+
+    if (!descriptor) {
+      throw new TypeError(`Unknown multipart tag ${tag.name}`);
+    }
+  }
+
+  if (!descriptor) {
+    throw new TypeError(`Missing multipart tag ${tag.name}`);
+  }
+
+  return { descriptor, parts };
+}
+
+function partParameters(
+  type: string,
+  field: Part | undefined,
+  ordered: boolean
+) {
+  const parameters = multipartParameters(type, partMedia);
+
+  if (
+    field?.contentTypes &&
+    !matchMedia(
+      field.contentTypes.map((choice) => ({ type: choice })),
+      type,
+      parameters
+    )
+  ) {
+    throw new TypeError(`Unexpected multipart content type ${type}`);
+  }
+
+  if (
+    ordered &&
+    field?.kind === "binary" &&
+    (/[^\u0020-\u007E]/u.test(type) ||
+      [...parameters.values()].some((value) => value !== value.toLowerCase()))
+  ) {
+    throw new TypeError("Blob would change a multipart content type parameter");
+  }
+
+  return parameters;
+}
+
 async function* decodedParts(
   response: Response,
   descriptor: MultipartDescriptor | MultipartSequence,
@@ -4614,37 +4693,22 @@ async function* decodedParts(
 ): AsyncGenerator<DecodedPart> {
   let index = 0;
   const ordered = "prefix" in descriptor;
+  const stream = multipartParts(response, reader.parse, ordered);
 
-  for await (const part of multipartParts(response, reader.parse, ordered)) {
-    const { name, field, filename } = ordered
-      ? orderedField(part, descriptor, index)
-      : namedField(part, descriptor);
+  const { descriptor: active, parts } =
+    !ordered && descriptor.tagged
+      ? await taggedParts(stream, descriptor.tagged)
+      : { descriptor, parts: stream };
+
+  for await (const part of parts) {
+    const { name, field, filename } =
+      "prefix" in active
+        ? orderedField(part, active, index)
+        : namedField(part, active);
 
     validatePartHeaders(part, field, reader);
     const type = part.headers[contentTypeHeader] ?? plainText;
-    const parameters = multipartParameters(type, partMedia);
-
-    if (
-      field?.contentTypes &&
-      !matchMedia(
-        field.contentTypes.map((choice) => ({ type: choice })),
-        type,
-        parameters
-      )
-    ) {
-      throw new TypeError(`Unexpected multipart content type ${type}`);
-    }
-
-    if (
-      ordered &&
-      field?.kind === "binary" &&
-      (/[^\u0020-\u007E]/u.test(type) ||
-        [...parameters.values()].some((value) => value !== value.toLowerCase()))
-    ) {
-      throw new TypeError(
-        "Blob would change a multipart content type parameter"
-      );
-    }
+    const parameters = partParameters(type, field, ordered);
 
     const nested = field?.nested;
     let value: WireField[1];

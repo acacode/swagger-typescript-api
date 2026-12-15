@@ -5,7 +5,7 @@ import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, expect, it, vi } from "vitest";
 
-import { writeFiles } from "../../src/index.ts";
+import { generateApi, writeFiles } from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type {
   ClientOptions,
@@ -13,6 +13,7 @@ import type {
   HttpCase,
 } from "../../src/runtime/fetch.ts";
 import { parts, transport } from "../conformance/transport.ts";
+import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 
@@ -34,10 +35,17 @@ const single = {
   properties: { ...open.properties, tags: text },
 };
 
-const explicit = { type: "object", oneOf: [many, single] };
+const explicit = {
+  type: "object",
+  oneOf: [
+    { type: "object", ...many },
+    { type: "object", ...single },
+  ],
+};
+
 const shared = { $ref: "#/components/schemas/Tagged" };
 
-function source(message: JsonValue) {
+function source(message: JsonValue, reply?: JsonValue) {
   return doc({
     openapi: "3.2.1",
     info: { title: "Mail", version: "1" },
@@ -53,7 +61,12 @@ function source(message: JsonValue) {
         post: {
           operationId: "exchange",
           requestBody: { required: true, content: { [mixed]: message } },
-          responses: { 204: { description: "Sent" } },
+          responses: {
+            200: {
+              description: "Received",
+              ...(reply !== undefined && { content: { [mixed]: reply } }),
+            },
+          },
         },
       },
     },
@@ -68,8 +81,8 @@ type CreateClient = (options: ClientOptions) => {
   mail: { exchange: Exchange };
 };
 
-async function generated(message: JsonValue) {
-  const result = await pets({ source: source(message) });
+async function generated(message: JsonValue, reply?: JsonValue) {
+  const result = await pets({ source: source(message, reply) });
   const directory = await temporaryClientDirectory();
   await writeFiles(result, { directory });
 
@@ -313,5 +326,291 @@ describe("nested multipart form alternatives", () => {
     }
 
     expect(toJSON).toHaveBeenCalledOnce();
+  });
+});
+
+function incoming(...forms: [string, string][][]) {
+  const wire = forms.map((entries, index) => {
+    const content = entries
+      .map(
+        ([name, value]) =>
+          `--inside${index}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`
+      )
+      .join("");
+
+    return `--outer\r\nContent-Type: multipart/form-data; boundary=inside${index}\r\n\r\n${content}--inside${index}--\r\n\r\n`;
+  });
+
+  return new Response(`${wire.join("")}--outer--\r\n`, {
+    headers: { "content-type": "multipart/mixed; boundary=outer" },
+  });
+}
+
+const branch = (names: string[], payload: JsonValue) => ({
+  properties: { category: { enum: names }, payload },
+});
+
+describe("decoding tagged nested forms", () => {
+  it("requires one recognised tag even when all other fields decode", async () => {
+    const { exchange, fetch } = await generated(media(shared), media(shared));
+
+    const cases = [
+      [incoming([["tags", "x"]]), "Missing multipart tag which"],
+      [
+        incoming([
+          ["which", "other"],
+          ["tags", "x"],
+        ]),
+        "Unknown multipart tag which",
+      ],
+      [
+        incoming([
+          ["which", "a"],
+          ["which", "b"],
+        ]),
+        "Unexpected repeated multipart field which",
+      ],
+    ] as const;
+
+    for (const [response, message] of cases) {
+      fetch.mockResolvedValueOnce(response);
+
+      const { body } = await exchange({
+        body: [{ which: "b", tags: "request" }],
+      });
+
+      assert(body.kind === "invalid");
+      assert.instanceOf(body.cause, TypeError);
+      expect(body.cause.message).toBe(message);
+    }
+  });
+
+  it("rejects an untagged open alternative that would coerce a scalar to a singleton array", async () => {
+    const array = { properties: { tags: list } };
+
+    const alternatives = [
+      { if: { properties: { which: { const: "b" } } }, else: array },
+      {
+        oneOf: [
+          { ...array, required: ["a"] },
+          { properties: { b: text }, required: ["b"] },
+        ],
+      },
+    ];
+
+    for (const alternative of alternatives) {
+      const response = media({ type: "object", ...alternative });
+
+      const result = await generateApi({
+        source: source(media(shared), response),
+      });
+
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: [
+          {
+            code: "INPUT_MULTIPART",
+            source: {
+              pointer:
+                "/paths/~1mail/post/responses/200/content/multipart~1mixed/schema/items",
+            },
+            message:
+              "Nested response field tags may be repeated or undeclared. Use a required string tag with disjoint values.",
+          },
+        ],
+      });
+    }
+  });
+
+  it("keeps a common array declaration and a closed alternative unambiguous", async () => {
+    for (const rest of [
+      { properties: { other: text, tags: list } },
+      { properties: { other: text }, additionalProperties: false },
+    ]) {
+      const response = media({
+        type: "object",
+        oneOf: [many, { ...rest, required: ["other"] }],
+      });
+
+      const { exchange, fetch } = await generated(media(shared), response);
+      fetch.mockResolvedValueOnce(
+        incoming([
+          ["tags", "x"],
+          ["which", "a"],
+        ])
+      );
+
+      const { body } = await exchange({
+        body: [{ which: "b", tags: "request" }],
+      });
+
+      expect(body).toStrictEqual({
+        kind: "decoded",
+        contentType: mixed,
+        data: [{ which: "a", tags: ["x"] }],
+      });
+    }
+  });
+
+  it("keeps an open field scalar when its array declaration is inactive", async () => {
+    const message = media({ type: "object", oneOf: [many, open] });
+    const { exchange, fetch } = await generated(message, message);
+    fetch.mockResolvedValueOnce(
+      incoming(
+        [
+          ["tags", "hello"],
+          ["which", "b"],
+        ],
+        [
+          ["which", "a"],
+          ["tags", "item"],
+        ]
+      )
+    );
+
+    const data = [
+      { which: "b", tags: "hello" },
+      { which: "a", tags: ["item"] },
+    ];
+
+    const { body } = await exchange({ body: data });
+    expect(body).toStrictEqual({ kind: "decoded", contentType: mixed, data });
+  });
+
+  it("uses required disjoint tags in any order and preserves the consumer's union", async () => {
+    const { exchange, fetch, result } = await generated(
+      media(shared),
+      media(shared)
+    );
+
+    fetch.mockResolvedValueOnce(
+      incoming(
+        [
+          ["tags", "first"],
+          ["which", "a"],
+          ["tags", "second"],
+        ],
+        [
+          ["tags", "third"],
+          ["which", "b"],
+        ],
+        [
+          ["tags", "fourth"],
+          ["which", "a"],
+        ]
+      )
+    );
+    const input = { body: [{ which: "a", tags: ["request"] }] };
+    const { body } = await exchange(input);
+    expect(body).toStrictEqual({
+      kind: "decoded",
+      contentType: mixed,
+      data: [
+        { which: "a", tags: ["first", "second"] },
+        { which: "b", tags: "third" },
+        { which: "a", tags: ["fourth"] },
+      ],
+    });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      const send:api.ExchangeInput={body:[{which:"a",tags:["a"]},{which:"b",tags:"b"}]};
+      // @ts-expect-error The single tag is a string.
+      const bad:api.ExchangeInput={body:[{which:"b",tags:["a"]}]};
+      declare const result:api.ExchangeResult;
+      if(result.body.kind==="decoded"){
+        for(const item of result.body.data){
+          if(item.which==="a"){const many: string[]|undefined=item.tags;}
+          else {const single: string|undefined=item.tags;}
+        }
+      }
+    `
+      )
+    ).resolves.toStrictEqual([]);
+    fetch.mockResolvedValueOnce(
+      incoming([
+        ["tags", "one"],
+        ["tags", "two"],
+        ["which", "b"],
+      ])
+    );
+    const invalid = await exchange(input);
+    assert(invalid.body.kind === "invalid");
+    assert.instanceOf(invalid.body.cause, TypeError);
+    expect(invalid.body.cause.message).toBe(
+      "Unexpected repeated multipart field tags"
+    );
+  });
+
+  it("dispatches more than two alternatives and disjoint string enums", async () => {
+    const response = media({
+      type: "object",
+      required: ["category"],
+      anyOf: [
+        branch(["a", "b"], list),
+        branch(["c"], text),
+        branch(["d"], { type: "number" }),
+      ],
+    });
+
+    const { fetch, exchange } = await generated(media(shared), response);
+    fetch.mockResolvedValueOnce(
+      incoming(
+        [
+          ["payload", "42"],
+          ["category", "d"],
+        ],
+        [
+          ["payload", "42"],
+          ["category", "b"],
+        ],
+        [
+          ["payload", "42"],
+          ["category", "c"],
+        ]
+      )
+    );
+
+    const { body } = await exchange({
+      body: [{ which: "a", tags: ["request"] }],
+    });
+
+    expect(body).toStrictEqual({
+      kind: "decoded",
+      contentType: mixed,
+      data: [
+        { payload: 42, category: "d" },
+        { payload: ["42"], category: "b" },
+        { payload: "42", category: "c" },
+      ],
+    });
+  });
+
+  it("diagnoses incompatible multiplicity without a unique required tag", async () => {
+    for (const oneOf of [
+      [many, { ...single, required: [] }],
+      [many, { ...single, properties: { which: { const: "a" }, tags: text } }],
+      [{ properties: { tags: list } }, { properties: { tags: text } }],
+    ]) {
+      const result = await generateApi({
+        source: source(media(shared), media({ type: "object", oneOf })),
+      });
+
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: [
+          {
+            code: "INPUT_MULTIPART",
+            source: {
+              pointer:
+                "/paths/~1mail/post/responses/200/content/multipart~1mixed/schema/items/oneOf/1/properties/tags",
+            },
+            message:
+              "Multipart alternatives must share one field representation.",
+          },
+        ],
+      });
+    }
   });
 });
