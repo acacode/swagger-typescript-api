@@ -90,45 +90,74 @@ async function readOutput(file: string) {
   }
 }
 
-async function inspect(directory: string, path: string, previous?: string) {
-  let base = directory;
-  const parts = path.split("/");
+type DirectoryIndex = Map<string, Set<string>>;
 
-  for (const [index, part] of parts.entries()) {
-    const entries = await readdir(base);
+async function indexDirectory(base: string) {
+  const index: DirectoryIndex = new Map();
 
-    if (!entries.includes(part)) {
-      const alias =
-        previous !== undefined && index === parts.length - 1
-          ? basename(previous)
-          : undefined;
+  for (const name of await readdir(base)) {
+    const key = pathKey(name);
+    const spellings = index.get(key);
 
-      if (
-        entries.some(
-          (name) => name !== alias && pathKey(name) === pathKey(part)
-        ) ||
-        (await nativeConflict(base, part, alias))
-      ) {
-        throw new Error(`Case conflict at ${path}`);
-      }
-
-      return null;
-    }
-
-    base = join(base, part);
-
-    if (index === parts.length - 1) {
-      return await readOutput(base);
-    }
-
-    const info = await lstat(base);
-
-    if (!info.isDirectory()) {
-      throw new Error(`Unsafe output path ${path}`);
+    if (spellings) {
+      spellings.add(name);
+    } else {
+      index.set(key, new Set([name]));
     }
   }
 
-  return null;
+  return index;
+}
+
+function outputInspector(directory: string) {
+  const directories = new Map<string, DirectoryIndex>();
+
+  return async function inspect(path: string, previous?: string) {
+    let base = directory;
+    const parts = path.split("/");
+
+    for (const [index, part] of parts.entries()) {
+      let entries = directories.get(base);
+
+      if (!entries) {
+        entries = await indexDirectory(base);
+        directories.set(base, entries);
+      }
+
+      const names = entries.get(pathKey(part));
+
+      if (names?.has(part) !== true) {
+        const alias =
+          previous !== undefined && index === parts.length - 1
+            ? basename(previous)
+            : undefined;
+
+        const conflict =
+          names !== undefined &&
+          (alias === undefined || names.size > 1 || !names.has(alias));
+
+        if (conflict || (await nativeConflict(base, part, alias))) {
+          throw new Error(`Case conflict at ${path}`);
+        }
+
+        return null;
+      }
+
+      base = join(base, part);
+
+      if (index === parts.length - 1) {
+        return await readOutput(base);
+      }
+
+      const info = await lstat(base);
+
+      if (!info.isDirectory()) {
+        throw new Error(`Unsafe output path ${path}`);
+      }
+    }
+
+    return null;
+  };
 }
 
 const successfulGeneration = z.object({
@@ -147,8 +176,8 @@ const ownership = z.object({
 
 const busy = z.object({ code: z.literal("EEXIST") });
 
-async function readManifest(directory: string) {
-  const file = await inspect(directory, manifest);
+async function readManifest(inspect: ReturnType<typeof outputInspector>) {
+  const file = await inspect(manifest);
 
   if (!file) {
     return new Map<string, string>();
@@ -183,14 +212,14 @@ async function readManifest(directory: string) {
   for (const [path, hashes] of pending) {
     const alias = previous.get(pathKey(path));
     let actual = path;
-    let existing = await inspect(directory, path, alias);
+    let existing = await inspect(path, alias);
 
     if (alias !== undefined) {
       owned.delete(alias);
 
       if (!existing && alias !== path) {
         actual = alias;
-        existing = await inspect(directory, alias);
+        existing = await inspect(alias);
       }
     }
 
@@ -214,7 +243,8 @@ async function prepare(
   files: readonly GeneratedFile[],
   clean: boolean
 ) {
-  const owned = await readManifest(directory);
+  const inspect = outputInspector(directory);
+  const owned = await readManifest(inspect);
   const original = new Map(owned);
   const pending = new Map<string, z.infer<typeof candidates>>();
   const incoming = new Set(files.map((file) => file.path));
@@ -227,7 +257,7 @@ async function prepare(
         continue;
       }
 
-      const existing = await inspect(directory, path);
+      const existing = await inspect(path);
 
       if (existing && hash(existing.content) === digest) {
         stale.set(pathKey(path), path);
@@ -243,7 +273,7 @@ async function prepare(
   for (const { path, content } of files) {
     const key = pathKey(path);
     const previous = stale.get(key);
-    const existing = await inspect(directory, path, previous);
+    const existing = await inspect(path, previous);
     const hashes: z.infer<typeof candidates> = {};
 
     if (existing) {
