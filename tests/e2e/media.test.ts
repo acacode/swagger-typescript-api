@@ -652,7 +652,28 @@ describe("Response representations", () => {
   );
 
   it.each([
+    'charset="iso-8859-1',
+    'charset="iso-8859-1"; charset=utf-8',
+    'note="quoted; charset=utf-8"; charset=iso-8859-1',
+  ])("recovers the response charset from %s", async (parameters) => {
+    const headers = { "Content-Type": `text/plain; ${parameters}` };
+    const response = new Response(Uint8Array.of(233), { headers });
+    const key = "text/plain; charset=iso-8859-1";
+
+    await expect(download({ [key]: {} }, response)).resolves.toStrictEqual({
+      kind: "decoded",
+      contentType: key,
+      data: "é",
+    });
+  });
+
+  it.each([
     ["text/plain", Uint8Array.of(195), TypeError],
+    [
+      'text/plain; note="open; charset=iso-8859-1',
+      Uint8Array.of(233),
+      TypeError,
+    ],
     ["text/plain; charset=unknown-encoding", Uint8Array.of(65), RangeError],
     [
       "application/json; charset=iso-8859-1",
