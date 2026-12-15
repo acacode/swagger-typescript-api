@@ -114,6 +114,8 @@ OpenAPI 3.2 distinguishes [complete and streaming content](https://spec.openapis
 - With `itemSchema` alone, the client returns an async iterable. It validates each item as you read it. Catch parse and validation errors around the `for await` loop. Omitting both schemas also gives you an async iterable.
 - With `schema`, the client reads the complete sequence into an array. It also checks `itemSchema` if present. A validation failure gives you an `invalid` body. Omit `schema` for streams that never end.
 
+[JSON Lines](https://jsonlines.org/) permits JSON whitespace, including a carriage return, and an optional final newline. [NDJSON](https://github.com/ndjson/ndjson-spec#3-functional-specification) requires LF or CRLF after every record. A carriage return elsewhere in an NDJSON record or a missing final newline signals a framing error.
+
 The client limits each record to 1 MiB. [Uploads](/requests#send-a-sequence) and complete responses also have limits of 16 MiB and 100,000 items.
 
 ## Read server-sent events
