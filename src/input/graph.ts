@@ -155,7 +155,7 @@ const locate = (
     section === "schemas" &&
     parts[0] === "components" &&
     parts[1] === "schemas" &&
-    fields(document)["swagger"] === "2.0"
+    isString(fields(document)["swagger"])
   ) {
     candidates.push(child(document, "definitions", ...parts.slice(2)));
   }
@@ -252,7 +252,7 @@ export const load = async (
   access: SourceAccess,
   report: Report
 ): Promise<Graph> => {
-  const { root, lookup } = await openResources(
+  const { root, lookup, retrieved } = await openResources(
     options.source,
     access,
     options.references
@@ -286,7 +286,7 @@ export const load = async (
     scopeId,
     destination,
     bindDynamic,
-  } = schemaResources(graph);
+  } = schemaResources(graph, retrieved);
 
   const keyOf = (node: NodeRef, ref: string, section: string) =>
     JSON.stringify([
@@ -320,10 +320,9 @@ export const load = async (
     if (mapping && bareName.test(ref)) {
       const parent = await lookup(source, "");
 
-      const named =
-        graph.dialect === "2.0"
-          ? child(parent, "definitions", ref)
-          : child(parent, "components", "schemas", ref);
+      const named = graph.dialect.swagger
+        ? child(parent, "definitions", ref)
+        : child(parent, "components", "schemas", ref);
 
       if (named.value !== undefined) {
         return named;
@@ -336,10 +335,7 @@ export const load = async (
 
     const { address, fragment } = splitReference(ref);
 
-    const resolved =
-      edge.section === "schemas" && !mapping
-        ? destination(owner, address, source)
-        : { address };
+    const resolved = destination(owner, address, edge);
 
     const document = await lookup(source, resolved.address);
     checkDialect(graph, document, source);

@@ -6,6 +6,7 @@ import {
   description,
   follow,
   media,
+  mediaEntry,
   mediaTypes,
   requestBody,
 } from "./content.ts";
@@ -122,7 +123,7 @@ function checkDeclaration(graph: Graph, node: NodeRef, report: Report) {
     }
   }
 
-  const swagger = graph.dialect === "2.0";
+  const { swagger } = graph.dialect;
 
   if (
     allowEmptyValue !== undefined &&
@@ -193,7 +194,7 @@ function checkParameterFields(
     }
 
     if (key === "style") {
-      if (!isParameterStyle(location, value)) {
+      if (!isParameterStyle(graph, location, value)) {
         invalid(`Invalid style for a ${location} parameter.`);
       }
     } else if (!isBoolean(value)) {
@@ -207,7 +208,7 @@ const parameterValue = (
   node: NodeRef,
   location: Parameter["in"]
 ): Omit<Parameter, "name" | "in" | "required"> => {
-  if (graph.dialect === "2.0") {
+  if (graph.dialect.swagger) {
     return { schema: schemaFor(graph, node), ...swaggerStyle(graph, node) };
   }
 
@@ -257,7 +258,7 @@ const parameterValue = (
     );
   }
 
-  const schema = graph.child(source, "schema");
+  const schema = graph.child(mediaEntry(graph, source), "schema");
 
   return isJsonMediaType(type)
     ? { schema, encoding: "json" }
@@ -420,7 +421,7 @@ const merged = (
       if (location === "header" && isString(name)) {
         normalised = name.toLowerCase();
 
-        if (graph.dialect !== "2.0" && ignoredHeaders.has(normalised)) {
+        if (!graph.dialect.swagger && ignoredHeaders.has(normalised)) {
           continue;
         }
       }
@@ -453,7 +454,7 @@ export const inputs = (
   const parameters: Parameter[] = [];
   const bodies: NodeRef[] = [];
   const form = new Map<string, NodeRef>();
-  const swagger = graph.dialect === "2.0";
+  const { swagger } = graph.dialect;
 
   for (const { node, ...docs } of merged(graph, path, operation, report)) {
     const data = fields(node);

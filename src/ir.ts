@@ -6,6 +6,7 @@ import type {
   GenerateOptions,
   OperationView,
 } from "./api/contracts.ts";
+import type { Dialect } from "./dialects/positions.ts";
 import type {
   FormEncodings,
   ParameterDescriptor,
@@ -28,7 +29,7 @@ export interface NodeRef {
 
 export interface Graph {
   readonly root: NodeRef;
-  readonly dialect: "2.0" | "3.0" | "3.1";
+  readonly dialect: Dialect;
   child(node: NodeRef, ...path: (string | number)[]): NodeRef;
   resolve(node: NodeRef, ref: string, section?: string): NodeRef;
 }

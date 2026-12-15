@@ -33,7 +33,7 @@ const baseType = (
     case "string": {
       const file = format === "binary" || format === "file";
 
-      return wire === "binary" || (graph.dialect !== "3.1" && file)
+      return wire === "binary" || (!graph.dialect.jsonSchema2020 && file)
         ? "Blob"
         : "string";
     }

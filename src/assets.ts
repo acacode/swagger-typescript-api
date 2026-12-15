@@ -8,6 +8,7 @@ import unevaluated from "../vendor/json-schema/unevaluated.json" with { type: "j
 import swagger from "../vendor/openapi/2.0.json" with { type: "json" };
 import openapi30 from "../vendor/openapi/3.0.json" with { type: "json" };
 import openapi31 from "../vendor/openapi/3.1.json" with { type: "json" };
+import openapi32 from "../vendor/openapi/3.2.json" with { type: "json" };
 import { isRecord, isString } from "./input/values.ts";
 import type { Raw } from "./ir.ts";
 
@@ -23,33 +24,52 @@ function operationNames(properties: Record<string, Raw>, target: string) {
   return methods;
 }
 
-const defs = openapi31.$defs;
-const components = defs.components.properties;
+type Definitions = typeof openapi31.$defs | typeof openapi32.$defs;
 
-const traversedSections = Object.keys(components).filter(
-  (key): key is Exclude<keyof typeof components, "examples"> =>
-    key !== "examples"
-);
+export type Section = Exclude<
+  keyof typeof openapi32.$defs.components.properties,
+  "examples"
+>;
 
-export type Section = (typeof traversedSections)[number];
-
-export type Target = Section | "operation" | "media";
+export type Target = Section | "operation" | "media" | "encoding";
 
 type Mode = "one" | "many" | "list";
 
 type Child = [key: string, kind: Target, mode: Mode];
 
-export function dialectTables() {
+function syntax(defs: Definitions) {
+  const components = defs.components.properties;
+
+  const sections = Object.keys(components).filter(
+    (key): key is Section => key !== "examples"
+  );
+
   const targets = new Map<string, [Target, Mode]>([
     ["#/$defs/operation", ["operation", "one"]],
     ["#/$defs/responses", ["responses", "many"]],
-    ["#/$defs/content", ["media", "many"]],
     ["#/$defs/schemaArray", ["schemas", "list"]],
   ]);
 
-  for (const kind of traversedSections) {
-    const rule = components[kind].additionalProperties;
-    targets.set("$ref" in rule ? rule.$ref : rule.$dynamicRef, [kind, "one"]);
+  for (const section of sections) {
+    const rule =
+      section === "mediaTypes"
+        ? openapi32.$defs.components.properties.mediaTypes.additionalProperties
+        : components[section].additionalProperties;
+
+    targets.set("$ref" in rule ? rule.$ref : rule.$dynamicRef, [
+      section,
+      "one",
+    ]);
+  }
+
+  const mediaType =
+    targets.get(defs.content.additionalProperties.$ref)?.[0] ?? "media";
+
+  targets.set("#/$defs/content", [mediaType, "many"]);
+
+  if ("parameters" in defs) {
+    targets.set("#/$defs/parameters", ["parameters", "list"]);
+    targets.set("#/$defs/encoding", ["encoding", "one"]);
   }
 
   function children(
@@ -80,6 +100,8 @@ export function dialectTables() {
   const { schema } = defs["media-type"].properties;
   const parameter = children({ items: schema, ...defs.parameter.properties });
 
+  const media = children(defs["media-type"].properties);
+
   const positions = {
     pathItems: children(defs["path-item"].properties, ["parameters"]),
     operation: children(defs.operation.properties),
@@ -91,7 +113,9 @@ export function dialectTables() {
     requestBodies: children(defs["request-body"].properties),
     parameters: parameter,
     headers: parameter,
-    media: children(defs["media-type"].properties),
+    media,
+    mediaTypes: media,
+    encoding: children(defs.encoding.properties),
     schemas: children(
       {
         ...applicator.properties,
@@ -124,13 +148,17 @@ export function dialectTables() {
     securitySchemes: [],
   };
 
-  const styles = Object.values(defs.parameter.dependentSchemas.schema.$defs);
+  type Styles = Definitions["parameter"]["dependentSchemas"]["schema"]["$defs"];
+
+  const styles = Object.values<Styles[keyof Styles]>(
+    defs.parameter.dependentSchemas.schema.$defs
+  );
 
   const parameterStyles = styles.map<[string, string[]]>((rule) => {
     const location = rule.if.properties.in.const;
     const { style } = rule.then.properties;
 
-    return [location, "enum" in style ? style.enum : [style.const]];
+    return [location, "enum" in style ? [...style.enum] : [style.const]];
   });
 
   const [statusPattern, other] = Object.keys(defs.responses.patternProperties);
@@ -140,37 +168,50 @@ export function dialectTables() {
   }
 
   return {
-    traversedSections,
+    sections,
     positions,
     statusPattern,
+    parameterLocations: defs.parameter.properties.in.enum,
+    parameterStyles: Object.fromEntries(parameterStyles),
+    methods: operationNames(defs["path-item"].properties, "#/$defs/operation"),
+  };
+}
+
+export function dialectTables() {
+  return {
     anchorPattern: core.$defs.anchorString.pattern,
-    parameterStyles,
-    methods: {
-      "2.0": operationNames(
-        swagger.definitions.pathItem.properties,
-        "#/definitions/operation"
-      ),
-      "3.0": operationNames(
-        openapi30.definitions.PathItem.properties,
-        "#/definitions/Operation"
-      ),
-      "3.1": operationNames(defs["path-item"].properties, "#/$defs/operation"),
-    },
+    swaggerMethods: operationNames(
+      swagger.definitions.pathItem.properties,
+      "#/definitions/operation"
+    ),
+    openapi30Methods: operationNames(
+      openapi30.definitions.PathItem.properties,
+      "#/definitions/Operation"
+    ),
+    classic: syntax(openapi31.$defs),
+    extended: syntax(openapi32.$defs),
   };
 }
 
 // Import only field types and enumerations. Applying defaults would lose the distinction
 // between an omitted multipart style and an explicit one.
-export function encodingFields() {
+export function encodingFields(extended = false) {
+  const defs = extended ? openapi32.$defs : openapi31.$defs;
+
   const entries = Object.entries(defs.encoding.properties).map(
     ([key, field]) => {
       if ("enum" in field) {
         return [key, field] as const;
       }
 
-      const { type } = field;
+      const type = "$ref" in field ? "object" : field.type;
 
-      if (type !== "string" && type !== "boolean" && type !== "object") {
+      if (
+        type !== "string" &&
+        type !== "boolean" &&
+        type !== "object" &&
+        type !== "array"
+      ) {
         throw new Error(`Unexpected Encoding Object field ${key}`);
       }
 
