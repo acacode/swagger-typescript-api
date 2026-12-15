@@ -62,7 +62,12 @@ export const createCompiler = (
       if (media?.binary === true) {
         wire = binaryProjection(model.graph, node, direction);
       } else if (media) {
-        wire = translator.multipart.wires.get(media) ?? "json";
+        const root = translator.multipart.wires.get(media);
+
+        const nested =
+          node === media.itemSchema ? root?.children.get(node.id) : undefined;
+
+        wire = nested ?? root ?? "json";
       }
 
       const expr = translator.translate(node, direction, hint, wire);
