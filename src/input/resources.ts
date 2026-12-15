@@ -9,7 +9,7 @@ import * as z from "zod";
 import type { Source, SourceAccess, SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
 import type { JsonValue, NodeRef, Options } from "../ir.ts";
-import { jsonDocument } from "./values.ts";
+import { documentAt, jsonDocument } from "./values.ts";
 
 const maxResources = 128;
 const maxRedirects = 5;
@@ -79,9 +79,9 @@ const entryUrl = async (source: Source): Promise<URL> => {
 
 const yamlOptions = { logLevel: "error", maxAliasCount: 100 } as const;
 
-const parseYaml = (text: string): JsonValue => {
+const parseYaml = (text: string, location: SourceLocation): JsonValue => {
   try {
-    return jsonDocument.parse(parse(text, yamlOptions));
+    return documentAt(location).parse(parse(text, yamlOptions));
   } catch (error) {
     if (error instanceof YAMLParseError && error.code === "MISSING_CHAR") {
       const [offset] = error.pos;
@@ -92,7 +92,7 @@ const parseYaml = (text: string): JsonValue => {
         const joined =
           text.slice(0, offset - 1) + text.slice(offset + 1).trimStart();
 
-        return jsonDocument.parse(parse(joined, yamlOptions));
+        return documentAt(location).parse(parse(joined, yamlOptions));
       }
     }
 
@@ -103,15 +103,19 @@ const parseYaml = (text: string): JsonValue => {
 function parseResource(text: string, location: SourceLocation): JsonValue {
   try {
     try {
-      return jsonDocument.parse(JSON.parse(text));
+      return documentAt(location).parse(JSON.parse(text));
     } catch (error) {
       if (error instanceof SyntaxError) {
-        return parseYaml(text);
+        return parseYaml(text, location);
       }
 
       throw error;
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof GenerationError) {
+      throw error;
+    }
+
     throw new GenerationError(
       "INPUT_PARSE",
       "Expected a JSON or YAML document.",
@@ -409,7 +413,12 @@ export const openResources = async (
   let root: NodeRef;
 
   if (source.kind === "document") {
-    const parsed = jsonDocument.safeParse(source.value);
+    const schema =
+      source.baseUri === undefined
+        ? jsonDocument
+        : documentAt(locationOf(entry));
+
+    const parsed = schema.safeParse(source.value);
 
     if (!parsed.success) {
       throw new GenerationError(

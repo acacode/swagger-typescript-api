@@ -13,6 +13,7 @@ import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import { containerHint, usesInt64 } from "./composition.ts";
 import { scalarPredicate } from "./constraints.ts";
+import { checkSchemaDepth, constraintTarget } from "./limits.ts";
 import type { Member } from "./types.ts";
 import { getString } from "./types.ts";
 
@@ -205,11 +206,16 @@ function candidates(
     return undefined;
   }
 
+  checkSchemaDepth(node, seen.size);
   const ancestors = new Set(seen).add(node.id);
   const ref = schema["$ref"];
 
   if (isString(ref)) {
-    const inherited = candidates(graph, graph.resolve(node, ref), ancestors);
+    const inherited = candidates(
+      graph,
+      constraintTarget(graph, graph.resolve(node, ref)),
+      ancestors
+    );
 
     if (
       !graph.dialect.jsonSchema2020 ||
@@ -286,13 +292,14 @@ function predicate(
     return () => true;
   }
 
+  checkSchemaDepth(node, seen.size);
   const ancestors = new Set(seen).add(node.id);
 
   return schemaPredicate(
     graph,
     node,
     (schema) => localPredicate(graph, schema),
-    (child) => predicate(graph, child, ancestors)
+    (child) => predicate(graph, constraintTarget(graph, child), ancestors)
   );
 }
 

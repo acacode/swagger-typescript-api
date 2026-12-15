@@ -2,7 +2,8 @@ import * as ts from "typescript/ast";
 
 import { proposeName, validIdentifier } from "../api/plugins.ts";
 import { isBoolean, isRecord, isString } from "../input/values.ts";
-import type { Direction, JsonValue, Options } from "../ir.ts";
+import type { Direction, JsonValue, NodeRef, Options } from "../ir.ts";
+import { GenerationError } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries } from "./names.ts";
@@ -202,23 +203,21 @@ function intersectionType(
     : emit(type);
 }
 
-export const emitType = (
+function expressionType(
   expr: TypeExpr,
-  direction: Direction,
-  env: TypeEnvironment
-): ts.TypeNode => {
+  names: Map<string, string>,
+  emit: (expr: TypeExpr) => ts.TypeNode
+): ts.TypeNode {
   if (isString(expr)) {
     return expr === "Blob"
       ? f.createTypeReferenceNode("Blob")
       : f.createKeywordTypeNode(keywords[expr]);
   }
 
-  const emit = (member: TypeExpr) => emitType(member, direction, env);
-
   switch (expr.kind) {
     case "ref":
     case "mapped": {
-      return referenceType(expr.id, env.identifiers[direction]);
+      return referenceType(expr.id, names);
     }
 
     case "literal": {
@@ -319,7 +318,33 @@ export const emitType = (
       throw new Error("Unknown schema expression");
     }
   }
-};
+}
+
+export function emitType(
+  expr: TypeExpr,
+  direction: Direction,
+  env: TypeEnvironment,
+  node: NodeRef
+) {
+  // Nested tuple bounds can multiply a handful of schema nodes into millions of types.
+  let remaining = 65_536;
+
+  function emit(member: TypeExpr): ts.TypeNode {
+    remaining -= 1;
+
+    if (remaining < 0) {
+      throw new GenerationError(
+        "SCHEMA_EXPANSION",
+        "A single declaration exceeds 65536 type expressions.",
+        node.location
+      );
+    }
+
+    return expressionType(member, env.identifiers[direction], emit);
+  }
+
+  return emit(expr);
+}
 
 const enumDeclarations = (
   binding: TypeBinding,
@@ -403,7 +428,7 @@ export const emitDeclarations = (
       [exported()],
       f.createIdentifier(identifier),
       undefined,
-      emitType(expr, direction, env)
+      emitType(expr, direction, env, declaration.node)
     );
 
     return [documented(alias, annotation(declaration.node.value))];

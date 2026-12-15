@@ -168,6 +168,9 @@ const isString = <T>(value: T): value is T & string =>
 const isRecord = <T>(value: T): value is T & object =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
+const isContainer = (value: DecodedBody["data"]): value is object =>
+  Array.isArray(value) || isRecord(value);
+
 const isNumber = <T>(value: T): value is T & number =>
   typeof value === "number";
 
@@ -230,6 +233,33 @@ const validation = {
   sharedInt64: false,
 };
 
+const validationLimit = Symbol("Validation limit");
+
+// All generated validators are synchronous. Exhaustion must escape even a
+// negated schema or a failed alternative before becoming a single Zod issue.
+let activeDepth = 0;
+let checks = 0;
+
+function checkValidation(depth: number) {
+  if (depth > 512) {
+    throw new TypeError("Validation exceeds the maximum nesting depth.", {
+      cause: validationLimit,
+    });
+  }
+
+  if (!activeDepth) {
+    return;
+  }
+
+  checks += 1;
+
+  if (checks > 1_000_000) {
+    throw new TypeError("Validation exceeds the maximum number of checks.", {
+      cause: validationLimit,
+    });
+  }
+}
+
 export function jsonDecimalRatio(value: number) {
   const [decimal = "", exponent = "0"] = String(value).split("e");
   const [whole = "", fraction = ""] = decimal.split(".");
@@ -271,9 +301,10 @@ class JsonNumber {
   // Exclusions and exclusive unions compare candidates against the same JSON token.
   static token(
     value: RequestInput["body"],
-    probe = false
+    probe = false,
+    depth = 0
   ): RequestInput["body"] {
-    const token = JsonNumber.copy(value, probe);
+    const token = JsonNumber.copy(value, probe, depth);
 
     if (probe && token !== value && (Array.isArray(token) || isRecord(token))) {
       int64Probes.add(token);
@@ -284,7 +315,8 @@ class JsonNumber {
 
   private static copy(
     value: RequestInput["body"],
-    probe: boolean
+    probe: boolean,
+    depth: number
   ): RequestInput["body"] {
     if (
       isBigInt(value) ||
@@ -305,6 +337,8 @@ class JsonNumber {
       return value;
     }
 
+    checkValidation(depth);
+
     const items: unknown[] | undefined = Array.isArray(value)
       ? value
       : undefined;
@@ -312,7 +346,7 @@ class JsonNumber {
     let copy: object | undefined;
 
     for (const [key, item] of Object.entries(value)) {
-      const token = JsonNumber.token(item, probe);
+      const token = JsonNumber.token(item, probe, depth + 1);
 
       if (!Object.is(token, item)) {
         copy ??= items ? [...items] : { ...value };
@@ -436,7 +470,35 @@ function reviveNumber(
   return value;
 }
 
+// JSON.parse visits children recursively when given a reviver. Count only
+// structural delimiters, leaving the syntax itself to the native parser.
+function checkJsonDepth(text: string) {
+  let quoted = false;
+  let depth = 0;
+
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+
+    if (char === '"') {
+      quoted = !quoted;
+    } else if (quoted) {
+      if (char === "\\") {
+        index += 1;
+      }
+    } else if (char === "[" || char === "{") {
+      depth += 1;
+      checkValidation(depth);
+    } else if (char === "]" || char === "}") {
+      depth -= 1;
+    }
+  }
+}
+
 function parseJson(text: string) {
+  if (validation.int64 && text.length > 1024) {
+    checkJsonDepth(text);
+  }
+
   const data: unknown = JSON.parse(
     text,
     validation.int64 ? reviveNumber : undefined
@@ -445,22 +507,50 @@ function parseJson(text: string) {
   return data;
 }
 
-const stringifyJson = (value: RequestInput["body"]) =>
-  JSON.stringify(value, (_key: string, item: RequestInput["body"]) => {
-    if (item instanceof Blob) {
-      throw new TypeError("Cannot serialise a Blob as JSON");
-    }
+function stringifyJson(value: RequestInput["body"]) {
+  const depths = new WeakMap<object, number>();
+  let repeated = 0;
 
-    if (!isBigInt(item)) {
-      return item;
-    }
+  return JSON.stringify(
+    value,
+    function encode(
+      this: RequestInput["body"],
+      _key: string,
+      item: RequestInput["body"]
+    ) {
+      if (item instanceof Blob) {
+        throw new TypeError("Cannot serialise a Blob as JSON");
+      }
 
-    if (!supportsRawJson(JSON)) {
-      throw new TypeError("Serialising bigint requires JSON.rawJSON");
-    }
+      if (isContainer(item) && isContainer(this)) {
+        const depth = (depths.get(this) ?? 0) + 1;
+        checkValidation(depth);
 
-    return JSON.rawJSON(String(item));
-  });
+        if (depths.has(item)) {
+          repeated += 1;
+
+          if (repeated > 1_000_000) {
+            throw new TypeError(
+              "JSON exceeds the maximum number of repeated values."
+            );
+          }
+        }
+
+        depths.set(item, depth);
+      }
+
+      if (!isBigInt(item)) {
+        return item;
+      }
+
+      if (!supportsRawJson(JSON)) {
+        throw new TypeError("Serialising bigint requires JSON.rawJSON");
+      }
+
+      return JSON.rawJSON(String(item));
+    }
+  );
+}
 
 type WireField = [name: string, value: unknown];
 
@@ -649,7 +739,8 @@ export function unevaluatedProperties(
 function decodedData(
   data: DecodedBody["data"],
   projections: DecodedBody["data"][],
-  conflicts?: Set<number> | "share"
+  conflicts?: Set<number> | "share",
+  depth = 0
 ): DecodedBody["data"] {
   if (!validation.int64 || data instanceof Blob) {
     return data;
@@ -678,6 +769,8 @@ function decodedData(
   }
 
   if (Array.isArray(data)) {
+    checkValidation(depth);
+
     const arrays: (DecodedBody["data"][] | undefined)[] = projections.map(
       (projection) => (Array.isArray(projection) ? projection : undefined)
     );
@@ -686,12 +779,15 @@ function decodedData(
       decodedData(
         item,
         arrays.map((array) => array?.[index]),
-        conflicts
+        conflicts,
+        depth + 1
       )
     );
   }
 
   if (isRecord(data)) {
+    checkValidation(depth);
+
     const objects = projections.map((projection) => {
       if (hasEvaluation(projection)) {
         return projection.data;
@@ -706,7 +802,8 @@ function decodedData(
         decodedData(
           item,
           objects.map((object) => ownValue(object, key)),
-          conflicts
+          conflicts,
+          depth + 1
         ),
       ])
     );
@@ -767,22 +864,22 @@ export function conditionalSchema(
 
 const acceptanceOnlyInputs = new WeakSet<object>();
 
-const isContainer = (value: DecodedBody["data"]): value is object =>
-  Array.isArray(value) || isRecord(value);
-
 function copyForAcceptanceCheck(
-  value: DecodedBody["data"]
+  value: DecodedBody["data"],
+  depth = 0
 ): DecodedBody["data"] {
   if (!isContainer(value) || value instanceof Blob) {
     return value;
   }
 
+  checkValidation(depth);
+
   const copy = Array.isArray(value)
-    ? value.map(copyForAcceptanceCheck)
+    ? value.map((item) => copyForAcceptanceCheck(item, depth + 1))
     : Object.fromEntries(
         Object.entries(value).map(([key, item]) => [
           key,
-          copyForAcceptanceCheck(item),
+          copyForAcceptanceCheck(item, depth + 1),
         ])
       );
 
@@ -918,12 +1015,54 @@ function restoreNumberAtIssuePath(
   return merged;
 }
 
+/** @public */
+export function boundedSchema(
+  schema: z.ZodMiniType,
+  depth: number,
+  decode = false
+) {
+  return z.transform((value, context) => {
+    const root = activeDepth === 0;
+
+    if (root) {
+      checks = 0;
+    }
+
+    activeDepth += depth;
+
+    try {
+      checkValidation(activeDepth);
+      const parsed = parseValue(schema, value, context);
+
+      return decode && !context.issues.length
+        ? decodedData(value, [parsed])
+        : parsed;
+    } catch (error) {
+      if (
+        !root ||
+        !(error instanceof TypeError) ||
+        error.cause !== validationLimit
+      ) {
+        throw error;
+      }
+
+      context.issues.push({
+        code: "custom",
+        message: error.message,
+        input: value,
+      });
+
+      return z.NEVER;
+    } finally {
+      activeDepth -= depth;
+    }
+  });
+}
+
 /** Public schemas keep the same additional fields and conversions as Fetch. @public */
 export function modelSchema<T>(schema: z.ZodMiniType): z.ZodMiniType<T>;
 export function modelSchema(schema: z.ZodMiniType) {
-  return z.transform((value, context) =>
-    decodedData(value, [parseValue(schema, value, context)])
-  );
+  return boundedSchema(schema, 1, true);
 }
 
 /** @public */
