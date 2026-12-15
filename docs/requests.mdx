@@ -80,7 +80,9 @@ parameters:
 
 The name identifies the declaration and never appears in the URL. Choose one media type in `content`. Form fields use [form encoding](#send-a-body). JSON and `+json` media types send a single percent-encoded JSON value. For `text/*` and `application/jsonpath`, pass a string.
 
-Do not combine a whole query with named `query` parameters, an existing query on the base URL or query credentials. The client rejects the conflict before Fetch.
+Omit an optional `query` to send the URL without a query. An empty text value or a form with no fields produces a trailing `?` if the schema allows it.
+
+Do not combine a whole query with named `query` parameters, a query on the base URL (even a trailing `?`) or query credentials. The client rejects the conflict before Fetch. Request hooks must preserve the query.
 
 ## Send a body
 
