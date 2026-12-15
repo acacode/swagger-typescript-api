@@ -79,8 +79,6 @@ impl State {
 
     action submit(self, input: Input) -> State {
         require self.outcome == Idle;
-        // Vary the API server only for structurally complete, secure flows.
-        require input.tls || input.flow in {Minimal, Advertised};
         let origin = match input.reference {
             Name | Alias => Entry,
             Relative => Retrieved,
@@ -143,7 +141,10 @@ impl State {
                 && match self.outcome {
                     Idle => false,
                     Sent => i.requirement == Clear || (i.tls && i.flow in {Minimal, Advertised}),
-                    InsecureServer => !i.tls && i.requirement != Clear && self.hooks == [],
+                    InsecureServer => !i.tls
+                    && i.requirement != Clear
+                    && i.flow in {Minimal, Advertised}
+                    && self.hooks == [],
                     Invalid(source, field) => i.requirement != Clear
                     && self.hooks == []
                     && (if source == Entry { target == [] } else { target == [source] })

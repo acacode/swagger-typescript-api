@@ -317,10 +317,7 @@ describe("OpenAPI 3.2 device authorisation", () => {
 
         const result = await compile(value);
 
-        const servers =
-          flow === "Minimal" || flow === "Advertised" ? [true, false] : [true];
-
-        for (const tls of servers) {
+        for (const tls of [true, false]) {
           const input = { reference, requirement, flow, tls };
 
           const effect =
@@ -341,7 +338,7 @@ describe("OpenAPI 3.2 device authorisation", () => {
         }
       }
 
-      await expect(checkAllTransitions("identity", trace)).resolves.toBe(264);
+      await expect(checkAllTransitions("identity", trace)).resolves.toBe(432);
     }
   );
 });
