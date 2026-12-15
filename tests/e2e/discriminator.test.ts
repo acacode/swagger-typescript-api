@@ -169,7 +169,10 @@ describe("OpenAPI 3.2 discriminator hints", () => {
 
     await expect(
       save({ body: { meow: true, secret: "overlap" } })
-    ).rejects.toThrow(TypeError);
+    ).rejects.toMatchObject({
+      message: "Invalid request body",
+      cause: { issues: [{ code: "invalid_union", errors: [] }] },
+    });
     expect(fetch).not.toHaveBeenCalled();
     await expect(save({ body: { meow: true } })).resolves.toMatchObject({
       body: { kind: "decoded", data: { id: 1, kind: "Cat" } },
@@ -361,6 +364,28 @@ components:
         ],
       });
     }
+  });
+
+  it("requires an inheriting mapping to be listed beside oneOf or anyOf", async () => {
+    const source = api({
+      Cat: object,
+      Dog: { allOf: [ref("Pet")] },
+      Pet: {
+        anyOf: [ref("Cat")],
+        discriminator: { propertyName, defaultMapping: "Dog" },
+      },
+    });
+
+    await expect(generateApi({ source })).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "INPUT_DISCRIMINATOR",
+          message:
+            "The mapped schema must be a listed oneOf or anyOf alternative.",
+        },
+      ],
+    });
   });
 
   it("distinguishes an alias from two alternatives refining the same reference", async () => {
