@@ -1,12 +1,39 @@
 import { dialectTables } from "../assets.ts" with { type: "macro" };
 import type { Section, Target } from "../assets.ts";
-import { isRecord, isString, maxSourceDepth } from "../input/values.ts";
+import {
+  isNumber,
+  isRecord,
+  isString,
+  list,
+  maxSourceDepth,
+} from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef, Parameter, Raw } from "../ir.ts";
 import { conditionalBranches } from "./predicate.ts";
 
 export const fields = (node: NodeRef): Raw =>
   isRecord(node.value) ? node.value : {};
+
+export const bound = (value: JsonValue | undefined, fallback: number) =>
+  isNumber(value) && Number.isInteger(value) && value >= 0 ? value : fallback;
+
+export const arrayBounds = (schema: Raw) => ({
+  min: bound(schema["minItems"], 0),
+  max: bound(schema["maxItems"], Infinity),
+});
+
+export function arrayPositions(graph: Graph, node: NodeRef, schema: Raw) {
+  const count = list(schema["prefixItems"]).length;
+  const { min, max: upper } = arrayBounds(schema);
+  const max = schema["items"] === false ? Math.min(upper, count) : upper;
+
+  const at = (index: number) =>
+    index < count
+      ? graph.child(node, "prefixItems", index)
+      : graph.child(node, "items");
+
+  return { at, count, min, max };
+}
 
 const {
   openapi31,

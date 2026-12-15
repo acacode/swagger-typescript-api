@@ -11,7 +11,12 @@ import {
   mediaType,
 } from "../runtime/media.ts";
 import type { FormEncodings, MultipartDescriptor } from "../runtime/types.ts";
-import { encodingDefinitions, fields, schemaLayers } from "./positions.ts";
+import {
+  arrayPositions,
+  encodingDefinitions,
+  fields,
+  schemaLayers,
+} from "./positions.ts";
 import type { Dialect, Position } from "./positions.ts";
 import { evaluateSchema } from "./predicate.ts";
 
@@ -266,31 +271,53 @@ export function supportsQueryStyle(
     return evaluateSchema(graph, schema, check) !== false;
   }
 
+  const itemChecks = new Map<string, boolean | null>();
+
   function checkField(declaration: Raw, target: NodeRef) {
     if (!byItem) {
       return check(declaration);
     }
 
-    const { type, items } = declaration;
+    const { type, const: value, enum: values } = declaration;
     const types = isString(type) ? [type] : strings(type);
     const permits = (name: string) => !types.length || types.includes(name);
     const object = permits("object");
-
-    // Each outer item must produce one value with the original field name.
-    const array =
-      style !== "deepObject" &&
-      permits("array") &&
-      (items === undefined ||
-        evaluateSchema(graph, graph.child(target, "items"), check) !== false);
+    const array = style !== "deepObject" && permits("array");
 
     if (!object && !array) {
       return false;
     }
 
-    return checkLiterals(declaration, (value) =>
-      Array.isArray(value)
-        ? array && value.every((item) => literal(item, "item"))
-        : object && literal(value, "field")
+    const { at, count, min, max } = arrayPositions(graph, target, declaration);
+
+    function fits(length: number) {
+      if (!array || length < min || length > max) {
+        return false;
+      }
+
+      // Every position after the prefix uses the same items schema.
+      const slots = Math.min(length, count + 1);
+
+      for (let index = 0; index < slots; index += 1) {
+        if (evaluateSchema(graph, at(index), check, itemChecks) === false) {
+          return false;
+        }
+      }
+
+      return true;
+    }
+
+    if (value === undefined && !Array.isArray(values)) {
+      const shortest = max === 0 ? 0 : Math.max(1, min);
+
+      return object || fits(shortest) ? null : false;
+    }
+
+    return checkLiterals(declaration, (candidate) =>
+      Array.isArray(candidate)
+        ? fits(candidate.length) &&
+          candidate.every((item) => literal(item, "item"))
+        : object && literal(candidate, "field")
     );
   }
 

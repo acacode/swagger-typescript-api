@@ -2,7 +2,7 @@ import * as z from "zod/mini";
 
 import { formEncodings } from "../dialects/encoding.ts";
 import type { Part } from "../dialects/encoding.ts";
-import { fields, schemaLayers } from "../dialects/positions.ts";
+import { arrayPositions, fields, schemaLayers } from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
 import { isRecord, isString, list, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
@@ -393,13 +393,14 @@ export function positionSchemas(graph: Graph, layers: Layer[], index: number) {
   const values: NodeRef[] = [];
 
   for (const { node, schema } of layers) {
-    if (index < list(schema["prefixItems"]).length) {
-      values.push(graph.child(node, "prefixItems", index));
-    } else if (
+    const positions = arrayPositions(graph, node, schema);
+
+    if (
+      index < positions.count ||
       schema["items"] !== undefined ||
       inferredType(schema).includes("array")
     ) {
-      values.push(graph.child(node, "items"));
+      values.push(positions.at(index));
     }
   }
 

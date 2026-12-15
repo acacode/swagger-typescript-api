@@ -46,6 +46,26 @@ function field(schema: JsonValue, encoding: JsonValue) {
   };
 }
 
+async function expectUnsupportedStyle(media: JsonValue) {
+  for (const operation of [upload(media), query(media)]) {
+    const post = { ...operation, responses: { 204: { description: "Sent" } } };
+    const source = doc({ openapi: "3.2.1", paths: { "/fields": { post } } });
+    const location = "parameters" in operation ? "parameters/0" : "requestBody";
+
+    await expect(generateApi({ source })).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "INPUT_BODY",
+          source: {
+            pointer: `/paths/~1fields/post/${location}/content/application~1x-www-form-urlencoded/encoding/tags`,
+          },
+        },
+      ],
+    });
+  }
+}
+
 async function posted(request: Request | undefined) {
   assert.instanceOf(request, Request);
   const entries = await parts(request);
@@ -308,31 +328,10 @@ describe("OpenAPI 3.2 encoding by name", () => {
     { type: ["array", "null"] },
     { type: ["string", "array"] },
   ])("checks the style of each item in $type", async ({ type }) => {
+    expect.assertions(2);
     const media = field({ type, items: text }, { style: "pipeDelimited" });
 
-    for (const operation of [upload(media), query(media)]) {
-      const result = await generateApi({
-        source: doc({
-          openapi: "3.2.1",
-          paths: {
-            "/fields": {
-              post: {
-                ...operation,
-                responses: { "204": { description: "Sent" } },
-              },
-            },
-          },
-        }),
-      });
-
-      expect(result).toMatchObject({
-        ok: false,
-        diagnostics: [{ code: "INPUT_BODY" }],
-      });
-      expect(result.diagnostics[0]?.source?.pointer).toMatch(
-        /\/encoding\/tags$/u
-      );
-    }
+    await expectUnsupportedStyle(media);
   });
 
   it("keeps compatible union branches when checking an item style", async () => {
@@ -350,6 +349,66 @@ describe("OpenAPI 3.2 encoding by name", () => {
     const parameters = await send(1, { query: { tags: [["a", "b"]] } });
 
     expect(parameters.request?.url).toBe("https://wire.test/op1?tags=a%7Cb");
+  });
+
+  it("uses only the occupied tuple positions for delimited fields", async () => {
+    const itemKind = gs.sampledFrom(["scalar", "row", "object"] as const);
+
+    const schemas = {
+      scalar: text,
+      row: list(text),
+      object: { type: "object", additionalProperties: text },
+    };
+
+    await new Hegel(async (tc) => {
+      const prefix = tc.draw(gs.arrays(itemKind, { minSize: 1, maxSize: 4 }));
+      const tail = tc.draw(itemKind);
+      const size = tc.draw(gs.integers({ minValue: 1, maxValue: 5 }));
+
+      const style = tc.draw(
+        gs.sampledFrom(["pipeDelimited", "spaceDelimited"])
+      );
+
+      const schema = {
+        type: "array",
+        minItems: size,
+        maxItems: size,
+        prefixItems: prefix.map((item) => schemas[item]),
+        items: schemas[tail],
+      };
+
+      const media = field(schema, { style, explode: false });
+
+      const occupied = [
+        ...prefix,
+        ...Array.from({ length: size }, () => tail),
+      ].slice(0, size);
+
+      if (occupied.includes("scalar")) {
+        await expectUnsupportedStyle(media);
+
+        return;
+      }
+
+      const tags = occupied.map((item, index) =>
+        item === "row" ? ["row", String(index)] : { object: String(index) }
+      );
+
+      const send = await transport("3.2.1", [upload(media), query(media)]);
+      const body = await send(0, { body: { tags } });
+      const search = await send(1, { query: { tags } });
+      const separator = style === "pipeDelimited" ? "%7C" : "%20";
+
+      const encoded = occupied
+        .map((item, index) => `tags=${item}${separator}${index}`)
+        .join("&");
+
+      await expect(body.request?.text()).resolves.toBe(encoded);
+      expect(search.request?.url).toBe(`https://wire.test/op1?${encoded}`);
+    })
+      .settings({ testCases: 48 })
+      .databaseKey("sta.named.tuple-positions")
+      .run();
   });
 
   it("preserves item boundaries across escaping and repeated keys", async () => {
