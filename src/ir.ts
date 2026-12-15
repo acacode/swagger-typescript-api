@@ -48,10 +48,10 @@ export class GenerationError extends Error {
   }
 }
 
-export interface Parameter extends ParameterDescriptor {
+export type Parameter = ParameterDescriptor & {
   schema: NodeRef;
   description?: string;
-}
+};
 
 export interface Media {
   type: string;

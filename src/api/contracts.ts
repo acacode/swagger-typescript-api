@@ -63,7 +63,7 @@ export interface OperationView {
   readonly tags: readonly string[];
   readonly parameters: readonly {
     readonly name: string;
-    readonly in: "path" | "query" | "header" | "cookie";
+    readonly in: "path" | "query" | "querystring" | "header" | "cookie";
     readonly required: boolean;
     readonly encoding?: "json";
   }[];

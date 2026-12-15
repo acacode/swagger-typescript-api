@@ -2,22 +2,28 @@ import * as z from "zod/mini";
 
 export type SecurityRequirement = Readonly<Record<string, readonly string[]>>;
 
-export interface ParameterDescriptor {
-  name: string;
-  in: "path" | "query" | "header" | "cookie";
-  required: boolean;
+type ParameterStyle = Readonly<{
   style?: string;
   explode?: boolean;
   itemStyles?: readonly string[];
   allowReserved?: boolean;
+}>;
+
+export type ParameterDescriptor = ParameterStyle & {
+  name: string;
+  required: boolean;
   encoding?: "json";
   textContent?: boolean;
-}
-
-type ParameterStyle = Pick<
-  ParameterDescriptor,
-  "style" | "explode" | "allowReserved" | "itemStyles"
->;
+} & (
+    | {
+        in: "path" | "query" | "header" | "cookie";
+        cookieStyle?: "form" | "cookie";
+      }
+    | {
+        in: "querystring";
+        content: "json" | "text" | { urlEncoded: FormEncodings };
+      }
+  );
 
 export type FormEncodings = Readonly<
   Record<string, ParameterStyle | "json" | "text">
@@ -123,7 +129,8 @@ export interface ClientOptions {
   applyCookies?: (
     url: URL,
     cookies: Readonly<Record<string, string | readonly string[]>>,
-    headers: Headers
+    headers: Headers,
+    cookieHeader?: string
   ) => void;
 }
 
@@ -165,7 +172,7 @@ export interface HttpCase<K extends string | null, S extends number, B> {
 
 interface RequestInput {
   path?: object;
-  query?: object;
+  query?: unknown;
   headers?: object;
   cookies?: object;
   body?: unknown;
@@ -1490,11 +1497,18 @@ const nonFormPair = (name: string, text: string) =>
   text === "" ? name : `${name}=${text}`;
 
 const simpleParameter = (
-  { in: location, style, explode = false }: ParameterDescriptor,
+  { in: location, style, explode = false, allowReserved }: ParameterDescriptor,
   { name, isObject, fields, escaped }: ReturnType<typeof parameterFields>
 ) => {
-  const encode = (text: string) =>
-    location === "path" && !escaped ? encodeValue(text) : text;
+  const encode = (text: string) => {
+    if (location !== "path" || escaped) {
+      return text;
+    }
+
+    return allowReserved === true
+      ? text.replaceAll(/[^!$&'()*+,;=:@%]+|%(?![\da-f]{2})/giu, encodeValue)
+      : encodeValue(text);
+  };
 
   const matrix = style === "matrix";
   const label = style === "label";
@@ -1528,7 +1542,7 @@ const namedParameters = (
   {
     in: location,
     style = "form",
-    explode = style === "form",
+    explode = style === "form" || style === "cookie",
     allowReserved = false,
   }: ParameterStyle & {
     in: ParameterDescriptor["in"] | "formData";
@@ -1650,28 +1664,46 @@ function requestParameter(
   return undefined;
 }
 
-type CookieMap = Map<string, string | string[]>;
+type CookiePair = [string, string];
 
-function appendCookie(cookies: CookieMap, key: string, value: string) {
-  const previous = cookies.get(key);
-
-  if (previous === undefined) {
-    cookies.set(key, value);
-  } else if (isString(previous)) {
-    cookies.set(key, [previous, value]);
-  } else {
-    previous.push(value);
+function cookiePair(key: string, value: string): CookiePair {
+  // RFC 6265 §4.1.1 cookie-octet excludes whitespace, quotes, comma, semicolon and backslash.
+  if (
+    !cookieName.test(key) ||
+    /[^\u0021\u0023-\u002B\u002D-\u003A\u003C-\u005B\u005D-\u007E]/u.test(value)
+  ) {
+    throw new TypeError(`Cannot encode cookie parameter ${key}`);
   }
+
+  return [key, value];
+}
+
+function encodeCookie(
+  parameter: Exclude<ParameterDescriptor, { in: "querystring" }>,
+  key: string,
+  text: string
+): CookiePair {
+  if (parameter.cookieStyle === "form") {
+    const value =
+      parameter.allowReserved === true
+        ? text.replaceAll(
+            /[^!#$&'()*+/=?:@[\]%]+|%(?![\da-f]{2})/giu,
+            encodeValue
+          )
+        : encodeValue(text);
+
+    return cookiePair(encodeValue(key), value);
+  }
+
+  return parameter.cookieStyle === "cookie"
+    ? cookiePair(key, text)
+    : [key, text];
 }
 
 // RFC 9110 §5.5 permits space and tab only inside an HTTP field value.
 const invalidHeaderValue = /^[ \t]|[ \t]$|[^\t\u0020-\u007E\u0080-\u00FF]/u;
 
-const buildRequest = (
-  base: string,
-  operation: OperationDescriptor,
-  input: RequestInput
-) => {
+function requestUrl(base: string, whole: boolean) {
   if (!/^https?:\/\//iu.test(base)) {
     throw new TypeError(
       "Provide an absolute HTTP(S) baseUrl for this operation"
@@ -1679,20 +1711,45 @@ const buildRequest = (
   }
 
   const url = new URL(base);
+
+  if (whole && url.search) {
+    throw new TypeError(
+      "Cannot combine a querystring parameter with a base URL query"
+    );
+  }
+
+  return url;
+}
+
+const buildRequest = (
+  base: string,
+  operation: OperationDescriptor,
+  input: RequestInput
+) => {
+  const querystring = operation.parameters.find((p) => p.in === "querystring");
+  const url = requestUrl(base, querystring !== undefined);
   const headers = new Headers();
-  const cookies: CookieMap = new Map();
+  const cookies: CookiePair[] = [];
+
+  const orderedCookies = operation.parameters.some(
+    (p) => p.in === "cookie" && p.cookieStyle !== undefined
+  );
+
   const query: string[] = [];
+  const queryValue = querystring ? undefined : input.query;
 
   const fields = {
     path: input.path,
     header: input.headers,
-    query: input.query,
+    query: isContainer(queryValue) ? queryValue : undefined,
     cookie: input.cookies,
   };
 
   let { path } = operation;
 
-  for (const parameter of operation.parameters) {
+  for (const parameter of operation.parameters.filter(
+    (p) => p.in !== "querystring"
+  )) {
     const { in: location, name } = parameter;
     const field = requestParameter(parameter, ownValue(fields[location], name));
 
@@ -1712,13 +1769,13 @@ const buildRequest = (
       }
 
       headers.set(name, value);
+    } else if (location === "cookie") {
+      for (const [key, text] of namedParameters(parameter, field)) {
+        cookies.push(encodeCookie(parameter, key, text));
+      }
     } else {
       for (const [key, text] of namedParameters(parameter, field)) {
-        if (location === "cookie") {
-          appendCookie(cookies, key, text);
-        } else {
-          query.push(`${encodeValue(key)}=${text}`);
-        }
+        query.push(`${encodeValue(key)}=${text}`);
       }
     }
   }
@@ -1726,7 +1783,7 @@ const buildRequest = (
   appendPath(url, path);
   appendQuery(url, query);
 
-  return { url, cookies, headers };
+  return { url, cookies, headers, orderedCookies, querystring };
 };
 
 const awaitCredentials = async (
@@ -1767,16 +1824,17 @@ const awaitCredentials = async (
 const authorizeRequest = async (
   config: ClientOptions,
   context: SecurityContext,
-  headers: Headers,
-  cookies: CookieMap,
+  { headers, querystring }: ReturnType<typeof buildRequest>,
   signal?: AbortSignal
 ) => {
   const alternatives = context.security.map((requirement) =>
     Object.keys(requirement)
   );
 
+  const authCookies = new Map<string, string>();
+
   if (!alternatives.some((names) => names.length)) {
-    return;
+    return authCookies;
   }
 
   const credentials = await awaitCredentials(
@@ -1811,19 +1869,77 @@ const authorizeRequest = async (
       }
 
       for (const [name, value] of Object.entries(scheme?.cookies ?? {})) {
-        cookies.set(name, value);
+        authCookies.set(name, value);
       }
+    }
+
+    if (querystring && query.length) {
+      throw new TypeError(
+        "Cannot combine a querystring parameter with query credentials"
+      );
     }
 
     appendQuery(context.url, query);
 
-    return;
+    return authCookies;
   }
 
   if (alternatives.every((names) => names.length)) {
     throw new TypeError(`Missing credentials for ${context.operationId}`);
   }
+
+  return authCookies;
 };
+
+function applyCookies(
+  config: ClientOptions,
+  { cookies, orderedCookies, url, headers }: ReturnType<typeof buildRequest>,
+  credentials: Map<string, string>
+) {
+  if (!cookies.length && !credentials.size) {
+    return;
+  }
+
+  if (!config.applyCookies) {
+    throw new TypeError("Provide applyCookies to send cookie parameters");
+  }
+
+  const values = new Map<string, string | string[]>();
+  const pairs: CookiePair[] = [];
+
+  for (const [name, value] of cookies) {
+    const previous = values.get(name);
+
+    if (previous === undefined) {
+      values.set(name, value);
+    } else if (isString(previous)) {
+      values.set(name, [previous, value]);
+    } else {
+      previous.push(value);
+    }
+
+    if (orderedCookies && !credentials.has(name)) {
+      pairs.push([name, value]);
+    }
+  }
+
+  for (const [name, value] of credentials) {
+    values.set(name, value);
+
+    if (orderedCookies) {
+      pairs.push(cookiePair(name, value));
+    }
+  }
+
+  const grouped = Object.fromEntries(values);
+
+  if (orderedCookies) {
+    const header = pairs.map(([key, value]) => `${key}=${value}`).join("; ");
+    config.applyCookies(url, grouped, headers, header);
+  } else {
+    config.applyCookies(url, grouped, headers);
+  }
+}
 
 export const mediaType = (type: string) =>
   type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
@@ -1854,6 +1970,7 @@ const plainText = "text/plain";
 
 // RFC 9110 §5.6.2 and §5.6.4. A quoted-pair can escape a quote or backslash.
 const token = /[\dA-Za-z!#$%&'*+.^_\u0060|~-]+/u.source;
+const cookieName = new RegExp(`^${token}$`, "u");
 const qdtext = /[\t !\u0023-\u005B\u005D-\u007E\u0080-\u00FF]/u.source;
 const quotedPair = /\\[\t\u0020-\u007E\u0080-\u00FF]/u.source;
 const quotedValue = `"(?:${qdtext}|${quotedPair})*"`;
@@ -2137,6 +2254,55 @@ function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
   }
 
   return { body: encoded.join("&"), projected };
+}
+
+function wholeQuery(
+  parameter: Extract<
+    OperationDescriptor["parameters"][number],
+    { in: "querystring" }
+  >,
+  value: RequestInput["query"]
+) {
+  const { name, required, validator, content } = parameter;
+  const label = `querystring parameter ${name}`;
+
+  if (value === undefined) {
+    if (required) {
+      throw new TypeError(`Missing ${label}`);
+    }
+
+    return "";
+  }
+
+  validateInput(validator?.safeParse(value, jsonErrors), label);
+
+  if (content === "json") {
+    return encodeValue(requestJson(value, validator, label));
+  }
+
+  if (content === "text") {
+    if (!isString(value) && !isTextScalar(value)) {
+      throw new TypeError(`Expected text for ${label}`);
+    }
+
+    return encodeValue(String(value)) || "?";
+  }
+
+  if (!isRecord(value)) {
+    throw new TypeError(`Expected a form object for ${label}`);
+  }
+
+  const { body, projected } = urlEncodedBody(
+    Object.entries(value),
+    content.urlEncoded
+  );
+
+  validateInput(
+    validator?.safeParse(Object.fromEntries(projected), jsonErrors),
+    label
+  );
+
+  return body || "?";
 }
 
 // A range, a choice of types or a non-UTF-8 charset requires raw bytes.
@@ -3600,15 +3766,22 @@ export const request = async <Result extends WireResult>(
   signal?.throwIfAborted();
   const method = operation.method.toUpperCase();
 
-  const { url, cookies, headers } = buildRequest(
+  const target = buildRequest(
     config.baseUrl ?? operation.server ?? "",
     operation,
     input
   );
 
+  const { url, headers, querystring } = target;
+
+  if (querystring) {
+    url.search = wholeQuery(querystring, input.query);
+  }
+
+  const { search } = url;
   const payload = requestBody(operation.body, input);
 
-  await authorizeRequest(
+  const credentials = await authorizeRequest(
     config,
     {
       method,
@@ -3616,18 +3789,18 @@ export const request = async <Result extends WireResult>(
       operationId: operation.operationId,
       security: operation.security,
     },
-    headers,
-    cookies,
+    target,
     signal
   );
+
   signal?.throwIfAborted();
 
-  if (cookies.size) {
-    if (!config.applyCookies) {
-      throw new TypeError("Provide applyCookies to send cookie parameters");
-    }
+  applyCookies(config, target, credentials);
 
-    config.applyCookies(url, Object.fromEntries(cookies), headers);
+  if (querystring && url.search !== search) {
+    throw new TypeError(
+      "Cannot change a querystring parameter in a request hook"
+    );
   }
 
   const contentType = "Content-Type";

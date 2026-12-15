@@ -12,6 +12,7 @@ import {
 } from "./content.ts";
 import {
   concreteParameters,
+  formEncodings,
   parameterStyle,
   supportsQueryStyle,
 } from "./encoding.ts";
@@ -137,6 +138,18 @@ function checkDeclaration(graph: Graph, node: NodeRef, report: Report) {
     );
   }
 
+  if (
+    graph.dialect.extended &&
+    location === "cookie" &&
+    data["explode"] === false
+  ) {
+    throw new GenerationError(
+      "INPUT_PARAMETER",
+      "Cookie parameters require explode to be true.",
+      graph.child(node, "explode").location
+    );
+  }
+
   if (location === "path" && required !== true) {
     report({
       code: "INPUT_PARAMETER",
@@ -189,8 +202,17 @@ function checkParameterFields(
       invalid(`Cannot use ${key} with parameter content.`);
     }
 
-    if (key === "allowReserved" && location !== "query") {
-      invalid(`${key} is only valid on query parameters.`);
+    const formCookie = location === "cookie" && data["style"] !== "cookie";
+
+    const reserved =
+      graph.dialect.extended && (location === "path" || formCookie);
+
+    if (key === "allowReserved" && location !== "query" && !reserved) {
+      invalid(
+        graph.dialect.extended
+          ? "allowReserved requires a path, query or form-style cookie parameter."
+          : `${key} is only valid on query parameters.`
+      );
     }
 
     if (key === "style") {
@@ -203,33 +225,14 @@ function checkParameterFields(
   }
 }
 
-const parameterValue = (
+const urlEncoded = "application/x-www-form-urlencoded";
+
+function parameterContent(
   graph: Graph,
   node: NodeRef,
   location: Parameter["in"]
-): Omit<Parameter, "name" | "in" | "required"> => {
-  if (graph.dialect.swagger) {
-    return { schema: schemaFor(graph, node), ...swaggerStyle(graph, node) };
-  }
-
+) {
   const data = fields(node);
-
-  if (data["schema"] !== undefined && data["content"] === undefined) {
-    checkParameterFields(graph, node, location);
-    const schema = graph.child(node, "schema");
-    const style = parameterStyle(data);
-
-    if (location === "query" && !supportsQueryStyle(graph, schema, style)) {
-      throw new GenerationError(
-        "INPUT_PARAMETER",
-        `The ${style.style} style has no defined representation for this schema and explode setting.`,
-        graph.child(node, "style").location
-      );
-    }
-
-    return { schema, ...style };
-  }
-
   const content = graph.child(node, "content");
   const [type, other] = Object.keys(fields(content));
 
@@ -241,7 +244,9 @@ const parameterValue = (
   ) {
     throw new GenerationError(
       "INPUT_PARAMETER",
-      "Use either a parameter schema or a single content media type.",
+      location === "querystring"
+        ? "A querystring parameter requires a single content media type and no schema field."
+        : "Use either a parameter schema or a single content media type.",
       node.location
     );
   }
@@ -258,11 +263,103 @@ const parameterValue = (
     );
   }
 
-  const schema = graph.child(mediaEntry(graph, source), "schema");
+  const entry = mediaEntry(graph, source);
+  const schema = graph.child(entry, "schema");
+  const mime = mediaType(type);
 
-  return isJsonMediaType(type)
-    ? { schema, encoding: "json" }
-    : { schema, textContent: true };
+  if (location === "querystring") {
+    if (mime === urlEncoded) {
+      const encoding = graph.child(entry, "encoding");
+
+      const encodings =
+        encoding.value === undefined
+          ? {}
+          : formEncodings(graph, encoding, schema);
+
+      return {
+        in: location,
+        schema,
+        content: { urlEncoded: encodings },
+      } as const;
+    }
+
+    if (isJsonMediaType(type)) {
+      return {
+        in: location,
+        schema,
+        content: "json",
+        encoding: "json",
+      } as const;
+    }
+
+    if (mime === "application/jsonpath" || mime.startsWith("text/")) {
+      return { in: location, schema, content: "text" } as const;
+    }
+
+    throw new GenerationError(
+      "INPUT_PARAMETER",
+      "Expected form, JSON or text querystring content.",
+      source.location
+    );
+  }
+
+  return {
+    in: location,
+    schema,
+    ...(graph.dialect.extended &&
+      location === "cookie" && { cookieStyle: "cookie" as const }),
+    ...(isJsonMediaType(type)
+      ? { encoding: "json" as const }
+      : { textContent: true }),
+  };
+}
+
+const parameterValue = (
+  graph: Graph,
+  node: NodeRef,
+  location: Parameter["in"]
+) => {
+  if (location === "querystring") {
+    return parameterContent(graph, node, location);
+  }
+
+  const data = fields(node);
+
+  if (graph.dialect.swagger) {
+    return {
+      in: location,
+      schema: schemaFor(graph, node),
+      ...swaggerStyle(graph, node),
+    };
+  }
+
+  if (data["schema"] !== undefined && data["content"] === undefined) {
+    checkParameterFields(graph, node, location);
+    const schema = graph.child(node, "schema");
+    const style = parameterStyle(data);
+
+    if (location === "query" && !supportsQueryStyle(graph, schema, style)) {
+      throw new GenerationError(
+        "INPUT_PARAMETER",
+        `The ${style.style} style has no defined representation for this schema and explode setting.`,
+        graph.child(node, "style").location
+      );
+    }
+
+    if (location === "cookie" && graph.dialect.extended) {
+      return {
+        in: location,
+        schema,
+        ...style,
+        cookieStyle:
+          style.style === "cookie" ? ("cookie" as const) : ("form" as const),
+      };
+    }
+
+    return { in: location, schema, ...style };
+  }
+
+  return parameterContent(graph, node, location);
 };
 
 const formBody = (
@@ -307,9 +404,7 @@ const formBody = (
     (node) => fields(node)["type"] === "file"
   );
 
-  const fallback = hasFiles
-    ? "multipart/form-data"
-    : "application/x-www-form-urlencoded";
+  const fallback = hasFiles ? "multipart/form-data" : urlEncoded;
 
   const types = mediaTypes(graph, operation, "consumes", fallback);
 
@@ -322,10 +417,7 @@ const formBody = (
     content: types.map((type) => {
       const item = media(graph, type, schema);
 
-      if (
-        arrays.length &&
-        mediaType(type) === "application/x-www-form-urlencoded"
-      ) {
+      if (arrays.length && mediaType(type) === urlEncoded) {
         item.urlEncoded = Object.fromEntries(
           arrays.map(([name, node]) => [name, swaggerStyle(graph, node)])
         );
@@ -394,6 +486,42 @@ const swaggerBody = (
 
 const ignoredHeaders = new Set(["accept", "authorization", "content-type"]);
 
+function parameterIdentity(graph: Graph, node: NodeRef) {
+  const { in: location, name } = fields(node);
+
+  if (location === "header" && isString(name)) {
+    const header = name.toLowerCase();
+
+    return !graph.dialect.swagger && ignoredHeaders.has(header)
+      ? undefined
+      : JSON.stringify([location, header]);
+  }
+
+  return JSON.stringify([location, name]);
+}
+
+function checkQueryLocations(parameters: Iterable<ReturnType<typeof follow>>) {
+  let query: "query" | "querystring" | undefined;
+
+  for (const { node } of parameters) {
+    const location = fields(node)["in"];
+
+    if (location !== "query" && location !== "querystring") {
+      continue;
+    }
+
+    if (query === "querystring" || (query && location === "querystring")) {
+      throw new GenerationError(
+        "INPUT_PARAMETER",
+        "Use either named query parameters or a single querystring parameter.",
+        node.location
+      );
+    }
+
+    query = location;
+  }
+}
+
 const merged = (
   graph: Graph,
   path: NodeRef,
@@ -414,19 +542,11 @@ const merged = (
     for (const key of Object.keys(group.value)) {
       const entry = graph.child(group, key);
       const parameter = follow(graph, entry, "parameters");
-      const { in: location, name } = fields(parameter.node);
+      const identity = parameterIdentity(graph, parameter.node);
 
-      let normalised = name;
-
-      if (location === "header" && isString(name)) {
-        normalised = name.toLowerCase();
-
-        if (!graph.dialect.swagger && ignoredHeaders.has(normalised)) {
-          continue;
-        }
+      if (identity === undefined) {
+        continue;
       }
-
-      const identity = JSON.stringify([location, normalised]);
 
       if (seen.has(identity)) {
         throw new GenerationError(
@@ -437,9 +557,24 @@ const merged = (
       }
 
       checkDeclaration(graph, parameter.node, report);
+      const overridden = result.get(identity);
+      const location = fields(parameter.node)["in"];
+
+      if (
+        overridden &&
+        graph.dialect.extended &&
+        isParameterLocation(graph, location)
+      ) {
+        parameterValue(graph, overridden.node, location);
+      }
+
       seen.add(identity);
       result.set(identity, parameter);
     }
+  }
+
+  if (graph.dialect.extended) {
+    checkQueryLocations(result.values());
   }
 
   return result.values();
@@ -479,7 +614,6 @@ export const inputs = (
     } else if (isParameterLocation(graph, location)) {
       parameters.push({
         name,
-        in: location,
         required: location === "path" || data["required"] === true,
         ...parameterValue(graph, node, location),
         ...docs,
