@@ -158,7 +158,7 @@ function transformedMethod(op: Operation, method: string, dialect: Dialect) {
     return op.wireMethod;
   }
 
-  if (dialect.operationKeys.includes(method)) {
+  if (dialect.methods.includes(method)) {
     return method.toUpperCase();
   }
 

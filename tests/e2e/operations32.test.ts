@@ -240,6 +240,35 @@ describe("OpenAPI 3.2 HTTP methods", () => {
     });
   });
 
+  it("warns about Swagger TRACE in the input but refuses to introduce it through a plugin", async () => {
+    const source = doc({
+      swagger: "2.0",
+      paths: { "/jobs": { trace: { responses } } },
+    });
+
+    const contracts = await pets({ source, client: false });
+    expect(contracts.diagnostics).toMatchObject([
+      {
+        severity: "warning",
+        code: "INPUT_LEGACY",
+        source: { pointer: "/paths/~1jobs/trace" },
+      },
+    ]);
+    expect(contents(contracts)).toContain("@request TRACE:/jobs");
+
+    const get = doc({
+      swagger: "2.0",
+      paths: { "/jobs": { get: { responses } } },
+    });
+
+    await expect(
+      generateApi({ source: get, client: false, plugins: [change("trace")] })
+    ).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [{ code: "PLUGIN_ERROR" }],
+    });
+  });
+
   it.each(["3.0.4", "3.1.2"])(
     "keeps 3.2 methods out of %s clients",
     async (version) => {
