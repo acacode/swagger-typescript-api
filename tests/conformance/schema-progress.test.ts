@@ -105,7 +105,7 @@ describe.each(schemaVersions)("OpenAPI %s recursive references", (openapi) => {
       }
 
       await Promise.all(
-        rejections.map(({ group, pointers }) =>
+        rejections.map(async ({ group, pointers }) =>
           checkCycle(openapi, group, pointers)
         )
       );
