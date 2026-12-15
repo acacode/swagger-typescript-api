@@ -15,7 +15,7 @@ import { consumerDiagnostics } from "../../consumer.ts";
 import { listen } from "../../http.ts";
 import { schemaVersions, success } from "../../support.ts";
 import { temporaryClientDirectory } from "../../temporary.ts";
-import { document } from "./helpers.ts";
+import { document, read } from "./helpers.ts";
 
 const draft = "https://json-schema.org/draft/2020-12/schema";
 const legacy = "http://json-schema.org/draft-07/schema#";
@@ -204,6 +204,86 @@ describe("Schema dialects", () => {
       values.map((value) => ModelSchema.safeParse(value).success)
     ).toStrictEqual([true, false, false]);
   });
+
+  it.each([base, dialect31.$id])(
+    "does not follow defaultMapping under %s in a 3.2 document",
+    async ($schema) => {
+      const requests: string[] = [];
+
+      const origin = await listen(({ pathname }) => {
+        requests.push(pathname);
+
+        return Response.json(text);
+      });
+
+      const discriminator = {
+        propertyName: "kind",
+        defaultMapping: "unexpected.json",
+      };
+
+      const components = {
+        schemas: {
+          Inherited: { type: "object", discriminator },
+          Explicit: {
+            $schema,
+            properties: { child: { $id: "child", discriminator } },
+          },
+        },
+      };
+
+      const value = { openapi, jsonSchemaDialect: $schema, components };
+
+      const result = await generateApi({
+        source: { kind: "document", baseUri: origin.href, value },
+      });
+
+      expect(requests).toStrictEqual([]);
+      expect(result).toMatchObject({ ok: true, diagnostics: [] });
+    }
+  );
+
+  it("follows an embedded 3.2 defaultMapping even inside a 3.1 document", async () => {
+    const field = {
+      $id: "child",
+      $schema: dialect32.$id,
+      discriminator: { propertyName: "kind", defaultMapping: "Missing" },
+    };
+
+    const schemas = { Root: { properties: { child: field } } };
+
+    const value = {
+      openapi: "3.1.2",
+      jsonSchemaDialect: draft,
+      components: { schemas },
+    };
+
+    await expect(generateApi(document(value))).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "REF_NOT_FOUND",
+          source: {
+            pointer:
+              "/components/schemas/Root/properties/child/discriminator/defaultMapping",
+          },
+        },
+      ],
+    });
+  });
+
+  it.each([
+    ["3.1.2", dialect32.$id, ["get"]],
+    ["3.2.1", dialect31.$id, ["get", "query"]],
+  ] as const)(
+    "keeps operation selection with the %s document",
+    async (version, jsonSchemaDialect, expected) => {
+      const paths = { "/": { get: {}, query: {} } };
+      const components = { schemas: { Name: text } };
+      const value = { openapi: version, jsonSchemaDialect, components, paths };
+      const { operations } = await read(document(value));
+      expect(operations.map(({ method }) => method)).toStrictEqual(expected);
+    }
+  );
 
   it("applies an embedded resource override without changing its siblings", async () => {
     const field = { type: "object", discriminator: {} };

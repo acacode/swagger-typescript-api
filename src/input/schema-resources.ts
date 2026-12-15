@@ -5,7 +5,7 @@ import {
   schemaAnchor,
   schemaDialect,
 } from "../dialects/positions.ts";
-import type { Edge, Position } from "../dialects/positions.ts";
+import type { Edge, Position, VirtualNode } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef } from "../ir.ts";
 import { dynamicGraph } from "./dynamic-graph.ts";
@@ -55,7 +55,7 @@ function effectiveDialect(
     }
   }
 
-  return "openapi";
+  return graph.dialect.schema;
 }
 
 function validIdentifier(value: JsonValue, document: boolean): value is string {
@@ -106,7 +106,7 @@ export function schemaResources(
 ) {
   const scopes = new Map<string, Resource>();
   const resources = new Map<string, Resource>();
-  const projections = new Map<string, NodeRef>();
+  const projections = new Map<string, VirtualNode>();
   const schemaNode = (node: NodeRef) => projections.get(node.id) ?? node;
 
   function scopeFor(
@@ -227,12 +227,20 @@ export function schemaResources(
           : undefined;
 
       if (
-        dialect === "json-schema" &&
+        dialect &&
+        dialect !== graph.dialect.schema &&
         fields(node)["discriminator"] !== undefined
       ) {
-        // The OAS discriminator is an annotation here. Never follow its mapping.
-        const { discriminator: _, ...value } = fields(node);
-        projections.set(node.id, { ...node, value });
+        if (dialect.discriminator === null) {
+          // The OAS discriminator is an annotation here. Never follow its mapping.
+          const { discriminator: _, ...value } = fields(node);
+          projections.set(node.id, { ...node, value });
+        } else {
+          projections.set(node.id, {
+            ...node,
+            discriminatorFields: dialect.discriminator,
+          });
+        }
       }
 
       const scope = registerPosition(current, inherited);

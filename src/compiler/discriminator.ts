@@ -1,4 +1,8 @@
-import { fields, schemaLayers } from "../dialects/positions.ts";
+import {
+  fields,
+  schemaLayers,
+  supportsDefaultMapping,
+} from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
 import { isRecord, isString, list, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
@@ -83,9 +87,7 @@ export function discriminatorBranches(graph: Graph, node: NodeRef) {
     for (const source of alternatives(graph, node)) {
       const target = resolveBranch(graph, source);
 
-      for (const branch of graph.dialect.fields.discriminator.includes(
-        "defaultMapping"
-      )
+      for (const branch of supportsDefaultMapping(graph, node)
         ? aliases(graph, target)
         : [target]) {
         branches.add(branch.id);
@@ -208,7 +210,7 @@ export function discriminatorHint(
 
   const resolve = (ref: string) => graph.resolve(node, ref, "discriminator");
 
-  if (!graph.dialect.fields.discriminator.includes("defaultMapping")) {
+  if (!supportsDefaultMapping(graph, node)) {
     if (isRecord(mapping)) {
       for (const ref of Object.values(mapping)) {
         if (isString(ref)) {
