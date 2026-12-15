@@ -61,6 +61,8 @@ Ask questions in [Discussions](https://github.com/acacode/swagger-typescript-api
 
 ## Development
 
+The [architecture guide](docs/architecture.mdx) follows `getPet` through the [generator](src/index.ts), [schema compiler](src/compiler/index.ts), [emitter](src/emit/index.ts), and [Fetch runtime](src/runtime/fetch.ts).
+
 Use [mise](https://mise.jdx.dev/) to install the versions in [mise.toml](mise.toml).
 
 ```sh
