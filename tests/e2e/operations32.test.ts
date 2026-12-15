@@ -31,7 +31,7 @@ const additional = (method: string) =>
 const change = (method: string): Plugin => ({
   apiVersion: 1,
   name: "reroute",
-  transformOperation: (operation) => ({ ...operation, method }),
+  transformOperation: () => ({ method }),
 });
 
 describe("OpenAPI 3.2 HTTP methods", () => {
@@ -128,7 +128,6 @@ describe("OpenAPI 3.2 HTTP methods", () => {
       apiVersion: 1,
       name: "relabel",
       transformOperation: (op) => ({
-        ...op,
         path: "/tasks",
         method: op.operationId === "renamed" ? "ProP-FinD" : op.method,
       }),
@@ -229,7 +228,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
     }
   );
 
-  it("keeps the spelling of additional head when an identity plugin returns its view", async () => {
+  it("keeps the spelling of additional head when a plugin retains its method", async () => {
     const source = additional("head");
     const plugins = [change("head")];
     const contracts = await pets({ source, plugins, client: false });
@@ -293,7 +292,7 @@ describe("OpenAPI 3.2 HTTP methods", () => {
             transformOperation: (op) => {
               observed.push(op.wireMethod);
 
-              return op;
+              return {};
             },
           },
         ],

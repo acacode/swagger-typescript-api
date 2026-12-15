@@ -126,7 +126,7 @@ async function compile(
     transformOperation(op) {
       seen.push(op);
 
-      return method === null ? op : { ...op, method };
+      return method === null ? {} : { method };
     },
     emitExtra({ operations }) {
       emitted.push(...operations);

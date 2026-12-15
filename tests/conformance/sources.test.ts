@@ -81,7 +81,7 @@ async function inspect(
         transformOperation(operation) {
           operations.push(operation);
 
-          return operation;
+          return {};
         },
       },
     ],

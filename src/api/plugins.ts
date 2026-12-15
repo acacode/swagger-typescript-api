@@ -9,6 +9,7 @@ import type {
   Plugin,
   SymbolView,
   OperationView,
+  OperationPatch,
   GeneratedFile,
 } from "./contracts.ts";
 import { checkPaths, generatedFiles } from "./paths.ts";
@@ -142,16 +143,15 @@ const transformedParameter = z.object(
   invalidParameter
 );
 
-const transformedOperation = z.object(
-  {
+const transformedOperation = z
+  .strictObject({
     path: z.string(invalidRoute).startsWith("/", invalidRoute),
     method: z.string(invalidRoute),
-    operationId: z.string(invalidMetadata).optional(),
+    operationId: z.string(invalidMetadata).nullable(),
     tags: z.array(z.string(invalidMetadata), invalidMetadata),
     parameters: z.array(transformedParameter, invalidView),
-  },
-  invalidRoute
-);
+  })
+  .partial();
 
 function transformedMethod(op: Operation, method: string, dialect: Dialect) {
   if (method === op.method) {
@@ -171,7 +171,7 @@ function transformedMethod(op: Operation, method: string, dialect: Dialect) {
 
 function applyTransform(
   op: Operation,
-  result: OperationView,
+  result: OperationPatch,
   dialect: Dialect
 ): Operation {
   const parsed = transformedOperation.safeParse(result);
@@ -180,18 +180,24 @@ function applyTransform(
     throw new Error(parsed.error.issues[0]?.message ?? invalidView);
   }
 
-  const next = parsed.data;
+  const {
+    operationId = op.operationId,
+    method = op.method,
+    path = op.path,
+    tags = op.tags,
+    parameters: edits = op.parameters,
+  } = parsed.data;
 
-  if (next.parameters.length !== op.parameters.length) {
+  if (edits.length !== op.parameters.length) {
     throw new Error(invalidView);
   }
 
   const { operationId: _, ...rest } = op;
 
-  const placeholders = new Set(next.path.match(/\{[^{}]*\}/gu));
+  const placeholders = new Set(path.match(/\{[^{}]*\}/gu));
 
   const parameters = op.parameters.map((param, index) => {
-    const item = next.parameters[index];
+    const item = edits[index];
 
     if (item?.in !== param.in) {
       throw new Error(invalidParameter);
@@ -225,15 +231,15 @@ function applyTransform(
 
   const updated: Operation = {
     ...rest,
-    method: next.method,
-    wireMethod: transformedMethod(op, next.method, dialect),
-    path: next.path,
-    tags: next.tags,
+    method,
+    wireMethod: transformedMethod(op, method, dialect),
+    path,
+    tags,
     parameters,
   };
 
-  if (next.operationId !== undefined) {
-    updated.operationId = next.operationId;
+  if (operationId !== undefined && operationId !== null) {
+    updated.operationId = operationId;
   }
 
   return updated;

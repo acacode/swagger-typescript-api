@@ -17,13 +17,13 @@ describe("Plugin return values", () => {
     const filter: Plugin = {
       name: "filter",
       apiVersion: 1,
-      transformOperation: (op) => (op.method === "trace" ? null : op),
+      transformOperation: (op) => (op.method === "trace" ? null : {}),
     };
 
     const trace: Plugin = {
       name: "trace",
       apiVersion: 1,
-      transformOperation: (op) => ({ ...op, method: "trace" }),
+      transformOperation: () => ({ method: "trace" }),
     };
 
     await expect(
@@ -41,6 +41,45 @@ describe("Plugin return values", () => {
         },
       ],
     });
+  });
+
+  it("rejects edits to read-only metadata even alongside an editable field", async () => {
+    const plugin: Plugin = {
+      apiVersion: 1,
+      name: "metadata",
+      // @ts-expect-error The wire method is derived from the method.
+      transformOperation: () => ({ method: "post", wireMethod: "PUT" }),
+    };
+
+    const result = await generateApi({
+      source: doc(petApi),
+      plugins: [plugin],
+    });
+
+    expect(result.ok).toBeFalsy();
+    expect(result.diagnostics[0]?.code).toBe("PLUGIN_ERROR");
+    expect(result.diagnostics[0]?.message).toContain("wireMethod");
+  });
+
+  it("retains omitted fields and clears an explicitly unset operation ID", async () => {
+    const seen: OperationView[] = [];
+    await pets({
+      plugins: [
+        {
+          apiVersion: 1,
+          name: "clear",
+          transformOperation: () => ({ operationId: null }),
+          emitExtra({ operations }) {
+            seen.push(...operations);
+
+            return [];
+          },
+        },
+      ],
+    });
+    const update = seen.find((operation) => operation.method === "put");
+    expect(update?.path).toBe("/pets/{id}");
+    expect(update).not.toHaveProperty("operationId");
   });
 
   it("keeps the plugin instance as the receiver of prototype methods", async () => {
@@ -131,7 +170,7 @@ describe("Plugin return values", () => {
         {
           name: "example",
           apiVersion: 1,
-          transformOperation: (op) => ({ ...op, [key]: value }),
+          transformOperation: () => ({ [key]: value }),
         },
       ],
     });
@@ -214,7 +253,7 @@ describe("Operation metadata", () => {
             name: "change",
             transformOperation(op) {
               if (!op.deprecated) {
-                return op;
+                return {};
               }
 
               expect(op.extensions).toStrictEqual(extensions);
@@ -224,7 +263,7 @@ describe("Operation metadata", () => {
               expect(route).not.toBe(extensions["x-route"]);
               expect(Reflect.set(op.extensions, "x-current", true)).toBeFalsy();
 
-              return { ...op, operationId: "renamed" };
+              return { operationId: "renamed" };
             },
             emitExtra({ operations }) {
               const renamed = operations.find(
