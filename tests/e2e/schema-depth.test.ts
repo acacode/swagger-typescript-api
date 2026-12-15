@@ -522,13 +522,20 @@ describe("schema depth", () => {
             (error) => error === failure
           );
           let reads = 0;
-          TreeSchema.parse({
+          const source = {
             get id() {
-              reads += 1;
-              return 1;
+              assert.equal(TreeSchema.safeParse({id: 2}).success, true);
+              return ++reads === 1 ? 1 : "invalid";
             },
-          });
-          assert.equal(reads, ${int64 ? 2 : 1});
+            extra: "kept",
+          };
+          const expected = {id: ${int64 ? "1n" : "1"}, extra: "kept"};
+          assert.deepEqual(TreeSchema.parse(source), expected);
+          assert.equal(reads, 1);
+          reads = 0;
+          const parsed = TreeSchema.parse({child: source, other: source});
+          assert.deepEqual(parsed, {child: expected, other: expected});
+          assert.equal(reads, 1);
 
           const shared = { id: 1 };
           const body = {
