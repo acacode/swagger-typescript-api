@@ -244,4 +244,53 @@ describe("reference path bounds", () => {
       })
     );
   });
+
+  it("keeps scoped nodes distinct from real property names containing internal suffixes", async () => {
+    const ref = "base#/$defs/item";
+
+    const keys = [
+      "item\0scope:0",
+      "item~scope:0",
+      "item~u0000scope:0",
+      "item\0model",
+    ];
+
+    const $defs = Object.fromEntries(
+      keys.map((key) => [key, { type: "string" }])
+    );
+
+    const schemas = {
+      Base: { $id: "base", $defs: { ...$defs, item: { type: "integer" } } },
+      Owner: { $id: "owner", $dynamicAnchor: "point", $ref: ref },
+      Trigger: { $dynamicRef: "owner#point" },
+      Literal: { $ref: "base#/$defs/item%00scope:0" },
+    };
+
+    const { graph } = await read(
+      document({ openapi, components: { schemas } })
+    );
+
+    const group = graph.child(graph.root, "components", "schemas");
+    const scoped = graph.resolve(graph.child(group, "Owner"), ref);
+
+    const physical = keys.map((key) =>
+      graph.child(group, "Base", "$defs", key)
+    );
+
+    expect(new Set([scoped, ...physical].map((node) => node.id)).size).toBe(
+      keys.length + 1
+    );
+    expect(physical.every((node) => !node.id.includes("\0"))).toBeTruthy();
+
+    const literal = graph.resolve(
+      graph.child(group, "Literal"),
+      schemas.Literal.$ref
+    );
+
+    expect(literal.location.pointer).toBe(
+      "/components/schemas/Base/$defs/item\0scope:0"
+    );
+    expect(literal.value).toStrictEqual({ type: "string" });
+    expect(scoped.value).toStrictEqual({ type: "integer" });
+  });
 });
