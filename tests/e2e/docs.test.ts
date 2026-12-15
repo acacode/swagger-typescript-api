@@ -117,6 +117,63 @@ ${schema}
     expect(JSON.parse(stdout)).toStrictEqual([true, false, false, false]);
   });
 
+  it("sends the documented whole query and reads a parsed event", async () => {
+    const requests = await page("requests");
+    const responses = await page("responses");
+
+    const query = snippet(requests, "yaml querystring").replaceAll(
+      /^/gmu,
+      "      "
+    );
+
+    const events = snippet(responses, "yaml events");
+    const cwd = await temporaryClientDirectory();
+    await writeFile(
+      join(cwd, "events.yaml"),
+      `
+openapi: 3.2.1
+info: { title: Updates, version: "1" }
+paths:
+  /updates:
+    get:
+      operationId: watch
+      tags: [updates]
+${query}
+      responses:
+        "200":
+          description: Updates
+          content:
+            text/event-stream:
+              $ref: '#/components/mediaTypes/Updates'
+${events}
+`
+    );
+
+    await runCli(cwd, "generate", "-p", "events.yaml");
+
+    const { stdout } = await runExample(
+      cwd,
+      `
+      import { createClient } from "./generated/index.ts";
+      const client = createClient({
+        baseUrl: "https://example.test",
+        fetch: async request => {
+          console.log(request.url);
+          return new Response('id: 3\\nevent: update\\ndata: {"id":1}\\n\\n', {
+            headers: { "Content-Type": "text/event-stream" },
+          });
+        },
+      });
+      ${snippet(responses, "ts watch.ts")}
+      `
+    );
+
+    expect(stdout.trim().split("\n")).toStrictEqual([
+      "https://example.test/updates?topic=red+fox",
+      '3 update {"id":1}',
+    ]);
+  });
+
   it("runs the documented multipart upload", async () => {
     const requests = await page("requests");
     const section = requests.slice(requests.indexOf("## Upload files"));
