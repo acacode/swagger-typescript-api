@@ -58,7 +58,7 @@ export interface Media {
   type: string;
   schema?: NodeRef;
   itemSchema?: NodeRef;
-  sequence?: "sse" | "jsonl" | "json-seq";
+  sequence?: "sse" | "jsonl" | "ndjson" | "json-seq";
   encoding?: NodeRef;
   multipart?: NodeRef;
   urlEncoded?: FormEncodings;

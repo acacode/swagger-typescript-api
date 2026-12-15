@@ -4,6 +4,7 @@
 // neither Long. Return covers caller termination before EOF.
 type Media =
     | Lines
+    | Ndjson
     | JsonSeq
     | Events
 
@@ -20,12 +21,16 @@ type Value =
 
 // Two appends Beta twice, resetting the event id before the last copy.
 // Return leaves the source open and stops after reading the first record.
+// EmbeddedCR and NoLF append a Beta with CR as JSON whitespace or no final LF.
+// JSON Lines accepts both. NDJSON §3.1 forbids both.
 type Tail =
     | End
     | Append(Value)
     | Two
     | Malformed
     | Cut
+    | EmbeddedCR
+    | NoLF
     | Return
 
 struct Input {
@@ -49,6 +54,8 @@ type Issue =
     | Wide(Int)
     | Syntax
     | Truncated
+    | CarriageReturn
+    | MissingLF
     | RetryOverflow
 
 struct Record {
@@ -76,6 +83,7 @@ impl State {
     action read(self, input: Input) -> State {
         require self.input == None;
         require input.first != None || input.tail in {End, Malformed, Cut};
+        require !(input.tail in {EmbeddedCR, NoLF}) || input.media in {Lines, Ndjson};
         // Keep the whole-array length and data length violations separate.
         require input.first != Some(Long) || input.tail == Append(Beta);
         require input.tail != Return
@@ -92,6 +100,7 @@ impl State {
             Append(value) => [
                 Record { value, identified: id || (input.media == Events && value == Alpha) },
             ],
+            EmbeddedCR | NoLF => [Record { value: Beta, identified: false }],
             Two => [
                 Record { value: Beta, identified: id },
                 Record { value: Beta, identified: false },
@@ -105,7 +114,10 @@ impl State {
         let failure = match input.tail {
             Append(Blank) => if check { EmptyData } else { Clear },
             Malformed => if input.media == Events { RetryOverflow } else { Syntax },
+            EmbeddedCR => if input.media == Ndjson { CarriageReturn } else { Clear },
+            NoLF => if input.media == Ndjson { MissingLF } else { Clear },
             Cut => match input.media {
+                Ndjson => MissingLF,
                 Events => Clear,
                 JsonSeq => Truncated,
                 Lines => Syntax,
@@ -143,7 +155,7 @@ impl State {
         };
         let cancelled = firstFailed
         || input.tail == Return
-        || (failure != Clear && input.tail != Cut);
+        || (failure != Clear && !(input.tail in {Cut, NoLF}));
         State { input: Some(input), body, values, issue, cancelled }
     }
 
@@ -172,7 +184,10 @@ impl State {
                 } else {
                     match i.tail {
                         Malformed => if i.media == Events { RetryOverflow } else { Syntax },
+                        EmbeddedCR => if i.media == Lines { Clear } else { CarriageReturn },
+                        NoLF => if i.media == Lines { Clear } else { MissingLF },
                         Cut => match i.media {
+                            Ndjson => MissingLF,
                             Lines => Syntax,
                             JsonSeq => Truncated,
                             Events => if complete { ShortArray } else { Clear },
@@ -221,6 +236,8 @@ impl State {
                                 i.media == Events
                                 && (id || v == Alpha)
                             ),
+                            EmbeddedCR | NoLF => n == 2
+                            && self.values[1] == Record { value: Beta, identified: false },
                             Two => n == 3
                             && self.values[1].value == Beta
                             && self.values[1].identified == id
@@ -239,7 +256,10 @@ impl State {
     fn release(self) -> Bool {
         match self.input {
             None => !self.cancelled,
-            Some(i) => self.cancelled == (i.tail in {Return, Malformed} || self.issue == EmptyData),
+            Some(i) => self.cancelled == (
+                i.tail in {Return, Malformed}
+                || self.issue in {EmptyData, CarriageReturn}
+            ),
         }
     }
 }
