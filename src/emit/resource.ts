@@ -4,7 +4,13 @@ import { fetchSource } from "../assets.ts" with { type: "macro" };
 import * as compilerApi from "../typescript.ts";
 
 const source = fetchSource();
-export const caseTypes = ["HttpCase", "Decoded", "ServerEvent"];
+
+export const caseTypes = [
+  "HttpCase",
+  "Decoded",
+  "ServerEvent",
+  "SequenceItems",
+];
 
 function extract(file: ts.SourceFile) {
   const bindings: string[] = [];

@@ -254,7 +254,7 @@ function jsonEvents(graph: Graph, root: NodeRef) {
 }
 
 const responseMedia = (graph: Graph, item: Media): Media => {
-  if (mediaType(item.type) !== "text/event-stream") {
+  if (item.sequence || mediaType(item.type) !== "text/event-stream") {
     return item;
   }
 
@@ -275,14 +275,61 @@ const responseMedia = (graph: Graph, item: Media): Media => {
   };
 };
 
+const sequenceFormats = new Map<string, Media["sequence"]>([
+  ["text/event-stream", "sse"],
+  ["application/x-ndjson", "jsonl"],
+  ["application/ndjson", "jsonl"],
+  ["application/jsonl", "jsonl"],
+  ["application/json-seq", "json-seq"],
+]);
+
+function sequenceFields(graph: Graph, entry: NodeRef, mime: string) {
+  if (!graph.dialect.extended) {
+    return {};
+  }
+
+  const sequence = mime.endsWith("+json-seq")
+    ? "json-seq"
+    : sequenceFormats.get(mime);
+
+  const itemSchema = graph.child(entry, "itemSchema");
+
+  if (
+    itemSchema.value !== undefined &&
+    !sequence &&
+    !mime.startsWith("multipart/")
+  ) {
+    throw new GenerationError(
+      "INPUT_ITEM_SCHEMA",
+      `Cannot apply itemSchema to ${mime}. Choose a supported sequential media type.`,
+      itemSchema.location
+    );
+  }
+
+  return {
+    ...(sequence && { sequence }),
+    ...(itemSchema.value !== undefined && { itemSchema }),
+  };
+}
+
 const contentOf = (graph: Graph, node: NodeRef, request = false) => {
   const content = graph.child(node, "content");
 
   return Object.keys(fields(content)).map((type) => {
     const entry = mediaEntry(graph, graph.child(content, type));
     const schema = graph.child(entry, "schema");
+    const mime = mediaType(type);
+    const stream = sequenceFields(graph, entry, mime);
 
-    if (request && mediaType(type) === "multipart/form-data") {
+    if (stream.sequence || stream.itemSchema) {
+      return {
+        type,
+        ...stream,
+        ...(schema.value !== undefined && { schema }),
+      };
+    }
+
+    if (request && mime === "multipart/form-data") {
       if (schema.value === undefined) {
         throw new GenerationError(
           "INPUT_MULTIPART",
