@@ -10,13 +10,7 @@ import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
 import { fields, schemaLayers } from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
-import {
-  isNumber,
-  isRecord,
-  isString,
-  list,
-  strings,
-} from "../input/values.ts";
+import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import { isJsonMediaType, matchingParts, mediaType } from "../runtime/fetch.ts";
@@ -24,7 +18,6 @@ import type {
   MultipartDescriptor,
   MultipartSequence,
 } from "../runtime/fetch.ts";
-import { hidden } from "./composition.ts";
 import {
   fieldLayers,
   narrowTypes,
@@ -32,8 +25,10 @@ import {
   positionSchemas,
   dynamicFields,
   formProperties,
+  formScopes,
+  responseForm,
 } from "./form-fields.ts";
-import type { FieldLayer, Layer } from "./form-fields.ts";
+import type { FieldLayer, FormScope, Layer } from "./form-fields.ts";
 import { acceptsAll, finite, literals } from "./literals.ts";
 
 interface FormWire {
@@ -349,29 +344,6 @@ function inheritedPart(
     : undefined;
 }
 
-// Form constraints that apply together can be compiled as one set of fields.
-// Keep the remaining choices separate until the caller supplies the form.
-function formScopes(graph: Graph, layers: Layer[]) {
-  const grouped = new Set<string>();
-  const scopes = [];
-
-  for (const { node, parent } of layers) {
-    if (grouped.has(node.id)) {
-      continue;
-    }
-
-    const scope = [...schemaLayers(graph, node, "unconditional")];
-
-    for (const layer of scope) {
-      grouped.add(layer.node.id);
-    }
-
-    scopes.push({ node, parent, layers: scope });
-  }
-
-  return scopes;
-}
-
 type Defaults = ReadonlyMap<string, Part>;
 
 interface FormContext {
@@ -406,155 +378,51 @@ function rememberRole(wire: FormWire, roots: NodeRef[], part: Part) {
   }
 }
 
-type Choice = ReturnType<typeof formScopes>[number];
-
-function tagValues(graph: Graph, layers: Layer[], name: string) {
-  if (!layers.some(({ schema }) => list(schema["required"]).includes(name))) {
-    return null;
-  }
-
-  let accepted: string[] | undefined;
-
-  for (const { node } of layers) {
-    const field = graph.child(node, "properties", name);
-
-    if (field.value === undefined) {
-      continue;
-    }
-
-    if (hidden(field, graph, "output")) {
-      return null;
-    }
-
-    const values = finite(graph, field)?.map(({ value }) => value);
-
-    if (values && values.every(isString)) {
-      const allowed = new Set(values);
-      accepted = accepted?.filter((value) => allowed.has(value)) ?? values;
-    }
-  }
-
-  return accepted && accepted.length ? accepted : null;
-}
-
-// A single part cannot tell us whether a field is a scalar or a singleton
-// array. Select a codec only when a required string identifies exactly one
-// alternative. The enclosing response validator still checks that branch.
-function taggedForms(graph: Graph, fixed: Choice, choices: Choice[]) {
-  const [first] = choices;
-  const parent = first?.parent;
-
-  if (!first || !parent || choices.length < 2) {
-    return null;
-  }
-
-  const singleChoice = ["oneOf", "anyOf"].some(
-    (key) =>
-      list(fields(parent)[key]).length === choices.length &&
-      choices.every(
-        ({ node }, index) => node.id === graph.child(parent, key, index).id
-      )
-  );
-
-  if (!singleChoice) {
-    return null;
-  }
-
-  const names = new Set(
-    [...fixed.layers, ...first.layers].flatMap(({ schema }) =>
-      strings(schema["required"])
-    )
-  );
-
-  for (const name of names) {
-    const used = new Set<string>();
-    const variants = [];
-
-    for (const choice of choices) {
-      const layers = [...fixed.layers, ...choice.layers];
-      const values = tagValues(graph, layers, name);
-
-      if (!values || values.some((value) => used.has(value))) {
-        break;
-      }
-
-      for (const value of values) {
-        used.add(value);
-      }
-
-      variants.push({ layers, values });
-    }
-
-    if (variants.length === choices.length) {
-      return { name, variants };
-    }
-  }
-
-  return null;
-}
-
-function responseForm(
+function untaggedResponse(
   graph: Graph,
   root: NodeRef,
   declarations: Layer[],
-  compile: (layers: Layer[]) => MultipartDescriptor
-): MultipartDescriptor {
-  const [fixed, ...choices] = formScopes(graph, declarations);
+  descriptor: MultipartDescriptor,
+  nested: boolean
+) {
+  const scopes = new Set(declarations.map(({ node }) => node.id));
 
-  if (!fixed || !choices.length) {
-    return compile(declarations);
-  }
-
-  const tag = taggedForms(graph, fixed, choices);
-
-  if (!tag) {
-    const descriptor = compile(declarations);
-    const scopes = new Set(declarations.map(({ node }) => node.id));
-
-    for (const [name, field] of Object.entries(descriptor.fields)) {
-      if (field.repeated !== true) {
-        continue;
-      }
-
-      // Could this name occur without reaching a declaration? An open
-      // alternative cannot tell a singleton array from a scalar on the wire.
-      const open = evaluateSchema(graph, root, (schema, node) => {
-        if (!scopes.has(node.id)) {
-          return null;
-        }
-
-        if (
-          schema["additionalProperties"] === false ||
-          schema["unevaluatedProperties"] === false ||
-          graph.child(node, "properties", name).value !== undefined
-        ) {
-          return false;
-        }
-
-        return null;
-      });
-
-      if (open !== false) {
-        invalid(
-          root,
-          `Nested response field ${name} may be repeated or undeclared. Use a required string tag with disjoint values.`
-        );
-      }
+  for (const [name, field] of Object.entries(descriptor.fields)) {
+    if (field.repeated !== true) {
+      continue;
     }
 
-    return descriptor;
+    // Could this name occur without reaching a declaration? An open
+    // alternative cannot tell a singleton array from a scalar on the wire.
+    const open = evaluateSchema(graph, root, (schema, node) => {
+      if (!scopes.has(node.id)) {
+        return null;
+      }
+
+      if (
+        schema["additionalProperties"] === false ||
+        schema["unevaluatedProperties"] === false ||
+        graph.child(node, "properties", name).value !== undefined
+      ) {
+        return false;
+      }
+
+      return null;
+    });
+
+    if (open !== false) {
+      invalid(
+        root,
+        `${nested ? "Nested" : "Multipart"} response field ${name} may be repeated or undeclared. Use a required string tag with disjoint values.`
+      );
+    }
   }
 
-  const alternatives = tag.variants.map(({ layers, values }) => ({
-    values,
-    form: compile(layers),
-  }));
-
-  return { fields: {}, tagged: { name: tag.name, alternatives } };
+  return descriptor;
 }
 
-function childScopes(graph: Graph, choices: Choice[]) {
-  const children = new Map<string, Choice[]>();
+function childScopes(graph: Graph, choices: FormScope[]) {
+  const children = new Map<string, FormScope[]>();
   const parents = new Map<string, Set<string>>();
   const names = new Map<string, Set<string>>();
   const pending: [string, string][] = [];
@@ -603,7 +471,7 @@ function childScopes(graph: Graph, choices: Choice[]) {
 function scopedForms(
   graph: Graph,
   root: FormContext,
-  choices: Choice[],
+  choices: FormScope[],
   scope: (
     layers: Layer[],
     wire: FormWire,
@@ -656,6 +524,22 @@ function scopedForms(
 }
 
 type Encoding = ReturnType<typeof multipartEncoding>;
+
+// A field declared only by another alternative has no schema here.
+// Its media type still applies, but its nested schema does not.
+function undeclaredPart(options: Encoding = null): Part {
+  if (options?.contentType === undefined) {
+    return { kind: "string", unrestricted: true };
+  }
+
+  const { source, contentType } = options;
+  const type = mediaType(contentType);
+
+  const kind =
+    isJsonMediaType(type) || type.startsWith("text/") ? "string" : "binary";
+
+  return encoded({ source, contentType }, { kind, unrestricted: true }, true);
+}
 
 // A rule may apply to an encoded name only for some submissions. Keep
 // unsupported combinations local to that match, including catch-all rules.
@@ -987,7 +871,11 @@ export function translateMultipart({ graph, operations }: ApiModel) {
         );
       };
 
-      const properties = formProperties(graph, layers);
+      const properties = formProperties(
+        graph,
+        layers,
+        !request && graph.dialect.extended ? encodings.keys() : []
+      );
 
       const dynamic = dynamicFields(
         graph,
@@ -1005,10 +893,13 @@ export function translateMultipart({ graph, operations }: ApiModel) {
 
       const declared = [...properties].map(([name, roots]) => {
         const context = inherited.get(name);
+        const options = encodings.get(name);
 
         return [
           name,
-          field(wire, roots, encodings.get(name), context),
+          roots.length
+            ? field(wire, roots, options, context)
+            : undeclaredPart(options),
         ] as const;
       });
 
@@ -1020,12 +911,23 @@ export function translateMultipart({ graph, operations }: ApiModel) {
     const layers = fixed?.layers ?? declarations;
     const inherited = new Map<string, Part>();
 
-    if (!request && depth > 0) {
-      const descriptor = responseForm(graph, root, declarations, (branch) =>
-        scope(branch, rootWire, inherited)
+    if (!request && graph.dialect.extended) {
+      const compile = (branch: Layer[]) => scope(branch, rootWire, inherited);
+
+      const descriptor = responseForm(graph, declarations, compile, () =>
+        untaggedResponse(
+          graph,
+          root,
+          declarations,
+          compile(declarations),
+          depth > 0
+        )
       );
 
-      return { descriptor, wire: rootWire };
+      return {
+        descriptor: { ...descriptor, repeatUnknown: true },
+        wire: rootWire,
+      };
     }
 
     const base = scope(layers, rootWire, inherited);

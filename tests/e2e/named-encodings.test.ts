@@ -392,6 +392,12 @@ async function responseClient(
   };
 }
 
+function replyPart(name: string, value: string, type?: string) {
+  const header = type === undefined ? "" : `Content-Type: ${type}\r\n`;
+
+  return `--F\r\nContent-Disposition: form-data; name="${name}"\r\n${header}\r\n${value}\r\n`;
+}
+
 describe("OpenAPI 3.2 named form responses", () => {
   it("collapses same-name fields in order and decodes each declared value once", async () => {
     const media = {
@@ -651,6 +657,73 @@ describe("OpenAPI 3.2 named form responses", () => {
     });
   });
 
+  it("keeps nested and binary encodings local to the branch declaring them", async () => {
+    const download = await responseClient(
+      {
+        schema: {
+          type: "object",
+          required: ["mode"],
+          oneOf: [
+            {
+              additionalProperties: false,
+              properties: {
+                mode: { const: "full" },
+                photo: {},
+                details: { type: "object", properties: { tags: list(text) } },
+              },
+            },
+            {
+              additionalProperties: false,
+              properties: { mode: { const: "empty" } },
+            },
+          ],
+        },
+        encoding: {
+          photo: { contentType: "image/png" },
+          details: { contentType: multipart },
+        },
+      },
+      multipart
+    );
+
+    const details = replyPart(
+      "details",
+      '--D\r\nContent-Disposition: form-data; name="tags"\r\n\r\nitem\r\n--D--\r\n',
+      `${multipart}; boundary=D`
+    );
+
+    for (const mode of ["empty", "full"]) {
+      const fields = mode === "empty" ? "" : details;
+      const wire = `${fields}${replyPart("mode", mode)}--F--\r\n`;
+
+      await expect(
+        download(wire, `${multipart}; boundary=F`)
+      ).resolves.toMatchObject({
+        body: {
+          kind: "decoded",
+          data:
+            mode === "empty" ? { mode } : { mode, details: { tags: ["item"] } },
+        },
+      });
+    }
+  });
+
+  it("keeps the legacy rejection of duplicate undeclared multipart fields", async () => {
+    const download = await responseClient(
+      { schema: { type: "object" } },
+      multipart,
+      "3.1.2"
+    );
+
+    const wire = `${replyPart("extra", "first")}${replyPart("extra", "second")}--F--\r\n`;
+    const { body } = await download(wire, `${multipart}; boundary=F`);
+    assert(body.kind === "invalid");
+    assert.instanceOf(body.cause, TypeError);
+    expect(body.cause.message).toBe(
+      "Unexpected repeated multipart field extra"
+    );
+  });
+
   it("diagnoses ambiguous field cardinality at the declaration", async () => {
     const result = await generateApi({
       source: responseSource(field({ oneOf: [text, list(text)] }, json)),
@@ -667,6 +740,181 @@ describe("OpenAPI 3.2 named form responses", () => {
           },
         },
       ],
+    });
+  });
+});
+
+const escaped = "a&+ %雪";
+const label = "k+ey";
+const many = { [label]: { enum: [escaped, "more"] }, tags: list(text) };
+
+async function namedReply(
+  type: string,
+  schema: JsonValue,
+  encoded: string[] = []
+) {
+  const encoding = Object.fromEntries(encoded.map((name) => [name, json]));
+  const read = await responseClient({ schema, encoding }, type);
+
+  return async (...entries: [string, string][]) => {
+    if (type === form) {
+      const reply = await read(new URLSearchParams(entries).toString());
+
+      return reply.body;
+    }
+
+    const wire = entries.map(([name, value]) =>
+      replyPart(
+        name,
+        value,
+        encoded.includes(name) ? "application/json" : undefined
+      )
+    );
+
+    const reply = await read(
+      `${wire.join("")}--F--\r\n`,
+      `${multipart}; boundary=F`
+    );
+
+    return reply.body;
+  };
+}
+
+describe.each([form, multipart])("OpenAPI 3.2 tagged %s responses", (type) => {
+  it("applies a late escaped tag to earlier singleton and repeated fields", async () => {
+    const read = await namedReply(type, {
+      type: "object",
+      required: [label],
+      anyOf: [
+        { properties: many },
+        { properties: { [label]: { const: "single" }, tags: text } },
+        { properties: { [label]: { const: "open" } } },
+      ],
+    });
+
+    for (const [tag, tags] of [
+      [escaped, ["one"]],
+      ["single", "one"],
+      ["open", "one"],
+    ] as const) {
+      await expect(read(["tags", "one"], [label, tag])).resolves.toStrictEqual({
+        kind: "decoded",
+        contentType: type,
+        data: { [label]: tag, tags },
+      });
+    }
+
+    for (const tag of ["more", "open"]) {
+      await expect(
+        read(["tags", "one"], [label, tag], ["tags", "two"])
+      ).resolves.toStrictEqual({
+        kind: "decoded",
+        contentType: type,
+        data: { [label]: tag, tags: ["one", "two"] },
+      });
+    }
+
+    const format = type === form ? "URL-encoded" : "multipart";
+
+    const errors: [string, [string, string][]][] = [
+      [`Missing ${format} tag ${label}`, [["tags", "one"]]],
+      [`Unknown ${format} tag ${label}`, [[label, "other"]]],
+      [
+        `Unexpected repeated ${format} field ${label}`,
+        [
+          [label, "more"],
+          [label, "single"],
+        ],
+      ],
+      [
+        `Unexpected repeated ${format} field tags`,
+        [
+          ["tags", "one"],
+          ["tags", "two"],
+          [label, "single"],
+        ],
+      ],
+    ];
+
+    for (const [message, entries] of errors) {
+      const body = await read(...entries);
+      assert(body.kind === "invalid");
+      assert.instanceOf(body.cause, TypeError);
+      expect(body.cause.message).toBe(message);
+    }
+  });
+
+  it("reads JSON tags and preserves one JSON value per undeclared occurrence", async () => {
+    const read = await namedReply(
+      type,
+      {
+        type: "object",
+        oneOf: [
+          { required: [label], properties: many },
+          { required: [label], properties: { [label]: { const: "open" } } },
+        ],
+      },
+      [label, "tags"]
+    );
+
+    const tag: [string, string] = [label, '"open"'];
+    await expect(read(["tags", "[1]"], tag)).resolves.toStrictEqual({
+      kind: "decoded",
+      contentType: type,
+      data: { [label]: "open", tags: [1] },
+    });
+    await expect(
+      read(["tags", "[1]"], ["tags", "[2]"], tag)
+    ).resolves.toStrictEqual({
+      kind: "decoded",
+      contentType: type,
+      data: { [label]: "open", tags: [[1], [2]] },
+    });
+    await expect(
+      read(["tags", '"one"'], [label, JSON.stringify(escaped)])
+    ).resolves.toStrictEqual({
+      kind: "decoded",
+      contentType: type,
+      data: { [label]: escaped, tags: ["one"] },
+    });
+    await expect(read([label, "open"])).resolves.toMatchObject({
+      kind: "invalid",
+    });
+  });
+
+  it("retains shared singleton arrays on each tagged alternative", async () => {
+    const read = await namedReply(type, {
+      type: "object",
+      required: [label],
+      oneOf: [
+        { properties: many },
+        { properties: { [label]: { const: "other" }, tags: list(text) } },
+      ],
+    });
+
+    for (const tag of ["more", "other"]) {
+      await expect(read(["tags", "one"], [label, tag])).resolves.toStrictEqual({
+        kind: "decoded",
+        contentType: type,
+        data: { [label]: tag, tags: ["one"] },
+      });
+    }
+  });
+
+  it("diagnoses singleton ambiguity under an open untagged conditional", async () => {
+    const schema = {
+      type: "object",
+      if: { required: ["x"] },
+      else: { properties: { tags: list(text) } },
+    };
+
+    const result = await generateApi({
+      source: responseSource({ schema }, type),
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      diagnostics: [{ code: type === form ? "INPUT_BODY" : "INPUT_MULTIPART" }],
     });
   });
 });
