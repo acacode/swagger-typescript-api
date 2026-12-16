@@ -134,7 +134,8 @@ function message(boundary: string, ...parts: BlobPart[]) {
 
 async function expectMultipartRequest(
   fetch: Awaited<ReturnType<typeof client>>["fetch"],
-  parts: Blob[]
+  parts: Blob[],
+  nestedTail?: Blob[]
 ) {
   expect(fetch).toHaveBeenCalledOnce();
   const [request] = fetch.mock.calls[0] ?? [];
@@ -146,9 +147,24 @@ async function expectMultipartRequest(
   )?.groups?.["boundary"];
 
   assert.isDefined(boundary);
-  await expect(request.arrayBuffer()).resolves.toStrictEqual(
-    await message(boundary, ...parts).arrayBuffer()
-  );
+  const wire = await request.arrayBuffer();
+  const expected = [...parts];
+
+  if (nestedTail) {
+    const inner = /multipart\/mixed; boundary=(?<boundary>[\w-]+)/u.exec(
+      new TextDecoder().decode(wire)
+    )?.groups?.["boundary"];
+
+    assert.isDefined(inner);
+    assert.notEqual(inner, boundary);
+    expected.push(
+      frame(`multipart/mixed; boundary=${inner}`, message(inner, ...nestedTail))
+    );
+  }
+
+  await expect(
+    message(boundary, ...expected).arrayBuffer()
+  ).resolves.toStrictEqual(wire);
 }
 
 describe("OpenAPI 3.2 ordered multipart", () => {
@@ -703,25 +719,46 @@ describe("Nested multipart messages", () => {
         `
       )
     ).resolves.toStrictEqual([]);
-    const { exchange, respond } = await client(media);
-    const image = new Blob([Uint8Array.of(0, 2, 255)], { type: "image/png" });
+
+    const { exchange, respond, fetch } =
+      await client<[bigint, Blob, [string, Blob]]>(media);
+
+    const image = new Blob([Uint8Array.of(6, 7, 8)], { type: "image/png" });
+
+    const thumbnail = new Blob([Uint8Array.of(0, 2, 255)], {
+      type: "image/png",
+    });
+
     const id = 9_007_199_254_740_993n;
+
+    const fields = [
+      frame("application/json", String(id)),
+      frame("image/png", image),
+    ];
+
     respond(
       message(
         "inner",
-        frame("application/json", String(id)),
-        frame("image/png", image),
+        ...fields,
         frame("multipart/mixed; boundary=sub", message("sub", ...pairParts))
       )
     );
-    await expect(
-      exchange({ body: [id, image, ["桜", image]] })
-    ).resolves.toMatchObject({
-      body: {
-        kind: "decoded",
-        data: [id, expect.any(Blob), ["桜", expect.any(Blob)]],
-      },
-    });
+    const reply = await exchange({ body: [id, image, ["桜", thumbnail]] });
+    await expectMultipartRequest(fetch, fields, pairParts);
+    assert(reply.body.kind === "decoded");
+    const [actualId, outer, [title, inner]] = reply.body.data;
+    expect([actualId, title]).toStrictEqual([id, "桜"]);
+
+    for (const [actual, expected] of [
+      [outer, image],
+      [inner, thumbnail],
+    ] as const) {
+      assert.instanceOf(actual, Blob);
+      expect(actual.type).toBe(expected.type);
+      await expect(actual.arrayBuffer()).resolves.toStrictEqual(
+        await expected.arrayBuffer()
+      );
+    }
   });
 
   it("rejects incompatible projections of one shared schema", async () => {
@@ -796,27 +833,7 @@ describe("Nested multipart messages", () => {
       kind: "decoded",
       data: [["hello"], ["桜", expect.any(Blob)]],
     });
-    const [request] = fetch.mock.calls[0] ?? [];
-    assert.instanceOf(request, Request);
-    const wire = await request.arrayBuffer();
-    const boundary = request.headers.get("content-type")?.split("boundary=")[1];
-
-    const inner = /multipart\/mixed; boundary=(?<boundary>[\w-]+)/u.exec(
-      new TextDecoder().decode(wire)
-    )?.groups?.["boundary"];
-
-    assert.isDefined(boundary);
-    assert.isDefined(inner);
-    assert.notEqual(inner, boundary);
-
-    const nested = frame(
-      `multipart/mixed; boundary=${inner}`,
-      message(inner, ...pairParts)
-    );
-
-    await expect(
-      message(boundary, first, nested).arrayBuffer()
-    ).resolves.toStrictEqual(wire);
+    await expectMultipartRequest(fetch, [first], pairParts);
     respond(
       message(
         "outer",
