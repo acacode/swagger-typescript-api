@@ -67,7 +67,7 @@ The [quickstart command](/#generate-the-files) produces these modules.
 | `pets.ts` | Passes the descriptor, client configuration, and call arguments to `runtime.request`. |
 | `runtime.ts` | Contains the validators and the shared code that builds a Fetch request and decodes the response. |
 
-The emitter uses the TypeScript compiler API to print declarations and descriptor objects. It selects request encoders and response readers separately in `src/emit/resource.ts`. It then includes the helpers those functions and validators depend on. The Pets client can read JSON without including a multipart reader.
+The emitter uses the TypeScript compiler API to print declarations and descriptor objects. It selects request encoders and response readers separately in `src/emit/resource.ts`. It follows TypeScript symbol references from these functions and the validators to find the helpers they use. A local variable can share a helper's name without pulling it into the client. The Pets client can read JSON without including a multipart reader.
 
 With [`--no-client`](/cli#choose-the-output), the generator emits the contracts in `index.ts` and omits the runtime and validators.
 

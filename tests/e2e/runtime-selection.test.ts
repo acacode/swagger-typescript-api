@@ -2,8 +2,10 @@ import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { loadRuntime } from "../../src/emit/resource.ts";
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
+import { withCompiler } from "../../src/typescript.ts";
 import { contents, doc, success } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { execute, runExample } from "./process.ts";
@@ -93,6 +95,48 @@ async function checkClients() {
 }
 
 describe("Generated runtime dependencies", () => {
+  it("shares the initial binding pass across concurrent generators", async () => {
+    const runtimes = await Promise.all([
+      withCompiler(loadRuntime),
+      withCompiler(loadRuntime),
+    ]);
+
+    expect(new Set(runtimes).size).toBe(1);
+  });
+
+  it("selects free references across nested scopes and shorthand properties", async () => {
+    await withCompiler(async () => {
+      const runtime = await loadRuntime();
+
+      const local = await runtime.select(
+        [],
+        `
+        function decodeTextResponse(bytes: Uint8Array) {
+          const octets = bytes;
+          return { octets, length: octets.length };
+        }
+        const local = (mediaType: string) => ({ mediaType });
+        type Tag<MultipartDescriptor> = { value: MultipartDescriptor };
+      `
+      );
+
+      expect(local).not.toContain('const octets = "application/octet-stream"');
+      expect(local).not.toContain("function decodeTextResponse(");
+      expect(local).not.toContain("const mediaType =");
+      expect(local).not.toContain("type MultipartDescriptor =");
+
+      const used = await runtime.select(
+        [],
+        `
+        const local = (octets: string) => octets;
+        const exposed = { octets };
+      `
+      );
+
+      expect(used).toContain('const octets = "application/octet-stream"');
+    });
+  });
+
   it(
     "keeps both clients executable and valid in the same strict project",
     checkClients
