@@ -12,8 +12,16 @@ import type {
   ResponseInfo,
   Media,
   Direction,
+  Parameter,
 } from "../ir.ts";
-import { mediaType, validMedia } from "../runtime/media.ts";
+import {
+  mediaType,
+  validMedia,
+  compareMedia,
+  mediaPreference,
+  mediaSpecificity,
+} from "../runtime/media.ts";
+import { bodyEncoding, parameterEncoding } from "../runtime/representations.ts";
 import * as compilerApi from "../typescript.ts";
 
 const f = compilerApi.factory;
@@ -114,6 +122,23 @@ function payload(
       ]);
   }
 
+  const ordinary = media.binary !== true && !media.multipart;
+
+  if (
+    compiler.client &&
+    ordinary &&
+    !mediaType(media.type).includes("*") &&
+    bodyEncoding(media.type) === "text"
+  ) {
+    compiler.checkText(media);
+
+    return () =>
+      f.createTypeReferenceNode("TextValue", [
+        build?.() ?? unknownType(),
+        ...(direction === "input" ? [f.createTypeReferenceNode("Blob")] : []),
+      ]);
+  }
+
   if (build) {
     return build;
   }
@@ -123,6 +148,43 @@ function payload(
   }
 
   return unknownType;
+}
+
+function parameterType(
+  compiler: SchemaCompiler,
+  parameter: Parameter,
+  hint: string
+): Deferred {
+  const build = compiler.type(parameter.schema, "input", hint);
+  const encoding = parameterEncoding(parameter);
+
+  if (!compiler.client || encoding === "json") {
+    return build;
+  }
+
+  if (encoding === "form") {
+    return () => f.createTypeReferenceNode("FormQuery", [build()]);
+  }
+
+  if (encoding === "text") {
+    const omitNull = parameter.in !== "querystring" && !parameter.required;
+    compiler.checkText(parameter, omitNull);
+
+    return () =>
+      f.createTypeReferenceNode("TextValue", [
+        build(),
+        ...(omitNull ? [f.createLiteralTypeNode(f.createNull())] : []),
+      ]);
+  }
+
+  return () =>
+    f.createTypeReferenceNode("StyledParameter", [
+      build(),
+      f.createLiteralTypeNode(
+        parameter.required ? f.createTrue() : f.createFalse()
+      ),
+      literal(encoding),
+    ]);
 }
 
 function requestContentType(type: string) {
@@ -159,10 +221,52 @@ function requestContentType(type: string) {
   );
 }
 
+// The tuple follows the same precedence as matchMedia. A stable sort keeps
+// document order when two declarations have the same specificity.
+function requestChoices(
+  variants: { type: string; build: Deferred }[],
+  description?: string
+) {
+  const choices = variants
+    .map(({ type, build }) => ({
+      ...mediaPreference(type, false),
+      type,
+      entry: f.createTupleTypeNode([literal(type), build()]),
+    }))
+    .toSorted(compareMedia);
+
+  const args: ts.TypeNode[] = [
+    f.createTypeReferenceNode("SelectedContentType"),
+    f.createTupleTypeNode(choices.map(({ entry }) => entry)),
+  ];
+
+  // Omitted JSON charset changes the order only when UTF-8 is declared.
+  // Emit indices so even large inline body types appear just once.
+  if (choices.some(({ required }) => required.get("charset") === "utf-8")) {
+    const implicit = choices
+      .map(({ type }, index) => ({ ...mediaPreference(type, true), index }))
+      .toSorted(compareMedia);
+
+    args.push(
+      f.createTupleTypeNode(
+        implicit.map(({ index }) =>
+          f.createLiteralTypeNode(f.createNumericLiteral(index))
+        )
+      )
+    );
+  }
+
+  return describe(
+    f.createTypeReferenceNode("RequestContent", args),
+    description
+  );
+}
+
 function requestType(
   compiler: SchemaCompiler,
   op: Operation,
-  hint: string
+  hint: string,
+  ranged: boolean
 ): Deferred {
   const fields: (() => ts.PropertySignatureDeclaration)[] = [];
 
@@ -179,7 +283,7 @@ function requestType(
     }
 
     const members = params.map((p) => {
-      const type = compiler.type(p.schema, "input", hint + key + p.name);
+      const type = parameterType(compiler, p, hint + key + p.name);
 
       return () => describe(prop(p.name, p.required, type()), p.description);
     });
@@ -196,7 +300,7 @@ function requestType(
   const whole = op.parameters.find((p) => p.in === "querystring");
 
   if (whole) {
-    const type = compiler.type(whole.schema, "input", `${hint}Query`);
+    const type = parameterType(compiler, whole, `${hint}Query`);
     fields.push(() =>
       describe(prop("query", whole.required, type()), whole.description)
     );
@@ -219,12 +323,14 @@ function requestType(
 
     if (variants.length > 1 || infer) {
       return () => {
-        const branches = variants.map((v) =>
-          object(
-            prop("contentType", true, requestContentType(v.type)),
-            describe(prop("body", true, v.build()), body.description)
-          )
-        );
+        const branches: ts.TypeNode[] = ranged
+          ? [requestChoices(variants, body.description)]
+          : variants.map((v) =>
+              object(
+                prop("contentType", true, requestContentType(v.type)),
+                describe(prop("body", true, v.build()), body.description)
+              )
+            );
 
         if (infer) {
           branches.push(
@@ -450,11 +556,21 @@ function operationDescriptor(
   } satisfies OperationDescriptor<RuntimeRef, RuntimeRef>;
 }
 
-const alias = (name: string, type: ts.TypeNode) =>
+const alias = (name: string, type: ts.TypeNode, ranged = false) =>
   f.createTypeAliasDeclaration(
     [f.createModifier(ts.SyntaxKind.ExportKeyword)],
     f.createIdentifier(name),
-    undefined,
+    ranged
+      ? [
+          f.createTypeParameterDeclaration(
+            undefined,
+            f.createIdentifier("SelectedContentType"),
+            f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+            undefined,
+            f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
+          ),
+        ]
+      : undefined,
     type
   );
 
@@ -464,7 +580,14 @@ export function compileOperation(
   method: string,
   hint: string
 ) {
-  const input = requestType(compiler, op, hint);
+  const choices = op.body?.content ?? [];
+
+  const ranged =
+    compiler.client &&
+    choices.length > 1 &&
+    choices.some(({ type }) => mediaSpecificity(type) < 2);
+
+  const input = requestType(compiler, op, hint, ranged);
 
   const docs = [
     op.summary,
@@ -481,6 +604,7 @@ export function compileOperation(
 
   return {
     method,
+    ranged,
     comment: `/** ${commentText(docs)} */\n`,
     descriptor: (lookup: ValidatorLookup) =>
       operationDescriptor(lookup, op, method, compiler),
@@ -500,7 +624,7 @@ export function compileOperation(
       }
 
       return [
-        describe(alias(inputName, input()), docs),
+        describe(alias(inputName, input(), ranged), docs),
         alias(resultName, f.createUnionTypeNode(cases)),
       ];
     },

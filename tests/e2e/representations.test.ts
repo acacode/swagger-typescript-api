@@ -1,0 +1,333 @@
+import { pathToFileURL } from "node:url";
+
+import { describe, expect, it, vi } from "vitest";
+
+import type { JsonValue, Raw } from "../../src/ir.ts";
+import { compileConsumer, consumerDiagnostics } from "../consumer.ts";
+import { doc, pets } from "../support.ts";
+
+const text = { type: "string" };
+const number = { type: "integer" };
+const nullable = { type: ["string", "null"] };
+const list = { type: "array", items: number };
+
+const record = {
+  type: "object",
+  required: ["name"],
+  properties: { name: text },
+};
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const done = { 204: { description: "Done" } };
+const json = "application/json";
+const plain = "text/plain";
+const form = "application/x-www-form-urlencoded";
+
+function read(operationId: string, parameter: Raw) {
+  return {
+    get: {
+      operationId,
+      tags: ["items"],
+      parameters: [{ in: "query", name: "q", required: true, ...parameter }],
+      responses: done,
+    },
+  };
+}
+
+function send(operationId: string, content: JsonValue, required = true) {
+  return {
+    post: {
+      operationId,
+      tags: ["items"],
+      requestBody: { required, content },
+      responses: done,
+    },
+  };
+}
+
+const document = (paths: Raw) =>
+  doc({
+    openapi: "3.2.1",
+    info: { title: "Representations", version: "1" },
+    components: { schemas: { RecordItem: record, Ids: list, Name: nullable } },
+    paths,
+  });
+
+const client = `
+  const sent: Request[] = [];
+  const {items} = api.createClient({
+    baseUrl: "https://example.test",
+    fetch: async request => {
+      sent.push(new Request(request));
+      return new Response(null, {status:204});
+    }
+  });
+`;
+
+async function exercise(source: ReturnType<typeof doc>, cases: string) {
+  const result = await pets({ source });
+
+  const path = await compileConsumer(
+    result,
+    `${client + cases}\nexport { sent };`
+  );
+
+  const { sent } = await vi.importActual<{ sent: Request[] }>(
+    pathToFileURL(path).href
+  );
+
+  return sent;
+}
+
+describe("Fetch representation types", () => {
+  it("keeps standalone contracts independent of Fetch and omits optional null text inputs", async () => {
+    const source = document({
+      "/ids": read("ids", { schema: ref("Ids") }),
+      "/filter": read("filter", { schema: ref("Name") }),
+      "/note": read("note", {
+        required: false,
+        content: { [plain]: { schema: nullable } },
+      }),
+    });
+
+    const standalone = await pets({ source, client: false });
+
+    await compileConsumer(
+      standalone,
+      `
+        const empty: api.IdsInput = {query:{q:[]}};
+        const nil: api.FilterInput = {query:{q:null}};
+      `
+    );
+
+    const result = await pets({ source });
+    expect(result.diagnostics).toStrictEqual([]);
+    const sent = await exercise(source, "await items.note({query:{q:null}});");
+    expect(sent.map((request) => request.url)).toStrictEqual([
+      "https://example.test/note",
+    ]);
+  });
+
+  it("keeps the original models and specialises named parameters by encoding", async () => {
+    const source = document({
+      "/query": read("query", { schema: ref("Name") }),
+      "/optional": read("optional", { schema: ref("Name"), required: false }),
+      "/ids": read("ids", { schema: ref("Ids") }),
+      "/header": read("header", { in: "header", schema: ref("Ids") }),
+      "/json": read("json", { content: { [json]: { schema: ref("Name") } } }),
+      "/array": read("array", { content: { [json]: { schema: ref("Ids") } } }),
+      "/tuple": read("tuple", {
+        schema: { type: "array", prefixItems: [text, number], items: false },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const empty: api.Ids = [];
+      const nil: api.Name = null;
+      type Required = Assert<Equal<api.QueryInput["query"]["q"],string>>;
+      type ArrayInput = Assert<Equal<api.IdsInput["query"]["q"],[number,...number[]]>>;
+      if(false) {
+        // @ts-expect-error Required fields must produce a value.
+        items.query({query:{q:nil}});
+        // @ts-expect-error A plain array might be empty.
+        items.ids({query:{q:empty}});
+        // @ts-expect-error Empty headers are omitted for empty arrays.
+        items.header({headers:{q:[]}});
+        // @ts-expect-error The first tuple element is required by the encoding.
+        items.tuple({query:{q:[]}});
+        // @ts-expect-error Keep the tuple's positional types.
+        items.tuple({query:{q:[1,"x"]}});
+      }
+      await items.ids({query:{q:[1,2]}});
+      await items.optional({query:{q:null}});
+      await items.json({query:{q:nil}});
+      await items.array({query:{q:empty}});
+      await items.tuple({query:{q:["x",2]}});
+    `
+    );
+
+    expect(sent.map((r) => new URL(r.url).search)).toStrictEqual([
+      "?q=1&q=2",
+      "",
+      "?q=null",
+      "?q=%5B%5D",
+      "?q=x&q=2",
+    ]);
+  });
+
+  it("checks text and form content and flat objects at their own use sites", async () => {
+    const typed = { schema: ref("RecordItem") };
+
+    const whole = (name: string, type: string, schema: Raw) =>
+      read(name, { in: "querystring", content: { [type]: { schema } } });
+
+    const source = document({
+      "/text": send("text", { [plain]: typed }),
+      "/param": read("xml", { content: { "application/xml": typed } }),
+      "/header": read("header", { in: "header", content: { [plain]: typed } }),
+      "/whole": whole("whole", plain, { anyOf: [text, ref("RecordItem")] }),
+      "/form": whole("form", form, { anyOf: [text, ref("RecordItem")] }),
+      "/deep": read("deep", {
+        style: "deepObject",
+        explode: true,
+        schema: {
+          type: "object",
+          properties: {
+            key: nullable,
+            child: ref("RecordItem"),
+            count: number,
+          },
+        },
+      }),
+      "/reply": {
+        get: {
+          operationId: "reply",
+          responses: {
+            200: {
+              description: "Result",
+              content: { [plain]: typed, [json]: typed },
+            },
+          },
+        },
+      },
+    });
+
+    const result = await pets({ source });
+    expect(result.diagnostics.map((d) => d.code)).toContain("INPUT_TEXT");
+
+    const sent = await exercise(
+      source,
+      `
+      const value: api.RecordItem = {name:"A"};
+      type Decoded = Extract<api.ReplyResult["body"],{kind:"decoded"}>;
+      type BadText = Assert<Equal<Extract<Decoded,{contentType:"text/plain"}>["data"],never>>;
+      type GoodJson = Assert<Equal<Extract<Decoded,{contentType:"application/json"}>["data"],api.RecordItem>>;
+      if(false) {
+        // @ts-expect-error No object encoder for text/plain.
+        items.text({body:value});
+        // @ts-expect-error Non-JSON parameters take scalar values.
+        items.xml({query:{q:value}});
+        // @ts-expect-error Text header content does not encode objects.
+        items.header({headers:{q:value}});
+        // @ts-expect-error A text query cannot represent an object.
+        items.whole({query:value});
+        // @ts-expect-error A form query needs an object.
+        items.form({query:"x"});
+        // @ts-expect-error deepObject values must be flat.
+        items.deep({query:{q:{child:value}}});
+        // @ts-expect-error Individual members cannot be null.
+        items.deep({query:{q:{key:null}}});
+      }
+      await items.whole({query:"raw"});
+      await items.form({query:value});
+      await items.deep({query:{q:{key:"x",count:1}}});
+    `
+    );
+
+    expect(sent.map((r) => new URL(r.url).search)).toStrictEqual([
+      "?raw",
+      "?name=A",
+      "?q%5Bkey%5D=x&q%5Bcount%5D=1",
+    ]);
+  });
+
+  it("preserves imported branded scalars and bounds unknown text", async () => {
+    const source = document({
+      "/brand": send("brand", {
+        "application/xml": { schema: { ...nullable, format: "xml" } },
+      }),
+      "/raw": send("raw", { [plain]: { schema: {} } }),
+    });
+
+    const result = await pets({
+      source,
+      plugins: [
+        {
+          name: "branded",
+          mapScalar: ({ format }) =>
+            format === "xml" ? { name: "XmlText", from: "domain" } : undefined,
+        },
+      ],
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      import type {XmlText} from "domain";
+      type Brand = Assert<Equal<api.BrandInput["body"],XmlText>>;
+      const raw:api.RawInput = {body:"ok"};
+      // @ts-expect-error Text content cannot serialise a JSON object.
+      const wrong:api.RawInput = {body:{name:"A"}};
+    `,
+      'declare module "domain" {export type XmlText = string & {readonly tag: "xml"}}'
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("prefers exact media, then group ranges, then global ranges at the call site", async () => {
+    const content = {
+      "*/*": { schema: { type: "boolean" } },
+      "application/*": { schema: text },
+      [json]: { schema: number },
+      "application/json;v=2": { schema: { type: "boolean" } },
+    };
+
+    const source = document({
+      "/send": send("send", content),
+      "/optional": send("optional", content, false),
+      "/charset": send("charset", {
+        "application/*": { schema: text },
+        "application/json;charset=utf-8": { schema: number },
+        "application/json;v=2": { schema: { type: "boolean" } },
+        "application/json;v=2;charset=utf-8": { schema: number },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const wrong = {contentType:"application/json", body:"oops"} as const;
+      if(false) {
+        // @ts-expect-error A group range cannot shadow a concrete schema.
+        items.send(wrong);
+        // @ts-expect-error Explicit input specialisation checks the media type.
+        const typed:api.SendInput<"application/json"> = wrong;
+        // @ts-expect-error JSON defaults to UTF-8 when charset is absent.
+        items.charset({contentType:"application/json",body:"wrong"});
+        // @ts-expect-error Implicit UTF-8 cannot outrank a direct tie.
+        items.charset({contentType:"application/json;v=2",body:3});
+        // @ts-expect-error The global range cannot shadow the group.
+        items.send({contentType:"application/report+json",body:true});
+        // @ts-expect-error The versioned type overrides plain JSON.
+        items.send({contentType:"application/json;v=2",body:2});
+        // @ts-expect-error An optional body still requires a matching type.
+        items.optional({contentType:"application/json",body:"bad"});
+      }
+      await items.send({contentType:"application/json",body:1});
+      await items.send({contentType:"application/json;v=2",body:false});
+      await items.send({contentType:"application/report+json",body:"ok"});
+      await items.send({contentType:"text/plain",body:true});
+      await items.charset({contentType:"application/json",body:42});
+      await items.charset({contentType:"application/json;v=2",body:true});
+      await items.charset({contentType:"application/json;v=2; charset=UTF-8",body:3});
+      await items.optional();
+    `
+    );
+
+    await expect(
+      Promise.all(sent.map(async (r) => await r.text()))
+    ).resolves.toStrictEqual([
+      "1",
+      "false",
+      '"ok"',
+      "true",
+      "42",
+      "true",
+      "3",
+      "",
+    ]);
+  });
+});

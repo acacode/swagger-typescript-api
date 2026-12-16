@@ -52,6 +52,8 @@ The client sends `0` and `false`. In [OpenAPI 3](https://spec.openapis.org/oas/v
 
 An empty array or an object with no defined fields produces no value when expanded using a parameter style. The client omits optional parameters in that case and rejects missing required parameters before authorisation. Supply a value at every array index. Use JSON to preserve `null` inside a collection.
 
+A required array parameter must contain at least one item. For example, the Fetch client uses `[number, ...number[]]` for a required list of IDs. Check the length of a dynamic array before calling the method. A required parameter with form-style encoding also excludes `null`. A JSON parameter can send both `[]` and `null` when its schema allows them. These rules apply where the parameter is used. A shared array model keeps its original bounds.
+
 For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes such as `%2F`. A lone `%` still becomes `%25`. With reserved expansion, escape delimiters in the data yourself. For example, use `%2C` for a literal comma in a comma-separated list.
 
 For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. Required fields reject it before sending the request. An explicit JSON encoding preserves `null` in either case.
@@ -78,7 +80,7 @@ parameters:
             topic: { type: string }
 ```
 
-The name identifies the declaration and never appears in the URL. Choose one media type in `content`. Form fields use [form encoding](#send-a-body). JSON and `+json` media types send a single percent-encoded JSON value. For `text/*` and `application/jsonpath`, pass a string.
+The name identifies the declaration and never appears in the URL. A URL-encoded whole query requires an object, and a text query requires a scalar. The generated Fetch input type keeps only compatible alternatives from a union. For a named `deepObject` parameter, use an object with flat scalar fields. Choose JSON content for nested data. Choose one media type in `content`. Form fields use [form encoding](#send-a-body). JSON and `+json` media types send a single percent-encoded JSON value. For `text/*` and `application/jsonpath`, pass a string.
 
 Omit an optional `query` to send the URL without a query. An empty text value or a form with no fields produces a trailing `?` if the schema allows it.
 
@@ -98,6 +100,8 @@ await client.pets.importPets({
 If the body is optional, omit both fields to send no body. JSON `null` is a value when the schema permits it.
 
 For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. If the range is the only choice, the client can infer the type from `Blob.type`. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects a wildcard `contentType` such as `"image/*"` or a repeated media type parameter such as two `charset` values before authorisation.
+
+When a request declares multiple media types including a wildcard, the method infers the matching body type from a literal `contentType`. An exact declaration takes precedence over a group range such as `application/*`, then `*/*`. For example, if `importPets` declares `application/json` as an integer and `application/*` as a string, pass a number for JSON. Use `ImportPetsInput<"application/json">` to check an input before calling the method. The default `ImportPetsInput` covers the entire range. A value widened to a range can lose the distinction between declarations. The runtime checks the concrete header and body before sending.
 
 For `application/x-www-form-urlencoded`, each key in `encoding` must name a property in the form schema. The result of `encoding.ids: { style: form, explode: false }` depends on the OpenAPI version.
 
@@ -119,7 +123,7 @@ A URL-encoded field has no media type header, so a list in `contentType` must co
 
 For formats such as `application/xml`, declare a string schema and supply the serialised text. The client treats unrecognised application subtypes as binary. For example, to send TOML as text, give `application/toml` a `schema: { type: string }`. The client rejects structured bodies when it has no serialiser for the media type.
 
-If an endpoint accepts both JSON and XML, use the object schema for JSON and a string schema for XML. The Fetch generator warns with `INPUT_XML` when the XML schema declares objects, arrays or `null`. It excludes those alternatives from the XML body type. If none remain, the body type is `never`. The shared model, JSON body and standalone contracts keep their declared types.
+If an endpoint accepts both JSON and XML, use the object schema for JSON and a string schema for XML. The Fetch generator warns with `INPUT_XML` for XML bodies and `INPUT_TEXT` for other textual bodies or text parameters when a declared alternative cannot be encoded. It excludes objects, arrays and `null` from scalar text bodies. A branded string from `mapScalar` retains its brand. If none remain, the body type is `never`. The shared model, JSON body and standalone contracts keep their declared types.
 
 The client encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `UTF-8`. For a raw `Blob`, supply bytes that match the declared media type.
 

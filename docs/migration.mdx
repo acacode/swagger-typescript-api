@@ -75,7 +75,9 @@ If your API uses [cookie parameters](/requests#authenticate-requests), provide `
 
 - Check required properties across `allOf` branches. The type can come from one branch and the requirement from another.
 - Remove `readOnly` fields before reusing a response as a request. A `writeOnly` value in a response makes the body invalid. The generated types use optional `never` properties for these fields in the restricted direction, so their names appear in `keyof`.
-- Check `INPUT_XML` warnings. Declare serialised XML as a string. An XML body that requires an object or array has type `never` in the Fetch client.
+- Check `INPUT_XML` and `INPUT_TEXT` warnings. Use string schemas for serialised text. The Fetch client excludes unsupported alternatives from text bodies and parameters.
+- Pass a non-empty array for a required style-encoded list. Choose JSON content if a parameter must preserve an empty array, `null` or nested objects.
+- For operations with overlapping media ranges, keep `contentType` as a literal so TypeScript can check the body against the most specific declaration.
 - For [`int64` integers](/types#why-int64-uses-bigint), change values such as `42` to `42n`. Plain integers and `int32` still use `number`. Keep dates and timestamps as strings.
 - Pass [named multipart fields](/requests#upload-files) as an object and [ordered parts](/requests#send-ordered-parts) as an array. Move files out of nested JSON objects and declare a separate file field or file array. Omit optional text values with `undefined`.
 - Install the optional [multipart response parser](/responses#read-multipart-responses) if your API declares typed multipart responses.

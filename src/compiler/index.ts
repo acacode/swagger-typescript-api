@@ -7,13 +7,14 @@ import type {
   Media,
   NodeRef,
   Options,
+  Parameter,
   Report,
 } from "../ir.ts";
 import type {
   MultipartDescriptor,
   MultipartSequence,
 } from "../runtime/types.ts";
-import { emitDeclarations, emitImports, xmlBodyType } from "./emit.ts";
+import { emitDeclarations, emitImports } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
 import type { Wire } from "./multipart.ts";
 import { bindTypes } from "./names.ts";
@@ -24,6 +25,8 @@ import { emitValidators } from "./validators.ts";
 import type { ValidationRoot } from "./validators.ts";
 
 export interface SchemaCompiler {
+  client: boolean;
+  checkText: (site: Media | Parameter, omitNull?: boolean) => void;
   multipartDescriptors: ReadonlyMap<
     Media,
     MultipartDescriptor | MultipartSequence
@@ -64,6 +67,10 @@ export const createCompiler = (
   }
 
   return {
+    client: options.client,
+    checkText: (site, omitNull) => {
+      translator.checkText(site, omitNull);
+    },
     multipartDescriptors: translator.multipart.descriptors,
     multipartHeaders: translator.multipart.headerSchemas,
     nestedForms: translator.multipart.nestedForms,
@@ -102,10 +109,6 @@ export const createCompiler = (
 
       if (translator.imports.size > 0) {
         collectImports(expr);
-      }
-
-      if (media && translator.restrictXml(node, media)) {
-        return () => xmlBodyType(types.inline(expr, direction, node));
       }
 
       return () => types.inline(expr, direction, node);

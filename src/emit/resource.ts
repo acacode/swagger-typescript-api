@@ -5,13 +5,13 @@ import { createFileSystem } from "typescript/fs";
 
 import { fetchSource } from "../assets.ts" with { type: "macro" };
 import type { RuntimeCodecs } from "../runtime/fetch.ts";
-import { mediaType } from "../runtime/media.ts";
+import { acceptsMedia } from "../runtime/media.ts";
 import type { OperationDescriptor } from "../runtime/types.ts";
 import * as compilerApi from "../typescript.ts";
 
 const source = fetchSource();
 
-export const caseTypes = [
+const caseTypes = [
   "HttpCase",
   "Decoded",
   "ParsedEvent",
@@ -19,17 +19,15 @@ export const caseTypes = [
   "SequenceItems",
 ];
 
+export const contractTypes = [
+  ...caseTypes,
+  "TextValue",
+  "FormQuery",
+  "StyledParameter",
+  "RequestContent",
+];
+
 type Operation = OperationDescriptor<unknown, unknown>;
-
-function accepts(pattern: string, concrete: string) {
-  const type = mediaType(pattern);
-
-  return (
-    type === concrete ||
-    type === `${concrete.split("/", 1)[0]}/*` ||
-    type === "*/*"
-  );
-}
 
 function selectCodecs(operations: Operation[]) {
   const requests = operations.flatMap(({ body }) => body?.media ?? []);
@@ -46,10 +44,11 @@ function selectCodecs(operations: Operation[]) {
     orderedRequest: requests.some((media) => media.ordered),
     multipartRequest: requests.some((media) => media.form),
     urlFormRequest: requests.some(({ type }) =>
-      accepts(type, "application/x-www-form-urlencoded")
+      acceptsMedia(type, "application/x-www-form-urlencoded")
     ),
     readMultipart: responses.some(
-      (media) => !media.ordered && accepts(media.type, "multipart/form-data")
+      (media) =>
+        !media.ordered && acceptsMedia(media.type, "multipart/form-data")
     ),
     decodeUrlForm: responses.some((media) => media.urlEncoded),
     readOrdered: responses.some((media) => media.ordered),
@@ -215,7 +214,11 @@ async function extract(file: ts.SourceFile) {
 
       const text = statement.getFullText(file);
       const offset = statement.getStart(file) - statement.pos;
-      const internal = name !== "request" && !publicTypes.includes(name);
+
+      const internal =
+        name !== "request" &&
+        !publicTypes.includes(name) &&
+        !contractTypes.includes(name);
 
       return {
         name,
@@ -233,7 +236,11 @@ async function extract(file: ts.SourceFile) {
   dependencies.set("codecs", new Set(["RuntimeCodecs"]));
   const bindings = [...dependencies.keys()];
 
-  async function select(operations: Operation[], validators: string) {
+  async function select(
+    operations: Operation[],
+    validators: string,
+    contracts: string[] = []
+  ) {
     const codecs = selectCodecs(operations);
 
     const { roots: used } = validators
@@ -244,7 +251,7 @@ async function extract(file: ts.SourceFile) {
       used.add("request");
     }
 
-    for (const name of [...codecs, ...publicTypes]) {
+    for (const name of [...codecs, ...publicTypes, ...contracts]) {
       used.add(name);
     }
 
