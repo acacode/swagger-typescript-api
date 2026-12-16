@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { json } from "node:stream/consumers";
 
@@ -191,6 +191,40 @@ export default defineConfig({
       readFile(join(cwd, "generated/index.ts"), "utf-8")
     ).resolves.not.toContain("UpdatePetInput");
   });
+
+  it.each([
+    "async () => null",
+    'async () => ({ path: "/changed" })',
+    'async () => { throw new Error("failed filter"); }',
+    "() => Object.create({ then() {} })",
+    "() => Object.assign(() => null, { then() {} })",
+    "() => Object.assign([], { then() {} })",
+  ])(
+    "rejects the asynchronous transform %s before writing",
+    async (transform) => {
+      const cwd = await temporaryConfigDirectory();
+      await writeFile(join(cwd, "pets.json"), JSON.stringify(petApi));
+      await writeFile(
+        join(cwd, "swagger-typescript-api.config.ts"),
+        `import { defineConfig } from "swagger-typescript-api";
+export default defineConfig({
+  plugins: [{ name: "exclude", transformOperation: ${transform} }],
+});`
+      );
+
+      const failed = run(cwd, "-p", "pets.json");
+      await expect(failed).rejects.toMatchObject({ code: 1, stdout: "" });
+      await expect(failed).rejects.toHaveProperty(
+        "stderr",
+        expect.stringMatching(
+          /\[PLUGIN_ERROR\].*exclude.*transformOperation.*updatePet.*synchronous/u
+        )
+      );
+      await expect(readdir(join(cwd, "generated"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+  );
 
   it("requires a default configuration object even when --path supplies a source", async () => {
     const cwd = await temporaryDirectory();
