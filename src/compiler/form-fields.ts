@@ -2,7 +2,12 @@ import * as z from "zod/mini";
 
 import { formEncodings } from "../dialects/encoding.ts";
 import type { Part } from "../dialects/encoding.ts";
-import { arrayPositions, fields, schemaLayers } from "../dialects/positions.ts";
+import {
+  arrayPositions,
+  fallbackKeyword,
+  fields,
+  schemaLayers,
+} from "../dialects/positions.ts";
 import { evaluateSchema } from "../dialects/predicate.ts";
 import { isRecord, isString, list, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
@@ -10,7 +15,6 @@ import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
 import { matchesPart, mediaType } from "../runtime/media.ts";
 import type { FormEncodings, MultipartDescriptor } from "../runtime/types.ts";
 import { hidden, propertyPatterns } from "./composition.ts";
-import { fallbackKeyword } from "./containers.ts";
 import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
 
 export interface Layer {

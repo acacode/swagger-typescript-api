@@ -1,8 +1,18 @@
-import { isRecord, isString } from "../input/values.ts";
+import * as z from "zod/mini";
+
+import { isRecord, isString, strings } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 
 // A null result leaves the match undecided.
 export type Predicate<T> = (value: T) => boolean | null;
+
+export const typesOf = ({ type }: Raw) =>
+  isString(type) ? [type] : strings(type);
+
+export const valueMatches = (value: JsonValue, type: string) =>
+  type === "integer"
+    ? Number.isInteger(value)
+    : z.util.getParsedType(value) === type;
 
 export function schemaPredicate<T extends JsonValue | undefined>(
   graph: Graph,
@@ -182,6 +192,43 @@ const assertionKeywords = [
   "maxLength",
   "pattern",
 ];
+
+// Test a whole JSON kind. A matching constant, range or format may still
+// reject other values of that kind, so leave it undecided.
+export function matchKind(schema: Raw, kind: string) {
+  const types = typesOf(schema);
+  const someIntegers = kind === "number" && types.includes("integer");
+
+  const matches =
+    types.includes(kind) || (kind === "integer" && types.includes("number"));
+
+  if (types.length && !matches && !someIntegers) {
+    return false;
+  }
+
+  const { const: constant, enum: values } = schema;
+
+  if (constant !== undefined && !valueMatches(constant, kind)) {
+    return false;
+  }
+
+  if (
+    Array.isArray(values) &&
+    !values.some((value) => valueMatches(value, kind))
+  ) {
+    return false;
+  }
+
+  if (
+    (!matches && someIntegers) ||
+    schema["format"] !== undefined ||
+    assertionKeywords.some((key) => key !== "type" && schema[key] !== undefined)
+  ) {
+    return null;
+  }
+
+  return true;
+}
 
 // JSON Schema Core §10.2.2. Only an adjacent if can activate a branch.
 // When its result depends on the instance, either branch may apply.

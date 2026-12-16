@@ -1,4 +1,10 @@
-import { fields, schemaLayers } from "../dialects/positions.ts";
+import {
+  fallbackKeyword,
+  fields,
+  itemsKeyword,
+  schemaLayers,
+} from "../dialects/positions.ts";
+import { evaluateSchema, matchKind, typesOf } from "../dialects/predicate.ts";
 import {
   isNumber,
   isRecord,
@@ -86,7 +92,8 @@ export function containerHint(schema: Raw) {
     return "object";
   }
 
-  return schema["items"] !== undefined || schema["prefixItems"] !== undefined
+  return schema[itemsKeyword(schema)] !== undefined ||
+    schema["prefixItems"] !== undefined
     ? "array"
     : undefined;
 }
@@ -102,6 +109,12 @@ type Position =
   | typeof matchingProperties
   | typeof otherProperties;
 
+interface ObjectKeys {
+  declared: Set<string>;
+  required: Set<string>;
+  hidden: Set<string>;
+}
+
 export interface Composition {
   key: string;
   roots: NodeRef[];
@@ -112,8 +125,8 @@ export interface Composition {
   projectKeys: boolean;
   container: "array" | "object" | "mixed" | undefined;
   declared: Set<string>;
-  required: Set<string>;
-  hidden: Set<string>;
+  keys: ObjectKeys | undefined;
+  branch: boolean;
   projections: Map<string, TypeExpr | undefined>;
   prefixLength: number;
   children: Map<Position, Composition>;
@@ -278,8 +291,10 @@ function groupProperties(
       ({ pattern, child }) => (pattern === null ? [] : [{ pattern, child }])
     );
 
-    const extra = isRecord(schema["additionalProperties"])
-      ? graph.child(node, "additionalProperties")
+    const keyword = fallbackKeyword(schema);
+
+    const extra = isRecord(schema[keyword])
+      ? graph.child(node, keyword)
       : undefined;
 
     dynamic.push(...patterns.map(({ child }) => child));
@@ -322,8 +337,10 @@ function groupItems(graph: Graph, layers: Layer[], prefix: NodeRef[][]) {
   }
 
   for (const { node, schema } of layers) {
-    if (isRecord(schema["items"])) {
-      const item = graph.child(node, "items");
+    const tail = itemsKeyword(schema);
+
+    if (isRecord(schema[tail])) {
+      const item = graph.child(node, tail);
       items.push(item);
 
       for (const group of prefix.slice(list(schema["prefixItems"]).length)) {
@@ -466,6 +483,118 @@ function* childGroups(
   yield [remainingItems, items];
 }
 
+const hasChoice = (schema: Raw) =>
+  ["anyOf", "oneOf", "if", "dependentSchemas"].some(
+    (key) => schema[key] !== undefined
+  );
+
+function* requiredBranches(
+  graph: Graph,
+  { node, schema }: Layer,
+  match: (child: NodeRef) => boolean | null
+) {
+  for (const key of ["oneOf", "anyOf"]) {
+    const [branch, ...rest] = list(schema[key]).flatMap((_, index) => {
+      const child = graph.child(node, key, index);
+
+      return match(child) === false ? [] : [child];
+    });
+
+    if (branch && !rest.length) {
+      yield branch;
+    }
+  }
+
+  if (schema["if"] === undefined) {
+    return;
+  }
+
+  const condition = graph.child(node, "if");
+  const result = match(condition);
+
+  if (result === true || schema["else"] === false) {
+    yield condition;
+
+    if (schema["then"] !== undefined) {
+      yield graph.child(node, "then");
+    }
+  } else if (
+    (result === false || schema["then"] === false) &&
+    schema["else"] !== undefined
+  ) {
+    yield graph.child(node, "else");
+  }
+}
+
+// A successful value must satisfy the sole alternative compatible with its
+// kind. Keep the original choice in the validator for errors and annotations.
+function includeRequiredBranches(graph: Graph, layers: Map<string, Layer>) {
+  const parents = [...layers.values()];
+
+  if (!parents.some(({ schema }) => hasChoice(schema))) {
+    return;
+  }
+
+  const integer = parents.some(({ schema }) => {
+    const types = typesOf(schema);
+
+    return types.includes("integer") && !types.includes("number");
+  });
+
+  const [kind, ...others] = [
+    integer ? "integer" : "number",
+    "object",
+    "array",
+  ].filter((nested) =>
+    parents.every(({ schema }) => matchKind(schema, nested) !== false)
+  );
+
+  if (kind === undefined || others.length) {
+    return;
+  }
+
+  const results = new Map<string, boolean | null>();
+  const compatible = (schema: Raw) => matchKind(schema, kind);
+
+  const match = (branch: NodeRef) =>
+    evaluateSchema(graph, branch, compatible, results);
+
+  for (const parent of layers.values()) {
+    for (const branch of requiredBranches(graph, parent, match)) {
+      for (const layer of conjuncts(graph, branch)) {
+        layers.set(layer.node.id, layer);
+      }
+    }
+  }
+}
+
+const dictionary = (schema: Raw) =>
+  isRecord(schema["patternProperties"]) ||
+  isRecord(schema[fallbackKeyword(schema)]);
+
+// A shared field may only become visible after entering a branch. Retain
+// the enclosing constraints until the branch supplies the second schema.
+function branchContext(graph: Graph, layers: Layer[]) {
+  if (!layers.some(({ schema }) => hasChoice(schema))) {
+    return "local";
+  }
+
+  const roots = layers.map(({ node }) => node);
+  let dynamic = false;
+  let exact = false;
+
+  for (const { schema } of schemaLayers(graph, roots, "projection")) {
+    dynamic ||= dictionary(schema);
+    exact ||= schema["format"] === "int64";
+
+    if (dynamic && exact) {
+      return "dictionary";
+    }
+  }
+
+  return exact && layers.length > 1 ? "container" : "local";
+}
+
 function collect(graph: Graph, layers: Layer[], direction: Direction) {
   const properties = new Map<string, NodeRef[]>();
   let prefixLength = 0;
@@ -521,6 +650,7 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
   }
 
   return {
+    deferred: branchContext(graph, layers),
     rules: {
       sharedTargets: sharedTargets(graph, layers),
       int64: int64Type(layers),
@@ -528,8 +658,7 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
       container: containerScope(graph, layers),
       declared,
       prefixLength,
-      required,
-      hidden: excluded,
+      keys: { declared, required, hidden: excluded },
     },
     groups: childGroups(
       graph,
@@ -544,7 +673,7 @@ export function sharedScope(
   graph: Graph,
   roots: NodeRef[],
   direction: Direction,
-  mode: "composition" | "sequence" = "composition"
+  mode: "composition" | "sequence" | "branch" = "composition"
 ) {
   const scopes = new Map<string, Composition>();
 
@@ -554,6 +683,8 @@ export function sharedScope(
   >();
 
   const needed = new Set<Composition>();
+  let contextual = false;
+  let dynamic = false;
 
   function project(nodes: NodeRef[], depth = 0): Composition {
     if (nodes[0]) {
@@ -576,6 +707,7 @@ export function sharedScope(
       }
     }
 
+    includeRequiredBranches(graph, layers);
     const key = JSON.stringify([...layers.keys()].toSorted());
     const known = scopes.get(key);
 
@@ -587,10 +719,15 @@ export function sharedScope(
       return known;
     }
 
-    const { rules, groups } = collect(graph, [...layers.values()], direction);
+    const { rules, groups, deferred } = collect(
+      graph,
+      [...layers.values()],
+      direction
+    );
 
     const result: Composition = {
       ...rules,
+      branch: mode === "branch",
       roots: nodes,
       literals: layers.size > 1 && hasLiterals(graph, nodes),
       key,
@@ -600,8 +737,11 @@ export function sharedScope(
 
     scopes.set(key, result);
 
-    if (
-      result.literals ||
+    if (deferred !== "local" || result.literals) {
+      contextual = true;
+      dynamic ||= deferred === "dictionary";
+      needed.add(result);
+    } else if (
       rules.int64 ||
       rules.projectKeys ||
       rules.container !== undefined
@@ -624,6 +764,13 @@ export function sharedScope(
   }
 
   const initial = project(roots);
+
+  // A pattern in a branch can overlap only some keys of a sibling.
+  // Probe the unconditional part at the enclosing value before choosing.
+  if (dynamic && roots[0]) {
+    initial.sharedInt64Root = roots[0].id;
+  }
+
   const numeric = new Set([...needed].filter((scope) => scope.int64));
 
   for (const scope of numeric) {
@@ -648,12 +795,9 @@ export function sharedScope(
     }
   }
 
-  // A literal may occur at any shared position, including a field of an item.
-  // Leave unrelated constraints to the per-item validator for local diagnostics.
-  const selected =
-    mode === "sequence" && ![...needed].some((scope) => scope.literals)
-      ? numeric
-      : needed;
+  // A literal or integer conversion may occur at any shared position. Leave
+  // unrelated constraints to the local item or branch validator.
+  const selected = mode !== "composition" && !contextual ? numeric : needed;
 
   return selected.has(initial) ? initial : undefined;
 }
@@ -667,34 +811,41 @@ export function branchScope(
     return undefined;
   }
 
-  const exact = rules?.int64 === true || int64Type([{ schema }]);
-  const roots = rules && (rules.int64 || rules.literals) ? rules.roots : [];
+  const excluded = new Set([keyword]);
+
+  if (keyword === "then" || keyword === "else") {
+    excluded.add("if");
+  }
+
+  // A branch can evaluate a property or item before the outer fallback.
+  // Literal projection accounts for those annotations per concrete value.
+  const remainder =
+    schema["unevaluatedItems"] ?? schema["unevaluatedProperties"];
+
+  if (remainder !== undefined && !hasLiterals(graph, [branch])) {
+    excluded.add("unevaluatedItems");
+    excluded.add("unevaluatedProperties");
+  }
 
   const own = Object.fromEntries(
-    Object.entries(schema).filter(
-      ([key]) =>
-        key !== keyword &&
-        !(key === "if" && (keyword === "then" || keyword === "else"))
-    )
+    Object.entries(schema).filter(([key]) => !excluded.has(key))
   );
 
-  const inherited = roots.filter((root) => root.id !== node.id);
+  const inherited = rules?.roots.filter((root) => root.id !== node.id) ?? [];
 
   if (keyword === "then" && isRecord(schema["if"])) {
     inherited.push(graph.child(node, "if"));
   }
 
-  if (
-    (!inherited.length && !Object.keys(own).length) ||
-    (!exact && !hasLiterals(graph, [branch]))
-  ) {
+  if (!inherited.length && !Object.keys(own).length) {
     return undefined;
   }
 
   return sharedScope(
     graph,
     [{ ...node, value: own }, ...inherited, branch],
-    direction
+    direction,
+    "branch"
   );
 }
 
@@ -751,17 +902,33 @@ export function composition(
   graph: Graph,
   root: NodeRef,
   schema: Raw,
-  direction: Direction
+  direction: Direction,
+  inherited?: Composition
 ): Composition | undefined {
+  if (inherited) {
+    if (!inherited.branch) {
+      return inherited;
+    }
+
+    // Alternatives share numeric representations. A required or hidden key
+    // belongs to the local conjunction that enforces it.
+    const local = composition(graph, root, schema, direction);
+
+    return { ...inherited, branch: false, keys: local?.keys };
+  }
+
   const overlap =
     schema["patternProperties"] !== undefined &&
     (schema["properties"] !== undefined || schema["required"] !== undefined);
 
-  if (
-    !overlap &&
-    !hasSiblings(graph, schema) &&
-    (!Array.isArray(schema["allOf"]) || singleReference(graph, schema))
-  ) {
+  const branching =
+    hasChoice(schema) &&
+    (schema["type"] !== undefined || containerHint(schema) !== undefined);
+
+  const grouped =
+    Array.isArray(schema["allOf"]) && !singleReference(graph, schema);
+
+  if (!overlap && !branching && !grouped && !hasSiblings(graph, schema)) {
     return undefined;
   }
 
