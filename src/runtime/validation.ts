@@ -147,6 +147,90 @@ export function multipleOf(divisor: number) {
   });
 }
 
+const hasOwnKey = <T extends object>(
+  source: T,
+  key: string
+): key is keyof T & string => Object.hasOwn(source, key);
+
+export function ownValue<T extends object, K extends string>(
+  source: T | undefined,
+  key: K
+): (K extends keyof T ? T[K] : unknown) | undefined;
+export function ownValue<T extends object>(source: T | undefined, key: string) {
+  return source && hasOwnKey(source, key) ? source[key] : undefined;
+}
+
+const accessorInputs = new WeakSet<object>();
+
+function deferredField(data: ObjectEvaluation["data"], key: string) {
+  return (
+    accessorInputs.has(data) &&
+    Object.getOwnPropertyDescriptor(data, key)?.get !== undefined
+  );
+}
+
+function emptyContainer(data: ObjectEvaluation["data"]) {
+  const array = Array.isArray(data);
+  const copy = array ? [] : {};
+
+  if (array) {
+    Reflect.set(copy, "length", data.length);
+  }
+
+  return copy;
+}
+
+function setField(
+  target: ObjectEvaluation["data"],
+  key: string,
+  value: DecodedBody["data"]
+) {
+  Object.defineProperty(target, key, {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value,
+  });
+}
+
+// Probes can inspect the same getter through several branches. Keep the
+// underlying snapshot lazy and retain the first observation on each view.
+function deferField(
+  target: ObjectEvaluation["data"],
+  key: string,
+  read: () => DecodedBody["data"]
+) {
+  accessorInputs.add(target);
+  Object.defineProperty(target, key, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      const value = read();
+      setField(target, key, value);
+
+      return value;
+    },
+  });
+}
+
+function copyFields(data: ObjectEvaluation["data"]) {
+  if (!Array.isArray(data) && !accessorInputs.has(data)) {
+    return { ...data };
+  }
+
+  const copy = emptyContainer(data);
+
+  for (const key of Object.keys(data)) {
+    if (deferredField(data, key)) {
+      deferField(copy, key, () => ownValue(data, key));
+    } else {
+      setField(copy, key, ownValue(data, key));
+    }
+  }
+
+  return copy;
+}
+
 const int64Probes = new WeakSet<object>();
 
 const isInt64Probe = (value: DecodedBody["data"]) =>
@@ -158,9 +242,10 @@ class JsonNumber {
   static token(
     value: RequestInput["body"],
     probe = false,
-    depth = 0
+    depth = 0,
+    seen?: WeakMap<object, object>
   ): RequestInput["body"] {
-    const token = JsonNumber.copy(value, probe, depth);
+    const token = JsonNumber.copy(value, probe, depth, seen);
 
     if (probe && token !== value && (Array.isArray(token) || isRecord(token))) {
       int64Probes.add(token);
@@ -172,7 +257,8 @@ class JsonNumber {
   private static copy(
     value: RequestInput["body"],
     probe: boolean,
-    depth: number
+    depth: number,
+    seen?: WeakMap<object, object>
   ): RequestInput["body"] {
     if (
       isBigInt(value) ||
@@ -181,11 +267,15 @@ class JsonNumber {
       return new JsonNumber(Number(value), String(value));
     }
 
-    if (probe && value instanceof JsonNumber && value.shared === undefined) {
+    if (
+      value instanceof JsonNumber &&
+      value.shared === undefined &&
+      (probe || isInt64Probe(value))
+    ) {
       return new JsonNumber(value.value, value.source);
     }
 
-    if (!validation.int64 || !(Array.isArray(value) || isRecord(value))) {
+    if (!validation.int64 || !isContainer(value)) {
       return value;
     }
 
@@ -193,24 +283,69 @@ class JsonNumber {
       return value;
     }
 
-    checkValidation(depth);
+    return JsonNumber.mapFields(value, probe, depth, seen ?? new WeakMap());
+  }
 
-    const items: unknown[] | undefined = Array.isArray(value)
-      ? value
-      : undefined;
+  private static mapFields(
+    value: ObjectEvaluation["data"],
+    probe: boolean,
+    depth: number,
+    copies: WeakMap<object, object>
+  ) {
+    const previous = copies.get(value);
+
+    if (previous) {
+      return previous;
+    }
+
+    checkValidation(depth);
+    // A back edge is inert until a schema actually descends into it.
+    copies.set(value, value);
+
+    const convert = (item: RequestInput["body"]) =>
+      JsonNumber.token(item, probe, depth + 1, copies);
 
     let copy: object | undefined;
 
-    for (const [key, item] of Object.entries(value)) {
-      const token = JsonNumber.token(item, probe, depth + 1);
+    for (const key of Object.keys(value)) {
+      if (deferredField(value, key)) {
+        copy ??= copyFields(value);
+        deferField(copy, key, () => convert(ownValue(value, key)));
+        continue;
+      }
+
+      const item = ownValue(value, key);
+      const token = convert(item);
 
       if (!Object.is(token, item)) {
-        copy ??= items ? [...items] : { ...value };
-        Object.defineProperty(copy, key, { value: token });
+        copy ??= copyFields(value);
+        setField(copy, key, token);
       }
     }
 
+    copies.set(value, copy ?? value);
+
     return copy ?? value;
+  }
+
+  // Overlapping patterns depend on the concrete key. Only a unique match
+  // can supply an integer conversion to the other constraints on that key.
+  static probeChoice(members: z.ZodMiniType[], value: RequestInput["body"]) {
+    let selected: { data: DecodedBody["data"] } | undefined;
+
+    for (const schema of members) {
+      const result = schema.safeParse(value, jsonErrors);
+
+      if (result.success) {
+        if (selected) {
+          return value;
+        }
+
+        selected = result;
+      }
+    }
+
+    return selected ? selected.data : value;
   }
 
   static oneOf(members: z.ZodMiniType[]) {
@@ -225,7 +360,7 @@ class JsonNumber {
 
     return z.transform((value, context) => {
       if (isInt64Probe(value)) {
-        return value;
+        return JsonNumber.probeChoice(members, value);
       }
 
       const token = JsonNumber.token(value);
@@ -256,7 +391,7 @@ class JsonNumber {
 
       const number = JsonNumber.number(value);
 
-      return isInt64Probe(value)
+      return isInt64Probe(value) && isNumber(number)
         ? number
         : parseValue(ordinary, number, context);
     });
@@ -406,19 +541,6 @@ export function stringifyJson(value: RequestInput["body"]) {
       return JSON.rawJSON(String(item));
     }
   );
-}
-
-const hasOwnKey = <T extends object>(
-  source: T,
-  key: string
-): key is keyof T & string => Object.hasOwn(source, key);
-
-export function ownValue<T extends object, K extends string>(
-  source: T | undefined,
-  key: K
-): (K extends keyof T ? T[K] : unknown) | undefined;
-export function ownValue<T extends object>(source: T | undefined, key: string) {
-  return source && hasOwnKey(source, key) ? source[key] : undefined;
 }
 
 // An annotation belongs to one successful parse, even when other branches
@@ -807,13 +929,46 @@ export function unevaluatedProperties(
   });
 }
 
-const accessorInputs = new WeakSet<object>();
+type ProjectionMode = Set<number> | "share" | "wire";
 
-// Zod strips undeclared fields. Apply only the int64 conversions it selected.
-export function decodedData(
+function projectedFields(value: DecodedBody["data"]) {
+  if (hasEvaluation(value) || hasIndices(value)) {
+    return value.data;
+  }
+
+  return isContainer(value) ? value : undefined;
+}
+
+function mergeInteger(
+  integer: bigint,
   data: DecodedBody["data"],
   projections: DecodedBody["data"][],
-  conflicts?: Set<number> | "share",
+  mode?: ProjectionMode
+) {
+  if (mode === "share") {
+    return new JsonNumber(Number(integer), String(integer), integer);
+  }
+
+  if (
+    mode instanceof Set &&
+    !(data instanceof JsonNumber && data.shared === integer)
+  ) {
+    for (const [index, projection] of projections.entries()) {
+      if (isNumber(projection)) {
+        mode.add(index);
+      }
+    }
+  }
+
+  return integer;
+}
+
+// Zod can strip undeclared fields or return a complete input unchanged.
+// Only copy a path after a validator actually changed its representation.
+function mergeData(
+  data: DecodedBody["data"],
+  projections: DecodedBody["data"][],
+  mode?: ProjectionMode,
   depth = 0
 ): DecodedBody["data"] {
   if (!validation.int64 || data instanceof Blob) {
@@ -823,81 +978,56 @@ export function decodedData(
   const integer = projections.find(isBigInt);
 
   if (integer !== undefined) {
-    if (conflicts === "share") {
-      return new JsonNumber(Number(integer), String(integer), integer);
-    }
-
-    if (conflicts && !(data instanceof JsonNumber && data.shared === integer)) {
-      for (const [index, projection] of projections.entries()) {
-        if (isNumber(projection)) {
-          conflicts.add(index);
-        }
-      }
-    }
-
-    return integer;
+    return mergeInteger(integer, data, projections, mode);
   }
 
   if (data instanceof JsonNumber) {
-    return conflicts === "share" ? data : data.value;
+    return mode === "share" ? data : data.value;
   }
 
-  if (Array.isArray(data)) {
-    checkValidation(depth);
-
-    const arrays: (DecodedBody["data"][] | undefined)[] = projections.map(
-      (projection) => {
-        if (hasIndices(projection)) {
-          return projection.data;
-        }
-
-        return Array.isArray(projection) ? projection : undefined;
-      }
-    );
-
-    return data.map((item, index) =>
-      decodedData(
-        item,
-        arrays.map((array) => array?.[index]),
-        conflicts,
-        depth + 1
-      )
-    );
+  if (!isContainer(data)) {
+    return data;
   }
 
-  if (isRecord(data)) {
-    checkValidation(depth);
+  checkValidation(depth);
+  const fields = projections.map(projectedFields);
+  let result = data;
 
-    const objects = projections.map((projection) => {
-      if (hasEvaluation(projection)) {
-        return projection.data;
+  for (const key of Object.keys(data)) {
+    const projected =
+      mode === "wire" ||
+      fields.some(
+        (field) =>
+          field !== undefined && field !== data && Object.hasOwn(field, key)
+      );
+
+    if (!projected || deferredField(data, key)) {
+      continue;
+    }
+
+    const original = ownValue(data, key);
+    const values = fields.map((field) => ownValue(field, key));
+    const converted = mergeData(original, values, mode, depth + 1);
+
+    if (!Object.is(original, converted)) {
+      if (result === data) {
+        result = copyFields(data);
       }
 
-      return isRecord(projection) ? projection : undefined;
-    });
-
-    const deferred = accessorInputs.has(data);
-
-    return Object.fromEntries(
-      Object.keys(data).map((key) => {
-        if (deferred && Object.getOwnPropertyDescriptor(data, key)?.get) {
-          return [key, undefined];
-        }
-
-        return [
-          key,
-          decodedData(
-            ownValue(data, key),
-            objects.map((object) => ownValue(object, key)),
-            conflicts,
-            depth + 1
-          ),
-        ];
-      })
-    );
+      setField(result, key, converted);
+    }
   }
 
-  return data;
+  return result;
+}
+
+// JSON revivers also visit fields absent from the schema. Unwrap every
+// remaining number token before returning a response to the caller.
+export function decodedData(
+  data: DecodedBody["data"],
+  projections: DecodedBody["data"][]
+) {
+  return mergeData(data, projections, "wire");
 }
 
 function shareRequiredInt64(schema: z.ZodMiniType) {
@@ -919,9 +1049,7 @@ function shareRequiredInt64(schema: z.ZodMiniType) {
 
       const result = schema.safeParse(probe, jsonErrors);
 
-      return result.success
-        ? decodedData(value, [result.data], "share")
-        : value;
+      return result.success ? mergeData(value, [result.data], "share") : value;
     }),
     schema
   );
@@ -934,10 +1062,8 @@ export function conditionalSchema(
   otherwise: z.ZodMiniType
 ) {
   return z.transform((value, context) => {
-    if (isInt64Probe(value)) {
-      return value;
-    }
-
+    // A condition tests the original numeric value before choosing which
+    // branch can contribute a projection, including during a dictionary probe.
     const match = condition.safeParse(JsonNumber.token(value), jsonErrors);
 
     if (!match.success) {
@@ -946,7 +1072,7 @@ export function conditionalSchema(
 
     const projections = [match.data, parseValue(then, value, context)];
 
-    return mergeEvaluations(decodedData(value, projections), projections);
+    return mergeEvaluations(mergeData(value, projections), projections);
   });
 }
 
@@ -954,24 +1080,33 @@ const acceptanceOnlyInputs = new WeakSet<object>();
 
 function copyForAcceptanceCheck(
   value: DecodedBody["data"],
-  depth = 0
+  depth = 0,
+  copies = new WeakMap<object, object>()
 ): DecodedBody["data"] {
-  if (!isContainer(value) || value instanceof Blob) {
+  if (
+    !isContainer(value) ||
+    value instanceof Blob ||
+    value instanceof JsonNumber
+  ) {
     return value;
   }
 
+  const previous = copies.get(value);
+
+  if (previous) {
+    return previous;
+  }
+
   checkValidation(depth);
-
-  const copy = Array.isArray(value)
-    ? value.map((item) => copyForAcceptanceCheck(item, depth + 1))
-    : Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [
-          key,
-          copyForAcceptanceCheck(item, depth + 1),
-        ])
-      );
-
+  const copy = emptyContainer(value);
+  copies.set(value, copy);
   acceptanceOnlyInputs.add(copy);
+
+  for (const key of Object.keys(value)) {
+    deferField(copy, key, () =>
+      copyForAcceptanceCheck(ownValue(value, key), depth + 1, copies)
+    );
+  }
 
   return copy;
 }
@@ -1001,7 +1136,7 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
 
   return z.transform((value, context) => {
     if (isInt64Probe(value)) {
-      return value;
+      return JsonNumber.probeChoice(members, value);
     }
 
     const match = parseValue(choices, value, context);
@@ -1041,7 +1176,7 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
     }
 
     const conflicts = new Set<number>();
-    const merged = decodedData(value, projections, conflicts);
+    const merged = mergeData(value, projections, conflicts);
 
     const mergedMatchesAnyBranch =
       conflicts.size < projections.length ||
@@ -1051,10 +1186,7 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       return mergeEvaluations(merged, projections);
     }
 
-    const first = mergeEvaluations(
-      decodedData(value, [match.data]),
-      projections
-    );
+    const first = mergeEvaluations(mergeData(value, [match.data]), projections);
 
     if (isContainer(first)) {
       rejectedMergeByFirstMatch.set(first, merged);
@@ -1070,6 +1202,10 @@ function restoreNumberAtIssuePath(
   issue: z.core.$ZodIssue,
   path = issue.path
 ): DecodedBody["data"] {
+  if (Object.is(merged, value)) {
+    return merged;
+  }
+
   const [key, ...rest] = path;
 
   if (key === undefined) {
@@ -1226,45 +1362,20 @@ function modelSnapshot(
     checkInputFields(keys.length);
     snapshotFields += keys.length;
 
-    const array = Array.isArray(source);
-    const copy = array ? [] : {};
-
-    if (array) {
-      Reflect.set(copy, "length", source.length);
-    }
-
+    const copy = emptyContainer(source);
     copies.set(source, copy);
-
-    function set(key: string, item: DecodedBody["data"]) {
-      Object.defineProperty(copy, key, {
-        configurable: true,
-        enumerable: true,
-        writable: true,
-        value: item,
-      });
-    }
 
     for (const key of keys) {
       const field: { value?: unknown } | undefined =
         Object.getOwnPropertyDescriptor(source, key);
 
       if (field && "value" in field) {
-        set(key, read(field.value, depth + 1));
+        setField(copy, key, read(field.value, depth + 1));
         continue;
       }
 
-      accessorInputs.add(copy);
       accessors.push([copy, key]);
-      Object.defineProperty(copy, key, {
-        configurable: true,
-        enumerable: true,
-        get() {
-          const item = read(ownValue(source, key), depth + 1);
-          set(key, item);
-
-          return item;
-        },
-      });
+      deferField(copy, key, () => read(ownValue(source, key), depth + 1));
     }
 
     return copy;
@@ -1293,7 +1404,7 @@ function parseModel(
     }
   }
 
-  return decodedData(input, [parsed]);
+  return mergeData(input, [parsed]);
 }
 
 /** @public */
@@ -1412,7 +1523,7 @@ export function allOfSchema(...schemas: z.ZodMiniType[]) {
         ? new Set<number>()
         : undefined;
 
-    let merged = decodedData(value, projections, conflicts);
+    let merged = mergeData(value, projections, conflicts);
 
     if (!conflicts || conflicts.size === 0) {
       return mergeEvaluations(merged, projections);
@@ -1434,7 +1545,7 @@ export function allOfSchema(...schemas: z.ZodMiniType[]) {
       .filter(isContainer);
 
     if (alternatives.length) {
-      const combined = decodedData(value, [merged, ...alternatives]);
+      const combined = mergeData(value, [merged, ...alternatives]);
 
       for (const issue of issues) {
         restoreNumberAtIssuePath(combined, value, issue);
@@ -1550,7 +1661,7 @@ export function patternProperties(
       return z.NEVER;
     }
 
-    for (const [key, item] of Object.entries(value)) {
+    for (const key of Object.keys(value)) {
       if (Object.hasOwn(parsed, key)) {
         continue;
       }
@@ -1566,7 +1677,7 @@ export function patternProperties(
 
       if (check) {
         Object.defineProperty(parsed, key, {
-          value: parseValue(check, item, context, key),
+          value: parseValue(check, ownValue(value, key), context, key),
           enumerable: true,
         });
       }

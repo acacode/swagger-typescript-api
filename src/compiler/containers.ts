@@ -1,8 +1,14 @@
-import { arrayBounds, arrayPositions, bound } from "../dialects/positions.ts";
+import {
+  arrayBounds,
+  arrayPositions,
+  bound,
+  fallbackKeyword,
+} from "../dialects/positions.ts";
 import { isRecord, isString, strings } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import {
+  branchScope,
   hidden,
   matchingProperties,
   otherProperties,
@@ -55,7 +61,14 @@ export const arrayType = ({
   translate,
   warn,
 }: TranslationContext): TypeExpr => {
-  const { at, count, min, max: upper } = arrayPositions(graph, node, schema);
+  const {
+    at,
+    count,
+    min,
+    max: upper,
+    tail,
+  } = arrayPositions(graph, node, schema);
+
   let max = upper;
 
   if (min > max) {
@@ -64,7 +77,7 @@ export const arrayType = ({
 
   const prefix: TypeExpr[] = [];
 
-  const slots = isRecord(schema["items"]) && rules ? rules.prefixLength : count;
+  const slots = isRecord(schema[tail]) && rules ? rules.prefixLength : count;
 
   for (let index = 0; index < slots && index < max; index += 1) {
     const element = translate(
@@ -84,7 +97,7 @@ export const arrayType = ({
   const item =
     max > prefix.length
       ? translate(
-          graph.child(node, "items"),
+          graph.child(node, tail),
           "Item",
           rules?.children.get(remainingItems)
         )
@@ -102,7 +115,7 @@ export const arrayType = ({
     kind: "array",
     prefix,
     item,
-    ...(schema["items"] !== undefined && { itemsDeclared: true }),
+    ...(schema[tail] !== undefined && { itemsDeclared: true }),
     min,
     ...(max !== Infinity && { max }),
   };
@@ -229,25 +242,6 @@ function compilePatterns({
   return { patterns, matches, types, index };
 }
 
-// Without an in-place applicator, both keywords check the same remaining keys.
-export function fallbackKeyword(schema: Raw) {
-  const composed = [
-    "$ref",
-    "$dynamicRef",
-    "allOf",
-    "anyOf",
-    "oneOf",
-    "if",
-    "dependentSchemas",
-  ].some((key) => schema[key] !== undefined);
-
-  return !composed &&
-    schema["additionalProperties"] === undefined &&
-    schema["unevaluatedProperties"] !== undefined
-    ? "unevaluatedProperties"
-    : "additionalProperties";
-}
-
 export function remainingProperties(
   base: TypeExpr,
   context: TranslationContext,
@@ -286,12 +280,8 @@ export function remainingProperties(
   };
 }
 
-export function containerChecks({
-  schema,
-  node,
-  graph,
-  translate,
-}: TranslationContext): TypeExpr[] {
+export function containerChecks(context: TranslationContext): TypeExpr[] {
+  const { schema, node, graph, translate } = context;
   const parts: TypeExpr[] = [];
 
   if (schema["uniqueItems"] === true) {
@@ -365,7 +355,11 @@ export function containerChecks({
         constraint: {
           kind: "dependent",
           name,
-          schema: translate(child, modelName(name)),
+          schema: translate(
+            child,
+            modelName(name),
+            branchScope(context, child, "dependentSchemas")
+          ),
         },
       });
     }
@@ -379,7 +373,8 @@ const objectKeys = (context: TranslationContext) => {
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
   const { patterns, matches, types, index } = compilePatterns(context);
 
-  const required = rules?.required ?? new Set(strings(schema["required"]));
+  const required =
+    rules?.keys?.required ?? new Set(strings(schema["required"]));
 
   const fallback = fallbackKeyword(schema);
   const additional = schema[fallback];
@@ -394,7 +389,7 @@ const objectKeys = (context: TranslationContext) => {
   );
 
   const extraNames = missing.filter(
-    (name) => rules?.declared.has(name) !== true
+    (name) => rules?.keys?.declared.has(name) !== true
   );
 
   const closed = additional === false && !patterns.length;
@@ -462,7 +457,8 @@ const propertyFields = (
       ? graph.child(node, keys.fallback)
       : graph.child(node, "properties", name);
 
-    const excluded = rules?.hidden.has(name) ?? hidden(child, graph, direction);
+    const excluded =
+      rules?.keys?.hidden.has(name) ?? hidden(child, graph, direction);
 
     if (excluded || (allowed && !allowed.has(name))) {
       if (keys.catchall) {
@@ -505,6 +501,15 @@ const propertyFields = (
   return fields;
 };
 
+function dictionaryScope(fallback: string, rules?: Composition) {
+  // An extracted dictionary is only reusable when it has no local projection.
+  const shared = rules?.children.get(otherProperties);
+
+  return (
+    shared ?? (fallback === "unevaluatedProperties" ? "dictionary" : undefined)
+  );
+}
+
 const sharedObject: TypeExpr = { kind: "object", fields: [] };
 
 // A sibling can declare all the fields and still accept non-objects.
@@ -529,9 +534,7 @@ export const objectType = (context: TranslationContext): TypeExpr => {
       : translate(
           graph.child(node, keys.fallback),
           "Value",
-          keys.fallback === "unevaluatedProperties"
-            ? "dictionary"
-            : rules?.children.get(otherProperties)
+          dictionaryScope(keys.fallback, rules)
         );
 
   const fields = propertyFields(context, keys, extra);

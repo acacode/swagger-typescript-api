@@ -21,14 +21,18 @@ export function schemaDocument(openapi: string, schemas: Raw) {
   } satisfies Sta.Source;
 }
 
-export async function validators(openapi: string, schemas: Raw) {
+export async function modelSchemas(openapi: string, schemas: Raw) {
   const source = schemaDocument(openapi, schemas);
   const directory = await temporaryClientDirectory();
   await Sta.write(await pets({ source }), { directory });
 
-  const client = await vi.importActual<Record<string, z.ZodMiniType>>(
+  return await vi.importActual<Record<string, z.ZodMiniType>>(
     pathToFileURL(join(directory, "index.ts")).href
   );
+}
+
+export async function validators(openapi: string, schemas: Raw) {
+  const client = await modelSchemas(openapi, schemas);
 
   return (name: string, value: JsonValue) => {
     const schema = client[`${name}Schema`];
