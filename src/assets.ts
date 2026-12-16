@@ -297,6 +297,7 @@ export function fetchSource(): string {
     "types",
     "validation",
     "media",
+    "representations",
     "parameters",
     "request",
     "response",

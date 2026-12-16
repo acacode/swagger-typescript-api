@@ -31,6 +31,7 @@ import {
   requestJson,
   validateInput,
 } from "./parameters.ts";
+import { bodyEncoding } from "./representations.ts";
 import type {
   FormCodec,
   FormEncodings,
@@ -724,17 +725,14 @@ export function encodedBody(
   { type, media: declared, parameters }: ReturnType<typeof selectMedia>
 ) {
   const { validator, form, urlEncoded } = declared;
-  const media = mediaType(type);
-  const isUrlForm = media === "application/x-www-form-urlencoded";
+  const encoding = bodyEncoding(type);
+  const isUrlForm = encoding === "form";
   const untyped = !validator && !form && !urlEncoded;
 
   if (body instanceof Blob) {
     const rawRange = untyped && mediaType(declared.type).endsWith("/*");
 
-    const structured =
-      isUrlForm || media === multipart || isJsonMediaType(media);
-
-    if (structured && !rawRange) {
+    if (encoding !== "text" && !rawRange) {
       throw new TypeError(`Invalid request body for ${type}`);
     }
 

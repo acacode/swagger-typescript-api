@@ -1,7 +1,8 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { schemaVersions } from "../support.ts";
+import { consumerDiagnostics } from "../consumer.ts";
+import { doc, pets, schemaVersions } from "../support.ts";
 import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -219,6 +220,43 @@ async function observe(request: Request, index: number, contentType: string) {
 const initial = { input: "None", auth: false, sent: "None" };
 
 describe("Request media selection", () => {
+  it("checks literal content types against the same cases as Fetch in either declaration order", async () => {
+    const paths: Raw = {};
+    const calls: string[] = [];
+
+    for (const reverse of [false, true]) {
+      const operationId = reverse ? "reverse" : "forward";
+      const { requestBody, calls: cases } = challengeOperation(reverse);
+
+      paths[`/items/${operationId}`] = {
+        post: {
+          operationId,
+          requestBody,
+          responses: { 204: { description: "OK" } },
+        },
+      };
+
+      for (const { input, call } of cases) {
+        const { reason } = selectionRejection(input.Select);
+
+        if (reason !== undefined) {
+          calls.push(`// @ts-expect-error ${reason}`);
+        }
+
+        calls.push(`client.items.${operationId}(${JSON.stringify(call)});`);
+      }
+    }
+
+    const result = await pets({ source: doc({ openapi: "3.2.1", paths }) });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `const client = api.createClient();\n${calls.join("\n")}`
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it.each(["3.0.4", ...schemaVersions] as const)(
     "uses only the most specific schema and preserves the representation in %s",
     async (version) => {

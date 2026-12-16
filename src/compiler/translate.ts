@@ -9,6 +9,7 @@ import type {
   Media,
   NodeRef,
   Options,
+  Parameter,
   Raw,
   Report,
 } from "../ir.ts";
@@ -228,13 +229,15 @@ function untypedContainer(context: TranslationContext): TypeExpr {
   };
 }
 
-const unsupportedXmlTypes = ["object", "array", "null"];
+function hasNonTextType(graph: Graph, node: NodeRef, omitNull: boolean) {
+  const nonTextKinds = omitNull
+    ? ["object", "array"]
+    : ["object", "array", "null"];
 
-function hasUnsupportedXmlType(graph: Graph, node: NodeRef) {
-  // Check only alternatives declared for the body itself. A shared model
-  // can still be used in full by a JSON representation of the same operation.
+  // Inspect top-level alternatives only. Nested properties belong to the
+  // model and may still be used in full by a JSON representation.
   for (const { schema } of schemaLayers(graph, node, "declarations")) {
-    if (legacyNullable(graph, schema)) {
+    if (!omitNull && legacyNullable(graph, schema)) {
       return true;
     }
 
@@ -242,15 +245,13 @@ function hasUnsupportedXmlType(graph: Graph, node: NodeRef) {
     const values = literals(schema) ?? [];
 
     if (
-      unsupportedXmlTypes.some(
+      nonTextKinds.some(
         (type) =>
           kinds.includes(type) ||
           values.some(({ value }) => valueMatches(value, type))
       )
     ) {
-      return unsupportedXmlTypes.some((type) =>
-        possibleType(graph, node, type)
-      );
+      return nonTextKinds.some((type) => possibleType(graph, node, type));
     }
   }
 
@@ -748,25 +749,22 @@ export class TypeTranslator {
     }
   }
 
-  restrictXml(node: NodeRef, media: Media) {
-    if (!this.options.client || media.binary === true || media.multipart) {
-      return false;
+  checkText(site: Media | Parameter, omitNull = false) {
+    const node = site.schema;
+
+    if (!node || !hasNonTextType(this.model.graph, node, omitNull)) {
+      return;
     }
 
-    if (
-      !/[+/]xml$/u.test(mediaType(media.type)) ||
-      !hasUnsupportedXmlType(this.model.graph, node)
-    ) {
-      return false;
-    }
+    const parameter = "in" in site;
+    const label = parameter ? `${site.in} parameter ${site.name}` : site.type;
+    const xml = !parameter && /[+/]xml$/u.test(mediaType(site.type));
 
     this.warn(
       node,
-      `The Fetch client only supports scalar values for ${media.type}. Use a string schema for serialised XML.`,
-      "INPUT_XML"
+      `The Fetch client only supports scalar text for ${label}. Use a string schema for serialised ${xml ? "XML" : "text"}.`,
+      xml ? "INPUT_XML" : "INPUT_TEXT"
     );
-
-    return true;
   }
 
   sequence(
