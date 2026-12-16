@@ -171,6 +171,10 @@ Run `bun run test tests/property`. The tests use local copies of the [OpenAPI sc
 
 Add a fixture when an inline schema cannot capture a regression. Keep each new input small. For an intentionally invalid document, add its path and expected diagnostic code to the `invalid` table. The suite compiles all other clients with unused checks enabled.
 
+The [minimum versions job](../.github/workflows/main.yml) runs the [deep schema](e2e/schema-depth.test.ts) and [multipart](e2e/multipart.test.ts) tests on Linux ARM64. A deep type can pass on x64 and fail during type stripping on ARM64.
+
+When a generated file fails to load, try the same file with the latest stable Node.js and the oldest supported release. Check it with `tsc` and isolate the import from the generated runtime. If an engine defect only affects earlier versions, verify the first working release on each affected line and update `engines.node` and CI together. Fix deviations from the relevant standard in the generator or client.
+
 ## Check the npm package
 
 Run `bun run build` followed by `bun run test:pack`. The [package test](pack/package.test.ts) needs npm registry access. CI runs it on Node.js 22, 24, and 26.

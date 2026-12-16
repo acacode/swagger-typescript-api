@@ -10,7 +10,9 @@ Generate a Fetch client for a Pets API and run a request with a local response. 
 
 If you already have a generated client, read the [migration guide](/migration) before you regenerate it.
 
-Use Node.js 22.19 or later in the 22.x series, 24.x, or 26 and later. Run the commands in an ES module project with `"type": "module"` in `package.json`.
+Use Node.js 22.x (from 22.22.3), 24.x (from 24.8.0), or 26 and later. Run the commands in an ES module project with `"type": "module"` in `package.json`.
+
+Earlier Node.js releases can fail on ARM64 while stripping types from deeply nested contracts, even when the file passes `tsc`.
 
 ```sh
 npm install --save-dev swagger-typescript-api
