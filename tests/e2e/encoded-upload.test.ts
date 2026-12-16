@@ -310,8 +310,8 @@ describe("Encoded uploads", () => {
           type AnyFile = Assert<Equal<api.AnyFileInput["body"], Blob>>;
           type Named = Assert<Equal<api.NamedInput["body"], Blob>>;
           const file: api.EmptyInput = { body: new Blob() };
-          // @ts-expect-error Raw bytes require a Blob even without a size limit.
-          const invalid: api.EmptyInput = { body: "text" };
+          // Raw bytes require a Blob even without a size limit.
+          const invalid: api.EmptyInput = { /*TS2322*/body/*end*/: "text" };
           type Text = Assert<Equal<api.TextInput["body"], string>>;
           const data: api.DataInput = { body: 123 };
         `

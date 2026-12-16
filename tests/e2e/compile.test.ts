@@ -7,6 +7,7 @@ import { assert, describe, expect, it } from "vitest";
 import * as z from "zod";
 
 import * as Sta from "../../src/index.ts";
+import { checkProject } from "../diagnostics.ts";
 import { doc, petApi, pets, success } from "../support.ts";
 import { temporaryClientDirectory, temporaryDirectory } from "../temporary.ts";
 import { execute, runExample } from "./process.ts";
@@ -28,11 +29,15 @@ const compilerOptions = {
   noEmit: true,
 };
 
-async function check(cwd: string, ...flags: string[]) {
+async function check(
+  cwd: string,
+  overrides: Record<string, boolean | string | string[]> = {},
+  negative?: string
+) {
   await writeFile(join(cwd, "package.json"), '{"type":"module"}');
   await writeFile(
     join(cwd, "tsconfig.json"),
-    JSON.stringify({ compilerOptions })
+    JSON.stringify({ compilerOptions: { ...compilerOptions, ...overrides } })
   );
 
   const tsc = resolve("node_modules/typescript/bin/tsc");
@@ -43,10 +48,13 @@ async function check(cwd: string, ...flags: string[]) {
     "false",
     "-p",
     cwd,
-    ...flags,
   ]);
 
   expect(stdout).toBe("");
+
+  if (negative !== undefined) {
+    await checkProject(cwd, negative);
+  }
 }
 
 const types = [
@@ -55,19 +63,10 @@ const types = [
   "declare const payload: Pet;",
   'const state: Status = "ok";',
   'const problem: "problem" = Status.Problem;',
-  "// @ts-expect-error Status only accepts declared values",
-  'const unknownStatus: Status = "unknown";',
   "const secret: undefined = payload.secret;",
   'const input: UpdatePetInput = {path:{id:1},body:{name:"A",secret:"s"}};',
   "const optional: UpdatePetInput = {path:{id:1}};",
-  "// @ts-expect-error readOnly fields are excluded from input",
-  'const bad: UpdatePetInput = {path:{id:1},body:{id:0,name:"A",secret:"s"}};',
-  'const saved = {id:0,name:"A",secret:"s"};',
-  "// @ts-expect-error Passing a variable must not bypass the read-only restriction",
-  "const reused: UpdatePetInput = {path:{id:1},body:saved};",
   'const nullable: ImportPetsInput = {body:null,contentType:"application/json"};',
-  "// @ts-expect-error a representation needs its media type",
-  "const invalid: ImportPetsInput = {body:null};",
   "declare const result: UpdatePetResult;",
   'if(result.match==="200" && result.body.kind==="decoded"){',
   "  const status: 200 = result.status;",
@@ -78,16 +77,26 @@ const types = [
   "}",
 ];
 
+const invalidTypes = [
+  'const /*TS2322*/unknownStatus/*end*/: Status = "unknown";',
+  // Read-only fields must be rejected in literals and variables alike.
+  'const bad: UpdatePetInput = {path:{id:1},body:{/*TS2322*/id/*end*/:0,name:"A",secret:"s"}};',
+  'const saved = {id:0,name:"A",secret:"s"};',
+  "const reused: UpdatePetInput = {path:{id:1},/*TS2322*/body/*end*/:saved};",
+  "const /*TS2322*/invalid/*end*/: ImportPetsInput = {body:null};",
+];
+
 const methods = [
   'import { createClient } from "./index.ts";',
   "const client = createClient();",
   "const reply: Promise<UpdatePetResult> = client.pets.updatePet(input);",
   "client.pets.listPets();",
   "client.import.importPets();",
-  "// @ts-expect-error the path is mandatory",
-  "client.pets.updatePet();",
-  "// @ts-expect-error wrong wire type",
-  'client.pets.updatePet({path:{id:"1"}});',
+];
+
+const invalidMethods = [
+  "client.pets./*TS2554*/updatePet/*end*/();",
+  'client.pets.updatePet({path:{/*TS2322*/id/*end*/:"1"}});',
 ];
 
 interface PathRepair {
@@ -236,20 +245,14 @@ describe("Generated TypeScript", () => {
       import type { Bag } from "./index.ts";
       const named: Bag = {label: "stock", count: 2};
       const unnamed: Bag = {count: 2};
-      // @ts-expect-error The index does not override a declared property.
-      const wrongLabel: Bag = {label: 3};
-      // @ts-expect-error Optional fields must not widen the dictionary to undefined.
-      const missingValue: Bag = {count: undefined};
     `
       );
       await check(
         cwd,
-        "--lib",
-        "ES2022",
-        "--types",
-        "",
-        "--exactOptionalPropertyTypes",
-        String(exact)
+        { lib: ["ES2022"], types: [], exactOptionalPropertyTypes: exact },
+        `import type { Bag } from "./index.ts";
+         const wrongLabel: Bag = {/*TS2322*/label/*end*/: 3};
+         const missingValue: Bag = {/*TS2322*/count/*end*/: undefined};`
       );
     }
   );
@@ -410,18 +413,11 @@ describe("Generated TypeScript", () => {
     { timeout: 60_000 },
     async () => {
       const projects = [
-        { client: true, cwd: await temporaryClientDirectory(), use: methods },
-        {
-          client: false,
-          cwd: await temporaryDirectory(),
-          use: [
-            "// @ts-expect-error contracts-only mode has no client",
-            'import { createClient } from "./index.ts";',
-          ],
-        },
+        { client: true, cwd: await temporaryClientDirectory() },
+        { client: false, cwd: await temporaryDirectory() },
       ];
 
-      for (const { client, cwd, use } of projects) {
+      for (const { client, cwd } of projects) {
         const result = await pets({ client });
 
         for (const file of result.files) {
@@ -431,12 +427,20 @@ describe("Generated TypeScript", () => {
         }
 
         await Sta.write(result, { directory: cwd });
-        await writeFile(
-          join(cwd, "consumer.ts"),
-          [...types, ...use].join("\n")
+        const valid = [...types, ...(client ? methods : [])].join("\n");
+
+        const rejected = client
+          ? invalidMethods
+          : ['import { /*TS2305*/createClient/*end*/ } from "./index.ts";'];
+
+        const negative = [valid, ...invalidTypes, ...rejected].join("\n");
+        await writeFile(join(cwd, "consumer.ts"), valid);
+        await check(cwd, {}, negative);
+        await check(
+          cwd,
+          { module: "ESNext", moduleResolution: "Bundler" },
+          negative
         );
-        await check(cwd);
-        await check(cwd, "--module", "ESNext", "--moduleResolution", "Bundler");
       }
     }
   );
@@ -508,7 +512,7 @@ describe("Generated TypeScript", () => {
         }
       }
 
-      await check(cwd, "--noUnusedLocals", "--noUnusedParameters");
+      await check(cwd, { noUnusedLocals: true, noUnusedParameters: true });
     }
   );
 
@@ -561,7 +565,7 @@ describe("Generated TypeScript", () => {
       "/api/4/users",
       "/api/retry",
     ]);
-    await check(cwd, "--noUnusedLocals");
+    await check(cwd, { noUnusedLocals: true });
   });
 
   it("decodes declared failures independently of the success body (#95, #536, #652, #1237)", async () => {

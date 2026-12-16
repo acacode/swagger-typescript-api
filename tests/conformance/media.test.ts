@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "vitest";
 import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets, schemaVersions } from "../support.ts";
+import { call as clientCall } from "./client.ts";
 import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -236,14 +237,22 @@ describe("Request media selection", () => {
         },
       };
 
-      for (const { input, call } of cases) {
-        const { reason } = selectionRejection(input.Select);
+      for (const { input, call: argument } of cases) {
+        const { reason, inspect } = selectionRejection(input.Select);
+        const literal = JSON.stringify(argument);
 
-        if (reason !== undefined) {
-          calls.push(`// @ts-expect-error ${reason}`);
-        }
+        // An invalid content type makes the entire argument inadmissible.
+        const rejection = inspect
+          ? ([2322, '"body"'] as const)
+          : ([2345, literal] as const);
 
-        calls.push(`client.items.${operationId}(${JSON.stringify(call)});`);
+        calls.push(
+          clientCall(
+            `items.${operationId}`,
+            literal,
+            reason === undefined ? undefined : rejection
+          )
+        );
       }
     }
 

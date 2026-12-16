@@ -1,18 +1,14 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
 import type {
   ClientOptions,
   Decoded,
   HttpCase,
 } from "../../src/runtime/types.ts";
-import { doc, pets, schemaVersions } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc, schemaVersions } from "../support.ts";
+import { call, modelClient } from "./client.ts";
 import { invalidType } from "./issues.ts";
 import type { ExpectedIssue } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -387,6 +383,45 @@ async function exchanges(
   return events;
 }
 
+function consumer(format: Format) {
+  const calls = [
+    "type Amount = Assert<Equal<Reply<typeof client.totals.save>, bigint>>;",
+    call("totals.save", "{}", [
+      format.name === "application/*" ? 2345 : 2741,
+      "{}",
+    ]),
+  ];
+
+  function input(value: string) {
+    if (isForm(format.type)) {
+      return `{body: {payment: {amount: ${value}}}}`;
+    }
+
+    if (format.name === "application/*") {
+      return `{contentType: "${format.type}", body: ${value}}`;
+    }
+
+    return `{body: ${value}}`;
+  }
+
+  for (const value of amounts.keys()) {
+    calls.push(call("totals.save", input(`${value}n`)));
+  }
+
+  if (format.name === "toJSON") {
+    calls.push(call("totals.save", "{body: {toJSON: () => 1n}}"));
+  }
+
+  calls.push(
+    call("totals.save", input("1"), [
+      2322,
+      isForm(format.type) ? "amount" : "body",
+    ])
+  );
+
+  return calls.join("\n");
+}
+
 const suites = schemaVersions.map((openapi, index) => ({
   title:
     index === 0
@@ -398,20 +433,20 @@ const suites = schemaVersions.map((openapi, index) => ({
 describe.each(suites)("$title", ({ openapi }) => {
   it.each(formats)(
     "covers every int64 exchange transition with $name on a reused client",
+    { timeout: 60_000 },
     async (format) => {
-      const directory = await temporaryClientDirectory();
-
       const source = totalsApi(
         openapi,
         format.request,
         "response" in format ? format.response : content(int64)
       );
 
-      await Sta.write(await pets({ source }), { directory });
+      const { url, check } = await modelClient(source);
+      await check(consumer(format));
 
       const { createClient } = await vi.importActual<{
         createClient: CreateClient;
-      }>(pathToFileURL(join(directory, "index.ts")).href);
+      }>(url);
 
       const traces = await Promise.all(
         [...amounts.keys()].map(

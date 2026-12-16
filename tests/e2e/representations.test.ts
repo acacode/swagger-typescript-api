@@ -80,6 +80,123 @@ async function exercise(source: ReturnType<typeof doc>, cases: string) {
 }
 
 describe("Fetch representation types", () => {
+  it("preserves null items in JSON and excludes them from text fields", async () => {
+    const repeated = { type: "array", items: nullable };
+    const properties = { plain: repeated, quoted: repeated, extra: nullable };
+
+    const schema = {
+      type: "object",
+      properties,
+      required: ["plain", "quoted"],
+    };
+
+    const encoding = { quoted: { contentType: json } };
+    const media = { schema, encoding };
+
+    const source = document({
+      "/submit": send("submit", { [form]: media }),
+      "/upload": send("upload", { "multipart/form-data": media }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      await items.submit({body: {plain: ["ok"], quoted: [null], extra: null}});
+      await items.upload({body: {plain: ["ok"], quoted: [null]}});
+      function invalid() {
+        // A text item cannot encode null.
+        items.submit({body: {plain: [/*TS2322*/null/*end*/], quoted: ["ok"]}});
+        // Each repeated text part needs a value.
+        items.upload({body: {/*TS2322*/plain/*end*/: ["ok", null], quoted: ["ok"]}});
+        // Omit the optional text part instead.
+        items.upload({body: {plain: ["ok"], quoted: ["ok"], /*TS2322*/extra/*end*/: null}});
+      }
+    `
+    );
+
+    const [submit, upload] = sent;
+    await expect(submit?.text()).resolves.toBe("plain=ok&quoted=null");
+    const parts = await upload?.text();
+    expect(parts).toContain('name="plain"\r\n\r\nok\r\n');
+    expect(parts).toContain(
+      'name="quoted"\r\nContent-Type: application/json\r\n\r\nnull\r\n'
+    );
+  });
+
+  it.each(["3.1.2", "3.2.1"])(
+    "keeps empty lists only where the form codec can send them in %s",
+    { timeout: 30_000 },
+    async (openapi) => {
+      const schema = ref("Batch");
+      const encoding = { ids: { contentType: json } };
+      const multipart = "multipart/form-data";
+
+      const source = doc({
+        openapi,
+        components: {
+          schemas: {
+            Ids: list,
+            Batch: {
+              type: "object",
+              properties: { ids: ref("Ids"), optional: ref("Ids") },
+              required: ["ids"],
+            },
+          },
+        },
+        paths: {
+          "/submit": send("submit", { [form]: { schema, encoding } }),
+          "/upload": send("upload", { [multipart]: { schema } }),
+          "/save": send("save", { [json]: { schema } }),
+        },
+      });
+
+      await compileConsumer(
+        await pets({ source, client: false }),
+        `
+        const standalone: api.UploadInput = {body: {ids: [], optional: []}};
+      `
+      );
+
+      const emptyIds =
+        openapi === "3.1.2"
+          ? "await items.submit({body: {ids: []}});"
+          : `function invalidItems() {
+          // An empty list sends no item.
+          items.submit({body: {/*TS2322*/ids/*end*/: []}});
+        }`;
+
+      const sent = await exercise(
+        source,
+        `
+        const empty: api.Batch = {ids: [], optional: []};
+        await items.save({body: empty});
+        await items.upload({body: {ids: [1]}});
+        await items.submit({body: {ids: [1], optional: []}});
+        function invalid() {
+          // A required part must occur at least once.
+          items.upload({body: {/*TS2322*/ids/*end*/: []}});
+          // A supplied optional repeated part needs a value.
+          items.upload({body: {ids: [1], /*TS2322*/optional/*end*/: []}});
+        }
+        ${emptyIds}
+      `
+      );
+
+      const [save, upload, submit, empty] = sent;
+      await expect(save?.json()).resolves.toStrictEqual({
+        ids: [],
+        optional: [],
+      });
+      const data = await upload?.formData();
+      expect(data?.getAll("ids")).toStrictEqual(["1"]);
+      await expect(submit?.text()).resolves.toBe(
+        openapi === "3.1.2" ? "ids=%5B1%5D" : "ids=1"
+      );
+      const body = await empty?.text();
+      expect(body).toBe(openapi === "3.1.2" ? "ids=%5B%5D" : undefined);
+    }
+  );
+
   it("keeps standalone contracts independent of Fetch and omits optional null text inputs", async () => {
     const source = document({
       "/ids": read("ids", { schema: ref("Ids") }),
@@ -129,16 +246,16 @@ describe("Fetch representation types", () => {
       type Required = Assert<Equal<api.QueryInput["query"]["q"],string>>;
       type ArrayInput = Assert<Equal<api.IdsInput["query"]["q"],[number,...number[]]>>;
       if(false) {
-        // @ts-expect-error Required fields must produce a value.
-        items.query({query:{q:nil}});
-        // @ts-expect-error A plain array might be empty.
-        items.ids({query:{q:empty}});
-        // @ts-expect-error Empty headers are omitted for empty arrays.
-        items.header({headers:{q:[]}});
-        // @ts-expect-error The first tuple element is required by the encoding.
-        items.tuple({query:{q:[]}});
-        // @ts-expect-error Keep the tuple's positional types.
-        items.tuple({query:{q:[1,"x"]}});
+        // Required fields must produce a value.
+        items.query({query:{/*TS2322*/q/*end*/:nil}});
+        // A plain array might be empty.
+        items.ids({query:{/*TS2322*/q/*end*/:empty}});
+        // Empty headers are omitted for empty arrays.
+        items.header({headers:{/*TS2322*/q/*end*/:[]}});
+        // The first tuple element is required by the encoding.
+        items.tuple({query:{/*TS2322*/q/*end*/:[]}});
+        // Keep the tuple's positional types.
+        items.tuple({query:{q:[/*TS2322*/1/*end*/,/*TS2322*/"x"/*end*/]}});
       }
       await items.ids({query:{q:[1,2]}});
       await items.optional({query:{q:null}});
@@ -195,18 +312,18 @@ describe("Fetch representation types", () => {
       declare const either: { x: number } | { y: number };
       if (false) {
         items.filter({query:{q:either}});
-        // @ts-expect-error The supplied value has no keys.
-        items.filter({query:{q:empty}});
-        // @ts-expect-error Undefined fields contribute nothing to the expansion.
-        items.open({query:{q:{x:undefined}}});
-        // @ts-expect-error Inference must not override the declared value type.
-        items.filter({query:{q:{x:"bad"}}});
-        // @ts-expect-error A populated header cannot supply the query.
-        items.both({query:missing,headers:fields,contentType:"application/json",body:1});
-        // @ts-expect-error A populated query cannot supply the header.
-        items.both({query:fields,headers:missing,contentType:"application/json",body:1});
-        // @ts-expect-error Media selection still applies to a generic request.
-        items.both({query:fields,headers:fields,contentType:"application/json",body:"bad"});
+        // The supplied value has no keys.
+        items.filter({query:{/*TS2322*/q/*end*/:empty}});
+        // Undefined fields contribute nothing to the expansion.
+        items.open({query:{/*TS2322*/q/*end*/:{x:undefined}}});
+        // Inference must not override the declared value type.
+        items.filter({query:{/*TS2322*/q/*end*/:{x:"bad"}}});
+        // A populated header cannot supply the query.
+        items.both({/*TS2322*/query/*end*/:missing,headers:fields,contentType:"application/json",body:1});
+        // A populated query cannot supply the header.
+        items.both({query:fields,/*TS2322*/headers/*end*/:missing,contentType:"application/json",body:1});
+        // Media selection still applies to a generic request.
+        items.both({query:fields,headers:fields,contentType:"application/json",/*TS2322*/body/*end*/:"bad"});
       }
       await items.filter({query:{q:populated}});
       await items.open({query:{q:{x:0,skip:undefined}}});
@@ -285,20 +402,20 @@ describe("Fetch representation types", () => {
       type BadText = Assert<Equal<Extract<Decoded,{contentType:"text/plain"}>["data"],never>>;
       type GoodJson = Assert<Equal<Extract<Decoded,{contentType:"application/json"}>["data"],api.RecordItem>>;
       if(false) {
-        // @ts-expect-error No object encoder for text/plain.
-        items.text({body:value});
-        // @ts-expect-error Non-JSON parameters take scalar values.
-        items.xml({query:{q:value}});
-        // @ts-expect-error Text header content does not encode objects.
-        items.header({headers:{q:value}});
-        // @ts-expect-error A text query cannot represent an object.
-        items.whole({query:value});
-        // @ts-expect-error A form query needs an object.
-        items.form({query:"x"});
-        // @ts-expect-error deepObject values must be flat.
-        items.deep({query:{q:{child:value}}});
-        // @ts-expect-error Individual members cannot be null.
-        items.deep({query:{q:{key:null}}});
+        // No object encoder for text/plain.
+        items.text({/*TS2322*/body/*end*/:value});
+        // Non-JSON parameters take scalar values.
+        items.xml({query:{/*TS2322*/q/*end*/:value}});
+        // Text header content does not encode objects.
+        items.header({headers:{/*TS2322*/q/*end*/:value}});
+        // A text query cannot represent an object.
+        items.whole({/*TS2322*/query/*end*/:value});
+        // A form query needs an object.
+        items.form({/*TS2322*/query/*end*/:"x"});
+        // deepObject values must be flat.
+        items.deep({query:{q:{/*TS2322*/child/*end*/:value}}});
+        // Individual members cannot be null.
+        items.deep({query:{q:{/*TS2322*/key/*end*/:null}}});
       }
       await items.whole({query:"raw"});
       await items.form({query:value});
@@ -336,11 +453,11 @@ describe("Fetch representation types", () => {
       const record = {name:"Tama"};
       const text: api.MixedInput = {contentType:"application/xml",body:"<pet/>"};
       const json: api.MixedInput = {contentType:"application/json",body:record};
-      // @ts-expect-error The unconstrained branch has no XML object encoder.
-      const bad: api.MixedInput = {contentType:"application/xml",body:record};
+      // The unconstrained branch has no XML object encoder.
+      const /*TS2322*/bad/*end*/: api.MixedInput = {contentType:"application/xml",body:record};
       type Data = Extract<api.MixedResult["body"],{kind:"decoded",contentType:"application/xml"}>["data"];
-      // @ts-expect-error The XML decoder never constructs a record.
-      const structured: Data = record;
+      // The XML decoder never constructs a record.
+      const /*TS2322*/structured/*end*/: Data = record;
       const decoded: Data = "<pet/>";
     `
     );
@@ -366,8 +483,8 @@ describe("Fetch representation types", () => {
         result,
         `
       type Body = Assert<Equal<api.TextInput["body"], string>>;
-      // @ts-expect-error Raw XML cannot represent null.
-      const bad: api.TextInput = {body:null};
+      // Raw XML cannot represent null.
+      const bad: api.TextInput = {/*TS2322*/body/*end*/:null};
     `
       );
     }
@@ -398,8 +515,8 @@ describe("Fetch representation types", () => {
       import type {XmlText} from "domain";
       type Brand = Assert<Equal<api.BrandInput["body"],XmlText>>;
       const raw:api.RawInput = {body:"ok"};
-      // @ts-expect-error Text content cannot serialise a JSON object.
-      const wrong:api.RawInput = {body:{name:"A"}};
+      // Text content cannot serialise a JSON object.
+      const wrong:api.RawInput = {body:{/*TS2353*/name/*end*/:"A"}};
     `,
       'declare module "domain" {export type XmlText = string & {readonly tag: "xml"}}'
     );
@@ -431,20 +548,20 @@ describe("Fetch representation types", () => {
       `
       const wrong = {contentType:"application/json", body:"oops"} as const;
       if(false) {
-        // @ts-expect-error A group range cannot shadow a concrete schema.
-        items.send(wrong);
-        // @ts-expect-error Explicit input specialisation checks the media type.
-        const typed:api.SendInput<"application/json"> = wrong;
-        // @ts-expect-error JSON defaults to UTF-8 when charset is absent.
-        items.charset({contentType:"application/json",body:"wrong"});
-        // @ts-expect-error Implicit UTF-8 cannot outrank a direct tie.
-        items.charset({contentType:"application/json;v=2",body:3});
-        // @ts-expect-error The global range cannot shadow the group.
-        items.send({contentType:"application/report+json",body:true});
-        // @ts-expect-error The versioned type overrides plain JSON.
-        items.send({contentType:"application/json;v=2",body:2});
-        // @ts-expect-error An optional body still requires a matching type.
-        items.optional({contentType:"application/json",body:"bad"});
+        // A group range cannot shadow a concrete schema.
+        items.send(/*TS2345*/wrong/*end*/);
+        // Explicit input specialisation checks the media type.
+        const /*TS2322*/typed/*end*/:api.SendInput<"application/json"> = wrong;
+        // JSON defaults to UTF-8 when charset is absent.
+        items.charset({contentType:"application/json",/*TS2322*/body/*end*/:"wrong"});
+        // Implicit UTF-8 cannot outrank a direct tie.
+        items.charset({contentType:"application/json;v=2",/*TS2322*/body/*end*/:3});
+        // The global range cannot shadow the group.
+        items.send({contentType:"application/report+json",/*TS2322*/body/*end*/:true});
+        // The versioned type overrides plain JSON.
+        items.send({contentType:"application/json;v=2",/*TS2322*/body/*end*/:2});
+        // An optional body still requires a matching type.
+        items.optional({contentType:"application/json",/*TS2322*/body/*end*/:"bad"});
       }
       await items.send({contentType:"application/json",body:1});
       await items.send({contentType:"application/json;v=2",body:false});

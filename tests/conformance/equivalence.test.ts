@@ -207,10 +207,10 @@ describe("Equivalent operations across OpenAPI versions", () => {
           type Row = Assert<Equal<typeof result.body.data, {id: number; name: string}>>;
         }
       }
-      // @ts-expect-error The query parameter is required.
-      await save({ path, body });
-      // @ts-expect-error Row identifiers are numbers.
-      await save({ path, query, body: { ...body, id: "0" } });
+      // The query parameter is required.
+      await save(/*TS2741*/{ path, body }/*end*/);
+      // Row identifiers are numbers.
+      await save({ path, query, body: { ...body, /*TS2322*/id/*end*/: "0" } });
     `
         )
       ).resolves.toStrictEqual([]);

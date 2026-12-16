@@ -11,6 +11,7 @@ import type {
   HttpCase,
 } from "../../src/runtime/types.ts";
 import { compileConsumer } from "../consumer.ts";
+import { mark } from "../diagnostics.ts";
 import { channels, exchanges } from "../property/projections.ts";
 import type { Projection } from "../property/projections.ts";
 import { schemaDocument } from "../schema.ts";
@@ -25,10 +26,12 @@ function caller({ name, literal }: Projection, event: boolean) {
   const other = event ? "8n" : "-9223372036854775808n";
   const receive = literal ? "7n" : other;
 
-  const sample = (id: string, label: string) =>
+  const sample = (id: string, label: string, key = field) =>
     event
-      ? `{retry: ${id}, data: "${label}"}`
-      : `{id: ${id}, label: "${label}", count: 3}`;
+      ? `{${key}: ${id}, data: "${label}"}`
+      : `{${key}: ${id}, label: "${label}", count: 3}`;
+
+  const rounded = sample("7", "雪", mark(2322, field));
 
   return `
     type Input${name} = api.Send${name}Input["body"][number];
@@ -36,10 +39,9 @@ function caller({ name, literal }: Projection, event: boolean) {
     type In${name} = Assert<Equal<Input${name}["${field}"], ${value}>>;
     type Out${name} = Assert<Equal<Output${name}["${field}"], ${value}>>;
     type Model${name} = Assert<Equal<ReturnType<typeof api.${name}ValueSchema.parse>["${field}"], ${value}>>;
-    // @ts-expect-error A plain number must not inhabit the exact input field.
-    const bad${name}: Input${name} = ${sample("7", "雪")};
-    // @ts-expect-error The decoded field must also be exact.
-    const wrong${name}: Output${name} = ${sample("7", "雪")};
+    // A plain number is invalid in both directions.
+    const bad${name}: Input${name} = ${rounded};
+    const wrong${name}: Output${name} = ${rounded};
     export const ${name} = {
       input: ${sample(send, "雪")} satisfies Input${name},
       output: ${sample(receive, literal ? "雪" : "猫")} satisfies Output${name},
@@ -257,10 +259,10 @@ describe("Equivalent integer schemas", () => {
         `
       const exact: api.Choice = { ids: { a: 9007199254740993n } };
       const ordinary: api.Guard = { ids: { a: 7 } };
-      // @ts-expect-error The exact value must use bigint.
-      const rounded: api.Choice = { ids: { a: 7 } };
-      // @ts-expect-error The standalone guard does not declare int64.
-      const leaked: api.Guard = { ids: { a: 7n } };
+      // The exact value must use bigint.
+      const rounded: api.Choice = { ids: { /*TS2322*/a/*end*/: 7 } };
+      // The standalone guard does not declare int64.
+      const leaked: api.Guard = { ids: { /*TS2322*/a/*end*/: 7n } };
       export const values = [api.ChoiceSchema.parse(exact), api.GuardSchema.parse(ordinary)];
     `
       );

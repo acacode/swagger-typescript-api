@@ -1,7 +1,13 @@
 import { itemsKeyword, schemaLayers } from "../dialects/positions.ts";
 import type { VirtualNode } from "../dialects/positions.ts";
 import { valueMatches } from "../dialects/predicate.ts";
-import { isNumber, isRecord, isString, list } from "../input/values.ts";
+import {
+  isBoolean,
+  isNumber,
+  isRecord,
+  isString,
+  list,
+} from "../input/values.ts";
 import type {
   ApiModel,
   Direction,
@@ -298,6 +304,44 @@ const compose = (context: TranslationContext, base: boolean): TypeExpr[] => {
 
   return parts;
 };
+
+function conditional(context: WireContext): TypeExpr {
+  const { schema, graph, node } = context;
+  const guard = schema["if"];
+
+  if (guard === undefined) {
+    return "unknown";
+  }
+
+  function branch(keyword: string) {
+    const child = graph.child(node, keyword);
+
+    return context.translate(
+      child,
+      modelName(keyword),
+      branchScope(context, child, keyword)
+    );
+  }
+
+  // A boolean schema selects the same branch for every instance. Keep
+  // its type and validator together, including references and conversions.
+  if (isBoolean(guard)) {
+    const selected = guard ? "then" : "else";
+
+    return schema[selected] === undefined ? "unknown" : branch(selected);
+  }
+
+  return {
+    kind: "checked",
+    type: "unknown",
+    constraint: {
+      kind: "if",
+      condition: branch("if"),
+      consequent: branch("then"),
+      alternative: branch("else"),
+    },
+  };
+}
 
 function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
   const branches =
@@ -679,30 +723,7 @@ export class TypeTranslator {
       }
     }
 
-    parts.push(...containerChecks(context));
-
-    if (schema["if"] !== undefined) {
-      const branch = (keyword: string) => {
-        const child = graph.child(node, keyword);
-
-        return context.translate(
-          child,
-          modelName(keyword),
-          branchScope(context, child, keyword)
-        );
-      };
-
-      parts.push({
-        kind: "checked",
-        type: "unknown",
-        constraint: {
-          kind: "if",
-          condition: branch("if"),
-          consequent: branch("then"),
-          alternative: branch("else"),
-        },
-      });
-    }
+    parts.push(...containerChecks(context), conditional(context));
 
     const result = intersect(parts);
 

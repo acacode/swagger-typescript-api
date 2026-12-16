@@ -1,6 +1,3 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
@@ -11,12 +8,12 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/types.ts";
-import { doc, pets } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc } from "../support.ts";
+import { call, modelClient } from "./client.ts";
 import { invalidType, validationIssues } from "./issues.ts";
 import { parameterTrace } from "./parameter-client.ts";
 import { checkAllTransitions } from "./trace.ts";
-import { parts, transport } from "./transport.ts";
+import { modelTransport, parts, transport } from "./transport.ts";
 
 const form = "application/x-www-form-urlencoded";
 const multipart = "multipart/form-data";
@@ -207,6 +204,27 @@ function* attempts(layout: string, target: Target) {
   };
 }
 
+function consumer(target: Target, layout: string, index: number) {
+  const method = `wire.op${index}`;
+  const slot = target === "Query" ? "query" : "body";
+
+  // The number of pairs emitted by a row is a runtime constraint.
+  if (layout === "Split") {
+    return [call(method, `{${slot}: {v: [["a"]]}}`)];
+  }
+
+  return [...attempts(layout, target)].map(({ input, v, reason }) => {
+    const items =
+      input.Reject?.[1] === "Sparse" ? '["a",,]' : JSON.stringify(v);
+
+    return call(
+      method,
+      `{${slot}: {v: ${items}}}`,
+      reason === undefined ? undefined : [2322, "v"]
+    );
+  });
+}
+
 async function requests(record: RecordStep) {
   const cases = targets.flatMap((target) =>
     Object.entries(layouts).map(([layout, media]) => ({
@@ -216,7 +234,7 @@ async function requests(record: RecordStep) {
     }))
   );
 
-  const send = await transport(
+  const { send, check } = await modelTransport(
     "3.2.1",
     cases.map((c) => c.plan)
   );
@@ -235,10 +253,19 @@ async function requests(record: RecordStep) {
     }
   }
 
-  const legacy = await transport("3.1.2", [
-    operation("Form", layouts.Packed),
-    operation("Multipart", layouts.Packed),
-  ]);
+  await check(
+    cases
+      .flatMap(({ target, layout }, index) => consumer(target, layout, index))
+      .join("\n")
+  );
+
+  const legacy = await transport(
+    "3.1.2",
+    [operation("Form", layouts.Packed), operation("Multipart", layouts.Packed)],
+    [0, 1]
+      .map((index) => call(`wire.op${index}`, '{body: {v: ["a b+", "雪&"]}}'))
+      .join("\n")
+  );
 
   for (const [index, media] of ["UrlBody", "MimeBody"].entries()) {
     const { request, hooks } = await legacy(index, {
@@ -288,12 +315,18 @@ async function readers() {
   }
 
   const source = doc({ openapi: "3.2.1", paths });
-  const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source }), { directory });
+  const { url, check } = await modelClient(source);
+  await check(`
+    type Response<T> = {v: T; unused?: string[]};
+    type Scalar = Assert<Equal<Reply<typeof client.wire.readScalar>, Response<string>>>;
+    type Strings = Assert<Equal<Reply<typeof client.wire.readStrings>, Response<string[]>>>;
+    type Quoted = Assert<Equal<Reply<typeof client.wire.readJsonStrings>, Response<string[]>>>;
+    type Rows = Assert<Equal<Reply<typeof client.wire.readJsonRows>, Response<string[][]>>>;
+  `);
 
   const { createClient } = await vi.importActual<{
     createClient: CreateClient;
-  }>(pathToFileURL(join(directory, "index.ts")).href);
+  }>(url);
 
   return createClient;
 }
@@ -611,10 +644,14 @@ describe("Encoding by name", () => {
     expect(query.request?.url).toBe("https://wire.test/op0?v=a%7Cb");
   });
 
-  it("checks one encoded value per named array item", async () => {
-    const { trace, record } = parameterTrace();
-    await requests(record);
-    await replies(record);
-    await expect(checkAllTransitions("named", trace)).resolves.toBe(162);
-  });
+  it(
+    "checks one encoded value per named array item",
+    { timeout: 60_000 },
+    async () => {
+      const { trace, record } = parameterTrace();
+      await requests(record);
+      await replies(record);
+      await expect(checkAllTransitions("named", trace)).resolves.toBe(162);
+    }
+  );
 });

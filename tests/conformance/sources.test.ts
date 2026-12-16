@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "vitest";
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc, schemaVersions } from "../support.ts";
+import { call, modelClient } from "./client.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -31,8 +32,19 @@ function scalar(version: Version, location: string) {
   return { name: "v", in: location, ...schema };
 }
 
-function reference(version: Version) {
-  return version === "2.0" ? "/parameters/V" : "/components/parameters/V";
+function reference(version: Version, key = "V") {
+  return version === "2.0"
+    ? `/parameters/${key}`
+    : `/components/parameters/${key}`;
+}
+
+function document(version: Version, parameters: Raw, paths: Raw) {
+  const dialect =
+    version === "2.0"
+      ? { swagger: version, parameters }
+      : { openapi: version, components: { parameters } };
+
+  return doc({ ...dialect, info: { title: "Sources", version: "1" }, paths });
 }
 
 // Inspect the public operation view before code generation. For duplicates the
@@ -43,13 +55,6 @@ async function inspect(
   scope = "Operation",
   first?: Raw
 ) {
-  const parameters = { V: definition };
-
-  const dialect =
-    version === "2.0"
-      ? { swagger: version, parameters }
-      : { openapi: version, components: { parameters } };
-
   const second = { $ref: `#${reference(version)}` };
   const entries = first ? [first, second] : [second];
   const split = { PathItem: entries.length, Operation: 0, Across: 1 }[scope];
@@ -62,11 +67,7 @@ async function inspect(
 
   const item = { parameters: entries.slice(0, split), post };
 
-  const source = doc({
-    ...dialect,
-    info: { title: "Sources", version: "1" },
-    paths: { [path]: item },
-  });
+  const source = document(version, { V: definition }, { [path]: item });
 
   const operations: Sta.OperationView[] = [];
 
@@ -93,6 +94,26 @@ async function inspect(
 async function lists(version: Version, trace: Observation[]) {
   const query = scalar(version, "query");
   const header = scalar(version, "header");
+  const paths: Raw = {};
+  const parameters: Raw = {};
+  const calls = [];
+
+  function operation(key: string, field: Raw, inherited: Raw[] = []) {
+    const operationId = `op${key}`;
+    const suffix = field["in"] === "path" ? "/{v}" : "";
+    parameters[key] = field;
+    paths[`/${operationId}${suffix}`] = {
+      parameters: inherited,
+      post: {
+        operationId,
+        tags: ["wire"],
+        parameters: [{ $ref: `#${reference(version, key)}` }],
+        responses: { 204: { description: "Sent" } },
+      },
+    };
+
+    return `wire.${operationId}`;
+  }
 
   const pairs = {
     Same: [query, query],
@@ -100,6 +121,28 @@ async function lists(version: Version, trace: Observation[]) {
     QueryCase: [{ ...query, name: "V" }, query],
     SeparateLocations: [query, header],
   } as const;
+
+  for (const [pair, [first, second]] of Object.entries(pairs)) {
+    operation(pair, second, [{ ...first, required: true }]);
+  }
+
+  // Header names ignore case. Both query spellings and both locations survive.
+  calls.push(
+    call("wire.opSame", ""),
+    call("wire.opSame", '{query: {v: "second"}}'),
+    call("wire.opHeaderCase", ""),
+    call("wire.opHeaderCase", '{headers: {v: "second"}}'),
+    call("wire.opQueryCase", '{query: {V: "first", v: "second"}}'),
+    call("wire.opQueryCase", '{query: {v: "second"}}', [2741, "query"]),
+    call(
+      "wire.opSeparateLocations",
+      '{query: {v: "first"}, headers: {v: "second"}}'
+    ),
+    call("wire.opSeparateLocations", '{headers: {v: "second"}}', [
+      2741,
+      '{headers: {v: "second"}}',
+    ])
+  );
 
   const pointers = new Map([
     ["/paths/~1items/parameters/1", "PathItem"],
@@ -150,6 +193,11 @@ async function lists(version: Version, trace: Observation[]) {
     };
 
     const { bindings, diagnostics } = await inspect(version, field);
+    const method = operation(flag, field);
+    calls.push(
+      call(method, '{path: {v: "value"}}'),
+      call(method, "{path: {}}", [2741, "path"])
+    );
     const binding = bindings?.[0];
     assert.isDefined(binding);
     expect(bindings).toMatchObject([{ name: "v", in: "path" }]);
@@ -169,6 +217,9 @@ async function lists(version: Version, trace: Observation[]) {
       { PathRequired: [binding.required, diagnostics.length === 1] }
     );
   }
+
+  const { check } = await modelClient(document(version, parameters, paths));
+  await check(calls.join("\n"));
 }
 
 const urlEncoded = "application/x-www-form-urlencoded";
@@ -268,12 +319,28 @@ async function scalars(version: Version, trace: Observation[]) {
     )
   );
 
+  const samples = { Missing: {}, Blank: { v: "" }, Text: { v: "yes" } };
+
+  const calls = cases.flatMap(({ media, required }, index) => {
+    const slot = media === null ? "query" : "body";
+    const inputs = { ...samples, Invalid: { v: false } };
+
+    return Object.entries(inputs).map(([name, field]) => {
+      const error = name === "Invalid" ? ([2322, '"v"'] as const) : undefined;
+
+      return call(
+        `wire.op${index}`,
+        JSON.stringify({ [slot]: field }),
+        required && name === "Missing" ? [2741, JSON.stringify(slot)] : error
+      );
+    });
+  });
+
   const send = await transport(
     version,
-    cases.map(({ operation }) => operation)
+    cases.map(({ operation }) => operation),
+    calls.join("\n")
   );
-
-  const samples = { Missing: {}, Blank: { v: "" }, Text: { v: "yes" } };
 
   const fields = new Map([
     ["", "Missing"],
@@ -309,17 +376,23 @@ async function scalars(version: Version, trace: Observation[]) {
 }
 
 describe("Parameter sources", () => {
-  it.each(schemaVersions)("checks overrides and blanks in %s", async (oas) => {
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+  it.each(schemaVersions)(
+    "checks overrides and blanks in %s",
+    { timeout: 60_000 },
+    async (oas) => {
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    for (const version of [...baseline, oas]) {
-      await lists(version, trace);
-      await scalars(version, trace);
+      for (const version of [...baseline, oas]) {
+        await lists(version, trace);
+        await scalars(version, trace);
+      }
+
+      expect(trace).toHaveLength(271);
+      await expect(checkAllTransitions("sources", trace)).resolves.toBe(174);
     }
-
-    expect(trace).toHaveLength(271);
-    await expect(checkAllTransitions("sources", trace)).resolves.toBe(174);
-  });
+  );
 
   it.each(versions)(
     "diagnoses malformed declarations at the referenced field in %s",

@@ -1,16 +1,12 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { parseMultipartRequest } from "@remix-run/multipart-parser";
 import { assert, expect, vi } from "vitest";
 import * as z from "zod/mini";
 
-import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { request } from "../../src/runtime/fetch.ts";
 import type { ClientOptions } from "../../src/runtime/types.ts";
-import { doc, pets } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc } from "../support.ts";
+import { modelClient } from "./client.ts";
 
 type Version = "2.0" | "3.0.4" | "3.1.2" | "3.2.1";
 
@@ -72,18 +68,15 @@ type CreateClient = (options: ClientOptions) => {
   wire: Record<string, (input: Input) => ReturnType<typeof request>>;
 };
 
-export async function transport(
+export async function modelTransport(
   version: Version,
   operations: readonly Operation[]
 ) {
-  const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source: wireDocument(version, operations) }), {
-    directory,
-  });
+  const { url, check } = await modelClient(wireDocument(version, operations));
 
   const { createClient } = await vi.importActual<{
     createClient: CreateClient;
-  }>(pathToFileURL(join(directory, "index.ts")).href);
+  }>(url);
 
   const hooks: string[] = [];
   let capture: Capture;
@@ -112,19 +105,19 @@ export async function transport(
     },
   });
 
-  return async (
+  async function send(
     index: number,
     input: Input,
     allowedRejection?: string,
     inspectRejection?: (error: TypeError) => void | Promise<void>
-  ) => {
-    const send = client.wire[`op${index}`];
-    assert.isDefined(send);
+  ) {
+    const post = client.wire[`op${index}`];
+    assert.isDefined(post);
     hooks.length = 0;
     capture = { hooks: "" };
 
     try {
-      await send(input);
+      await post(input);
     } catch (error) {
       if (
         !(error instanceof TypeError) ||
@@ -163,7 +156,23 @@ export async function transport(
     expect(capture.request.headers.get("X-Auth")).toBe("ok");
 
     return capture;
-  };
+  }
+
+  return { send, check };
+}
+
+export async function transport(
+  version: Version,
+  operations: readonly Operation[],
+  example?: string
+) {
+  const { send, check } = await modelTransport(version, operations);
+
+  if (example !== undefined) {
+    await check(example);
+  }
+
+  return send;
 }
 
 export async function parts(request: Request) {

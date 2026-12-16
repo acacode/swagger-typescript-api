@@ -2,82 +2,62 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
-  flattenDiagnosticMessage,
   ModuleKind,
   ModuleResolutionKind,
   ScriptTarget,
 } from "typescript/async";
-import { assert } from "vitest";
 
 import * as Sta from "../src/index.ts";
-import { active, withCompiler } from "../src/typescript.ts";
+import { assertClean, checkSource } from "./diagnostics.ts";
 import { temporaryClientDirectory } from "./temporary.ts";
 
-async function checkConsumer(
-  result: Sta.Success,
-  example: string,
-  ambient = ""
-) {
-  return await withCompiler(async () => {
-    const compilerOptions = {
-      exactOptionalPropertyTypes: true,
-      noUncheckedIndexedAccess: true,
-      noEmit: true,
-      verbatimModuleSyntax: true,
-      rewriteRelativeImportExtensions: true,
-      target: ScriptTarget.ESNext,
-      module: ModuleKind.ESNext,
-      moduleResolution: ModuleResolutionKind.Bundler,
-    };
+export async function writeClient(result: Sta.Success) {
+  const directory = await temporaryClientDirectory();
+  await Sta.write(result, { directory });
 
-    const directory = await temporaryClientDirectory();
-    const consumer = join(directory, "consumer.ts");
-    const external = join(directory, "external.d.ts");
-    await Sta.write(result, { directory });
-    await writeFile(external, ambient);
-    await writeFile(
-      consumer,
-      `import * as api from "./index.ts";
+  return directory;
+}
+
+async function checkConsumer(directory: string, example: string, ambient = "") {
+  const compilerOptions = {
+    exactOptionalPropertyTypes: true,
+    noUncheckedIndexedAccess: true,
+    noEmit: true,
+    verbatimModuleSyntax: true,
+    rewriteRelativeImportExtensions: true,
+    target: ScriptTarget.ESNext,
+    module: ModuleKind.ESNext,
+    moduleResolution: ModuleResolutionKind.Bundler,
+  };
+
+  const consumer = join(directory, "consumer.ts");
+  const external = join(directory, "external.d.ts");
+  await writeFile(external, ambient);
+
+  const issues = await checkSource(
+    consumer,
+    `import * as api from "./index.ts";
         type Assert<T extends true> = T;
-        type Equal<A, B> = [A, B] extends [B, A] ? true : false;
-        ${example}`
-    );
+        type Equal<A, B> = 0 extends (1 & A) | (1 & B)
+          ? false : [A, B] extends [B, A] ? true : false;
+        ${example}`,
+    compilerOptions,
+    [external]
+  );
 
-    const snapshot = await active().api.createSnapshot({
-      createPrograms: [{ rootFiles: [consumer, external], compilerOptions }],
-    });
+  return { consumer, issues };
+}
 
-    try {
-      const [program] = snapshot.operation.createdPrograms;
+export async function compileExample(directory: string, code: string) {
+  const { consumer, issues } = await checkConsumer(directory, code);
 
-      const issues = await Promise.all([
-        program.getProgramDiagnostics(),
-        program.getGlobalDiagnostics(),
-        program.getSyntacticDiagnostics(),
-        program.getSemanticDiagnostics(),
-      ]);
+  assertClean(issues);
 
-      return { consumer, issues: issues.flat() };
-    } finally {
-      await snapshot.dispose();
-    }
-  });
+  return consumer;
 }
 
 export async function compileConsumer(result: Sta.Success, code: string) {
-  const { consumer, issues } = await checkConsumer(result, code);
-
-  if (issues.length) {
-    const messages = issues.map((issue) => {
-      const line = issue.sourceLines?.[0]?.text.trim() ?? issue.fileName;
-
-      return `TS${issue.code} in ${line ?? "program"}\n${flattenDiagnosticMessage(issue, "\n")}`;
-    });
-
-    assert.fail(messages.join("\n\n"));
-  }
-
-  return consumer;
+  return await compileExample(await writeClient(result), code);
 }
 
 export async function consumerDiagnostics(
@@ -85,7 +65,11 @@ export async function consumerDiagnostics(
   example: string,
   ambient = ""
 ) {
-  const { issues } = await checkConsumer(result, example, ambient);
+  const { issues } = await checkConsumer(
+    await writeClient(result),
+    example,
+    ambient
+  );
 
   return issues;
 }

@@ -1,6 +1,3 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it, vi } from "vitest";
 
@@ -8,13 +5,14 @@ import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { request } from "../../src/runtime/fetch.ts";
 import type { ClientOptions } from "../../src/runtime/types.ts";
-import { doc, pets, schemaVersions } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { annotate, mark } from "../diagnostics.ts";
+import { doc, schemaVersions } from "../support.ts";
+import { call, formCall, modelClient, partLiteral } from "./client.ts";
 import type { ExpectedIssue, ValidationCheck } from "./issues.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
-import { parts, transport } from "./transport.ts";
+import { modelTransport, parts, transport } from "./transport.ts";
 
 const multipart = "multipart/form-data";
 const json = "application/json";
@@ -87,7 +85,7 @@ type Sample = (typeof samples)[keyof typeof samples];
 
 type Value = Sample | Sample[];
 
-type Inspect = (value: Value) => ValidationCheck;
+type Inspect = (value: Value) => ExpectedIssue[];
 
 const literal = (...values: JsonValue[]): ExpectedIssue => ({
   code: "invalid_value",
@@ -111,8 +109,8 @@ const field = (...issues: ExpectedIssue[]) =>
 function perItem(failure: (value: Sample) => ExpectedIssue[]): Inspect {
   return (v) =>
     Array.isArray(v)
-      ? field(...v.flatMap((item, index) => at(index, ...failure(item))))
-      : field(...failure(v));
+      ? at("v", ...v.flatMap((item, index) => at(index, ...failure(item))))
+      : at("v", ...failure(v));
 }
 
 const unlessAccepted = (accepted: Sample[], issue: ExpectedIssue) =>
@@ -146,7 +144,8 @@ const declarations = [
   [
     "Impossible",
     [false, { not: true }, { not: {} }, { allOf: [false] }],
-    (v) => validationIssues(Array.isArray(v) ? empty : never),
+    (v) => [Array.isArray(v) ? empty : never],
+    "direct",
   ],
   [
     "Impossible",
@@ -199,7 +198,7 @@ const declarations = [
     unlessAccepted([samples.ObjectValue], invalidType("object")),
   ],
   ["NullOnly", [{ const: null }], unlessAccepted([null], literal(null))],
-] satisfies [string, JsonValue[], Inspect][];
+] satisfies [string, JsonValue[], Inspect, "direct"?][];
 
 const definitions = {
   Literal: { $anchor: "Literal", ...constant },
@@ -219,10 +218,16 @@ const tuple = (v: Value, expected: string[]) =>
   );
 
 function cases() {
-  const fields = declarations.flatMap(([rule, schemas, inspect]) =>
+  const fields = declarations.flatMap(([rule, schemas, inspect, kind]) =>
     schemas.flatMap((value) => [
-      { rule, repeated: false, value, inspect },
-      { rule, repeated: true, value: array(value), inspect },
+      { rule, repeated: false, value, inspect, kind },
+      {
+        rule,
+        repeated: true,
+        value: array(value),
+        inspect,
+        kind,
+      },
     ])
   );
 
@@ -235,13 +240,13 @@ function cases() {
       rule: "Ordered",
       repeated: true,
       value: { const: first },
-      inspect: (v: Value) => field(...tuple(v, first)),
+      inspect: (v: Value) => at("v", ...tuple(v, first)),
     },
     {
       rule: "EitherOrder",
       repeated: true,
       value: { enum: [first, last] },
-      inspect: (v: Value) => field(union(tuple(v, first), tuple(v, last))),
+      inspect: (v: Value) => at("v", union(tuple(v, first), tuple(v, last))),
     },
   ];
 }
@@ -262,51 +267,167 @@ function* inputs(repeated: boolean) {
 
 const initial = { input: "None", auth: false, sent: false, parts: [] };
 
-describe.each(schemaVersions)("Multipart assertions in %s", (openapi) => {
-  it("distinguishes JSON literals from files before authorisation", async () => {
-    const fields = cases();
+function orderedCall(
+  index: number,
+  rule: "Ordered" | "EitherOrder",
+  values: Sample[]
+) {
+  const accepts = (item: Sample, position: number) =>
+    rule === "Ordered"
+      ? item === ["y", "x"][position]
+      : item === "x" || item === "y";
 
-    const send = await transport(
-      openapi,
-      fields.map(({ value }, index) =>
-        operation(value, "json", index === 0 ? definitions : undefined)
-      )
-    );
+  // [x, x] and [y, y] have legal elements but neither tuple accepts the pair.
+  if (values.every(accepts)) {
+    return formCall(index, { v: values }, [2322, '["v"]']);
+  }
 
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+  const items = values.map((item, position) => {
+    const textValue = partLiteral(item);
 
-    expect(fields).toHaveLength(44);
-
-    for (const [index, { rule, repeated, inspect }] of fields.entries()) {
-      for (const { first, second, v } of inputs(repeated)) {
-        const input = { rule, first, second };
-
-        const { hooks, request } = await send(
-          index,
-          { body: { v } },
-          "Invalid request body",
-          inspect(v)
-        );
-
-        const fieldsSent = request ? await parts(request) : [];
-
-        const state = {
-          input: { Some: input },
-          auth: hooks === "authorize,fetch",
-          sent: request !== undefined,
-          parts: fieldsSent.map(observe),
-        };
-
-        trace.push(
-          { action: "send", args: [input], state },
-          { action: "reset", args: [], state: initial }
-        );
-      }
-    }
-
-    expect(trace).toHaveLength(1 + 2 * 1640);
-    await expect(checkAllTransitions("assertions", trace)).resolves.toBe(1696);
+    return accepts(item, position) ? textValue : mark(2322, textValue);
   });
+
+  return call(`wire.op${index}`, `{body: {["v"]: [${items.join(", ")}]}}`);
+}
+
+function invalidCall(
+  index: number,
+  entry: ReturnType<typeof cases>[number],
+  v: Value
+) {
+  const { rule } = entry;
+  const key = '["v"]';
+  const property = (code = 2322) => formCall(index, { v }, [code, key]);
+
+  const list = (items: string[]) =>
+    call(`wire.op${index}`, `{body: {${key}: [${items.join(", ")}]}}`);
+
+  if ("kind" in entry && entry.kind === "direct") {
+    return Array.isArray(v)
+      ? property()
+      : formCall(index, { v }, [2322, "body"]);
+  }
+
+  if (Array.isArray(v) && (rule === "Ordered" || rule === "EitherOrder")) {
+    return orderedCall(index, rule, v);
+  }
+
+  const raw = rule === "Raw" || rule === "Bounded";
+  const values = Array.isArray(v) ? v : [v];
+  const [head, tail] = values;
+  assert.isDefined(head);
+  const code = rule === "Record" && head instanceof File ? 2741 : 2322;
+
+  if (raw && head === samples.ObjectValue) {
+    const first = annotate(partLiteral(head), [2353, '"id"']);
+
+    return tail === undefined
+      ? call(`wire.op${index}`, `{body: {${key}: ${first}}}`)
+      : list([first, partLiteral(tail)]);
+  }
+
+  if (tail === undefined) {
+    return property(code);
+  }
+
+  // Repeated fields have a required tuple head. A bad rest element
+  // usually rejects the property, except for an unknown key on a Blob.
+  const valid = raw ? head instanceof File : entry.inspect(head).length === 0;
+
+  if (!valid) {
+    return list([mark(code, partLiteral(head)), partLiteral(tail)]);
+  }
+
+  return raw && tail === samples.ObjectValue
+    ? formCall(index, { v }, [2322, '"id"'])
+    : property();
+}
+
+describe.each(schemaVersions)("Multipart assertions in %s", (openapi) => {
+  it(
+    "distinguishes JSON literals from files before authorisation",
+    { timeout: 60_000 },
+    async () => {
+      const fields = cases();
+      const calls = new Set<string>();
+
+      const { send, check } = await modelTransport(
+        openapi,
+        fields.map(({ value }, index) =>
+          operation(value, "json", index === 0 ? definitions : undefined)
+        )
+      );
+
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
+
+      expect(fields).toHaveLength(44);
+
+      // Impossible items admit only [], which produces no multipart field.
+      for (const [index, { rule, repeated }] of fields.entries()) {
+        if (rule !== "Impossible" || !repeated) {
+          continue;
+        }
+
+        await expect(
+          send(
+            index,
+            { body: { v: [] } },
+            "Expected at least one multipart value for v"
+          )
+        ).resolves.toStrictEqual({ hooks: "" });
+        calls.add(call(`wire.op${index}`, "{body: {v: []}}", [2322, "v"]));
+      }
+
+      for (const [index, entry] of fields.entries()) {
+        const { rule, repeated, inspect } = entry;
+
+        for (const { first, second, v } of inputs(repeated)) {
+          const input = { rule, first, second };
+
+          const { hooks, request } = await send(
+            index,
+            { body: { v } },
+            "Invalid request body",
+            validationIssues(...inspect(v))
+          );
+
+          const fieldsSent = request ? await parts(request) : [];
+
+          // File size is the only rejection here invisible to TypeScript.
+          const sizeOnly =
+            rule === "Bounded" &&
+            [v].flat().every((item) => item instanceof Blob);
+
+          calls.add(
+            request || sizeOnly
+              ? formCall(index, { v })
+              : invalidCall(index, entry, v)
+          );
+
+          const state = {
+            input: { Some: input },
+            auth: hooks === "authorize,fetch",
+            sent: request !== undefined,
+            parts: fieldsSent.map(observe),
+          };
+
+          trace.push(
+            { action: "send", args: [input], state },
+            { action: "reset", args: [], state: initial }
+          );
+        }
+      }
+
+      expect(trace).toHaveLength(1 + 2 * 1640);
+      await expect(checkAllTransitions("assertions", trace)).resolves.toBe(
+        1696
+      );
+      await check([...calls].join("\n"));
+    }
+  );
 
   it("discards alternatives excluded by an intersecting type", async () => {
     const list = invalidType("array");
@@ -466,14 +587,16 @@ describe.each(schemaVersions)("Multipart assertions in %s", (openapi) => {
     const responses = { 200: { description: "Letters", content } };
     const get = { tags: ["wire"], operationId: "read", responses };
     const source = doc({ openapi, paths: { "/p": { get } } });
-    const directory = await temporaryClientDirectory();
-    await Sta.write(await pets({ source }), { directory });
+    const { url, check } = await modelClient(source);
+    await check(
+      `type Order = Assert<Equal<Reply<typeof client.wire.read>, {v: ["y", "x"]}>>;`
+    );
 
     const { createClient } = await vi.importActual<{
       createClient: (options: ClientOptions) => {
         wire: { read: () => ReturnType<typeof request> };
       };
-    }>(pathToFileURL(join(directory, "index.ts")).href);
+    }>(url);
 
     const reply = async (values: string[]) => {
       const body = new FormData();

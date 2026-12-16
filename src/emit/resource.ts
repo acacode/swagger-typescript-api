@@ -23,6 +23,7 @@ export const contractTypes = [
   ...caseTypes,
   "TextValue",
   "FormQuery",
+  "FormFields",
   "StyledParameter",
   "RequestContent",
 ];

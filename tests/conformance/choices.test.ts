@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import * as Sta from "../../src/index.ts";
 import { doc, schemaVersions } from "../support.ts";
+import { call } from "./client.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -204,7 +205,18 @@ describe("Encoding choices", () => {
           }
         }
 
-        const send = await transport(version, accepted);
+        const calls = accepted.flatMap(({ input, body }, index) => {
+          const file = "{body: {v: new Blob()}}";
+          const binary = input.target === "File";
+          const method = `wire.op${index}`;
+
+          return [
+            call(method, binary ? file : JSON.stringify({ body })),
+            call(method, binary ? '{body: {v: "text"}}' : file, [2322, "v"]),
+          ];
+        });
+
+        const send = await transport(version, accepted, calls.join("\n"));
 
         for (const [index, { input, body, reason }] of accepted.entries()) {
           const { request, hooks } = await send(index, { body }, reason);

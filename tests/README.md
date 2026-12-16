@@ -9,7 +9,7 @@ Run `bun run typecheck` to check the generator, tests and tool configuration wit
 | What changed | Where to test it | What to check |
 | --- | --- | --- |
 | OpenAPI input and references | [Input tests](unit/input) | The resolved document, the diagnostic code and location, or the requests received by a local server |
-| Generated types | [Schema tests](unit/compiler/schemas.test.ts) | A consumer can import and use the generated types. Include a rejected use with `@ts-expect-error` when the types must exclude a value. |
+| Generated types | [Schema tests](unit/compiler/schemas.test.ts) | Compile a valid consumer and [check the exact diagnostic](#generated-client-types) for each rejected use. |
 | Runtime names | [Schema exports](e2e/schemas.test.ts) | Give a schema the same name as a runtime descriptor. Check that the consumer can use the renamed schema and cannot import the descriptor from the client entry point. |
 | Fetch behaviour | [Transport tests](unit/runtime/fetch.test.ts) | The URL, headers, and body sent over HTTP, or the result the caller receives |
 | Generated validation | [Client validation tests](e2e/validation.test.ts) | Invalid inputs fail before authorisation. Invalid responses retain their status and headers. |
@@ -46,9 +46,38 @@ Run `mise run differential` to compare [recursive schema trees](property/schema-
 
 To inspect the inputs Hegel tried, set `out=$(mktemp -d)` and run `HEGEL_OBSERVABILITY="$out" mise run differential`. Hegel writes individual cases and per-property statistics to separate JSON Lines files in that directory.
 
-Run `mise run sensitivity` to check [33 implementation faults and one equivalent rename](verification/sensitivity.test.ts) in isolated copies. The runner selects a single test by its full title. That test must pass before the edit. A fault must then produce the expected assertion or model difference. The rename must still pass. When a source expression or test name changes, update its case and verify both runs.
+Run `mise run sensitivity` to check [43 implementation faults and one equivalent rename](verification/sensitivity.test.ts) in isolated copies. The runner selects a single test by its full title. That test must pass before the edit. A fault must then produce the expected assertion or model difference. The rename must still pass. When a source expression or test name changes, update its case and verify both runs.
 
 [The trace helper](conformance/trace.ts) checks every observation against `spock x types`, including nested arguments, discriminated unions and option tags. Vitest uses `tear-spock` to require all actions and fields and disallow stuttering. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
+
+### Generated client types
+
+A well-typed Spock trace can still come from a client whose public types reject a valid call. [Compile a consumer](conformance/client.ts) against the generated `index.ts`. Use the same files that the runtime test imports and the inferred type of `api.createClient()`. The test driver's mock interfaces never enter the consumer project. [The transport helper](conformance/transport.ts) lets a test collect calls while recording a trace, then check them in one TypeScript program.
+
+| Contract | Models with consumer checks | Examples |
+| --- | --- | --- |
+| Parameters | `styles`, `parameters`, `sources`, `members`, `collections`, `items`, `headers`, `cookies`, `wholequery` | Required keys, empty collections, nested Swagger arrays and whole query strings |
+| Names and values | `escaping`, `names`, `renamed`, `linebreaks`, `projection` | Original field names, scalar and repeated values, getters shared across CLI-generated methods |
+| Request bodies | `encodings`, `media`, `binary`, `urlencoded`, `multipart`, `named`, `choices`, `ordered` | Media selection, text versus `Blob`, repeated parts and tuple positions |
+| Composed forms | `assertions`, `branches`, `conditions`, `fields`, `isolation`, `overlays`, `representations`, `variants` | Named fields, conditional keys, binary projections and operations sharing a schema |
+| Operations and authorisation | `operations`, `identity` | Rewritten methods, standalone contracts, optional OAuth flows and read-only scopes |
+| Calls and responses | `equivalence`, `exchange`, `replies`, `records`, `streams` | `bigint`, status narrowing, decoded values and arrays versus async iterables |
+| Schema composition | `hints`, `indices`, `objects` | Directional fields, tuple prefixes and assignments to the six object schemas |
+
+Pair a valid call with a rejected one that differs only in the value under test. In a consumer string, wrap the exact range that TypeScript should underline with the diagnostic code and an end marker.
+
+```ts
+const example = `
+  client.pets.updatePet({ path: { id: 1 } });
+  client.pets.updatePet({ path: { /*TS2322*/id/*end*/: "1" } });
+`;
+```
+
+The [checker](diagnostics.ts) removes the markers before compiling. Each marker must match one semantic error in the consumer by file, code, start and end. Mark both errors if a line should produce two. A missing diagnostic, an extra error or a syntax error fails the test. For generated calls, pass a `[code, span]` pair to [`call`](conformance/client.ts) for a unique span. Use `mark` while constructing the argument if the same text occurs twice.
+
+Check response types in both directions with `Assert<Equal<…>>` and narrow on the public discriminants. For example, [multipart replies](conformance/replies.test.ts) check the exact status and body of each branch.
+
+Every model except `publication` has client type checks. That model exercises file operations without generating a client. Transition counts below measure runtime coverage. A static check can cover several transitions. File sizes, dynamic dictionary contents, getter effects and the set of properties evaluated by successful branches still need runtime checks.
 
 ### State and history
 

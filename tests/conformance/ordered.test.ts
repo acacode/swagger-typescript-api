@@ -1,6 +1,3 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { MultipartParseError } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
@@ -12,8 +9,8 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/types.ts";
-import { doc, pets } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc } from "../support.ts";
+import { call, modelClient } from "./client.ts";
 import { invalidType, validationIssues } from "./issues.ts";
 import type { ExpectedIssue } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -145,6 +142,68 @@ const samples = {
   ShortFirst: ["x"],
   ShortLast: ["春1", "夏2", "x"],
 };
+
+const forms = {
+  Complete: { title: "題3", tag: "札4" },
+  MissingTag: { title: "題3" },
+};
+
+const declarations = [...messages, nested];
+
+function consumer(direction: "send" | "receive") {
+  const checks = declarations.map((media, index) => {
+    const expected =
+      media === nested
+        ? "[string[], {tag: string; title: string}]"
+        : "[string, string?, string?]";
+
+    const actual =
+      direction === "receive"
+        ? `Reply<typeof client.mail.read${index}>`
+        : `Body<typeof client.wire.op${index}>`;
+
+    return `type Parts${index} = Assert<Equal<${actual}, ${expected}>>;`;
+  });
+
+  if (direction === "receive") {
+    return checks.join("\n");
+  }
+
+  for (const index of messages.keys()) {
+    for (const body of Object.values(samples)) {
+      const reject = body.length === 0 || body.length > 3;
+      checks.push(
+        call(
+          `wire.op${index}`,
+          JSON.stringify({ body }),
+          reject ? [2322, '"body"'] : undefined
+        )
+      );
+    }
+  }
+
+  const method = `wire.op${messages.length}`;
+
+  for (const [sample, form] of Object.entries(forms)) {
+    const body = [["朝1", "夜2"], form];
+    checks.push(
+      call(
+        method,
+        JSON.stringify({ body }),
+        sample === "Complete" ? undefined : [2741, JSON.stringify(form)]
+      )
+    );
+  }
+
+  checks.push(
+    call(
+      method,
+      '{body: [{/*TS2353*/tag/*end*/: "tag", title: "title"}, /*TS2739*/["朝1"]/*end*/]}'
+    )
+  );
+
+  return checks.join("\n");
+}
 
 function part(type: string, value: string, headers = "") {
   const payload = type === "application/json" ? JSON.stringify(value) : value;
@@ -311,7 +370,7 @@ function reason(
 async function receiver() {
   const paths: Raw = {};
 
-  for (const [index, media] of [...messages, nested].entries()) {
+  for (const [index, media] of declarations.entries()) {
     paths[`/mail/${index}`] = {
       get: {
         operationId: `read${index}`,
@@ -327,12 +386,12 @@ async function receiver() {
     paths,
   });
 
-  const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source }), { directory });
+  const { url, check } = await modelClient(source);
+  await check(consumer("receive"));
 
   const { createClient } = await vi.importActual<{
     createClient: CreateClient;
-  }>(pathToFileURL(join(directory, "index.ts")).href);
+  }>(url);
 
   return async (
     index: number,
@@ -495,9 +554,10 @@ async function declare(
 async function requestSender() {
   const send = await transport(
     "3.2.1",
-    [...messages, nested].map((media) => ({
+    declarations.map((media) => ({
       requestBody: { required: true, content: content(media) },
-    }))
+    })),
+    consumer("send")
   );
 
   return async (index: number, sample: string, body: JsonValue) => {
@@ -525,109 +585,113 @@ async function requestSender() {
 }
 
 describe("ordered multipart in OpenAPI 3.2.1", () => {
-  it("preserves part order, nested header scope and named fields", async () => {
-    const submit = await requestSender();
-    const receive = await receiver();
-    const initial = { input: "None", outcome: "Idle" };
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+  it(
+    "preserves part order, nested header scope and named fields",
+    { timeout: 60_000 },
+    async () => {
+      const submit = await requestSender();
+      const receive = await receiver();
+      const initial = { input: "None", outcome: "Idle" };
 
-    function record(input: Raw, outcome: JsonValue) {
-      trace.push(
-        {
-          action: "run",
-          args: [input],
-          state: { input: { Some: input }, outcome },
-        },
-        { action: "reset", args: [], state: initial }
-      );
-    }
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    for (const [index, plan] of Object.keys(plans).entries()) {
-      const accepts = peer.get(plan);
-      assert.isDefined(accepts);
-
-      for (const [sample, values] of Object.entries(samples)) {
-        const sent = await submit(index, sample, [...values]);
-        record(
-          { Send: [plan, sample] },
-          sent instanceof Request ? await sentParts(sent, values) : sent
+      function record(input: Raw, outcome: JsonValue) {
+        trace.push(
+          {
+            action: "run",
+            args: [input],
+            state: { input: { Some: input }, outcome },
+          },
+          { action: "reset", args: [], state: initial }
         );
+      }
 
-        for (const [sender, offers] of peer) {
-          if (!values.length && sender !== "Default") {
-            continue;
-          }
+      for (const [index, plan] of Object.keys(plans).entries()) {
+        const accepts = peer.get(plan);
+        assert.isDefined(accepts);
 
-          const { wire, unexpected } = incoming(values, offers, accepts);
+        for (const [sample, values] of Object.entries(samples)) {
+          const sent = await submit(index, sample, [...values]);
           record(
-            { Receive: [plan, sender, sample] },
-            await receive(index, wire, values, unexpected)
+            { Send: [plan, sample] },
+            sent instanceof Request ? await sentParts(sent, values) : sent
           );
+
+          for (const [sender, offers] of peer) {
+            if (!values.length && sender !== "Default") {
+              continue;
+            }
+
+            const { wire, unexpected } = incoming(values, offers, accepts);
+            record(
+              { Receive: [plan, sender, sample] },
+              await receive(index, wire, values, unexpected)
+            );
+          }
         }
       }
-    }
 
-    const forms = {
-      Complete: { title: "題3", tag: "札4" },
-      MissingTag: { title: "題3" },
-    };
+      for (const [sample, form] of Object.entries(forms)) {
+        const sent = await submit(messages.length, sample, [
+          ["朝1", "夜2"],
+          form,
+        ]);
 
-    for (const [sample, form] of Object.entries(forms)) {
-      const sent = await submit(messages.length, sample, [
-        ["朝1", "夜2"],
-        form,
-      ]);
+        record(
+          { Attach: sample === "Complete" },
+          sent instanceof Request ? await sentForm(sent) : sent
+        );
+      }
+
+      const variants = [...replies()];
+      expect(new Set(variants.map(({ wire }) => wire)).size).toBe(
+        variants.length
+      );
+
+      for (const { change, wire, unexpected } of variants) {
+        const data = [["昼5", "星6"], { title: "題7", tag: "札8" }];
+        record(
+          { Reply: change },
+          await receive(messages.length, wire, data, unexpected)
+        );
+      }
 
       record(
-        { Attach: sample === "Complete" },
-        sent instanceof Request ? await sentForm(sent) : sent
+        { Declare: "MixedModes" },
+        await declare(
+          { ...child, encoding: {} },
+          {
+            message: "Use either named or positional encodings.",
+            pointer: prefixPointer,
+            outcome: "ConflictingEncodings",
+          }
+        )
       );
-    }
-
-    const variants = [...replies()];
-    expect(new Set(variants.map(({ wire }) => wire)).size).toBe(
-      variants.length
-    );
-
-    for (const { change, wire, unexpected } of variants) {
-      const data = [["昼5", "星6"], { title: "題7", tag: "札8" }];
       record(
-        { Reply: change },
-        await receive(messages.length, wire, data, unexpected)
+        { Declare: "DynamicHeader" },
+        await declare(
+          {
+            ...child,
+            prefixEncoding: [
+              {
+                ...markdown,
+                headers: {
+                  "Content-Location": { required: true, schema: text },
+                },
+              },
+            ],
+          },
+          {
+            message:
+              "A required multipart request header needs a fixed string value.",
+            pointer: `${prefixPointer}/0/headers/Content-Location`,
+            outcome: "NoHeaderValue",
+          }
+        )
       );
+      await expect(checkAllTransitions("ordered", trace)).resolves.toBe(282);
     }
-
-    record(
-      { Declare: "MixedModes" },
-      await declare(
-        { ...child, encoding: {} },
-        {
-          message: "Use either named or positional encodings.",
-          pointer: prefixPointer,
-          outcome: "ConflictingEncodings",
-        }
-      )
-    );
-    record(
-      { Declare: "DynamicHeader" },
-      await declare(
-        {
-          ...child,
-          prefixEncoding: [
-            {
-              ...markdown,
-              headers: { "Content-Location": { required: true, schema: text } },
-            },
-          ],
-        },
-        {
-          message:
-            "A required multipart request header needs a fixed string value.",
-          pointer: `${prefixPointer}/0/headers/Content-Location`,
-          outcome: "NoHeaderValue",
-        }
-      )
-    );
-    await expect(checkAllTransitions("ordered", trace)).resolves.toBe(282);
-  });
+  );
 });

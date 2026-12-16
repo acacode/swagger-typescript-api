@@ -1,10 +1,11 @@
 import { assert, describe, expect, it } from "vitest";
 
 import swagger from "../../vendor/openapi/2.0.json" with { type: "json" };
+import { call } from "./client.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
-import { parts, transport } from "./transport.ts";
+import { modelTransport, parts } from "./transport.ts";
 
 const locations = [
   "path",
@@ -265,50 +266,68 @@ const initial = {
 };
 
 describe("Swagger 2.0 collectionFormat", () => {
-  it("covers every Parameter and Items combination on the wire", async () => {
-    const cases = [...examples()];
-    expect(cases.filter(({ input }) => input === "Flat")).toHaveLength(28);
-    expect(cases.filter(({ input }) => isNested(input))).toHaveLength(140);
-    expect(cases).toHaveLength(219);
-    const send = await transport("2.0", cases.map(operation));
+  it(
+    "covers every Parameter and Items combination on the wire",
+    { timeout: 60_000 },
+    async () => {
+      const cases = [...examples()];
+      expect(cases.filter(({ input }) => input === "Flat")).toHaveLength(28);
+      expect(cases.filter(({ input }) => isNested(input))).toHaveLength(140);
+      expect(cases).toHaveLength(219);
+      const { send, check } = await modelTransport("2.0", cases.map(operation));
+      const calls = ['const upload = new File([], "sample.bin");'];
 
-    const events: Observation[] = [
-      { action: "init", args: [], state: initial },
-    ];
+      const events: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    for (const [index, example] of cases.entries()) {
-      const { at } = example;
-      const { reason, inspect } = rejection(example);
+      for (const [index, example] of cases.entries()) {
+        const { at } = example;
+        const { reason, inspect } = rejection(example);
 
-      const { request, hooks } = await send(
-        index,
-        argument(example),
-        reason,
-        inspect
-      );
+        const args = argument(example);
 
-      expect(hooks).toBe(request ? "authorize,fetch" : "");
-      const fields = request ? await observe(request, at, index) : [];
-      const wire = dictionary.get(JSON.stringify(fields));
+        const { request, hooks } = await send(index, args, reason, inspect);
 
-      if (!wire) {
-        throw new Error(
-          `Unrecognised collection ${JSON.stringify({ ...example, fields })}`
+        expect(hooks).toBe(request ? "authorize,fetch" : "");
+
+        const input =
+          at === "Multipart"
+            ? `{body: {upload, id: ${JSON.stringify(values(example.input))}}}`
+            : JSON.stringify(args);
+
+        calls.push(
+          call(
+            `wire.op${index}`,
+            input,
+            request ? undefined : [2322, at === "Multipart" ? "id" : '"id"']
+          )
+        );
+        const fields = request ? await observe(request, at, index) : [];
+        const wire = dictionary.get(JSON.stringify(fields));
+
+        if (!wire) {
+          throw new Error(
+            `Unrecognised collection ${JSON.stringify({ ...example, fields })}`
+          );
+        }
+
+        const state = {
+          example,
+          hooks: request ? "AuthorizeFetch" : "Rejected",
+          wire,
+        };
+
+        events.push(
+          { action: "run", args: [example], state },
+          { action: "reset", args: [], state: initial }
         );
       }
 
-      const state = {
-        example,
-        hooks: request ? "AuthorizeFetch" : "Rejected",
-        wire,
-      };
-
-      events.push(
-        { action: "run", args: [example], state },
-        { action: "reset", args: [], state: initial }
+      await expect(checkAllTransitions("collections", events)).resolves.toBe(
+        438
       );
+      await check(calls.join("\n"));
     }
-
-    await expect(checkAllTransitions("collections", events)).resolves.toBe(438);
-  });
+  );
 });

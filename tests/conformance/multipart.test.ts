@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
+import { call, partLiteral } from "./client.ts";
 import type { ValidationCheck } from "./issues.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -171,6 +172,58 @@ function operation(
   };
 }
 
+function consumer(inputs: ReturnType<typeof samples>) {
+  const calls = [
+    `const changed = { ...${JSON.stringify(other)}, toJSON: () => ({}) };`,
+  ];
+
+  for (const [index, { sample, content }] of rules.entries()) {
+    const method = `wire.op${index}`;
+
+    if (sample === "Missing" || sample === "Optional") {
+      calls.push(
+        call(
+          method,
+          "{body: {}}",
+          sample === "Missing" ? [2741, "body"] : undefined
+        )
+      );
+      continue;
+    }
+
+    // Blob.type, toJSON and the contents of an open dictionary are dynamic.
+    const value =
+      sample === "ChangedItem"
+        ? `[${JSON.stringify(pair)}, changed]`
+        : partLiteral(inputs[sample][1]);
+
+    const missing =
+      sample === "EmptyArray" || (sample === "NullValue" && content !== "Json");
+
+    const args = (part: string) => `{body: {"${field}": ${part}}}`;
+
+    calls.push(
+      call(
+        method,
+        args(value),
+        missing ? [2322, JSON.stringify(field)] : undefined
+      )
+    );
+
+    if (missing) {
+      calls.push(
+        call(method, args(sample === "EmptyArray" ? '["ok"]' : '"ok"'))
+      );
+    }
+
+    if (sample === "Binaries" || sample === "Binary") {
+      calls.push(call(method, args('"text"'), [2322, JSON.stringify(field)]));
+    }
+  }
+
+  return calls.join("\n");
+}
+
 const invalidBodies = new Map<Sample, ValidationCheck>([
   ["Missing", validationIssues(invalidType("string", field))],
   ["ChangedItem", validationIssues(invalidType("string", field, 1, "x+"))],
@@ -298,51 +351,56 @@ async function readParts(request: Request, index: number) {
 }
 
 describe("Multipart Encoding Objects", () => {
-  it("checks part names, filenames, bytes, media types and authorisation in both dialects", async () => {
-    const events: Observation[] = [
-      { action: "init", args: [], state: initial },
-    ];
+  it(
+    "checks part names, filenames, bytes, media types and authorisation in both dialects",
+    { timeout: 60_000 },
+    async () => {
+      const events: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    expect(rules).toHaveLength(89);
+      expect(rules).toHaveLength(89);
 
-    for (const version of ["3.0.4", "3.1.2"] as const) {
-      const dialect = version === "3.0.4" ? "Oas30" : "Oas31";
-      const inputs = samples(dialect === "Oas30");
+      for (const version of ["3.0.4", "3.1.2"] as const) {
+        const dialect = version === "3.0.4" ? "Oas30" : "Oas31";
+        const inputs = samples(dialect === "Oas30");
 
-      const send = await transport(
-        version,
-        rules.map((row) => operation(row, inputs[row.sample][0]))
-      );
-
-      for (const [index, row] of rules.entries()) {
-        const { sample, content, style } = row;
-        const body = { [field]: inputs[sample][1] };
-        const reason = rejection(dialect === "Oas30", row);
-
-        const { hooks, request } = await send(
-          index,
-          { body },
-          reason,
-          reason === "Invalid request body"
-            ? invalidBodies.get(sample)
-            : undefined
+        const send = await transport(
+          version,
+          rules.map((row) => operation(row, inputs[row.sample][0])),
+          consumer(inputs)
         );
 
-        const state = {
-          dialect,
-          ...row,
-          result: request ? "Sent" : "Rejected",
-          auth: hooks === "authorize,fetch",
-          parts: request ? await readParts(request, index) : [],
-        };
+        for (const [index, row] of rules.entries()) {
+          const { sample, content, style } = row;
+          const body = { [field]: inputs[sample][1] };
+          const reason = rejection(dialect === "Oas30", row);
 
-        events.push(
-          { action: "run", args: [dialect, sample, content, style], state },
-          { action: "reset", args: [], state: initial }
-        );
+          const { hooks, request } = await send(
+            index,
+            { body },
+            reason,
+            reason === "Invalid request body"
+              ? invalidBodies.get(sample)
+              : undefined
+          );
+
+          const state = {
+            dialect,
+            ...row,
+            result: request ? "Sent" : "Rejected",
+            auth: hooks === "authorize,fetch",
+            parts: request ? await readParts(request, index) : [],
+          };
+
+          events.push(
+            { action: "run", args: [dialect, sample, content, style], state },
+            { action: "reset", args: [], state: initial }
+          );
+        }
       }
-    }
 
-    await expect(checkAllTransitions("multipart", events)).resolves.toBe(356);
-  });
+      await expect(checkAllTransitions("multipart", events)).resolves.toBe(356);
+    }
+  );
 });

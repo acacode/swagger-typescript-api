@@ -74,10 +74,10 @@ describe("annotated aliases", () => {
         `
           const input: api.ClosedInput = { secret: "one", next: { secret: "two" } };
           const output: api.Closed = { id: "a", next: { id: "b" } };
-          // @ts-expect-error Each child in an input requires the write-only field.
-          const invalid: api.ClosedInput = { secret: "one", next: {} };
-          // @ts-expect-error Each child in an output requires the read-only field.
-          const invalidOutput: api.Closed = { id: "a", next: {} };
+          // Each child in an input requires the write-only field.
+          const invalid: api.ClosedInput = { secret: "one", /*TS2322*/next/*end*/: {} };
+          // Each child in an output requires the read-only field.
+          const invalidOutput: api.Closed = { id: "a", /*TS2322*/next/*end*/: {} };
         `
       )
     ).resolves.toStrictEqual([]);
@@ -163,10 +163,10 @@ describe("annotated aliases", () => {
             const end: api.A8000 = middle;
             const wide: api.Wide = 1n;
             const label: api.Label = "Name";
-            // @ts-expect-error The resource's definition is independent of its integer alias.
-            const badLabel: api.Label = first;
-            // @ts-expect-error Aliases retain the declared integer type.
-            const invalid: api.A0 = "1";
+            // The resource's definition is independent of its integer alias.
+            const /*TS2322*/badLabel/*end*/: api.Label = first;
+            // Aliases retain the declared integer type.
+            const /*TS2322*/invalid/*end*/: api.A0 = "1";
           `
         )
       ).resolves.toStrictEqual([]);

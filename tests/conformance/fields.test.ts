@@ -3,11 +3,14 @@ import { assert, describe, expect, it } from "vitest";
 
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
+import { mark } from "../diagnostics.ts";
 import { doc, schemaVersions } from "../support.ts";
+import { call, formCall, partLiteral } from "./client.ts";
+import type { PartValue } from "./client.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import type { Observation } from "./trace.ts";
 import { checkAllTransitions } from "./trace.ts";
-import { parts, transport } from "./transport.ts";
+import { modelTransport, parts, transport } from "./transport.ts";
 
 const media = "multipart/form-data";
 const integer = { type: "integer" };
@@ -42,6 +45,18 @@ const samples = {
 };
 
 const multiplicities = [false, true];
+
+function* submissions() {
+  for (const [key, name] of Object.entries(names)) {
+    for (const [sample, values] of Object.entries(samples)) {
+      for (const pair of multiplicities) {
+        const value = pair ? values : values[0];
+        assert.isDefined(value);
+        yield { key, name, sample, pair, value };
+      }
+    }
+  }
+}
 
 function operations(repeated: boolean) {
   const field = (value: Raw) => (repeated ? array(value) : value);
@@ -176,57 +191,101 @@ function observe({ name, bytes, filename, headers }: MultipartPart) {
 
 const transfer = { type: "string", contentEncoding: "base64" };
 
+function fieldCall(
+  index: number,
+  { name, sample, value }: { name: string; sample: string; value: PartValue },
+  repeated: boolean,
+  reject: boolean
+) {
+  const body = { [name]: value };
+
+  if (!reject) {
+    return formCall(index, body);
+  }
+
+  // When both items have the wrong type, TypeScript reports each one.
+  const key = `[${JSON.stringify(name)}]`;
+
+  if (repeated && Array.isArray(value)) {
+    const items = value.map((item) => mark(2322, partLiteral(item)));
+
+    return call(`wire.op${index}`, `{body: {${key}: [${items.join(", ")}]}}`);
+  }
+
+  if (repeated && sample.startsWith("Record")) {
+    return formCall(index, body, [2353, '"id"']);
+  }
+
+  return formCall(index, body, [2322, key]);
+}
+
 const initial = { input: "None", auth: false, sent: false, parts: [] };
 
 describe.each(schemaVersions)("Multipart field schemas in %s", (openapi) => {
-  it("checks names, codecs, repeated parts and validation before authorisation", async () => {
-    const cases = multiplicities.flatMap(operations);
+  it(
+    "checks names, codecs, repeated parts and validation before authorisation",
+    { timeout: 60_000 },
+    async () => {
+      const cases = multiplicities.flatMap(operations);
 
-    const send = await transport(
-      openapi,
-      cases.map(({ schema }) => operation(schema))
-    );
+      const calls = new Set<string>();
 
-    const events: Observation[] = [
-      { action: "init", args: [], state: initial },
-    ];
+      const { send, check } = await modelTransport(
+        openapi,
+        cases.map(({ schema }) => operation(schema))
+      );
 
-    for (const [index, entry] of cases.entries()) {
-      const { scope, repeated } = entry;
+      const events: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-      for (const [key, name] of Object.entries(names)) {
-        for (const [sample, values] of Object.entries(samples)) {
-          for (const pair of multiplicities) {
-            const input = { scope, key, repeated, sample, pair };
-            const body = { [name]: pair ? values : values[0] };
+      for (const [index, entry] of cases.entries()) {
+        const { scope, repeated } = entry;
 
-            const { hooks, request } = await send(
-              index,
-              { body },
-              "Invalid request body",
-              inspect(entry, name, sample, pair)
-            );
+        for (const submission of submissions()) {
+          const { key, name, sample, pair, value } = submission;
+          const input = { scope, key, repeated, sample, pair };
+          const body = { [name]: value };
 
-            const fields = request ? await parts(request) : [];
+          const { hooks, request } = await send(
+            index,
+            { body },
+            "Invalid request body",
+            inspect(entry, name, sample, pair)
+          );
 
-            const state = {
-              input: { Some: input },
-              auth: hooks === "authorize,fetch",
-              sent: request !== undefined,
-              parts: fields.map(observe),
-            };
+          const fields = request ? await parts(request) : [];
 
-            events.push(
-              { action: "run", args: [input], state },
-              { action: "reset", args: [], state: initial }
-            );
+          // Named fields retain their own types even with an open index.
+          // Numeric bounds on id and regex membership are runtime checks.
+          if (request || key === "Named" || key === "NamedMatch") {
+            const correct =
+              key === "Named"
+                ? sample === "Integer"
+                : sample.startsWith("Record");
+
+            const reject = !request && (pair !== repeated || !correct);
+            calls.add(fieldCall(index, submission, repeated, reject));
           }
+
+          const state = {
+            input: { Some: input },
+            auth: hooks === "authorize,fetch",
+            sent: request !== undefined,
+            parts: fields.map(observe),
+          };
+
+          events.push(
+            { action: "run", args: [input], state },
+            { action: "reset", args: [], state: initial }
+          );
         }
       }
-    }
 
-    await expect(checkAllTransitions("fields", events)).resolves.toBe(1008);
-  });
+      await expect(checkAllTransitions("fields", events)).resolves.toBe(1008);
+      await check([...calls].join("\n"));
+    }
+  );
 
   it("resolves only applicable rules, rejecting ambiguous codecs before auth", async () => {
     const rules = [

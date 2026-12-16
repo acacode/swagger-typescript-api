@@ -1,17 +1,13 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { assert, describe, expect, it, vi } from "vitest";
 
-import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type {
   ClientOptions,
   Decoded,
   HttpCase,
 } from "../../src/runtime/types.ts";
-import { doc, pets, schemaVersions } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc, schemaVersions } from "../support.ts";
+import { call, modelClient } from "./client.ts";
 import type { ExpectedIssue } from "./issues.ts";
 import {
   validationIssues,
@@ -268,6 +264,39 @@ function api(openapi: string) {
   return { operations, source };
 }
 
+function consumer(operations: Operation[]) {
+  const placements = {
+    Body: ["Blob", "file", "text"],
+    Part: ["{v: Blob}", "{v: file}", "{v: text}"],
+    First: ["{v: Blob[]}", "{v: [file, file]}", "{v: [text, file]}"],
+    Last: ["{v: Blob[]}", "{v: [file, file]}", "{v: [file, text]}"],
+  } as const;
+
+  // TypeScript reports a wrong tuple head on the element and a wrong
+  // rest element on the property containing the tuple.
+  const targets = { Body: "body", Part: "v", First: "text", Last: "v" };
+  const checks = ['const file = new Blob(); const text = "x";'];
+
+  for (const { id, place } of operations) {
+    const [expected, valid, invalid] = placements[place];
+
+    const input =
+      place === "First" || place === "Last"
+        ? "{v: [Blob, ...Blob[]]}"
+        : expected;
+
+    const method = `files.${id}`;
+    checks.push(
+      `type Input${id} = Assert<Equal<Body<typeof client.${method}>, ${input}>>;`,
+      `type Output${id} = Assert<Equal<Reply<typeof client.${method}>, ${expected}>>;`,
+      call(method, `{body: ${valid}}`),
+      call(method, `{body: ${invalid}}`, [2322, targets[place]])
+    );
+  }
+
+  return checks.join("\n");
+}
+
 type Payload<T = Blob> = T | { v: T | T[] };
 
 function payload<T extends Blob | string>(
@@ -460,11 +489,23 @@ async function exchanges(
 
 describe.each(schemaVersions)("Binary uploads in %s", (openapi) => {
   async function uploads(type: string, schemas: Raw[]) {
+    const text = type === multipart ? '{v: "é"}' : '"é"';
+    const file = type === multipart ? "{v: new Blob()}" : "new Blob()";
+
+    const calls = schemas.flatMap((_, index) => [
+      call(`wire.op${index}`, `{body: ${text}}`),
+      call(`wire.op${index}`, `{body: ${file}}`, [
+        2322,
+        type === multipart ? "v" : "body",
+      ]),
+    ]);
+
     return await transport(
       openapi,
       schemas.map((schema) => ({
         requestBody: { required: true, content: { [type]: { schema } } },
-      }))
+      })),
+      calls.join("\n")
     );
   }
 
@@ -533,15 +574,15 @@ describe.each(schemaVersions)("Binary uploads in %s", (openapi) => {
 describe("OpenAPI raw binary maxLength", () => {
   it.each(["3.0.4", ...schemaVersions])(
     "bounds every request and response value in %s",
-    { timeout: 20_000 },
+    { timeout: 60_000 },
     async (version) => {
       const { source, operations } = api(version);
-      const directory = await temporaryClientDirectory();
-      await Sta.write(await pets({ source }), { directory });
+      const { url, check } = await modelClient(source);
+      await check(consumer(operations));
 
       const { createClient } = await vi.importActual<{
         createClient: CreateClient;
-      }>(pathToFileURL(join(directory, "index.ts")).href);
+      }>(url);
 
       const trace: Observation[] = [
         { action: "init", args: [], state: initial },

@@ -1,14 +1,11 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { assert, expect, vi } from "vitest";
 
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type { request } from "../../src/runtime/fetch.ts";
 import type { ClientOptions, Credentials } from "../../src/runtime/types.ts";
-import { doc, pets } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc } from "../support.ts";
+import { modelClient } from "./client.ts";
 import type { Observation } from "./trace.ts";
 
 const responses = { 204: { description: "Sent" } };
@@ -99,7 +96,8 @@ interface Options {
 
 export async function parameterClient(
   openapi: string,
-  operations: Record<string, Raw[]>
+  operations: Record<string, Raw[]>,
+  example?: string
 ) {
   const securitySchemes = {
     key: { type: "apiKey", in: "header", name: "X-Auth" },
@@ -122,12 +120,15 @@ export async function parameterClient(
     paths,
   });
 
-  const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source }), { directory });
+  const { url: moduleUrl, check } = await modelClient(source);
+
+  if (example !== undefined) {
+    await check(example);
+  }
 
   const { createClient } = await vi.importActual<{
     createClient: CreateClient;
-  }>(pathToFileURL(join(directory, "index.ts")).href);
+  }>(moduleUrl);
 
   return async (id: string, input: Input, options: Options = {}) => {
     const hooks: string[] = [];

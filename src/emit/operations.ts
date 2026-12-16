@@ -6,6 +6,7 @@ import type {
   ValidationSite,
   ValidatorLookup,
 } from "../compiler/validators.ts";
+import { isString } from "../input/values.ts";
 import type {
   Operation,
   OperationDescriptor,
@@ -21,7 +22,16 @@ import {
   mediaPreference,
   mediaSpecificity,
 } from "../runtime/media.ts";
-import { bodyEncoding, parameterEncoding } from "../runtime/representations.ts";
+import {
+  bodyEncoding,
+  parameterEncoding,
+  styleEncoding,
+} from "../runtime/representations.ts";
+import type {
+  FormEncodings,
+  MultipartDescriptor,
+  Part,
+} from "../runtime/types.ts";
 import * as compilerApi from "../typescript.ts";
 
 const f = compilerApi.factory;
@@ -61,6 +71,111 @@ function describe<T extends ts.Node>(node: T, description?: string): T {
     `* ${commentText(description)} `,
     true
   );
+}
+
+function urlFieldEncoding(encoding: FormEncodings[string]) {
+  if (isString(encoding)) {
+    return encoding === "json" ? "json" : null;
+  }
+
+  if ("item" in encoding) {
+    return encoding.item === "json" ? "jsonItems" : null;
+  }
+
+  return styleEncoding(encoding.style, encoding.itemStyles);
+}
+
+function partEncoding(part: Part) {
+  if (part.deferred === true || part.unrestricted === true) {
+    return null;
+  }
+
+  if (part.style !== undefined) {
+    return styleEncoding(part.style, part.itemStyles);
+  }
+
+  if (part.repeated === true) {
+    return part.kind === "json" && !part.itemStyle ? "jsonParts" : "parts";
+  }
+
+  return part.kind === "json" ? null : "part";
+}
+
+function formField(name: string, rule: string | null) {
+  return rule === null ? [] : [prop(name, true, literal(rule))];
+}
+
+function formInput(
+  build: Deferred,
+  encodings?: FormEncodings,
+  multipart?: MultipartDescriptor
+): Deferred {
+  const fields = multipart
+    ? Object.entries(multipart.fields).flatMap(([name, part]) =>
+        formField(name, partEncoding(part))
+      )
+    : Object.entries(encodings ?? {}).flatMap(([name, encoding]) =>
+        formField(name, urlFieldEncoding(encoding))
+      );
+
+  if (multipart && !fields.length) {
+    return build;
+  }
+
+  return () => {
+    const args = [build()];
+
+    if (fields.length) {
+      args.push(object(...fields));
+    }
+
+    if (multipart) {
+      args.push(literal("multipart"));
+    }
+
+    return f.createTypeReferenceNode("FormFields", args);
+  };
+}
+
+function encodedPayload(
+  compiler: SchemaCompiler,
+  media: Media,
+  direction: Direction,
+  build: Deferred | undefined,
+  multipart?: MultipartDescriptor
+): Deferred {
+  const form = multipart !== undefined || bodyEncoding(media.type) === "form";
+
+  if (compiler.client && direction === "input" && build && form) {
+    return formInput(build, media.urlEncoded, multipart);
+  }
+
+  const ordinary = media.binary !== true && !media.multipart;
+
+  if (
+    compiler.client &&
+    ordinary &&
+    !mediaType(media.type).includes("*") &&
+    bodyEncoding(media.type) === "text"
+  ) {
+    compiler.checkText(media);
+
+    return () =>
+      f.createTypeReferenceNode("TextValue", [
+        build?.() ?? unknownType(),
+        ...(direction === "input" ? [f.createTypeReferenceNode("Blob")] : []),
+      ]);
+  }
+
+  if (build) {
+    return build;
+  }
+
+  if (mediaType(media.type) === "multipart/form-data") {
+    return () => f.createTypeReferenceNode("FormData");
+  }
+
+  return unknownType;
 }
 
 function payload(
@@ -122,32 +237,7 @@ function payload(
       ]);
   }
 
-  const ordinary = media.binary !== true && !media.multipart;
-
-  if (
-    compiler.client &&
-    ordinary &&
-    !mediaType(media.type).includes("*") &&
-    bodyEncoding(media.type) === "text"
-  ) {
-    compiler.checkText(media);
-
-    return () =>
-      f.createTypeReferenceNode("TextValue", [
-        build?.() ?? unknownType(),
-        ...(direction === "input" ? [f.createTypeReferenceNode("Blob")] : []),
-      ]);
-  }
-
-  if (build) {
-    return build;
-  }
-
-  if (mediaType(media.type) === "multipart/form-data") {
-    return () => f.createTypeReferenceNode("FormData");
-  }
-
-  return unknownType;
+  return encodedPayload(compiler, media, direction, build, multipart);
 }
 
 function parameterType(
@@ -163,8 +253,11 @@ function parameterType(
     return build;
   }
 
-  if (encoding === "form") {
-    return () => f.createTypeReferenceNode("FormQuery", [build()]);
+  if (parameter.in === "querystring" && !isString(parameter.content)) {
+    return formInput(
+      () => f.createTypeReferenceNode("FormQuery", [build()]),
+      parameter.content.urlEncoded
+    );
   }
 
   if (encoding === "text") {
