@@ -20,6 +20,16 @@ Run `bun run typecheck` to check the source, tests, and tool configuration toget
 
 Avoid snapshots of entire generated files. A change to whitespace or declaration order should leave a type test green. Compare output text when the text itself matters, such as a documentation comment or deterministic generation.
 
+## Check one contract across generated code
+
+Run `bun run test tests/property/literal-projections.test.ts tests/e2e/projection-contract.test.ts` after changing how the compiler combines schemas. The [case builder](property/projections.ts) owns the OpenAPI inputs. The [consumer](e2e/projection-contract.test.ts) owns the expected types, raw messages and decoded values. An operation such as `sendGroupedLiteralFirst` identifies the rewrite, the other constraint and the position of the exact integer.
+
+- Use a closed schema fragment where the added branch is redundant. Give a changed rule a separate witness that it must reject. For example, only the literal constraint rejects `8n` when the required value is `7n`.
+- Add each new spelling to the expected rows and the builder. Run every row for each applicable media type. Compare request bytes with an independent fixture and use a separate reply. An echo server can hide two compensating errors.
+- Keep reduced Hegel failures as examples when they expose a new interaction. Check required keys, neighbouring ordinary integers, and the path reported by the failing validator.
+
+Use [schema work](e2e/schema-work.test.ts) for observable copies, getter reads and object identity. Use [runtime selection](e2e/runtime-selection.test.ts) for local renames and free references. CI runs these two suites and the generated consumer on ARM64 at each supported Node.js minimum.
+
 ## Check conformance
 
 After [setting up the project](../README.md#development), run `mise run conformance`. This runs `mise run models` and `bun run test tests/conformance`. CI runs the models once and includes the Vitest tests on every supported Node.js version.
@@ -36,7 +46,7 @@ Run `mise run differential` to compare [recursive schema trees](property/schema-
 
 To inspect the inputs Hegel tried, set `out=$(mktemp -d)` and run `HEGEL_OBSERVABILITY="$out" mise run differential`. Hegel writes individual cases and per-property statistics to separate JSON Lines files in that directory.
 
-Run `mise run sensitivity` to check that [twelve implementation faults](verification/sensitivity.test.ts) produce the expected failures in isolated copies. The check runs each selected test twice. Renaming a test or changing the implementation may require updating its fault and diagnostic. First confirm the original behaviour passes, then check that the same observation catches the new fault.
+Run `mise run sensitivity` to check [30 implementation faults and one equivalent rename](verification/sensitivity.test.ts) in isolated copies. The runner selects a single test by its full title. That test must pass before the edit. A fault must then produce the expected assertion or model difference. The rename must still pass. When a source expression or test name changes, update its case and verify both runs.
 
 [The trace helper](conformance/trace.ts) checks every observation against `spock x types`, including nested arguments, discriminated unions and option tags. Vitest uses `tear-spock` to require all actions and fields and disallow stuttering. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
 
@@ -140,8 +150,9 @@ To investigate a missing example, [run the Z3 probes](../verification/writes/REA
 
 `bun run test:tear` uses `tear-spock` to check 24 file histories of up to eight steps and 16 request histories of up to twelve steps. On failure, prefix the printed replay command with `bun run` and append `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/projection.tear.ts' --runs 16 --seed 42`.
 
-Run `bun run test:exhaustive` after changing object evaluation, file ownership or the trace helper. This takes several minutes and runs separately from CI.
+Run `bun run test:exhaustive` after changing schema composition, object evaluation, file ownership or the trace helper. This takes several minutes and runs separately from CI.
 
+- [Nested integer schemas](exhaustive/projections.test.ts) compiles and executes eight equivalent declarations at each of 2,001 positions through depth four. Each generated schema checks five values. A failing name such as `GroupedCase31` identifies the spelling and the zero-based index in `paths()`.
 - [Object evaluation](exhaustive/objects.test.ts) checks all 164,025 ordered pairs of inputs. Each trace reuses a mutable object so the next parse can expose stale annotations.
 - [File publication](exhaustive/publication.test.ts) replays a shortest history for each observed state in a fresh directory and tries all 16 operations from there. It checks 10,224 transitions. The model assumes each replacement has a fresh file identity. It excludes concurrent writers, identity reuse and crashes inside a filesystem operation.
 

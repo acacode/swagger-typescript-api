@@ -1,6 +1,6 @@
 import { join, resolve } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import { loadRuntime } from "../../src/emit/resource.ts";
 import * as Sta from "../../src/index.ts";
@@ -94,6 +94,23 @@ async function checkClients() {
   );
 }
 
+// Rename only the binding and its uses. Keep object keys fixed, including
+// the key of a property that becomes shorthand after the rename.
+function scopes(local: string, key: string) {
+  const property = local === key ? local : `${key}: ${local}`;
+
+  return {
+    parameter: `const use = (${local}: string) => ${local}.length;`,
+    shorthand: `const use = (${local}: string) => ({ ${property} });`,
+    destructuring: `const use = ({ value: ${local} }: { value: string }) => ${local};`,
+    block: `function use() { const ${local} = 0; return () => ${local}; }`,
+    method: `class Box { read(${local}: string) { return ${local}; } }`,
+    catch: `try {} catch (${local}) { void ${local}; }`,
+    generic: `type Box<${local}> = { value: ${local} };`,
+    infer: `type Box<T> = T extends [infer ${local}] ? ${local} : never;`,
+  };
+}
+
 describe("Generated runtime dependencies", () => {
   it("shares the initial binding pass across concurrent generators", async () => {
     const runtimes = await Promise.all([
@@ -104,38 +121,60 @@ describe("Generated runtime dependencies", () => {
     expect(new Set(runtimes).size).toBe(1);
   });
 
-  it("selects free references across nested scopes and shorthand properties", async () => {
-    await withCompiler(async () => {
-      const runtime = await loadRuntime();
+  it.each([
+    "octets",
+    "mediaType",
+    "decodeTextResponse",
+    "JsonNumber",
+    "MultipartDescriptor",
+    "z",
+  ])(
+    "ignores capture-free renames to %s and retains free uses",
+    async (name) => {
+      await withCompiler(async () => {
+        const runtime = await loadRuntime();
+        const empty = await runtime.select([], "");
 
-      const local = await runtime.select(
-        [],
-        `
-        function decodeTextResponse(bytes: Uint8Array) {
-          const octets = bytes;
-          return { octets, length: octets.length };
+        const free =
+          name === "MultipartDescriptor"
+            ? `type Exposed = ${name};`
+            : `const exposed = { ${name} };`;
+
+        const selected = await runtime.select([], free);
+        const declared = await runtime.select([], `function ${name}() {}`);
+        const fresh = new Map(Object.entries(scopes("localValue", name)));
+        const renamed = scopes(name, name);
+
+        assert.notStrictEqual(selected, empty, `dropped a free use of ${name}`);
+        assert.strictEqual(
+          declared,
+          empty,
+          `mistook a declaration of ${name} for a use`
+        );
+
+        for (const [site, snippet] of Object.entries(renamed)) {
+          const source = fresh.get(site);
+
+          assert.isDefined(source);
+          const original = await runtime.select([], source);
+          const local = await runtime.select([], snippet);
+          const external = await runtime.select([], `${snippet}\n${free}`);
+
+          assert.strictEqual(original, empty, site);
+          assert.strictEqual(
+            local,
+            original,
+            `spurious dependency on ${name} in ${site}`
+          );
+          assert.strictEqual(
+            external,
+            selected,
+            `lost an outer use of ${name} after ${site}`
+          );
         }
-        const local = (mediaType: string) => ({ mediaType });
-        type Tag<MultipartDescriptor> = { value: MultipartDescriptor };
-      `
-      );
-
-      expect(local).not.toContain('const octets = "application/octet-stream"');
-      expect(local).not.toContain("function decodeTextResponse(");
-      expect(local).not.toContain("const mediaType =");
-      expect(local).not.toContain("type MultipartDescriptor =");
-
-      const used = await runtime.select(
-        [],
-        `
-        const local = (octets: string) => octets;
-        const exposed = { octets };
-      `
-      );
-
-      expect(used).toContain('const octets = "application/octet-stream"');
-    });
-  });
+      });
+    }
+  );
 
   it(
     "keeps both clients executable and valid in the same strict project",
