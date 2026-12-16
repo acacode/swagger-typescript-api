@@ -75,7 +75,7 @@ If your API uses [cookie parameters](/requests#authenticate-requests), provide `
 
 - Check required properties across `allOf` branches. The type can come from one branch and the requirement from another.
 - Omit `readOnly` fields from requests and `writeOnly` fields from responses. The corresponding generated types mark these fields as optional `never`, so their names still appear in `keyof`.
-- Check `INPUT_XML` and `INPUT_TEXT` warnings. Use non-nullable strings for serialised text and JSON when you need to preserve `null`.
+- Check `INPUT_XML` and `INPUT_TEXT` warnings. Use a non-nullable string for serialised text. To preserve `null`, declare JSON content with a schema that allows it.
 - Pass a non-empty array for a required style-encoded list. Choose JSON content if a parameter must preserve an empty array, `null` or nested objects.
 - For operations with overlapping media ranges, keep `contentType` as a literal so TypeScript can check the body against the most specific declaration.
 - For [`int64` integers](/types#why-int64-uses-bigint), change values such as `42` to `42n`. Plain integers and `int32` still use `number`. Keep dates and timestamps as strings.

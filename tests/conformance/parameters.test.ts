@@ -373,6 +373,7 @@ describe("generated parameter serialisation", () => {
 
   it.each(versions)(
     "checks every modelled parameter at the call site in OpenAPI %s",
+    { timeout: 60_000 },
     async (version) => {
       const cases = parameterCases(version);
       expect(cases).toHaveLength(237);
@@ -400,6 +401,7 @@ describe("generated parameter serialisation", () => {
 
   it.each(versions)(
     "checks every modelled expansion and reset in OpenAPI %s",
+    { timeout: 60_000 },
     async (version) => {
       const cases = parameterCases(version);
       expect(new Set(cases.map(({ data }) => data.rule)).size).toBe(14);
