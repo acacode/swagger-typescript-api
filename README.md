@@ -6,7 +6,7 @@ Follow the [quickstart](docs/index.mdx) to run a request without a server. If yo
 
 ## Generate a client in your project
 
-Use Node.js 22.19 or later in the 22.x series, 24.x, or 26 and later.
+Use Node.js 22.x (from 22.22.3), 24.x (from 24.8.0), or 26 and later.
 
 Install the generator and Zod, then generate a client from your OpenAPI file.
 
