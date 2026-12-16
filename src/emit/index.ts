@@ -152,6 +152,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     "Client",
     "createClient",
     "ReturnType",
+    "Exclude",
     "Record",
     "AsyncIterable",
     "Promise",

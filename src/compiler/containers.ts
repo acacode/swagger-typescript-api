@@ -461,7 +461,9 @@ const propertyFields = (
       rules?.keys?.hidden.has(name) ?? hidden(child, graph, direction);
 
     if (excluded || (allowed && !allowed.has(name))) {
-      if (keys.catchall) {
+      // Omitting a directional key lets variables with that key through
+      // TypeScript's structural checks and leaves open objects unchecked.
+      if (excluded || keys.catchall) {
         fields.push({ name, type: "never", required: false });
       }
 
@@ -489,13 +491,6 @@ const propertyFields = (
       ...(!matched.length && additional === undefined && { evaluated: false }),
       docs: annotation(child.value),
     });
-  }
-
-  if (fields.length === 0 && additional === undefined && !allowed) {
-    // All fields are hidden in this direction. Other allOf branches may add keys.
-    return Object.keys(properties)
-      .toSorted()
-      .map((name) => ({ name, type: "never", required: false }));
   }
 
   return fields;

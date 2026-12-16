@@ -10,5 +10,7 @@ Generate TypeScript Fetch clients and standalone contracts from Swagger 2.0 or O
 - Install `zod@^4.6.7` in the application that uses the Fetch client. Import named schemas such as `PetSchema` for independent validation. Standalone contracts do not import Zod.
 - Replace `new Api(...)` with `createClient(...)`. Pass parameters and the request body in one object. Move Axios interceptors into a Fetch wrapper.
 - Handle HTTP errors as typed results. Check `match` and `body.kind` before reading the body. Invalid input rejects before authorisation. Invalid responses retain their HTTP metadata.
+- Omit `readOnly` fields in requests and `writeOnly` fields in responses. The generated types mark them as optional `never` properties in the restricted direction.
+- Use a string schema for serialised XML. The Fetch generator warns about unsupported XML body types and excludes them from the operation's XML input and decoded response.
 - Use `bigint` for signed 64-bit integers. String and numeric enums now export a constant object and a type with the same name. Read server-sent events with `for await`.
 - Keep `.ts` extensions in relative imports. Enable `rewriteRelativeImportExtensions` if you compile the client with TypeScript.

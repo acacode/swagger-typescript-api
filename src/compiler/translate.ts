@@ -1,15 +1,18 @@
-import { itemsKeyword } from "../dialects/positions.ts";
+import { itemsKeyword, schemaLayers } from "../dialects/positions.ts";
 import type { VirtualNode } from "../dialects/positions.ts";
+import { valueMatches } from "../dialects/predicate.ts";
 import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import type {
   ApiModel,
   Direction,
   Graph,
+  Media,
   NodeRef,
   Options,
   Raw,
   Report,
 } from "../ir.ts";
+import { mediaType } from "../runtime/media.ts";
 import type { Composition } from "./composition.ts";
 import {
   branchScope,
@@ -32,6 +35,7 @@ import {
   discriminatorHint,
   sourceName,
 } from "./discriminator.ts";
+import { possibleType } from "./form-fields.ts";
 import { compilerGraph, checkSchemaDepth, constraintTarget } from "./limits.ts";
 import {
   acceptsAll,
@@ -222,6 +226,35 @@ function untypedContainer(context: TranslationContext): TypeExpr {
     object:
       containerHint(schema) === "object" ? objectType(context) : "unknown",
   };
+}
+
+const unsupportedXmlTypes = ["object", "array", "null"];
+
+function hasUnsupportedXmlType(graph: Graph, node: NodeRef) {
+  // Check only alternatives declared for the body itself. A shared model
+  // can still be used in full by a JSON representation of the same operation.
+  for (const { schema } of schemaLayers(graph, node, "declarations")) {
+    if (legacyNullable(graph, schema)) {
+      return true;
+    }
+
+    const kinds = inferredType(schema);
+    const values = literals(schema) ?? [];
+
+    if (
+      unsupportedXmlTypes.some(
+        (type) =>
+          kinds.includes(type) ||
+          values.some(({ value }) => valueMatches(value, type))
+      )
+    ) {
+      return unsupportedXmlTypes.some((type) =>
+        possibleType(graph, node, type)
+      );
+    }
+  }
+
+  return false;
 }
 
 const compose = (context: TranslationContext, base: boolean): TypeExpr[] => {
@@ -713,6 +746,27 @@ export class TypeTranslator {
     if (unsupported.length > 0) {
       this.warn(node, `TypeScript cannot enforce ${unsupported.join(", ")}.`);
     }
+  }
+
+  restrictXml(node: NodeRef, media: Media) {
+    if (!this.options.client || media.binary === true || media.multipart) {
+      return false;
+    }
+
+    if (
+      !/[+/]xml$/u.test(mediaType(media.type)) ||
+      !hasUnsupportedXmlType(this.model.graph, node)
+    ) {
+      return false;
+    }
+
+    this.warn(
+      node,
+      `The Fetch client only supports scalar values for ${media.type}. Use a string schema for serialised XML.`,
+      "INPUT_XML"
+    );
+
+    return true;
   }
 
   sequence(

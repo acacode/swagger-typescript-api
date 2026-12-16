@@ -514,6 +514,16 @@ const enumDeclarations = (
   ];
 };
 
+export function xmlBodyType(type: ts.TypeNode) {
+  return f.createTypeReferenceNode("Exclude", [
+    type,
+    f.createUnionTypeNode([
+      f.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword),
+      literalType(null),
+    ]),
+  ]);
+}
+
 export function emitDeclarations(env: TypeEnvironment, options: Options) {
   const products = typeProducts();
 
