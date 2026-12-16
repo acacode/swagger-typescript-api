@@ -157,6 +157,86 @@ describe("Fetch representation types", () => {
     ]);
   });
 
+  it("checks the fields supplied for each required dictionary independently", async () => {
+    const schema = { type: "object", additionalProperties: number };
+
+    const source = document({
+      "/filter": read("filter", { schema }),
+      "/open": read("open", { schema: { type: "object" } }),
+      "/optional": read("optional", { schema, required: false }),
+      "/json": read("json", { content: { [json]: { schema } } }),
+      "/both": {
+        post: {
+          ...send("both", {
+            [json]: { schema: number },
+            "*/*": { schema: text },
+          }).post,
+          parameters: [
+            { in: "query", name: "x-filter", required: true, schema },
+            { in: "header", name: "x-filter", required: true, schema },
+          ],
+        },
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const empty = {};
+      const populated = { x: 1 };
+      const fields = { "x-filter": populated };
+      const missing = { "x-filter": empty };
+      function forward<T extends Record<string, number>>(q: T) {
+        return items.filter({query:{q}});
+      }
+      function withValue<T extends number>(x: T) {
+        return items.filter({query:{q:{x}}});
+      }
+      declare const either: { x: number } | { y: number };
+      if (false) {
+        items.filter({query:{q:either}});
+        // @ts-expect-error The supplied value has no keys.
+        items.filter({query:{q:empty}});
+        // @ts-expect-error Undefined fields contribute nothing to the expansion.
+        items.open({query:{q:{x:undefined}}});
+        // @ts-expect-error Inference must not override the declared value type.
+        items.filter({query:{q:{x:"bad"}}});
+        // @ts-expect-error A populated header cannot supply the query.
+        items.both({query:missing,headers:fields,contentType:"application/json",body:1});
+        // @ts-expect-error A populated query cannot supply the header.
+        items.both({query:fields,headers:missing,contentType:"application/json",body:1});
+        // @ts-expect-error Media selection still applies to a generic request.
+        items.both({query:fields,headers:fields,contentType:"application/json",body:"bad"});
+      }
+      await items.filter({query:{q:populated}});
+      await items.open({query:{q:{x:0,skip:undefined}}});
+      await items.optional({query:{q:empty}});
+      await items.json({query:{q:empty}});
+      await items.both({query:fields,headers:fields,contentType:"application/json",body:1});
+      const dynamic: Record<string, number> = {};
+      try {
+        await items.filter({query:{q:dynamic}});
+        throw new Error("An empty dynamic dictionary reached Fetch");
+      } catch (error) {
+        if (!(error instanceof TypeError && error.message === "Missing query parameter q")) throw error;
+      }
+      dynamic.x = 2;
+      await forward(dynamic);
+      await withValue(3);
+    `
+    );
+
+    expect(sent.map((r) => new URL(r.url).search)).toStrictEqual([
+      "?x=1",
+      "?x=0",
+      "",
+      "?q=%7B%7D",
+      "?x=1",
+      "?x=2",
+      "?x=3",
+    ]);
+  });
+
   it("checks text and form content and flat objects at their own use sites", async () => {
     const typed = { schema: ref("RecordItem") };
 
@@ -232,6 +312,66 @@ describe("Fetch representation types", () => {
       "?q%5Bkey%5D=x&q%5Bcount%5D=1",
     ]);
   });
+
+  it("rejects structured XML even beside an unconstrained alternative", async () => {
+    const schema = { anyOf: [{}, ref("RecordItem")] };
+    const content = { "application/xml": { schema }, [json]: { schema } };
+
+    const source = document({
+      "/mixed": {
+        post: {
+          ...send("mixed", content).post,
+          responses: { 200: { description: "Result", content } },
+        },
+      },
+    });
+
+    const result = await pets({ source });
+    expect(
+      result.diagnostics.filter((d) => d.code === "INPUT_XML")
+    ).toHaveLength(2);
+    await compileConsumer(
+      result,
+      `
+      const record = {name:"Tama"};
+      const text: api.MixedInput = {contentType:"application/xml",body:"<pet/>"};
+      const json: api.MixedInput = {contentType:"application/json",body:record};
+      // @ts-expect-error The unconstrained branch has no XML object encoder.
+      const bad: api.MixedInput = {contentType:"application/xml",body:record};
+      type Data = Extract<api.MixedResult["body"],{kind:"decoded",contentType:"application/xml"}>["data"];
+      // @ts-expect-error The XML decoder never constructs a record.
+      const structured: Data = record;
+      const decoded: Data = "<pet/>";
+    `
+    );
+  });
+
+  it.each(["3.0.4", "3.1.2"])(
+    "identifies null as the unsupported XML alternative in %s",
+    async (openapi) => {
+      const schema =
+        openapi === "3.0.4" ? { type: "string", nullable: true } : nullable;
+
+      const source = doc({
+        openapi,
+        info: { title: "XML", version: "1" },
+        paths: { "/text": send("text", { "application/xml": { schema } }) },
+      });
+
+      const result = await pets({ source });
+      const warnings = result.diagnostics.filter((d) => d.code === "INPUT_XML");
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]?.message).toContain("null");
+      await compileConsumer(
+        result,
+        `
+      type Body = Assert<Equal<api.TextInput["body"], string>>;
+      // @ts-expect-error Raw XML cannot represent null.
+      const bad: api.TextInput = {body:null};
+    `
+      );
+    }
+  );
 
   it("preserves imported branded scalars and bounds unknown text", async () => {
     const source = document({

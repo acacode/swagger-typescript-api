@@ -21,7 +21,10 @@ interface Operation {
   consumes?: readonly string[];
 }
 
-function api(version: Version, operations: readonly Operation[]) {
+export function wireDocument(
+  version: Version,
+  operations: readonly Operation[]
+) {
   const securitySchemes = {
     key: { type: "apiKey", in: "header", name: "X-Auth" },
   };
@@ -74,7 +77,7 @@ export async function transport(
   operations: readonly Operation[]
 ) {
   const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source: api(version, operations) }), {
+  await Sta.write(await pets({ source: wireDocument(version, operations) }), {
     directory,
   });
 

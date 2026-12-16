@@ -50,13 +50,15 @@ The client checks the [complete header value](https://www.rfc-editor.org/rfc/rfc
 
 The client sends `0` and `false`. In [OpenAPI 3](https://spec.openapis.org/oas/v3.1.2.html#style-examples), an empty string is a value. In [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object), a scalar string in `query` or `formData` needs `allowEmptyValue: true` to accept `""`. Schema constraints still apply.
 
-An empty array or an object with no defined fields produces no value when expanded using a parameter style. The client omits optional parameters in that case and rejects missing required parameters before authorisation. Supply a value at every array index. Use JSON to preserve `null` inside a collection.
+When a parameter uses a style, an empty array or an object with no defined fields produces no value. The client omits optional parameters in that case and rejects missing required parameters before authorisation.
 
-A required array parameter must contain at least one item. For example, the Fetch client uses `[number, ...number[]]` for a required list of IDs. Check the length of a dynamic array before calling the method. A required parameter with form-style encoding also excludes `null`. A JSON parameter can send both `[]` and `null` when its schema allows them. These rules apply where the parameter is used. A shared array model keeps its original bounds.
+For a required array expanded by a style, supply at least one item and a value at every index. For example, the Fetch client uses `[number, ...number[]]` for a required list of IDs. The shared array model keeps its original bounds.
+
+For a required object expanded by a style, supply at least one field with a defined value. TypeScript catches an empty object literal at the method call. If you pass a dynamic dictionary such as `Record<string, number>`, the client checks its contents at runtime.
 
 For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes such as `%2F`. A lone `%` still becomes `%25`. With reserved expansion, escape delimiters in the data yourself. For example, use `%2C` for a literal comma in a comma-separated list.
 
-For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. Required fields reject it before sending the request. An explicit JSON encoding preserves `null` in either case.
+For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. Required fields reject it before sending the request. An explicit JSON encoding preserves `[]`, `{}` and `null` whenever the schema allows them, even for required parameters.
 
 An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends a single JSON value. For example, `{ query: { q: [1, 2] } }` becomes `?q=%5B1%2C2%5D`, and an empty array becomes `?q=%5B%5D`. A regular array parameter with the default OpenAPI 3 form encoding sends `?q=1&q=2`. A [plugin](/plugins#encode-one-query-parameter-as-json) can override the encoding for a specific operation.
 
