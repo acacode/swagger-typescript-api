@@ -44,6 +44,24 @@ jobs:
       - run: bun run build
       - run: bun run test:pack
 
+  minimum-node:
+    # Older Node.js releases fail to strip deep types on ARM64 even when x64 passes.
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22.22.3, 24.8.0, 26.0.0]
+    env:
+      MISE_NODE_VERSION: ${{ matrix.node-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          cache: false
+      - run: test "$(node -p process.versions.node)" = "$MISE_NODE_VERSION"
+      - run: bun install --frozen-lockfile
+      - run: bun run test tests/e2e/schema-depth.test.ts tests/e2e/multipart.test.ts
+
   prove-writes:
     runs-on: ubuntu-latest
     timeout-minutes: 45
