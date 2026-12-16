@@ -71,6 +71,7 @@ interface Method {
   result: string;
   required: boolean;
   ranged: boolean;
+  inferred: string[];
   comment: string;
   descriptor: Metadata;
 }
@@ -82,29 +83,34 @@ interface Group {
   methods: Method[];
 }
 
+function methodSignature({ ranged, required, input, inferred }: Method) {
+  if (ranged) {
+    const parameters = [
+      "const M extends string",
+      ...inferred.map((name) => `${name} = unknown`),
+    ];
+
+    const types = ["NoInfer<M>", ...inferred];
+
+    return `<${parameters.join(", ")}>(input${required ? "" : "?"}: {contentType?: M} & Contracts.${input}<${types.join(", ")}>, call?: runtime.CallOptions)`;
+  }
+
+  const generics = inferred.length ? `<${inferred.join(", ")}>` : "";
+
+  return `${generics}(input: Contracts.${input}${generics}${required ? "" : " = {}"}, call?: runtime.CallOptions)`;
+}
+
 async function groupFactory(group: Group) {
   const members = await Promise.all(
-    group.methods.map(
-      async ({
-        method,
-        input,
-        result,
-        required,
-        ranged,
-        descriptor,
-        comment,
-      }) => {
-        const signature = ranged
-          ? `<const M extends string>(input${required ? "" : "?"}: {contentType?: M} & Contracts.${input}<NoInfer<M>>, call?: runtime.CallOptions)`
-          : `(input: Contracts.${input}${required ? "" : " = {}"}, call?: runtime.CallOptions)`;
+    group.methods.map(async (entry) => {
+      const { method, result, required, descriptor, comment } = entry;
+      const signature = methodSignature(entry);
+      const value = entry.ranged && !required ? "input ?? {}" : "input";
+      const response = `Contracts.${result}`;
+      const argument = await print(literal(descriptor));
 
-        const value = ranged && !required ? "input ?? {}" : "input";
-        const response = `Contracts.${result}`;
-        const argument = await print(literal(descriptor));
-
-        return `${comment}${method}: ${signature}: Promise<${response}> => runtime.request<${response}>(config, ${argument}, ${value}, call)`;
-      }
-    )
+      return `${comment}${method}: ${signature}: Promise<${response}> => runtime.request<${response}>(config, ${argument}, ${value}, call)`;
+    })
   );
 
   return [
@@ -162,6 +168,9 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
 
   const reserved = [
     ...runtime.bindings,
+    ...compiledGroups.flatMap(({ methods }) =>
+      methods.flatMap(({ compiled }) => compiled.inferred)
+    ),
     "Client",
     "createClient",
     "ReturnType",

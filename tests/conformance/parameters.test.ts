@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import openapi30 from "../../vendor/openapi/3.0.json" with { type: "json" };
 import openapi31 from "../../vendor/openapi/3.1.json" with { type: "json" };
+import { compileConsumer } from "../consumer.ts";
+import { pets } from "../support.ts";
 import { checkAllTransitions, traceKey } from "./trace.ts";
 import type { Observation } from "./trace.ts";
-import { transport } from "./transport.ts";
+import { transport, wireDocument } from "./transport.ts";
 
 const text = { type: "string" };
 const list = { type: "array", items: text };
@@ -326,6 +328,27 @@ const effects = new Map([
   ["authorize,cookies,fetch", "WithCookies"],
 ]);
 
+const versions = ["3.0.4", "3.1.2"] as const;
+
+function parameterCases(version: (typeof versions)[number]) {
+  const fixtures = samples(version === "3.0.4");
+
+  return [...rows()].map((data) => example(data, fixtures));
+}
+
+// These concrete inputs have a statically visible shape. JSON carries empty
+// collections and null as values, whereas a style must expand to a field.
+function rejectsLiteral({ required, mode, sample }: ReturnType<typeof row>) {
+  if (mode === "Json" || mode === "Vendor") {
+    return required && sample === "Missing";
+  }
+
+  return (
+    required &&
+    ["Missing", "NullValue", "EmptyList", "EmptyMap"].includes(sample)
+  );
+}
+
 describe("generated parameter serialisation", () => {
   it("covers the styles for every location in both OpenAPI schemas", () => {
     const styles = openapi31.$defs.parameter.dependentSchemas.schema.$defs;
@@ -348,13 +371,38 @@ describe("generated parameter serialisation", () => {
     }
   });
 
-  it.each(["3.0.4", "3.1.2"] as const)(
+  it.each(versions)(
+    "checks every modelled parameter at the call site in OpenAPI %s",
+    async (version) => {
+      const cases = parameterCases(version);
+      expect(cases).toHaveLength(237);
+
+      const source = wireDocument(
+        version,
+        cases.map(({ operation }) => operation)
+      );
+
+      const calls = ["const client = api.createClient();"];
+
+      for (const [index, { data, input }] of cases.entries()) {
+        if (rejectsLiteral(data)) {
+          calls.push(
+            `// @ts-expect-error ${data.rule} ${data.mode} ${data.sample}`
+          );
+        }
+
+        calls.push(`client.wire.op${index}(${JSON.stringify(input)});`);
+      }
+
+      await compileConsumer(await pets({ source }), calls.join("\n"));
+    }
+  );
+
+  it.each(versions)(
     "checks every modelled expansion and reset in OpenAPI %s",
     async (version) => {
-      const fixtures = samples(version === "3.0.4");
-      const cases = [...rows()].map((data) => example(data, fixtures));
+      const cases = parameterCases(version);
       expect(new Set(cases.map(({ data }) => data.rule)).size).toBe(14);
-      expect(cases).toHaveLength(237);
 
       const send = await transport(
         version,
@@ -392,6 +440,8 @@ describe("generated parameter serialisation", () => {
           hooks: effects.get(hooks),
           wire,
         };
+
+        expect(state.hooks === "Rejected").toBe(rejectsLiteral(data));
 
         trace.push(
           { action: "run", args: [data], state },

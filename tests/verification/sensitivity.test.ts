@@ -298,6 +298,14 @@ const faults = [
     "OpenAPI 3.2.1 literal projection > shares conversions only at the positions covered by both constraints",
     "AssertionError: RequiredPattern",
   ],
+  [
+    "conformance/parameters",
+    "src/runtime/representations.ts",
+    "T & Supplied & SuppliedFields<Supplied>",
+    "T",
+    "generated parameter serialisation > checks every modelled parameter at the call site in OpenAPI 3.1.2",
+    "TS2578 in // @ts-expect-error Query Auto EmptyMap",
+  ],
 ] as const;
 
 const assertion = z.object({

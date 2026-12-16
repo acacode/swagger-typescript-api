@@ -77,18 +77,31 @@ type NonEmptyItems<T extends readonly unknown[]> = T extends readonly []
       ? T & { 0: Exclude<T[0], undefined> }
       : [T[number], ...T[number][]];
 
-type NonEmptyFields<T> = string extends keyof T
-  ? T
+// Match Object.entries and the omission of undefined fields during expansion.
+type DefinedFields<T> = {
+  [
+    K in keyof T as T[K] extends undefined ? never : K & (string | number)
+  ]: Pick<T, K>;
+};
+
+// A generic caller can supply a known key even when its value type is still
+// generic. Union members can have disjoint keys, so check those separately.
+type SuppliedFields<T> =
+  | DefinedFields<T>[keyof DefinedFields<T>]
+  | Exclude<T, Record<string, undefined>>;
+
+type NonEmptyFields<T, Supplied> = string extends keyof T
+  ? T & Supplied & SuppliedFields<Supplied>
   : Partial<T> extends T
     ? { [K in keyof T]-?: T & Required<Pick<T, K>> }[keyof T]
     : T;
 
-type RequiredParameter<T> = T extends TextScalar
+type RequiredParameter<T, Supplied> = T extends TextScalar
   ? T
   : T extends readonly unknown[]
     ? NonEmptyItems<T>
     : T extends object
-      ? NonEmptyFields<T>
+      ? NonEmptyFields<T, Supplied>
       : never;
 
 type StyleValue<T, Style extends ParameterStyleKind> = T extends null
@@ -124,12 +137,13 @@ export type StyledParameter<
   T,
   Mandatory extends boolean,
   Style extends ParameterStyleKind,
+  Supplied = unknown,
 > = unknown extends T
   ? Mandatory extends true
-    ? RequiredParameter<OpenParameter<Style>>
+    ? RequiredParameter<OpenParameter<Style>, Supplied>
     : OpenParameter<Style> | null
   : Mandatory extends true
-    ? RequiredParameter<StyleValue<T, Style>>
+    ? RequiredParameter<StyleValue<T, Style>, Supplied>
     : StyleValue<T, Style>;
 
 // For literal content types, match the first declaration in specificity

@@ -15,7 +15,7 @@ import type {
   MultipartSequence,
 } from "../runtime/types.ts";
 import { emitDeclarations, emitImports } from "./emit.ts";
-import { urlFormReplies } from "./form-fields.ts";
+import { possibleType, urlFormReplies } from "./form-fields.ts";
 import type { Wire } from "./multipart.ts";
 import { bindTypes } from "./names.ts";
 import { TypeTranslator } from "./translate.ts";
@@ -26,6 +26,7 @@ import type { ValidationRoot } from "./validators.ts";
 
 export interface SchemaCompiler {
   client: boolean;
+  allowsObject: (node: NodeRef) => boolean;
   checkText: (site: Media | Parameter, omitNull?: boolean) => void;
   multipartDescriptors: ReadonlyMap<
     Media,
@@ -68,6 +69,7 @@ export const createCompiler = (
 
   return {
     client: options.client,
+    allowsObject: (node) => possibleType(model.graph, node, "object"),
     checkText: (site, omitNull) => {
       translator.checkText(site, omitNull);
     },

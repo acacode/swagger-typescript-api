@@ -153,7 +153,8 @@ function payload(
 function parameterType(
   compiler: SchemaCompiler,
   parameter: Parameter,
-  hint: string
+  hint: string,
+  inferred: string[]
 ): Deferred {
   const build = compiler.type(parameter.schema, "input", hint);
   const encoding = parameterEncoding(parameter);
@@ -177,6 +178,14 @@ function parameterType(
       ]);
   }
 
+  const supplied: ts.TypeNode[] = [];
+
+  if (parameter.required && compiler.allowsObject(parameter.schema)) {
+    const name = `Supplied${inferred.length}`;
+    inferred.push(name);
+    supplied.push(f.createTypeReferenceNode(name));
+  }
+
   return () =>
     f.createTypeReferenceNode("StyledParameter", [
       build(),
@@ -184,6 +193,7 @@ function parameterType(
         parameter.required ? f.createTrue() : f.createFalse()
       ),
       literal(encoding),
+      ...supplied,
     ]);
 }
 
@@ -266,7 +276,8 @@ function requestType(
   compiler: SchemaCompiler,
   op: Operation,
   hint: string,
-  ranged: boolean
+  ranged: boolean,
+  inferred: string[]
 ): Deferred {
   const fields: (() => ts.PropertySignatureDeclaration)[] = [];
 
@@ -283,7 +294,7 @@ function requestType(
     }
 
     const members = params.map((p) => {
-      const type = parameterType(compiler, p, hint + key + p.name);
+      const type = parameterType(compiler, p, hint + key + p.name, inferred);
 
       return () => describe(prop(p.name, p.required, type()), p.description);
     });
@@ -300,7 +311,7 @@ function requestType(
   const whole = op.parameters.find((p) => p.in === "querystring");
 
   if (whole) {
-    const type = parameterType(compiler, whole, `${hint}Query`);
+    const type = parameterType(compiler, whole, `${hint}Query`, inferred);
     fields.push(() =>
       describe(prop("query", whole.required, type()), whole.description)
     );
@@ -556,21 +567,35 @@ function operationDescriptor(
   } satisfies OperationDescriptor<RuntimeRef, RuntimeRef>;
 }
 
-const alias = (name: string, type: ts.TypeNode, ranged = false) =>
+const typeParameter = (name: string, constraint?: ts.TypeNode) =>
+  f.createTypeParameterDeclaration(
+    undefined,
+    f.createIdentifier(name),
+    constraint,
+    undefined,
+    constraint ?? unknownType()
+  );
+
+const alias = (
+  name: string,
+  type: ts.TypeNode,
+  ranged = false,
+  inferred: string[] = []
+) =>
   f.createTypeAliasDeclaration(
     [f.createModifier(ts.SyntaxKind.ExportKeyword)],
     f.createIdentifier(name),
-    ranged
-      ? [
-          f.createTypeParameterDeclaration(
-            undefined,
-            f.createIdentifier("SelectedContentType"),
-            f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
-            undefined,
-            f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
-          ),
-        ]
-      : undefined,
+    [
+      ...(ranged
+        ? [
+            typeParameter(
+              "SelectedContentType",
+              f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
+            ),
+          ]
+        : []),
+      ...inferred.map((id) => typeParameter(id)),
+    ],
     type
   );
 
@@ -587,7 +612,8 @@ export function compileOperation(
     choices.length > 1 &&
     choices.some(({ type }) => mediaSpecificity(type) < 2);
 
-  const input = requestType(compiler, op, hint, ranged);
+  const inferred: string[] = [];
+  const input = requestType(compiler, op, hint, ranged, inferred);
 
   const docs = [
     op.summary,
@@ -605,6 +631,7 @@ export function compileOperation(
   return {
     method,
     ranged,
+    inferred,
     comment: `/** ${commentText(docs)} */\n`,
     descriptor: (lookup: ValidatorLookup) =>
       operationDescriptor(lookup, op, method, compiler),
@@ -624,7 +651,7 @@ export function compileOperation(
       }
 
       return [
-        describe(alias(inputName, input(), ranged), docs),
+        describe(alias(inputName, input(), ranged, inferred), docs),
         alias(resultName, f.createUnionTypeNode(cases)),
       ];
     },

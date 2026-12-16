@@ -229,33 +229,36 @@ function untypedContainer(context: TranslationContext): TypeExpr {
   };
 }
 
-function hasNonTextType(graph: Graph, node: NodeRef, omitNull: boolean) {
-  const nonTextKinds = omitNull
-    ? ["object", "array"]
-    : ["object", "array", "null"];
+function textRestriction(graph: Graph, node: NodeRef, omitNull: boolean) {
+  let declaresNull = false;
+  let structured = false;
 
   // Inspect top-level alternatives only. Nested properties belong to the
   // model and may still be used in full by a JSON representation.
   for (const { schema } of schemaLayers(graph, node, "declarations")) {
-    if (!omitNull && legacyNullable(graph, schema)) {
-      return true;
-    }
-
     const kinds = inferredType(schema);
     const values = literals(schema) ?? [];
 
-    if (
-      nonTextKinds.some(
-        (type) =>
-          kinds.includes(type) ||
-          values.some(({ value }) => valueMatches(value, type))
-      )
-    ) {
-      return nonTextKinds.some((type) => possibleType(graph, node, type));
-    }
+    const declares = (type: string) =>
+      kinds.includes(type) ||
+      values.some(({ value }) => valueMatches(value, type));
+
+    structured ||= declares("object") || declares("array");
+    declaresNull ||=
+      !omitNull && (legacyNullable(graph, schema) || declares("null"));
   }
 
-  return false;
+  if (
+    structured &&
+    (possibleType(graph, node, "object") || possibleType(graph, node, "array"))
+  ) {
+    return "structured";
+  }
+
+  return declaresNull &&
+    (!graph.dialect.jsonSchema2020 || possibleType(graph, node, "null"))
+    ? "null"
+    : undefined;
 }
 
 const compose = (context: TranslationContext, base: boolean): TypeExpr[] => {
@@ -752,7 +755,10 @@ export class TypeTranslator {
   checkText(site: Media | Parameter, omitNull = false) {
     const node = site.schema;
 
-    if (!node || !hasNonTextType(this.model.graph, node, omitNull)) {
+    const restriction =
+      node && textRestriction(this.model.graph, node, omitNull);
+
+    if (!node || !restriction) {
       return;
     }
 
@@ -762,7 +768,9 @@ export class TypeTranslator {
 
     this.warn(
       node,
-      `The Fetch client only supports scalar text for ${label}. Use a string schema for serialised ${xml ? "XML" : "text"}.`,
+      restriction === "null"
+        ? `The Fetch client cannot represent null as text for ${label}. Make the schema non-nullable or use JSON to preserve null.`
+        : `The Fetch client only supports scalar text for ${label}. Use a string schema for serialised ${xml ? "XML" : "text"}.`,
       xml ? "INPUT_XML" : "INPUT_TEXT"
     );
   }
