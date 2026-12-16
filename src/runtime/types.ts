@@ -209,10 +209,28 @@ export interface CallOptions {
   signal?: AbortSignal;
 }
 
+/** A parsed OpenAPI 3.2 event. Only a schema can project retry to bigint. */
+export type ParsedEvent<Fields = unknown> = Fields & {
+  data: string;
+  event?: string;
+  id?: string;
+  retry?:
+    | number
+    | (Fields extends { retry?: infer Delay } ? Extract<Delay, bigint> : never);
+};
+
 /** @public */
-export type SequenceItems<Whole, Item> = Whole extends readonly unknown[]
-  ? { [Index in keyof Whole]: Whole[Index] & Item }
-  : Whole & Item[];
+export type SequenceItems<
+  Whole,
+  Item,
+  Kind extends "sse" | "data" = "data",
+> = Whole extends readonly unknown[]
+  ? {
+      [Index in keyof Whole]: Kind extends "sse"
+        ? ParsedEvent<Whole[Index] & Item>
+        : Whole[Index] & Item;
+    }
+  : Whole & (Kind extends "sse" ? ParsedEvent<Item> : Item)[];
 
 /** @public */
 export interface ServerEvent<T> {

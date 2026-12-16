@@ -125,7 +125,7 @@ The client encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `U
 
 For OpenAPI 3.2 [sequential media](/responses#read-a-sequence), pass an array as `body`. The client checks the items and the complete array before sending. For example, `[1, 2]` with `application/jsonl` sends two lines.
 
-For `text/event-stream`, supply an array of events with string `data` and optional `event`, `id` and `retry` fields. Use LF for line breaks in `data`. If the schema requires an ID, supply it on each item. The client checks both your input and the [parsed events](/responses#read-server-sent-events), including inherited IDs.
+For `text/event-stream`, supply an array of events with string `data` and optional `event`, `id` and `retry` fields. Use LF for line breaks in `data`. If the schema requires an ID, supply it on each item. For an `int64` retry delay, pass a `bigint` such as `1000n`. The client checks both your input and the [parsed events](/responses#read-server-sent-events), including inherited IDs.
 
 ## Upload files
 

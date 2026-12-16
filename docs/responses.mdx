@@ -155,7 +155,9 @@ if (
 
 The client joins multiple `data` lines with LF. Parse JSON in `data` explicitly if your application expects it. A record containing only `data: ready` at the start of the stream produces `{ data: "ready" }`. If you want the browser's default event name, use `event.event || "message"`.
 
-A non-empty `id` carries over to later events. An empty `id` clears it. A record that explicitly clears the ID includes `id: ""`. Subsequent events omit `id` until the stream supplies a new value. A valid `retry` is a non-negative safe integer in milliseconds. The client does not reconnect automatically. Breaking out of the loop or aborting the call releases the stream.
+A non-empty `id` carries over to later events. An empty `id` clears it. A record that explicitly clears the ID includes `id: ""`. Subsequent events omit `id` until the stream supplies a new value.
+
+The `retry` field is a delay in milliseconds. The client uses a `number` by default and a `bigint` when the schema declares an `integer` with `format: int64`. In both cases the delay must be a non-negative safe integer. The client does not reconnect automatically. Breaking out of the loop or aborting the call releases the stream.
 
 ### Earlier versions
 
