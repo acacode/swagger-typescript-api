@@ -1,3 +1,5 @@
+import { isPromise } from "node:util/types";
+
 import * as ts from "typescript/ast";
 import * as z from "zod";
 
@@ -135,6 +137,7 @@ const invalidMetadata = "Invalid operation ID or tags";
 const invalidParameter = "Invalid parameter name or location";
 const invalidTransformation = "Invalid parameter transformation";
 const invalidView = "Invalid operation view";
+const callable = z.function();
 
 const transformedParameter = z.object(
   {
@@ -182,6 +185,23 @@ function applyTransform(
   result: OperationPatch,
   dialect: Dialect
 ): Operation {
+  const promise = isPromise(result);
+
+  if (
+    promise ||
+    (Object(result) === result &&
+      "then" in result &&
+      callable.safeParse(result.then).success)
+  ) {
+    if (promise) {
+      // The contract violation below also covers a rejected async hook.
+      result.catch(() => null);
+    }
+
+    const name = op.operationId ?? `${op.wireMethod} ${op.path}`;
+    throw new TypeError(`transformOperation for ${name} must be synchronous.`);
+  }
+
   const parsed = transformedOperation.safeParse(result);
 
   if (!parsed.success) {
