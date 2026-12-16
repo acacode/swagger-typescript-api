@@ -11,6 +11,7 @@ Generate TypeScript Fetch clients and standalone contracts from Swagger 2.0 or O
 - Replace `new Api(...)` with `createClient(...)`. Pass parameters and the request body in one object. Move Axios interceptors into a Fetch wrapper.
 - Handle HTTP errors as typed results. Check `match` and `body.kind` before reading the body. Invalid input rejects before authorisation. Invalid responses retain their HTTP metadata.
 - Omit `readOnly` fields in requests and `writeOnly` fields in responses. The generated types mark them as optional `never` properties in the restricted direction.
-- Use a string schema for serialised XML. The Fetch generator warns about unsupported XML body types and excludes them from the operation's XML input and decoded response.
+- Use a string schema for serialised text including XML. The Fetch generator warns about unsupported text representations and preserves branded scalar types.
+- Supply non-empty lists for required style-encoded array parameters. JSON parameters still accept empty arrays and nulls when declared. Keep the content type literal when calling methods with overlapping media ranges.
 - Use `bigint` for signed 64-bit integers. String and numeric enums now export a constant object and a type with the same name. Read server-sent events with `for await`.
 - Keep `.ts` extensions in relative imports. Enable `rewriteRelativeImportExtensions` if you compile the client with TypeScript.

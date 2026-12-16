@@ -20,6 +20,7 @@ import {
   sequenceItemLimit,
   sequenceProjection,
 } from "./media.ts";
+import { bodyEncoding } from "./representations.ts";
 import type {
   DecodedBody,
   MultipartDescriptor,
@@ -828,7 +829,7 @@ export async function decodeTextResponse(
   media: ResponseMedia,
   type: string
 ): Promise<WireResult["body"]> {
-  const json = isJsonMediaType(type);
+  const json = bodyEncoding(type) === "json";
   const header = response.headers.get(contentTypeHeader) ?? media.type;
   const charset = json ? "utf-8" : mediaParameters(header).get("charset");
   const bytes = await response.arrayBuffer();

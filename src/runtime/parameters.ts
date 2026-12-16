@@ -1,6 +1,7 @@
 import type * as z from "zod/mini";
 
 import { httpToken } from "./media.ts";
+import { parameterEncoding, styleEncoding } from "./representations.ts";
 import type {
   ClientOptions,
   OAuthFlow,
@@ -171,16 +172,14 @@ function checkStyleValues(
   style: string | undefined,
   entries: WireField[]
 ) {
-  if (
-    style !== "deepObject" &&
-    style !== "spaceDelimited" &&
-    style !== "pipeDelimited"
-  ) {
+  const encoding = styleEncoding(style);
+
+  if (encoding === "style") {
     return;
   }
 
   if (
-    !(isRecord(value) || (style !== "deepObject" && Array.isArray(value))) ||
+    !(isRecord(value) || (encoding !== "deepObject" && Array.isArray(value))) ||
     entries.some(
       ([, item]) => item !== undefined && !isString(item) && !isTextScalar(item)
     )
@@ -375,7 +374,8 @@ function requestParameter(
   parameter: OperationDescriptor["parameters"][number],
   value: WireField[1]
 ): ReturnType<typeof parameterFields> | undefined {
-  const { name, in: location, required, encoding, validator } = parameter;
+  const { name, in: location, required, validator } = parameter;
+  const encoding = parameterEncoding(parameter);
 
   if (value !== undefined) {
     const label = `${location} parameter ${name}`;
@@ -385,11 +385,7 @@ function requestParameter(
       encoding === "json" ? requestJson(value, validator, label) : value;
 
     if (item !== null) {
-      if (
-        parameter.textContent === true &&
-        !isString(item) &&
-        !isTextScalar(item)
-      ) {
+      if (encoding === "text" && !isString(item) && !isTextScalar(item)) {
         throw new TypeError(`Expected text for ${label}`);
       }
 

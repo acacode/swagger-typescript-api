@@ -54,6 +54,10 @@ The compiler also considers the direction and [media type](/types#dates-and-file
 
 The emitter in `src/emit/operations.ts` derives the input type, result type, and `OperationDescriptor` from the same operation. The descriptor is an object that the generated method passes to the runtime. It holds the HTTP method, path, security requirements, and rules for parameters, request bodies, and responses.
 
+The emitter and Fetch runtime share the encoding decisions in `src/runtime/representations.ts`. The operation type applies the selected encoding to the schema type at each use. For example, a required query list needs at least one item while the same list in a JSON body can be empty. The generator includes only the type helpers referenced by the generated contracts. Standalone contracts keep the original schema types.
+
+For overlapping request media types, `src/runtime/media.ts` supplies the same preference order to the generated type and to Fetch. The compiler orders alternatives once and the generated method infers the concrete content type. The runtime matches the actual header, including parameters. The media conformance tests apply the same examples to both paths.
+
 For `getPet`, a `ParameterDescriptor` marks `id` as a required path parameter. The `200` case links `application/json` to the validator for `Pet`. The `404` case declares no body. For operations with [named file uploads](/requests#upload-files), a `MultipartDescriptor` describes how to encode each field. The compiler and the runtime share these internal definitions in `src/runtime/types.ts`.
 
 ### Generated modules

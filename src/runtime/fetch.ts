@@ -1,8 +1,6 @@
 import {
   contentTypeHeader,
-  isJsonMediaType,
   matchMedia,
-  mediaType,
   multipart,
   orderedMediaError,
 } from "./media.ts";
@@ -17,6 +15,7 @@ import {
   validateInput,
   wholeSearch,
 } from "./parameters.ts";
+import { bodyEncoding } from "./representations.ts";
 import type { SelectedMedia } from "./request.ts";
 import {
   encodedBody,
@@ -134,9 +133,9 @@ function ordinaryBody(
     return encoded;
   }
 
-  const media = mediaType(type);
+  const encoding = bodyEncoding(type);
 
-  if (media === multipart) {
+  if (encoding === "multipart") {
     if (!form || !isRecord(body)) {
       throw new TypeError(
         "Invalid request body. Expected a multipart form object."
@@ -151,11 +150,11 @@ function ordinaryBody(
     );
   }
 
-  if (isJsonMediaType(media)) {
+  if (encoding === "json") {
     return { type, body: requestJson(body, validator, requestBodyLabel) };
   }
 
-  if (media === "application/x-www-form-urlencoded" && isRecord(body)) {
+  if (encoding === "form" && isRecord(body)) {
     return codec(codecs.urlFormRequest)(Object.entries(body), selected);
   }
 

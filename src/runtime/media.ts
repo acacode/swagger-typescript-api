@@ -131,6 +131,50 @@ export const mediaParameters = (header: string, mode?: "request" | "range") => {
   return headerParameters(header, mode ? "content type" : undefined);
 };
 
+export function mediaSpecificity(type: string) {
+  const mime = mediaType(type);
+
+  if (mime === "*/*") {
+    return 0;
+  }
+
+  return mime.endsWith("/*") ? 1 : 2;
+}
+
+export function acceptsMedia(pattern: string, concrete: string) {
+  const mime = mediaType(pattern);
+
+  return (
+    mime === concrete ||
+    mime === `${concrete.split("/", 1)[0]}/*` ||
+    mime === "*/*"
+  );
+}
+
+// The compiler orders request alternatives with the same comparison.
+// A default charset may make a declaration eligible, but never more specific.
+export function mediaPreference(type: string, implicitUtf8: boolean) {
+  const required = mediaParameters(type);
+  const useDefault = implicitUtf8 && required.get("charset") === "utf-8";
+
+  if (useDefault) {
+    required.delete("charset");
+  }
+
+  return { specificity: mediaSpecificity(type), required, useDefault };
+}
+
+export function compareMedia(
+  a: ReturnType<typeof mediaPreference>,
+  b: ReturnType<typeof mediaPreference>
+) {
+  return (
+    b.specificity - a.specificity ||
+    b.required.size - a.required.size ||
+    Number(a.useDefault) - Number(b.useDefault)
+  );
+}
+
 export function matchMedia<T extends { type: string }>(
   media: readonly T[],
   header: string,
@@ -143,43 +187,26 @@ export function matchMedia<T extends { type: string }>(
   }
 
   const implicitUtf8 = isJsonMediaType(type) && !actual.has("charset");
-  const patterns = [type, `${type.split("/", 1)[0]}/*`, "*/*"];
+  let best;
+  let preference: ReturnType<typeof mediaPreference> | undefined;
 
-  for (const pattern of patterns) {
-    let best;
-    let count = -1;
-    let usedDefault = false;
-
-    for (const item of media) {
-      if (mediaType(item.type) !== pattern) {
-        continue;
-      }
-
-      const required = mediaParameters(item.type);
-      const useDefault = implicitUtf8 && required.get("charset") === "utf-8";
-
-      if (useDefault) {
-        required.delete("charset");
-      }
-
-      const exactTie = required.size === count && usedDefault && !useDefault;
-
-      if (
-        (required.size > count || exactTie) &&
-        [...required].every(([key, value]) => actual.get(key) === value)
-      ) {
-        best = item;
-        count = required.size;
-        usedDefault = useDefault;
-      }
+  for (const item of media) {
+    if (!acceptsMedia(item.type, type)) {
+      continue;
     }
 
-    if (best) {
-      return { media: best, type };
+    const candidate = mediaPreference(item.type, implicitUtf8);
+
+    if (
+      (!preference || compareMedia(candidate, preference) < 0) &&
+      [...candidate.required].every(([key, value]) => actual.get(key) === value)
+    ) {
+      best = item;
+      preference = candidate;
     }
   }
 
-  return null;
+  return best ? { media: best, type } : null;
 }
 
 export function matchesPart(selector: PartSelector, name: string) {

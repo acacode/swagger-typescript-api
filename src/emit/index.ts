@@ -11,7 +11,7 @@ import type { ApiModel, Options, Report } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import { groupOperations } from "./names.ts";
 import { compileOperation, withReachableResponseMedia } from "./operations.ts";
-import { caseTypes, loadRuntime } from "./resource.ts";
+import { contractTypes, loadRuntime } from "./resource.ts";
 
 const { print } = compilerApi;
 
@@ -70,6 +70,7 @@ interface Method {
   input: string;
   result: string;
   required: boolean;
+  ranged: boolean;
   comment: string;
   descriptor: Metadata;
 }
@@ -84,12 +85,24 @@ interface Group {
 async function groupFactory(group: Group) {
   const members = await Promise.all(
     group.methods.map(
-      async ({ method, input, result, required, descriptor, comment }) => {
-        const signature = `(input: Contracts.${input}${required ? "" : " = {}"}, call?: runtime.CallOptions)`;
+      async ({
+        method,
+        input,
+        result,
+        required,
+        ranged,
+        descriptor,
+        comment,
+      }) => {
+        const signature = ranged
+          ? `<const M extends string>(input${required ? "" : "?"}: {contentType?: M} & Contracts.${input}<NoInfer<M>>, call?: runtime.CallOptions)`
+          : `(input: Contracts.${input}${required ? "" : " = {}"}, call?: runtime.CallOptions)`;
+
+        const value = ranged && !required ? "input ?? {}" : "input";
         const response = `Contracts.${result}`;
         const argument = await print(literal(descriptor));
 
-        return `${comment}${method}: ${signature}: Promise<${response}> => runtime.request<${response}>(config, ${argument}, input, call)`;
+        return `${comment}${method}: ${signature}: Promise<${response}> => runtime.request<${response}>(config, ${argument}, ${value}, call)`;
       }
     )
   );
@@ -117,7 +130,7 @@ function client(groups: Group[], publicTypes: string[]) {
   ].join("\n");
 }
 
-function usedCaseTypes(declarations: ts.Node[]) {
+function usedContractTypes(declarations: ts.Node[]) {
   const referenced = new Set<string>();
 
   for (const declaration of declarations) {
@@ -128,7 +141,7 @@ function usedCaseTypes(declarations: ts.Node[]) {
     }
   }
 
-  return caseTypes.filter((name) => referenced.has(name));
+  return contractTypes.filter((name) => referenced.has(name));
 }
 
 export async function emit(model: ApiModel, options: Options, report: Report) {
@@ -152,7 +165,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     "Client",
     "createClient",
     "ReturnType",
-    "Exclude",
+    "SelectedContentType",
     "Record",
     "AsyncIterable",
     "Promise",
@@ -233,9 +246,9 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     return { files, names };
   }
 
-  if (groups.length) {
-    const used = usedCaseTypes(declarations);
+  const used = usedContractTypes(declarations);
 
+  if (groups.length) {
     contracts.push(`import type { ${used.join(", ")} } from "./runtime.ts";`);
   }
 
@@ -275,7 +288,8 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
       groups.flatMap((group) =>
         group.methods.map(({ descriptor }) => descriptor)
       ),
-      validators
+      validators,
+      used
     ),
     validators,
   ]);
