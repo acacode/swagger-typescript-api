@@ -1,4 +1,7 @@
+import { resolve } from "node:path";
+
 import * as ts from "typescript/ast";
+import { createFileSystem } from "typescript/fs";
 
 import { fetchSource } from "../assets.ts" with { type: "macro" };
 import type { RuntimeCodecs } from "../runtime/fetch.ts";
@@ -58,51 +61,6 @@ function selectCodecs(operations: Operation[]) {
   );
 }
 
-// A member name such as codecs.readMultipart does not bind the implementation.
-function references(root: ts.Node) {
-  const names = new Set<string>();
-  const pending: ts.Node[] = [];
-
-  for (let node: ts.Node | undefined = root; node; node = pending.pop()) {
-    if (ts.isIdentifier(node)) {
-      const { parent } = node;
-
-      if (
-        (ts.isPropertyAccessExpression(parent) ||
-          ts.isPropertySignatureDeclaration(parent) ||
-          ts.isPropertyAssignment(parent)) &&
-        parent.name === node
-      ) {
-        continue;
-      }
-
-      names.add(node.text);
-    } else {
-      node.forEachChild((child) => {
-        pending.push(child);
-      });
-    }
-  }
-
-  return names;
-}
-
-async function validatorReferences(validators: string) {
-  if (!validators) {
-    return new Set<string>();
-  }
-
-  const lease = await compilerApi
-    .active()
-    .api.createSourceFile("validators.ts", validators);
-
-  try {
-    return references(lease.sourceFile);
-  } finally {
-    await lease.dispose();
-  }
-}
-
 function binding(statement: ts.Statement) {
   if (ts.isVariableStatement(statement)) {
     const [declaration] = statement.declarationList.declarations;
@@ -112,7 +70,7 @@ function binding(statement: ts.Statement) {
       ts.isIdentifier(declaration.name) &&
       statement.declarationList.declarations.length === 1
     ) {
-      return declaration.name.text;
+      return declaration.name;
     }
   }
 
@@ -120,20 +78,129 @@ function binding(statement: ts.Statement) {
     ts.isTypeAliasDeclaration(statement) ||
     ts.isInterfaceDeclaration(statement)
   ) {
-    return statement.name.text;
+    return statement.name;
   }
 
   if (
     (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) &&
     statement.name
   ) {
-    return statement.name.text;
+    return statement.name;
   }
 
   throw new TypeError("Expected one named declaration per runtime statement");
 }
 
-function extract(file: ts.SourceFile) {
+function collectUses(
+  statements: readonly ts.Statement[],
+  declarations: ts.Identifier[],
+  external: readonly string[]
+) {
+  const names = new Set([...external, ...declarations.map((id) => id.text)]);
+  const edges = new Map<string, Set<string>>();
+  const roots = new Set<string>();
+  const uses = new Map<ts.Identifier, Set<string>>();
+
+  for (const [index, statement] of statements.entries()) {
+    const owner = declarations[index]?.text;
+
+    const targets =
+      owner === undefined ? roots : (edges.get(owner) ?? new Set<string>());
+
+    if (owner !== undefined) {
+      edges.set(owner, targets);
+    }
+
+    const pending: ts.Node[] = [];
+
+    for (
+      let node: ts.Node | undefined = statement;
+      node;
+      node = pending.pop()
+    ) {
+      if (
+        ts.isIdentifier(node) &&
+        names.has(node.text) &&
+        node.text !== owner
+      ) {
+        uses.set(node, targets);
+      }
+
+      node.forEachChild((child) => {
+        pending.push(child);
+      });
+    }
+  }
+
+  return { edges, roots, uses };
+}
+
+// Bind the combined runtime once. For validators the same pass resolves only
+// imports from that runtime, so locals never pull in an unrelated declaration.
+async function references(text: string, imports?: readonly string[]) {
+  const path = resolve("runtime.ts");
+  const external = imports ?? ["z"];
+  const code = `import { ${external.join(",")} } from "runtime";\n${text}`;
+
+  const snapshot = await compilerApi.active().api.createSnapshot({
+    fileSystem: createFileSystem([[path, code]]),
+    createPrograms: [
+      {
+        rootFiles: [path],
+        compilerOptions: { noLib: true, noResolve: true, types: [] },
+      },
+    ],
+  });
+
+  try {
+    const [program] = snapshot.operation.createdPrograms;
+    const checker = snapshot.getProject(program.id)?.checker;
+    const file = await program.getSourceFile(path);
+
+    if (!file || !checker) {
+      throw new Error("Missing runtime bindings");
+    }
+
+    const statements = file.statements.slice(1);
+    const declarations = imports ? [] : statements.map(binding);
+
+    const { edges, roots, uses } = collectUses(
+      statements,
+      declarations,
+      external
+    );
+
+    const identifiers = [...uses.keys()];
+
+    const symbols = await checker.getSymbolAtLocation([
+      ...declarations,
+      ...identifiers,
+    ]);
+
+    const top = new Set(symbols.slice(0, declarations.length));
+
+    for (const [index, node] of identifiers.entries()) {
+      const symbol = ts.isShorthandPropertyAssignment(node.parent)
+        ? await checker.getShorthandAssignmentValueSymbol(node.parent)
+        : symbols[declarations.length + index];
+
+      if (
+        symbol &&
+        (top.has(symbol) ||
+          (symbol.declarations.length === 1 &&
+            symbol.declarations[0]?.kind === ts.SyntaxKind.ImportSpecifier))
+      ) {
+        uses.get(node)?.add(node.text);
+      }
+    }
+
+    return { edges, roots };
+  } finally {
+    await snapshot.dispose();
+  }
+}
+
+async function extract(file: ts.SourceFile) {
   const cases: string[] = [];
 
   const publicTypes = [
@@ -146,23 +213,11 @@ function extract(file: ts.SourceFile) {
     ...caseTypes,
   ];
 
-  const dependencies = new Map<string, Set<string>>();
-
   // Local imports disappear when the runtime modules share one output file.
   const statements = file.statements
     .filter((statement) => !ts.isImportDeclaration(statement))
     .map((statement) => {
-      const name = binding(statement);
-      const edges = dependencies.get(name) ?? new Set<string>();
-      dependencies.set(name, edges);
-
-      if (name === "codecs") {
-        edges.add("RuntimeCodecs");
-      } else {
-        for (const target of references(statement)) {
-          edges.add(target);
-        }
-      }
+      const name = binding(statement).text;
 
       if (caseTypes.includes(name)) {
         cases.push(statement.getText(file));
@@ -181,9 +236,19 @@ function extract(file: ts.SourceFile) {
       };
     });
 
+  const { edges: dependencies } = await references(
+    statements.map(({ text }) => text).join("\n")
+  );
+
+  dependencies.set("codecs", new Set(["RuntimeCodecs"]));
+  const bindings = [...dependencies.keys()];
+
   async function select(operations: Operation[], validators: string) {
     const codecs = selectCodecs(operations);
-    const used = await validatorReferences(validators);
+
+    const { roots: used } = validators
+      ? await references(validators, ["z", ...bindings])
+      : { roots: new Set<string>() };
 
     if (operations.length) {
       used.add("request");
@@ -221,28 +286,37 @@ function extract(file: ts.SourceFile) {
 
   return {
     select,
-    bindings: [...dependencies.keys()],
+    bindings,
     cases: cases.join("\n"),
     publicTypes,
   };
 }
 
-let cached: ReturnType<typeof extract> | undefined;
-
-export async function loadRuntime() {
-  if (cached) {
-    return cached;
-  }
-
+async function readRuntime() {
   const lease = await compilerApi
     .active()
     .api.createSourceFile("runtime.ts", source);
 
   try {
-    cached = extract(lease.sourceFile);
-
-    return cached;
+    return await extract(lease.sourceFile);
   } finally {
     await lease.dispose();
+  }
+}
+
+let cached: ReturnType<typeof readRuntime> | null = null;
+
+export async function loadRuntime() {
+  if (cached) {
+    return await cached;
+  }
+
+  cached = readRuntime();
+
+  try {
+    return await cached;
+  } catch (error) {
+    cached = null;
+    throw error;
   }
 }
