@@ -21,35 +21,54 @@ async function client(schemas: Raw) {
 }
 
 describe("recursive validation work", () => {
-  it("inspects plain inputs without copying unvalidated fields", async () => {
-    const { directory } = await client({
-      Person: {
-        type: "object",
-        required: ["name"],
-        properties: { name: { type: "string" } },
-      },
-    });
+  it.each([false, true])(
+    "preserves untouched graphs with int64 = %s",
+    async (exact) => {
+      const { directory } = await client({
+        ...(exact && { Identifier: { type: "integer", format: "int64" } }),
+        Person: {
+          type: "object",
+          required: ["name"],
+          properties: { name: { type: "string" } },
+        },
+        People: { type: "array", items: ref("Person") },
+      });
 
-    const { stdout } = await runExample(
-      directory,
-      `
+      const { stdout } = await runExample(
+        directory,
+        `
         import assert from "node:assert/strict";
-        import { PersonSchema } from "./index.ts";
-        const extra = Array.from({ length: 50_000 }, (_, id) => ({ id, name: "Ada" }));
-        const input = { name: "Ada", extra, shared: extra };
+        import { PeopleSchema, PersonSchema } from "./index.ts";
+        const extra = Array.from({ length: 50_000 }, (_, sentinel) => Object.freeze({ sentinel }));
+        const input = Object.freeze({ name: "Ada", extra, shared: extra });
         PersonSchema.parse({ name: "Ada" });
         const define = Object.defineProperty;
+        const entries = Object.fromEntries;
         let copies = 0;
         try {
           Object.defineProperty = (target, key, descriptor) => {
-            if (key === "id") copies++;
+            if (key === "sentinel") copies++;
             return define(target, key, descriptor);
           };
-          assert.equal(PersonSchema.parse(input), input);
+          Object.fromEntries = (fields) => {
+            const result = entries(fields);
+            if (Object.hasOwn(result, "sentinel")) copies++;
+            return result;
+          };
+          const person = PersonSchema.parse(input);
+          assert.equal(copies, 0, "untouched fields were materialised");
+          assert.ok(person === input && person.extra === person.shared, "unchanged graph lost identity");
+          let reads = 0;
+          const row = { get name() { reads++; return "Ada"; }, sentinel: 1 };
+          const people = PeopleSchema.parse([row, row]);
+          assert.equal(copies, 1, "a shared accessor needs one snapshot");
+          assert.equal(reads, 1);
+          assert.equal(people[0], people[1]);
+          assert.notEqual(people[0], row);
         } finally {
           Object.defineProperty = define;
+          Object.fromEntries = entries;
         }
-        console.log(copies);
         const hidden = define({ name: "Ada" }, "hidden", { value: "secret" });
         assert.deepEqual(Reflect.ownKeys(PersonSchema.parse(hidden)), ["name"]);
         const cycle = { name: "Ada" };
@@ -61,9 +80,106 @@ describe("recursive validation work", () => {
           assert.match(PersonSchema.safeParse(source).error.issues[0].message, /nesting depth/);
         }
       `
+      );
+
+      expect(stdout).toBe("");
+    }
+  );
+
+  it("copies only converted paths and leaves unmatched accessors unread", async () => {
+    const id = { type: "integer", format: "int64" };
+    const row = { type: "object", properties: { id }, required: ["id"] };
+
+    const { directory } = await client({
+      Rows: { type: "array", items: row },
+      Pair: {
+        type: "object",
+        properties: {
+          exact: row,
+          ordinary: { ...row, properties: { id: { type: "integer" } } },
+        },
+        required: ["exact", "ordinary"],
+      },
+      Scores: { type: "object", patternProperties: { "^score": id } },
+    });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { PairSchema, RowsSchema, ScoresSchema } from "./index.ts";
+      const child = Object.freeze({ flag: true });
+      const exact = Object.freeze({ id: 1n, child });
+      const convert = Object.freeze({ id: 2, child });
+      const rows = Object.freeze([exact, convert]);
+      const parsed = RowsSchema.parse(rows);
+      assert.notEqual(parsed, rows);
+      assert.equal(parsed[0], exact, "an exact row should be reused");
+      assert.notEqual(parsed[1], convert);
+      assert.equal(parsed[1].id, 2n);
+      assert.equal(parsed[1].child, child);
+      assert.equal(convert.id, 2);
+      const pair = PairSchema.parse(Object.freeze({ exact: convert, ordinary: convert }));
+      assert.equal(pair.ordinary, convert);
+      assert.equal(pair.ordinary.id, 2);
+      assert.equal(pair.exact.id, 2n);
+      assert.equal(pair.exact.child, pair.ordinary.child);
+      let reads = 0;
+      const scores = ScoresSchema.parse({
+        get scoreA() { reads++; return 7; },
+        get extra() { throw new Error("read an unmatched accessor"); },
+      });
+      assert.equal(scores.scoreA, 7n);
+      assert.equal(reads, 1);
+      assert.equal(scores.extra, undefined);
+    `
     );
 
-    expect(stdout.trim()).toBe("0");
+    expect(stdout).toBe("");
+  });
+
+  it("compares alternatives without reading unrelated accessors or following cycles", async () => {
+    const integer = { type: "integer" };
+    const id = { ...integer, format: "int64" };
+    const row = { type: "object", properties: { id }, required: ["id"] };
+    const nil = { type: "null" };
+
+    const { directory } = await client({
+      Exclusive: { oneOf: [row, nil] },
+      Conditional: { ...row, if: { required: ["id"] }, else: false },
+      Exclusion: { ...row, not: nil },
+      Pattern: {
+        type: "object",
+        patternProperties: { "^id$": id },
+        anyOf: [
+          { type: "object", patternProperties: { "^id$": integer } },
+          nil,
+        ],
+      },
+    });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { ConditionalSchema, ExclusionSchema, ExclusiveSchema, PatternSchema } from "./index.ts";
+      for (const schema of [ExclusiveSchema, ConditionalSchema, ExclusionSchema, PatternSchema]) {
+        const cycle = { id: 7n };
+        cycle.self = cycle;
+        assert.equal(schema.parse(cycle), cycle);
+        let reads = 0;
+        const result = schema.parse({
+          get id() { reads++; return 9007199254740993n; },
+          get unrelated() { throw new Error("unexpected read in a numeric probe"); },
+        });
+        assert.equal(result.id, 9007199254740993n);
+        assert.equal(reads, 1);
+        assert.equal(result.unrelated, undefined);
+      }
+    `
+    );
+
+    expect(stdout).toBe("");
   });
 
   it(

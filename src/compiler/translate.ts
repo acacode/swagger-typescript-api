@@ -1,3 +1,4 @@
+import { itemsKeyword } from "../dialects/positions.ts";
 import type { VirtualNode } from "../dialects/positions.ts";
 import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import type {
@@ -202,9 +203,12 @@ function untypedContainer(context: TranslationContext): TypeExpr {
     return arrayType(context);
   }
 
-  const array = ["items", "prefixItems", "minItems", "maxItems"].some(
-    (key) => schema[key] !== undefined
-  );
+  const array = [
+    itemsKeyword(schema),
+    "prefixItems",
+    "minItems",
+    "maxItems",
+  ].some((key) => schema[key] !== undefined);
 
   return {
     kind: "untyped",
@@ -272,7 +276,8 @@ function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
   if (
     graph.dialect.jsonSchema2020 &&
     schema["unevaluatedItems"] !== undefined &&
-    schema["items"] === undefined
+    schema["items"] === undefined &&
+    itemsKeyword(schema) === "items"
   ) {
     type = {
       kind: "checked",
@@ -794,7 +799,7 @@ export class TypeTranslator {
     const rules =
       wire === "opaque"
         ? undefined
-        : (inheritedRules ?? composition(graph, node, schema, direction));
+        : composition(graph, node, schema, direction, inheritedRules);
 
     const reference = isString(ref)
       ? this.reference(node, ref, parent, wire, direction, rules, depth)

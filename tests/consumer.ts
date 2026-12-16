@@ -6,12 +6,13 @@ import {
   ModuleResolutionKind,
   ScriptTarget,
 } from "typescript/async";
+import { assert } from "vitest";
 
 import * as Sta from "../src/index.ts";
 import { active, withCompiler } from "../src/typescript.ts";
 import { temporaryClientDirectory } from "./temporary.ts";
 
-export async function consumerDiagnostics(
+async function checkConsumer(
   result: Sta.Success,
   example: string,
   ambient = ""
@@ -55,9 +56,31 @@ export async function consumerDiagnostics(
         program.getSemanticDiagnostics(),
       ]);
 
-      return issues.flat();
+      return { consumer, issues: issues.flat() };
     } finally {
       await snapshot.dispose();
     }
   });
+}
+
+export async function compileConsumer(result: Sta.Success, code: string) {
+  const { consumer, issues } = await checkConsumer(result, code);
+
+  for (const issue of issues) {
+    const line = issue.sourceLines?.[0]?.text.trim();
+
+    assert.fail(`TS${issue.code} in ${line ?? issue.fileName}`);
+  }
+
+  return consumer;
+}
+
+export async function consumerDiagnostics(
+  result: Sta.Success,
+  example: string,
+  ambient = ""
+) {
+  const { issues } = await checkConsumer(result, example, ambient);
+
+  return issues;
 }

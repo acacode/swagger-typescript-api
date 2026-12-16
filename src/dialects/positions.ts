@@ -22,17 +22,50 @@ export const arrayBounds = (schema: Raw) => ({
   max: bound(schema["maxItems"], Infinity),
 });
 
+// Without an in-place applicator only local properties, patterns and
+// prefix items contribute annotations before the fallback runs.
+const dynamicRef = "$dynamicRef";
+
+const composed = (schema: Raw) =>
+  [
+    "$ref",
+    dynamicRef,
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "if",
+    "dependentSchemas",
+  ].some((key) => schema[key] !== undefined);
+
+export const fallbackKeyword = (schema: Raw) =>
+  schema["additionalProperties"] === undefined &&
+  schema["unevaluatedProperties"] !== undefined &&
+  !composed(schema)
+    ? "unevaluatedProperties"
+    : "additionalProperties";
+
+export function itemsKeyword(schema: Raw) {
+  if (schema["items"] !== undefined || schema["contains"] !== undefined) {
+    return "items";
+  }
+
+  return isRecord(schema["unevaluatedItems"]) && !composed(schema)
+    ? "unevaluatedItems"
+    : "items";
+}
+
 export function arrayPositions(graph: Graph, node: NodeRef, schema: Raw) {
   const count = list(schema["prefixItems"]).length;
   const { min, max: upper } = arrayBounds(schema);
-  const max = schema["items"] === false ? Math.min(upper, count) : upper;
+  const tail = itemsKeyword(schema);
+  const max = schema[tail] === false ? Math.min(upper, count) : upper;
 
   const at = (index: number) =>
     index < count
       ? graph.child(node, "prefixItems", index)
-      : graph.child(node, "items");
+      : graph.child(node, tail);
 
-  return { at, count, min, max };
+  return { at, count, min, max, tail };
 }
 
 const {
@@ -342,6 +375,11 @@ const allOf = positions.schemas.filter(([key]) => key === "allOf");
 const schemaPositions = {
   allOf,
   unconditional: allOf,
+  // Visit fields constrained before an alternative is selected. In particular
+  // an int64 confined to one branch cannot force the others to use bigint.
+  projection: positions.schemas.filter(([key]) =>
+    ["allOf", "properties", "patternProperties", "prefixItems"].includes(key)
+  ),
   alternatives,
   declarations: [
     ...alternatives,
@@ -426,6 +464,16 @@ export function* schemaLayers(
       queue.push({ node: child.node, parent: node });
     }
 
+    if (scope === "projection") {
+      // An unevaluated fallback on a separate conjunct has its own scope.
+      // A sibling choice can still contribute annotations to a local one.
+      for (const key of [fallbackKeyword(schema), itemsKeyword(schema)]) {
+        if (isRecord(schema[key])) {
+          queue.push({ node: graph.child(node, key), parent: node });
+        }
+      }
+    }
+
     if (required) {
       enqueue(node, singleChoices(graph, node, schema));
     }
@@ -499,9 +547,9 @@ export function* scan(
   if (
     kind === "schemas" &&
     graph.dialect.jsonSchema2020 &&
-    Object.hasOwn(data, "$dynamicRef")
+    Object.hasOwn(data, dynamicRef)
   ) {
-    const source = graph.child(node, "$dynamicRef");
+    const source = graph.child(node, dynamicRef);
     const ref = source.value;
 
     if (!isString(ref)) {

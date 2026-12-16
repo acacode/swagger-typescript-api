@@ -1,14 +1,10 @@
-import * as z from "zod/mini";
-
-import { schemaPredicate } from "../dialects/predicate.ts";
-import type { Predicate } from "../dialects/predicate.ts";
 import {
-  isNumber,
-  isRecord,
-  isString,
-  list,
-  strings,
-} from "../input/values.ts";
+  schemaPredicate,
+  typesOf,
+  valueMatches,
+} from "../dialects/predicate.ts";
+import type { Predicate } from "../dialects/predicate.ts";
+import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import {
@@ -28,12 +24,6 @@ export const legacyNullable = (graph: Graph, schema: Raw): boolean =>
   !graph.dialect.jsonSchema2020 &&
   (schema["nullable"] === true || schema["x-nullable"] === true);
 
-const typesOf = (schema: Raw): string[] => {
-  const { type } = schema;
-
-  return isString(type) ? [type] : strings(type);
-};
-
 export const inferredType = (schema: Raw): string[] => {
   const types = typesOf(schema);
 
@@ -45,11 +35,6 @@ export const inferredType = (schema: Raw): string[] => {
 
   return container === undefined ? [] : [container];
 };
-
-const valueMatches = (value: JsonValue, type: string) =>
-  type === "integer"
-    ? Number.isInteger(value)
-    : z.util.getParsedType(value) === type;
 
 const metadata = (
   values: JsonValue | undefined,

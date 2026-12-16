@@ -394,6 +394,48 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it.each([false, true])(
+    "keeps branch-specific requirements distinct when an int64 field is repeated = %s",
+    async (repeat) => {
+      const fields = repeat ? { properties: { id: { type: "integer" } } } : {};
+
+      const result = await contracts({
+        Row: {
+          type: "object",
+          properties: {
+            image: { type: "string" },
+            id: { type: "integer", format: "int64" },
+          },
+        },
+        Choice: {
+          allOf: [
+            ref("Row"),
+            {
+              anyOf: [
+                { ...fields, required: ["image"] },
+                { ...fields, required: ["other"] },
+              ],
+            },
+          ],
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        result,
+        `
+      const second: api.Choice = { id: 2n, other: true };
+      const first: api.Choice = { id: 1n, image: "photo" };
+      // @ts-expect-error An alternative cannot loosen the exact integer type.
+      const plain: api.Choice = { id: 1, image: "photo" };
+      // @ts-expect-error One of the two fields must be present.
+      const missing: api.Choice = { id: 2n };
+    `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("applies inherited requirements only to the composed object and direction (#275)", async () => {
     const result = await contracts({
       Identity: { type: "integer", readOnly: true },
