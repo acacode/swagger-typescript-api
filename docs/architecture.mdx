@@ -46,7 +46,7 @@ The schema compiler in `src/compiler/translate.ts` represents the shape and cons
 
 For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `string`. The generator reports a `SCHEMA_APPROXIMATION` warning at that field. Both `PetSchema` and the client now reject an empty name.
 
-When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
+When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. A field required by one alternative stays optional in alternatives that do not require it. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
 
 The compiler also considers the direction and [media type](/types#dates-and-files) of each use. Suppose a new `POST /pets` operation uses `Pet` for both its request and response. If you mark the required `id` field as `readOnly`, the compiler generates a `PetInput` without `id`. The response type `Pet` still requires it.
 
@@ -100,5 +100,7 @@ A network failure rejects the call because there is no HTTP response to inspect.
 ## How the project checks the design
 
 The Spock model in `spec/exchange.spock` specifies the order of validation, authorisation, and Fetch. For example, an out-of-range [`int64` value](/types#why-int64-uses-bigint) must stop the request before authorisation. The test in `tests/conformance/exchange.test.ts` records calls made by a generated client and compares them with the model.
+
+The test in `tests/e2e/projection-contract.test.ts` compiles and runs a caller against several equivalent descriptions of the same operation. It checks the generated TypeScript and Zod schemas, the bytes sent by Fetch and the value decoded from an independently constructed response. This catches cases where a client accepts an ID as a `bigint` but sends the wrong digits.
 
 The proofs cover the modelled rules and their assumptions. The implementation checks cover the inputs and histories the tests exercise. See `verification/README.md` for the proof boundaries and `tests/README.md` for the corresponding tests.
