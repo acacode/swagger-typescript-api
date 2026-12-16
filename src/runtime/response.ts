@@ -313,6 +313,11 @@ function recordParser(media: ResponseMedia) {
       cr = byte === carriageReturn && !json;
 
       if (skip) {
+        // A blank line already dispatched and reset the record on CR.
+        if (size > 0) {
+          count(1);
+        }
+
         start = index + 1;
       }
 

@@ -7,6 +7,7 @@ import type {
   Part,
   PartSelector,
   ResponseMedia,
+  ParsedEvent,
   ServerEvent,
 } from "./types.ts";
 import { decodedData, ownValue, parseJson } from "./validation.ts";
@@ -284,19 +285,11 @@ const eventData = (media: ResponseMedia, text: string) => {
   return decodedData(data, [sequenceProjection(media.validator, data)]);
 };
 
-interface EventFields {
-  event?: string;
-  id?: string;
-  retry?: number;
-}
-
 export const eventParser = (media: ResponseMedia) => {
-  let fields: EventFields = {};
+  let fields: Omit<ParsedEvent, "data"> = {};
   let data: string[] = [];
 
-  return (
-    line: string
-  ): ServerEvent<unknown> | (EventFields & { data: string }) | undefined => {
+  return (line: string): ServerEvent<unknown> | ParsedEvent | undefined => {
     if (!line) {
       const current = fields;
       const { id = "", event = "" } = current;

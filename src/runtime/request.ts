@@ -962,7 +962,8 @@ function encodeEvent(value: RequestInput["body"]) {
   }
 
   const data = ownValue(value, "data");
-  const retry = ownValue(value, "retry");
+  const delay = ownValue(value, "retry");
+  const retry = isBigInt(delay) ? Number(delay) : delay;
 
   if (!isString(data) || data.includes("\r")) {
     throw new TypeError("Expected string event data without carriage returns");
@@ -979,9 +980,9 @@ function encodeEvent(value: RequestInput["body"]) {
     eventField("id", ownValue(value, "id")) +
     eventField("event", ownValue(value, "event"));
 
-  const delay = retry === undefined ? "" : `retry: ${retry}\n`;
+  const retryField = retry === undefined ? "" : `retry: ${retry}\n`;
 
-  return `${fields}${delay}data: ${data.replaceAll("\n", "\ndata: ")}\n\n`;
+  return `${fields}${retryField}data: ${data.replaceAll("\n", "\ndata: ")}\n\n`;
 }
 
 function sequenceInput(body: RequestInput["body"], validator?: z.ZodMiniType) {

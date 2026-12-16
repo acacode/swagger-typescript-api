@@ -11,6 +11,7 @@ const source = fetchSource();
 export const caseTypes = [
   "HttpCase",
   "Decoded",
+  "ParsedEvent",
   "ServerEvent",
   "SequenceItems",
 ];
