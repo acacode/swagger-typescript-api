@@ -4,6 +4,7 @@ import openapi30 from "../../vendor/openapi/3.0.json" with { type: "json" };
 import openapi31 from "../../vendor/openapi/3.1.json" with { type: "json" };
 import { compileConsumer } from "../consumer.ts";
 import { pets } from "../support.ts";
+import { call } from "./client.ts";
 import { checkAllTransitions, traceKey } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { transport, wireDocument } from "./transport.ts";
@@ -386,13 +387,18 @@ describe("generated parameter serialisation", () => {
       const calls = ["const client = api.createClient();"];
 
       for (const [index, { data, input }] of cases.entries()) {
-        if (rejectsLiteral(data)) {
-          calls.push(
-            `// @ts-expect-error ${data.rule} ${data.mode} ${data.sample}`
-          );
-        }
+        const rejection =
+          data.sample === "Missing"
+            ? ([2741, "{}"] as const)
+            : ([2322, '"color"'] as const);
 
-        calls.push(`client.wire.op${index}(${JSON.stringify(input)});`);
+        calls.push(
+          call(
+            `wire.op${index}`,
+            JSON.stringify(input),
+            rejectsLiteral(data) ? rejection : undefined
+          )
+        );
       }
 
       await compileConsumer(await pets({ source }), calls.join("\n"));

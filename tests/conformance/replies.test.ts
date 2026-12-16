@@ -1,18 +1,14 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { MultipartParseError } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import * as Sta from "../../src/index.ts";
 import type {
   ClientOptions,
   Decoded,
   HttpCase,
 } from "../../src/runtime/types.ts";
-import { doc, pets, schemaVersions } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc, schemaVersions } from "../support.ts";
+import { modelClient } from "./client.ts";
 import { invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -55,6 +51,40 @@ function api(openapi: string) {
     paths: { "/files": { get: { operationId: "read", responses } } },
   });
 }
+
+const consumer = `
+  const reply = await client.files.read();
+  type Branches = Assert<Equal<typeof reply.match, "200" | "2XX" | "422" | "default">>;
+  type Fields = {file: Blob; meta: {id: number}};
+  type Failure = {kind: "invalid"; cause: unknown} | {kind: "untyped"; data: unknown};
+  type ResponseBody<T> = Failure | {kind: "decoded"; contentType: "multipart/form-data"; data: Fields & T};
+  type Empty = {kind: "empty"};
+  switch (reply.match) {
+    case "200":
+      type Ok = Assert<Equal<typeof reply.status, 200>>;
+      type Scalar = Assert<Equal<typeof reply.body, ResponseBody<{v: string}>>>;
+      break;
+    case "422":
+      type ErrorStatus = Assert<Equal<typeof reply.status, 422>>;
+      type List = Assert<Equal<typeof reply.body, ResponseBody<{v: string[]}>>>;
+      break;
+    case "2XX":
+      type Range = Assert<Equal<typeof reply.status, number>>;
+      type OptionalList = Assert<Equal<typeof reply.body, ResponseBody<{v?: string[]}> | Empty>>;
+      break;
+    case "default":
+      type Fallback = Assert<Equal<typeof reply.status, number>>;
+      type OptionalScalar = Assert<Equal<typeof reply.body, ResponseBody<{v?: string}> | Empty>>;
+      break;
+  }
+  if (reply.body.kind === "decoded") {
+    const file: Blob = reply.body.data.file;
+    const id: number = reply.body.data.meta.id;
+  } else {
+    // untyped, empty and invalid replies have no guaranteed file
+    reply.body./*TS2339*/data/*end*/.file;
+  }
+`;
 
 // Literal MIME fragments keep the wire encoding independent of FormData.
 // The same name can occur on either side of unrelated JSON and file parts.
@@ -397,13 +427,14 @@ const initial = {
 describe("typed multipart replies", () => {
   it.each(["3.0.4", ...schemaVersions])(
     "checks all response branches in OpenAPI %s",
+    { timeout: 60_000 },
     async (openapi) => {
-      const directory = await temporaryClientDirectory();
-      await Sta.write(await pets({ source: api(openapi) }), { directory });
+      const { url, check } = await modelClient(api(openapi));
+      await check(consumer);
 
       const { createClient } = await vi.importActual<{
         createClient: CreateClient;
-      }>(pathToFileURL(join(directory, "index.ts")).href);
+      }>(url);
 
       let response: Response;
 

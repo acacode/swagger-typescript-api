@@ -483,7 +483,7 @@ function* childGroups(
   yield [remainingItems, items];
 }
 
-const hasChoice = (schema: Raw) =>
+export const hasChoice = (schema: Raw) =>
   ["anyOf", "oneOf", "if", "dependentSchemas"].some(
     (key) => schema[key] !== undefined
   );

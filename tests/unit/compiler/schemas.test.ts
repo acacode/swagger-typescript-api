@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import * as Sta from "../../../src/index.ts";
 import type { Raw } from "../../../src/ir.ts";
 import { compileConsumer, consumerDiagnostics } from "../../consumer.ts";
+import { annotate } from "../../diagnostics.ts";
 import { contents, doc, success } from "../../support.ts";
 import { temporaryDirectory } from "../../temporary.ts";
 
@@ -37,6 +38,89 @@ const branch = (key: string) => ({
 });
 
 describe("Schema types", () => {
+  it("keeps conditional names separate from evaluated properties and unconditional types", async () => {
+    const flag = { type: "boolean" };
+    const known = { type: "integer" };
+
+    const base = {
+      type: "object",
+      properties: { flag, known },
+      required: ["known"],
+    };
+
+    const condition = {
+      required: ["flag"],
+      properties: { flag: { const: true } },
+    };
+
+    const extra = {
+      properties: { label: { type: "string" } },
+      required: ["label"],
+    };
+
+    const select = (keyword: "then" | "else") => ({ [keyword]: ref("Extra") });
+    const guarded = { ...base, if: condition, ...select("then") };
+
+    const result = await contracts({
+      Extra: extra,
+      Guarded: { ...guarded, unevaluatedProperties: false },
+      Dependency: { ...base, dependentSchemas: { flag: ref("Extra") } },
+      Trigger: { ...base, dependentRequired: { flag: ["reason"] } },
+      Presence: {
+        ...base,
+        dependentSchemas: { flag: { required: ["reason"] } },
+      },
+      Pattern: {
+        ...base,
+        dependentSchemas: {
+          flag: { patternProperties: { "^x": { type: "integer" } } },
+        },
+      },
+      Selected: { ...base, if: false, ...select("else") },
+      Closed: { ...guarded, additionalProperties: false },
+      Choice: {
+        ...base,
+        oneOf: [
+          { ...condition, allOf: [extra] },
+          { properties: { flag: { const: false } }, required: ["flag"] },
+        ],
+      },
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const active: api.Guarded = {known: 1, flag: true, label: "ok"};
+      const inactive: api.Guarded = {known: 1};
+      const dependency: api.Dependency = {known: 1, flag: false, label: "ok"};
+      const required: api.Trigger = {known: 1, flag: false, reason: "ok"};
+      const presence: api.Presence = {known: 1, flag: true, reason: "ok"};
+      const selected: api.Selected = {known: 1, label: "ok"};
+      const choice: api.Choice = {known: 1, flag: false, label: 3};
+      interface Entry { known: number; flag: boolean; x: number }
+      declare const entry: Entry;
+      const declared: api.Pattern = entry;
+      const inline: api.Pattern = {known: 1, flag: true, x: 2};
+      // A pattern leaves the unconditional constraint in place.
+      const invalidPattern: api.Pattern = {known: 1, /*TS2322*/flag/*end*/: 0, x: 2};
+      // A known key cannot change type.
+      const invalid: api.Dependency = {/*TS2322*/known/*end*/: "bad", flag: true, label: "ok"};
+      // The unconditional key is still required.
+      const /*TS2741*/missing/*end*/: api.Guarded = {label: "ok"};
+      // A conditional property does not open every key.
+      const unknown: api.Guarded = {known: 1, /*TS2353*/typo/*end*/: "bad"};
+      // A literal condition keeps the selected branch required.
+      const /*TS2322*/skipped/*end*/: api.Selected = {known: 1};
+      // An outer closed schema still rules out label.
+      const closed: api.Closed = {known: 1, /*TS2353*/label/*end*/: "bad"};
+      // The selected alternative constrains label.
+      const /*TS2322*/wrong/*end*/: api.Choice = {known: 1, flag: true, label: 3};
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("reports errors from every failing declaration in one consumer", async () => {
     const result = await contracts({
       Id: { type: "integer", format: "int64" },
@@ -67,8 +151,8 @@ describe("Schema types", () => {
       result,
       `
       const recursive: api.FooBar2 = {a:{a:{}}};
-      // @ts-expect-error The recursive field cannot point to FooBar.
-      const other: api.FooBar2 = {a:{b:1}};
+      // The recursive field cannot point to FooBar.
+      const other: api.FooBar2 = {a:{/*TS2353*/b/*end*/:1}};
       type Reserved = [api.Blob1, api.Client1];
     `
     );
@@ -122,14 +206,14 @@ describe("Schema types", () => {
       type Hidden = Assert<Equal<api.AccountInput["id"], undefined>>;
       type Secret = Assert<Equal<api.Account["password"], undefined>>;
       const both = {name: "Joe", id: 2, password: "pass"};
-      // @ts-expect-error A variable carrying a read-only ID cannot be sent.
-      const invalidInput: api.AccountInput = both;
-      // @ts-expect-error A nested response cannot carry a write-only password.
-      const invalidOutput: api.Tree = {root: {name: "Joe", id: 2, children: [both]}};
+      // A variable carrying a read-only ID cannot be sent.
+      const /*TS2322*/invalidInput/*end*/: api.AccountInput = both;
+      // A nested response cannot carry a write-only password.
+      const /*TS2322*/invalidOutput/*end*/: api.Tree = {root: {name: "Joe", id: 2, children: [both]}};
       const output: api.Tree = {root: {name:"Joe", id:2}};
       const input: api.TreeInput = {root: {name:"Joe", password:"pass", children:[{name:"Pat",password:"x"}]}};
-      // @ts-expect-error A schema shared by both directions has no input variant.
-      type Duplicate = api.NameInput;
+      // A schema shared by both directions has no input variant.
+      type Duplicate = api./*TS2694*/NameInput/*end*/;
     `
     );
 
@@ -248,8 +332,8 @@ describe("Schema types", () => {
         result,
         `
         const root: api.Root = {left: {note: "cat", right: {note: true, id: 1n}}};
-        // @ts-expect-error Only the right child can have a boolean note.
-        const wrong: api.Root = {left: {note: true}};
+        // Only the right child can have a boolean note.
+        ${annotate("const wrong: api.Root = {left: {note: true}};", [2322, "type" in model ? "note" : "wrong"])}
       `
       );
 
@@ -276,8 +360,8 @@ describe("Schema types", () => {
       result,
       `
       const pair: api.Pair = {label: "sample", left: "x", right: "y"};
-      // @ts-expect-error The shared field remains required on the composed model.
-      const withoutLabel: api.Pair = {left: "x", right: "y"};
+      // The shared field remains required on the composed model.
+      const /*TS2322*/withoutLabel/*end*/: api.Pair = {left: "x", right: "y"};
       const separate: api.Twice = {};
       `
     );
@@ -305,8 +389,8 @@ describe("Schema types", () => {
       result,
       `
       const input: api.MergedInput = {left: {right: {name: "Jo", token: "secret"}}};
-      // @ts-expect-error The credential is write-only in both branches of the output.
-      const output: api.Merged = {right: {left: {name: "Jo", token: "secret"}}};
+      // The credential is write-only in both branches of the output.
+      const /*TS2322*/output/*end*/: api.Merged = {right: {left: {name: "Jo", token: "secret"}}};
       const separate: api.Secrets = {left: {token: "secret"}};
       `
     );
@@ -377,8 +461,8 @@ describe("Schema types", () => {
       `
       const tree: api.Tree = {once: "root", id: 1n, child: {id: 2n, child: {id: 3n}}};
       const input: api.TreeInput = {once: "root", child: {child: {id: 3n, token: "secret"}}};
-      // @ts-expect-error The write-only field is hidden in both output branches.
-      const output: api.Tree = {once: "root", child: {child: {id: 3n, token: "secret"}}};
+      // The write-only field is hidden in both output branches.
+      const /*TS2322*/output/*end*/: api.Tree = {once: "root", child: {child: {id: 3n, token: "secret"}}};
       const original: api.Limits = {id: 1, child: {id: 2}};
       `
     );
@@ -406,10 +490,10 @@ describe("Schema types", () => {
       `
       const input: api.AccountInput = {name:"Joe", secret:"key"};
       const output: api.Account = {name:"Joe", id:1};
-      // @ts-expect-error A read-only value cannot be sent.
-      const badInput: api.AccountInput = {name:"Joe", id:1};
-      // @ts-expect-error A write-only value cannot be returned.
-      const badOutput: api.Account = {name:"Joe", secret:"key"};
+      // A read-only value cannot be sent.
+      const /*TS2322*/badInput/*end*/: api.AccountInput = {name:"Joe", id:1};
+      // A write-only value cannot be returned.
+      const /*TS2322*/badOutput/*end*/: api.Account = {name:"Joe", secret:"key"};
       `
     );
 
@@ -447,10 +531,10 @@ describe("Schema types", () => {
         `
       const second: api.Choice = { id: 2n, other: true };
       const first: api.Choice = { id: 1n, image: "photo" };
-      // @ts-expect-error An alternative cannot loosen the exact integer type.
-      const plain: api.Choice = { id: 1, image: "photo" };
-      // @ts-expect-error One of the two fields must be present.
-      const missing: api.Choice = { id: 2n };
+      // An alternative cannot loosen the exact integer type.
+      const plain: api.Choice = { /*TS2322*/id/*end*/: 1, image: "photo" };
+      // One of the two fields must be present.
+      const /*TS2322*/missing/*end*/: api.Choice = { id: 2n };
     `
       );
 
@@ -501,12 +585,12 @@ describe("Schema types", () => {
       type Identity = Assert<Equal<api.UserResponseInput["id"], undefined>>;
       type Impossible = Assert<Equal<api.Impossible, never>>;
       const alternative: api.Choice = { other: true };
-      // @ts-expect-error The response must include the image.
-      const missing: api.UserResponse = { id: 1 };
-      // @ts-expect-error The input must include the secret.
-      const missingSecret: api.UserResponseInput = { image: "photo" };
-      // @ts-expect-error A required image must be a string.
-      const invalid: api.WithImage = { image: undefined };
+      // The response must include the image.
+      const /*TS2741*/missing/*end*/: api.UserResponse = { id: 1 };
+      // The input must include the secret.
+      const /*TS2741*/missingSecret/*end*/: api.UserResponseInput = { image: "photo" };
+      // A required image must be a string.
+      const invalid: api.WithImage = { /*TS2322*/image/*end*/: undefined };
     `
     );
 
@@ -570,8 +654,8 @@ describe("Schema types", () => {
       `
       type Query = NonNullable<api.GetItemsInput["query"]>;
       const allowed: Query = { valid: ["ROUTE"] };
-      // @ts-expect-error No array equals either enum member.
-      const invalid: Query = { kind: ["RESOURCE"] };
+      // No array equals either enum member.
+      const invalid: Query = { /*TS2322*/kind/*end*/: ["RESOURCE"] };
       type Empty = Assert<Equal<api.Impossible, never>>;
       type Nullable = Assert<Equal<api.Nullable, null>>;
       type Flag = Assert<Equal<api.Flag, false>>;
@@ -623,10 +707,10 @@ components:
       const pet: api.Pet = {kind:"cat"};
       const dog: api.Dog = {kind:"dog", bark:1};
       const cat: api.Cat = {kind:"other", meow:1};
-      // @ts-expect-error Only the derived type requires meow.
-      const incomplete: api.Cat = pet;
-      // @ts-expect-error Both tags share one model.
-      type Duplicate = api.Cat1;
+      // Only the derived type requires meow.
+      const /*TS2322*/incomplete/*end*/: api.Cat = pet;
+      // Both tags share one model.
+      type Duplicate = api./*TS2724*/Cat1/*end*/;
     `
     );
 
@@ -688,8 +772,8 @@ components:
       const dog: api.Pet = {kind:"dog", breed:"Collie"};
       const other: api.Pet = {kind:"other", age:3};
       const imported: api.Imported = {kind:"other", age:3};
-      // @ts-expect-error The cat schema requires lives.
-      const wrong: api.Pet = {kind:"cat", age:3};
+      // The cat schema requires lives.
+      const wrong: api.Pet = {kind:"cat", /*TS2353*/age/*end*/:3};
     `
     );
 
@@ -756,13 +840,13 @@ components:
       const negative: -1 = api.BoxCodeEnum.ValueNegative1;
       const box: api.Box = {colour:green, code:negative};
       const positive: api.Box = {colour:"red", code:api.BoxCodeEnum.Value1};
-      // @ts-expect-error enum members are readonly
-      api.Colour.Scarlet = "red";
+      // enum members are readonly
+      api.Colour./*TS2540*/Scarlet/*end*/ = "red";
       const none: api.Box = {colour:null};
-      // @ts-expect-error incompatible schema type
-      const invalid: api.Box = {colour:23};
-      // @ts-expect-error not a declared value
-      const outside: api.Box = {code:0};
+      // incompatible schema type
+      const /*TS2322*/invalid/*end*/: api.Box = {colour:23};
+      // not a declared value
+      const /*TS2322*/outside/*end*/: api.Box = {code:0};
     `
     );
 
@@ -793,10 +877,10 @@ components:
       type Foreign = Assert<Equal<api.Foreign, "ok">>;
       type NoValue = Assert<Equal<api.NoValue, never>>;
       type Flag = Assert<Equal<api.Flag, true>>;
-      // @ts-expect-error boolean enums only export a type
-      const flag = api.Flag;
-      // @ts-expect-error composite enums only export a type
-      const tuple = api.Tuple;
+      // boolean enums only export a type
+      const flag = api./*TS2339*/Flag/*end*/;
+      // composite enums only export a type
+      const tuple = api./*TS2339*/Tuple/*end*/;
       type Tuple = Assert<Equal<api.Tuple, ["yes", 1] | null>>;
     `
     );
@@ -832,10 +916,10 @@ components:
       result,
       `
       const full: api.User = {status:"unknown", limited:"active", free:"open"};
-      // @ts-expect-error Only the limited field excludes this status.
-      const restricted: api.User = {limited:"unknown"};
-      // @ts-expect-error No value is allowed for this field.
-      const forbidden: api.User = {forbidden:null};
+      // Only the limited field excludes this status.
+      const restricted: api.User = {/*TS2322*/limited/*end*/:"unknown"};
+      // No value is allowed for this field.
+      const forbidden: api.User = {/*TS2322*/forbidden/*end*/:null};
       type Allowed = Assert<Equal<api.User["limited"], "active" | "paused" | undefined>>;
     `
     );
@@ -863,8 +947,8 @@ components:
       declare const user: api.User;
       const record: Record<string, unknown> = user;
       type Metadata = Assert<Equal<api.User["metadata"], unknown>>;
-      // @ts-expect-error Unconstrained data requires narrowing.
-      const text: string = user.metadata;
+      // Unconstrained data requires narrowing.
+      const /*TS2322*/text/*end*/: string = user.metadata;
     `
     );
 
@@ -893,16 +977,16 @@ components:
       const named: api.Named[] = [null, false, "ok", 7, [], {name: "cat"}];
       const values: api.Values[] = [null, "ok", {}, {name: 3}, [1, 2]];
       const mixed: api.Mixed[] = [null, 7, false, [], [2], {name: "cat"}];
-      // @ts-expect-error The property still has to be a string.
-      const wrong: api.Named = {name: false};
-      // @ts-expect-error The array still has to contain integers.
-      const invalid: api.Values = ["x"];
-      // @ts-expect-error The name is required for object values.
-      const missing: api.Mixed = {};
-      // @ts-expect-error An array's length cannot bypass its item constraints.
-      const bypass: api.Sized = ["x"];
-      // @ts-expect-error An explicit object constraint excludes primitives.
-      const excluded: api.NamedObject = 1;
+      // The property still has to be a string.
+      const /*TS2322*/wrong/*end*/: api.Named = {name: false};
+      // The array still has to contain integers.
+      const invalid: api.Values = [/*TS2322*/"x"/*end*/];
+      // The name is required for object values.
+      const /*TS2322*/missing/*end*/: api.Mixed = {};
+      // An array's length cannot bypass its item constraints.
+      const bypass: api.Sized = [/*TS2322*/"x"/*end*/];
+      // An explicit object constraint excludes primitives.
+      const /*TS2322*/excluded/*end*/: api.NamedObject = 1;
       type Name = Assert<Equal<api.NamedObject["name"], string>>;
       type Item = Assert<Equal<api.NamedArray[number], number>>;
     `
@@ -941,15 +1025,15 @@ components:
       }
       type Item = Assert<Equal<api.List[number], number>>;
       declare const list: api.List;
-      // @ts-expect-error Array methods must also enforce the item type.
-      list.push("bad");
+      // Array methods must also enforce the item type.
+      list.push(/*TS2345*/"bad"/*end*/);
       const alternatives: api.Mixed[] = [[1], { x: 2 }];
       const text: api.RecordOrText = "ok";
       const pairs: api.MaybePair[] = [null, [1], [2, "ok"]];
-      // @ts-expect-error Array elements must be integers.
-      const badList: api.Mixed = ["bad"];
-      // @ts-expect-error Objects must have a numeric x.
-      const badObject: api.Mixed = { x: "bad" };
+      // Array elements must be integers.
+      const badList: api.Mixed = [/*TS2322*/"bad"/*end*/];
+      // Objects must have a numeric x.
+      const badObject: api.Mixed = { /*TS2322*/x/*end*/: "bad" };
     `
     );
 
@@ -971,10 +1055,10 @@ components:
       `
       const object: api.Sized = { length: 2 };
       const array: api.Reversed = [2];
-      // @ts-expect-error A numeric length does not make a string array valid.
-      const wrong: api.Sized = ["bad"];
-      // @ts-expect-error The same item constraint applies through allOf.
-      const reversed: api.Reversed = ["bad"];
+      // A numeric length does not make a string array valid.
+      const wrong: api.Sized = [/*TS2322*/"bad"/*end*/];
+      // The same item constraint applies through allOf.
+      const reversed: api.Reversed = [/*TS2322*/"bad"/*end*/];
     `
     );
 
@@ -1023,12 +1107,12 @@ components:
       const referenced: api.CheckedRefs = true;
       const nested: api.Nested = "Ok";
       const siblings: api.Siblings = false;
-      // @ts-expect-error Objects must satisfy all ten constraints.
-      const sparse: api.Linked = {key0: "cat"};
-      // @ts-expect-error The not constraint does not remove the required fields.
-      const missing: api.CheckedRefs = {};
-      // @ts-expect-error Siblings must constrain objects alongside the target.
-      const partial: api.Siblings = {id: 1};
+      // Objects must satisfy all ten constraints.
+      const /*TS2322*/sparse/*end*/: api.Linked = {key0: "cat"};
+      // The not constraint does not remove the required fields.
+      const /*TS2322*/missing/*end*/: api.CheckedRefs = {};
+      // Siblings must constrain objects alongside the target.
+      const /*TS2322*/partial/*end*/: api.Siblings = {id: 1};
     `
     );
 
@@ -1161,12 +1245,12 @@ components:
       const named: api.Mapped = {kind: "dog", meow: 1};
       const optional: api.Optional[] = [{}, {kind: null}, "untagged"];
       function speak(pet: api.Pet) {
-        // @ts-expect-error Both branches allow any string as the kind.
-        if (pet.kind === "Dog") return pet.bark;
+        // Both branches allow any string as the kind.
+        if (pet.kind === "Dog") return pet./*TS2339*/bark/*end*/;
         if ("meow" in pet) return pet.meow;
       }
-      // @ts-expect-error The underlying branches still require a sound.
-      const missing: api.Pet = {kind: "Cat"};
+      // The underlying branches still require a sound.
+      const /*TS2322*/missing/*end*/: api.Pet = {kind: "Cat"};
     `
     );
 
@@ -1360,8 +1444,8 @@ components:
       type DogTag = Assert<Equal<api.Dog["@type"], "dog">>;
       const pet: api.Pet = {"@type":"cat", id:1, meows:true};
       function speaks(value: api.Pet) {return value["@type"] === "dog" ? value.barks : value.meows}
-      // @ts-expect-error A cat must include the inherited id.
-      const missing: api.Pet = {"@type":"cat", meows:true};
+      // A cat must include the inherited id.
+      const /*TS2322*/missing/*end*/: api.Pet = {"@type":"cat", meows:true};
     `
     );
 
@@ -1407,8 +1491,8 @@ components:
       type Identity = Assert<Equal<api.Identity, "identity">>;
       type Entries = Assert<Equal<api.Entries[string], "entry">>;
       const mode: "b" = api.Mode.Choice1;
-      // @ts-expect-error The second plugin cannot override an earlier proposal.
-      const ignored = api.Mode.Ignored;
+      // The second plugin cannot override an earlier proposal.
+      const ignored = api.Mode./*TS2339*/Ignored/*end*/;
     `,
       `
       declare module "@app/currency" {export type Identity = "currency";}
@@ -1437,8 +1521,8 @@ components:
       result,
       `
       type Model = api.Bad;
-      // @ts-expect-error A comment must never introduce a new export.
-      type Unwanted = api.Injected;
+      // A comment must never introduce a new export.
+      type Unwanted = api./*TS2694*/Injected/*end*/;
     `
     );
 
@@ -1493,8 +1577,8 @@ components:
     const issues = await consumerDiagnostics(
       result,
       `
-      // @ts-expect-error Draft is excluded from the visible states.
-      const draft: api.Visible = api.State.Draft;
+      // Draft is excluded from the visible states.
+      const /*TS2322*/draft/*end*/: api.Visible = api.State.Draft;
       const visible: api.Visible = api.State.Active;
       const closed: api.Visible = api.State.Closed;
     `

@@ -148,10 +148,10 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
       const fields: api.Fields = { field0: shared, field16: { a16: 4 } };
       const rows: api.Rows = [shared, { b1: 1 }];
       const filter: api.Filter = { a0: 0, b1: 1, a2: 2 };
-      // @ts-expect-error A shared alternative must still match.
-      const empty: api.Shared = {};
-      // @ts-expect-error The third choice is missing.
-      const partial: api.Filter = { a0: 0, b1: 1 };
+      // A shared alternative must still match.
+      const /*TS2322*/empty/*end*/: api.Shared = {};
+      // The third choice is missing.
+      const /*TS2322*/partial/*end*/: api.Filter = { a0: 0, b1: 1 };
     `
     );
 

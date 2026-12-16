@@ -129,6 +129,7 @@ export type TypeExpr =
   | {
       kind: "object";
       fields: Field[];
+      conditionalNames?: string[] | "dynamic";
       index?: TypeExpr;
       additional?: TypeExpr;
       patterns?: PropertyPattern[];

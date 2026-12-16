@@ -5,6 +5,7 @@ import { join, dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import metadata from "../../package.json" with { type: "json" };
+import { checkProject } from "../diagnostics.ts";
 import { temporaryDirectory } from "../temporary.ts";
 
 const npm = join(dirname(process.execPath), "npm");
@@ -33,6 +34,25 @@ const content = {
 };
 
 const response = { description: "File list", content };
+
+const invalidConsumer = `
+  import { defineConfig, generate, write, type Plugin } from "swagger-typescript-api";
+  import config from "./config.ts";
+  const { source } = config;
+  if (!source) throw new Error("Expected a configured source");
+
+  defineConfig({ source, /*TS2353*/directory/*end*/: "out" });
+  defineConfig({ output: { /*TS2322*/clean/*end*/: "yes" } });
+  await generate({ source, /*TS2353*/httpClientType/*end*/: "axios" });
+  await generate({ source, /*TS2353*/target/*end*/: "js" });
+  await generate({ source, plugins: [{ name: "broken", /*TS2322*/mapScalar/*end*/: false }] });
+  const plugin: Plugin = {
+    name: "metadata",
+    /*TS2322*/transformOperation/*end*/: () => ({ method: "post", wireMethod: "PUT" }),
+  };
+  await write({ /*TS2322*/ok/*end*/: "false", files: [], diagnostics: [] }, { directory: "out" });
+  await write({ ok: true, files: [{ path: "Api.ts", /*TS2322*/content/*end*/: 0 }], diagnostics: [] }, { directory: "out" });
+`;
 
 const spec = {
   openapi: "3.0.3",
@@ -158,6 +178,7 @@ describe("npm package", () => {
       );
       const tsc = join(cwd, "node_modules/typescript/bin/tsc");
       execFileSync(process.execPath, [tsc], { cwd });
+      await checkProject(cwd, invalidConsumer);
       execFileSync(process.execPath, ["--input-type=module", "-e", smoke], {
         cwd,
       });

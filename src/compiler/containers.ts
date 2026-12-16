@@ -3,13 +3,16 @@ import {
   arrayPositions,
   bound,
   fallbackKeyword,
+  fields as schemaFields,
 } from "../dialects/positions.ts";
 import { isRecord, isString, strings } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import {
   branchScope,
+  hasChoice,
   hidden,
+  literalLayers,
   matchingProperties,
   otherProperties,
   propertyPatterns,
@@ -511,6 +514,52 @@ const sharedObject: TypeExpr = { kind: "object", fields: [] };
 const objectConstraint = (schema: Raw): TypeExpr =>
   schema["type"] === undefined ? "unknown" : sharedObject;
 
+// A conditional can introduce a field that is absent from the outer object.
+// Include its name in the static type without marking it evaluated. The
+// successful branches and their fallback still decide its value at runtime.
+function conditionalKeys(
+  { graph, node, schema }: TranslationContext,
+  fields: Field[]
+): Pick<Extract<TypeExpr, { kind: "object" }>, "conditionalNames"> {
+  if (!hasChoice(schema) && !isRecord(schema["dependentRequired"])) {
+    return {};
+  }
+
+  const names = new Set<string>();
+
+  for (const { node: scope, schema: layer } of literalLayers(
+    graph,
+    [node],
+    "declarations"
+  )) {
+    const group = (key: string) => schemaFields(graph.child(scope, key));
+
+    if (Object.keys(group("patternProperties")).length) {
+      return { conditionalNames: "dynamic" };
+    }
+
+    const dependencies = group("dependentRequired");
+
+    const keys = [
+      ...Object.keys(group("properties")),
+      ...strings(layer["required"]),
+      ...Object.keys(group("dependentSchemas")),
+      ...Object.keys(dependencies),
+      ...Object.values(dependencies).flatMap(strings),
+    ];
+
+    for (const name of keys) {
+      names.add(name);
+    }
+  }
+
+  for (const field of fields) {
+    names.delete(field.name);
+  }
+
+  return names.size ? { conditionalNames: [...names].toSorted() } : {};
+}
+
 export const objectType = (context: TranslationContext): TypeExpr => {
   const { graph, node, translate, warn, rules } = context;
   const keys = objectKeys(context);
@@ -543,7 +592,7 @@ export const objectType = (context: TranslationContext): TypeExpr => {
 
   if (!keys.catchall && (rules || Object.keys(properties).length)) {
     if (fields.length) {
-      return { kind: "object", fields };
+      return { kind: "object", fields, ...conditionalKeys(context, fields) };
     }
 
     if (rules?.container === "object" && rules.declared.size) {

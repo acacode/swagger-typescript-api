@@ -1,6 +1,3 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, expect, it, vi } from "vitest";
@@ -10,7 +7,8 @@ import type {
   ClientOptions,
   SecurityContext,
 } from "../../src/runtime/types.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { annotate } from "../diagnostics.ts";
+import { checkedModules } from "./client.ts";
 import { invalidType, validationIssues } from "./issues.ts";
 import { observeTags } from "./tags.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -198,18 +196,6 @@ type CreateClient = (options: ClientOptions) => {
   jobs: { run(input: RequestInput): Promise<{ status: number }> };
 };
 
-async function load(result: Sta.Success) {
-  const directory = await temporaryClientDirectory();
-  await Sta.write(result, { directory });
-  const entry = pathToFileURL(join(directory, "index.ts")).href;
-
-  const { createClient } = await vi.importActual<{
-    createClient: CreateClient;
-  }>(entry);
-
-  return createClient;
-}
-
 const bodies = {
   Json: { body: { term: "水" } },
   Invalid: { body: { term: false } },
@@ -251,7 +237,41 @@ async function submit(createClient: CreateClient, input: RequestInput) {
   }
 }
 
+function consumer(body: boolean, client: boolean) {
+  const input = body
+    ? `
+    const input: api.RunInput = ${JSON.stringify(bodies.Json)};
+    // term is a string
+    const invalid: api.RunInput = ${annotate(JSON.stringify(bodies.Invalid), [2322, '"term"'])};
+    // the request body is required
+    const /*TS2741*/missing/*end*/: api.RunInput = {};
+  `
+    : `
+    const input: api.RunInput = {};
+    type NoBody = Assert<Equal<Extract<keyof api.RunInput, "body">, never>>;
+  `;
+
+  const usage = client
+    ? `
+    const { jobs } = api.createClient();
+    type Result = Assert<Equal<Awaited<ReturnType<typeof jobs.run>>, api.RunResult>>;
+    jobs.run(${body ? "input" : ""});
+  `
+    : `
+    // --no-client has no Fetch entry point
+    api./*TS2339*/createClient/*end*/();
+  `;
+
+  return `
+    type Done = Extract<api.RunResult, { match: "204" }>;
+    type Status = Assert<Equal<Done["status"], 204>>;
+    ${input}
+    ${usage}
+  `;
+}
+
 async function resolve(
+  check: ReturnType<typeof checkedModules>,
   method: string,
   rewrite: string | null,
   byUri: boolean,
@@ -282,6 +302,7 @@ async function resolve(
   assert.isDefined(view);
   assert.strictEqual(view.method, rewrite ?? method);
   const contract = { Some: spelling(view.wireMethod) };
+  await check(contracts.result, consumer(body, false));
 
   if (!client.result.ok) {
     assert.include(client.result.diagnostics[0]?.message, "--no-client");
@@ -290,8 +311,13 @@ async function resolve(
   }
 
   assert.deepStrictEqual(client.emitted, contracts.emitted);
+  const entry = await check(client.result, consumer(body, true));
 
-  return { contract, createClient: await load(client.result) };
+  const { createClient } = await vi.importActual<{
+    createClient: CreateClient;
+  }>(entry);
+
+  return { contract, createClient };
 }
 
 const initial = { input: "None", outcome: "Idle", contract: "None", hooks: [] };
@@ -327,9 +353,11 @@ describe("OpenAPI 3.2 operation resolution", () => {
         { action: "init", args: [], state: initial },
       ];
 
+      const check = checkedModules();
+
       for (const scenario of scenarios()) {
         const { name, replacement, byUri, body, source, inputs } = scenario;
-        const result = await resolve(name, replacement, byUri, body);
+        const result = await resolve(check, name, replacement, byUri, body);
 
         for (const [payload, value] of Object.entries(inputs)) {
           const input = { ...source, payload };

@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import { schemaVersions } from "../support.ts";
+import { call } from "./client.ts";
 import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -147,7 +148,21 @@ async function record(
     version,
     cases.map(({ rule }) => ({
       parameters: [{ ...parameter, ...rule }],
-    }))
+    })),
+    cases
+      .flatMap(({ value }, index) => {
+        const method = `wire.op${index}`;
+        // Header bytes are checked by Fetch. The caller supplies the declared
+        // shape even for a value which later fails a byte or length check.
+        const headers = { Value: value ? value("x") : "x" };
+
+        return [
+          call(method, JSON.stringify({ headers })),
+          call(method, "{headers: {}}", [2741, "headers"]),
+          call(method, "{headers: {Value: null}}", [2322, "Value"]),
+        ];
+      })
+      .join("\n")
   );
 
   for (const [index, { layout, value, allBytes }] of cases.entries()) {
@@ -182,15 +197,21 @@ async function record(
 }
 
 describe("Header values", () => {
-  it("preserves the complete expansion or rejects it before authorisation", async () => {
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+  it(
+    "preserves the complete expansion or rejects it before authorisation",
+    { timeout: 60_000 },
+    async () => {
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    for (const version of schemaVersions) {
-      await record(version, openapi, trace);
+      for (const version of schemaVersions) {
+        await record(version, openapi, trace);
+      }
+
+      await record("3.0.4", openapi, trace);
+      await record("2.0", swagger, trace);
+      await expect(checkAllTransitions("headers", trace)).resolves.toBe(240);
     }
-
-    await record("3.0.4", openapi, trace);
-    await record("2.0", swagger, trace);
-    await expect(checkAllTransitions("headers", trace)).resolves.toBe(240);
-  });
+  );
 });

@@ -52,13 +52,13 @@ The client sends `0` and `false`. In [OpenAPI 3](https://spec.openapis.org/oas/v
 
 When a parameter uses a style, an empty array or an object with no defined fields produces no value. The client omits optional parameters in that case and rejects missing required parameters before authorisation.
 
-For a required array expanded by a style, supply at least one item and a value at every index. For example, the Fetch client uses `[number, ...number[]]` for a required list of IDs. The shared array model keeps its original bounds.
+For a required array expanded by a style, supply at least one item and a value at every index. For example, the Fetch client uses `[number, ...number[]]` for a required list of IDs. The shared array model keeps its original bounds. For nested Swagger arrays, keep the nested values. Each Items Object supplies the separator at its own level.
 
 For a required object expanded by a style, supply at least one field with a defined value. TypeScript catches an empty object literal at the method call. If you pass a dynamic dictionary such as `Record<string, number>`, the client checks its contents at runtime.
 
 For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes such as `%2F`. A lone `%` still becomes `%25`. With reserved expansion, escape delimiters in the data yourself. For example, use `%2C` for a literal comma in a comma-separated list.
 
-For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. Required fields reject it before sending the request. An explicit JSON encoding preserves `[]`, `{}` and `null` whenever the schema allows them, even for required parameters.
+For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. Required fields reject it before sending the request. Encoding the whole value as JSON preserves `[]`, `{}` and `null` whenever the schema allows them. [Encoding each item](#send-a-body) requires at least one item for a required field.
 
 An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends a single JSON value. For example, `{ query: { q: [1, 2] } }` becomes `?q=%5B1%2C2%5D`, and an empty array becomes `?q=%5B%5D`. A regular array parameter with the default OpenAPI 3 form encoding sends `?q=1&q=2`. A [plugin](/plugins#encode-one-query-parameter-as-json) can override the encoding for a specific operation.
 
@@ -113,7 +113,7 @@ For `application/x-www-form-urlencoded`, each key in `encoding` must name a prop
 | 3.2         | `["a,b", "c"]`          | `ids=a%2Cb&ids=c`   |
 | 3.2         | `[["a,b", "c"], ["d"]]` | `ids=a%2Cb,c&ids=d` |
 
-OpenAPI 3.2 [encodes each item under the same name](https://spec.openapis.org/oas/v3.2.1.html#encoding-by-name). The encoding applies to each item, including a nested array. This also applies to URL-encoded `querystring` parameters and named multipart fields.
+OpenAPI 3.2 [encodes each item under the same name](https://spec.openapis.org/oas/v3.2.1.html#encoding-by-name). The encoding applies to each item, including a nested array. This also applies to URL-encoded `querystring` parameters and named multipart fields. With `encoding.ids: { contentType: application/json }`, OpenAPI 3.0 and 3.1 send an empty array as `ids=%5B%5D` in a URL-encoded form. OpenAPI 3.2 sends no field, so the client type rules out `[]` for required `ids`.
 
 For example, with `pipeDelimited` and `explode: false`, an optional `ids: []` sends no fields. An `ids` value of `[["a"], [], ["b"]]` fails because the middle item would disappear. To keep all three items, replace the entire `encoding.ids` entry with `{ contentType: application/json }`. Remove `style`, `explode` and `allowReserved` from that entry because they override `contentType`.
 
@@ -187,7 +187,7 @@ In OpenAPI 3.1 and 3.2 a `string` stays text even when it has a `contentMediaTyp
 
 `Blob` lowercases the entire media type, including parameter values. Given `image/png;note=Hi, image/gif`, choose `image/gif`. The client rejects `image/png;note=hi` before authorisation because `note` is case-sensitive.
 
-Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. An empty array cannot produce any repeated parts. Omit the field or send a non-empty array. Give distinct fields names that stay distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
+Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. For a repeated part, supply at least one value. For example, the input type for repeated files is `[Blob, ...Blob[]]`. Omit an optional upload when there are no files. Give distinct fields names that stay distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
 
 Fetch converts lone CR and LF characters in field names and text parts to CRLF. With `maxLength: 3`, the client rejects `"a\nb"` before authorisation because `"a\r\nb"` has four characters. File contents and strings inside JSON parts keep their line breaks.
 

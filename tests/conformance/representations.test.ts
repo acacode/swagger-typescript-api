@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import { schemaVersions } from "../support.ts";
+import { call } from "./client.ts";
 import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -174,66 +175,92 @@ function submission(
 }
 
 describe.each(schemaVersions)("JSON multipart parts in %s", (openapi) => {
-  it("checks part counts, media types and bytes before authorisation", async () => {
-    const operations = Object.entries(alternatives).flatMap(
-      ([alternative, { schema, value }]) =>
-        Object.entries(encodings).map(([encoding, options]) => ({
-          alternative,
-          type: schema.type,
-          value,
-          encoding,
-          ...operation(schema, options),
-        }))
-    );
+  it(
+    "checks part counts, media types and bytes before authorisation",
+    { timeout: 60_000 },
+    async () => {
+      const operations = Object.entries(alternatives).flatMap(
+        ([alternative, { schema, value }]) =>
+          Object.entries(encodings).map(([encoding, options]) => ({
+            alternative,
+            type: schema.type,
+            value,
+            encoding,
+            ...operation(schema, options),
+          }))
+      );
 
-    expect(operations).toHaveLength(9);
-    const send = await transport(openapi, operations);
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+      expect(operations).toHaveLength(9);
 
-    for (const [index, op] of operations.entries()) {
-      const { alternative, value, encoding } = op;
+      const examples = operations.flatMap(({ value }, index) => {
+        const method = `wire.op${index}`;
+        const x = JSON.stringify(value);
 
-      for (const flag of [true, false]) {
-        for (const sample of samples(flag, value)) {
-          const input = { alternative, encoding, flag, source: sample.source };
-          const { body, reads, calls } = submission(flag, sample);
+        return [
+          call(method, `{body:{meta:{flag:false}, x:${x}}}`),
+          call(method, "{body:{meta:{flag:true}, x:{id:2}}}"),
+          call(method, `{body:{x:${x}}}`, [2741, "body"]),
+          call(method, "{body:{meta:{flag:true}}}", [2741, "body"]),
+        ];
+      });
 
-          const [reason, inspect] = flag
-            ? rejection(sample, "Record", record.type)
-            : rejection(sample, alternative, op.type);
+      const send = await transport(openapi, operations, examples.join("\n"));
 
-          const { hooks, request } = await send(
-            index,
-            { body },
-            reason,
-            inspect
-          );
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-          expect(reads).toStrictEqual({
-            meta: 1,
-            x: 1,
-            flag: calls,
-            value: calls,
-          });
-          const fields = request ? await parts(request) : [];
+      for (const [index, op] of operations.entries()) {
+        const { alternative, value, encoding } = op;
 
-          const state = {
-            input: { Some: input },
-            auth: hooks === "authorize,fetch",
-            sent: request !== undefined,
-            parts: fields.map(observe),
-          };
+        for (const flag of [true, false]) {
+          for (const sample of samples(flag, value)) {
+            const input = {
+              alternative,
+              encoding,
+              flag,
+              source: sample.source,
+            };
 
-          trace.push(
-            { action: "submit", args: [input], state },
-            { action: "reset", args: [], state: initial }
-          );
+            const { body, reads, calls } = submission(flag, sample);
+
+            const [reason, inspect] = flag
+              ? rejection(sample, "Record", record.type)
+              : rejection(sample, alternative, op.type);
+
+            const { hooks, request } = await send(
+              index,
+              { body },
+              reason,
+              inspect
+            );
+
+            expect(reads).toStrictEqual({
+              meta: 1,
+              x: 1,
+              flag: calls,
+              value: calls,
+            });
+            const fields = request ? await parts(request) : [];
+
+            const state = {
+              input: { Some: input },
+              auth: hooks === "authorize,fetch",
+              sent: request !== undefined,
+              parts: fields.map(observe),
+            };
+
+            trace.push(
+              { action: "submit", args: [input], state },
+              { action: "reset", args: [], state: initial }
+            );
+          }
         }
       }
-    }
 
-    await expect(checkAllTransitions("representations", trace)).resolves.toBe(
-      180
-    );
-  });
+      await expect(checkAllTransitions("representations", trace)).resolves.toBe(
+        180
+      );
+    }
+  );
 });

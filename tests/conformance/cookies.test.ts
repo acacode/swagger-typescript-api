@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { call } from "./client.ts";
 import { invalidType, validationIssues } from "./issues.ts";
 import {
   changingTags,
@@ -209,13 +210,63 @@ function observe(record: RecordStep, input: Raw, capture: Capture) {
   record(input, { Sent: token }, hooks);
 }
 
-async function presence(record: RecordStep, send: SendParameter) {
-  const inputs = {
-    Absent: {},
-    EmptyList: { tag: [] },
-    EmptyString: { tag: [""] },
-  };
+const inputs = {
+  Absent: {},
+  EmptyList: { tag: [] },
+  EmptyString: { tag: [""] },
+};
 
+function scalarCalls(mode: string) {
+  return Object.entries(samples).map(([sample, [value]]) =>
+    call(
+      `wire.${mode.toLowerCase()}`,
+      JSON.stringify({ cookies: { tag: value } }),
+      sample === "Invalid" ? [2322, '"tag"'] : undefined
+    )
+  );
+}
+
+const requiredErrors = new Map<string, readonly [number, string]>([
+  ["Absent", [2741, '"cookies"']],
+  ["EmptyList", [2322, '"tag"']],
+] as const);
+
+const modes = ["Escaped", "Expanded", "Literal"];
+
+function consumer() {
+  const calls = modes.flatMap(scalarCalls);
+
+  for (const [sample, cookies] of Object.entries(inputs)) {
+    const input = JSON.stringify({ cookies });
+    calls.push(
+      call("wire.optional", input),
+      call("wire.required", input, requiredErrors.get(sample))
+    );
+  }
+
+  for (const id of ["wire.keys", "wire.literalKeys"]) {
+    calls.push(
+      call(id, '{ cookies: {data: {"a=b": "x"}} }'),
+      call(id, '{ cookies: {data: "x"} }', [2322, "data"])
+    );
+  }
+
+  calls.push(
+    call("wire.optional", ""),
+    "client.wire./*TS2554*/required/*end*/();",
+    call("wire.repeated", '{cookies: {tag: ["a", "b"]}}'),
+    call("wire.repeated", '{cookies: {tag: "a"}}', [2322, "tag"]),
+    call(
+      "wire.ordered",
+      '{cookies: {tag: ["雪", "x%"], data: {code: 42, tag: "last%2C"}}}'
+    ),
+    call("wire.ordered", "{cookies: {tag: [1]}}", [2322, "1"])
+  );
+
+  return calls.join("\n");
+}
+
+async function presence(record: RecordStep, send: SendParameter) {
   for (const required of [false, true]) {
     for (const [sample, cookies] of Object.entries(inputs)) {
       for (const apply of [false, true]) {
@@ -251,49 +302,59 @@ async function ordered(record: RecordStep, send: SendParameter) {
 }
 
 describe("Cookie delivery", () => {
-  it("preserves the order and bytes of repeated values and checks the captured projection", async () => {
-    const { trace, record } = parameterTrace();
-    await normalise(record);
-    const legacy = await parameterClient("3.1.2", { grouped: [form] });
-    const send = await parameterClient("3.2.1", operations);
-    await scalars(record, legacy, "Grouped");
+  it(
+    "preserves the order and bytes of repeated values and checks the captured projection",
+    { timeout: 60_000 },
+    async () => {
+      const { trace, record } = parameterTrace();
+      await normalise(record);
 
-    for (const mode of ["Escaped", "Expanded", "Literal"]) {
-      await scalars(record, send, mode);
-    }
+      const legacy = await parameterClient(
+        "3.1.2",
+        { grouped: [form] },
+        scalarCalls("Grouped").join("\n")
+      );
 
-    await presence(record, send);
-    await ordered(record, send);
+      const send = await parameterClient("3.2.1", operations, consumer());
+      await scalars(record, legacy, "Grouped");
 
-    for (const isRaw of [false, true]) {
-      for (const quoted of [false, true]) {
-        const name = quoted ? '"a"' : "a=b";
-        const field = { cookies: { data: { [name]: "x" } } };
-
-        const key = await send(isRaw ? "literalKeys" : "keys", field, {
-          apply: true,
-        });
-
-        observe(record, { Key: [isRaw, quoted] }, key);
+      for (const mode of modes) {
+        await scalars(record, send, mode);
       }
+
+      await presence(record, send);
+      await ordered(record, send);
+
+      for (const isRaw of [false, true]) {
+        for (const quoted of [false, true]) {
+          const name = quoted ? '"a"' : "a=b";
+          const field = { cookies: { data: { [name]: "x" } } };
+
+          const key = await send(isRaw ? "literalKeys" : "keys", field, {
+            apply: true,
+          });
+
+          observe(record, { Key: [isRaw, quoted] }, key);
+        }
+      }
+
+      for (const valid of [false, true]) {
+        const repeated = { tag: ['""', '"a%2Cb"', valid ? "'" : '"a,b"'] };
+        observe(
+          record,
+          { Repeated: valid },
+          await send("repeated", { cookies: repeated }, { apply: true })
+        );
+
+        const cookies = { tag: changingTags(valid) };
+        observe(
+          record,
+          { Project: valid },
+          await send("optional", { cookies }, { apply: true })
+        );
+      }
+
+      await expect(checkAllTransitions("cookies", trace)).resolves.toBe(268);
     }
-
-    for (const valid of [false, true]) {
-      const repeated = { tag: ['""', '"a%2Cb"', valid ? "'" : '"a,b"'] };
-      observe(
-        record,
-        { Repeated: valid },
-        await send("repeated", { cookies: repeated }, { apply: true })
-      );
-
-      const cookies = { tag: changingTags(valid) };
-      observe(
-        record,
-        { Project: valid },
-        await send("optional", { cookies }, { apply: true })
-      );
-    }
-
-    await expect(checkAllTransitions("cookies", trace)).resolves.toBe(268);
-  });
+  );
 });

@@ -193,8 +193,8 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
       if (reply.match === "200" && reply.body.kind === "decoded") {
         reply.body.data.n satisfies 1n | -2n;
       }
-      // @ts-expect-error Only the enumerated values are allowed.
-      save({ body: { n: 3n } });
+      // Only the enumerated values are allowed.
+      save({ body: { /*TS2322*/n/*end*/: 3n } });
     `
     );
 

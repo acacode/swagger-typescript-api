@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as Sta from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { contents, doc, petApi, pets } from "../support.ts";
+import { javascript } from "./javascript.ts";
 
 describe("Plugin return values", () => {
   it("checks Fetch methods after plugins filter and transform operations", async () => {
@@ -41,13 +42,12 @@ describe("Plugin return values", () => {
   });
 
   it("rejects edits to read-only metadata even alongside an editable field", async () => {
-    const plugin: Sta.Plugin = {
+    const plugin = {
       name: "metadata",
-      // @ts-expect-error The wire method is derived from the method.
       transformOperation: () => ({ method: "post", wireMethod: "PUT" }),
     };
 
-    const result = await Sta.generate({
+    const result = await javascript.generate({
       source: doc(petApi),
       plugins: [plugin],
     });
