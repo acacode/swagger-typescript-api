@@ -436,7 +436,7 @@ export function projectLiteral(
     return entries.length ? Object.fromEntries(entries) : undefined;
   }
 
-  const roots = rules?.literalRoots ?? [node];
+  const roots = rules?.literals === true ? rules.roots : [node];
 
   return project(value, roots, roots, 0);
 }

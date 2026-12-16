@@ -163,6 +163,10 @@ const source = doc({
           revision: { ...id, const: 7 },
           state: { ...int64, enum: [-1, 1] },
           version: { ...int64, const: 2 },
+          anyId: { ...int64, anyOf: [{ type: "integer" }, { type: "null" }] },
+          oneId: { ...int64, oneOf: [{ type: "integer" }, { type: "string" }] },
+          inherited: { allOf: [id, { anyOf: [positive, { type: "null" }] }] },
+          overlapping: { ...int64, oneOf: [positive, { type: "number" }] },
           ambiguous: { oneOf: [id, { type: "number" }] },
           choice: { oneOf: [entry, positiveEntry] },
           choices: { type: "array", items: { anyOf: alternatives } },
@@ -245,6 +249,39 @@ const json = (text: string) =>
   new Response(text, { headers: { "content-type": "application/json" } });
 
 describe("Signed int64 wire values (#687)", () => {
+  it("keeps required int64 projections in alternatives without changing oneOf match counts", async () => {
+    const value = 9_007_199_254_740_993n;
+    const wire = `{"ids":[],"anyId":${value},"oneId":${value},"inherited":${value},"overlapping":-1}`;
+
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(json(wire));
+
+    const save = await create(fetch);
+    const path = { id: 1n };
+
+    const body = {
+      ids: [],
+      anyId: value,
+      oneId: value,
+      inherited: value,
+      overlapping: -1n,
+    };
+
+    await expect(
+      save({ path, body: { ...body, overlapping: value } })
+    ).rejects.toThrow("Invalid request body");
+    await expect(
+      save({ path, body: { ...body, inherited: -1n } })
+    ).rejects.toThrow("Invalid request body");
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+    const [request] = fetch.mock.calls[0] ?? [];
+    await expect(new Request(request ?? "").text()).resolves.toBe(wire);
+  });
+
   it("counts integer literals and compares unique items before rounding", async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
@@ -499,6 +536,9 @@ describe("Signed int64 wire values (#687)", () => {
       type Revision = Assert<Equal<api.Batch["revision"], 7n | undefined>>;
       type State = Assert<Equal<api.Batch["state"], -1n | 1n | undefined>>;
       type Version = Assert<Equal<api.Batch["version"], 2n | undefined>>;
+      type AnyId = Assert<Equal<api.Batch["anyId"], bigint | undefined>>;
+      type OneId = Assert<Equal<api.Batch["oneId"], bigint | undefined>>;
+      type Inherited = Assert<Equal<api.Batch["inherited"], bigint | undefined>>;
       const batch: api.Batch = {
         ids: [], row: [1n, 2n, 3], totals: { id: 1n, count: 2 }, counters: { id: 1n, count: 2 },
         counts: { countRemote: 1n, countLocal: 2, otherRemote: 3n, otherLocal: 4 }
@@ -830,6 +870,8 @@ describe("Signed int64 wire values (#687)", () => {
 
       const body = {
         ids: samples,
+        anyId: tc.draw(values),
+        oneId: tc.draw(values),
         readings: { countTotal: tc.draw(totals) * 7n, otherTotal: 7 },
         even: samples
           .filter((value) => value % 2n === 0n)

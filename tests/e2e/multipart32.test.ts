@@ -152,6 +152,46 @@ async function expectMultipartRequest(
 }
 
 describe("OpenAPI 3.2 ordered multipart", () => {
+  it.each(["items", "itemSchema"])(
+    "shares the int64 format from %s across ordered parts",
+    async (sourceKey) => {
+      const integer = { type: "integer" };
+      const exact = { ...integer, format: "int64" };
+
+      const media = {
+        schema: {
+          type: "array",
+          items: sourceKey === "items" ? exact : integer,
+        },
+        itemSchema: sourceKey === "items" ? integer : exact,
+        itemEncoding: { contentType: "application/json" },
+      };
+
+      const result = await pets({ source: source(media) });
+      await expect(
+        consumerDiagnostics(
+          result,
+          `
+      const input: api.ExchangeInput = { body: [1n] };
+      // @ts-expect-error The shared format applies to the entire sequence.
+      const invalid: api.ExchangeInput = { body: [1] };
+      declare const reply: api.ExchangeResult;
+      if (reply.body.kind === "decoded") {
+        type Item = Assert<Equal<typeof reply.body.data[number], bigint>>;
+      }
+    `
+        )
+      ).resolves.toStrictEqual([]);
+      const body = [1n, 9_007_199_254_740_993n];
+      const parts = body.map((item) => frame("application/json", String(item)));
+      const { exchange, fetch, respond } = await client(media);
+      respond(message("inner", ...parts));
+      const reply = await exchange({ body });
+      await expectMultipartRequest(fetch, parts);
+      expect(reply.body).toMatchObject({ kind: "decoded", data: body });
+    }
+  );
+
   it.each([-1, 0.5, 1.5])(
     "keeps the codec and array validator consistent for malformed maxItems %s",
     async (maxItems) => {
@@ -631,6 +671,59 @@ const pairParts = [
 ];
 
 describe("Nested multipart messages", () => {
+  it("retains binary and nested projections beside a shared int64 position", async () => {
+    const media = {
+      schema: {
+        type: "array",
+        prefixItems: [{ type: "integer", format: "int64" }, file, pairSchema],
+        minItems: 3,
+        items: false,
+      },
+      itemSchema: {},
+      prefixEncoding: [
+        { contentType: "application/json" },
+        { contentType: "image/png" },
+        pairEncoding,
+      ],
+    };
+
+    const result = await pets({ source: source(media) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        declare const file: Blob;
+        const input: api.ExchangeInput = { body: [1n, file, ["a", file]] };
+        // @ts-expect-error The nested image has its own binary projection.
+        const bad: api.ExchangeInput = { body: [1n, file, ["a", "b"]] };
+        declare const reply: api.ExchangeResult;
+        if (reply.body.kind === "decoded") {
+          const items: [bigint, Blob, [string, Blob]] = reply.body.data;
+        }
+        `
+      )
+    ).resolves.toStrictEqual([]);
+    const { exchange, respond } = await client(media);
+    const image = new Blob([Uint8Array.of(0, 2, 255)], { type: "image/png" });
+    const id = 9_007_199_254_740_993n;
+    respond(
+      message(
+        "inner",
+        frame("application/json", String(id)),
+        frame("image/png", image),
+        frame("multipart/mixed; boundary=sub", message("sub", ...pairParts))
+      )
+    );
+    await expect(
+      exchange({ body: [id, image, ["桜", image]] })
+    ).resolves.toMatchObject({
+      body: {
+        kind: "decoded",
+        data: [id, expect.any(Blob), ["桜", expect.any(Blob)]],
+      },
+    });
+  });
+
   it("rejects incompatible projections of one shared schema", async () => {
     const result = await Sta.generate({
       source: source({
