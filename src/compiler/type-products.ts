@@ -2,6 +2,7 @@ import * as ts from "typescript/ast";
 
 import { GenerationError } from "../ir.ts";
 import type { NodeRef } from "../ir.ts";
+import { walk } from "../typescript.ts";
 import type { Enumeration } from "./types.ts";
 
 const limit = 65_536;
@@ -73,18 +74,16 @@ export function typeProducts() {
   }
 
   function check(type: ts.Node, source: NodeRef) {
-    if (ts.isIntersectionTypeNode(type) && width(type) > limit) {
-      throw new GenerationError(
-        "SCHEMA_EXPANSION",
-        "A TypeScript intersection exceeds 65536 combinations of alternatives.",
-        source.location
-      );
-    }
-
     // Array elements and object properties each have their own product.
-    type.forEachChild((child) => {
-      check(child, source);
-    });
+    for (const node of walk(type)) {
+      if (ts.isIntersectionTypeNode(node) && width(node) > limit) {
+        throw new GenerationError(
+          "SCHEMA_EXPANSION",
+          "A TypeScript intersection exceeds 65536 combinations of alternatives.",
+          source.location
+        );
+      }
+    }
   }
 
   function checkDeclarations() {

@@ -117,18 +117,18 @@ function client(groups: Group[], publicTypes: string[]) {
   ].join("\n");
 }
 
-function usesType(node: ts.Node, name: string): boolean {
-  if (
-    ts.isTypeReferenceNode(node) &&
-    ts.isIdentifier(node.typeName) &&
-    node.typeName.text === name
-  ) {
-    return true;
+function usedCaseTypes(declarations: ts.Node[]) {
+  const referenced = new Set<string>();
+
+  for (const declaration of declarations) {
+    for (const node of compilerApi.walk(declaration)) {
+      if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+        referenced.add(node.typeName.text);
+      }
+    }
   }
 
-  return (
-    node.forEachChild((child) => usesType(child, name) || undefined) ?? false
-  );
+  return caseTypes.filter((name) => referenced.has(name));
 }
 
 export async function emit(model: ApiModel, options: Options, report: Report) {
@@ -233,9 +233,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
   }
 
   if (groups.length) {
-    const used = caseTypes.filter((name) =>
-      declarations.some((node) => usesType(node, name))
-    );
+    const used = usedCaseTypes(declarations);
 
     contracts.push(`import type { ${used.join(", ")} } from "./runtime.ts";`);
   }

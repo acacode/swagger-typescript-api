@@ -562,6 +562,16 @@ export class TypeTranslator {
     return members;
   }
 
+  private scalarTypes(context: WireContext, types: string[]): TypeExpr {
+    const alternatives: TypeExpr[] = [];
+
+    for (const type of types) {
+      alternatives.push(this.scalar(context, type));
+    }
+
+    return union(alternatives);
+  }
+
   private opaqueBody(context: WireContext, reference?: TypeExpr): TypeExpr {
     const parts = compose(context, false);
     const types = inferredType(context.schema);
@@ -571,7 +581,7 @@ export class TypeTranslator {
     }
 
     if (types.length) {
-      parts.push(union(types.map((type) => this.scalar(context, type))));
+      parts.push(this.scalarTypes(context, types));
     }
 
     return nullable(context, parts.length ? intersect(parts) : "Blob");
@@ -623,7 +633,7 @@ export class TypeTranslator {
           context.wire === "file" ? "Blob" : untypedContainer(context)
         );
       } else {
-        parts.push(union(types.map((type) => this.scalar(context, type))));
+        parts.push(this.scalarTypes(context, types));
       }
     }
 

@@ -141,6 +141,65 @@ describe("schema depth", () => {
     }
   );
 
+  it(
+    "walks deep nullable and untyped dictionaries when selecting runtime types",
+    { timeout: 30_000 },
+    async () => {
+      const leaf = { type: "integer" };
+
+      const schemas = {
+        Nullable: nested(509, leaf, (additionalProperties) => ({
+          type: ["object", "null"],
+          additionalProperties,
+        })),
+        Unspecified: nested(509, leaf, (additionalProperties) => ({
+          additionalProperties,
+        })),
+      };
+
+      const get = {
+        operationId: "ping",
+        responses: { 200: { description: "OK" } },
+      };
+
+      const source = doc({
+        openapi: "3.2.1",
+        components: { schemas },
+        paths: { "/ping": { get } },
+      });
+
+      const result = await pets({ source });
+
+      const consumer = await consumerDiagnostics(
+        result,
+        `
+      const nullable: api.Nullable = { x: null };
+      const untyped: api.Unspecified = { x: true };
+      // @ts-expect-error This dictionary requires an object or null.
+      const wrong: api.Nullable = { x: true };
+    `
+      );
+
+      expect(consumer).toStrictEqual([]);
+
+      const directory = await temporaryClientDirectory();
+      await Sta.write(result, { directory });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+        import assert from "node:assert/strict";
+        import { NullableSchema, UnspecifiedSchema } from "./index.ts";
+        assert.equal(NullableSchema.safeParse({ x: true }).success, false);
+        assert.equal(NullableSchema.safeParse({ x: null }).success, true);
+        assert.equal(UnspecifiedSchema.safeParse({ x: true }).success, true);
+      `
+      );
+
+      expect(stdout).toBe("");
+    }
+  );
+
   it("bounds repeated field and index projections even when used directly by an operation", async () => {
     const schema = nested(40, { type: "integer" }, (child) => ({
       type: "object",
