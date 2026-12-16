@@ -2,6 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import {
+  flattenDiagnosticMessage,
   ModuleKind,
   ModuleResolutionKind,
   ScriptTarget,
@@ -66,10 +67,14 @@ async function checkConsumer(
 export async function compileConsumer(result: Sta.Success, code: string) {
   const { consumer, issues } = await checkConsumer(result, code);
 
-  for (const issue of issues) {
-    const line = issue.sourceLines?.[0]?.text.trim();
+  if (issues.length) {
+    const messages = issues.map((issue) => {
+      const line = issue.sourceLines?.[0]?.text.trim() ?? issue.fileName;
 
-    assert.fail(`TS${issue.code} in ${line ?? issue.fileName}`);
+      return `TS${issue.code} in ${line ?? "program"}\n${flattenDiagnosticMessage(issue, "\n")}`;
+    });
+
+    assert.fail(messages.join("\n\n"));
   }
 
   return consumer;

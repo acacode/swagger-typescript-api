@@ -5,33 +5,27 @@ import type * as z from "zod/mini";
 
 import type { Raw } from "../../src/ir.ts";
 import { compileConsumer } from "../consumer.ts";
-import { positions, rewrites, sample, wrap } from "../property/projections.ts";
+import {
+  rewritePositions,
+  rewrites,
+  sample,
+  wrap,
+} from "../property/projections.ts";
 import type { Position } from "../property/projections.ts";
 import { schemaDocument } from "../schema.ts";
 import { pets } from "../support.ts";
 
-// Layers run from the integer outwards. An outer unevaluated keyword
-// could see annotations from the added branch. A contains match need
-// not apply to every element, so it cannot serve as an element type.
+// Layers run from the integer outwards.
 function paths() {
-  const inner: Position[][] = [[]];
   const cases: Position[][] = [[]];
 
-  for (const layers of inner) {
-    for (const position of positions) {
-      if (position === "contains") {
-        continue;
-      }
+  for (const layers of cases) {
+    if (layers.length === 4) {
+      continue;
+    }
 
-      const path = [...layers, position];
-
-      if (path.length < 4) {
-        inner.push(path);
-      }
-
-      if (!position.startsWith("unevaluated")) {
-        cases.push(path);
-      }
+    for (const position of rewritePositions) {
+      cases.push([...layers, position]);
     }
   }
 
@@ -127,8 +121,8 @@ describe("Nested integer schemas", () => {
         checked += await checkBatch(cases.slice(start, start + 60), start);
       }
 
-      assert.equal(new Set(cases.map((path) => path.join("/"))).size, 2001);
-      assert.equal(checked, 16_008);
+      assert.equal(new Set(cases.map((path) => path.join("/"))).size, 2801);
+      assert.equal(checked, 22_408);
     }
   );
 });
