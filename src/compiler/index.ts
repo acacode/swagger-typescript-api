@@ -13,7 +13,7 @@ import type {
   MultipartDescriptor,
   MultipartSequence,
 } from "../runtime/types.ts";
-import { emitDeclarations, emitImports } from "./emit.ts";
+import { emitDeclarations, emitImports, xmlBodyType } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
 import type { Wire } from "./multipart.ts";
 import { bindTypes } from "./names.ts";
@@ -102,6 +102,10 @@ export const createCompiler = (
 
       if (translator.imports.size > 0) {
         collectImports(expr);
+      }
+
+      if (media && translator.restrictXml(node, media)) {
+        return () => xmlBodyType(types.inline(expr, direction, node));
       }
 
       return () => types.inline(expr, direction, node);

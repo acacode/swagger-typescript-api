@@ -290,10 +290,8 @@ describe("public Zod Mini schemas (#658)", () => {
       type Output = Assert<Equal<typeof pet, api.Pet>>;
       type Input = Assert<Equal<typeof input, api.PetInput>>;
       type Status = Assert<Equal<typeof status, api.Status>>;
-      // @ts-expect-error Output data has no write-only property.
-      void pet.secret;
-      // @ts-expect-error Input data has no read-only property.
-      void input.id;
+      type Secret = Assert<Equal<typeof pet.secret, undefined>>;
+      type Id = Assert<Equal<typeof input.id, undefined>>;
     `
     );
 

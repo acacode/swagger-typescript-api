@@ -30,6 +30,7 @@ Read standard error for the diagnostic code. In library code, check `result.diag
 | `INPUT_SERVER` | Give each variable in the server URL a string `default`. |
 | `INPUT_SECURITY` | Supply an array of security requirements. Map each scheme to a list of scopes. Use `[]` for no scopes. Check the referenced scheme and [OAuth endpoint URLs](/requests#authenticate-requests). |
 | `INPUT_SCHEMA` | Check the reported `int64` constant, enum member, or bound. Use safe integer literals in the specification. Omit the standard signed 64-bit bounds because `int64` enforces them. |
+| `INPUT_XML` | Use `type: string` for serialised XML in a request or response. The Fetch client cannot convert XML to or from objects or arrays. See [request bodies](/requests#send-a-body). |
 | `INPUT_SIZE`, `INPUT_LIMIT`, `INPUT_DEPTH`, `INPUT_EXPANSION`, `INPUT_REDIRECT` | Check [source limits](/references#check-source-limits). |
 | `REF_NOT_FOUND` | Check the case and spelling of the target within the document. Swagger 2 uses `#/definitions/Pet`. OpenAPI 3 uses `#/components/schemas/Pet`. |
 | `REF_INVALID` | Supply a string for `$ref`. Check the syntax of any [schema identifiers and anchors](/references). |

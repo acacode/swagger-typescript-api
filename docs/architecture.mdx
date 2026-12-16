@@ -48,7 +48,7 @@ For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `
 
 When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. A field required by one alternative stays optional in alternatives that do not require it. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
 
-The compiler also considers the direction and [media type](/types#dates-and-files) of each use. Suppose a new `POST /pets` operation uses `Pet` for both its request and response. If you mark the required `id` field as `readOnly`, the compiler generates a `PetInput` without `id`. The response type `Pet` still requires it.
+The compiler also considers the direction and [media type](/types#dates-and-files) of each use. Suppose a new `POST /pets` operation uses `Pet` for both its request and response. If you mark the required `id` field as `readOnly`, the compiler generates `id?: never` in `PetInput`. This prevents passing a saved `Pet` with an ID as input, even through a variable. The input validator rejects the ID before the request reaches Fetch. The response type `Pet` still requires it.
 
 ## How an operation becomes a method
 
