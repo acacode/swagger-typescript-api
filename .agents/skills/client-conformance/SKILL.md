@@ -5,11 +5,11 @@ description: Check JSON Schema validation, OpenAPI parameters, multipart message
 
 # Client conformance
 
-Last checked against `b3ff2c5acfbf203591012ed1f5d80b9e7d41da89`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
+Last checked against `f4b8521cf76e1e1f290455f1d93666910dae0dad`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff b3ff2c5acfbf203591012ed1f5d80b9e7d41da89 -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
+git diff f4b8521cf76e1e1f290455f1d93666910dae0dad -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
 ```
 
 ## Find the relevant property
@@ -51,7 +51,7 @@ In a new checkout, run `git submodule update --init vendor/json-schema-test-suit
 2. `bun run test:tear` independently samples file and request histories on the same hosts with seed 1879. Prefix a printed Tear replay command with `bun run` and append `--twice`. Keep each reduced history as a Vitest regression.
 3. `bun run test tests/conformance` checks each model's `spock lint --json` findings and validates concrete observations through `spock x types` and `tear-spock`'s `assertConforms`. Require complete nested fields, action arguments and explicit option tags in `tests/conformance/trace.ts`. A null observation can match any value. When changing `Concrete<T>`, check that omitting a nested field, dropping an option tag and combining two tags all fail. Run `bun run test tests/conformance/trace.test.ts` for coverage changes. Reordering object fields and qualifying action names must preserve the count. Preserve array and argument order.
 
-After changing runtime dependencies, run `bun run test tests/e2e/runtime-selection.test.ts`. Check that `selectCodecs` in `src/emit/resource.ts` selects each direction from the final descriptors. Compare a JSON client, a mixed client and the JSON client again. Test range matches with concrete media types. Rename local bindings to each of the six runtime names across eight lexical contexts. The selected code must stay identical. Adding a free use must pull in its dependencies even when a nested binding shares its spelling. Compile both clients with unused locals and parameters enabled.
+After changing runtime dependencies, run `bun run test tests/e2e/runtime-selection.test.ts`. Check that `selectCodecs` in `src/emit/resource.ts` selects each direction from the final descriptors. Compare a JSON client, a mixed client and the JSON client again. Test range matches with concrete media types. Rename local bindings to each of the six runtime names across eight lexical contexts. The selected code must stay identical. For every free use, check the specific top-level declaration or import and verify its absence in the control. A nested binding with the same spelling must preserve the external use. Compile both clients with unused locals and parameters enabled.
 
 For multipart names, check the original and converted keys before escaping header syntax. Compare collisions on the physical names as well. If the converted name selects another declaration, compare the actual media type and repetition rule for every part with both declarations. Test a compatible pair and a mismatch in the second file. Keep the parent of an exploded form object when only its members appear on the wire.
 
@@ -59,14 +59,14 @@ For declarations, distinguish invalid input, undefined combinations and unsuppor
 
 The 26 parameter and form models, the array model and the ten shared and OpenAPI 3.2 models take one step per input and one to reset. A reset makes no request. The isolation test repeats 40 pairs of observations under six placements of a shared field limit. `tests/conformance/projection.ts` checks 15 first submissions and all 225 ordered pairs with one mutable input. The 321 exchange transitions cover two signed 64-bit limits, overflow, cookie credentials, two header values and five statuses. On OpenAPI 3.1 and 3.2, exercise each transition with a `bigint`, a pair of `anyOf` request and `oneOf` response schemas, a `toJSON()` result, a concrete `+json` type selected from a range, a multipart JSON field and a URL-encoded JSON field.
 
-Use `tests/property/literal-projections.test.ts` to shrink equivalent schema rewrites. Check that the added guard is implied and cannot alter visible annotations. Keep a separate input that fails only the changed constraint. In `tests/e2e/projection-contract.test.ts` compile and run the same caller. Check all 252 combinations of seven media and version pairs, nine spellings, two constraints and two positions. Compare generated types, Zod results, request bytes, a separately constructed reply and the paths of rejected values.
+Use `tests/property/literal-projections.test.ts` to shrink equivalent schema rewrites. Check that the added guard is implied. When adding a choice beside `unevaluatedItems` or `unevaluatedProperties`, keep the fallback in its own `allOf` member to preserve the annotations it sees. Keep a separate input that fails only the changed constraint. In `tests/e2e/projection-contract.test.ts` compile and run the same caller. Check all 252 combinations of seven media and version pairs, nine spellings, two constraints and two positions. Compare generated types, Zod results, request bytes, a separately constructed reply and the code and path on the same validation issue. Check that `compileConsumer` reports all diagnostic messages in a single failure.
 
 The finite models do not measure allocations, exercise every nested literal or reach the 1 MiB record limit. Use `tests/e2e/schema-work.test.ts` for reference identity, getter reads and observable copies of shared records. These checks leave total heap use open. Run `tests/e2e/sequences.test.ts` for literal items, SSE retry types and split CRLF boundaries, and `tests/e2e/multipart32.test.ts` for mixed numeric, binary and nested parts.
 
 Run `bun run test:exhaustive` separately after changing object evaluation, integer projection, publication, their observers or the trace helper.
 
 - `tests/exhaustive/objects.test.ts` reuses one input across 164,025 ordered pairs. In CI, `tests/conformance/objects.ts` covers all 405 states with frozen inputs, a reused object and hidden or inherited keys.
-- `tests/exhaustive/projections.test.ts` checks 2,001 placements up to depth four with eight spellings. Require all 16,008 typed examples and 80,040 runtime checks to pass. See the [verification guide](../../../verification/README.md) for the exclusions.
+- `tests/exhaustive/projections.test.ts` checks 2,801 placements up to depth four with eight spellings. Require all 22,408 typed examples and 112,040 runtime checks to pass. See the [verification guide](../../../verification/README.md) for why this enumeration omits `contains`.
 - `tests/exhaustive/publication.test.ts` checks all 10,224 transitions using one shortest history per state. The model assumes one writer, two paths and fresh replacement identities. It excludes concurrent edits, aliases, identity reuse and failures inside a single filesystem operation.
 
 ### Check proofs and counterexamples
@@ -77,7 +77,7 @@ Use the [verification guide](../../../verification/README.md) to identify the as
 - Run `mise run differential` for the pinned document schemas, recursive Hegel properties, annotation sets and device flows. Treat a disagreement as a counterexample to investigate against the specification. Keep the reduced input.
 - Follow the [write probe guide](../../../verification/writes/README.md) to initialise `vendor/spock` and install Rust. Set `out=$(mktemp -d)` to use a fresh directory and run `mise run writes --out "$out"`. The engine checks for hidden actions and truncated searches. Inspect `models.isolation.opportunities` in `$out/inventory.json` for an example. Each guard needs a distinct refused sequence with concrete typed arguments. Keep the guard on the action so that `next` can select a forbidden input. For `boundary` and `flip` writes, Vitest checks the minimum count per model and requires a distinguishing input. Repeat that check with `STA_SPOCK_INVENTORY="$out/inventory.json" bun run test tests/conformance/trace.test.ts`.
 - Compare the exact write IDs, reachable pre-states, guards, definedness and complete successors. Check widened domains independently. A missing example alone does not establish unreachability. An unknown or missing solver result leaves the property open.
-- Run `mise run sensitivity` for 30 deliberate faults and one equivalent local rename. Each edit must have one site. Require the same single test before and after. For each fault, check the expected assertion, Spock difference or TypeScript diagnostic at the intended line. Setup failures and unrelated compiler errors cannot establish detection. The rename must preserve both strict clients.
+- Run `mise run sensitivity` for 32 deliberate faults and one equivalent local rename. Each edit must have one site. Require the same single test before and after. For each fault, check the expected assertion, Spock difference or TypeScript diagnostic at the intended line. Setup failures and unrelated compiler errors cannot establish detection. The rename must preserve both strict clients.
 
 ## Investigate a counterexample
 
