@@ -46,6 +46,8 @@ The schema compiler in `src/compiler/translate.ts` represents the shape and cons
 
 For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `string`. The generator reports a `SCHEMA_APPROXIMATION` warning at that field. Both `PetSchema` and the client now reject an empty name.
 
+When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
+
 The compiler also considers the direction and [media type](/types#dates-and-files) of each use. Suppose a new `POST /pets` operation uses `Pet` for both its request and response. If you mark the required `id` field as `readOnly`, the compiler generates a `PetInput` without `id`. The response type `Pet` still requires it.
 
 ## How an operation becomes a method

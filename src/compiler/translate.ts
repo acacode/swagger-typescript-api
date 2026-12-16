@@ -11,9 +11,9 @@ import type {
 } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import {
+  branchScope,
   composition,
   containerHint,
-  literalChoice,
   remainingItems,
   sharedScope,
 } from "./composition.ts";
@@ -232,7 +232,7 @@ const compose = (context: TranslationContext, base: boolean): TypeExpr[] => {
     const branches = list(schema[key]).map((_, index) => {
       const branch = graph.child(node, key, index);
 
-      const scope = key === "allOf" ? key : literalChoice(context, branch, key);
+      const scope = key === "allOf" ? key : branchScope(context, branch, key);
 
       return translate(branch, `${modelName(key)}${index}`, scope);
     });
@@ -480,7 +480,7 @@ export class TypeTranslator {
       !rules.projectKeys &&
       !rules.children.size;
 
-    if (onlyContainerNarrowing && !rules.literalRoots) {
+    if (onlyContainerNarrowing && !rules.literals) {
       if (!isRecord(target.value) || target.value["type"] !== undefined) {
         return model;
       }
@@ -524,7 +524,7 @@ export class TypeTranslator {
       depth + 1
     );
 
-    if (rules.literalRoots || rules.sharedTargets.has(target.id)) {
+    if (rules.literals || rules.sharedTargets.has(target.id)) {
       this.declareType(target, `${name}Projected`, "model", wire, id);
     }
 
@@ -636,7 +636,7 @@ export class TypeTranslator {
         return context.translate(
           child,
           modelName(keyword),
-          literalChoice(context, child, keyword)
+          branchScope(context, child, keyword)
         );
       };
 
@@ -705,7 +705,8 @@ export class TypeTranslator {
     schema: NodeRef,
     item: NodeRef,
     direction: Direction,
-    hint: string
+    hint: string,
+    wire: Wire
   ): TypeExpr {
     // itemSchema applies to every position, including prefixItems. Retain its
     // original node for reference resolution and diagnostics.
@@ -724,15 +725,7 @@ export class TypeTranslator {
     );
 
     const project = (root: NodeRef, rules?: Composition) =>
-      this.translate(
-        root,
-        direction,
-        hint,
-        "json",
-        undefined,
-        undefined,
-        rules
-      );
+      this.translate(root, direction, hint, wire, undefined, undefined, rules);
 
     // A single item validator cannot express different conversions by index.
     if (scope && scope.prefixLength && scope.children.size) {

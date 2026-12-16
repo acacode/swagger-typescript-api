@@ -104,8 +104,9 @@ type Position =
 
 export interface Composition {
   key: string;
+  roots: NodeRef[];
   sharedTargets: Set<string>;
-  literalRoots?: NodeRef[];
+  literals: boolean;
   int64: boolean;
   sharedInt64Root?: string;
   projectKeys: boolean;
@@ -590,6 +591,8 @@ export function sharedScope(
 
     const result: Composition = {
       ...rules,
+      roots: nodes,
+      literals: layers.size > 1 && hasLiterals(graph, nodes),
       key,
       children: new Map(),
       projections: new Map(),
@@ -597,12 +600,8 @@ export function sharedScope(
 
     scopes.set(key, result);
 
-    if (layers.size > 1 && hasLiterals(graph, nodes)) {
-      result.literalRoots = nodes;
-    }
-
     if (
-      result.literalRoots ||
+      result.literals ||
       rules.int64 ||
       rules.projectKeys ||
       rules.container !== undefined
@@ -649,14 +648,17 @@ export function sharedScope(
     }
   }
 
-  // Keep item diagnostics local when the sequence needs no shared conversion.
+  // A literal may occur at any shared position, including a field of an item.
+  // Leave unrelated constraints to the per-item validator for local diagnostics.
   const selected =
-    mode === "sequence" && !initial.literalRoots ? numeric : needed;
+    mode === "sequence" && ![...needed].some((scope) => scope.literals)
+      ? numeric
+      : needed;
 
   return selected.has(initial) ? initial : undefined;
 }
 
-export function literalChoice(
+export function branchScope(
   { graph, node, schema, rules, direction }: TranslationContext,
   branch: NodeRef,
   keyword: string
@@ -665,7 +667,8 @@ export function literalChoice(
     return undefined;
   }
 
-  const roots = rules?.literalRoots ?? [];
+  const exact = rules?.int64 === true || int64Type([{ schema }]);
+  const roots = rules && (rules.int64 || rules.literals) ? rules.roots : [];
 
   const own = Object.fromEntries(
     Object.entries(schema).filter(
@@ -683,7 +686,7 @@ export function literalChoice(
 
   if (
     (!inherited.length && !Object.keys(own).length) ||
-    !hasLiterals(graph, [branch])
+    (!exact && !hasLiterals(graph, [branch]))
   ) {
     return undefined;
   }

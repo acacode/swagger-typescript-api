@@ -14,6 +14,7 @@ import type {
 import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { invalidType } from "./issues.ts";
+import type { ExpectedIssue } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts } from "./transport.ts";
@@ -21,7 +22,7 @@ import { parts } from "./transport.ts";
 const int64 = { type: "integer", format: "int64" };
 const content = (schema: JsonValue) => ({ "application/json": { schema } });
 
-const totalsApi = (openapi: string, request: JsonValue) =>
+const totalsApi = (openapi: string, request: JsonValue, response: JsonValue) =>
   doc({
     openapi,
     components: {
@@ -36,7 +37,7 @@ const totalsApi = (openapi: string, request: JsonValue) =>
           security: [{ session: [] }],
           requestBody: { required: true, content: request },
           responses: {
-            200: { description: "Saved", content: content(int64) },
+            200: { description: "Saved", content: response },
             "2XX": {
               description: "Added",
               content: content({ ...int64, minimum: 0 }),
@@ -83,6 +84,19 @@ const formats = [
     name: "bigint",
     type: "application/json",
     request: content(int64),
+    encode: (body: bigint) => ({ body }),
+  },
+  {
+    name: "alternatives",
+    type: "application/json",
+    request: content({
+      ...int64,
+      anyOf: [{ type: "integer" }, { type: "null" }],
+    }),
+    response: content({
+      ...int64,
+      oneOf: [{ type: "integer" }, { type: "string" }],
+    }),
     encode: (body: bigint) => ({ body }),
   },
   {
@@ -143,6 +157,29 @@ function isForm(type: string) {
   );
 }
 
+const unionOverflow = (other: ExpectedIssue) => ({
+  code: "invalid_union",
+  path: [],
+  errors: [[overflow], [other]],
+});
+
+function requestIssues(format: Format) {
+  if (format.name === "toJSON") {
+    return [unionOverflow(invalidType("object"))];
+  }
+
+  if (format.name === "alternatives") {
+    return [
+      unionOverflow({ code: "invalid_value", values: [null], path: [] }),
+      overflow,
+    ];
+  }
+
+  return [
+    { ...overflow, path: isForm(format.type) ? ["payment", "amount"] : [] },
+  ];
+}
+
 async function observeAmount(request: Request, type: string) {
   const header = request.headers.get("Content-Type");
   const multipart = type === "multipart/form-data";
@@ -198,10 +235,14 @@ interface ServerReply {
   value: bigint;
 }
 
-function responseIssues({ status, value }: ServerReply) {
+function responseIssues({ status, value }: ServerReply, format: Format) {
   const issues = [];
 
   if (value > overflow.maximum) {
+    if (format.name === "alternatives" && status === 200) {
+      issues.push(unionOverflow(invalidType("string")));
+    }
+
     issues.push(overflow);
   }
 
@@ -231,8 +272,9 @@ function* replies() {
 async function exchanges(
   createClient: CreateClient,
   nextBody: bigint,
-  { encode, type, name }: Format
+  format: Format
 ) {
+  const { encode, type } = format;
   const events: Observation[] = [{ action: "init", args: [], state: initial }];
   let state: State = initial;
   let server: ServerReply;
@@ -303,19 +345,7 @@ async function exchanges(
         expect(events.at(-1)?.action).toBe("submit");
         expect(error.message).toBe("Invalid request body");
         assert.instanceOf(error.cause, z.core.$ZodError);
-        const path = isForm(type) ? ["payment", "amount"] : [];
-
-        // The toJSON example declares int64 as the first anyOf branch.
-        const issue =
-          name === "toJSON"
-            ? {
-                code: "invalid_union",
-                path: [],
-                errors: [[overflow], [invalidType("object")]],
-              }
-            : { ...overflow, path };
-
-        expect(error.cause.issues).toMatchObject([issue]);
+        expect(error.cause.issues).toMatchObject(requestIssues(format));
       } else {
         expect(events.at(-1)?.action).toBe("authorize");
         expect(error.message).toBe("Missing credentials for save");
@@ -328,7 +358,9 @@ async function exchanges(
 
     if (reply.body.kind === "invalid") {
       assert.instanceOf(reply.body.cause, z.core.$ZodError);
-      expect(reply.body.cause.issues).toMatchObject(responseIssues(response));
+      expect(reply.body.cause.issues).toMatchObject(
+        responseIssues(response, format)
+      );
     }
 
     const result = {
@@ -368,7 +400,13 @@ describe.each(suites)("$title", ({ openapi }) => {
     "covers every int64 exchange transition with $name on a reused client",
     async (format) => {
       const directory = await temporaryClientDirectory();
-      const source = totalsApi(openapi, format.request);
+
+      const source = totalsApi(
+        openapi,
+        format.request,
+        "response" in format ? format.response : content(int64)
+      );
+
       await Sta.write(await pets({ source }), { directory });
 
       const { createClient } = await vi.importActual<{
