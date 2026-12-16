@@ -106,8 +106,8 @@ export function schemaResources(
 ) {
   const scopes = new Map<string, Resource>();
   const resources = new Map<string, Resource>();
-  const projections = new Map<string, VirtualNode>();
-  const schemaNode = (node: NodeRef) => projections.get(node.id) ?? node;
+  let projections: Map<string, VirtualNode> | undefined;
+  const schemaNode = (node: NodeRef) => projections?.get(node.id) ?? node;
 
   function scopeFor(
     node: NodeRef,
@@ -231,6 +231,8 @@ export function schemaResources(
         dialect !== graph.dialect.schema &&
         fields(node)["discriminator"] !== undefined
       ) {
+        projections ??= new Map();
+
         if (dialect.discriminator === null) {
           // The OAS discriminator is an annotation here. Never follow its mapping.
           const { discriminator: _, ...value } = fields(node);

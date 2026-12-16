@@ -193,7 +193,7 @@ export function securityFor(
   const names = new Set(security.flatMap((group) => Object.keys(group)));
 
   const securitySchemes = Object.fromEntries(
-    [...names].map((name) => [name, resolveScheme(graph, owner, name)])
+    names.values().map((name) => [name, resolveScheme(graph, owner, name)])
   );
 
   return { security, securitySchemes };

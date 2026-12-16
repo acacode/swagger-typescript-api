@@ -521,10 +521,7 @@ export const objectType = (context: TranslationContext): TypeExpr => {
   const keys = objectKeys(context);
   const { properties, required, allowed, additional, patterns } = keys;
 
-  if (
-    keys.impossible ||
-    (allowed && [...required].some((name) => !allowed.has(name)))
-  ) {
+  if (keys.impossible || (allowed && !required.isSubsetOf(allowed))) {
     return "never";
   }
 

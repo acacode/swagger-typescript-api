@@ -19,6 +19,7 @@ import type { Wire } from "./multipart.ts";
 import { bindTypes } from "./names.ts";
 import { TypeTranslator } from "./translate.ts";
 import { references } from "./types.ts";
+import type { Enumeration, TypeExpr } from "./types.ts";
 import { emitValidators } from "./validators.ts";
 import type { ValidationRoot } from "./validators.ts";
 
@@ -55,6 +56,12 @@ export const createCompiler = (
   const roots: ValidationRoot[] = [];
   const used = new Set<string>();
   let types: ReturnType<typeof emitDeclarations>;
+
+  function collectImports(expr: TypeExpr | Enumeration) {
+    for (const id of references(expr, "types")) {
+      used.add(id);
+    }
+  }
 
   return {
     multipartDescriptors: translator.multipart.descriptors,
@@ -93,8 +100,8 @@ export const createCompiler = (
         roots.push({ site, direction, expr });
       }
 
-      for (const id of references(expr, "types")) {
-        used.add(id);
+      if (translator.imports.size > 0) {
+        collectImports(expr);
       }
 
       return () => types.inline(expr, direction, node);
@@ -104,17 +111,13 @@ export const createCompiler = (
 
       if (translator.imports.size > 0) {
         for (const { input, output } of declarations) {
-          for (const id of [
-            ...references(input, "types"),
-            ...references(output, "types"),
-          ]) {
-            used.add(id);
-          }
+          collectImports(input);
+          collectImports(output);
         }
       }
 
       const imported = new Map(
-        [...translator.imports].filter(([id]) => used.has(id))
+        translator.imports.entries().filter(([id]) => used.has(id))
       );
 
       const env = bindTypes(declarations, imported, reserved, options);

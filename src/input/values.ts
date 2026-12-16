@@ -50,7 +50,7 @@ interface Size {
 
 interface SourceEntry {
   value: unknown;
-  pointer: string;
+  key: string | number;
   parent: Size;
 }
 
@@ -67,12 +67,28 @@ function include(parent: Size, child: Size) {
 
 export const maxSourceDepth = 512;
 
+export const pointerToken = (key: string | number) =>
+  String(key).replaceAll("~", "~0").replaceAll("/", "~1");
+
 function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
   const sizes = new WeakMap<object, Size | null>();
   const stack: SourceFrame[] = [];
   let shared = 0;
 
-  function enter({ value, pointer, parent }: SourceEntry) {
+  function location(key: string | number) {
+    // The root frame is already represented by the source pointer.
+    const path = stack
+      .values()
+      .drop(1)
+      .map((frame) => pointerToken(frame.key));
+
+    return {
+      ...source,
+      pointer: [source.pointer, ...path, pointerToken(key)].join("/"),
+    };
+  }
+
+  function enter({ value, key, parent }: SourceEntry) {
     if (value === null || isString(value) || isBoolean(value)) {
       parent.count += 1;
 
@@ -99,7 +115,7 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
       throw new GenerationError(
         "INPUT_DEPTH",
         `Source nesting exceeds ${maxSourceDepth} levels.`,
-        { ...source, pointer }
+        location(key)
       );
     }
 
@@ -110,7 +126,7 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
         throw new GenerationError(
           "INPUT_EXPANSION",
           "Shared source values expand to more than 1000000 repeated entries.",
-          { ...source, pointer }
+          location(key)
         );
       }
 
@@ -127,22 +143,16 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
 
     stack.push({
       value,
-      children,
-      pointer,
-      size: { height: 0, count: 1 },
+      key,
       parent,
+      children,
+      size: { height: 0, count: 1 },
     });
 
     return true;
   }
 
-  if (
-    !enter({
-      value: root,
-      pointer: source.pointer,
-      parent: { height: 0, count: 0 },
-    })
-  ) {
+  if (!enter({ value: root, key: "", parent: { height: 0, count: 0 } })) {
     return false;
   }
 
@@ -155,15 +165,8 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
       stack.pop();
     } else {
       const [key, value] = child.value;
-      const part = String(key).replaceAll("~", "~0").replaceAll("/", "~1");
 
-      if (
-        !enter({
-          value,
-          pointer: `${frame.pointer}/${part}`,
-          parent: frame.size,
-        })
-      ) {
+      if (!enter({ value, key, parent: frame.size })) {
         return false;
       }
     }

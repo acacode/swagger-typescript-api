@@ -73,25 +73,32 @@ async function checkClients() {
 
   expect(stdout).toContain("pong");
   expect(stdout).toContain("echo");
-  await execute(
-    process.execPath,
-    [
-      tsc,
-      "--ignoreConfig",
-      "--noEmit",
-      "--target",
-      "ESNext",
-      "--module",
-      "NodeNext",
-      "--verbatimModuleSyntax",
-      "--rewriteRelativeImportExtensions",
-      "--noUnusedLocals",
-      "--noUnusedParameters",
-      join(root, "demo.ts"),
-      ...paths,
-    ],
-    { cwd: root }
-  );
+
+  for (const target of ["ES2022", "ESNext"]) {
+    await execute(
+      process.execPath,
+      [
+        tsc,
+        "--ignoreConfig",
+        "--noEmit",
+        "--target",
+        target,
+        "--lib",
+        `${target},DOM`,
+        "--types",
+        "",
+        "--module",
+        "NodeNext",
+        "--verbatimModuleSyntax",
+        "--rewriteRelativeImportExtensions",
+        "--noUnusedLocals",
+        "--noUnusedParameters",
+        join(root, "demo.ts"),
+        ...paths,
+      ],
+      { cwd: root }
+    );
+  }
 }
 
 // Rename only the binding and its uses. Keep object keys fixed, including

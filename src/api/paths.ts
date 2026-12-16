@@ -18,16 +18,16 @@ const invalid =
 
 export const invalidSegment = (part: string) => !part || invalid.test(part);
 
-export function checkPaths(files: readonly GeneratedFile[]) {
+export function checkPaths(paths: Iterable<string>) {
   const seen = new Set([manifest, ".sta-lock"].map(pathKey));
 
   const dirs = new Map<string, string>();
 
-  for (const { path } of files) {
-    if (path.split("/").some(invalidSegment)) {
+  for (const path of paths) {
+    if (!path.isWellFormed() || path.split("/").some(invalidSegment)) {
       throw new GenerationError(
         "INVALID_FILE",
-        "Expected a safe relative file path and text content"
+        "Expected a safe relative file path in well-formed Unicode"
       );
     }
 
@@ -62,5 +62,18 @@ export function checkPaths(files: readonly GeneratedFile[]) {
 
       dirs.set(directoryKey, dir);
     }
+  }
+}
+
+export function checkFiles(files: readonly GeneratedFile[]) {
+  checkPaths(files.values().map(({ path }) => path));
+
+  const invalidFile = files.find(({ content }) => !content.isWellFormed());
+
+  if (invalidFile) {
+    throw new GenerationError(
+      "INVALID_FILE",
+      `Expected well-formed Unicode content in ${invalidFile.path}`
+    );
   }
 }
