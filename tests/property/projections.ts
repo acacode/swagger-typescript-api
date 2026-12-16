@@ -13,6 +13,9 @@ export const positions = [
 
 export type Position = (typeof positions)[number];
 
+// A contains match need not apply to every element.
+export const rewritePositions = positions.filter((key) => key !== "contains");
+
 type Value<T> = T | { n: Value<T> } | [Value<T>];
 
 const arrays = new Set<Position>([
@@ -53,21 +56,31 @@ export function wrap(layers: Position[], leaf: Raw) {
   return schema;
 }
 
-// The exact schema implies the guard and excludes null. Guard is the same
-// fragment at a fresh component path, with no relative refs or annotations.
+// A successful adjacent branch can mark keys or indices as evaluated.
+// Keep each fallback in its own schema object so it still sees the same input.
+function besideChoice(schema: Raw) {
+  return Object.hasOwn(schema, "unevaluatedProperties") ||
+    Object.hasOwn(schema, "unevaluatedItems")
+    ? { allOf: [schema] }
+    : schema;
+}
+
+// The exact schema implies the guard and excludes null. The reference
+// points to the same closed guard at a fresh component path.
 export function rewrites(exact: Raw, guard: Raw, guardName = "Guard") {
   const reference = { $ref: `#/components/schemas/${guardName}` };
   const nil = { type: "null" };
+  const base = besideChoice(exact);
 
   return {
     Direct: exact,
-    Inclusive: { ...exact, anyOf: [guard, nil] },
-    Exclusive: { ...exact, oneOf: [nil, reference] },
+    Inclusive: { ...base, anyOf: [guard, nil] },
+    Exclusive: { ...base, oneOf: [nil, reference] },
     Grouped: { allOf: [{ anyOf: [reference, nil] }, exact] },
-    Conditional: { ...exact, if: nil, else: guard },
-    Nested: { ...exact, anyOf: [{ oneOf: [reference, nil] }, nil] },
+    Conditional: { ...base, if: nil, else: guard },
+    Nested: { ...base, anyOf: [{ oneOf: [reference, nil] }, nil] },
     // The guard rejects null, so the branch with the exact field must match.
-    Inner: { ...guard, anyOf: [exact, nil] },
+    Inner: { ...besideChoice(guard), anyOf: [exact, nil] },
     Guarded: { allOf: [reference, { oneOf: [nil, exact] }] },
   };
 }

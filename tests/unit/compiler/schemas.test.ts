@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import * as Sta from "../../../src/index.ts";
 import type { Raw } from "../../../src/ir.ts";
-import { consumerDiagnostics } from "../../consumer.ts";
+import { compileConsumer, consumerDiagnostics } from "../../consumer.ts";
 import { contents, doc, success } from "../../support.ts";
 import { temporaryDirectory } from "../../temporary.ts";
 
@@ -37,6 +37,23 @@ const branch = (key: string) => ({
 });
 
 describe("Schema types", () => {
+  it("reports errors from every failing declaration in one consumer", async () => {
+    const result = await contracts({
+      Id: { type: "integer", format: "int64" },
+    });
+
+    const compilation = compileConsumer(
+      result,
+      `
+      const first: api.Id = 7;
+      const second: api.Id = "8";
+    `
+    );
+
+    await expect(compilation).rejects.toThrow("TS2322 in const first");
+    await expect(compilation).rejects.toThrow("TS2322 in const second");
+  });
+
   it("keeps recursive references bound when names collide with reserved names and suffixes", async () => {
     const result = await contracts({
       Foo_Bar: { properties: { a: ref("Foo_Bar") } },

@@ -94,22 +94,20 @@ function frame(type: string, token: string, label: string, boundary: string) {
 
 function issueAt(
   cause: Error["cause"],
-  path: (number | string)[],
-  name: string
+  expectedPath: (number | string)[],
+  { name, literal }: Projection
 ) {
+  const expectedCode = literal ? "invalid_value" : "invalid_type";
   assert.instanceOf(cause, z.core.$ZodError, name);
   assert.deepInclude(
-    cause.issues.map((issue) => issue.path),
-    path,
-    name
+    cause.issues.map(({ code, path }) => ({ code, path })),
+    { code: expectedCode, path: expectedPath },
+    `${name} expected ${expectedCode}`
   );
 }
 
-async function observe(
-  type: string,
-  { name, literal, exactFirst }: Projection,
-  probe: Probe
-) {
+async function observe(type: string, row: Projection, probe: Probe) {
+  const { name, literal, exactFirst } = row;
   const event = type === "text/event-stream";
   const field = event ? "retry" : "id";
   const multipart = type === "multipart/mixed";
@@ -158,11 +156,11 @@ async function observe(
   const rejected = schema.safeParse(wrong);
 
   assert(!rejected.success, name);
-  issueAt(rejected.error, [field], name);
+  issueAt(rejected.error, [field], row);
 
   await rejects(call({ body: [wrong] }), (error) => {
     assert.instanceOf(error, Error, name);
-    issueAt(error.cause, itemOnly ? [field] : [0, field], name);
+    issueAt(error.cause, itemOnly ? [field] : [0, field], row);
 
     return true;
   });
@@ -217,7 +215,7 @@ async function observe(
     invalid.body.kind === "invalid",
     `${name} accepted an invalid response`
   );
-  issueAt(invalid.body.cause, arrayOnly ? [0, field] : [field], name);
+  issueAt(invalid.body.cause, arrayOnly ? [0, field] : [field], row);
 }
 
 const expectedRows = [

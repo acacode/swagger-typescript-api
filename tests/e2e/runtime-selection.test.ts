@@ -122,15 +122,24 @@ describe("Generated runtime dependencies", () => {
   });
 
   it.each([
-    "octets",
-    "mediaType",
-    "decodeTextResponse",
-    "JsonNumber",
-    "MultipartDescriptor",
-    "z",
+    {
+      name: "octets",
+      declaration: /^const octets = "application\/octet-stream";$/mu,
+    },
+    { name: "mediaType", declaration: /^const mediaType = /mu },
+    {
+      name: "decodeTextResponse",
+      declaration: /^async function decodeTextResponse\(/mu,
+    },
+    { name: "JsonNumber", declaration: /^class JsonNumber \{/mu },
+    {
+      name: "MultipartDescriptor",
+      declaration: /^type MultipartDescriptor = /mu,
+    },
+    { name: "z", declaration: /^import \* as z from "zod\/mini";$/mu },
   ])(
-    "ignores capture-free renames to %s and retains free uses",
-    async (name) => {
+    "ignores capture-free renames to $name and retains free uses",
+    async ({ name, declaration }) => {
       await withCompiler(async () => {
         const runtime = await loadRuntime();
         const empty = await runtime.select([], "");
@@ -145,7 +154,11 @@ describe("Generated runtime dependencies", () => {
         const fresh = new Map(Object.entries(scopes("localValue", name)));
         const renamed = scopes(name, name);
 
-        assert.notStrictEqual(selected, empty, `dropped a free use of ${name}`);
+        assert(
+          !declaration.test(empty),
+          `unexpected baseline binding for ${name}`
+        );
+        assert(declaration.test(selected), `dropped a free use of ${name}`);
         assert.strictEqual(
           declared,
           empty,

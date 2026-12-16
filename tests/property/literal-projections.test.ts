@@ -4,7 +4,13 @@ import { assert, describe, it } from "vitest";
 
 import { modelSchemas } from "../schema.ts";
 import { schemaVersions } from "../support.ts";
-import { positions, rewrites, sample, wrap } from "./projections.ts";
+import {
+  positions,
+  rewritePositions,
+  rewrites,
+  sample,
+  wrap,
+} from "./projections.ts";
 import type { Position } from "./projections.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
@@ -179,24 +185,38 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
     );
   });
 
+  it.each(["unevaluatedProperties", "unevaluatedItems"] as const)(
+    "keeps the outer %s constraint independent of branch annotations",
+    async (position) => {
+      const layers = [position];
+      const guard = wrap(layers, { type: "integer" });
+      const exact = wrap(layers, { type: "integer", format: "int64" });
+      const variants = rewrites(exact, guard);
+      const models = await modelSchemas(openapi, { Guard: guard, ...variants });
+      const overflow = sample(layers, 2 ** 63);
+
+      assert.isTrue(models["GuardSchema"]?.safeParse(overflow).success);
+
+      for (const name of Object.keys(variants)) {
+        const model = models[`${name}Schema`];
+        assert.isDefined(model);
+        assert.deepStrictEqual(
+          model.safeParse(sample(layers, 7)).data,
+          sample(layers, 7n),
+          name
+        );
+        assert.isFalse(model.safeParse(overflow).success, name);
+      }
+    }
+  );
+
   it(
     "keeps the same integer through redundant container constraints",
     { timeout: 30_000 },
     async () => {
       await new Hegel(async (tc) => {
         const layers = tc.draw(
-          gs.arrays(
-            gs.sampledFrom([
-              "properties",
-              "items",
-              "patternProperties",
-              "additionalProperties",
-              "prefixItems",
-            ] as const),
-            {
-              maxSize: 4,
-            }
-          )
+          gs.arrays(gs.sampledFrom(rewritePositions), { maxSize: 4 })
         );
 
         const exact = wrap(layers, { type: "integer", format: "int64" });
