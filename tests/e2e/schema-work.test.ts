@@ -21,6 +21,51 @@ async function client(schemas: Raw) {
 }
 
 describe("recursive validation work", () => {
+  it("inspects plain inputs without copying unvalidated fields", async () => {
+    const { directory } = await client({
+      Person: {
+        type: "object",
+        required: ["name"],
+        properties: { name: { type: "string" } },
+      },
+    });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+        import { PersonSchema } from "./index.ts";
+        const extra = Array.from({ length: 50_000 }, (_, id) => ({ id, name: "Ada" }));
+        const input = { name: "Ada", extra, shared: extra };
+        PersonSchema.parse({ name: "Ada" });
+        const define = Object.defineProperty;
+        let copies = 0;
+        try {
+          Object.defineProperty = (target, key, descriptor) => {
+            if (key === "id") copies++;
+            return define(target, key, descriptor);
+          };
+          assert.equal(PersonSchema.parse(input), input);
+        } finally {
+          Object.defineProperty = define;
+        }
+        console.log(copies);
+        const hidden = define({ name: "Ada" }, "hidden", { value: "secret" });
+        assert.deepEqual(Reflect.ownKeys(PersonSchema.parse(hidden)), ["name"]);
+        const cycle = { name: "Ada" };
+        cycle.self = cycle;
+        assert.equal(PersonSchema.parse(cycle), cycle);
+        let deep = {};
+        for (let i = 0; i < 513; i++) deep = { child: deep };
+        for (const source of [{ name: "Ada", deep }, { get name() { return "Ada"; }, deep }]) {
+          assert.match(PersonSchema.safeParse(source).error.issues[0].message, /nesting depth/);
+        }
+      `
+    );
+
+    expect(stdout.trim()).toBe("0");
+  });
+
   it(
     "reports limit failures to the public parse that re-entered validation",
     { timeout: 30_000 },
