@@ -185,18 +185,15 @@ function applyTransform(
   result: OperationPatch,
   dialect: Dialect
 ): Operation {
-  const promise = isPromise(result);
-
   if (
-    promise ||
+    isPromise(result) ||
     (Object(result) === result &&
       "then" in result &&
       callable.safeParse(result.then).success)
   ) {
-    if (promise) {
-      // The contract violation below also covers a rejected async hook.
-      result.catch(() => null);
-    }
+    // Observe rejections from native promises and wrappers while reporting
+    // the synchronous hook violation to the caller immediately.
+    Promise.resolve(result).catch(() => null);
 
     const name = op.operationId ?? `${op.wireMethod} ${op.path}`;
     throw new TypeError(`transformOperation for ${name} must be synchronous.`);
