@@ -14,16 +14,20 @@ The CLI in `src/cli.ts` calls the same [`Sta.generate` function](/library#read-a
 
 ```mermaid
 flowchart TD
-	accTitle: Generating a Fetch client
-	accDescr: The generator resolves references and normalises the document. Schema expressions supply types and validators. The operation descriptors link to those validators and determine which Fetch helpers to include.
-	A["Swagger or OpenAPI"] -->|Resolve references| B["Reference graph"]
-	B -->|Normalise| C["ApiModel"]
-	C -->|Translate schemas| D["TypeExpr"]
-	D --> E["TypeScript declarations"]
-	D --> F["Zod Mini validators"]
-	C -->|Compile operations| G["Operation descriptors"]
-	F --> G
-	G -->|Select helpers| H["Fetch runtime"]
+    accTitle: From an API document to generated files
+    accDescr: Sta.generate resolves references and normalises the API before generating a Fetch client or standalone contracts. It reports unsupported text or XML values as warnings when generating a client. Sta.write saves the files and manifest to disk.
+    subgraph generate["Sta.generate"]
+        source["Swagger or OpenAPI"] -->|load| refs["Reference graph"]
+        refs -->|normalise| model["ApiModel"]
+        model -->|transformOperation| emitter["emit"]
+        emitter -.->|compiler.checkText| warnings["INPUT_TEXT, INPUT_XML<br/>Unsupported null,<br/>object or array"]
+        emitter -->|Fetch client| client["index.ts, contracts.ts,<br/>runtime.ts, group files"]
+        emitter -->|--no-client| standalone["index.ts<br/>Standalone contracts"]
+        client --> format["Check and format files"]
+        standalone --> format
+        format -->|emitExtra| files["Files in memory"]
+    end
+    files -->|Sta.write| disk["Files and manifest on disk"]
 ```
 
 ### Reference resolution
@@ -42,9 +46,38 @@ The resulting `ApiModel` in `src/ir.ts` holds the graph, named schemas, tag defi
 
 ## Why types and validators share a representation
 
-The schema compiler in `src/compiler/translate.ts` represents the shape and constraints of a value as a `TypeExpr`. Both `src/compiler/emit.ts` and `src/compiler/validators.ts` read that expression. The first produces TypeScript declarations. The second generates Zod Mini validators that can enforce additional constraints at runtime.
+The emitter in `src/emit/index.ts` calls `createCompiler` once for the whole API. The `TypeTranslator` in `src/compiler/translate.ts` starts with the named schemas. As `compileOperation` visits parameters, request bodies and responses, it calls `compiler.type` for each schema. The translator uses the direction and media type to represent the value and its constraints as a `TypeExpr`.
 
-For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `string`. The generator reports a `SCHEMA_APPROXIMATION` warning at that field. Both `PetSchema` and the client now reject an empty name.
+```mermaid
+flowchart TD
+    accTitle: From schema expressions to Fetch client types and validators
+    accDescr: For required styled parameters that allow objects, the emitter reserves type parameter names before binding models. TypeScript declarations and Zod Mini validators share those models. Each group module combines method signatures with operation descriptors.
+    schemas["Named schemas"] --> translator["TypeTranslator"]
+    operations["compileOperation"] -->|compiler.type| translator
+    translator --> expr["TypeExpr"]
+    expr -->|Declarations| bind
+    expr -->|Validation roots| validators
+    operations -->|Required styled parameter| object["compiler.allowsObject"]
+    object -->|If true, reserve SuppliedN| bind
+    subgraph finish["compiler.finish"]
+        bind["bindTypes"] --> env["TypeEnvironment"]
+        env --> types["emitDeclarations"]
+        env --> validators["emitValidators"]
+    end
+    types -->|TypeScript types| contracts["contracts.ts"]
+    validators -->|Zod Mini validators| runtime["runtime.ts"]
+    validators -->|Validator lookup| descriptor["OperationDescriptor"]
+    operations -->|HTTP metadata| descriptor
+    operations -->|methodSignature| group["Group module"]
+    descriptor -->|Select Fetch helpers| runtime
+    descriptor --> group
+```
+
+`compiler.type` defers building TypeScript nodes until all operations have registered their schemas. Then `compiler.finish` in `src/compiler/index.ts` processes pending declarations and `bindTypes` assigns names. Both `src/compiler/emit.ts` and `src/compiler/validators.ts` use these names, even when a schema refers to itself.
+
+For a Fetch client, the compiler also records each expression that needs validation, where the operation uses it and whether it describes input or output. These records are the validation roots. The emitter uses the location and direction to look up each validator when it builds the operation descriptor.
+
+Zod Mini can enforce constraints that TypeScript cannot express. For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `string`. The generator reports a `SCHEMA_APPROXIMATION` warning at that field. Both `PetSchema` and the client now reject an empty name.
 
 When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. A field required by one alternative stays optional in alternatives that do not require it. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
 
@@ -54,7 +87,11 @@ The compiler also considers the direction and [media type](/types#dates-and-file
 
 The emitter in `src/emit/operations.ts` derives the input type, result type, and `OperationDescriptor` from the same operation. The descriptor is an object that the generated method passes to the runtime. It holds the HTTP method, path, security requirements, and rules for parameters, request bodies, and responses.
 
-The emitter and Fetch runtime share the encoding decisions in `src/runtime/representations.ts`. The operation type applies the selected encoding to the schema type at each use. A required query list expanded with the `form` style needs at least one item. A JSON parameter can carry an empty list if the schema allows it. For required dictionaries expanded by a style, the method infers the supplied keys to catch empty literals. The runtime checks the actual fields before authorisation. Standalone contracts keep the original schema types.
+The emitter and Fetch runtime share the encoding decisions in `src/runtime/representations.ts`. The operation type applies the selected encoding to the schema type at each use. A required query list expanded with the `form` style needs at least one item. A JSON parameter can carry an empty list if the schema allows it. Standalone contracts keep the original schema types.
+
+For each required parameter that a style expands, `compiler.allowsObject` checks whether the schema permits an object. If it does, the emitter reserves a name such as `Supplied0` or `Supplied1` before `bindTypes` names the models. The generated method and its input type share these type parameters. This lets `StyledParameter` check each dictionary independently and reject an empty literal at the call site. The runtime checks the actual fields before authorisation.
+
+For text parameters and bodies, `compiler.checkText` distinguishes an unsupported `null` from an object or array. For example, a nullable string used as an XML body produces an [`INPUT_XML` warning](/troubleshooting#the-cli-reports-a-warning-or-error). The generated `TextValue` type excludes `null`. A JSON body using the same schema can still carry `null`.
 
 For overlapping request media types, `src/runtime/media.ts` supplies the same preference order to the generated type and to Fetch. The compiler orders alternatives once and the generated method infers the concrete content type. The runtime matches the actual header, including parameters. The media conformance tests apply the same examples to both paths.
 
