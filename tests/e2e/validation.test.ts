@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { describe, expect, it, vi } from "vitest";
+import type * as z from "zod/mini";
 
 import * as Sta from "../../src/index.ts";
 import type { JsonValue } from "../../src/ir.ts";
@@ -180,6 +181,55 @@ describe("client validation", () => {
     const reply = await client.pets.updatePet({ path, body });
     expect(reply.body).toMatchObject({ kind: "decoded", data });
   });
+
+  it.each([undefined, true, false])(
+    "rejects fields in the wrong direction with additionalProperties = %s",
+    async (additionalProperties) => {
+      const pet = {
+        ...petApi.components.schemas.Pet,
+        ...(additionalProperties !== undefined && { additionalProperties }),
+      };
+
+      const { url } = await generateModule(
+        doc({
+          ...petApi,
+          components: { schemas: { Pet: pet } },
+        })
+      );
+
+      const { createClient, PetSchema, PetInputSchema } =
+        await vi.importActual<{
+          createClient: CreateClient;
+          PetSchema: z.ZodMiniType;
+          PetInputSchema: z.ZodMiniType;
+        }>(url);
+
+      const body = { name: "Tama", secret: "s" };
+      const data = { name: "Tama", id: 42 };
+      const both = { ...body, ...data };
+      expect(PetInputSchema.safeParse(both).success).toBeFalsy();
+      expect(PetSchema.safeParse(both).success).toBeFalsy();
+
+      const fetch = vi
+        .fn<typeof globalThis.fetch>()
+        .mockResolvedValue(Response.json({ ...data, friend: both }));
+
+      const client = createClient({ ...options, fetch });
+      await expect(client.pets.updatePet({ path, body: both })).rejects.toThrow(
+        "Invalid request body"
+      );
+      expect(fetch).not.toHaveBeenCalled();
+      await expect(
+        client.pets.updatePet({ path, body })
+      ).resolves.toMatchObject({
+        status: 200,
+        body: {
+          kind: "invalid",
+          cause: { issues: [{ path: ["friend", "secret"] }] },
+        },
+      });
+    }
+  );
 
   it("checks the declared type of an inherited required field before sending it (#275)", async () => {
     const createClient = await generate(

@@ -119,8 +119,13 @@ describe("Schema types", () => {
     const issues = await consumerDiagnostics(
       result,
       `
-      type Hidden = Assert<"id" extends keyof api.AccountInput ? false : true>;
-      type Secret = Assert<"password" extends keyof api.Account ? false : true>;
+      type Hidden = Assert<Equal<api.AccountInput["id"], undefined>>;
+      type Secret = Assert<Equal<api.Account["password"], undefined>>;
+      const both = {name: "Joe", id: 2, password: "pass"};
+      // @ts-expect-error A variable carrying a read-only ID cannot be sent.
+      const invalidInput: api.AccountInput = both;
+      // @ts-expect-error A nested response cannot carry a write-only password.
+      const invalidOutput: api.Tree = {root: {name: "Joe", id: 2, children: [both]}};
       const output: api.Tree = {root: {name:"Joe", id:2}};
       const input: api.TreeInput = {root: {name:"Joe", password:"pass", children:[{name:"Pat",password:"x"}]}};
       // @ts-expect-error A schema shared by both directions has no input variant.
@@ -492,8 +497,8 @@ describe("Schema types", () => {
       const input: api.UserResponseInput = { secret: "token", image: "photo" };
       type Image = Assert<Equal<api.UserResponse["image"], string>>;
       type Sibling = Assert<Equal<api.WithImage["image"], string>>;
-      type Secret = Assert<"secret" extends keyof api.UserResponse ? false : true>;
-      type Identity = Assert<"id" extends keyof api.UserResponseInput ? false : true>;
+      type Secret = Assert<Equal<api.UserResponse["secret"], undefined>>;
+      type Identity = Assert<Equal<api.UserResponseInput["id"], undefined>>;
       type Impossible = Assert<Equal<api.Impossible, never>>;
       const alternative: api.Choice = { other: true };
       // @ts-expect-error The response must include the image.

@@ -120,7 +120,7 @@ function* examples() {
   }
 }
 
-function rejected(failure: { cause?: unknown }, key: "id" | "pin") {
+function rejected(failure: { cause?: unknown }, key: "id" | "pin", body: Raw) {
   const { cause } = failure;
   assert.instanceOf(cause, z.core.$ZodError);
 
@@ -132,10 +132,16 @@ function rejected(failure: { cause?: unknown }, key: "id" | "pin") {
     return "Overlap";
   }
 
+  const voucher = ["id", "pin"]
+    .values()
+    .filter((name) => Object.hasOwn(body, name) !== (name === key))
+    .map((name) => invalidType(name === key ? "boolean" : "never", name))
+    .toArray();
+
   validationIssues({
     code: "invalid_union",
     path: [],
-    errors: [[invalidType("boolean", "seal")], [invalidType("boolean", key)]],
+    errors: [[invalidType("boolean", "seal")], voucher],
   })(failure);
 
   return "Neither";
@@ -145,7 +151,7 @@ function verdict(schema: Schema, body: Raw, key: "pin" | "id") {
   const result = schema.safeParse(body);
 
   if (!result.success) {
-    return rejected({ cause: result.error }, key);
+    return rejected({ cause: result.error }, key, body);
   }
 
   assert.deepStrictEqual(result.data, body);
@@ -203,7 +209,7 @@ async function inspect(api: Api, body: Raw) {
     }
 
     assert.isEmpty(hooks);
-    assert.strictEqual(rejected(error, "pin"), observed.request);
+    assert.strictEqual(rejected(error, "pin", body), observed.request);
 
     return observed;
   }
@@ -214,7 +220,7 @@ async function inspect(api: Api, body: Raw) {
   assert.strictEqual(response.headers.get("X-Origin"), "echo");
 
   if (response.body.kind === "invalid") {
-    assert.strictEqual(rejected(response.body, "id"), observed.reply);
+    assert.strictEqual(rejected(response.body, "id", body), observed.reply);
   } else {
     assert.strictEqual(observed.reply, "Accepted");
     assert.deepStrictEqual(response.body, {

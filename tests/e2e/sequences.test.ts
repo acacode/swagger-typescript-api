@@ -189,8 +189,7 @@ describe("OpenAPI 3.2 sequential media", () => {
       for await (const record of reply.body.data) {
         const id: bigint = record.id;
         const name: string = record.name;
-        // @ts-expect-error Write-only fields are not available on responses.
-        record.token;
+        const token: undefined = record.token;
       }
     }
     `

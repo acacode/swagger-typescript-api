@@ -68,7 +68,7 @@ Public schemas validate own enumerable fields. If a field has a getter, the firs
 
 Import just the schemas you use. Bundlers with tree shaking can discard unrelated validators and enum values. Import a model with `import type` if you only need its TypeScript type.
 
-When input and output differ, use `PetInputSchema` for requests and `PetSchema` for responses. For example, a required read-only ID belongs to the response. The generator adds a numeric suffix if a name is already taken. `--no-client` omits all validators.
+When input and output differ, use `PetInputSchema` for requests and `PetSchema` for responses. Omit `readOnly` fields from requests and `writeOnly` fields from responses. Both validators enforce these restrictions even when the object allows extra properties. The generator adds a numeric suffix if a name is already taken. `--no-client` omits all validators.
 
 ### Validate object keys
 

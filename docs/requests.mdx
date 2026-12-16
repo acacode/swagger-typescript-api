@@ -119,6 +119,8 @@ A URL-encoded field has no media type header, so a list in `contentType` must co
 
 For formats such as `application/xml`, declare a string schema and supply the serialised text. The client treats unrecognised application subtypes as binary. For example, to send TOML as text, give `application/toml` a `schema: { type: string }`. The client rejects structured bodies when it has no serialiser for the media type.
 
+If an endpoint accepts both JSON and XML, use the object schema for JSON and a string schema for XML. The Fetch generator warns with `INPUT_XML` when the XML schema declares objects, arrays or `null`. It excludes those alternatives from the XML body type. If none remain, the body type is `never`. The shared model, JSON body and standalone contracts keep their declared types.
+
 The client encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `UTF-8`. For a raw `Blob`, supply bytes that match the declared media type.
 
 ### Send a sequence

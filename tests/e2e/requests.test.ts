@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
+import { compileConsumer } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 
@@ -373,5 +374,80 @@ describe("Request representations", () => {
     await submit({ contentType: text, body: 0 });
     await submit({ contentType: text, body: false });
     expect(sent).toStrictEqual(["<item/>", "0", "false"]);
+  });
+
+  it("restricts XML at the media use without narrowing shared JSON models", async () => {
+    const schema = { $ref: "#/components/schemas/Pet" };
+
+    const content = {
+      "application/xml": { schema },
+      "application/json": { schema },
+      "text/xml; charset=utf-8": {
+        schema: { anyOf: [schema, { type: "string" }] },
+      },
+      "application/pets+xml": { schema: { type: "array", items: schema } },
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          Pet: {
+            type: "object",
+            properties: { name: { type: "string" } },
+            required: ["name"],
+          },
+        },
+      },
+      paths: {
+        "/items": {
+          post: {
+            operationId: "submit",
+            requestBody: { required: true, content },
+            responses: { 200: { description: "Result", content } },
+          },
+        },
+      },
+    });
+
+    const result = await pets({ source });
+    const warnings = result.diagnostics.filter((d) => d.code === "INPUT_XML");
+    expect(warnings).toHaveLength(6);
+
+    const warning = warnings.find(
+      (d) =>
+        d.source?.pointer ===
+        "/paths/~1items/post/requestBody/content/application~1xml/schema"
+    );
+
+    expect(warning?.severity).toBe("warning");
+    expect(warning?.message).toContain("application/xml");
+    await compileConsumer(
+      result,
+      `
+      const pet: api.Pet = { name: "Tama" };
+      const json: api.SubmitInput = { contentType: "application/json", body: pet };
+      const xml: api.SubmitInput = { contentType: "text/xml; charset=utf-8", body: "<pet/>" };
+      // @ts-expect-error No XML object serialiser.
+      const invalid: api.SubmitInput = { contentType: "application/xml", body: pet };
+      // @ts-expect-error A mixed schema still requires an encodable XML value.
+      const mixed: api.SubmitInput = { contentType: "text/xml; charset=utf-8", body: pet };
+      // @ts-expect-error XML suffixes use the same codec.
+      const array: api.SubmitInput = { contentType: "application/pets+xml", body: [pet] };
+      type Decoded = Extract<api.SubmitResult["body"], { kind: "decoded" }>;
+      type Reply<M> = Extract<Decoded, {contentType: M}>["data"];
+      type Json = Assert<Equal<Reply<"application/json">, api.Pet>>;
+      type Text = Assert<Equal<Reply<"text/xml; charset=utf-8">, string>>;
+      type Unsupported = Assert<Equal<Reply<"application/xml">, never>>;
+    `
+    );
+    const standalone = await pets({ source, client: false });
+    expect(standalone.diagnostics).toStrictEqual([]);
+    await compileConsumer(
+      standalone,
+      `
+      const xml: api.SubmitInput = { contentType: "application/xml", body: {name:"Tama"} };
+    `
+    );
   });
 });
