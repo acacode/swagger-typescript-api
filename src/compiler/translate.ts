@@ -1,6 +1,11 @@
 import { itemsKeyword, schemaLayers } from "../dialects/positions.ts";
 import type { VirtualNode } from "../dialects/positions.ts";
-import { valueMatches } from "../dialects/predicate.ts";
+import {
+  constantMatch,
+  legacyNullable,
+  possibleType,
+  valueMatches,
+} from "../dialects/predicate.ts";
 import {
   isBoolean,
   isNumber,
@@ -42,16 +47,8 @@ import {
   discriminatorHint,
   sourceName,
 } from "./discriminator.ts";
-import { possibleType } from "./form-fields.ts";
-import { compilerGraph, checkSchemaDepth, constraintTarget } from "./limits.ts";
-import {
-  acceptsAll,
-  finite,
-  inferredType,
-  legacyNullable,
-  literals,
-  projectLiteral,
-} from "./literals.ts";
+import { checkSchemaDepth, constraintTarget } from "./limits.ts";
+import { finite, inferredType, literals, projectLiteral } from "./literals.ts";
 import type { Wire } from "./multipart.ts";
 import {
   childWire,
@@ -395,8 +392,8 @@ export class TypeTranslator {
   private readonly report: Report;
 
   constructor(model: ApiModel, options: Options, report: Report) {
-    this.model = { ...model, graph: compilerGraph(model.graph) };
-    this.multipart = translateMultipart(this.model);
+    this.model = model;
+    this.multipart = translateMultipart(model);
     this.options = options;
     this.report = report;
 
@@ -932,7 +929,10 @@ export class TypeTranslator {
 
     this.discriminator(node);
 
-    if (acceptsAll(schema["not"])) {
+    if (
+      schema["not"] !== undefined &&
+      constantMatch(graph, graph.child(node, "not")) === true
+    ) {
       return "never";
     }
 

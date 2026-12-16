@@ -3,9 +3,11 @@ import * as gs from "@hegeldev/hegel/generators";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { assert, describe, expect, it } from "vitest";
 
+import { kindAnalysis } from "../../src/dialects/predicate.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import { schemaDocument, validators } from "../schema.ts";
 import { schemaVersions } from "../support.ts";
+import { read } from "../unit/input/helpers.ts";
 import { useJsonSchemaRs, validateBatch } from "./jsonschema-rs.ts";
 import { validateBase } from "./schema-base.ts";
 
@@ -97,6 +99,16 @@ const values = gs.recursive<JsonValue>(
 );
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+
+const witnesses = {
+  boolean: [false, true],
+  null: [null],
+  string: ["", "x", "雪"],
+  integer: [-1, 0, 1, 23],
+  number: [-1.5, 0, 1, 2.5],
+  object: [{}, { x: 0 }, { x: 1, xy: [] }],
+  array: [[], [1], ["x", 0]],
+} satisfies Record<string, JsonValue[]>;
 
 function tree(schema: Schema) {
   const branches = [ref("Branch"), { required: ["x"] }];
@@ -204,6 +216,41 @@ describe.each(schemaVersions)(
         ]);
       }
     );
+
+    it("only proves a whole kind when concrete instances agree", async () => {
+      const ajv = new Ajv2020({ strict: false, validateFormats: false });
+
+      await new Hegel(async (tc) => {
+        const rule = tc.draw(gs.oneOf(schemaTree, annotations));
+        const schema = { allOf: [rule] };
+        const source = schemaDocument(openapi, { Model: schema });
+        const { graph, schemas } = await read({ source });
+        const node = schemas.get("Model");
+        assert.isDefined(node);
+
+        const validate = ajv.compile(schema);
+        const instances: JsonValue[] = [];
+        const expected: boolean[] = [];
+
+        for (const [kind, inputs] of Object.entries(witnesses)) {
+          const verdict = kindAnalysis(graph, kind).evaluate(node);
+
+          if (verdict !== null) {
+            instances.push(...inputs);
+            expected.push(...inputs.map(() => verdict));
+          }
+        }
+
+        await expect(
+          differences(schema, instances, expected, {
+            ajv: instances.map((value) => validate(value)),
+          })
+        ).resolves.toStrictEqual([]);
+      })
+        .settings({ testCases: 128, seed: 1879 })
+        .databaseKey(`sta.draft-2020-12.kinds.${openapi}`)
+        .run();
+    });
 
     it(
       "agrees with independent validators through recursive branches and reordered intersections",

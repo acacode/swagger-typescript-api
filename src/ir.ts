@@ -8,10 +8,12 @@ import type {
 } from "./api/contracts.ts";
 import type { Dialect } from "./dialects/positions.ts";
 import type {
+  ExclusiveFields,
   FormEncodings,
   ParameterDescriptor,
   SecurityRequirement,
   SecurityScheme,
+  SequenceFormat,
 } from "./runtime/types.ts";
 
 export type JsonValue = JSONType;
@@ -54,23 +56,45 @@ export type Parameter = ParameterDescriptor & {
   description?: string;
 };
 
-export interface Media {
-  type: string;
-  schema?: NodeRef;
-  itemSchema?: NodeRef;
-  sequence?: "sse" | "jsonl" | "ndjson" | "json-seq";
-  encoding?: NodeRef;
-  multipart?: NodeRef;
-  urlEncoded?: FormEncodings;
-  binary?: boolean;
-  events?: "text" | "json";
-}
+export type Media = Readonly<
+  { type: string } & ExclusiveFields<
+    | { kind: "value"; schema?: NodeRef }
+    | { kind: "binary"; schema: NodeRef }
+    | { kind: "events"; events: "text"; schema?: NodeRef }
+    | { kind: "events"; events: "json"; schema: NodeRef }
+    | {
+        kind: "sequence";
+        sequence: SequenceFormat;
+        schema?: NodeRef;
+        itemSchema?: NodeRef;
+      }
+    | { kind: "multipart"; schema: NodeRef; encoding?: NodeRef }
+    | {
+        kind: "multipart";
+        entry: NodeRef;
+        encoding: NodeRef;
+        schema?: NodeRef;
+        itemSchema?: NodeRef;
+      }
+    | { kind: "urlEncodedRequest"; schema?: NodeRef; urlEncoded: FormEncodings }
+    | { kind: "urlEncodedResponse"; schema: NodeRef; encoding: NodeRef }
+  >
+>;
+
+export type MultipartMedia = Extract<Media, { kind: "multipart" }>;
+
+export type InputMedia = Exclude<
+  Media,
+  { kind: "events" | "urlEncodedResponse" }
+>;
+
+export type OutputMedia = Exclude<Media, { kind: "urlEncodedRequest" }>;
 
 export interface ResponseInfo {
   status: string;
   summary?: string;
   description?: string;
-  content: Media[];
+  content: OutputMedia[];
   links?: string[];
 }
 
@@ -88,7 +112,7 @@ export interface Operation {
   server?: string;
   serverName?: string;
   parameters: Parameter[];
-  body?: { required: boolean; content: Media[]; description?: string };
+  body?: { required: boolean; content: InputMedia[]; description?: string };
   responses: ResponseInfo[];
   security: SecurityRequirement[];
   securitySchemes?: Readonly<Record<string, SecurityScheme>>;

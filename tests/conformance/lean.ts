@@ -9,7 +9,8 @@ export async function leanExamples<T>(
     | "Integers"
     | "Progress"
     | "Scopes"
-    | "Values",
+    | "Values"
+    | "Verdicts",
   replay: z.ZodMiniType<T>
 ): Promise<T> {
   const { stdout } = await execute("lean", [

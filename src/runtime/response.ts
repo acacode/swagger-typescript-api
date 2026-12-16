@@ -710,7 +710,7 @@ async function* decodedParts(
   reader: MultipartReader
 ): AsyncGenerator<DecodedPart> {
   let index = 0;
-  const ordered = "prefix" in descriptor;
+  const ordered = descriptor.prefix !== undefined;
   const stream = multipartParts(response, reader.parse, ordered);
 
   const { descriptor: active, parts } =
@@ -719,10 +719,9 @@ async function* decodedParts(
       : { descriptor, parts: stream };
 
   for await (const part of parts) {
-    const { name, field, filename } =
-      "prefix" in active
-        ? orderedField(part, active, index)
-        : namedField(part, active);
+    const { name, field, filename } = active.prefix
+      ? orderedField(part, active, index)
+      : namedField(part, active);
 
     validatePartHeaders(part, field, reader);
     const type = part.headers[contentTypeHeader] ?? plainText;

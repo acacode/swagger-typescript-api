@@ -43,13 +43,9 @@ export function parameterEncoding(parameter: ParameterDescriptor) {
       : "form";
   }
 
-  if (parameter.encoding === "json") {
-    return "json";
-  }
-
-  return parameter.textContent === true
-    ? "text"
-    : styleEncoding(parameter.style, parameter.itemStyles);
+  return (
+    parameter.encoding ?? styleEncoding(parameter.style, parameter.itemStyles)
+  );
 }
 
 type TextScalar = string | number | boolean | bigint;

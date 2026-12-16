@@ -4,10 +4,15 @@ import * as ts from "typescript/ast";
 import * as z from "zod";
 
 import { additionalMethodError } from "../dialects/methods.ts";
-import { parameterIdentity, pathBindingError } from "../dialects/parameters.ts";
+import {
+  namedLocation,
+  parameterIdentity,
+  pathBindingError,
+} from "../dialects/parameters.ts";
 import type { Dialect } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
-import type { ApiModel, Operation } from "../ir.ts";
+import type { ApiModel, Operation, Parameter } from "../ir.ts";
+import { parameterEncoding } from "../runtime/representations.ts";
 import type {
   Plugin,
   SymbolView,
@@ -103,6 +108,21 @@ export function proposeName(
   return symbol.suggested;
 }
 
+function parameterView(
+  parameter: Parameter
+): OperationView["parameters"][number] {
+  const { name, in: location, required } = parameter;
+
+  return Object.freeze({
+    name,
+    in: location,
+    required,
+    ...(parameterEncoding(parameter) === "json" && {
+      encoding: "json" as const,
+    }),
+  });
+}
+
 function operationView(
   op: Operation,
   tagDefinitions: OperationView["tagDefinitions"]
@@ -117,16 +137,7 @@ function operationView(
     deprecated: op.deprecated,
     extensions: op.extensions,
     tags: Object.freeze([...op.tags]),
-    parameters: Object.freeze(
-      op.parameters.map(({ name, in: location, required, encoding }) =>
-        Object.freeze({
-          name,
-          in: location,
-          required,
-          ...(encoding && { encoding }),
-        })
-      )
-    ),
+    parameters: Object.freeze(op.parameters.map(parameterView)),
   };
 
   return Object.freeze(
@@ -214,18 +225,28 @@ function applyTransform(
     method = op.method,
     path = op.path,
     tags = op.tags,
-    parameters: edits = op.parameters,
+    parameters: edits,
   } = parsed.data;
 
-  if (edits.length !== op.parameters.length) {
+  if (edits && edits.length !== op.parameters.length) {
     throw new Error(invalidView);
   }
 
   const { operationId: _, ...rest } = op;
 
+  const pathError = pathBindingError(dialect, path, edits ?? op.parameters);
+
+  if (pathError !== null) {
+    throw new Error(pathError);
+  }
+
   const seen = new Set<string>();
 
-  const parameters = op.parameters.map((param, index) => {
+  const parameters = op.parameters.map<Parameter>((param, index) => {
+    if (!edits) {
+      return param;
+    }
+
     const item = edits[index];
 
     if (item?.in !== param.in) {
@@ -242,23 +263,37 @@ function applyTransform(
     seen.add(identity);
 
     if (param.in === "querystring") {
-      if (encoding !== param.encoding) {
+      if ((encoding === "json") !== (param.content === "json")) {
         throw new Error(invalidTransformation);
       }
 
       return { ...param, name, required };
     }
 
-    const { encoding: _encoding, ...base } = param;
+    const {
+      in: location,
+      required: _required,
+      cookieStyle,
+      schema,
+      description,
+      ...original
+    } = param;
 
-    return { ...base, name, required, ...(encoding && { encoding }) };
+    const position = namedLocation(location, required, cookieStyle);
+
+    const base = {
+      ...position,
+      schema,
+      name,
+      ...(description !== undefined && { description }),
+    };
+
+    if (encoding) {
+      return { ...base, encoding };
+    }
+
+    return original.encoding === "json" ? base : { ...original, ...base };
   });
-
-  const pathError = pathBindingError(dialect, path, parameters);
-
-  if (pathError !== null) {
-    throw new Error(pathError);
-  }
 
   const updated: Operation = {
     ...rest,

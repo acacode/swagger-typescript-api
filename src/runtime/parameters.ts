@@ -404,7 +404,7 @@ function requestParameter(
     }
   }
 
-  if (required || location === "path") {
+  if (required) {
     throw new TypeError(`Missing ${location} parameter ${name}`);
   }
 
@@ -431,7 +431,7 @@ function cookiePair(key: string, value: string): CookiePair {
 }
 
 function encodeCookie(
-  parameter: Exclude<ParameterDescriptor, { in: "querystring" }>,
+  parameter: Extract<ParameterDescriptor, { in: "cookie" }>,
   key: string,
   text: string
 ): CookiePair {
