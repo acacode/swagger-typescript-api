@@ -267,6 +267,22 @@ const faults = [
     "dropped a free use of octets",
   ],
   [
+    selection,
+    resource,
+    "uses.get(node)?.add(node.text);",
+    'uses.get(node)?.add(node.text === "octets" ? "mediaType" : node.text);',
+    rename,
+    "dropped a free use of octets",
+  ],
+  [
+    projections,
+    validation,
+    "context.issues.push(Object.assign(payload, { ...issue, path }));",
+    'context.issues.push({ ...payload, code: "custom", path, message: issue.message });',
+    contract("application/json"),
+    "DirectLiteralFirst expected invalid_value",
+  ],
+  [
     projections,
     "src/compiler/composition.ts",
     "includeRequiredBranches(graph, layers);",
