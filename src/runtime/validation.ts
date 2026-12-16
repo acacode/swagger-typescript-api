@@ -1145,14 +1145,70 @@ function validationCost(depth: number, cachedValidator: z.ZodMiniType | null) {
   );
 }
 
-function parseModel(
-  schema: z.ZodMiniType,
+function checkInputFields(count: number) {
+  if (snapshotFields + count > 2_000_000) {
+    throw new TypeError(
+      "Validation exceeds the maximum number of input fields.",
+      {
+        cause: validationLimit,
+      }
+    );
+  }
+}
+
+// Inspect descriptors without evaluating getters. If a getter can mutate a
+// sibling, take the full snapshot before allowing validation to read either.
+function plainInput(value: DecodedBody["data"]) {
+  const seen = new WeakSet<object>();
+  let fields = 0;
+
+  function inspect(source: DecodedBody["data"], depth: number): boolean {
+    if (!isContainer(source) || source instanceof Blob || seen.has(source)) {
+      return true;
+    }
+
+    seen.add(source);
+    checkValidation(depth, 0);
+    const keys = Object.keys(source);
+    const array = Array.isArray(source);
+    fields += keys.length;
+    checkInputFields(fields);
+
+    if (
+      Object.getPrototypeOf(source) !==
+        (array ? Array.prototype : Object.prototype) ||
+      Object.getOwnPropertyNames(source).length !== keys.length + Number(array)
+    ) {
+      return false;
+    }
+
+    for (const key of keys) {
+      const field: { value?: unknown } | undefined =
+        Object.getOwnPropertyDescriptor(source, key);
+
+      if (!field || !("value" in field) || !inspect(field.value, depth + 1)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  if (!inspect(value, 0)) {
+    return false;
+  }
+
+  // Only one pass charges shared objects to the public parse's field budget.
+  snapshotFields += fields;
+
+  return true;
+}
+
+function modelSnapshot(
   value: DecodedBody["data"],
-  context: z.core.ParsePayload
+  accessors: [object, string][]
 ) {
   const copies = new WeakMap<object, object>();
-  const accessors: [object, string][] = [];
-  let changed = false;
 
   function read(source: DecodedBody["data"], depth = 0): DecodedBody["data"] {
     if (!isContainer(source) || source instanceof Blob) {
@@ -1167,17 +1223,8 @@ function parseModel(
 
     checkValidation(depth, 0);
     const keys = Object.keys(source);
-    // Input inspection covers both fresh checks and scalar reuse.
+    checkInputFields(keys.length);
     snapshotFields += keys.length;
-
-    if (snapshotFields > 2_000_000) {
-      throw new TypeError(
-        "Validation exceeds the maximum number of input fields.",
-        {
-          cause: validationLimit,
-        }
-      );
-    }
 
     const array = Array.isArray(source);
     const copy = array ? [] : {};
@@ -1187,10 +1234,6 @@ function parseModel(
     }
 
     copies.set(source, copy);
-    changed ||=
-      Object.getPrototypeOf(source) !==
-        (array ? Array.prototype : Object.prototype) ||
-      Object.getOwnPropertyNames(source).length !== keys.length + Number(array);
 
     function set(key: string, item: DecodedBody["data"]) {
       Object.defineProperty(copy, key, {
@@ -1210,7 +1253,6 @@ function parseModel(
         continue;
       }
 
-      changed = true;
       accessorInputs.add(copy);
       accessors.push([copy, key]);
       Object.defineProperty(copy, key, {
@@ -1228,8 +1270,16 @@ function parseModel(
     return copy;
   }
 
-  const snapshot = read(value);
-  const input = changed ? snapshot : value;
+  return read(value);
+}
+
+function parseModel(
+  schema: z.ZodMiniType,
+  value: DecodedBody["data"],
+  context: z.core.ParsePayload
+) {
+  const accessors: [object, string][] = [];
+  const input = plainInput(value) ? value : modelSnapshot(value, accessors);
   const parsed = parseValue(schema, input, context);
 
   if (context.issues.length) {
