@@ -4,10 +4,11 @@ import * as z from "zod/mini";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import { useJsonSchemaRs, validateBatch } from "../property/jsonschema-rs.ts";
 import { schemaVersions } from "../support.ts";
+import { call } from "./client.ts";
 import { invalidType, validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
-import { transport } from "./transport.ts";
+import { modelTransport } from "./transport.ts";
 
 const integer = { type: "integer" };
 
@@ -181,7 +182,11 @@ describe.each(schemaVersions)("OpenAPI %s array annotations", (openapi) => {
         probes.map((probe) => operation(schemas[probe]))
       );
 
-      const send = await transport(openapi, operations);
+      const { send, check } = await modelTransport(openapi, operations);
+
+      const calls = operations.map((_, index) =>
+        call(`wire.op${index}`, "{body: 1}", [2322, "body"])
+      );
 
       const trace: Observation[] = [
         { action: "init", args: [], state: initial },
@@ -219,6 +224,20 @@ describe.each(schemaVersions)("OpenAPI %s array annotations", (openapi) => {
 
             assert.strictEqual(hooks, request ? "authorize,fetch" : "");
 
+            // The prefix tuple expresses the full rule. Counts and the set of
+            // evaluated indices can only be decided for a concrete value.
+            if (request || probe === "prefix") {
+              calls.push(
+                call(
+                  `wire.op${index}`,
+                  JSON.stringify({ body }),
+                  request
+                    ? undefined
+                    : [2322, a === "Text" ? '"body"' : String(values[0])]
+                )
+              );
+            }
+
             if (request) {
               assert.strictEqual(request.url, `https://wire.test/op${index}`);
               await wire(request, values);
@@ -246,6 +265,7 @@ describe.each(schemaVersions)("OpenAPI %s array annotations", (openapi) => {
 
       expect(trace).toHaveLength(481);
       await expect(checkAllTransitions("indices", trace)).resolves.toBe(480);
+      await check(calls.join("\n"));
     }
   );
 });

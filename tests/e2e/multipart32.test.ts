@@ -189,8 +189,8 @@ describe("OpenAPI 3.2 ordered multipart", () => {
           result,
           `
       const input: api.ExchangeInput = { body: [1n] };
-      // @ts-expect-error The shared format applies to the entire sequence.
-      const invalid: api.ExchangeInput = { body: [1] };
+      // The shared format applies to the entire sequence.
+      const invalid: api.ExchangeInput = { body: [/*TS2322*/1/*end*/] };
       declare const reply: api.ExchangeResult;
       if (reply.body.kind === "decoded") {
         type Item = Assert<Equal<typeof reply.body.data[number], bigint>>;
@@ -274,8 +274,8 @@ describe("OpenAPI 3.2 ordered multipart", () => {
         `
       const input: api.ExchangeInput = {body:[{title:"ok"},new Blob(),"caption"]};
       const short: api.ExchangeInput = {body:[{title:"ok"}]};
-      // @ts-expect-error The second part must be binary.
-      const invalid: api.ExchangeInput = {body:[{title:"ok"},"bad"]};
+      // The second part must be binary.
+      const invalid: api.ExchangeInput = {body:[{title:"ok"},/*TS2322*/"bad"/*end*/]};
       declare const reply: api.ExchangeResult;
       if(reply.body.kind === "decoded"){
         const value: Blob | undefined = reply.body.data[1];
@@ -710,8 +710,8 @@ describe("Nested multipart messages", () => {
         `
         declare const file: Blob;
         const input: api.ExchangeInput = { body: [1n, file, ["a", file]] };
-        // @ts-expect-error The nested image has its own binary projection.
-        const bad: api.ExchangeInput = { body: [1n, file, ["a", "b"]] };
+        // The nested image has its own binary projection.
+        const bad: api.ExchangeInput = { body: [1n, file, ["a", /*TS2322*/"b"/*end*/]] };
         declare const reply: api.ExchangeResult;
         if (reply.body.kind === "decoded") {
           const items: [bigint, Blob, [string, Blob]] = reply.body.data;
@@ -900,8 +900,8 @@ describe("Nested multipart messages", () => {
         result,
         `
       const ok:api.ExchangeInput={body:{bundles:[["title",new Blob()]]}};
-      // @ts-expect-error The file belongs to a nested multipart part.
-      const bad:api.ExchangeInput={body:{bundles:[["title","string"]]}};
+      // The file belongs to a nested multipart part.
+      const bad:api.ExchangeInput={body:{bundles:[["title",/*TS2322*/"string"/*end*/]]}};
     `
       )
     ).resolves.toStrictEqual([]);

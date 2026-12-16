@@ -3,6 +3,7 @@ import * as z from "zod/mini";
 
 import type { Raw } from "../../src/ir.ts";
 import { schemaVersions } from "../support.ts";
+import { formCall } from "./client.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -154,6 +155,32 @@ const values = {
   Deep: "",
   Top: "",
 };
+
+function fieldTypes({ layout, a, b }: Sample, index: number) {
+  const left = names[a];
+  const right = names[b];
+
+  if (layout === "Files" || layout === "Mixed") {
+    const other =
+      layout === "Files" ? { [right]: "end" } : { map: { [right]: "end" } };
+
+    return [
+      formCall(index, { [left]: values[layout], ...other }),
+      formCall(index, { [left]: "end" }, [2322, `[${JSON.stringify(left)}]`]),
+    ];
+  }
+
+  const at = (value: string | boolean) =>
+    layout === "Top" ? { [left]: value } : { map: { [left]: value } };
+
+  return [
+    formCall(index, at("end")),
+    formCall(index, at(false), [
+      2322,
+      layout === "Top" ? `[${JSON.stringify(left)}]` : JSON.stringify(left),
+    ]),
+  ];
+}
 
 function submissions({ layout, a, b, rule }: Sample) {
   const left = { [names[a]]: values[layout] };
@@ -316,7 +343,8 @@ describe.each(schemaVersions)("Multipart field identity with %s", (modern) => {
 
       const send = await transport(
         version,
-        rows.map((row) => operation(version, row))
+        rows.map((row) => operation(version, row)),
+        rows.flatMap(fieldTypes).join("\n")
       );
 
       for (const [index, row] of rows.entries()) {

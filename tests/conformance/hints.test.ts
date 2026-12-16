@@ -1,18 +1,14 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type {
   ClientOptions,
   Decoded,
   HttpCase,
 } from "../../src/runtime/types.ts";
-import { doc, pets } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc } from "../support.ts";
+import { call, modelClient } from "./client.ts";
 import { invalidType, oneOfOverlap, validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -85,12 +81,9 @@ async function generate(keyword: string, overrideName: boolean) {
     paths: { "/payments": { post } },
   });
 
-  const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source }), { directory });
+  const { url, check } = await modelClient(source);
 
-  return await vi.importActual<Api>(
-    pathToFileURL(join(directory, "index.ts")).href
-  );
+  return { api: await vi.importActual<Api>(url), check };
 }
 
 const tags = {
@@ -233,32 +226,86 @@ async function inspect(api: Api, body: Raw) {
   return observed;
 }
 
+function paymentCheck(
+  input: Raw,
+  body: Raw,
+  observed: Awaited<ReturnType<typeof inspect>>
+) {
+  const checks = [];
+  // An extra discriminator is legal on an open object. A variable
+  // avoids TS's extra-property checks on fresh literals. Only the
+  // validator enforces oneOf exclusivity when both branches match.
+  checks.push(
+    `// ${JSON.stringify(input)}`,
+    `{ const body = ${JSON.stringify(body)};`
+  );
+
+  if (observed.request !== "Overlap") {
+    checks.push(
+      call(
+        "payments.pay",
+        "{body}",
+        observed.request === "Neither" ? [2322, "body"] : undefined
+      )
+    );
+  }
+
+  if (observed.reply !== "Overlap") {
+    const operator =
+      observed.reply === "Neither" ? "/*TS1360*/satisfies/*end*/" : "satisfies";
+
+    checks.push(`body ${operator} Reply<typeof client.payments.pay>;`);
+  }
+
+  checks.push("}");
+
+  return checks.join("\n");
+}
+
 describe("OpenAPI 3.2 discriminator hints", () => {
-  it("resolves directional names independently of union validation", async () => {
-    const initial = { input: "None", observed: "None" };
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+  it(
+    "resolves directional names independently of union validation",
+    { timeout: 60_000 },
+    async () => {
+      const initial = { input: "None", observed: "None" };
 
-    for (const [rule, keyword] of Object.entries(rules)) {
-      for (const overrideName of [false, true]) {
-        const api = await generate(keyword, overrideName);
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-        for (const { fields, body } of examples()) {
-          const input = { rule, overrideName, ...fields };
-          const observed = await inspect(api, body);
+      for (const [rule, keyword] of Object.entries(rules)) {
+        for (const overrideName of [false, true]) {
+          const { api, check } = await generate(keyword, overrideName);
 
-          const state = {
-            input: { Some: input },
-            observed: { Some: observed },
-          };
+          const checks = [
+            `
+          type Request = Assert<Equal<Body<typeof client.payments.pay>, api.PaymentInput>>;
+          type Response = Assert<Equal<Reply<typeof client.payments.pay>, api.Payment>>;
+        `,
+          ];
 
-          trace.push(
-            { action: "inspect", args: [input], state },
-            { action: "reset", args: [], state: initial }
-          );
+          for (const { fields, body } of examples()) {
+            const input = { rule, overrideName, ...fields };
+            const observed = await inspect(api, body);
+
+            checks.push(paymentCheck(input, body, observed));
+
+            const state = {
+              input: { Some: input },
+              observed: { Some: observed },
+            };
+
+            trace.push(
+              { action: "inspect", args: [input], state },
+              { action: "reset", args: [], state: initial }
+            );
+          }
+
+          await check(checks.join("\n"));
         }
       }
-    }
 
-    await expect(checkAllTransitions("hints", trace)).resolves.toBe(320);
-  });
+      await expect(checkAllTransitions("hints", trace)).resolves.toBe(320);
+    }
+  );
 });

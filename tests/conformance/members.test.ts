@@ -1,9 +1,10 @@
 import { assert, describe, expect, it } from "vitest";
 import * as z from "zod/mini";
 
+import { call } from "./client.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
-import { transport } from "./transport.ts";
+import { modelTransport } from "./transport.ts";
 
 const targets = [
   ["Simple", "path", "simple", "path"],
@@ -172,9 +173,11 @@ const effects = new Map([
 describe("object parameter members", () => {
   it.each(["3.0.4", "3.1.2"] as const)(
     "checks every pair of member values in OpenAPI %s",
+    { timeout: 60_000 },
     async (version) => {
       const cases = operations(version);
-      const send = await transport(version, cases);
+      const { send, check } = await modelTransport(version, cases);
+      const calls = [];
 
       const trace: Observation[] = [
         { action: "init", args: [], state: initial },
@@ -200,6 +203,18 @@ describe("object parameter members", () => {
             ? observe(index, request, Object.entries(cookies ?? {}))
             : [];
 
+          calls.push(
+            call(
+              `wire.op${index}`,
+              JSON.stringify(args),
+              a === "NullValue" ? [2322, '"a+"'] : undefined,
+              b === "NullValue" ? [2322, '"b"'] : undefined,
+              group === "path" && a === "Missing" && b === "Missing"
+                ? [2322, '"v"']
+                : undefined
+            )
+          );
+
           const state = {
             input: { Some: input },
             hooks: effects.get(hooks),
@@ -215,6 +230,7 @@ describe("object parameter members", () => {
 
       expect(trace).toHaveLength(1 + 2 * 192);
       await expect(checkAllTransitions("members", trace)).resolves.toBe(384);
+      await check(calls.join("\n"));
     }
   );
 });

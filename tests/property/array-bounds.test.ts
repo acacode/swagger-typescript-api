@@ -66,12 +66,12 @@ describe("Generated array bounds (#652)", () => {
       result,
       `
       const values: api.Values = [1];
-      // @ts-expect-error Large bounds must preserve the item type.
-      const invalid: api.Values = ["a"];
+      // Large bounds must preserve the item type.
+      const invalid: api.Values = [/*TS2322*/"a"/*end*/];
       const large: api.Large = ["a", 1, 2];
       const many: api.Many = [1, 2];
-      // @ts-expect-error The prefix starts with a string.
-      const wrong: api.Large = [1, 2];
+      // The prefix starts with a string.
+      const wrong: api.Large = [/*TS2322*/1/*end*/, 2];
       type Closed = Assert<Equal<api.Closed, [string?, number?]>>;
       type Impossible = Assert<Equal<api.Impossible, never>>;
       type Empty = Assert<Equal<api.Empty, []>>;

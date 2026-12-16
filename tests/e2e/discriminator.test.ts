@@ -76,8 +76,8 @@ describe("OpenAPI 3.2 discriminator hints", () => {
         result,
         `
       const hint: "Cat" | "OtherPet" = api.PetSchema.discriminator({});
-      // @ts-expect-error The 3.1 schema has no defaultMapping hint.
-      api.LegacySchema.discriminator({});
+      // The 3.1 schema has no defaultMapping hint.
+      api.LegacySchema./*TS2339*/discriminator/*end*/({});
     `
       )
     ).resolves.toStrictEqual([]);
@@ -151,8 +151,8 @@ describe("OpenAPI 3.2 discriminator hints", () => {
       const output: "Cat" | "OtherPet" = api.PetSchema.discriminator({});
       const cat: api.Pet = { meow: true };
       const other: api.PetInput = { secret: "ok" };
-      // @ts-expect-error An implicit hint is not a proof of Cat.
-      const wrong: "Cat" = api.PetSchema.discriminator({kind: "Cat"});
+      // An implicit hint is not a proof of Cat.
+      const /*TS2322*/wrong/*end*/: "Cat" = api.PetSchema.discriminator({kind: "Cat"});
     `
       )
     ).resolves.toStrictEqual([]);
@@ -285,8 +285,8 @@ components:
         `
       const pet: api.Pet = {};
       const fallback: api.Unknown = { age: 1 };
-      // @ts-expect-error The child still needs its own fields.
-      const incomplete: api.Unknown = pet;
+      // The child still needs its own fields.
+      const /*TS2375*/incomplete/*end*/: api.Unknown = pet;
     `
       )
     ).resolves.toStrictEqual([]);
@@ -470,8 +470,8 @@ components:
         contracts,
         `
       const pet: api.Pet = {};
-      // @ts-expect-error Contracts only expose the type.
-      api.PetSchema.discriminator(pet);
+      // Contracts only expose the type.
+      api./*TS2339*/PetSchema/*end*/.discriminator(pet);
     `
       )
     ).resolves.toStrictEqual([]);

@@ -516,8 +516,8 @@ describe("decoding tagged nested forms", () => {
         result,
         `
       const send:api.ExchangeInput={body:[{which:"a",tags:["a"]},{which:"b",tags:"b"}]};
-      // @ts-expect-error The single tag is a string.
-      const bad:api.ExchangeInput={body:[{which:"b",tags:["a"]}]};
+      // The single tag is a string.
+      const bad:api.ExchangeInput={body:[/*TS2322*/{which:"b",tags:["a"]}/*end*/]};
       declare const result:api.ExchangeResult;
       if(result.body.kind==="decoded"){
         for(const item of result.body.data){

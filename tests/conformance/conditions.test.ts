@@ -3,10 +3,11 @@ import { assert, describe, expect, it } from "vitest";
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { doc, schemaVersions } from "../support.ts";
+import { call } from "./client.ts";
 import { validationIssues, objectUnion } from "./issues.ts";
 import type { Observation } from "./trace.ts";
 import { checkAllTransitions } from "./trace.ts";
-import { parts, transport } from "./transport.ts";
+import { modelTransport, parts, transport } from "./transport.ts";
 
 const multipart = "multipart/form-data";
 const url = "application/x-www-form-urlencoded";
@@ -158,7 +159,8 @@ describe.each(schemaVersions)("Conditional forms in %s", (openapi) => {
       }
     }
 
-    const send = await transport(openapi, accepted);
+    const { send, check } = await modelTransport(openapi, accepted);
+    const calls = [];
 
     const constraint = validationIssues(
       objectUnion({ code: "invalid_value", values: ["no"], path: ["x"] })
@@ -174,9 +176,26 @@ describe.each(schemaVersions)("Conditional forms in %s", (openapi) => {
 
       expect(hooks).toBe(request ? "authorize,fetch" : "");
       record(input, request ? await observe(request) : "Rejected");
+
+      const fixed = input.guard === "Always" || input.guard === "Never";
+
+      if (request || fixed) {
+        calls.push(
+          call(
+            `wire.op${index}`,
+            JSON.stringify({ body }),
+            request ? undefined : [2322, '"x"']
+          )
+        );
+      }
+
+      if (input.probe === "Constraint") {
+        calls.push(call(`wire.op${index}`, '{body: {x: "no"}}'));
+      }
     }
 
     await expect(checkAllTransitions("conditions", trace)).resolves.toBe(120);
+    await check(calls.join("\n"));
   });
 
   it("ignores conflicting field types through references and nested conditions", async () => {
@@ -197,7 +216,13 @@ describe.each(schemaVersions)("Conditional forms in %s", (openapi) => {
       openapi,
       schemas.map((schema) => ({
         requestBody: { required: true, content: { [multipart]: { schema } } },
-      }))
+      })),
+      schemas
+        .flatMap((_, index) => [
+          call(`wire.op${index}`, '{body: {x: "hi"}}'),
+          call(`wire.op${index}`, "{body: {x: 1}}", [2322, "x"]),
+        ])
+        .join("\n")
     );
 
     for (const index of schemas.keys()) {

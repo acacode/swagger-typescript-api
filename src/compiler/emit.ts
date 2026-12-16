@@ -299,6 +299,75 @@ const objectTypeNode = (fields: ts.TypeElement[]) =>
     ? f.createTypeLiteralNode(fields)
     : f.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword);
 
+function objectType(
+  expr: Extract<TypeExpr, { kind: "object" }>,
+  emit: (expr: TypeExpr) => ts.TypeNode
+) {
+  const fields: ts.TypeElement[] = expr.fields.map((field) =>
+    documented(
+      f.createPropertySignature(
+        undefined,
+        key(field.name),
+        field.required ? undefined : optional(),
+        emit(field.type)
+      ),
+      field.docs
+    )
+  );
+
+  // A conditional pattern can introduce arbitrary keys in an object literal.
+  // Keep the structural alternative for interfaces without an index signature.
+  if (expr.conditionalNames === "dynamic") {
+    return f.createIntersectionTypeNode([
+      objectTypeNode(fields),
+      f.createUnionTypeNode([objectTypeNode([]), emit(anyObject)]),
+    ]);
+  }
+
+  for (const name of expr.conditionalNames ?? []) {
+    fields.push(
+      f.createPropertySignature(
+        undefined,
+        key(name),
+        optional(),
+        emit("unknown")
+      )
+    );
+  }
+
+  if (expr.index !== undefined) {
+    const index = f.createParameterDeclaration(
+      undefined,
+      undefined,
+      f.createIdentifier("key"),
+      undefined,
+      f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
+    );
+
+    const signature = f.createIndexSignature(
+      undefined,
+      [index],
+      emit(expr.index)
+    );
+
+    // Optional properties implicitly include undefined for some consumers.
+    // Keep that detail out of the index signature for other keys.
+    if (
+      expr.index !== "unknown" &&
+      expr.fields.some((field) => !field.required)
+    ) {
+      return f.createIntersectionTypeNode([
+        f.createTypeLiteralNode(fields),
+        f.createTypeLiteralNode([signature]),
+      ]);
+    }
+
+    fields.push(signature);
+  }
+
+  return objectTypeNode(fields);
+}
+
 function expressionType(
   expr: TypeExpr,
   names: Map<string, string>,
@@ -365,49 +434,7 @@ function expressionType(
     }
 
     case "object": {
-      const fields: ts.TypeElement[] = expr.fields.map((field) =>
-        documented(
-          f.createPropertySignature(
-            undefined,
-            key(field.name),
-            field.required ? undefined : optional(),
-            emit(field.type)
-          ),
-          field.docs
-        )
-      );
-
-      if (expr.index !== undefined) {
-        const index = f.createParameterDeclaration(
-          undefined,
-          undefined,
-          f.createIdentifier("key"),
-          undefined,
-          f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
-        );
-
-        const signature = f.createIndexSignature(
-          undefined,
-          [index],
-          emit(expr.index)
-        );
-
-        // Optional properties implicitly include undefined for some consumers.
-        // Keep that detail out of the index signature for other keys.
-        if (
-          expr.index !== "unknown" &&
-          expr.fields.some((field) => !field.required)
-        ) {
-          return f.createIntersectionTypeNode([
-            f.createTypeLiteralNode(fields),
-            f.createTypeLiteralNode([signature]),
-          ]);
-        }
-
-        fields.push(signature);
-      }
-
-      return objectTypeNode(fields);
+      return objectType(expr, emit);
     }
 
     default: {

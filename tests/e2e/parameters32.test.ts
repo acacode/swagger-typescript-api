@@ -58,8 +58,8 @@ describe("OpenAPI 3.2 parameters", () => {
       type Query = Assert<Equal<api.SelectInput, {query: string}>>;
       const client = api.createClient({});
       void client.items.select({query: "$.a.b[1:1]"});
-      // @ts-expect-error the parameter name is metadata only
-      void client.items.select({query: {metadata: "x"}});
+      // the parameter name is metadata only
+      void client.items.select({/*TS2322*/query/*end*/: {metadata: "x"}});
     `
       )
     ).resolves.toStrictEqual([]);

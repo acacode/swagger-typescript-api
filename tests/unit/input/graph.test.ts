@@ -61,8 +61,8 @@ describe("document references", () => {
       `
       declare const item: api.First;
       type Field = Assert<Equal<api.First["a/b~c"], unknown>>;
-      // @ts-expect-error The malformed field must be narrowed before use.
-      const text: string = item["a/b~c"];
+      // The malformed field must be narrowed before use.
+      const /*TS2322*/text/*end*/: string = item["a/b~c"];
       `
     );
 

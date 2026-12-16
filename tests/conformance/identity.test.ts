@@ -1,6 +1,3 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { assert, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import * as Sta from "../../src/index.ts";
@@ -11,7 +8,7 @@ import type {
 import openapi32 from "../../vendor/openapi/3.2.json" with { type: "json" };
 import { useJsonSchemaRs, validateBatch } from "../property/jsonschema-rs.ts";
 import { validateBase } from "../property/schema-base.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { checkedModules } from "./client.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 
@@ -186,7 +183,33 @@ type CreateClient = (options: ClientOptions) => {
   jobs: { list(): Promise<{ status: number }> };
 };
 
-async function compile(value: ReturnType<typeof document>) {
+const consumer = `
+  const { jobs } = api.createClient({
+    authorize(context) {
+      const scheme = context.securitySchemes?.["Device"];
+      if (scheme?.type === "oauth2") {
+        type Metadata = Assert<Equal<typeof scheme.oauth2MetadataUrl, string | undefined>>;
+        const device = scheme.flows.deviceAuthorization;
+        // not every OAuth2 scheme offers the device flow
+        /*TS18048*/device/*end*/.tokenUrl;
+        if (device) {
+          type Device = Assert<Equal<typeof device.deviceAuthorizationUrl, string>>;
+          type Token = Assert<Equal<typeof device.tokenUrl, string>>;
+          type Refresh = Assert<Equal<typeof device.refreshUrl, string | undefined>>;
+          // the advertised scopes are read-only
+          /*TS2542*/device.scopes["write"]/*end*/ = "changed";
+        }
+      }
+      return { Device: { headers: { "X-Identity": "Direct" } } };
+    },
+  });
+  jobs.list();
+`;
+
+async function compile(
+  value: ReturnType<typeof document>,
+  check: ReturnType<typeof checkedModules>
+) {
   const result = await Sta.generate({
     source: { kind: "document", baseUri, value },
   });
@@ -196,9 +219,7 @@ async function compile(value: ReturnType<typeof document>) {
   }
 
   assert.isEmpty(result.diagnostics);
-  const directory = await temporaryClientDirectory();
-  await Sta.write(result, { directory });
-  const entry = pathToFileURL(join(directory, "index.ts")).href;
+  const entry = await check(result, consumer);
 
   return await vi.importActual<{ createClient: CreateClient }>(entry);
 }
@@ -296,6 +317,8 @@ describe("OpenAPI 3.2 device authorisation", () => {
         vi.unstubAllGlobals();
       });
 
+      const check = checkedModules();
+
       for (const { reference, requirement, flow, key } of fixtures()) {
         const reads: string[] = [];
         vi.stubGlobal(
@@ -314,7 +337,7 @@ describe("OpenAPI 3.2 device authorisation", () => {
         );
         const value = document(reference, requirement, flow, key);
 
-        const result = await compile(value);
+        const result = await compile(value, check);
 
         for (const tls of [true, false]) {
           const input = { reference, requirement, flow, tls };

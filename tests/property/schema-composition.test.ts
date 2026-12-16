@@ -46,12 +46,12 @@ describe.each(schemaVersions)(
         const output: api.Reversed = data;
         const nested: api.Nested = data;
         const repeated: api.RepeatedInput = data;
-        // @ts-expect-error The containing object type rules out null.
-        const wrong: api.Inline = null;
-        // @ts-expect-error An integer satisfies only the referenced branch.
-        const number: api.ReversedInput = 1;
-        // @ts-expect-error The outer required list applies in the nested allOf.
-        const missing: api.Nested = {};
+        // The containing object type rules out null.
+        const /*TS2322*/wrong/*end*/: api.Inline = null;
+        // An integer satisfies only the referenced branch.
+        const /*TS2322*/number/*end*/: api.ReversedInput = 1;
+        // The outer required list applies in the nested allOf.
+        const /*TS2322*/missing/*end*/: api.Nested = {};
         const original: api.Maybe[] = [1, null, []];
       `
       );

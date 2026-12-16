@@ -1,11 +1,12 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
+import { call } from "./client.ts";
 import type { ValidationCheck } from "./issues.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
-import { transport } from "./transport.ts";
+import { modelTransport } from "./transport.ts";
 
 const media = "application/x-www-form-urlencoded";
 const name = "c+";
@@ -236,12 +237,13 @@ const initial = { input: "None", hooks: "Idle", fields: [] };
 describe("generated URL-encoded request bodies", () => {
   it.each(["3.0.4", "3.1.2"] as const)(
     "checks every field expansion and reset in OpenAPI %s",
+    { timeout: 60_000 },
     async (version) => {
       const cases = samples(version === "3.0.4");
       expect(new Set(rules.map(({ style }) => style)).size).toBe(13);
       expect(rules).toHaveLength(102);
 
-      const send = await transport(
+      const { send, check } = await modelTransport(
         version,
         rules.map((rule) => operation(rule, cases[rule.sample][0]))
       );
@@ -251,6 +253,10 @@ describe("generated URL-encoded request bodies", () => {
       ];
 
       const unknown: string[] = [];
+
+      const calls = [
+        `const converted = {...${JSON.stringify(pair)}, toJSON: () => ({})};`,
+      ];
 
       for (const [index, input] of rules.entries()) {
         const [, value] = cases[input.sample];
@@ -272,6 +278,28 @@ describe("generated URL-encoded request bodies", () => {
         );
 
         const raw = request ? await observe(index, request) : [];
+
+        // Preserve the supplied properties. JSON.stringify would eagerly
+        // call toJSON and hide the difference between input and projection.
+        const converted =
+          input.sample === "Converted" || input.sample === "LostKey";
+
+        const args = converted
+          ? `{body: {"${name}": converted}}`
+          : JSON.stringify({ body });
+
+        const rejection =
+          input.sample === "Missing"
+            ? ([2741, '"body"'] as const)
+            : ([2322, JSON.stringify(name)] as const);
+
+        calls.push(
+          call(
+            `wire.op${index}`,
+            args,
+            request || converted ? undefined : rejection
+          )
+        );
         const tokens = raw.map((field) => fields.get(field));
 
         if (tokens.includes(undefined)) {
@@ -292,6 +320,7 @@ describe("generated URL-encoded request bodies", () => {
 
       expect(unknown).toStrictEqual([]);
       await expect(checkAllTransitions("urlencoded", trace)).resolves.toBe(204);
+      await check(calls.join("\n"));
     }
   );
 });

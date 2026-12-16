@@ -1,13 +1,9 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { expect, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { doc, pets } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc } from "../support.ts";
+import { modelClient } from "./client.ts";
 import type { Observation } from "./trace.ts";
 
 const policies = {
@@ -41,12 +37,13 @@ async function validators(policy: (typeof policies)[keyof typeof policies]) {
   };
 
   const source = doc({ openapi: "3.1.1", components: { schemas } });
-  const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source }), { directory });
+  const { url, check } = await modelClient(source);
 
-  return await vi.importActual<{
+  const module = await vi.importActual<{
     [Name in keyof typeof schemas as `${Name}Schema`]: z.ZodMiniType;
-  }>(pathToFileURL(join(directory, "index.ts")).href);
+  }>(url);
+
+  return { schemas: module, check };
 }
 
 const cells = ["Missing", "Integer", "Text"] as const;
@@ -91,7 +88,7 @@ export async function objectCases() {
   const cases = [];
 
   for (const [additional, policy] of Object.entries(policies)) {
-    const schemas = await validators(policy);
+    const { schemas, check } = await validators(policy);
 
     for (const input of examples()) {
       const entries = Object.entries(input).flatMap(([key, sample]) => {
@@ -104,6 +101,7 @@ export async function objectCases() {
         input: { ...input, additional },
         data: Object.freeze(Object.fromEntries(entries)),
         schemas,
+        check,
       });
     }
   }
@@ -117,7 +115,7 @@ export function observe(
   { input, data, schemas }: Example,
   action: "init" | "parse",
   reused?: Raw
-): Observation {
+) {
   if (reused) {
     for (const key of Object.keys(reused)) {
       Reflect.deleteProperty(reused, key);
@@ -140,5 +138,9 @@ export function observe(
 
   expect(body).toStrictEqual(data);
 
-  return { action, args: action === "init" ? [] : [input], state };
+  return {
+    action,
+    args: action === "init" ? [] : [input],
+    state,
+  } satisfies Observation;
 }

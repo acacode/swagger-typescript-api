@@ -109,8 +109,8 @@ describe("Disjunctions in typed containers", () => {
       const valid${name}: api.${name}Input = {
         body: [{ which: "a", tags: ["x"] }, { which: "b", tags: "y" }],
       };
-      // @ts-expect-error The single tag is a string.
-      const wrong${name}: api.${name}Input = { body: [{ which: "b", tags: ["x"] }] };
+      // The single tag is a string.
+      const wrong${name}: api.${name}Input = { body: [/*TS2322*/{ which: "b", tags: ["x"] }/*end*/] };
       declare const result${name}: api.${name}Result;
       if (result${name}.body.kind === "decoded") {
         for (const item of result${name}.body.data) {
@@ -193,26 +193,26 @@ describe.each(schemaVersions)("OpenAPI %s container projection", (openapi) => {
         mixed.tags satisfies string[] | undefined;
       }
       const accepted: api.Mixed[] = [null, [1], ["a"], { which: "b", tags: "b" }];
-      // @ts-expect-error A single branch must accept the entire array.
-      const invalid: api.Mixed = [1, "a"];
+      // A single branch must accept the entire array.
+      const /*TS2322*/invalid/*end*/: api.Mixed = [1, "a"];
       const list: api.Lists = [1, 2];
-      // @ts-expect-error Unknown array items must not leak through a push overload.
-      list.push("a");
-      // @ts-expect-error An object constraint applies to every branch.
-      const wrong: api.Records = 1;
+      // Unknown array items must not leak through a push overload.
+      list.push(/*TS2345*/"a"/*end*/);
+      // An object constraint applies to every branch.
+      const /*TS2322*/wrong/*end*/: api.Records = 1;
       const raw: api.Untyped[] = [1, false, null, "a", [], { which: "a" }];
       const free: api.Implicit[] = [0, false, null, ""];
       declare const tree: api.Tree;
       if (tree.which === "a") tree.child satisfies api.Tree | undefined;
-      // @ts-expect-error A numeric length cannot bypass the item constraints.
-      const bypass: api.Sized = [1, "a"];
+      // A numeric length cannot bypass the item constraints.
+      const /*TS2322*/bypass/*end*/: api.Sized = [1, "a"];
       declare const input: api.DirectionalInput, output: api.Directional;
       input.secret satisfies string;
       output.id satisfies string;
       if (input.which === "a") input.tags satisfies string[] | undefined;
       if (output.which === "b") output.tags satisfies string | undefined;
-      // @ts-expect-error Read-only IDs cannot replace the required input secret.
-      const missing: api.DirectionalInput = { which: "a", id: "id" };
+      // Read-only IDs cannot replace the required input secret.
+      const missing: api.DirectionalInput = { which: "a", /*TS2322*/id/*end*/: "id" };
     `
     );
 
@@ -239,12 +239,12 @@ describe.each(schemaVersions)("OpenAPI %s container projection", (openapi) => {
       const array: api.ChildrenArray = "public";
       const tree: api.Tree = { which: "a", child: { which: "b" } };
       const list: api.Nested = [["x"]];
-      // @ts-expect-error All items must match the same branch.
-      const bad: api.Nested = [["x"], "y"];
-      // @ts-expect-error The object projection is private.
-      type NotExported = api.ImplicitObject;
-      // @ts-expect-error A private projection does not add a validator.
-      const privateValidator = api.ImplicitObjectSchema;
+      // All items must match the same branch.
+      const /*TS2322*/bad/*end*/: api.Nested = [["x"], "y"];
+      // The object projection is private.
+      type NotExported = api./*TS2694*/ImplicitObject/*end*/;
+      // A private projection does not add a validator.
+      type PrivateValidator = (typeof api)[/*TS2339*/"ImplicitObjectSchema"/*end*/];
     `
       );
 

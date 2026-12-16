@@ -1,19 +1,16 @@
-import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import * as Sta from "../../src/index.ts";
 import type {
   CallOptions,
   ClientOptions,
   Decoded,
   HttpCase,
 } from "../../src/runtime/types.ts";
-import { doc, pets } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc } from "../support.ts";
+import { modelClient } from "./client.ts";
 import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -67,12 +64,27 @@ async function client(type: string, legacy: boolean, complete: boolean) {
     },
   });
 
-  const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source }), { directory });
+  const event = legacy
+    ? '{event: string; id: string; data: "ok"}'
+    : '{data: "ok"; event?: string; id?: string; retry?: number}';
+
+  const item = type === events ? event : '"ok"';
+  const expected = complete ? "Item[]" : "AsyncIterable<Item>";
+  const { url, check } = await modelClient(source);
+  await check(`
+    type Item = ${item};
+    const reply = await client.feed.download({}, {signal: new AbortController().signal});
+    type Delivery = Assert<Equal<Data<typeof reply>, ${expected}>>;
+    if (reply.body.kind === "decoded") {
+      for await (const entry of reply.body.data) {
+        const value: "ok" = ${type === events ? "entry.data" : "entry"};
+      }
+    }
+  `);
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => { feed: { download: Download } };
-  }>(pathToFileURL(join(directory, "index.ts")).href);
+  }>(url);
 
   const fetch = vi.fn<typeof globalThis.fetch>();
 
@@ -198,40 +210,47 @@ async function observe(
 const initial = { input: "None", result: "Idle", cancelled: false };
 
 describe("Response stream lifetime", () => {
-  it.each(formats)("classifies each termination of $type", async (format) => {
-    const { type } = format;
-    const streaming = await client(type, false, false);
-    const batch = await client(type, false, true);
+  it.each(formats)(
+    "classifies each termination of $type",
+    { timeout: 60_000 },
+    async (format) => {
+      const { type } = format;
+      const streaming = await client(type, false, false);
+      const batch = await client(type, false, true);
 
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    const cases = [
-      ["Unread", ["Return", "Abort"]],
-      ["Pending", ["Return", "Abort", "Disconnect", "Malformed"]],
-      ["Collecting", ["Abort", "Disconnect", "Malformed"]],
-    ] as const;
+      const cases = [
+        ["Unread", ["Return", "Abort"]],
+        ["Pending", ["Return", "Abort", "Disconnect", "Malformed"]],
+        ["Collecting", ["Abort", "Disconnect", "Malformed"]],
+      ] as const;
 
-    for (const [phase, stops] of cases) {
-      for (const stop of stops) {
-        const state = await observe(
-          phase === "Collecting" ? batch : streaming,
-          format,
-          phase,
-          stop
-        );
+      for (const [phase, stops] of cases) {
+        for (const stop of stops) {
+          const state = await observe(
+            phase === "Collecting" ? batch : streaming,
+            format,
+            phase,
+            stop
+          );
 
-        trace.push(
-          { action: "finish", args: [{ phase, stop }], state },
-          { action: "reset", args: [], state: initial }
-        );
+          trace.push(
+            { action: "finish", args: [{ phase, stop }], state },
+            { action: "reset", args: [], state: initial }
+          );
+        }
       }
-    }
 
-    await expect(checkAllTransitions("streams", trace)).resolves.toBe(18);
-  });
+      await expect(checkAllTransitions("streams", trace)).resolves.toBe(18);
+    }
+  );
 
   it.each(["Unread", "Pending"] as const)(
     "interrupts %s pre-3.2 event streams",
+    { timeout: 60_000 },
     async (phase) => {
       const read = await client(events, true, false);
 

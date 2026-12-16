@@ -142,8 +142,8 @@ describe("Generated object key validation", () => {
       type Remaining = Assert<Equal<api.Extra[string], boolean>>;
       type Overlap = Assert<Equal<api.Counters["countPositive"], bigint>>;
       const nested: api.Nested = { child: { child1: {} } };
-      // @ts-expect-error A nested value must be another object.
-      const wrong: api.Nested = { child: 1 };
+      // A nested value must be another object.
+      const wrong: api.Nested = { /*TS2322*/child/*end*/: 1 };
       `
     );
 

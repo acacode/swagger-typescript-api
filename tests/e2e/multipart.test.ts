@@ -771,8 +771,8 @@ describe("OpenAPI multipart representations", () => {
         result,
         `
       const value:api.SubmitInput["body"]={count:0,enabled:false,ids:[1],meta:{id:1n},file:new Blob()};
-      // @ts-expect-error An untyped part in a 3.1 multipart form carries raw bytes.
-      const invalid:api.SubmitInput["body"]={...value,file:"text"};
+      // An untyped part in a 3.1 multipart form carries raw bytes.
+      const invalid:api.SubmitInput["body"]={...value,/*TS2322*/file/*end*/:"text"};
       const client=api.createClient();
       const reply=await client.files.submit({body:value});
       if(reply.match==="200" && reply.body.kind==="decoded"){
@@ -965,10 +965,10 @@ describe("OpenAPI multipart representations", () => {
         result,
         `
       const body:api.SubmitInput["body"]={bin:[new Blob()],ids:[42],extra:[new Blob()]};
-      // @ts-expect-error A matching raw pattern requires Blob elements.
-      const badPattern:api.SubmitInput["body"]={...body,bin:["x"]};
-      // @ts-expect-error The remaining fields also carry raw bytes.
-      const badRest:api.SubmitInput["body"]={...body,extra:[1]};
+      // A matching raw pattern requires Blob elements.
+      const badPattern:api.SubmitInput["body"]={...body,bin:[/*TS2322*/"x"/*end*/]};
+      // The remaining fields also carry raw bytes.
+      const badRest:api.SubmitInput["body"]={...body,extra:[/*TS2322*/1/*end*/]};
       const reply=await api.createClient().files.submit({body});
       if(reply.match==="200" && reply.body.kind==="decoded"){
         const files:Blob[]=reply.body.data.bin;

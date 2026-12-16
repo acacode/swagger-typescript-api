@@ -79,7 +79,7 @@ If your API uses [cookie parameters](/requests#authenticate-requests), provide `
 - Pass a non-empty array for a required style-encoded list. Choose JSON content if a parameter must preserve an empty array, `null` or nested objects.
 - For operations with overlapping media ranges, keep `contentType` as a literal so TypeScript can check the body against the most specific declaration.
 - For [`int64` integers](/types#why-int64-uses-bigint), change values such as `42` to `42n`. Plain integers and `int32` still use `number`. Keep dates and timestamps as strings.
-- Pass [named multipart fields](/requests#upload-files) as an object and [ordered parts](/requests#send-ordered-parts) as an array. Move files out of nested JSON objects and declare a separate file field or file array. Omit optional text values with `undefined`.
+- Pass [named multipart fields](/requests#upload-files) as an object and [ordered parts](/requests#send-ordered-parts) as an array. Move files out of nested JSON objects and declare a separate file field or file array. Omit optional text values with `undefined`. For an optional repeated part, omit the field when the list is empty.
 - Install the optional [multipart response parser](/responses#read-multipart-responses) if your API declares typed multipart responses.
 - Read [server-sent events](/responses#read-server-sent-events) with `for await` and handle errors during iteration.
 

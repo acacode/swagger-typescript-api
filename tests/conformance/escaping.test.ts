@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import { schemaVersions } from "../support.ts";
+import { call } from "./client.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { transport } from "./transport.ts";
@@ -180,6 +181,42 @@ async function observe(request: Request, left: string, right: string) {
   return { path, query, form };
 }
 
+function requestInput(version: string, x: string) {
+  const fields = {
+    [plain]: x,
+    ...(version !== "2.0" && { [link]: x }),
+    tail: "!",
+  };
+
+  return {
+    path: version === "3.2.1" ? { x, copy: x } : { x },
+    query: fields,
+    body: fields,
+  };
+}
+
+function consumer(version: string) {
+  const input = requestInput(version, "%2B");
+  const encoded = { [encodeURIComponent(plain)]: "x" };
+
+  return [
+    call("wire.op0", JSON.stringify(input)),
+    call(
+      "wire.op0",
+      JSON.stringify({ ...input, path: { x: "x" } }),
+      version === "3.2.1" ? [2741, '"path"'] : undefined
+    ),
+    call("wire.op0", JSON.stringify({ ...input, query: encoded }), [
+      2353,
+      JSON.stringify(encodeURIComponent(plain)),
+    ]),
+    call("wire.op0", JSON.stringify({ ...input, body: encoded }), [
+      2353,
+      JSON.stringify(encodeURIComponent(plain)),
+    ]),
+  ].join("\n");
+}
+
 describe.each(schemaVersions)("URI escaping with %s", (modern) => {
   const initial = { input: "None", path: [], query: [], form: [] };
 
@@ -190,17 +227,16 @@ describe.each(schemaVersions)("URI escaping with %s", (modern) => {
 
     for (const version of ["2.0", "3.0.4", modern] as const) {
       const legacy = version === "2.0";
-      const send = await transport(version, [operation(version)]);
+
+      const send = await transport(
+        version,
+        [operation(version)],
+        consumer(version)
+      );
 
       for (const { first, left, second, right } of cases) {
         const x = left + right;
-        const fields = { [plain]: x, ...(!legacy && { [link]: x }), tail: "!" };
-
-        const { request, hooks } = await send(0, {
-          path: version === "3.2.1" ? { x, copy: x } : { x },
-          query: fields,
-          body: fields,
-        });
+        const { request, hooks } = await send(0, requestInput(version, x));
 
         assert.strictEqual(hooks, "authorize,fetch");
         assert.isDefined(request, x);

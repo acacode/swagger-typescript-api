@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
 import { schemaVersions } from "../support.ts";
+import { formCall } from "./client.ts";
 import type { ValidationCheck } from "./issues.ts";
 import {
   validationIssues,
@@ -12,7 +13,7 @@ import {
 } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
-import { parts, transport } from "./transport.ts";
+import { modelTransport, parts } from "./transport.ts";
 
 const text = { type: "string" };
 
@@ -69,13 +70,16 @@ const rules = ["One", "Any", "All", "Active", "Inactive"] as const;
 
 type Rule = (typeof rules)[number];
 
+const conditionalRule = (rule: Rule) =>
+  rule === "Active" || rule === "Inactive";
+
 const branch = (key: "then" | "else", schema: Raw) => ({ [key]: schema });
 const keywords = { One: "oneOf", Any: "anyOf", All: "allOf" };
 
 function operation(rule: Rule, base: Raw, upper: Raw, lower: Raw) {
   const first = { properties: { x: upper } };
   const second = { properties: { x: { ...base, ...lower } } };
-  const conditional = rule === "Active" || rule === "Inactive";
+  const conditional = conditionalRule(rule);
 
   const application = conditional
     ? {
@@ -104,6 +108,7 @@ function examples(explicit: boolean) {
         explicit,
         expected: "type" in base ? base.type : "Blob",
         rule,
+        condition: conditionalRule(rule) ? { flag: rule === "Active" } : {},
         samples,
         operation: operation(
           rule,
@@ -233,10 +238,13 @@ const initial = { input: "None", auth: false, sent: false, parts: [] };
 describe.each(schemaVersions)("Multipart constraints in %s", (openapi) => {
   it.each(["explicit", "inherited"])(
     "checks %s field types across form branches before authorisation",
+    { timeout: 60_000 },
     async (mode) => {
       const cases = examples(mode === "explicit");
 
-      const send = await transport(
+      const calls = [];
+
+      const { send, check } = await modelTransport(
         openapi,
         cases.map((entry) => entry.operation)
       );
@@ -246,32 +254,35 @@ describe.each(schemaVersions)("Multipart constraints in %s", (openapi) => {
       ];
 
       for (const [index, entry] of cases.entries()) {
-        const { kind, rule, samples } = entry;
+        const { kind, rule, samples, condition } = entry;
 
         for (const [sample, x] of Object.entries(samples)) {
           const input = { rule, kind, sample };
+          const body = { x, ...condition };
 
-          const body =
-            rule === "Active" || rule === "Inactive"
-              ? { x, flag: rule === "Active" }
-              : { x };
-
-          const check = inspect(entry, sample);
+          const failure = inspect(entry, sample);
 
           const { hooks, request } = await send(
             index,
             { body },
-            check ? "Invalid request body" : undefined,
-            check
+            failure ? "Invalid request body" : undefined,
+            failure
           );
 
           assert.strictEqual(
             hooks,
-            check ? "" : "authorize,fetch",
+            failure ? "" : "authorize,fetch",
             JSON.stringify(input)
           );
 
           const actual = request ? await parts(request) : [];
+
+          // Check shape separately from the overlapping size constraints.
+          if (request || sample === "Wrong") {
+            calls.push(
+              formCall(index, body, request ? undefined : [2322, '["x"]'])
+            );
+          }
 
           const state = {
             input: { Some: input },
@@ -289,6 +300,7 @@ describe.each(schemaVersions)("Multipart constraints in %s", (openapi) => {
 
       expect(trace).toHaveLength(161);
       await expect(checkAllTransitions("overlays", trace)).resolves.toBe(160);
+      await check(calls.join("\n"));
     }
   );
 });

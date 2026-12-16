@@ -182,8 +182,8 @@ describe("OpenAPI 3.2 sequential media", () => {
           result,
           `
     const body: api.ExchangeInput = {body: [{name:"cat",token:"auth"}]};
-    // @ts-expect-error The write-only token is required in requests.
-    const invalid: api.ExchangeInput = {body: [{name:"cat"}]};
+    // The write-only token is required in requests.
+    const invalid: api.ExchangeInput = {body: [/*TS2741*/{name:"cat"}/*end*/]};
     declare const reply: api.ExchangeResult;
     if (reply.body.kind === "decoded") {
       for await (const record of reply.body.data) {
@@ -206,8 +206,8 @@ describe("OpenAPI 3.2 sequential media", () => {
           complete,
           `
     const body: api.ExchangeInput = {body:[1,2]};
-    // @ts-expect-error Per-item schema forbids strings.
-    const invalid: api.ExchangeInput = {body:[1,"2"]};
+    // Per-item schema forbids strings.
+    const invalid: api.ExchangeInput = {body:[1,/*TS2322*/"2"/*end*/]};
     declare const reply: api.ExchangeResult;
     if (reply.body.kind === "decoded") {
       const items: number[] = reply.body.data;
@@ -269,8 +269,8 @@ describe("OpenAPI 3.2 sequential media", () => {
         result,
         `
         const input: api.ExchangeInput = { body: [1, "two"] };
-        // @ts-expect-error The item constraints exclude other integers.
-        const invalid: api.ExchangeInput = { body: [2] };
+        // The item constraints exclude other integers.
+        const invalid: api.ExchangeInput = { body: [/*TS2322*/2/*end*/] };
         declare const result: api.ExchangeResult;
         if (result.body.kind === "decoded") {
           const values: (1 | "two")[] = result.body.data;
@@ -327,8 +327,8 @@ describe("OpenAPI 3.2 sequential media", () => {
           result,
           `
         const input: api.ExchangeInput = { body: [1n] };
-        // @ts-expect-error The integer is represented by a bigint.
-        const invalid: api.ExchangeInput = { body: [1] };
+        // The integer is represented by a bigint.
+        const invalid: api.ExchangeInput = { body: [/*TS2322*/1/*end*/] };
         declare const result: api.ExchangeResult;
         if (result.body.kind === "decoded") {
           const values: bigint[] = result.body.data;
@@ -364,8 +364,8 @@ describe("OpenAPI 3.2 sequential media", () => {
         result,
         `
       const input: api.ExchangeInput = { body: [{ id: 1n }] };
-      // @ts-expect-error The conversion preserves the literal constraint.
-      const invalid: api.ExchangeInput = { body: [{ id: 2n }] };
+      // The conversion preserves the literal constraint.
+      const invalid: api.ExchangeInput = { body: [{ /*TS2322*/id/*end*/: 2n }] };
       declare const reply: api.ExchangeResult;
       if (reply.body.kind === "decoded") {
         type Id = Assert<Equal<typeof reply.body.data[number]["id"], 1n>>;
@@ -396,8 +396,8 @@ describe("OpenAPI 3.2 sequential media", () => {
         result,
         `
         const input: api.ExchangeInput = { body: [1n, 2] };
-        // @ts-expect-error Only the first slot has an int64 format.
-        const invalid: api.ExchangeInput = { body: [1n, 2n] };
+        // Only the first slot has an int64 format.
+        const invalid: api.ExchangeInput = { body: [1n, /*TS2322*/2n/*end*/] };
         declare const result: api.ExchangeResult;
         if (result.body.kind === "decoded") {
           const values: [bigint, number] = result.body.data;
@@ -459,8 +459,8 @@ describe("OpenAPI 3.2 sequential media", () => {
       result,
       `
       ${inputs}
-      // @ts-expect-error The standalone item schema has no int64 projection.
-      const invalid: api.ExchangeInput = { contentType: "application/jsonl", body: [1n] };
+      // The standalone item schema has no int64 projection.
+      const /*TS2322*/invalid/*end*/: api.ExchangeInput = { contentType: "application/jsonl", body: [1n] };
       declare const reply: api.ExchangeResult;
       if (reply.body.kind === "decoded" && reply.body.contentType === "application/jsonl") {
         const values: AsyncIterable<number> = reply.body.data;
@@ -790,8 +790,8 @@ describe("OpenAPI 3.2 sequential media", () => {
         result,
         `
         const input: api.ExchangeInput = { body: [{id:"x", data:"one"}] };
-        // @ts-expect-error This schema requires an explicit id for each input record.
-        const invalid: api.ExchangeInput = { body: [{id:"x", data:"one"}, {data:"two"}] };
+        // This schema requires an explicit id for each input record.
+        const invalid: api.ExchangeInput = { body: [{id:"x", data:"one"}, /*TS2322*/{data:"two"}/*end*/] };
         declare const reply: api.ExchangeResult;
         if (reply.body.kind === "decoded") {
           for (const event of reply.body.data) {
@@ -1149,8 +1149,8 @@ describe("OpenAPI 3.2 sequential media", () => {
         result,
         `
       const input: api.ExchangeInput = { body: [{ data: "ok", retry: 1n }] };
-      // @ts-expect-error This schema projects the delay to bigint.
-      const bad: api.ExchangeInput = { body: [{ data: "ok", retry: 1 }] };
+      // This schema projects the delay to bigint.
+      const bad: api.ExchangeInput = { body: [{ data: "ok", /*TS2322*/retry/*end*/: 1 }] };
       declare const reply: api.ExchangeResult;
       if (reply.body.kind === "decoded") {
         for await (const event of reply.body.data) {
@@ -1199,20 +1199,20 @@ describe("OpenAPI 3.2 sequential media", () => {
           result,
           `
         const input: api.ExchangeInput = { body: [{data:"hi"}] };
-        // @ts-expect-error Only an int64 schema projects retry to bigint.
-        const delay: api.ExchangeInput = { body: [{data:"hi", retry: 1n}] };
-        // @ts-expect-error Event data stays a string.
-        const invalid: api.ExchangeInput = { body: [{data:42}] };
+        // Only an int64 schema projects retry to bigint.
+        const delay: api.ExchangeInput = { body: [{data:"hi", /*TS2322*/retry/*end*/: 1n}] };
+        // Event data stays a string.
+        const invalid: api.ExchangeInput = { body: [{/*TS2322*/data/*end*/:42}] };
         declare const reply: api.ExchangeResult;
         if (reply.body.kind === "decoded") {
           for await (const event of reply.body.data) {
             const data: string = event.data;
             const name: string | undefined = event.event;
             const id: string | undefined = event.id;
-            // @ts-expect-error Event names are optional without a required field.
-            const requiredName: string = event.event;
-            // @ts-expect-error The stream may never set an ID.
-            const requiredId: string = event.id;
+            // Event names are optional without a required field.
+            const /*TS2322*/requiredName/*end*/: string = event.event;
+            // The stream may never set an ID.
+            const /*TS2322*/requiredId/*end*/: string = event.id;
             const retry: number | undefined = event.retry;
           }
         }

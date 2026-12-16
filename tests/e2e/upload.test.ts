@@ -37,8 +37,8 @@ describe("Upload contracts", () => {
         result,
         `
       const body:api.FilesIngestInput["body"]={file:"file",pdf:"pdf",image:"image",archive:"archive",vendorBinary:"data",plainText:"a",jsonText:"{}",xmlText:"<a/>",yamlText:"a:",formUrlEncoded:"a=b"};
-      // @ts-expect-error contentMediaType does not turn a string into a file.
-      const invalid:api.FilesIngestInput["body"]={file:new Blob()};
+      // contentMediaType does not turn a string into a file.
+      const invalid:api.FilesIngestInput["body"]={/*TS2322*/file/*end*/:new Blob()};
     `
       )
     ).resolves.toStrictEqual([]);
@@ -111,10 +111,10 @@ describe("Upload contracts", () => {
         `
       const multi:api.UploadInput={contentType:"multipart/form-data",body:{files:[new Blob()],text:"aGk=",legacy:"text",metadata:{encoded:"aGk="}}};
       const json:api.UploadInput={contentType:"application/json",body:{files:["aGk="],text:"aGk="}};
-      // @ts-expect-error Raw MIME parts require Blob values.
-      const invalid:api.UploadInput={contentType:"multipart/form-data",body:{files:["text"]}};
-      // @ts-expect-error Encoded strings in JSON parts stay strings.
-      const nested:api.UploadInput={contentType:"multipart/form-data",body:{files:[],metadata:{encoded:new Blob()}}};
+      // Raw MIME parts require Blob values.
+      const /*TS2322*/invalid/*end*/:api.UploadInput={contentType:"multipart/form-data",body:{files:["text"]}};
+      // Encoded strings in JSON parts stay strings.
+      const nested:api.UploadInput={contentType:"multipart/form-data",body:{files:[new Blob()],metadata:{/*TS2322*/encoded/*end*/:new Blob()}}};
     `
       )
     ).resolves.toStrictEqual([]);

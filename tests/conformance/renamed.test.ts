@@ -2,6 +2,7 @@ import type { MultipartPart } from "@remix-run/multipart-parser";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { formCall } from "./client.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -168,7 +169,23 @@ async function capture(
 
   const send = await transport(
     version,
-    rows.map(({ operation }) => operation)
+    rows.map(({ operation }) => operation),
+    rows
+      .flatMap(({ body, name }, index) => {
+        const value = body[name];
+        assert.isDefined(value);
+
+        return [
+          formCall(index, body),
+          formCall(index, { [target]: value }),
+          formCall(index, { [name]: 42 }, [2322, `[${JSON.stringify(name)}]`]),
+          formCall(index, { [target]: 42 }, [
+            2322,
+            `[${JSON.stringify(target)}]`,
+          ]),
+        ];
+      })
+      .join("\n")
   );
 
   const trace: Observation[] = [{ action: "init", args: [], state: initial }];

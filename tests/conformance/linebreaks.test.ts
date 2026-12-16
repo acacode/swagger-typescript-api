@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { formCall } from "./client.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 import { parts, transport } from "./transport.ts";
@@ -197,7 +198,24 @@ describe("Form field line breaks", () => {
     "validates supplied, captured and transmitted values in %s (styled = %s)",
     async (version, styled) => {
       const cases = operations(version, styled);
-      const send = await transport(version, cases);
+
+      const send = await transport(
+        version,
+        cases,
+        cases
+          .flatMap(({ target }, index) => {
+            const x = field(target, samples.Cr, samples.Four);
+
+            const wrong =
+              x instanceof File || Array.isArray(x) ? samples.Lf : new Blob();
+
+            return [
+              formCall(index, { x }),
+              formCall(index, { x: wrong }, [2322, '["x"]']),
+            ];
+          })
+          .join("\n")
+      );
 
       const trace: Observation[] = [
         { action: "init", args: [], state: initial },

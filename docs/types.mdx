@@ -4,7 +4,7 @@ sidebarTitle: "Type mappings"
 description: "Choose values for generated models and see how the Fetch client preserves 64-bit integers, dates and binary data."
 ---
 
-The Fetch client and [standalone contracts](/cli#choose-the-output) use the same TypeScript types. For JSON fields, read `type` and `format` together.
+The Fetch client and [standalone contracts](/cli#choose-the-output) share the same schema types. A client method can narrow its input to values that the [request encoding](/requests#send-a-body) can represent. For JSON fields, read `type` and `format` together.
 
 | OpenAPI type | Format | TypeScript | Example value |
 | --- | --- | --- | --- |

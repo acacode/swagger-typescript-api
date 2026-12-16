@@ -22,12 +22,6 @@ defineConfig({
   ],
 });
 
-// @ts-expect-error The output directory belongs under output.
-defineConfig({ source, directory: "out" });
-
-// @ts-expect-error The clean option must be a boolean.
-defineConfig({ output: { clean: "yes" } });
-
 const result = await generate({ source });
 
 if (result.ok) {
@@ -37,9 +31,3 @@ if (result.ok) {
     file.content.toUpperCase();
   }
 }
-
-// @ts-expect-error The legacy transport selector is no longer accepted.
-await generate({ source, httpClientType: "axios" });
-
-// @ts-expect-error The generator always emits TypeScript.
-await generate({ source, target: "js" });

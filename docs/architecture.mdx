@@ -79,7 +79,7 @@ For a Fetch client, the compiler also records each expression that needs validat
 
 Zod Mini can enforce constraints that TypeScript cannot express. For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `string`. The generator reports a `SCHEMA_APPROXIMATION` warning at that field. Both `PetSchema` and the client now reject an empty name.
 
-When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. A field required by one alternative stays optional in alternatives that do not require it. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
+When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. A literal `if: true` or `if: false` selects a branch during translation. When the condition depends on the input, the compiler records names introduced by possible branches so a caller can supply them. Only the validator decides which properties were evaluated for `unevaluatedProperties`. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
 
 The compiler also considers the direction and [media type](/types#dates-and-files) of each use. Suppose a new `POST /pets` operation uses `Pet` for both its request and response. If you mark the required `id` field as `readOnly`, the compiler generates `id?: never` in `PetInput`. This prevents passing a saved `Pet` with an ID as input, even through a variable. The input validator rejects the ID before the request reaches Fetch. The response type `Pet` still requires it.
 
@@ -87,7 +87,7 @@ The compiler also considers the direction and [media type](/types#dates-and-file
 
 The emitter in `src/emit/operations.ts` derives the input type, result type, and `OperationDescriptor` from the same operation. The descriptor is an object that the generated method passes to the runtime. It holds the HTTP method, path, security requirements, and rules for parameters, request bodies, and responses.
 
-The emitter and Fetch runtime share the encoding decisions in `src/runtime/representations.ts`. The operation type applies the selected encoding to the schema type at each use. A required query list expanded with the `form` style needs at least one item. A JSON parameter can carry an empty list if the schema allows it. Standalone contracts keep the original schema types.
+The emitter and Fetch runtime share the encoding decisions in `src/runtime/representations.ts`. The operation type applies the selected encoding to the schema type at each use. A required query list expanded with the `form` style needs at least one item. A JSON parameter can carry an empty list if the schema allows it. Named form inputs apply the [encoding of each field](/requests#send-a-body) to distinguish one JSON value from repeated values. Standalone contracts keep the original schema types.
 
 For each required parameter that a style expands, `compiler.allowsObject` checks whether the schema permits an object. If it does, the emitter reserves a name such as `Supplied0` or `Supplied1` before `bindTypes` names the models. The generated method and its input type share these type parameters. This lets `StyledParameter` check each dictionary independently and reject an empty literal at the call site. The runtime checks the actual fields before authorisation.
 
@@ -140,7 +140,7 @@ A network failure rejects the call because there is no HTTP response to inspect.
 
 ## How the project checks the design
 
-The Spock model in `spec/exchange.spock` specifies the order of validation, authorisation, and Fetch. For example, an out-of-range [`int64` value](/types#why-int64-uses-bigint) must stop the request before authorisation. The test in `tests/conformance/exchange.test.ts` records calls made by a generated client and compares them with the model.
+The Spock model in `spec/exchange.spock` specifies the order of validation, authorisation, and Fetch. For example, an out-of-range [`int64` value](/types#why-int64-uses-bigint) must stop the request before authorisation. The test in `tests/conformance/exchange.test.ts` records calls made by a generated client and compares them with the model. It also compiles a TypeScript caller against the same generated files to check that the method accepts a `bigint` and rejects a `number`.
 
 The test in `tests/e2e/projection-contract.test.ts` compiles and runs a caller against several equivalent descriptions of the same operation. It checks the generated TypeScript and Zod schemas, the bytes sent by Fetch and the value decoded from an independently constructed response. This catches cases where a client accepts an ID as a `bigint` but sends the wrong digits.
 

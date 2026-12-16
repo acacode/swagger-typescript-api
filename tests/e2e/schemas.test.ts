@@ -28,8 +28,8 @@ describe("public Zod Mini schemas (#658)", () => {
       interface Row { name: string; extra: boolean }
       declare const row: Row;
       const item: api.RecordValue = row;
-      // @ts-expect-error Only objects satisfy the explicit type.
-      const scalar: api.RecordValue = "no";
+      // Only objects satisfy the explicit type.
+      const /*TS2322*/scalar/*end*/: api.RecordValue = "no";
     `
     );
 
@@ -360,12 +360,12 @@ describe("public Zod Mini schemas (#658)", () => {
       type Parameter = Assert<Equal<api.ParameterDescriptor1, "parameter">>;
       type Multipart = Assert<Equal<api.MultipartDescriptor1, "multipart">>;
       type Operation = Assert<Equal<api.OperationDescriptor1, "operation">>;
-      // @ts-expect-error ParameterDescriptor is internal to the runtime.
-      type InternalParameter = api.ParameterDescriptor;
-      // @ts-expect-error MultipartDescriptor is internal to the runtime.
-      type InternalMultipart = api.MultipartDescriptor;
-      // @ts-expect-error OperationDescriptor is internal to the runtime.
-      type InternalOperation = api.OperationDescriptor;
+      // ParameterDescriptor is internal to the runtime.
+      type InternalParameter = api./*TS2724*/ParameterDescriptor/*end*/;
+      // MultipartDescriptor is internal to the runtime.
+      type InternalMultipart = api./*TS2724*/MultipartDescriptor/*end*/;
+      // OperationDescriptor is internal to the runtime.
+      type InternalOperation = api./*TS2724*/OperationDescriptor/*end*/;
     `
     );
 

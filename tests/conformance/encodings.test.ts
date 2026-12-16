@@ -5,6 +5,7 @@ import type { JsonValue, Raw } from "../../src/ir.ts";
 import v30 from "../../vendor/openapi/3.0.json" with { type: "json" };
 import v31 from "../../vendor/openapi/3.1.json" with { type: "json" };
 import { doc } from "../support.ts";
+import { call, checkedModules } from "./client.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
 
@@ -133,7 +134,71 @@ const pointers = new Map([
   ["/schema/properties/v/items/oneOf/1", "ItemAlternative"],
 ]);
 
+// The same logical values apply when 3.0 ignores multipart styles and
+// when 3.1 uses the Encoding Object to choose the representation.
+function examples(valid: string[], rejectsBoolean: number | null = 2322) {
+  return { valid, rejectsBoolean };
+}
+
+const textValues = examples(['"aGk="']);
+
+// A boolean has no properties in common with an all-optional record.
+const entries = examples(['{ key: "hi" }'], 2559);
+const lists = examples(['["hi"]']);
+const files = examples(["new Blob()"]);
+const alternatives = examples([...textValues.valid, ...entries.valid]);
+
+const values = new Map(
+  Object.entries({
+    Extension: textValues,
+    TypeHeader: textValues,
+    PartHeader: textValues,
+    DeepDefault: entries,
+    DeepFalse: entries,
+    DeepArray: lists,
+    DeepReference: entries,
+    PipeScalar: textValues,
+    PipeExploded: lists,
+    SpaceExploded: entries,
+    ListForm: textValues,
+    ListCompact: lists,
+    ListForbid: textValues,
+    Utf8: textValues,
+    Byte: textValues,
+    Base64: textValues,
+    FileList: files,
+    FileRange: files,
+    StyledFile: files,
+    NestedJson: examples(['[["hi"]]']),
+    NullJson: examples(["null"]),
+    Conditional: examples(lists.valid, null),
+    JsonChoice: alternatives,
+    JsonItems: examples(['["hi", 42]']),
+    JsonStyled: alternatives,
+  })
+);
+
+function consumer(sample: string) {
+  const example = values.get(sample);
+  assert.isDefined(example, sample);
+  const { valid, rejectsBoolean } = example;
+  const method = "files.submit";
+  const checks = valid.map((value) => call(method, `{body: {v: ${value}}}`));
+
+  if (rejectsBoolean !== null) {
+    const invalid = call(method, "{body: {v: false}}", [rejectsBoolean, "v"]);
+    checks.push(`${invalid} // ${sample}`);
+  }
+
+  return [
+    "const client = api.createClient();",
+    ...checks,
+    call(method, "{}", [2741, "{}"]),
+  ].join("\n");
+}
+
 async function observe(
+  check: ReturnType<typeof checkedModules>,
   openapi: string,
   media: string,
   entry: JsonValue,
@@ -165,6 +230,8 @@ async function observe(
   );
 
   if (result.ok) {
+    await check(result, consumer(sample));
+
     return "Generated";
   }
 
@@ -204,27 +271,35 @@ describe("OpenAPI request Encoding Objects", () => {
     }
   });
 
-  it("checks generation and exact diagnostic locations for both forms", async () => {
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+  it(
+    "checks generation and exact diagnostic locations for both forms",
+    { timeout: 60_000 },
+    async () => {
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    for (const [dialect, openapi] of Object.entries(dialects)) {
-      for (const [form, media] of Object.entries(forms)) {
-        const cases = samples(dialect === "V31", form === "Multipart");
+      const check = checkedModules();
 
-        for (const [sample, entry] of Object.entries(cases)) {
-          const input = { dialect, form, sample };
-          const outcome = await observe(openapi, media, entry, sample);
-          const state = { input: { Some: input }, outcome };
+      for (const [dialect, openapi] of Object.entries(dialects)) {
+        for (const [form, media] of Object.entries(forms)) {
+          const cases = samples(dialect === "V31", form === "Multipart");
 
-          trace.push(
-            { action: "run", args: [input], state },
-            { action: "reset", args: [], state: initial }
-          );
+          for (const [sample, entry] of Object.entries(cases)) {
+            const input = { dialect, form, sample };
+            const outcome = await observe(check, openapi, media, entry, sample);
+            const state = { input: { Some: input }, outcome };
+
+            trace.push(
+              { action: "run", args: [input], state },
+              { action: "reset", args: [], state: initial }
+            );
+          }
         }
       }
-    }
 
-    expect(trace).toHaveLength(305);
-    await expect(checkAllTransitions("encodings", trace)).resolves.toBe(304);
-  });
+      expect(trace).toHaveLength(305);
+      await expect(checkAllTransitions("encodings", trace)).resolves.toBe(304);
+    }
+  );
 });

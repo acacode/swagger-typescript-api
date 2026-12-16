@@ -551,10 +551,10 @@ describe("Signed int64 wire values (#687)", () => {
       if (reply.match === "200" && reply.body.kind === "decoded") {
         reply.body.data.ids satisfies bigint[];
       }
-      // @ts-expect-error int64 parameters require bigint
-      save({ path: { id: 1 }, body: { ids: [] } });
-      // @ts-expect-error int64 arrays require bigint
-      save({ path: { id: 1n }, body: { ids: [2] } });
+      // int64 parameters require bigint
+      save({ path: { /*TS2322*/id/*end*/: 1 }, body: { ids: [] } });
+      // int64 arrays require bigint
+      save({ path: { id: 1n }, body: { ids: [/*TS2322*/2/*end*/] } });
     `
     );
 

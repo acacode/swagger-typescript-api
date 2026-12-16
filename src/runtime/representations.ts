@@ -17,7 +17,16 @@ export function bodyEncoding(type: string) {
   return isJsonMediaType(mime) ? "json" : "text";
 }
 
-export function styleEncoding(style: string | undefined) {
+export function styleEncoding(
+  style: string | undefined,
+  itemStyles?: readonly string[]
+) {
+  // Swagger collections declare a separator for each nested Items Object.
+  // OpenAPI's spaceDelimited and pipeDelimited styles require flat members.
+  if (itemStyles?.[0] !== undefined) {
+    return "style";
+  }
+
   if (style === "deepObject") {
     return "deepObject";
   }
@@ -40,7 +49,7 @@ export function parameterEncoding(parameter: ParameterDescriptor) {
 
   return parameter.textContent === true
     ? "text"
-    : styleEncoding(parameter.style);
+    : styleEncoding(parameter.style, parameter.itemStyles);
 }
 
 type TextScalar = string | number | boolean | bigint;
@@ -51,13 +60,6 @@ type TextScalar = string | number | boolean | bigint;
 export type TextValue<T, Extra = never> = unknown extends T
   ? TextScalar | Extra
   : Extract<T, TextScalar | Extra>;
-
-/** @public */
-export type FormQuery<T> = unknown extends T
-  ? Record<string, T>
-  : T extends TextScalar | readonly unknown[]
-    ? never
-    : Extract<T, object>;
 
 type ParameterStyleKind = ReturnType<typeof styleEncoding>;
 
@@ -145,6 +147,69 @@ export type StyledParameter<
   : Mandatory extends true
     ? RequiredParameter<StyleValue<T, Style>, Supplied>
     : StyleValue<T, Style>;
+
+type ExpandedField<T> = T extends readonly unknown[] ? NonEmptyItems<T> : T;
+
+type FieldItems<T> = T extends readonly unknown[]
+  ? ParameterMembers<T, "style">
+  : T;
+
+// A supplied repeated part must produce at least one part. JSON can
+// represent a null item, but the field itself still has to be an array.
+type NamedPartValue<T, Encoding> = Encoding extends "part"
+  ? Exclude<T, null>
+  : Encoding extends "parts" | "jsonParts"
+    ? ExpandedField<
+        Exclude<Encoding extends "jsonParts" ? T : FieldItems<T>, null>
+      >
+    : T;
+
+// A JSON field can carry [] and null. Per-item JSON still expands [].
+type UrlFieldValue<
+  T,
+  Encoding,
+  Mandatory extends boolean,
+> = Encoding extends "json"
+  ? T
+  : Mandatory extends true
+    ? ExpandedField<
+        Encoding extends "jsonItems" ? T : Exclude<FieldItems<T>, null>
+      >
+    : Encoding extends "jsonItems"
+      ? T
+      : FieldItems<T>;
+
+type FormValue<
+  T,
+  Encoding,
+  Mandatory extends boolean,
+  Kind,
+> = Encoding extends ParameterStyleKind
+  ? StyledParameter<
+      Kind extends "multipart" ? Exclude<T, null> : T,
+      Mandatory,
+      Encoding
+    >
+  : Kind extends "multipart"
+    ? NamedPartValue<T, Encoding>
+    : UrlFieldValue<T, Encoding, Mandatory>;
+
+/** @public */
+export type FormFields<T, Encodings = unknown, Kind = "url"> = {
+  [K in keyof T]: FormValue<
+    T[K],
+    K extends keyof Encodings ? Encodings[K] : unknown,
+    Partial<Pick<T, K>> extends Pick<T, K> ? false : true,
+    Kind
+  >;
+};
+
+/** @public */
+export type FormQuery<T> = unknown extends T
+  ? Record<string, T>
+  : T extends TextScalar | readonly unknown[]
+    ? never
+    : Extract<T, object>;
 
 // For literal content types, match the first declaration in specificity
 // order. The default string parameter keeps an ordinary discriminated union

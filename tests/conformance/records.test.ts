@@ -1,10 +1,6 @@
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-
 import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
-import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type {
   CallOptions,
@@ -12,9 +8,8 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/types.ts";
-import { consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
-import { temporaryClientDirectory } from "../temporary.ts";
+import { doc } from "../support.ts";
+import { call, modelClient } from "./client.ts";
 import { validationIssues } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -380,13 +375,60 @@ const initial = {
   cancelled: false,
 };
 
+function consumer() {
+  const checks = [];
+
+  for (const { media, mode, operationId } of operations()) {
+    const method = `feed.${operationId}`;
+    const single = mode === "Items";
+    const item = media === "Events" ? "EventEntry" : "Entry";
+    const pair = `[${item}, ${item}]`;
+    const input = single ? `${item}[]` : pair;
+    const output = single ? `AsyncIterable<${item}>` : pair;
+    checks.push(
+      `type Input${operationId} = Assert<Equal<Body<typeof client.${method}>, ${input}>>;`,
+      `type Output${operationId} = Assert<Equal<Reply<typeof client.${method}>, ${output}>>;`,
+      call(method, '{body: [{data: "a"}, {data: "猫"}]}'),
+      call(
+        method,
+        '{body: [{data: "a"}]}',
+        single ? undefined : [2322, "body"]
+      ),
+      call(method, '{body: [{data: "a"}, {/*TS2322*/data/*end*/: 2}]}')
+    );
+  }
+
+  return `
+    type Entry = {data: string};
+    type EventEntry = Entry & {event?: string; id?: string; retry?: number};
+    ${checks.join("\n")}
+    const batch: api.ReadBothEventsResult = await client.feed.readBothEvents({
+      body: [{data: "first", retry: 1}, {data: "second", id: "k"}],
+    });
+    if (batch.body.kind === "decoded") {
+      const items: Entry[] = batch.body.data;
+      // Complete sequences are not async iterators.
+      batch.body.data[/*TS7015*/Symbol.asyncIterator/*end*/]();
+    }
+    const stream: api.ReadItemsEventsResult = await client.feed.readItemsEvents({body: []});
+    if (stream.body.kind === "decoded") {
+      // A first item is not synchronously indexable.
+      /*TS7053*/stream.body.data[0]/*end*/;
+      for await (const event of stream.body.data) {
+        const id: string | undefined = event.id;
+        const text: string = event.data;
+      }
+    }
+  `;
+}
+
 async function client() {
-  const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source: api() }), { directory });
+  const { url, check } = await modelClient(api());
+  await check(consumer());
 
   const { createClient } = await vi.importActual<{
     createClient: CreateClient;
-  }>(pathToFileURL(join(directory, "index.ts")).href);
+  }>(url);
 
   let response: Response;
   const hooks: string[] = [];
@@ -467,33 +509,6 @@ describe("OpenAPI 3.2.1 sequential records", () => {
     await expect(
       send(0, { body: [first, last] }, "Invalid request body item 1", emptyData)
     ).resolves.toStrictEqual({ hooks: "" });
-  });
-
-  it("preserves both item and array types for parsed events", async () => {
-    const result = await pets({ source: api() });
-
-    await expect(
-      consumerDiagnostics(
-        result,
-        `
-    declare const batch: api.ReadBothEventsResult;
-    if (batch.body.kind === "decoded") {
-      const items: { data: string }[] = batch.body.data;
-      // @ts-expect-error Complete sequences are not async iterators.
-      batch.body.data[Symbol.asyncIterator]();
-    }
-    declare const stream: api.ReadItemsEventsResult;
-    if (stream.body.kind === "decoded") {
-      // @ts-expect-error A first item is not synchronously indexable.
-      stream.body.data[0];
-      for await (const event of stream.body.data) {
-        const id: string | undefined = event.id;
-        const text: string = event.data;
-      }
-    }
-  `
-      )
-    ).resolves.toStrictEqual([]);
   });
 
   it.each([false, true])(

@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
 import { schemaVersions } from "../support.ts";
+import { call, formCall } from "./client.ts";
 import {
   validationIssues,
   invalidType,
@@ -11,7 +12,7 @@ import {
 } from "./issues.ts";
 import { checkAllTransitions, traceKey } from "./trace.ts";
 import type { Observation } from "./trace.ts";
-import { parts, transport } from "./transport.ts";
+import { modelTransport, parts, transport } from "./transport.ts";
 
 const integer = { type: "integer" };
 const array = { type: "array", items: integer };
@@ -90,6 +91,18 @@ function cases() {
   );
 }
 
+function* submissions(guard: string) {
+  for (const active of [false, true]) {
+    for (const [value, x] of Object.entries(values)) {
+      const body = active
+        ? { flag: true, x }
+        : { x, ...(guard === "Flag" && { flag: false }) };
+
+      yield { active, value, body };
+    }
+  }
+}
+
 function inspect(active: boolean, choice: boolean, fallback: string) {
   if (!active) {
     const type = fallback === "ObjectValue" ? "object" : "Blob";
@@ -154,23 +167,29 @@ function observe({ name, bytes: data, headers, filename }: MultipartPart) {
 const initial = { input: "None", auth: false, sent: false, parts: [] };
 
 describe.each(schemaVersions)("Multipart defaults in %s", (openapi) => {
-  it("observes evaluated properties, fallbacks and the order of repeated parts", async () => {
-    const operations = cases();
-    expect(operations).toHaveLength(30);
-    const covered = new Set<string>();
-    const send = await transport(openapi, operations);
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+  it(
+    "observes evaluated properties, fallbacks and the order of repeated parts",
+    { timeout: 60_000 },
+    async () => {
+      const operations = cases();
+      expect(operations).toHaveLength(30);
+      const covered = new Set<string>();
+      const { send, check } = await modelTransport(openapi, operations);
+      const calls = [];
 
-    for (const [index, op] of operations.entries()) {
-      const { guard, fallback, choice } = op;
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-      for (const active of [false, true]) {
-        for (const [value, x] of Object.entries(values)) {
+      for (const [index, op] of operations.entries()) {
+        const { guard, fallback, choice } = op;
+        const method = `wire.op${index}`;
+        calls.push(
+          call(method, '{body:{flag: "yes", x:[1, 2]}}', [2322, "flag"])
+        );
+
+        for (const { active, value, body } of submissions(guard)) {
           const input = { guard, active, fallback, value };
-
-          const body = active
-            ? { flag: true, x }
-            : { x, ...(guard === "Flag" && { flag: false }) };
 
           const reason =
             !active && fallback === "Omitted" ? noRepresentation : invalidBody;
@@ -185,6 +204,12 @@ describe.each(schemaVersions)("Multipart defaults in %s", (openapi) => {
           covered.add(traceKey([op.requestBody, active, value]));
           const fields = request ? await parts(request) : [];
 
+          // A conditional fallback may admit a different x for the same key.
+          // Every accepted branch must remain expressible by a caller.
+          if (request) {
+            calls.push(formCall(index, body));
+          }
+
           const state = {
             input: { Some: input },
             auth: hooks === "authorize,fetch",
@@ -198,12 +223,13 @@ describe.each(schemaVersions)("Multipart defaults in %s", (openapi) => {
           );
         }
       }
-    }
 
-    // Several declarations share one model transition.
-    expect(covered.size).toBe(300);
-    await expect(checkAllTransitions("branches", trace)).resolves.toBe(120);
-  });
+      // Several declarations share one model transition.
+      expect(covered.size).toBe(300);
+      await expect(checkAllTransitions("branches", trace)).resolves.toBe(120);
+      await check(calls.join("\n"));
+    }
+  );
 
   it("keeps explicit encodings and applies overrides only to evaluated values", async () => {
     const enabled = { properties: { flag: { const: true } } };

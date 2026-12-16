@@ -15,6 +15,7 @@ import * as Sta from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { contents, doc, petApi, pets, success } from "../support.ts";
 import { temporaryDirectory } from "../temporary.ts";
+import { javascript } from "./javascript.ts";
 
 const files = (...paths: string[]): Sta.Success => ({
   ok: true,
@@ -97,10 +98,10 @@ describe("Public API", () => {
       `
       const client = api.createClient();
       const reply: Promise<api.PersistResult> = client.public.persist({path:{id:"pet"}});
-      // @ts-expect-error The scalar plugin changes the integer ID to an external type.
-      client.public.persist({path:{id:1}});
-      // @ts-expect-error The first plugin removed the other methods.
-      client.pets.listPets();
+      // The scalar plugin changes the integer ID to an external type.
+      client.public.persist({path:{/*TS2322*/id/*end*/:1}});
+      // The first plugin removed the other methods.
+      client./*TS2339*/pets/*end*/.listPets();
     `,
       'declare module "@app/ids" { export type Pet = string; }'
     );
@@ -250,8 +251,7 @@ describe("Public API", () => {
         plugins: [{ name: "broken", ...plugin }],
       };
 
-      // @ts-expect-error Exercise invalid plugins supplied by JavaScript callers.
-      const result = await Sta.generate(config);
+      const result = await javascript.generate(config);
       expect(result).toMatchObject({ ok: false });
       expect(result).not.toHaveProperty("files");
       expect(result.diagnostics.at(-1)?.message).toContain("broken");
@@ -280,8 +280,11 @@ describe("Public API", () => {
       "Invalid emitExtra hook on plugin example",
     ],
   ])("explains invalid options %j", async (changes, message) => {
-    // @ts-expect-error Exercise invalid options supplied by JavaScript callers.
-    const result = await Sta.generate({ source: doc(petApi), ...changes });
+    const result = await javascript.generate({
+      source: doc(petApi),
+      ...changes,
+    });
+
     expect(result.ok).toBeFalsy();
     expect(result.diagnostics[0]?.code).toBe("INVALID_OPTION");
     expect(result.diagnostics[0]?.message).toContain(message);
@@ -307,8 +310,7 @@ describe("Public API", () => {
       { ...files("Api.ts"), ok: "false" },
       { ...files("Api.ts"), files: [{ path: "Api.ts", content: 0 }] },
     ]) {
-      // @ts-expect-error Invalid input from a JavaScript caller.
-      await expect(Sta.write(invalid, { directory })).rejects.toThrow(
+      await expect(javascript.write(invalid, { directory })).rejects.toThrow(
         "Expected a successful generation"
       );
     }

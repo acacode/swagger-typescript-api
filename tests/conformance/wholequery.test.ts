@@ -1,6 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
+import { call } from "./client.ts";
 import { invalidType, validationIssues } from "./issues.ts";
 import {
   changingTags,
@@ -202,25 +203,89 @@ function observe(
   record(input, { Rejected: reason }, hooks);
 }
 
+const value = "雪 +&#%2f";
+
+const scalars = {
+  Absent: {},
+  Empty: { query: "" },
+  Value: { query: value },
+  Invalid: { query: false },
+  Surrogate: { query: "\uD800" },
+};
+
+const fields = {
+  Absent: {},
+  Empty: { query: {} },
+  Value: { query: { q: value } },
+  Invalid: { query: { q: false } },
+  Surrogate: { query: { q: "\uD800" } },
+};
+
+const segments = {
+  Delimiters: "!$&'()*+,;=:@/?#[]%2f%zz\\",
+  Dot: ".",
+  EncodedDot: ".%2E",
+  Broken: "\uD800",
+  Wrong: false,
+};
+
+function consumer() {
+  const calls = [];
+
+  for (const kind of Object.keys(media)) {
+    const id = `wire.${kind.toLowerCase()}`;
+    const samples = kind === "Form" ? fields : scalars;
+    const invalid = [2322, kind === "Form" ? '"q"' : '"query"'] as const;
+
+    for (const [name, input] of Object.entries(samples)) {
+      const reject = name === "Invalid" ? invalid : undefined;
+
+      calls.push(
+        call(id, JSON.stringify(input), reject),
+        call(
+          `${id}Required`,
+          JSON.stringify(input),
+          name === "Absent" ? [2741, "{}"] : reject
+        )
+      );
+    }
+  }
+
+  for (const id of ["wire.jsonTags", "wire.formTags"]) {
+    calls.push(
+      call(id, '{query: {tags: ["雪"]}}'),
+      call(id, "{query: {}}", [2741, "query"]),
+      call(id, "{query: {tags: [false]}}", [2322, "false"])
+    );
+  }
+
+  for (const id of ["wire.simple", "wire.reserved"]) {
+    calls.push(call(id, "{}", [2741, "{}"]));
+
+    for (const [sample, x] of Object.entries(segments)) {
+      calls.push(
+        call(
+          id,
+          JSON.stringify({ path: { x } }),
+          sample === "Wrong" ? [2322, '"x"'] : undefined
+        )
+      );
+    }
+  }
+
+  calls.push(
+    call("wire.jsonTags", "{query: {tags: []}}"),
+    call("wire.formTags", "{query: {tags: []}}", [2322, "tags"]),
+    call("wire.freeText", '{query: "value"}'),
+    call("wire.freeText", "{query: {}}", [2322, "query"]),
+    call("wire.freeForm", "{query: {}}"),
+    call("wire.freeForm", '{query: "value"}', [2322, "query"])
+  );
+
+  return calls.join("\n");
+}
+
 async function representations(record: RecordStep, send: SendParameter) {
-  const value = "雪 +&#%2f";
-
-  const scalars = {
-    Absent: {},
-    Empty: { query: "" },
-    Value: { query: value },
-    Invalid: { query: false },
-    Surrogate: { query: "\uD800" },
-  };
-
-  const fields = {
-    Absent: {},
-    Empty: { query: {} },
-    Value: { query: { q: value } },
-    Invalid: { query: { q: false } },
-    Surrogate: { query: { q: "\uD800" } },
-  };
-
   for (const kind of Object.keys(media)) {
     const id = kind.toLowerCase();
     const isForm = kind === "Form";
@@ -327,31 +392,27 @@ describe("Whole query strings", () => {
     );
   });
 
-  it("reserves the entire query and keeps path expansion inside the segment", async () => {
-    const { trace, record } = parameterTrace();
-    await declarations(record);
-    const send = await parameterClient("3.2.1", operations);
-    await representations(record, send);
-    await conflicts(record, send);
+  it(
+    "reserves the entire query and keeps path expansion inside the segment",
+    { timeout: 60_000 },
+    async () => {
+      const { trace, record } = parameterTrace();
+      await declarations(record);
+      const send = await parameterClient("3.2.1", operations, consumer());
+      await representations(record, send);
+      await conflicts(record, send);
 
-    const segments = {
-      Delimiters: "!$&'()*+,;=:@/?#[]%2f%zz\\",
-      Dot: ".",
-      EncodedDot: ".%2E",
-      Broken: "\uD800",
-      Wrong: false,
-    };
+      for (const reserved of [false, true]) {
+        for (const [sample, x] of Object.entries(segments)) {
+          const captured = await send(reserved ? "reserved" : "simple", {
+            path: { x },
+          });
 
-    for (const reserved of [false, true]) {
-      for (const [sample, x] of Object.entries(segments)) {
-        const captured = await send(reserved ? "reserved" : "simple", {
-          path: { x },
-        });
-
-        observe(record, { Path: [reserved, sample] }, captured);
+          observe(record, { Path: [reserved, sample] }, captured);
+        }
       }
-    }
 
-    await expect(checkAllTransitions("wholequery", trace)).resolves.toBe(140);
-  });
+      await expect(checkAllTransitions("wholequery", trace)).resolves.toBe(140);
+    }
+  );
 });

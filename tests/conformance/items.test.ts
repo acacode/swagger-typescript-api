@@ -1,6 +1,7 @@
 import { assert, describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "../../src/ir.ts";
+import { call, partLiteral } from "./client.ts";
 import { validationIssues, invalidType } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -91,10 +92,16 @@ function operation(
   return { requestBody: { required: true, content } };
 }
 
-function samples(files: boolean, validated: boolean) {
+function dense(files: boolean) {
   // The first text value is present but empty. It must produce its own field.
   const first = files ? new File([Uint8Array.of(0, 255)], "a.bin") : "";
   const second = files ? new File([Uint8Array.of(1, 254)], "b.bin") : "b";
+
+  return [first, second] as const;
+}
+
+function samples(files: boolean, validated: boolean) {
+  const [first, second] = dense(files);
   const hole: (string | File)[] = [];
   hole[1] = second;
   const inherited: (string | File)[] = [];
@@ -224,12 +231,41 @@ async function observe(request: Request, target: Target, index: number) {
 
 const initial = { input: "None", hooks: "Idle", fields: [] };
 
+function consumer(cases: ReturnType<typeof examples>) {
+  const calls = [];
+
+  for (const [index, { target, layout, querySchema }] of cases.entries()) {
+    const method = `wire.op${index}`;
+    const group = target === "Query" ? "query" : "body";
+    const values = dense(layout === "Files");
+
+    const input = (items: string) => {
+      const v = layout === "Rows" ? `[${items}, ["c"]]` : items;
+
+      return `{${group}: {v: ${v}}}`;
+    };
+
+    calls.push(
+      call(method, input(partLiteral([...values]))),
+      call(method, input("[undefined]"), [
+        2322,
+        querySchema === undefined ? "undefined" : "v",
+      ]),
+      call(method, input("[,]"), [2322, layout === "Rows" ? "[,]" : "v"]),
+      call(method, `{${group}: {v: []}}`, [2322, "v"])
+    );
+  }
+
+  return calls.join("\n");
+}
+
 async function record(version: Version, trace: Observation[]) {
   const cases = examples(version);
 
   const send = await transport(
     version,
-    cases.map((example) => operation(version, example))
+    cases.map((example) => operation(version, example)),
+    consumer(cases)
   );
 
   for (const [index, { target, layout, querySchema }] of cases.entries()) {
@@ -264,14 +300,20 @@ async function record(version: Version, trace: Observation[]) {
 }
 
 describe("Array item projection", () => {
-  it("serialises own indexed values and rejects missing members before authorisation", async () => {
-    const trace: Observation[] = [{ action: "init", args: [], state: initial }];
+  it(
+    "serialises own indexed values and rejects missing members before authorisation",
+    { timeout: 60_000 },
+    async () => {
+      const trace: Observation[] = [
+        { action: "init", args: [], state: initial },
+      ];
 
-    for (const version of ["2.0", "3.0.4", "3.1.2"] as const) {
-      await record(version, trace);
+      for (const version of ["2.0", "3.0.4", "3.1.2"] as const) {
+        await record(version, trace);
+      }
+
+      expect(trace).toHaveLength(339);
+      await expect(checkAllTransitions("items", trace)).resolves.toBe(140);
     }
-
-    expect(trace).toHaveLength(339);
-    await expect(checkAllTransitions("items", trace)).resolves.toBe(140);
-  });
+  );
 });

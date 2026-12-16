@@ -428,12 +428,12 @@ describe("Request representations", () => {
       const pet: api.Pet = { name: "Tama" };
       const json: api.SubmitInput = { contentType: "application/json", body: pet };
       const xml: api.SubmitInput = { contentType: "text/xml; charset=utf-8", body: "<pet/>" };
-      // @ts-expect-error No XML object serialiser.
-      const invalid: api.SubmitInput = { contentType: "application/xml", body: pet };
-      // @ts-expect-error A mixed schema still requires an encodable XML value.
-      const mixed: api.SubmitInput = { contentType: "text/xml; charset=utf-8", body: pet };
-      // @ts-expect-error XML suffixes use the same codec.
-      const array: api.SubmitInput = { contentType: "application/pets+xml", body: [pet] };
+      // No XML object serialiser.
+      const /*TS2322*/invalid/*end*/: api.SubmitInput = { contentType: "application/xml", body: pet };
+      // A mixed schema still requires an encodable XML value.
+      const /*TS2322*/mixed/*end*/: api.SubmitInput = { contentType: "text/xml; charset=utf-8", body: pet };
+      // XML suffixes use the same codec.
+      const array: api.SubmitInput = { contentType: "application/pets+xml", /*TS2322*/body/*end*/: [pet] };
       type Decoded = Extract<api.SubmitResult["body"], { kind: "decoded" }>;
       type Reply<M> = Extract<Decoded, {contentType: M}>["data"];
       type Json = Assert<Equal<Reply<"application/json">, api.Pet>>;

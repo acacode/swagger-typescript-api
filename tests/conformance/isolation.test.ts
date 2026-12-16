@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
 import { schemaVersions } from "../support.ts";
+import { call } from "./client.ts";
 import type { ValidationCheck } from "./issues.ts";
 import { validationIssues, invalidType, objectUnion } from "./issues.ts";
 import { checkAllTransitions } from "./trace.ts";
@@ -147,6 +148,41 @@ const cases = [
 ];
 
 const expectedTypes = { Raw: "Blob", Text: "string", List: "array" };
+
+function consumer(order: readonly Target[], context: Context) {
+  const calls = [];
+  const values = { Raw: "new Blob()", Text: '"hi"', List: "[1, 2]" };
+
+  const guarded =
+    context === "guarded by if" || context === "guarded by dependentSchemas";
+
+  for (const [index, target] of order.entries()) {
+    const method = `wire.op${index}`;
+    calls.push(call(method, "{body: {}}", [2741, "body"]));
+
+    for (const [kind, value] of Object.entries(values)) {
+      const valid = target === "Choice" ? kind !== "List" : target === kind;
+
+      // A value-dependent branch is resolved by the validator.
+      if (!valid && (guarded || target === "Choice")) {
+        continue;
+      }
+
+      calls.push(
+        call(
+          method,
+          `{body: {x: ${value}}}`,
+          valid
+            ? undefined
+            : [target === "Raw" && kind === "List" ? 2740 : 2322, "x"]
+        )
+      );
+    }
+  }
+
+  return calls.join("\n");
+}
+
 const limitIssue = { code: "custom" as const, path: ["x"] };
 
 function inspect(
@@ -284,21 +320,33 @@ async function exchange(
 describe.each(schemaVersions)("Multipart isolation in %s", (openapi) => {
   it.each(contexts)(
     "keeps each field limit local to its operation (%s)",
+    { timeout: 60_000 },
     async (context) => {
       const order =
         context === "references first" ? targets.toReversed() : targets;
 
-      const together = await transport(openapi, [
-        ...order.map((target) => form(target, context)),
-        unrelated,
-      ]);
+      const extra = `wire.op${order.length}`;
+
+      const together = await transport(
+        openapi,
+        [...order.map((target) => form(target, context)), unrelated],
+        [
+          consumer(order, context),
+          call(extra, "{body: {id: 1n}}"),
+          call(extra, "{body: {id: 1}}", [2322, "id"]),
+        ].join("\n")
+      );
 
       const trace: Observation[] = [
         { action: "init", args: [], state: initial },
       ];
 
       for (const [index, target] of order.entries()) {
-        const alone = await transport(openapi, [form(target, "inline")]);
+        const alone = await transport(
+          openapi,
+          [form(target, "inline")],
+          context === "inline" ? consumer([target], "inline") : undefined
+        );
 
         for (const { value, body } of cases) {
           const input = {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { consumerDiagnostics } from "../consumer.ts";
+import { compileExample, consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
@@ -77,12 +77,12 @@ describe("schema depth", () => {
         result,
         `
           type Leaf = Assert<Equal<api.Rows${'["x"]'.repeat(509)}, number>>;
-          // @ts-expect-error Identical input and output graphs have only one public type.
-          type Redundant = api.RowsInput;
+          // Identical input and output graphs have only one public type.
+          type Redundant = api./*TS2694*/RowsInput/*end*/;
           const input: api.DirectoryInput${person} = { secret: "password" };
           const output: api.Directory${person} = { id: 1 };
-          // @ts-expect-error The write-only field is required on input.
-          const missing: api.DirectoryInput${person} = output;
+          // The write-only field is required on input.
+          const /*TS2322*/missing/*end*/: api.DirectoryInput${person} = output;
         `
       );
 
@@ -175,8 +175,8 @@ describe("schema depth", () => {
         `
       const nullable: api.Nullable = { x: null };
       const untyped: api.Unspecified = { x: true };
-      // @ts-expect-error This dictionary requires an object or null.
-      const wrong: api.Nullable = { x: true };
+      // This dictionary requires an object or null.
+      const wrong: api.Nullable = { /*TS2322*/x/*end*/: true };
     `
       );
 
@@ -240,6 +240,13 @@ describe("schema depth", () => {
 
     const directory = await temporaryClientDirectory();
     await Sta.write(await pets({ source: sourceOf(schemas) }), { directory });
+    await compileExample(
+      directory,
+      `
+      type Then = Assert<Equal<api.Conditional, number>>;
+      type Else = Assert<Equal<api.Selected["id"], bigint>>;
+    `
+    );
 
     const { stdout } = await runExample(
       directory,
@@ -288,8 +295,8 @@ describe("schema depth", () => {
           const first: api.Link0 = 1;
           const middle: api.Link4000 = first;
           const last: api.Link8000 = middle;
-          // @ts-expect-error An alias retains the leaf type.
-          const bad: api.Link0 = "1";
+          // An alias retains the leaf type.
+          const /*TS2322*/bad/*end*/: api.Link0 = "1";
           const value: number = api.Link0Schema.parse(last);
         `
       );
@@ -423,10 +430,10 @@ describe("schema depth", () => {
       `
         const request: api.Link0Input = { secret: "s", child: { secret: "t" } };
         const reply: api.Link0 = { id: 1, child: { id: 2 } };
-        // @ts-expect-error An input alias must still require the write-only property.
-        const missing: api.Link6Input = reply;
-        // @ts-expect-error The read-only property is still required on output.
-        const invalid: api.Link6 = request;
+        // An input alias must still require the write-only property.
+        const /*TS2375*/missing/*end*/: api.Link6Input = reply;
+        // The read-only property is still required on output.
+        const /*TS2375*/invalid/*end*/: api.Link6 = request;
       `
     );
 

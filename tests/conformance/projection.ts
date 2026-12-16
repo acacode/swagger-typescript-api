@@ -97,7 +97,9 @@ const generated = z.object({
   ),
 });
 
-async function generate() {
+type Check = (directory: string) => Promise<void>;
+
+async function generate(check?: Check) {
   const directory = await mkdtemp(join(tmpdir(), "sta-projection-"));
 
   try {
@@ -108,6 +110,7 @@ async function generate() {
     );
     await writeFile(join(directory, "api.json"), JSON.stringify(api));
     await runCli(directory, "generate", "-p", "api.json");
+    await check?.(join(directory, "generated"));
     const url = pathToFileURL(join(directory, "generated/index.ts")).href;
 
     return generated.parse(await import(url)).createClient;
@@ -254,8 +257,8 @@ function observer(createClient: CreateClient) {
   };
 }
 
-export async function projection() {
-  const createClient = await generate();
+export async function projection(check?: Check) {
+  const createClient = await generate(check);
 
   return () => observer(createClient);
 }
