@@ -5,11 +5,11 @@ description: Check JSON Schema validation, OpenAPI parameters, multipart message
 
 # Client conformance
 
-Last checked against `3ac623816ab3173a1e5832d868c856766f87e824`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
+Last checked against `53d5d9f074669bba3206f02559affe5da1579e27`. Start at the repository root. Inspect changes since that commit, including uncommitted work and new files.
 
 ```sh
 git status --short
-git diff 3ac623816ab3173a1e5832d868c856766f87e824 -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
+git diff 53d5d9f074669bba3206f02559affe5da1579e27 -- src spec tests package.json bun.lock tsconfig.json knip.config.ts mise.toml .github/workflows/main.yml .gitmodules vendor/openapi vendor/json-schema vendor/json-schema-test-suite vendor/spock verification
 ```
 
 ## Find the relevant property
@@ -32,7 +32,7 @@ Use the [model inventory](../../../tests/README.md#check-conformance) for input 
 | `hints` | `discriminatorHint` in `src/compiler/discriminator.ts` and `discriminatorHelper` in `src/compiler/validators.ts` | A mapping changes validation, or the wrong target wins for a missing or unknown tag. |
 | `wholequery`, `cookies` | `checkQueryLocations` in `src/dialects/parameters.ts` and `wholeQuery` in `src/runtime/request.ts` and `cookiePair` and `applyCookies` in `src/runtime/parameters.ts` | A whole query collides with a query parameter, an empty query loses its delimiter or the hook changes cookie quotes and order. |
 | `records`, `streams` | `TypeTranslator.sequence` in `src/compiler/translate.ts`, `mediaEntry` in `src/dialects/content.ts`, `ParsedEvent` in `src/runtime/types.ts`, `encodeEvent` in `src/runtime/request.ts`, `eventParser` in `src/runtime/media.ts` and `recordParser`, `parseNdjson`, `recordStream` and `decodeSequence` in `src/runtime/response.ts` | Splitting bytes changes a record. An event inherits the wrong ID, an incomplete item passes or a failed stream stays locked. |
-| `named`, `ordered` | `sharedScope` in `src/compiler/composition.ts`, `translateMultipart` in `src/compiler/multipart.ts` and `orderedPart` in `src/runtime/media.ts`, `writeSequence` and `nestedForm` in `src/runtime/request.ts` and `multipartStream` in `src/runtime/response.ts` | An encoding applies to the whole array instead of each named item. An ordered part picks the wrong media type, nested boundary, disposition or header scope. |
+| `named`, `ordered` | `sharedScope` in `src/compiler/composition.ts`, `translateMultipart` in `src/compiler/multipart.ts` and `orderedPart` in `src/runtime/media.ts`, `writeSequence` and `nestedForm` in `src/runtime/request.ts` and `multipartStream` in `src/runtime/response.ts` | An encoding applies to the whole array instead of each named item. An ordered part picks the wrong media type, nested boundary, disposition or header scope. Use distinct payloads at each nesting level to detect swapped parts. |
 | `publication` | `fileId`, `readManifest`, `prepare`, `publish` and `write` in `src/api/writer.ts` | An interruption leaves the manifest or write report inconsistent with disk. A retry can delete a replacement file. |
 
 ### Trace a generated type

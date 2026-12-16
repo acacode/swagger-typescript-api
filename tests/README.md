@@ -107,7 +107,7 @@ Use the [OpenAPI 3.2.1 specification](https://spec.openapis.org/oas/v3.2.1.html)
 | [Streaming records](../spec/records.spock) | 380 | [SSE, JSON Lines, NDJSON and JSON Text Sequences](conformance/records.test.ts) arrive in one chunk and in single bytes. Check up to three records, per-item and whole-array validation, incomplete records, event IDs and cancellation. [Separate client tests](e2e/sequences.test.ts) cover the 1 MiB boundary across CRLF splits and `int64` retry delays. |
 | [Stream lifetime](../spec/streams.spock) | 9 | [Five media types](conformance/streams.test.ts) distinguish caller return, abort, disconnection and invalid data before the first read, during a read or while collecting a response. Check the original error and reader release. |
 | [Encoding by name](../spec/named.spock) | 81 | [51 requests, two 3.1 controls and 28 independent responses](conformance/named.test.ts) check the order and bytes of repeated fields in whole queries and forms. Distinguish a singleton list from a scalar and malformed JSON from invalid data. |
-| [Ordered multipart](../spec/ordered.spock) | 141 | [Independent MIME messages](conformance/ordered.test.ts) exercise prefix and remaining parts, header scope, nesting, 100 sender and receiver combinations, and invalid declarations. |
+| [Ordered multipart](../spec/ordered.spock) | 141 | [Independent MIME messages](conformance/ordered.test.ts) exercise prefix and remaining parts, header scope, nesting, 100 sender and receiver combinations, and invalid declarations. A [separate client test](e2e/multipart32.test.ts) compares the full request bytes and decoded parts for an `int64`, an image and a nested message with a different image. |
 
 ### Check a new rule
 
