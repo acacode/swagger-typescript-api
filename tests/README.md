@@ -10,6 +10,8 @@ Run `bun run typecheck` to check the generator, tests and tool configuration wit
 | --- | --- | --- |
 | OpenAPI input and references | [Input tests](unit/input) | The resolved document, the diagnostic code and location, or the requests received by a local server |
 | Generated types | [Schema tests](unit/compiler/schemas.test.ts) | Compile a valid consumer and [check the exact diagnostic](#generated-client-types) for each rejected use. |
+| Internal compiler types | [Descriptor and stage tests](unit/compiler/invariants.test.ts) | Compile valid uses and check the exact diagnostic for contradictory choices and out-of-order calls. Include an intermediate variable or intersection to test structural assignability. |
+| Schema analysis | [Kind tests](unit/compiler/kinds.test.ts) and [reference counts](unit/compiler/shared-references.test.ts) | Reverse the order of cyclic definitions, vary the dynamic scope and measure graph operations when adding a consumer of a shared definition. |
 | Runtime names | [Schema exports](e2e/schemas.test.ts) | Give a schema the same name as a runtime descriptor. Check that the consumer can use the renamed schema and cannot import the descriptor from the client entry point. |
 | Fetch behaviour | [Transport tests](unit/runtime/fetch.test.ts) | The URL, headers, and body sent over HTTP, or the result the caller receives |
 | Generated validation | [Client validation tests](e2e/validation.test.ts) | Invalid inputs fail before authorisation. Invalid responses retain their status and headers. |
@@ -27,6 +29,8 @@ Run `bun run test tests/property/literal-projections.test.ts tests/e2e/projectio
 - Use a closed schema fragment where the added branch is redundant. Give a changed rule a separate witness that it must reject. For example, only the literal constraint rejects `8n` when the required value is `7n`. Isolate a fallback from annotations introduced by a new branch as described in the [verification guide](../verification/README.md#check-the-same-value-across-layers).
 - Add each new spelling to the expected rows and the builder. Run every row for each applicable media type. Compare request bytes with an independent fixture and use a separate reply. An echo server can hide two compensating errors.
 - Keep reduced Hegel failures as examples when they expose a new interaction. Check required keys, neighbouring ordinary integers, and the code and path on the same validation issue.
+
+Run `bun run test tests/property/representation-equivalence.test.ts` for changes to form fields. The tests vary a constraint inside `not`, compare input and result types in both directions and run the generated validators. Each request is decoded with the platform form reader. The reply uses a separate fixture in reverse order. Keep a case where the change matters, such as `required: [id]` inside an object exclusion.
 
 Use [schema work](e2e/schema-work.test.ts) for observable copies, getter reads and object identity. Use [runtime selection](e2e/runtime-selection.test.ts) for local renames and free references. CI runs these two suites and the generated consumer on ARM64 at each supported Node.js minimum.
 
@@ -46,7 +50,7 @@ Run `mise run differential` to compare [recursive schema trees](property/schema-
 
 To inspect the inputs Hegel tried, set `out=$(mktemp -d)` and run `HEGEL_OBSERVABILITY="$out" mise run differential`. Hegel writes individual cases and per-property statistics to separate JSON Lines files in that directory.
 
-Run `mise run sensitivity` to check [43 implementation faults and one equivalent rename](verification/sensitivity.test.ts) in isolated copies. The runner selects a single test by its full title. That test must pass before the edit. A fault must then produce the expected assertion or model difference. The rename must still pass. When a source expression or test name changes, update its case and verify both runs.
+Run `mise run sensitivity` to check [46 implementation faults and one equivalent rename](verification/sensitivity.test.ts) in isolated copies. The runner selects a single test by its full title. That test must pass before the edit. A fault must then produce the expected assertion or model difference. The rename must still pass. When a source expression or test name changes, update its case and verify both runs.
 
 [The trace helper](conformance/trace.ts) checks every observation against `spock x types`, including nested arguments, discriminated unions and option tags. Vitest uses `tear-spock` to require all actions and fields and disallow stuttering. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
 

@@ -8,14 +8,14 @@ import {
   fields,
   schemaLayers,
 } from "../dialects/positions.ts";
-import { evaluateSchema } from "../dialects/predicate.ts";
+import { possibleType } from "../dialects/predicate.ts";
 import { isRecord, isString, list, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
-import { matchesPart, mediaType } from "../runtime/media.ts";
+import { matchesPart } from "../runtime/media.ts";
 import type { FormEncodings, MultipartDescriptor } from "../runtime/types.ts";
 import { hidden, propertyPatterns } from "./composition.ts";
-import { acceptsAll, finite, inferredType, literals } from "./literals.ts";
+import { finite, inferredType, literals } from "./literals.ts";
 
 export interface Layer {
   node: NodeRef;
@@ -28,37 +28,6 @@ export interface FieldLayer extends Layer {
 }
 
 const normalise = (type: string) => (type === "integer" ? "number" : type);
-
-// Discard only types ruled out by the whole applicator, leaving undecided
-// assertions to the generated validator. Integer and number share a codec.
-export function possibleType(graph: Graph, root: NodeRef, type: string) {
-  return (
-    evaluateSchema(graph, root, (schema) => {
-      if (schema["type"] !== undefined) {
-        const declared = inferredType(schema);
-
-        if (!declared.some((name) => normalise(name) === type)) {
-          return false;
-        }
-
-        if (Object.keys(schema).length === 1 && declared.includes(type)) {
-          return true;
-        }
-      }
-
-      const values = literals(schema);
-
-      if (
-        values &&
-        !values.some(({ value }) => z.util.getParsedType(value) === type)
-      ) {
-        return false;
-      }
-
-      return acceptsAll(schema) ? true : null;
-    }) !== false
-  );
-}
 
 export function narrowTypes(
   layers: FieldLayer[],
@@ -590,11 +559,7 @@ export function urlFormReplies({ graph, operations }: ApiModel) {
   for (const op of operations) {
     for (const response of op.responses) {
       for (const media of response.content) {
-        if (
-          media.schema &&
-          media.encoding &&
-          mediaType(media.type) === "application/x-www-form-urlencoded"
-        ) {
+        if (media.kind === "urlEncodedResponse") {
           const descriptor = replyFields(graph, media.schema, media.encoding);
 
           if (descriptor) {

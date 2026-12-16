@@ -1,10 +1,23 @@
 import * as z from "zod/mini";
 
-import { isRecord, isString, strings } from "../input/values.ts";
+import {
+  isBoolean,
+  isNumber,
+  isRecord,
+  isString,
+  strings,
+} from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 
-// A null result leaves the match undecided.
-export type Predicate<T> = (value: T) => boolean | null;
+// For a set of instances, true means all match, false means none match,
+// and null means the set is mixed or the result is not known.
+type Verdict = boolean | null;
+
+export type Predicate<T> = (value: T) => Verdict;
+
+export const legacyNullable = (graph: Graph, schema: Raw): boolean =>
+  !graph.dialect.jsonSchema2020 &&
+  (schema["nullable"] === true || schema["x-nullable"] === true);
 
 export const typesOf = ({ type }: Raw) =>
   isString(type) ? [type] : strings(type);
@@ -119,46 +132,90 @@ export function schemaPredicate<T extends JsonValue | undefined>(
   };
 }
 
+interface Evaluation {
+  node: NodeRef;
+  check?: Predicate<undefined>;
+}
+
 export function evaluateSchema(
   graph: Graph,
   root: NodeRef,
-  local: (schema: Raw, node: NodeRef) => boolean | null,
-  results = new Map<string, boolean | null>()
+  local: (schema: Raw, node: NodeRef) => Verdict,
+  results = new Map<string, Verdict>()
 ) {
-  const pending: { node: NodeRef; check?: Predicate<undefined> }[] = [
-    { node: root },
-  ];
+  const known = results.get(root.id);
 
-  for (let frame = pending.pop(); frame; frame = pending.pop()) {
-    const { node, check } = frame;
+  if (known !== undefined) {
+    return known;
+  }
 
-    if (results.has(node.id)) {
-      if (check) {
-        results.set(node.id, check(undefined));
-      }
+  const pending: Evaluation[] = [{ node: root }];
+  const visited = new Set<string>();
+  const waiting = new Map<string, Set<Evaluation>>();
 
-      continue;
-    }
-
-    // Back edges see an undecided result until all children have been evaluated.
-    results.set(node.id, null);
-    pending.push(frame);
-    frame.check = schemaPredicate(
+  function expand(parent: Evaluation) {
+    const { node } = parent;
+    visited.add(node.id);
+    pending.push(parent);
+    parent.check = schemaPredicate(
       graph,
       node,
       (schema) => () => local(schema, node),
       (child) => {
         pending.push({ node: child });
 
-        return () => results.get(child.id) ?? null;
+        return () => {
+          const value = results.get(child.id);
+
+          if (value !== undefined) {
+            return value;
+          }
+
+          const dependents = waiting.get(child.id) ?? new Set<Evaluation>();
+          dependents.add(parent);
+          waiting.set(child.id, dependents);
+
+          return null;
+        };
       }
     );
+  }
+
+  for (let frame = pending.pop(); frame; frame = pending.pop()) {
+    const { node, check } = frame;
+
+    if (results.has(node.id)) {
+      continue;
+    }
+
+    if (check) {
+      const result = check(undefined);
+
+      // Each fact can refine unknown to a Boolean only once. Revisit just
+      // the predicates that read it while its value was undecided.
+      if (result !== null) {
+        results.set(node.id, result);
+
+        for (const dependent of waiting.get(node.id) ?? []) {
+          pending.push(dependent);
+        }
+      }
+    } else if (!visited.has(node.id)) {
+      expand(frame);
+    }
+  }
+
+  // Only now is an undecided result stable across visits to the same graph.
+  for (const id of visited) {
+    if (!results.has(id)) {
+      results.set(id, null);
+    }
   }
 
   return results.get(root.id) ?? null;
 }
 
-export const jsonKeywords = [
+const objectKeywords = [
   "properties",
   "patternProperties",
   "unevaluatedProperties",
@@ -169,6 +226,9 @@ export const jsonKeywords = [
   "required",
   "minProperties",
   "maxProperties",
+];
+
+const arrayKeywords = [
   "items",
   "prefixItems",
   "uniqueItems",
@@ -176,59 +236,156 @@ export const jsonKeywords = [
   "unevaluatedItems",
   "minItems",
   "maxItems",
-  "minimum",
-  "maximum",
-  "multipleOf",
 ];
 
+const bounds = ["minimum", "maximum", "multipleOf"];
+const numericKeywords = [...bounds, "exclusiveMinimum", "exclusiveMaximum"];
+const stringKeywords = ["minLength", "maxLength", "pattern"];
+
+// Exclusive bounds can also be boolean modifiers in earlier dialects.
+export const jsonKeywords = [...objectKeywords, ...arrayKeywords, ...bounds];
+
 const assertionKeywords = [
-  ...jsonKeywords,
+  ...objectKeywords,
+  ...arrayKeywords,
+  ...numericKeywords,
+  ...stringKeywords,
   "type",
   "enum",
   "const",
-  "exclusiveMinimum",
-  "exclusiveMaximum",
-  "minLength",
-  "maxLength",
-  "pattern",
+  "format",
+  "contentEncoding",
+  "contentMediaType",
 ];
 
-// Test a whole JSON kind. A matching constant, range or format may still
-// reject other values of that kind, so leave it undecided.
-export function matchKind(schema: Raw, kind: string) {
+// Test the whole domain when a caller needs to know whether a subschema
+// imposes any restriction. Preserve the applicators and reference scope.
+export function constantMatch(
+  graph: Graph,
+  node: NodeRef,
+  results?: Map<string, Verdict>
+) {
+  return evaluateSchema(
+    graph,
+    node,
+    (data) =>
+      assertionKeywords.some((key) => data[key] !== undefined) ? null : true,
+    results
+  );
+}
+
+// Keep disjoint classes through every applicator. Joining the numeric
+// classes before not or oneOf would lose the overlap of integer and number.
+type Atom =
+  | "string"
+  | "object"
+  | "array"
+  | "integer"
+  | "fraction"
+  | boolean
+  | null;
+
+const partitions = new Map<string, readonly Atom[]>([
+  ["object", ["object"]],
+  ["array", ["array"]],
+  ["string", ["string"]],
+  ["integer", ["integer"]],
+  ["number", ["integer", "fraction"]],
+  ["boolean", [true, false]],
+  ["null", [null]],
+]);
+
+const numericAssertions = [...numericKeywords, "format"];
+
+const applicable = {
+  string: [...stringKeywords, "format"],
+  object: objectKeywords,
+  array: arrayKeywords,
+  integer: numericAssertions,
+  fraction: numericAssertions,
+};
+
+function matchAtom(graph: Graph, schema: Raw, atom: Atom): Verdict {
+  if (atom === null && legacyNullable(graph, schema)) {
+    return true;
+  }
+
   const types = typesOf(schema);
-  const someIntegers = kind === "number" && types.includes("integer");
-
-  const matches =
-    types.includes(kind) || (kind === "integer" && types.includes("number"));
-
-  if (types.length && !matches && !someIntegers) {
-    return false;
-  }
-
-  const { const: constant, enum: values } = schema;
-
-  if (constant !== undefined && !valueMatches(constant, kind)) {
-    return false;
-  }
 
   if (
-    Array.isArray(values) &&
-    !values.some((value) => valueMatches(value, kind))
+    types.length &&
+    !types.some((type) => partitions.get(type)?.includes(atom) === true)
   ) {
     return false;
   }
 
+  // Earlier dialects can infer a container from its keywords alone.
   if (
-    (!matches && someIntegers) ||
-    schema["format"] !== undefined ||
-    assertionKeywords.some((key) => key !== "type" && schema[key] !== undefined)
+    !graph.dialect.jsonSchema2020 &&
+    !types.length &&
+    jsonKeywords.some((key) => schema[key] !== undefined)
   ) {
     return null;
   }
 
-  return true;
+  const { const: constant, enum: values } = schema;
+
+  if (atom === null || isBoolean(atom)) {
+    return (
+      (constant === undefined || constant === atom) &&
+      (!Array.isArray(values) || values.includes(atom))
+    );
+  }
+
+  const member = (value: JsonValue) =>
+    atom === "fraction"
+      ? isNumber(value) && !Number.isInteger(value)
+      : valueMatches(value, atom);
+
+  if (
+    (constant !== undefined && !member(constant)) ||
+    (Array.isArray(values) && !values.some(member))
+  ) {
+    return false;
+  }
+
+  if (constant !== undefined || Array.isArray(values)) {
+    return null;
+  }
+
+  return applicable[atom].some((key) => schema[key] !== undefined)
+    ? null
+    : true;
 }
+
+export function kindAnalysis(graph: Graph, kind: string) {
+  const classes = (partitions.get(kind) ?? []).map((atom) => ({
+    local: (schema: Raw) => matchAtom(graph, schema, atom),
+    results: new Map<string, Verdict>(),
+  }));
+
+  function join(test: (entry: (typeof classes)[number]) => Verdict): Verdict {
+    const [first, ...rest] = classes;
+
+    if (!first) {
+      return null;
+    }
+
+    const result = test(first);
+
+    return rest.every((entry) => test(entry) === result) ? result : null;
+  }
+
+  return {
+    local: (schema: Raw) => join(({ local }) => local(schema)),
+    evaluate: (node: NodeRef) =>
+      join(({ local, results }) => evaluateSchema(graph, node, local, results)),
+  };
+}
+
+// Undecided alternatives must remain available to the generated validator.
+export const possibleType = (graph: Graph, node: NodeRef, kind: string) =>
+  kindAnalysis(graph, kind).evaluate(node) !== false;
 
 // JSON Schema Core §10.2.2. Only an adjacent if can activate a branch.
 // When its result depends on the instance, either branch may apply.
@@ -243,13 +400,7 @@ export function* conditionalBranches(
     return;
   }
 
-  const condition = evaluateSchema(
-    graph,
-    graph.child(node, "if"),
-    (data) =>
-      assertionKeywords.some((key) => data[key] !== undefined) ? null : true,
-    conditions
-  );
+  const condition = constantMatch(graph, graph.child(node, "if"), conditions);
 
   if (required && condition === null) {
     return;

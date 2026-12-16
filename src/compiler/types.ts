@@ -1,7 +1,7 @@
 import * as z from "zod/mini";
 
 import { isRecord, isString } from "../input/values.ts";
-import type { JsonValue, NodeRef } from "../ir.ts";
+import type { Direction, JsonValue, NodeRef } from "../ir.ts";
 
 export interface Field {
   name: string;
@@ -144,6 +144,12 @@ export interface DiscriminatorHint {
   property: string;
   mapping: Map<string, string>;
   fallback?: string;
+}
+
+export interface TypeUse {
+  readonly expr: TypeExpr;
+  readonly direction: Direction;
+  readonly node: NodeRef;
 }
 
 export interface TypeDeclaration {

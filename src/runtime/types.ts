@@ -36,21 +36,30 @@ export type ParameterStyle = Readonly<{
   allowReserved?: boolean;
 }>;
 
-export type ParameterDescriptor = ParameterStyle & {
-  name: string;
-  required: boolean;
-  encoding?: "json";
-  textContent?: boolean;
-} & (
-    | {
-        in: "path" | "query" | "header" | "cookie";
-        cookieStyle?: "form" | "cookie";
-      }
-    | {
-        in: "querystring";
-        content: "json" | "text" | { urlEncoded: FormEncodings };
-      }
-  );
+// Reject fields from other variants even when a descriptor is assembled
+// with spreads, where excess property checks alone would miss them.
+type VariantKeys<T> = T extends unknown ? keyof T : never;
+
+export type ExclusiveFields<
+  T,
+  Keys extends PropertyKey = VariantKeys<T>,
+> = T extends unknown
+  ? Readonly<T> & { readonly [K in Exclude<Keys, keyof T>]?: never }
+  : never;
+
+type NamedLocation =
+  | { in: "path"; required: true }
+  | { in: "header" | "query"; required: boolean }
+  | { in: "cookie"; required: boolean; cookieStyle?: "form" | "cookie" };
+
+export type ParameterDescriptor = { name: string } & ExclusiveFields<
+  | (NamedLocation & (ParameterStyle | { encoding: "json" | "text" }))
+  | {
+      in: "querystring";
+      required: boolean;
+      content: "json" | "text" | { urlEncoded: FormEncodings };
+    }
+>;
 
 export type FormCodec = ParameterStyle | "json" | "text";
 
@@ -58,29 +67,38 @@ export type FormEncodings = Readonly<
   Record<string, FormCodec | { item: FormCodec }>
 >;
 
-export type Part = Readonly<{
-  kind: "string" | "number" | "boolean" | "json" | "binary" | "multipart";
-  nested?: MultipartDescriptor | MultipartSequence;
-  headers?: readonly (
-    | { name: string; value: string }
-    | { name: string; required: boolean; index: number }
-  )[];
-  name?: string;
-  deferred?: boolean;
-  unsupported?: boolean;
-  unrestricted?: boolean;
-  repeated?: boolean;
-  itemStyle?: ParameterStyle;
-  prefixKinds?: readonly ("json" | "string")[];
-  contentTypes?: readonly string[];
-  style?: string;
-  explode?: boolean;
-  itemStyles?: readonly string[];
-}>;
+type PartContent =
+  | {
+      kind: "string" | "number" | "boolean" | "json" | "binary";
+      nested?: never;
+    }
+  | { kind: "multipart"; nested: MultipartDescriptor | MultipartSequence };
+
+export type Part = Readonly<
+  PartContent & {
+    headers?: readonly (
+      | { name: string; value: string }
+      | { name: string; required: boolean; index: number }
+    )[];
+    name?: string;
+    deferred?: boolean;
+    unsupported?: boolean;
+    unrestricted?: boolean;
+    repeated?: boolean;
+    itemStyle?: ParameterStyle;
+    prefixKinds?: readonly ("json" | "string")[];
+    contentTypes?: readonly string[];
+    style?: string;
+    explode?: boolean;
+    itemStyles?: readonly string[];
+  }
+>;
 
 export type PartSelector = { pattern: string } | { except: readonly string[] };
 
 export type MultipartFields = Readonly<{
+  prefix?: never;
+  tail?: never;
   fields: Readonly<Record<string, Part>>;
   overrides?: Readonly<Record<string, readonly Part[]>>;
   additional?: Part;
@@ -102,6 +120,7 @@ export type MultipartDescriptor = MultipartFields &
   }>;
 
 export type MultipartSequence = Readonly<{
+  fields?: never;
   prefix: readonly Part[];
   tail?: Part;
 }>;
@@ -121,21 +140,57 @@ export type MultipartParser = (
   }
 ) => AsyncIterable<ParsedPart>;
 
-export interface MultipartReader<
+export type MultipartReader<
   Parser = MultipartParser,
   Validator = z.ZodMiniType,
-> {
+> = Readonly<{
   parse: Parser;
   headerValidators?: readonly { validator?: Validator }[];
-}
+}>;
 
-export interface MediaValidation<Validator> {
-  validator?: Validator;
-  itemValidator?: Validator;
+export type SequenceFormat = "sse" | "jsonl" | "ndjson" | "json-seq";
+
+type MultipartValidation<Validator> = Readonly<{
   formValidators?: readonly { validator?: Validator }[];
-  sequence?: "sse" | "jsonl" | "ndjson" | "json-seq";
-  complete?: boolean;
-}
+}>;
+
+export type RequestMedia<Validator> = {
+  type: string;
+  validator?: Validator;
+  complete?: never;
+  events?: never;
+  binary?: never;
+} & ExclusiveFields<
+  | { urlEncoded?: FormEncodings }
+  | { sequence: SequenceFormat; itemValidator?: Validator }
+  | (MultipartValidation<Validator> & {
+      form: MultipartDescriptor & { parse?: never };
+    })
+  | (MultipartValidation<Validator> & {
+      ordered: MultipartSequence & { parse?: never };
+      itemValidator?: Validator;
+    })
+>;
+
+export type ResponseContent<Validator, Parser> = {
+  type: string;
+  formValidators?: never;
+} & ExclusiveFields<
+  | ({ validator?: Validator } & (
+      | { binary?: true }
+      | { events: "text" | "json" }
+      | { urlEncoded: MultipartDescriptor }
+      | { form: MultipartDescriptor & MultipartReader<Parser, Validator> }
+    ))
+  | ({ itemValidator?: Validator } & (
+      | { complete: true; validator?: Validator }
+      | { complete?: never }
+    ) &
+      (
+        | { sequence: SequenceFormat }
+        | { ordered: MultipartSequence & MultipartReader<Parser, Validator> }
+      ))
+>;
 
 export interface OperationDescriptor<
   Validator = z.ZodMiniType,
@@ -150,23 +205,11 @@ export interface OperationDescriptor<
   securitySchemes?: Readonly<Record<string, SecurityScheme>>;
   body?: {
     required: boolean;
-    media: readonly (MediaValidation<Validator> & {
-      type: string;
-      form?: MultipartDescriptor;
-      ordered?: MultipartSequence;
-      urlEncoded?: FormEncodings;
-    })[];
+    media: readonly RequestMedia<Validator>[];
   };
   responses: readonly {
     status: string;
-    media: readonly (MediaValidation<Validator> & {
-      type: string;
-      binary?: boolean;
-      events?: "text" | "json";
-      urlEncoded?: MultipartDescriptor;
-      form?: MultipartDescriptor & MultipartReader<Parser, Validator>;
-      ordered?: MultipartSequence & MultipartReader<Parser, Validator>;
-    })[];
+    media: readonly ResponseContent<Validator, Parser>[];
   }[];
 }
 

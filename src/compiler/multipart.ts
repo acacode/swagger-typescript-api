@@ -9,10 +9,21 @@ import {
 import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
 import { arrayPositions, fields, schemaLayers } from "../dialects/positions.ts";
-import { evaluateSchema } from "../dialects/predicate.ts";
+import {
+  constantMatch,
+  evaluateSchema,
+  possibleType,
+} from "../dialects/predicate.ts";
 import { isRecord, isString, list } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
-import type { ApiModel, Graph, Media, NodeRef, Raw } from "../ir.ts";
+import type {
+  ApiModel,
+  Graph,
+  Media,
+  MultipartMedia,
+  NodeRef,
+  Raw,
+} from "../ir.ts";
 import { isJsonMediaType, matchingParts, mediaType } from "../runtime/media.ts";
 import { validMultipartName } from "../runtime/request.ts";
 import type {
@@ -22,7 +33,6 @@ import type {
 import {
   fieldLayers,
   narrowTypes,
-  possibleType,
   positionSchemas,
   dynamicFields,
   formProperties,
@@ -30,7 +40,7 @@ import {
   responseForm,
 } from "./form-fields.ts";
 import type { FieldLayer, FormScope, Layer } from "./form-fields.ts";
-import { acceptsAll, finite, literals } from "./literals.ts";
+import { finite, literals } from "./literals.ts";
 
 interface FormWire {
   kind: "form" | "part";
@@ -43,7 +53,7 @@ interface FormWire {
   key: string;
 }
 
-type NestedForm = Media & { schema: NodeRef };
+type NestedForm = MultipartMedia & { schema: NodeRef };
 
 type MediaContext =
   | { request: true; forms: { media: NestedForm; wire: FormWire }[] }
@@ -177,7 +187,7 @@ function representation(
   parts: FieldLayer[],
   type: ReturnType<typeof fieldType>,
   source: NodeRef
-): Part["kind"] {
+): Exclude<Part["kind"], "multipart"> {
   if (
     graph.dialect.jsonSchema2020 ||
     parts.some(({ types }) => types.includes("string"))
@@ -329,8 +339,6 @@ function canShareField(graph: Graph, layers: Layer[]) {
 
   return false;
 }
-
-const hasConstraint = (node: NodeRef) => !acceptsAll(node.value);
 
 const typedPart = ({ kind, repeated }: Part) =>
   kind !== "binary" || repeated === true;
@@ -544,10 +552,13 @@ function undeclaredPart(options: Encoding = null): Part {
 
 // A rule may apply to an encoded name only for some submissions. Keep
 // unsupported combinations local to that match, including catch-all rules.
-function encodedMatch(
-  options: Encoding,
-  { kind, repeated, deferred }: Part
-): Part {
+function encodedMatch(options: Encoding, source: Part): Part {
+  if (source.kind === "multipart") {
+    return { ...source, unsupported: true };
+  }
+
+  const { kind, repeated, deferred } = source;
+
   const part = {
     kind,
     ...(repeated === true && { repeated }),
@@ -734,7 +745,11 @@ interface MessageScope {
   ) => Part;
 }
 
-function compileNamedForm(message: MessageScope, media: Media, root: NodeRef) {
+function compileNamedForm(
+  message: MessageScope,
+  media: MultipartMedia,
+  root: NodeRef
+) {
   const {
     registry: { graph, requireTyped, mark },
     context: { request },
@@ -857,7 +872,8 @@ function compileNamedForm(message: MessageScope, media: Media, root: NodeRef) {
     // An untyped limit can apply to several differently typed names.
     // Decide whether a raw file is needed once the matching rules are known.
     const dictionary = (nodes: NodeRef[]) => {
-      const defer = shared && nodes.some(hasConstraint);
+      const defer =
+        shared && nodes.some((node) => constantMatch(graph, node) !== true);
 
       return field(
         wire,
@@ -1004,7 +1020,7 @@ function formItem(graph: Graph, declarations: FieldLayer[], source: NodeRef) {
 
 function compileOrderedParts(
   message: MessageScope,
-  media: Media,
+  media: MultipartMedia,
   entry: NodeRef,
   layers: FieldLayer[]
 ) {
@@ -1083,15 +1099,16 @@ function compileOrderedParts(
     }
   }
 
+  const unrestricted =
+    media.itemSchema !== undefined &&
+    constantMatch(graph, media.itemSchema) === true;
+
   function position(index: number): Part {
     const values = positionSchemas(graph, layers, index);
 
     // An empty itemSchema adds no constraint to a declared position.
     // Projecting it as binary in the tail would narrow every prefix item.
-    if (
-      media.itemSchema &&
-      (!values.length || !acceptsAll(media.itemSchema.value))
-    ) {
+    if (media.itemSchema && (!values.length || !unrestricted)) {
       values.push(media.itemSchema);
     }
 
@@ -1166,7 +1183,7 @@ function compileOrderedParts(
 function compileMessage(
   registry: ReturnType<typeof schemaRegistry>,
   context: MediaContext,
-  media: Media,
+  media: MultipartMedia,
   depth: number
 ):
   | { wire: FormWire; descriptor: MultipartDescriptor | MultipartSequence }
@@ -1189,7 +1206,7 @@ function compileMessage(
     }
 
     const candidates = roots.filter(
-      (node) => node.value !== undefined && !acceptsAll(node.value)
+      (node) => node.value !== undefined && constantMatch(graph, node) !== true
     );
 
     const [schema] = candidates;
@@ -1203,9 +1220,10 @@ function compileMessage(
 
     const type = options.contentType;
 
-    const child = {
+    const child: NestedForm = {
       type,
-      multipart: entry,
+      kind: "multipart",
+      entry,
       schema,
       encoding: graph.child(entry, "encoding"),
     };
@@ -1238,7 +1256,7 @@ function compileMessage(
   }
 
   const message = { registry, context, depth, nestedPart };
-  const { schema, multipart } = media;
+  const { schema, entry: multipart } = media;
   const form = mediaType(media.type) === "multipart/form-data";
 
   if (multipart) {
@@ -1278,6 +1296,10 @@ export function translateMultipart({ graph, operations }: ApiModel) {
   let usesMultipartParser = false;
 
   function add(media: Media, request: boolean) {
+    if (media.kind !== "multipart") {
+      return;
+    }
+
     const context: MediaContext = request
       ? { request, forms: [] }
       : { request, headers: [] };

@@ -1,15 +1,15 @@
 import * as ts from "typescript/ast";
 
-import type { SchemaCompiler } from "../compiler/index.ts";
+import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
+import type { TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
-import type {
-  ValidationSite,
-  ValidatorLookup,
-} from "../compiler/validators.ts";
+import type { ValidationSite } from "../compiler/validators.ts";
 import { isString } from "../input/values.ts";
 import type {
   Operation,
   OperationDescriptor,
+  InputMedia,
+  OutputMedia,
   ResponseInfo,
   Media,
   Direction,
@@ -31,12 +31,20 @@ import type {
   FormEncodings,
   MultipartDescriptor,
   Part,
+  RequestMedia,
+  ResponseContent,
 } from "../runtime/types.ts";
 import * as compilerApi from "../typescript.ts";
 
 const f = compilerApi.factory;
 
-type Deferred = () => ts.TypeNode;
+type Inline = EmittedSchemas["inline"];
+
+type Deferred<T = ts.TypeNode> = (inline: Inline) => T;
+
+function defer(use: TypeUse): Deferred {
+  return (inline) => inline(use);
+}
 
 const literal = (s: string) =>
   f.createLiteralTypeNode(f.createStringLiteral(s));
@@ -122,8 +130,8 @@ function formInput(
     return build;
   }
 
-  return () => {
-    const args = [build()];
+  return (inline) => {
+    const args = [build(inline)];
 
     if (fields.length) {
       args.push(object(...fields));
@@ -138,7 +146,7 @@ function formInput(
 }
 
 function encodedPayload(
-  compiler: SchemaCompiler,
+  compiler: SchemaCollector,
   media: Media,
   direction: Direction,
   build: Deferred | undefined,
@@ -150,19 +158,17 @@ function encodedPayload(
     return formInput(build, media.urlEncoded, multipart);
   }
 
-  const ordinary = media.binary !== true && !media.multipart;
-
   if (
     compiler.client &&
-    ordinary &&
+    media.kind === "value" &&
     !mediaType(media.type).includes("*") &&
     bodyEncoding(media.type) === "text"
   ) {
     compiler.checkText(media);
 
-    return () =>
+    return (inline) =>
       f.createTypeReferenceNode("TextValue", [
-        build?.() ?? unknownType(),
+        build?.(inline) ?? unknownType(),
         ...(direction === "input" ? [f.createTypeReferenceNode("Blob")] : []),
       ]);
   }
@@ -179,40 +185,40 @@ function encodedPayload(
 }
 
 function payload(
-  compiler: SchemaCompiler,
+  compiler: SchemaCollector,
   media: Media,
   direction: "input" | "output",
   hint: string
 ): Deferred {
   const build =
-    media.schema && compiler.type(media.schema, direction, hint, media);
+    media.schema && defer(compiler.type(media.schema, direction, hint, media));
 
   const item =
     media.itemSchema &&
-    compiler.type(media.itemSchema, direction, `${hint}Item`, media);
+    defer(compiler.type(media.itemSchema, direction, `${hint}Item`, media));
 
-  for (const header of compiler.multipartHeaders.get(media) ?? []) {
+  for (const header of compiler.forms.multipartHeaders.get(media) ?? []) {
     compiler.type(header, direction, `${hint}PartHeader`);
   }
 
-  for (const form of compiler.nestedForms.get(media) ?? []) {
+  for (const form of compiler.forms.nestedForms.get(media) ?? []) {
     compiler.type(form.schema, direction, `${hint}Form`, form);
   }
 
-  const multipart = compiler.multipartDescriptors.get(media);
-  const ordered = multipart !== undefined && "prefix" in multipart;
+  const multipart = compiler.forms.multipartDescriptors.get(media);
+  const ordered = multipart?.prefix !== undefined;
 
-  if (media.sequence || item || ordered) {
-    return () => {
+  if (media.kind === "sequence" || ordered) {
+    return (inline) => {
       const sse = media.sequence === "sse";
 
       const fields =
-        item?.() ??
+        item?.(inline) ??
         (ordered && !build ? f.createTypeReferenceNode("Blob") : unknownType());
 
       if (build) {
         return f.createTypeReferenceNode("SequenceItems", [
-          build(),
+          build(inline),
           fields,
           ...(sse ? [literal("sse")] : []),
         ]);
@@ -228,11 +234,12 @@ function payload(
     };
   }
 
-  if (media.events && direction === "output") {
-    return () =>
+  if (media.kind === "events" && direction === "output") {
+    return (inline) =>
       f.createTypeReferenceNode("AsyncIterable", [
         f.createTypeReferenceNode("ServerEvent", [
-          build?.() ?? f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+          build?.(inline) ??
+            f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
         ]),
       ]);
   }
@@ -241,12 +248,12 @@ function payload(
 }
 
 function parameterType(
-  compiler: SchemaCompiler,
+  compiler: SchemaCollector,
   parameter: Parameter,
   hint: string,
   inferred: string[]
 ): Deferred {
-  const build = compiler.type(parameter.schema, "input", hint);
+  const build = defer(compiler.type(parameter.schema, "input", hint));
   const encoding = parameterEncoding(parameter);
 
   if (!compiler.client || encoding === "json") {
@@ -255,7 +262,7 @@ function parameterType(
 
   if (parameter.in === "querystring" && !isString(parameter.content)) {
     return formInput(
-      () => f.createTypeReferenceNode("FormQuery", [build()]),
+      (inline) => f.createTypeReferenceNode("FormQuery", [build(inline)]),
       parameter.content.urlEncoded
     );
   }
@@ -264,9 +271,9 @@ function parameterType(
     const omitNull = parameter.in !== "querystring" && !parameter.required;
     compiler.checkText(parameter, omitNull);
 
-    return () =>
+    return (inline) =>
       f.createTypeReferenceNode("TextValue", [
-        build(),
+        build(inline),
         ...(omitNull ? [f.createLiteralTypeNode(f.createNull())] : []),
       ]);
   }
@@ -279,9 +286,9 @@ function parameterType(
     supplied.push(f.createTypeReferenceNode(name));
   }
 
-  return () =>
+  return (inline) =>
     f.createTypeReferenceNode("StyledParameter", [
-      build(),
+      build(inline),
       f.createLiteralTypeNode(
         parameter.required ? f.createTrue() : f.createFalse()
       ),
@@ -327,6 +334,7 @@ function requestContentType(type: string) {
 // The tuple follows the same precedence as matchMedia. A stable sort keeps
 // document order when two declarations have the same specificity.
 function requestChoices(
+  inline: Inline,
   variants: { type: string; build: Deferred }[],
   description?: string
 ) {
@@ -334,7 +342,7 @@ function requestChoices(
     .map(({ type, build }) => ({
       ...mediaPreference(type, false),
       type,
-      entry: f.createTupleTypeNode([literal(type), build()]),
+      entry: f.createTupleTypeNode([literal(type), build(inline)]),
     }))
     .toSorted(compareMedia);
 
@@ -366,13 +374,13 @@ function requestChoices(
 }
 
 function requestType(
-  compiler: SchemaCompiler,
+  compiler: SchemaCollector,
   op: Operation,
   hint: string,
   ranged: boolean,
   inferred: string[]
 ): Deferred {
-  const fields: (() => ts.PropertySignatureDeclaration)[] = [];
+  const fields: Deferred<ts.PropertySignatureDeclaration>[] = [];
 
   for (const [location, key] of [
     ["path", "path"],
@@ -389,14 +397,15 @@ function requestType(
     const members = params.map((p) => {
       const type = parameterType(compiler, p, hint + key + p.name, inferred);
 
-      return () => describe(prop(p.name, p.required, type()), p.description);
+      return (inline: Inline) =>
+        describe(prop(p.name, p.required, type(inline)), p.description);
     });
 
-    fields.push(() =>
+    fields.push((inline) =>
       prop(
         key,
         params.some((p) => p.required),
-        object(...members.map((fn) => fn()))
+        object(...members.map((fn) => fn(inline)))
       )
     );
   }
@@ -405,8 +414,8 @@ function requestType(
 
   if (whole) {
     const type = parameterType(compiler, whole, `${hint}Query`, inferred);
-    fields.push(() =>
-      describe(prop("query", whole.required, type()), whole.description)
+    fields.push((inline) =>
+      describe(prop("query", whole.required, type(inline)), whole.description)
     );
   }
 
@@ -426,13 +435,13 @@ function requestType(
       mediaType(single.type).endsWith("/*");
 
     if (variants.length > 1 || infer) {
-      return () => {
+      return (inline) => {
         const branches: ts.TypeNode[] = ranged
-          ? [requestChoices(variants, body.description)]
+          ? [requestChoices(inline, variants, body.description)]
           : variants.map((v) =>
               object(
                 prop("contentType", true, requestContentType(v.type)),
-                describe(prop("body", true, v.build()), body.description)
+                describe(prop("body", true, v.build(inline)), body.description)
               )
             );
 
@@ -444,7 +453,7 @@ function requestType(
                 "body",
                 true,
                 f.createIntersectionTypeNode([
-                  single.build(),
+                  single.build(inline),
                   f.createTypeReferenceNode("Blob"),
                 ])
               )
@@ -465,24 +474,28 @@ function requestType(
 
         return fields.length
           ? f.createIntersectionTypeNode([
-              object(...fields.map((fn) => fn())),
+              object(...fields.map((fn) => fn(inline))),
               union,
             ])
           : union;
       };
     }
 
-    fields.push(() =>
+    fields.push((inline) =>
       describe(
-        prop("body", body.required, single ? single.build() : unknownType()),
+        prop(
+          "body",
+          body.required,
+          single ? single.build(inline) : unknownType()
+        ),
         body.description
       )
     );
   }
 
-  return () =>
+  return (inline) =>
     fields.length
-      ? object(...fields.map((fn) => fn()))
+      ? object(...fields.map((fn) => fn(inline)))
       : f.createTypeReferenceNode("Record", [
           f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
           never(),
@@ -504,7 +517,7 @@ export function withReachableResponseMedia(op: Operation): Operation {
 }
 
 function responseType(
-  compiler: SchemaCompiler,
+  compiler: SchemaCollector,
   info: ResponseInfo,
   hint: string
 ): Deferred {
@@ -522,9 +535,9 @@ function responseType(
     build: payload(compiler, m, "output", `${hint}Response${status}`),
   }));
 
-  return () => {
+  return (inline) => {
     const variants: ts.TypeNode[] = media.map((m) =>
-      f.createTypeReferenceNode("Decoded", [literal(m.type), m.build()])
+      f.createTypeReferenceNode("Decoded", [literal(m.type), m.build(inline)])
     );
 
     if (!media.length || canBeEmpty) {
@@ -549,15 +562,17 @@ function responseType(
 }
 
 function operationDescriptor(
-  lookup: ValidatorLookup,
   op: Operation,
   method: string,
   {
-    multipartDescriptors,
-    multipartHeaders,
-    nestedForms,
-    urlFormReplies,
-  }: SchemaCompiler
+    validators: { lookup },
+    forms: {
+      multipartDescriptors,
+      multipartHeaders,
+      nestedForms,
+      urlFormReplies,
+    },
+  }: EmittedSchemas
 ) {
   const validation = (site: ValidationSite, direction: Direction) => {
     const validator = lookup(site, direction);
@@ -565,26 +580,128 @@ function operationDescriptor(
     return validator ? { validator } : {};
   };
 
-  const mediaValidation = (media: Media, direction: Direction) => {
-    const descriptor = multipartDescriptors.get(media);
-    const ordered = descriptor !== undefined && "prefix" in descriptor;
-
-    const formValidators = nestedForms
-      .get(media)
-      ?.map((form) => validation(form, direction));
-
+  const itemValidation = (media: Media, direction: Direction) => {
     const itemValidator =
       media.itemSchema && lookup(media.itemSchema, direction);
 
-    return {
-      ...validation(media, direction),
-      ...(itemValidator && { itemValidator }),
-      ...(formValidators && { formValidators }),
-      ...(media.sequence && { sequence: media.sequence }),
-      ...((ordered || media.sequence !== undefined) &&
-        media.schema && { complete: true }),
-    };
+    return itemValidator ? { itemValidator } : {};
   };
+
+  function requestMedia(media: InputMedia): RequestMedia<RuntimeRef> {
+    const base = { type: media.type, ...validation(media, "input") };
+
+    switch (media.kind) {
+      case "value":
+      case "binary": {
+        return base;
+      }
+
+      case "sequence": {
+        return {
+          ...base,
+          sequence: media.sequence,
+          ...itemValidation(media, "input"),
+        };
+      }
+
+      case "urlEncodedRequest": {
+        return { ...base, urlEncoded: media.urlEncoded };
+      }
+
+      case "multipart": {
+        const form = multipartDescriptors.get(media);
+
+        if (!form) {
+          return base;
+        }
+
+        const formValidators = nestedForms
+          .get(media)
+          ?.map((child) => validation(child, "input"));
+
+        const message = { ...base, ...(formValidators && { formValidators }) };
+
+        return form.prefix
+          ? { ...message, ordered: form, ...itemValidation(media, "input") }
+          : { ...message, form };
+      }
+
+      default: {
+        media satisfies never;
+        throw new Error("Unknown request representation");
+      }
+    }
+  }
+
+  function responseMedia(
+    media: OutputMedia
+  ): ResponseContent<RuntimeRef, RuntimeRef> {
+    const base = { type: media.type, ...validation(media, "output") };
+
+    function sequenceResponse() {
+      const item = itemValidation(media, "output");
+
+      return media.schema
+        ? { ...base, ...item, complete: true as const }
+        : { type: media.type, ...item };
+    }
+
+    switch (media.kind) {
+      case "binary": {
+        return { ...base, binary: true };
+      }
+
+      case "events": {
+        return { ...base, events: media.events };
+      }
+
+      case "sequence": {
+        return {
+          ...sequenceResponse(),
+          sequence: media.sequence,
+        };
+      }
+
+      case "urlEncodedResponse": {
+        const urlEncoded = urlFormReplies.get(media);
+
+        return urlEncoded ? { ...base, urlEncoded } : base;
+      }
+
+      case "multipart": {
+        const form = multipartDescriptors.get(media);
+
+        if (!form) {
+          return base;
+        }
+
+        const headerValidators = multipartHeaders
+          .get(media)
+          ?.map((schema) => validation(schema, "output"));
+
+        const reader = {
+          parse: new RuntimeRef("parseMultipartStream"),
+          ...(headerValidators && { headerValidators }),
+        };
+
+        return form.prefix
+          ? {
+              ...sequenceResponse(),
+              ordered: { ...form, ...reader },
+            }
+          : { ...base, form: { ...form, ...reader } };
+      }
+
+      case "value": {
+        return base;
+      }
+
+      default: {
+        media satisfies never;
+        throw new Error("Unknown response representation");
+      }
+    }
+  }
 
   return {
     method: op.wireMethod,
@@ -592,70 +709,22 @@ function operationDescriptor(
     operationId: op.operationId ?? method,
     ...(op.server !== undefined && { server: op.server }),
     parameters: op.parameters.map(
-      ({ schema, description: _, ...parameter }) => {
-        const validator = validation(schema, "input");
-
-        if (parameter.encoding === "json" && parameter.in !== "querystring") {
-          const { name, required, encoding, cookieStyle } = parameter;
-
-          return {
-            in: parameter.in,
-            name,
-            required,
-            encoding,
-            ...(cookieStyle && { cookieStyle }),
-            ...validator,
-          };
-        }
-
-        return { ...parameter, ...validator };
-      }
+      ({ schema, description: _, ...parameter }) => ({
+        ...parameter,
+        ...validation(schema, "input"),
+      })
     ),
     security: op.security,
     ...(op.securitySchemes && { securitySchemes: op.securitySchemes }),
     ...(op.body && {
       body: {
         required: op.body.required,
-        media: op.body.content.map((media) => {
-          const form = multipartDescriptors.get(media);
-
-          return {
-            type: media.type,
-            ...mediaValidation(media, "input"),
-            ...(form && ("prefix" in form ? { ordered: form } : { form })),
-            ...(media.urlEncoded && { urlEncoded: media.urlEncoded }),
-          };
-        }),
+        media: op.body.content.map(requestMedia),
       },
     }),
     responses: op.responses.map(({ status, content }) => ({
       status,
-      media: content.map((media) => {
-        const { type, binary, events } = media;
-        const form = multipartDescriptors.get(media);
-        const urlEncoded = urlFormReplies.get(media);
-        const schemas = multipartHeaders.get(media);
-
-        const headerValidators = schemas?.map((schema) =>
-          validation(schema, "output")
-        );
-
-        const parsed = form && {
-          ...form,
-          parse: new RuntimeRef("parseMultipartStream"),
-          ...(headerValidators && { headerValidators }),
-        };
-
-        return {
-          type,
-          ...(binary === true && { binary }),
-          ...(events && { events }),
-          ...(urlEncoded && { urlEncoded }),
-          ...mediaValidation(media, "output"),
-          ...(parsed &&
-            ("prefix" in parsed ? { ordered: parsed } : { form: parsed })),
-        };
-      }),
+      media: content.map(responseMedia),
     })),
   } satisfies OperationDescriptor<RuntimeRef, RuntimeRef>;
 }
@@ -693,7 +762,7 @@ const alias = (
   );
 
 export function compileOperation(
-  compiler: SchemaCompiler,
+  compiler: SchemaCollector,
   op: Operation,
   method: string,
   hint: string
@@ -722,16 +791,10 @@ export function compileOperation(
   );
 
   return {
-    method,
-    ranged,
     inferred,
-    comment: `/** ${commentText(docs)} */\n`,
-    descriptor: (lookup: ValidatorLookup) =>
-      operationDescriptor(lookup, op, method, compiler),
-    required:
-      op.parameters.some((p) => p.required) || op.body?.required === true,
-    declarations(inputName: string, resultName: string) {
-      const cases = responses.map((make) => make());
+    emit(schemas: EmittedSchemas, inputName: string, resultName: string) {
+      const { inline } = schemas;
+      const cases = responses.map((make) => make(inline));
 
       if (!op.responses.some((r) => r.status === "default")) {
         cases.push(
@@ -743,10 +806,21 @@ export function compileOperation(
         );
       }
 
-      return [
-        describe(alias(inputName, input(), ranged, inferred), docs),
-        alias(resultName, f.createUnionTypeNode(cases)),
-      ];
+      return {
+        method,
+        ranged,
+        inferred,
+        input: inputName,
+        result: resultName,
+        comment: `/** ${commentText(docs)} */\n`,
+        required:
+          op.parameters.some((p) => p.required) || op.body?.required === true,
+        declarations: [
+          describe(alias(inputName, input(inline), ranged, inferred), docs),
+          alias(resultName, f.createUnionTypeNode(cases)),
+        ],
+        descriptor: operationDescriptor(op, method, schemas),
+      };
     },
   };
 }

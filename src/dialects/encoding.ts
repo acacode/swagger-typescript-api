@@ -498,6 +498,13 @@ function withContentType(
     return { ...part, contentTypes: choices };
   }
 
+  if (part.kind === "multipart") {
+    invalidMultipart(
+      source,
+      "A nested multipart message needs its own encoding."
+    );
+  }
+
   const [type] = choices;
 
   if (

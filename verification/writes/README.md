@@ -15,7 +15,7 @@ Spock 0.18 removed `spock generate`. The new `spock trace gen` produces valid tr
 
 ## Read the evidence
 
-`inventory.json` records every model's action arities, guard and write opportunities, concrete replays and exact state counts. In the current 41 models, Spock finds a distinct refusal for each of 102 guards and a distinguishing input for 993 of 1,100 writes. The test investigates the other 107. Each write ID identifies one mutation at one call site. Several calls can share a source line.
+`inventory.json` records every model's action arities, guard and write opportunities, concrete replays and exact state counts. In the current 41 models, Spock finds a distinct refusal for each of 102 guards and a distinguishing input for 997 of 1,104 writes. The test investigates the other 107. Each write ID identifies one mutation at one call site. Several calls can share a source line.
 
 The final Vitest run compares each model's counts with the installed CLI and checks guard and comparison arguments against the generated TypeScript declarations. To repeat just this part, run `STA_SPOCK_INVENTORY="$out/inventory.json" bun run test tests/conformance/trace.test.ts`.
 

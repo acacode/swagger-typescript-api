@@ -20,7 +20,7 @@ flowchart TD
         source["Swagger or OpenAPI"] -->|load| refs["Reference graph"]
         refs -->|normalise| model["ApiModel"]
         model -->|transformOperation| emitter["emit"]
-        emitter -.->|compiler.checkText| warnings["INPUT_TEXT, INPUT_XML<br/>Unsupported null,<br/>object or array"]
+        emitter -.->|checkText| warnings["INPUT_TEXT, INPUT_XML<br/>Unsupported null,<br/>object or array"]
         emitter -->|Fetch client| client["index.ts, contracts.ts,<br/>runtime.ts, group files"]
         emitter -->|--no-client| standalone["index.ts<br/>Standalone contracts"]
         client --> format["Check and format files"]
@@ -46,24 +46,31 @@ The resulting `ApiModel` in `src/ir.ts` holds the graph, named schemas, tag defi
 
 ## Why types and validators share a representation
 
-The emitter in `src/emit/index.ts` calls `createCompiler` once for the whole API. The `TypeTranslator` in `src/compiler/translate.ts` starts with the named schemas. As `compileOperation` visits parameters, request bodies and responses, it calls `compiler.type` for each schema. The translator uses the direction and media type to represent the value and its constraints as a `TypeExpr`.
+The emitter in `src/emit/index.ts` processes the whole API in three stages. A model such as `Pet` can appear in many operations, so the compiler needs to see all its uses before assigning names.
+
+1. `collectSchemas` starts with the named schemas. As `compileOperation` visits parameters, request bodies and responses, the translator records each use as a `TypeUse`. It contains a type expression, the input or output direction and the source node.
+2. `bindSchemas` assigns identifiers to declarations and imports. It reserves names used by the runtime and by operation signatures.
+3. `emitSchemas` uses the resulting `TypeEnvironment` to generate TypeScript declarations and Zod Mini validators. The operation emitter can now turn each `TypeUse` into a TypeScript node with the right identifiers, including references to recursive models.
 
 ```mermaid
 flowchart TD
     accTitle: From schema expressions to Fetch client types and validators
     accDescr: For required styled parameters that allow objects, the emitter reserves type parameter names before binding models. TypeScript declarations and Zod Mini validators share those models. Each group module combines method signatures with operation descriptors.
-    schemas["Named schemas"] --> translator["TypeTranslator"]
-    operations["compileOperation"] -->|compiler.type| translator
-    translator --> expr["TypeExpr"]
-    expr -->|Declarations| bind
-    expr -->|Validation roots| validators
-    operations -->|Required styled parameter| object["compiler.allowsObject"]
-    object -->|If true, reserve SuppliedN| bind
-    subgraph finish["compiler.finish"]
-        bind["bindTypes"] --> env["TypeEnvironment"]
+    subgraph collect["collectSchemas"]
+        schemas["Named schemas"] --> translator["TypeTranslator"]
+        operations["compileOperation"] --> translator
+        translator --> expr["TypeExpr"]
+        expr --> uses["TypeUse"]
+    end
+    expr -->|Declarations| bind["bindSchemas"]
+    operations -->|Reserved names| bind
+    bind --> env["TypeEnvironment"]
+    subgraph generate["emitSchemas"]
         env --> types["emitDeclarations"]
         env --> validators["emitValidators"]
     end
+    expr -->|Validation roots| validators
+    uses -->|Inline types| types
     types -->|TypeScript types| contracts["contracts.ts"]
     validators -->|Zod Mini validators| runtime["runtime.ts"]
     validators -->|Validator lookup| descriptor["OperationDescriptor"]
@@ -72,8 +79,6 @@ flowchart TD
     descriptor -->|Select Fetch helpers| runtime
     descriptor --> group
 ```
-
-`compiler.type` defers building TypeScript nodes until all operations have registered their schemas. Then `compiler.finish` in `src/compiler/index.ts` processes pending declarations and `bindTypes` assigns names. Both `src/compiler/emit.ts` and `src/compiler/validators.ts` use these names, even when a schema refers to itself.
 
 For a Fetch client, the compiler also records each expression that needs validation, where the operation uses it and whether it describes input or output. These records are the validation roots. The emitter uses the location and direction to look up each validator when it builds the operation descriptor.
 
@@ -87,11 +92,21 @@ The compiler also considers the direction and [media type](/types#dates-and-file
 
 The emitter in `src/emit/operations.ts` derives the input type, result type, and `OperationDescriptor` from the same operation. The descriptor is an object that the generated method passes to the runtime. It holds the HTTP method, path, security requirements, and rules for parameters, request bodies, and responses.
 
+The descriptor types rule out conflicting choices. A path parameter is always required. A multipart body has named fields or ordered parts. A response uses one stream reader, and a whole-sequence constraint requires the reader to finish validation before returning the sequence.
+
+### How the compiler chooses a representation
+
+Consider a form field that allows strings and objects, with `not: { type: object }`. The compiler can decode the field as text. Adding a description to the exclusion leaves that decision unchanged. Adding `required: [id]` inside the exclusion changes it, since an object without `id` now remains possible.
+
+For each JSON kind, `src/dialects/predicate.ts` asks whether the schema accepts every value, rejects every value or leaves the answer open. Only a definite rejection removes a candidate. The compiler tracks integers and fractional numbers separately through logical operators, then combines their results for `number`.
+
+Required styled parameters share the object analysis for one compilation. Each cache key includes the active dynamic reference scope. If a circular reference leaves a result open, the compiler revisits dependent checks when more information becomes available. An unresolved cycle stays undecided.
+
 The emitter and Fetch runtime share the encoding decisions in `src/runtime/representations.ts`. The operation type applies the selected encoding to the schema type at each use. A required query list expanded with the `form` style needs at least one item. A JSON parameter can carry an empty list if the schema allows it. Named form inputs apply the [encoding of each field](/requests#send-a-body) to distinguish one JSON value from repeated values. Standalone contracts keep the original schema types.
 
-For each required parameter that a style expands, `compiler.allowsObject` checks whether the schema permits an object. If it does, the emitter reserves a name such as `Supplied0` or `Supplied1` before `bindTypes` names the models. The generated method and its input type share these type parameters. This lets `StyledParameter` check each dictionary independently and reject an empty literal at the call site. The runtime checks the actual fields before authorisation.
+When `allowsObject` finds that a required styled parameter may accept an object, the emitter reserves a name such as `Supplied0` or `Supplied1`. The generated method and its input type share these type parameters. This lets `StyledParameter` check each dictionary independently and reject an empty literal at the call site. The runtime checks the actual fields before authorisation.
 
-For text parameters and bodies, `compiler.checkText` distinguishes an unsupported `null` from an object or array. For example, a nullable string used as an XML body produces an [`INPUT_XML` warning](/troubleshooting#the-cli-reports-a-warning-or-error). The generated `TextValue` type excludes `null`. A JSON body using the same schema can still carry `null`.
+For text parameters and bodies, `checkText` distinguishes an unsupported `null` from an object or array. For example, a nullable string used as an XML body produces an [`INPUT_XML` warning](/troubleshooting#the-cli-reports-a-warning-or-error). The generated `TextValue` type excludes `null`. A JSON body using the same schema can still carry `null`.
 
 For overlapping request media types, `src/runtime/media.ts` supplies the same preference order to the generated type and to Fetch. The compiler orders alternatives once and the generated method infers the concrete content type. The runtime matches the actual header, including parameters. The media conformance tests apply the same examples to both paths.
 

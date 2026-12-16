@@ -235,6 +235,26 @@ function checkParameterFields(
 
 const urlEncoded = "application/x-www-form-urlencoded";
 
+export function namedLocation(
+  location: Exclude<Parameter["in"], "querystring">,
+  required: boolean,
+  cookieStyle?: "form" | "cookie"
+) {
+  if (location === "path") {
+    return { in: location, required: true } as const;
+  }
+
+  if (location === "cookie") {
+    return {
+      in: location,
+      required,
+      ...(cookieStyle && { cookieStyle }),
+    } as const;
+  }
+
+  return { in: location, required } as const;
+}
+
 function parameterContent(
   graph: Graph,
   node: NodeRef,
@@ -274,6 +294,7 @@ function parameterContent(
   const entry = mediaEntry(graph, source, "parameter");
   const schema = graph.child(entry, "schema");
   const mime = mediaType(type);
+  const required = data["required"] === true;
 
   if (location === "querystring") {
     if (mime === urlEncoded) {
@@ -286,22 +307,18 @@ function parameterContent(
 
       return {
         in: location,
+        required,
         schema,
         content: { urlEncoded: encodings },
       } as const;
     }
 
     if (isJsonMediaType(type)) {
-      return {
-        in: location,
-        schema,
-        content: "json",
-        encoding: "json",
-      } as const;
+      return { in: location, required, schema, content: "json" } as const;
     }
 
     if (mime === "application/jsonpath" || mime.startsWith("text/")) {
-      return { in: location, schema, content: "text" } as const;
+      return { in: location, required, schema, content: "text" } as const;
     }
 
     throw new GenerationError(
@@ -311,17 +328,13 @@ function parameterContent(
     );
   }
 
+  const cookie = isParameterStyle(graph, location, "cookie");
+
   return {
-    in: location,
+    ...namedLocation(location, required, cookie ? "cookie" : undefined),
     schema,
-    ...(location === "cookie" &&
-      isParameterStyle(graph, location, "cookie") && {
-        cookieStyle: "cookie" as const,
-      }),
-    ...(isJsonMediaType(type)
-      ? { encoding: "json" as const }
-      : { textContent: true }),
-  };
+    encoding: isJsonMediaType(type) ? "json" : "text",
+  } as const;
 }
 
 const parameterValue = (
@@ -334,10 +347,11 @@ const parameterValue = (
   }
 
   const data = fields(node);
+  const required = data["required"] === true;
 
   if (graph.dialect.swagger) {
     return {
-      in: location,
+      ...namedLocation(location, required),
       schema: schemaFor(graph, node),
       ...swaggerStyle(graph, node),
     };
@@ -356,17 +370,14 @@ const parameterValue = (
       );
     }
 
-    if (location === "cookie" && isParameterStyle(graph, location, "cookie")) {
-      return {
-        in: location,
-        schema,
-        ...style,
-        cookieStyle:
-          style.style === "cookie" ? ("cookie" as const) : ("form" as const),
-      };
-    }
+    const cookie = isParameterStyle(graph, location, "cookie");
+    const cookieStyle = style.style === "cookie" ? "cookie" : "form";
 
-    return { in: location, schema, ...style };
+    return {
+      ...namedLocation(location, required, cookie ? cookieStyle : undefined),
+      schema,
+      ...style,
+    };
   }
 
   return parameterContent(graph, node, location);
@@ -424,15 +435,18 @@ const formBody = (
   return {
     required: required.length > 0,
     content: types.map((type) => {
-      const item = media(graph, type, schema);
-
       if (arrays.length && mediaType(type) === urlEncoded) {
-        item.urlEncoded = Object.fromEntries(
-          arrays.map(([name, node]) => [name, swaggerStyle(graph, node)])
-        );
+        return {
+          kind: "urlEncodedRequest" as const,
+          type,
+          schema,
+          urlEncoded: Object.fromEntries(
+            arrays.map(([name, node]) => [name, swaggerStyle(graph, node)])
+          ),
+        };
       }
 
-      return item;
+      return media(graph, type, schema);
     }),
   };
 };
@@ -508,7 +522,7 @@ export function parameterIdentity(
 export function pathBindingError(
   dialect: Dialect,
   path: string,
-  parameters: readonly Parameter[]
+  parameters: readonly Pick<Parameter, "in" | "name" | "required">[]
 ) {
   const placeholders = new Set<string>();
 
@@ -657,7 +671,6 @@ export const inputs = (
     } else if (isParameterLocation(graph, location)) {
       parameters.push({
         name,
-        required: location === "path" || data["required"] === true,
         ...parameterValue(graph, node, location),
         ...docs,
       });

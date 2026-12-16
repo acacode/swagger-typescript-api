@@ -503,25 +503,28 @@ describe("Multipart sequences", () => {
     });
   });
 
-  it("applies an unconstrained itemSchema without narrowing a typed prefix to a Blob", async () => {
-    const { exchange, respond } = await client({
-      schema: { type: "array", prefixItems: [text], items: {} },
-      itemSchema: {},
-    });
+  it.each([{}, { description: "Any part" }, { allOf: [{ title: "Any" }] }])(
+    "applies unconstrained itemSchema %j without narrowing a typed prefix to a Blob",
+    async (itemSchema) => {
+      const { exchange, respond } = await client({
+        schema: { type: "array", prefixItems: [text], items: {} },
+        itemSchema,
+      });
 
-    respond(
-      message(
-        "inner",
-        frame("text/plain", "title"),
-        frame("application/octet-stream", "data")
-      )
-    );
-    await expect(
-      exchange({ body: ["title", new Blob(["data"])] })
-    ).resolves.toMatchObject({
-      body: { kind: "decoded", data: ["title", expect.any(Blob)] },
-    });
-  });
+      respond(
+        message(
+          "inner",
+          frame("text/plain", "title"),
+          frame("application/octet-stream", "data")
+        )
+      );
+      await expect(
+        exchange({ body: ["title", new Blob(["data"])] })
+      ).resolves.toMatchObject({
+        body: { kind: "decoded", data: ["title", expect.any(Blob)] },
+      });
+    }
+  );
 
   it("validates MIME framing and part types independently of the schema", async () => {
     const { exchange, respond } = await client({ schema: series });

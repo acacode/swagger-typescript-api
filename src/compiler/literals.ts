@@ -1,4 +1,5 @@
 import {
+  legacyNullable,
   schemaPredicate,
   typesOf,
   valueMatches,
@@ -19,10 +20,6 @@ import type { TranslationContext } from "./containers.ts";
 import { checkSchemaDepth, constraintTarget } from "./limits.ts";
 import type { Member, LiteralInt64 } from "./types.ts";
 import { getString } from "./types.ts";
-
-export const legacyNullable = (graph: Graph, schema: Raw): boolean =>
-  !graph.dialect.jsonSchema2020 &&
-  (schema["nullable"] === true || schema["x-nullable"] === true);
 
 export const inferredType = (schema: Raw): string[] => {
   const types = typesOf(schema);
@@ -105,10 +102,6 @@ const memberOf = (value: JsonValue): Member => ({
   label: "",
   description: "",
 });
-
-export const acceptsAll = (constraint: JsonValue | undefined): boolean =>
-  constraint === true ||
-  (isRecord(constraint) && Object.keys(constraint).length === 0);
 
 function equalJson(
   left: JsonValue,

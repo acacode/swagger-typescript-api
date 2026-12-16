@@ -1,6 +1,5 @@
-import type * as ts from "typescript/ast";
-
 import { binaryProjection } from "../dialects/content.ts";
+import { kindAnalysis } from "../dialects/predicate.ts";
 import type {
   ApiModel,
   Direction,
@@ -15,19 +14,17 @@ import type {
   MultipartSequence,
 } from "../runtime/types.ts";
 import { emitDeclarations, emitImports } from "./emit.ts";
-import { possibleType, urlFormReplies } from "./form-fields.ts";
+import { urlFormReplies } from "./form-fields.ts";
+import { compilerGraph } from "./limits.ts";
 import type { Wire } from "./multipart.ts";
 import { bindTypes } from "./names.ts";
 import { TypeTranslator } from "./translate.ts";
 import { references } from "./types.ts";
-import type { Enumeration, TypeExpr } from "./types.ts";
+import type { Enumeration, TypeExpr, TypeUse } from "./types.ts";
 import { emitValidators } from "./validators.ts";
 import type { ValidationRoot } from "./validators.ts";
 
-export interface SchemaCompiler {
-  client: boolean;
-  allowsObject: (node: NodeRef) => boolean;
-  checkText: (site: Media | Parameter, omitNull?: boolean) => void;
+interface Forms {
   multipartDescriptors: ReadonlyMap<
     Media,
     MultipartDescriptor | MultipartSequence
@@ -35,31 +32,40 @@ export interface SchemaCompiler {
   multipartHeaders: ReadonlyMap<Media, NodeRef[]>;
   nestedForms: ReadonlyMap<Media, (Media & { schema: NodeRef })[]>;
   urlFormReplies: ReadonlyMap<Media, MultipartDescriptor>;
-  usesMultipartParser: boolean;
+}
+
+export interface SchemaCollector {
+  readonly client: boolean;
+  readonly forms: Forms;
+  allowsObject: (node: NodeRef) => boolean;
+  checkText: (site: Media | Parameter, omitNull?: boolean) => void;
   type: (
     node: NodeRef,
     direction: Direction,
     hint: string,
     media?: Media
-  ) => () => ts.TypeNode;
-  finish: (reserved: readonly string[]) => {
-    statements: ts.Statement[];
-    validators: ReturnType<typeof emitValidators>;
-    names: string[];
-    imports: ts.ImportDeclaration[];
-    importedNames: string[];
-  };
+  ) => TypeUse;
 }
 
-export const createCompiler = (
+export function collectSchemas<T>(
   model: ApiModel,
   options: Options,
-  report: Report
-): SchemaCompiler => {
-  const translator = new TypeTranslator(model, options, report);
+  report: Report,
+  collect: (collector: SchemaCollector) => T
+) {
+  const graph = compilerGraph(model.graph);
+  const scoped = { ...model, graph };
+  const translator = new TypeTranslator(scoped, options, report);
+  const objects = kindAnalysis(graph, "object");
   const roots: ValidationRoot[] = [];
   const used = new Set<string>();
-  let types: ReturnType<typeof emitDeclarations>;
+
+  const forms: Forms = {
+    multipartDescriptors: translator.multipart.descriptors,
+    multipartHeaders: translator.multipart.headerSchemas,
+    nestedForms: translator.multipart.nestedForms,
+    urlFormReplies: urlFormReplies(scoped),
+  };
 
   function collectImports(expr: TypeExpr | Enumeration) {
     for (const id of references(expr, "types")) {
@@ -67,22 +73,18 @@ export const createCompiler = (
     }
   }
 
-  return {
+  const operations = collect({
     client: options.client,
-    allowsObject: (node) => possibleType(model.graph, node, "object"),
+    forms,
+    allowsObject: (node) => objects.evaluate(node) !== false,
     checkText: (site, omitNull) => {
       translator.checkText(site, omitNull);
     },
-    multipartDescriptors: translator.multipart.descriptors,
-    multipartHeaders: translator.multipart.headerSchemas,
-    nestedForms: translator.multipart.nestedForms,
-    urlFormReplies: urlFormReplies(model),
-    usesMultipartParser: translator.multipart.usesMultipartParser,
     type(node, direction, hint, media) {
       let wire: Wire = "json";
 
-      if (media?.binary === true) {
-        wire = binaryProjection(model.graph, node, direction);
+      if (media?.kind === "binary") {
+        wire = binaryProjection(graph, node, direction);
       } else if (media) {
         const root = translator.multipart.wires.get(media);
 
@@ -113,37 +115,75 @@ export const createCompiler = (
         collectImports(expr);
       }
 
-      return () => types.inline(expr, direction, node);
+      return { expr, direction, node };
     },
-    finish(reserved) {
-      const declarations = translator.declarations();
+  });
 
-      if (translator.imports.size > 0) {
-        for (const { input, output } of declarations) {
-          collectImports(input);
-          collectImports(output);
-        }
-      }
+  const declarations = translator.declarations();
 
-      const imported = new Map(
-        translator.imports.entries().filter(([id]) => used.has(id))
-      );
+  if (translator.imports.size > 0) {
+    for (const { input, output } of declarations) {
+      collectImports(input);
+      collectImports(output);
+    }
+  }
 
-      const env = bindTypes(declarations, imported, reserved, options);
-      types = emitDeclarations(env, options);
+  const imported = new Map(
+    translator.imports.entries().filter(([id]) => used.has(id))
+  );
 
-      return {
-        statements: types.statements,
-        validators: emitValidators(roots, env, options.client, reserved),
-        names: env.models.map(({ identifier }) => identifier),
-        imports: emitImports(env),
-        importedNames: [
-          ...env.imports.map(({ local }) => local),
-          ...env.models.flatMap(({ containers }) =>
-            containers.map(({ name }) => name)
-          ),
-        ],
-      };
+  return {
+    operations,
+    schemas: {
+      declarations,
+      imported,
+      options,
+      roots,
+      forms,
+      usesMultipartParser: translator.multipart.usesMultipartParser,
     },
   };
-};
+}
+
+export function bindSchemas(
+  {
+    declarations,
+    imported,
+    ...context
+  }: ReturnType<typeof collectSchemas>["schemas"],
+  reserved: readonly string[]
+) {
+  const env = bindTypes(declarations, imported, reserved, context.options);
+
+  return {
+    ...context,
+    env,
+    reserved,
+    names: env.models.map(({ identifier }) => identifier),
+    importedNames: [
+      ...env.imports.map(({ local }) => local),
+      ...env.models.flatMap(({ containers }) =>
+        containers.map(({ name }) => name)
+      ),
+    ],
+  };
+}
+
+export function emitSchemas({
+  env,
+  options,
+  roots,
+  reserved,
+  forms,
+  usesMultipartParser,
+}: ReturnType<typeof bindSchemas>) {
+  return {
+    ...emitDeclarations(env, options),
+    validators: emitValidators(roots, env, options.client, reserved),
+    imports: emitImports(env),
+    forms,
+    usesMultipartParser,
+  };
+}
+
+export type EmittedSchemas = ReturnType<typeof emitSchemas>;

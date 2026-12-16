@@ -35,7 +35,6 @@ import { bodyEncoding } from "./representations.ts";
 import type {
   FormCodec,
   FormEncodings,
-  MediaValidation,
   MultipartDescriptor,
   MultipartSequence,
   OperationDescriptor,
@@ -805,7 +804,7 @@ function partHeaderLines(part: Part) {
   return result;
 }
 
-type FormValidators = MediaValidation<z.ZodMiniType>["formValidators"];
+type FormValidators = SelectedMedia["media"]["formValidators"];
 
 function formValidator(form: MultipartDescriptor, validators: FormValidators) {
   return form.scope === undefined
@@ -859,7 +858,7 @@ function partChanged(
     right: MultipartDescriptor | MultipartSequence,
     projected: WireField[1]
   ): boolean {
-    if ("prefix" in left && "prefix" in right && Array.isArray(projected)) {
+    if (left.prefix && right.prefix && Array.isArray(projected)) {
       const items: WireField[1][] = projected;
 
       return items.some((item, index) => {
@@ -883,7 +882,7 @@ function partChanged(
       });
     }
 
-    if ("prefix" in left || "prefix" in right || !isJsonObject(projected)) {
+    if (left.prefix || right.prefix || !isJsonObject(projected)) {
       return true;
     }
 
@@ -1245,7 +1244,10 @@ function writeSequence(
   body: RequestInput["body"],
   type: string,
   nestedBody: MessageWriter,
-  { validator, itemValidator }: MediaValidation<z.ZodMiniType> = {}
+  {
+    validator,
+    itemValidator,
+  }: Pick<SelectedMedia["media"], "validator" | "itemValidator"> = {}
 ): FramedMessage {
   const items = sequenceInput(body, validator);
   const message = mimeMessage(type);
@@ -1297,9 +1299,9 @@ function writeSequence(
   return { ...message.finish(), value: projected };
 }
 
-function nestedWriter({ formValidators }: MediaValidation<z.ZodMiniType>) {
+function nestedWriter({ formValidators }: SelectedMedia["media"]) {
   const write: MessageWriter = (descriptor, body, type) => {
-    if ("prefix" in descriptor) {
+    if (descriptor.prefix) {
       return writeSequence(descriptor, body, type, write);
     }
 

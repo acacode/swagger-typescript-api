@@ -3,7 +3,7 @@ import * as ts from "typescript/ast";
 import type { GeneratedFile } from "../api/contracts.ts";
 import { proposeName } from "../api/plugins.ts";
 import { scalarLiteral } from "../compiler/emit.ts";
-import { createCompiler } from "../compiler/index.ts";
+import { bindSchemas, collectSchemas, emitSchemas } from "../compiler/index.ts";
 import { allocate } from "../compiler/names.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import { isBoolean, isNumber, isString } from "../input/values.ts";
@@ -153,17 +153,20 @@ function usedContractTypes(declarations: ts.Node[]) {
 export async function emit(model: ApiModel, options: Options, report: Report) {
   const runtime = await loadRuntime();
   const operations = model.operations.map(withReachableResponseMedia);
-  const compiler = createCompiler({ ...model, operations }, options, report);
 
-  const compiledGroups = groupOperations(operations, options.plugins).map(
-    (group) => ({
-      ...group,
-      methods: group.methods.map(({ op, method, hint }) => ({
-        op,
-        hint,
-        compiled: compileOperation(compiler, op, method, hint),
-      })),
-    })
+  const { operations: compiledGroups, schemas: collected } = collectSchemas(
+    { ...model, operations },
+    options,
+    report,
+    (collector) =>
+      groupOperations(operations, options.plugins).map((group) => ({
+        ...group,
+        methods: group.methods.map(({ op, method, hint }) => ({
+          op,
+          hint,
+          compiled: compileOperation(collector, op, method, hint),
+        })),
+      }))
   );
 
   const reserved = [
@@ -187,15 +190,16 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     ...(options.client ? ["z"] : []),
   ];
 
-  const schema = compiler.finish(reserved);
+  const bound = bindSchemas(collected, reserved);
 
   const unique = allocate([
     ...reserved,
-    ...schema.names,
-    ...schema.importedNames,
+    ...bound.names,
+    ...bound.importedNames,
   ]);
 
-  const names = [...schema.names];
+  const names = [...bound.names];
+  const schema = emitSchemas(bound);
   const declarations = [...schema.statements];
 
   const groups = compiledGroups.map(({ name, path, methods }, index) => ({
@@ -220,14 +224,16 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
       );
 
       names.push(input, result);
-      declarations.push(...compiled.declarations(input, result));
 
-      return {
-        ...compiled,
-        descriptor: compiled.descriptor(schema.validators.lookup),
+      const { declarations: aliases, ...method } = compiled.emit(
+        schema,
         input,
-        result,
-      };
+        result
+      );
+
+      declarations.push(...aliases);
+
+      return method;
     }),
   }));
 
@@ -287,7 +293,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
 
   add("runtime", [
     ...schema.validators.imports,
-    ...(compiler.usesMultipartParser
+    ...(schema.usesMultipartParser
       ? ['export { parseMultipartStream } from "@remix-run/multipart-parser";']
       : []),
     ...(schemas.length

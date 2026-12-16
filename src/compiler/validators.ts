@@ -571,11 +571,6 @@ export interface ValidationRoot {
   expr: TypeExpr;
 }
 
-export type ValidatorLookup = (
-  site: ValidationSite,
-  direction: Direction
-) => RuntimeRef | undefined;
-
 interface Entry {
   ref: RuntimeRef;
   direction: Direction;
@@ -654,7 +649,7 @@ export function emitValidators(
     output: new Map<ValidationSite, RuntimeRef>(),
   };
 
-  const lookup: ValidatorLookup = (site, direction) =>
+  const lookup = (site: ValidationSite, direction: Direction) =>
     refs[direction].get(site);
 
   const named = new Map<string, string>();
