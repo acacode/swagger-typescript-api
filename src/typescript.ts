@@ -37,6 +37,20 @@ export async function print(node: ts.Node) {
   return await api.printer.printNode(node, { emitContext });
 }
 
+// One schema level can produce several nested TypeScript nodes. Keep the
+// traversal off the call stack even at the source document's depth limit.
+export function* walk(root: ts.Node) {
+  const pending: ts.Node[] = [];
+
+  for (let node: ts.Node | undefined = root; node; node = pending.pop()) {
+    yield node;
+
+    node.forEachChild((child) => {
+      pending.push(child);
+    });
+  }
+}
+
 export function addSyntheticLeadingComment<T extends ts.Node>(
   node: T,
   kind: ts.CommentKind,

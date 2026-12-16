@@ -111,13 +111,7 @@ function collectUses(
       edges.set(owner, targets);
     }
 
-    const pending: ts.Node[] = [];
-
-    for (
-      let node: ts.Node | undefined = statement;
-      node;
-      node = pending.pop()
-    ) {
+    for (const node of compilerApi.walk(statement)) {
       if (
         ts.isIdentifier(node) &&
         names.has(node.text) &&
@@ -125,10 +119,6 @@ function collectUses(
       ) {
         uses.set(node, targets);
       }
-
-      node.forEachChild((child) => {
-        pending.push(child);
-      });
     }
   }
 
