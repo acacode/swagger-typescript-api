@@ -77,13 +77,14 @@ export const createCompiler = (
       }
 
       const expr =
-        media?.sequence && media.schema && media.itemSchema
+        media?.schema && media.itemSchema
           ? translator.sequence(
               node,
               media.schema,
               media.itemSchema,
               direction,
-              hint
+              hint,
+              wire
             )
           : translator.translate(node, direction, hint, wire);
 

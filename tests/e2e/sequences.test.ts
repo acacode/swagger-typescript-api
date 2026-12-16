@@ -343,6 +343,42 @@ describe("OpenAPI 3.2 sequential media", () => {
     }
   );
 
+  it("applies itemSchema to the fields of a literal NDJSON item", async () => {
+    const media = {
+      schema: { type: "array", items: { const: { id: 1 } } },
+      itemSchema: {
+        type: "object",
+        required: ["id"],
+        properties: { id: int64 },
+      },
+    };
+
+    const result = await pets({ source: source(lines, media) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      const input: api.ExchangeInput = { body: [{ id: 1n }] };
+      // @ts-expect-error The conversion preserves the literal constraint.
+      const invalid: api.ExchangeInput = { body: [{ id: 2n }] };
+      declare const reply: api.ExchangeResult;
+      if (reply.body.kind === "decoded") {
+        type Id = Assert<Equal<typeof reply.body.data[number]["id"], 1n>>;
+      }
+    `
+      )
+    ).resolves.toStrictEqual([]);
+    const wire = '{"id":1}\n';
+    const { exchange, fetch } = await client(lines, media, wire);
+    await expect(exchange({ body: [{ id: 2n }] })).rejects.toThrow(TypeError);
+    const body = [{ id: 1n }];
+    await expect(exchange({ body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+    const [request] = fetch.mock.calls[0] ?? [];
+    await expect(new Request(request ?? "").text()).resolves.toBe(wire);
+  });
+
   it("projects mixed int64 prefixes at their own positions", async () => {
     const media = {
       schema: { ...batch, prefixItems: [int64], items: integer },
