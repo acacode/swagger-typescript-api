@@ -55,17 +55,6 @@ function describe<T extends ts.Node>(node: T, description?: string): T {
   );
 }
 
-function eventRecord() {
-  const text = () => f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
-
-  return object(
-    prop("data", true, text()),
-    prop("event", false, text()),
-    prop("id", false, text()),
-    prop("retry", false, f.createKeywordTypeNode(ts.SyntaxKind.NumberKeyword))
-  );
-}
-
 function payload(
   compiler: SchemaCompiler,
   media: Media,
@@ -92,26 +81,26 @@ function payload(
 
   if (media.sequence || item || ordered) {
     return () => {
-      const types = item ? [item()] : [];
+      const sse = media.sequence === "sse";
 
-      if (ordered && !build && !item) {
-        types.push(f.createTypeReferenceNode("Blob"));
+      const fields =
+        item?.() ??
+        (ordered && !build ? f.createTypeReferenceNode("Blob") : unknownType());
+
+      if (build) {
+        return f.createTypeReferenceNode("SequenceItems", [
+          build(),
+          fields,
+          ...(sse ? [literal("sse")] : []),
+        ]);
       }
 
-      if (media.sequence === "sse") {
-        types.push(eventRecord());
-      }
+      const element = sse
+        ? f.createTypeReferenceNode("ParsedEvent", [fields])
+        : fields;
 
-      const element = types.length
-        ? f.createIntersectionTypeNode(types)
-        : unknownType();
-
-      if (direction === "output" && !build) {
-        return f.createTypeReferenceNode("AsyncIterable", [element]);
-      }
-
-      return build
-        ? f.createTypeReferenceNode("SequenceItems", [build(), element])
+      return direction === "output"
+        ? f.createTypeReferenceNode("AsyncIterable", [element])
         : f.createArrayTypeNode(element);
     };
   }

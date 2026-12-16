@@ -33,6 +33,12 @@ const dataOnly = {
 const item = { $ref: "#/components/schemas/Entry" };
 const batch = { type: "array", minItems: 2, maxItems: 2 };
 
+const withRetry = (retry: JsonValue) => ({
+  type: "object",
+  properties: { data: string, retry },
+  required: ["data", "retry"],
+});
+
 function requiredEventField(key: "event" | "id") {
   return {
     schema: { type: "array" },
@@ -1135,14 +1141,67 @@ describe("OpenAPI 3.2 sequential media", () => {
     });
   });
 
-  it("types SSE requests and parsed SSE records without a schema", async () => {
-    const result = await pets({ source: source(sse, {}) });
+  it("can send an event with the int64 retry returned by the iterator", async () => {
+    const media = { itemSchema: withRetry(int64) };
 
+    const result = await pets({ source: source(sse, media) });
     await expect(
       consumerDiagnostics(
         result,
         `
+      const input: api.ExchangeInput = { body: [{ data: "ok", retry: 1n }] };
+      // @ts-expect-error This schema projects the delay to bigint.
+      const bad: api.ExchangeInput = { body: [{ data: "ok", retry: 1 }] };
+      declare const reply: api.ExchangeResult;
+      if (reply.body.kind === "decoded") {
+        for await (const event of reply.body.data) {
+          type Delay = Assert<Equal<typeof event.retry, bigint>>;
+          await api.createClient().feed.exchange({ body: [event] });
+        }
+      }
+    `
+      )
+    ).resolves.toStrictEqual([]);
+    const wire = "retry: 1\ndata: ok\n\n";
+    const { exchange, fetch } = await client(sse, media, wire);
+    const reader = iterator(await exchange({}));
+    const first = await reader.next();
+    const value: unknown = first.value;
+    expect(value).toStrictEqual({ data: "ok", retry: 1n });
+    await reader.return?.();
+
+    for (const retry of [-1n, 9_007_199_254_740_992n]) {
+      await expect(exchange({ body: [{ data: "ok", retry }] })).rejects.toThrow(
+        "non-negative safe integer"
+      );
+    }
+
+    expect(fetch).toHaveBeenCalledOnce();
+    fetch.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await exchange({
+      body: [value, { data: "last", retry: 9_007_199_254_740_991n }],
+    });
+    const [request] = fetch.mock.calls[1] ?? [];
+    await expect(new Request(request ?? "").text()).resolves.toBe(
+      `${wire}retry: 9007199254740991\ndata: last\n\n`
+    );
+  });
+
+  it.each([
+    {},
+    { itemSchema: { type: "object", properties: { data: string } } },
+  ])(
+    "keeps the default SSE fields when retry has no schema (%j)",
+    async (media) => {
+      const result = await pets({ source: source(sse, media) });
+
+      await expect(
+        consumerDiagnostics(
+          result,
+          `
         const input: api.ExchangeInput = { body: [{data:"hi"}] };
+        // @ts-expect-error Only an int64 schema projects retry to bigint.
+        const delay: api.ExchangeInput = { body: [{data:"hi", retry: 1n}] };
         // @ts-expect-error Event data stays a string.
         const invalid: api.ExchangeInput = { body: [{data:42}] };
         declare const reply: api.ExchangeResult;
@@ -1159,9 +1218,78 @@ describe("OpenAPI 3.2 sequential media", () => {
           }
         }
         `
+        )
+      ).resolves.toStrictEqual([]);
+    }
+  );
+
+  it("retains each position's retry type when the complete SSE schema is a tuple", async () => {
+    const media = {
+      schema: {
+        type: "array",
+        prefixItems: [withRetry(int64), withRetry(integer)],
+        minItems: 2,
+        items: false,
+      },
+    };
+
+    const result = await pets({ source: source(sse, media) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      const input: api.ExchangeInput = { body: [{ data: "a", retry: 1n }, { data: "b", retry: 2 }] };
+      declare const reply: api.ExchangeResult;
+      if (reply.body.kind === "decoded") {
+        const [first, second] = reply.body.data;
+        type First = Assert<Equal<typeof first.retry, bigint>>;
+        type Second = Assert<Equal<typeof second.retry, number>>;
+      }
+    `
       )
     ).resolves.toStrictEqual([]);
   });
+
+  it.each([false, true])(
+    "counts the LF in an SSE record, including across chunks (split %s)",
+    async (split) => {
+      const prefix = "data: ok\r\n";
+      const limit = 1024 * 1024;
+      const comment = ":".padEnd(limit - prefix.length - 2, "x");
+      const exact = `${prefix}${comment}\n\n`;
+      const oversized = `${prefix}${comment}x\n\n`;
+
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          // An LF after dispatch on CR must not count towards the next event.
+          controller.enqueue(encoder.encode(`data: first\r\n\r\n${exact}`));
+          const bytes = encoder.encode(oversized);
+
+          if (split) {
+            controller.enqueue(bytes.subarray(0, prefix.length - 1));
+            controller.enqueue(bytes.subarray(prefix.length - 1));
+          } else {
+            controller.enqueue(bytes);
+          }
+
+          controller.close();
+        },
+      });
+
+      const { exchange } = await client(sse, {}, stream);
+      const reader = iterator(await exchange({}));
+      await expect(reader.next()).resolves.toMatchObject({
+        value: { data: "first" },
+      });
+      await expect(reader.next()).resolves.toMatchObject({
+        value: { data: "ok" },
+      });
+      await expect(reader.next()).rejects.toThrow(
+        "Response record exceeds its size limit"
+      );
+    }
+  );
 
   it("bounds an unterminated record without waiting for EOF", async () => {
     const cancel = vi.fn<() => void>();
