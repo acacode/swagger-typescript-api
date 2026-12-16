@@ -135,6 +135,7 @@ components:
         required: [data]
         properties:
           data: { type: string, minLength: 1 }
+          retry: { type: integer, format: int64 }
 ```
 
 Under the response's `content`, set `text/event-stream: { $ref: "#/components/mediaTypes/Updates" }`. A `text/*` wildcard reads the response as text. For a `watch` operation tagged `updates` with the [whole query](/requests#send-the-whole-query) shown earlier, this loop reads the first event and releases the stream.
@@ -147,7 +148,7 @@ if (
   reply.body.contentType === "text/event-stream"
 ) {
   for await (const event of reply.body.data) {
-    console.log(event.id, event.event, event.data);
+    console.log(event.id, event.event, event.data, event.retry);
     break;
   }
 }
@@ -157,7 +158,9 @@ The client joins multiple `data` lines with LF. Parse JSON in `data` explicitly 
 
 A non-empty `id` carries over to later events. An empty `id` clears it. A record that explicitly clears the ID includes `id: ""`. Subsequent events omit `id` until the stream supplies a new value.
 
-The `retry` field is a delay in milliseconds. The client uses a `number` by default and a `bigint` when the schema declares an `integer` with `format: int64`. In both cases the delay must be a non-negative safe integer. The client does not reconnect automatically. Breaking out of the loop or aborting the call releases the stream.
+The optional `retry` field is a delay in milliseconds. By default the client reads `retry: 1000` as the number `1000`. The example declares `itemSchema.properties.retry` as an `integer` with `format: int64`, so the same event yields `1000n`. If you use `schema` for the complete array, put that declaration at `schema.items.properties.retry`.
+
+The delay must be a non-negative safe integer in either representation. The client does not reconnect automatically. Breaking out of the loop or aborting the call releases the stream.
 
 ### Earlier versions
 

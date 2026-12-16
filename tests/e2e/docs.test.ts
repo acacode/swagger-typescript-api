@@ -193,7 +193,7 @@ ${events}
         baseUrl: "https://example.test",
         fetch: async request => {
           console.log(request.url);
-          return new Response('id: 3\\nevent: update\\ndata: {"id":1}\\n\\n', {
+          return new Response('id: 3\\nevent: update\\ndata: {"id":1}\\nretry: 1000\\n\\n', {
             headers: { "Content-Type": "text/event-stream" },
           });
         },
@@ -204,7 +204,7 @@ ${events}
 
     expect(stdout.trim().split("\n")).toStrictEqual([
       "https://example.test/logs?topic=red+fox",
-      '3 update {"id":1}',
+      '3 update {"id":1} 1000n',
     ]);
   });
 
