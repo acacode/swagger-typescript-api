@@ -27,7 +27,13 @@ import type {
   WriteReport,
 } from "./contracts.ts";
 import { unknownOption, writeSchema } from "./options.ts";
-import { checkPaths, generatedFiles, manifest, pathKey } from "./paths.ts";
+import {
+  checkFiles,
+  checkPaths,
+  generatedFiles,
+  manifest,
+  pathKey,
+} from "./paths.ts";
 
 export class WriteError extends Error {
   readonly report: WriteReport;
@@ -90,24 +96,7 @@ async function readOutput(file: string) {
   }
 }
 
-type DirectoryIndex = Map<string, Set<string>>;
-
-async function indexDirectory(base: string) {
-  const index: DirectoryIndex = new Map();
-
-  for (const name of await readdir(base)) {
-    const key = pathKey(name);
-    const spellings = index.get(key);
-
-    if (spellings) {
-      spellings.add(name);
-    } else {
-      index.set(key, new Set([name]));
-    }
-  }
-
-  return index;
-}
+type DirectoryIndex = Map<string, string[]>;
 
 function outputInspector(directory: string) {
   const directories = new Map<string, DirectoryIndex>();
@@ -120,21 +109,20 @@ function outputInspector(directory: string) {
       let entries = directories.get(base);
 
       if (!entries) {
-        entries = await indexDirectory(base);
+        entries = Map.groupBy(await readdir(base), pathKey);
         directories.set(base, entries);
       }
 
       const names = entries.get(pathKey(part));
 
-      if (names?.has(part) !== true) {
+      if (names?.includes(part) !== true) {
         const alias =
           previous !== undefined && index === parts.length - 1
             ? basename(previous)
             : undefined;
 
         const conflict =
-          names !== undefined &&
-          (alias === undefined || names.size > 1 || !names.has(alias));
+          names !== undefined && (names.length !== 1 || names[0] !== alias);
 
         if (conflict || (await nativeConflict(base, part, alias))) {
           throw new Error(`Case conflict at ${path}`);
@@ -195,7 +183,7 @@ async function readManifest(inspect: ReturnType<typeof outputInspector>) {
   }
 
   const owned = new Map(parsed.data.files);
-  checkPaths([...owned.keys()].map((path) => ({ path, content: "" })));
+  checkPaths(owned.keys());
 
   const { pending } = parsed.data;
 
@@ -203,10 +191,10 @@ async function readManifest(inspect: ReturnType<typeof outputInspector>) {
     return owned;
   }
 
-  checkPaths(pending.map(([path]) => ({ path, content: "" })));
+  checkPaths(pending.values().map(([path]) => path));
 
   const previous = new Map(
-    [...owned.keys()].map((path) => [pathKey(path), path])
+    owned.keys().map((path) => [pathKey(path), path] as const)
   );
 
   for (const [path, hashes] of pending) {
@@ -247,11 +235,12 @@ async function prepare(
   const owned = await readManifest(inspect);
   const original = new Map(owned);
   const pending = new Map<string, z.infer<typeof candidates>>();
-  const incoming = new Set(files.map((file) => file.path));
   const stale = new Map<string, string>();
   const renames = new Map<string, string>();
 
   if (clean) {
+    const incoming = new Set(files.values().map((file) => file.path));
+
     for (const [path, digest] of owned) {
       if (incoming.has(path)) {
         continue;
@@ -305,7 +294,7 @@ async function prepare(
     owned.set(path, next);
   }
 
-  checkPaths([...owned.keys()].map((path) => ({ path, content: "" })));
+  checkPaths(owned.keys());
 
   return {
     stale: stale.values(),
@@ -424,7 +413,7 @@ export async function write(
     }
 
     const { files } = parsed.data;
-    checkPaths(files);
+    checkFiles(files);
     const dest = resolve(settings.data.directory);
     await mkdir(dest, { recursive: true });
 

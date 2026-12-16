@@ -241,7 +241,8 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
   contracts.push(...types);
   add("contracts", contracts.length ? contracts : ["export {};"]);
 
-  const schemas = [...schema.validators.named].map(
+  const schemas = Array.from(
+    schema.validators.named,
     ([identifier, validator]) => ({
       name: unique(`${identifier}Schema`),
       validator,

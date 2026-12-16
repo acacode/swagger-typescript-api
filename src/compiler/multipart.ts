@@ -359,7 +359,7 @@ function enclosingParts(context: FormContext, names: string[]) {
 
   for (const name of names) {
     const part =
-      [...matchingParts(context.descriptor, name)].find(typedPart) ??
+      matchingParts(context.descriptor, name).find(typedPart) ??
       context.inherited.get(name);
 
     if (part) {
@@ -499,7 +499,7 @@ function scopedForms(
     }
 
     const relevant = new Set(
-      context.layers.flatMap(({ node }) => [...(names.get(node.id) ?? [])])
+      context.layers.values().flatMap(({ node }) => names.get(node.id) ?? [])
     );
 
     const inherited = enclosingParts(context, [...relevant].toSorted());
@@ -591,7 +591,7 @@ function* allWires(roots: Iterable<FormWire>) {
 // Keep projection identities independent of traversal order.
 function projectionKeys(wires: Map<Media, FormWire>, typed: Set<string>) {
   for (const wire of allWires(wires.values())) {
-    const files = [...wire.binary].filter((id) => typed.has(id)).toSorted();
+    const files = [...wire.binary.intersection(typed)].toSorted();
 
     if (files.length || wire.inherited.length || wire.defaults) {
       wire.key = JSON.stringify([
@@ -887,7 +887,7 @@ function compileNamedForm(message: MessageScope, media: Media, root: NodeRef) {
       );
     }
 
-    const declared = [...properties].map(([name, roots]) => {
+    const declared = properties.entries().map(([name, roots]) => {
       const context = inherited.get(name);
       const options = encodings.get(name);
 

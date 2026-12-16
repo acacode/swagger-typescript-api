@@ -196,7 +196,7 @@ function candidates({ graph, schemas }: ApiModel, owner: NodeRef) {
   }
 
   const accepts = (node: NodeRef) =>
-    [...aliases(graph, node)].some((target) => allowed.has(target.id));
+    aliases(graph, node).some((target) => allowed.has(target.id));
 
   return {
     accepts,

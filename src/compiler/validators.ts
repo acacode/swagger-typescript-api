@@ -633,7 +633,7 @@ function modelValidator(
     return name;
   };
 
-  const mapping = [...hint.mapping].map(([key, id]) => [key, nameOf(id)]);
+  const mapping = Array.from(hint.mapping, ([key, id]) => [key, nameOf(id)]);
 
   const fallback =
     hint.fallback === undefined

@@ -70,7 +70,7 @@ export function narrowTypes(
     return layers;
   }
 
-  const allowed = new Set([...options].filter(possible));
+  const allowed = new Set(options.values().filter(possible));
 
   return layers.map((entry) => ({
     ...entry,
@@ -553,9 +553,9 @@ function replyFields(
 
     const dynamic = dynamicFields(graph, branch, properties, field);
 
-    const declared = [...properties].map(
-      ([name, roots]) => [name, field(roots, name)] as const
-    );
+    const declared = properties
+      .entries()
+      .map(([name, roots]) => [name, field(roots, name)] as const);
 
     return { fields: Object.fromEntries(declared), ...dynamic };
   }

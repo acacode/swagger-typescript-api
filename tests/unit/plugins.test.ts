@@ -178,6 +178,8 @@ describe("Plugin return values", () => {
     ["emitExtra", "extra", "PLUGIN_ERROR"],
     ["emitExtra", [{ path: "extra.ts", content: false }], "PLUGIN_ERROR"],
     ["emitExtra", [{ path: 42, content: "" }], "PLUGIN_ERROR"],
+    ["emitExtra", [{ path: "a\uD800.ts", content: "" }], "PLUGIN_ERROR"],
+    ["emitExtra", [{ path: "extra.ts", content: "a\uDFFF" }], "PLUGIN_ERROR"],
   ])("rejects %s returning %j with %s", async (hook, value, code) => {
     const result = await Sta.generate({
       source: doc(petApi),

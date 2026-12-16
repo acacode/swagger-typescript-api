@@ -13,7 +13,7 @@ import type {
 } from "./types.ts";
 import { isEnumeration, references, typeKeys } from "./types.ts";
 
-const words = /[^\p{ID_Continue}]+|_+/u;
+const words = /[\p{ID_Continue}--_]+/gv;
 const startsWithNumber = /^\d/u;
 const uppercaseEnumKey = /^[A-Z_][A-Z0-9_]*$/u;
 const validStart = /^[$_\p{ID_Start}]/u;
@@ -23,7 +23,7 @@ const capitalize = (value: string): string =>
   value.charAt(0).toUpperCase() + value.slice(1);
 
 export const modelName = (value: string, prefix = "Type"): string => {
-  const name = value.split(words).map(capitalize).join("");
+  const name = value.match(words)?.map(capitalize).join("") ?? "";
 
   return validStart.test(name) ? name : prefix + name;
 };
@@ -54,20 +54,24 @@ export const enumKey = (member: EnumMember): string => {
 };
 
 export const allocate = (reserved: Iterable<string>) => {
-  const taken = new Set(reserved);
-  const next = new Map<string, number>();
+  const nextSuffix = new Map<string, number>(
+    Iterator.from(reserved).map((name) => [name, 1] as const)
+  );
 
   return (suggested: string): string => {
     let name = suggested;
-    let suffix = next.get(suggested) ?? 1;
+    let suffix = nextSuffix.get(suggested);
 
-    while (taken.has(name)) {
-      name = suggested + suffix;
-      suffix += 1;
+    if (suffix !== undefined) {
+      do {
+        name = suggested + suffix;
+        suffix += 1;
+      } while (nextSuffix.has(name));
+
+      nextSuffix.set(suggested, suffix);
     }
 
-    next.set(suggested, suffix);
-    taken.add(name);
+    nextSuffix.set(name, 1);
 
     return name;
   };

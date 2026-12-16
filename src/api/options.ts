@@ -16,11 +16,12 @@ export const referenceModes = [
   "allow-list",
 ] as const satisfies readonly GenerateOptions["references"][];
 
-export const nonBlank = z.string().refine((text) => text.trim().length > 0);
+const nonBlank = z.string().refine((text) => text.trim().length > 0);
+export const filePath = nonBlank.refine((path) => path.isWellFormed());
 
 const sourceSchema = z
   .discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("file"), path: nonBlank }),
+    z.strictObject({ kind: z.literal("file"), path: filePath }),
     z.strictObject({
       kind: z.literal("url"),
       url: z.string().regex(/^https?:\/\//iu),
@@ -102,7 +103,7 @@ export const accessSchema = z.strictObject({
 });
 
 export const writeSchema = z.strictObject({
-  directory: nonBlank,
+  directory: filePath,
   clean: z.boolean().default(false),
 });
 

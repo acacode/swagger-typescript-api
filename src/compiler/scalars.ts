@@ -60,9 +60,13 @@ export const mapScalar = (
   type: string,
   format: string
 ): Scalar | Extract<TypeExpr, { kind: "mapped" }> => {
-  const { node, direction } = context;
   const original = baseType(type, format, context);
 
+  if (!plugins.length) {
+    return original;
+  }
+
+  const { node, direction } = context;
   const source = Object.freeze({ ...node.location });
 
   const scalar: ScalarView = Object.freeze(

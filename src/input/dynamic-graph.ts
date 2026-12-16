@@ -29,9 +29,9 @@ function scopeBindings(names: ReadonlySet<string>) {
   let work = 0;
 
   function suffix(anchors: Anchors) {
-    const ids = [...anchors.values()]
-      .map((target) => intern(targets, target.id))
-      .toSorted((a, b) => a - b);
+    const ids = Array.from(anchors.values(), (target) =>
+      intern(targets, target.id)
+    ).toSorted((a, b) => a - b);
 
     return `~scope:${intern(identities, ids.join(","))}`;
   }
@@ -54,23 +54,24 @@ function scopeBindings(names: ReadonlySet<string>) {
       );
     }
 
-    const active = new Map(inherited);
+    let active: Map<string, NodeRef> | undefined;
 
     for (const [name, target] of local) {
       if (
         names.has(name) &&
-        !active.has(name) &&
+        !inherited.has(name) &&
         fields(target)["$dynamicAnchor"] === name
       ) {
+        active ??= new Map(inherited);
         active.set(name, target);
       }
     }
 
-    const anchors = active.size === inherited.size ? inherited : active;
+    const anchors = active ?? inherited;
 
-    const external = [...inherited].some(
-      ([name, target]) => local.get(name) !== target
-    );
+    const external = inherited
+      .entries()
+      .some(([name, target]) => local.get(name) !== target);
 
     const binding = { anchors, suffix: external ? suffix(anchors) : "" };
     resources.set(local, binding);

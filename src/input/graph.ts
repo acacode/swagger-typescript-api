@@ -14,14 +14,17 @@ import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Options, Report } from "../ir.ts";
 import { openResources, resourceUri } from "./resources.ts";
 import { schemaResources } from "./schema-resources.ts";
-import { isBoolean, isRecord, isString, maxSourceDepth } from "./values.ts";
+import {
+  isBoolean,
+  isRecord,
+  isString,
+  maxSourceDepth,
+  pointerToken,
+} from "./values.ts";
 
 const arrayIndex = /^(?:0|[1-9]\d*)$/u;
 const invalidEscape = /~(?![01])/u;
 const bareName = /^[\w.-]+$/u;
-
-const encode = (part: string | number) =>
-  String(part).replaceAll("~", "~0").replaceAll("/", "~1");
 
 const property = (
   { value }: NodeRef,
@@ -42,7 +45,7 @@ const child: Graph["child"] = (node, ...path) => {
   let current: VirtualNode = node;
 
   for (const part of path) {
-    const suffix = `/${encode(part)}`;
+    const suffix = `/${pointerToken(part)}`;
     current = current.children?.get(String(part)) ?? {
       // Reserve NUL for compiler identifiers. A JSON Pointer only emits ~0 and ~1.
       id: current.id + suffix.replaceAll("\0", "~u0000"),

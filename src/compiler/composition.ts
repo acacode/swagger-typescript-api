@@ -633,9 +633,10 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
     prefixLength = Math.max(prefixLength, list(part["prefixItems"]).length);
   }
 
-  const overlap = [...required, ...excluded].some((name) => shared.has(name));
-
-  const projectKeys = overlap || (restricted && required.size > 0);
+  const projectKeys =
+    (restricted && required.size > 0) ||
+    !shared.isDisjointFrom(required) ||
+    !shared.isDisjointFrom(excluded);
 
   for (const name of excluded) {
     required.delete(name);
@@ -683,6 +684,7 @@ export function sharedScope(
   >();
 
   const needed = new Set<Composition>();
+  const numeric = new Set<Composition>();
   let contextual = false;
   let dynamic = false;
 
@@ -737,6 +739,10 @@ export function sharedScope(
 
     scopes.set(key, result);
 
+    if (rules.int64) {
+      numeric.add(result);
+    }
+
     if (deferred !== "local" || result.literals) {
       contextual = true;
       dynamic ||= deferred === "dictionary";
@@ -770,8 +776,6 @@ export function sharedScope(
   if (dynamic && roots[0]) {
     initial.sharedInt64Root = roots[0].id;
   }
-
-  const numeric = new Set([...needed].filter((scope) => scope.int64));
 
   for (const scope of numeric) {
     for (const { parent } of parents.get(scope) ?? []) {

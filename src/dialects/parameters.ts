@@ -378,20 +378,27 @@ const formBody = (
   form: Map<string, NodeRef>
 ) => {
   const required: string[] = [];
-
+  const arrays: [string, NodeRef][] = [];
   const nodes = new Map<string, NodeRef>();
+  let hasFiles = false;
+
+  for (const [name, node] of form) {
+    const parameter = fields(node);
+    hasFiles ||= parameter["type"] === "file";
+
+    if (parameter["type"] === "array") {
+      arrays.push([name, node]);
+    }
+
+    if (parameter["required"] === true) {
+      required.push(name);
+    }
+
+    nodes.set(name, schemaFor(graph, node));
+  }
 
   const properties = Object.fromEntries(
-    [...form].map(([name, node]) => {
-      if (fields(node)["required"] === true) {
-        required.push(name);
-      }
-
-      const field = schemaFor(graph, node);
-      nodes.set(name, field);
-
-      return [name, field.value === undefined ? {} : field.value];
-    })
+    nodes.entries().map(([name, { value = {} }]) => [name, value] as const)
   );
 
   const parameterList = graph.child(operation, "parameters");
@@ -410,17 +417,9 @@ const formBody = (
     value: { type: "object", properties, required },
   };
 
-  const hasFiles = [...form.values()].some(
-    (node) => fields(node)["type"] === "file"
-  );
-
   const fallback = hasFiles ? "multipart/form-data" : urlEncoded;
 
   const types = mediaTypes(graph, operation, "consumes", fallback);
-
-  const arrays = [...form].filter(
-    ([, node]) => fields(node)["type"] === "array"
-  );
 
   return {
     required: required.length > 0,

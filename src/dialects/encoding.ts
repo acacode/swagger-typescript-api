@@ -468,9 +468,9 @@ function contentTypes(node: NodeRef, value: string) {
       const parameters = mediaParameters(type, "range");
 
       // Blob lowercases its whole type. The parser already normalises charset.
-      representable ||= [...parameters.values()].every(
-        (parameter) => parameter === parameter.toLowerCase()
-      );
+      representable ||= parameters
+        .values()
+        .every((parameter) => parameter === parameter.toLowerCase());
       choices.push(new MIMEType(type).toString());
     } catch {
       invalidMultipart(node, "Invalid multipart content type.");
