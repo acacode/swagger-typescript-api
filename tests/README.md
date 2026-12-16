@@ -14,7 +14,7 @@ Run `bun run typecheck` to check the generator, tests and tool configuration wit
 | Fetch behaviour | [Transport tests](unit/runtime/fetch.test.ts) | The URL, headers, and body sent over HTTP, or the result the caller receives |
 | Generated validation | [Client validation tests](e2e/validation.test.ts) | Invalid inputs fail before authorisation. Invalid responses retain their status and headers. |
 | Request encoding | [Parameters and forms](e2e/requests.test.ts), [media ranges](e2e/request-media.test.ts) and [encoded uploads](e2e/encoded-upload.test.ts) | Check which fields, bytes and media type reach Fetch. Missing required fields and ambiguous media types must fail before authorisation. |
-| Plugins and output files | [Public API](unit/api.test.ts), [plugins](unit/plugins.test.ts) and [writer](unit/writer.test.ts) | Reject unpaired surrogates before writing. Preserve valid Unicode, ownership and the reported paths across retries. |
+| Plugins and output files | [Public API](unit/api.test.ts), [plugins](unit/plugins.test.ts) and [writer](unit/writer.test.ts) | Check plugin effects and diagnostics. Verify which files remain on disk after success or failure. Reject unpaired surrogates before writing. Preserve valid Unicode, ownership and the reported paths across retries. |
 | Invariants across many inputs | [Hegel properties](property) | Reordering schemas preserves output. Path and query values survive URL encoding. Keep each property's database key stable for replay. |
 | CLI and documentation | [End-to-end tests](e2e) | Run the generated TypeScript directly in Node.js and check the request and response. The Docs7 tests run examples directly from the guides. |
 
