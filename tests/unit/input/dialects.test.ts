@@ -260,9 +260,9 @@ describe("Swagger and OpenAPI dialects", () => {
     expect(pdf).toMatchObject({
       path: "/v2/report",
       server: "https://api.example.org/v2",
-      responses: [{ content: [{ type: "application/pdf", binary: true }] }],
+      responses: [{ content: [{ type: "application/pdf", kind: "binary" }] }],
     });
-    expect(json?.responses[0]?.content[0]?.binary).toBeUndefined();
+    expect(json?.responses[0]?.content[0]?.kind).toBe("value");
     expect(json).toMatchObject({
       body: {
         required: false,
@@ -539,7 +539,7 @@ describe("Swagger and OpenAPI dialects", () => {
           status: "2XX",
           description: "Override",
           links: ["next"],
-          content: [{ type: "application/pdf", binary: true }],
+          content: [{ type: "application/pdf", kind: "binary" }],
         },
         {
           status: "default",

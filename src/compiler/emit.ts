@@ -8,7 +8,7 @@ import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import { typeProducts } from "./type-products.ts";
-import type { Enumeration, LiteralInt64, TypeExpr } from "./types.ts";
+import type { Enumeration, LiteralInt64, TypeExpr, TypeUse } from "./types.ts";
 import {
   alternatives,
   annotation,
@@ -587,7 +587,7 @@ export function emitDeclarations(env: TypeEnvironment, options: Options) {
 
   products.checkDeclarations();
 
-  function inline(expr: TypeExpr, direction: Direction, node: NodeRef) {
+  function inline({ expr, direction, node }: TypeUse) {
     const type = typeEmitter(direction, env, node)(expr);
     products.check(type, node);
 

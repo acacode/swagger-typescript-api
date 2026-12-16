@@ -80,6 +80,40 @@ async function exercise(source: ReturnType<typeof doc>, cases: string) {
 }
 
 describe("Fetch representation types", () => {
+  it("ignores annotations on excluded alternatives in text and query inputs", async () => {
+    const schema = {
+      type: ["string", "object", "null"],
+      not: {
+        anyOf: [
+          { type: "object", description: "No records" },
+          { type: "null", title: "No nulls" },
+        ],
+      },
+    };
+
+    const source = document({
+      "/text": send("text", { [plain]: { schema } }),
+      "/xml": send("xml", { "application/xml": { schema } }),
+      "/find": read("find", { schema }),
+    });
+
+    const result = await pets({ source });
+    const codes = result.diagnostics.map((d) => d.code);
+
+    expect(codes).not.toContain("INPUT_TEXT");
+    expect(codes).not.toContain("INPUT_XML");
+    await compileConsumer(
+      result,
+      `
+      const text: api.TextInput = {body: "ok"};
+      const xml: api.XmlInput = {body: "<ok/>"};
+      const find: api.FindInput = {query: {q: "ok"}};
+      // No object-valued alternative needs a supplied-key type parameter.
+      type Unnecessary = /*TS2315*/api.FindInput<string>/*end*/;
+    `
+    );
+  });
+
   it("preserves null items in JSON and excludes them from text fields", async () => {
     const repeated = { type: "array", items: nullable };
     const properties = { plain: repeated, quoted: repeated, extra: nullable };

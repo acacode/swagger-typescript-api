@@ -4,7 +4,7 @@ import {
   itemsKeyword,
   schemaLayers,
 } from "../dialects/positions.ts";
-import { evaluateSchema, matchKind, typesOf } from "../dialects/predicate.ts";
+import { constantMatch, kindAnalysis, typesOf } from "../dialects/predicate.ts";
 import {
   isNumber,
   isRecord,
@@ -367,18 +367,18 @@ function literalPositions(
     for (const { node, schema } of layers) {
       const { contains } = schema;
 
-      const alwaysMatches =
-        contains === true ||
-        (isRecord(contains) && Object.keys(contains).length === 0);
+      if (contains !== true && !isRecord(contains)) {
+        continue;
+      }
 
+      const child = graph.child(node, "contains");
       const required = (schema["minContains"] ?? 1) === value.length;
 
       if (
-        alwaysMatches ||
-        (isRecord(contains) && (required || mode === "declarations"))
+        required ||
+        mode === "declarations" ||
+        constantMatch(graph, child) === true
       ) {
-        const child = graph.child(node, "contains");
-
         for (const group of items) {
           group.push(child);
         }
@@ -541,26 +541,23 @@ function includeRequiredBranches(graph: Graph, layers: Map<string, Layer>) {
     return types.includes("integer") && !types.includes("number");
   });
 
-  const [kind, ...others] = [
+  const [analysis, ...others] = [
     integer ? "integer" : "number",
     "object",
     "array",
-  ].filter((nested) =>
-    parents.every(({ schema }) => matchKind(schema, nested) !== false)
-  );
+  ]
+    .values()
+    .map((kind) => kindAnalysis(graph, kind))
+    .filter(({ local }) =>
+      parents.every(({ schema }) => local(schema) !== false)
+    );
 
-  if (kind === undefined || others.length) {
+  if (!analysis || others.length) {
     return;
   }
 
-  const results = new Map<string, boolean | null>();
-  const compatible = (schema: Raw) => matchKind(schema, kind);
-
-  const match = (branch: NodeRef) =>
-    evaluateSchema(graph, branch, compatible, results);
-
   for (const parent of layers.values()) {
-    for (const branch of requiredBranches(graph, parent, match)) {
+    for (const branch of requiredBranches(graph, parent, analysis.evaluate)) {
       for (const layer of conjuncts(graph, branch)) {
         layers.set(layer.node.id, layer);
       }

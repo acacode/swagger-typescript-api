@@ -386,6 +386,30 @@ const faults = [
     "Fetch representation types > keeps the original models and specialises named parameters by encoding",
     'Missing TS2322 in items.tuple({query:{q:[1,"x"]}});',
   ],
+  [
+    "property/representation-equivalence",
+    "src/dialects/predicate.ts",
+    "object: objectKeywords,",
+    'object: [...objectKeywords, "description"],',
+    "3.2.1 multipart/form-data > preserves the field contract, validator and codecs under equivalent exclusions",
+    "INPUT_MULTIPART",
+  ],
+  [
+    "unit/compiler/kinds",
+    "src/dialects/predicate.ts",
+    "pending.push(dependent);",
+    "void dependent;",
+    "Abstract JSON kinds > propagates decisive results through back edges in either visit order",
+    "Verdict for Alias",
+  ],
+  [
+    "unit/compiler/invariants",
+    "src/runtime/types.ts",
+    '{ in: "path"; required: true }',
+    '{ in: "path"; required: boolean }',
+    "Internal compiler contracts > rejects contradictory descriptors even through intermediate types",
+    "Missing TS2344 in type OptionalPath",
+  ],
 ] as const;
 
 const assertion = z.object({
@@ -414,6 +438,8 @@ async function workspace() {
     "tests/schema.ts",
     "tests/support.ts",
     "tests/temporary.ts",
+    "tests/unit/compiler",
+    "tests/unit/input/helpers.ts",
     "vendor/json-schema",
     "vendor/openapi",
     "verification/schema",

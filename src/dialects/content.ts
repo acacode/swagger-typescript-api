@@ -3,9 +3,11 @@ import { GenerationError } from "../ir.ts";
 import type {
   Direction,
   Graph,
+  InputMedia,
   Media,
   NodeRef,
   Operation,
+  OutputMedia,
   Raw,
   Report,
   ResponseInfo,
@@ -14,6 +16,7 @@ import {
   isBinaryMediaType,
   isJsonMediaType,
   mediaType,
+  multipart,
 } from "../runtime/media.ts";
 import { encodingMode, formEncodings } from "./encoding.ts";
 import { fields, isResponseKey, schemaLayers } from "./positions.ts";
@@ -223,20 +226,30 @@ function supportsFileHint(type: string) {
   return mime.startsWith("image/") && !isJsonMediaType(mime);
 }
 
-export const media = (graph: Graph, type: string, schema: NodeRef): Media => {
+type SharedMedia = Exclude<InputMedia, { kind: "urlEncodedRequest" }>;
+
+export const media = (
+  graph: Graph,
+  type: string,
+  schema: NodeRef
+): SharedMedia => {
   if (isBinaryMediaType(type)) {
-    return { type, schema, binary: true };
+    return { type, schema, kind: "binary" };
   }
 
   if (schema.value === undefined) {
-    return { type };
+    return { type, kind: "value" };
+  }
+
+  if (mediaType(type) === multipart) {
+    return { type, schema, kind: "multipart" };
   }
 
   const binary = graph.dialect.jsonSchema2020
     ? supportsFileHint(type) && matchesSchema(graph, schema, hasBinaryFormat)
     : hasBinaryFormat(fields(follow(graph, schema, "schemas").node));
 
-  return { type, schema, ...(binary && { binary }) };
+  return { type, schema, kind: binary ? "binary" : "value" };
 };
 
 function* eventBranches(
@@ -287,23 +300,27 @@ function jsonEvents(graph: Graph, root: NodeRef) {
   return false;
 }
 
-const responseMedia = (graph: Graph, item: Media): Media => {
-  if (item.sequence || mediaType(item.type) !== "text/event-stream") {
+const responseMedia = (graph: Graph, item: OutputMedia): OutputMedia => {
+  if (
+    item.kind === "sequence" ||
+    mediaType(item.type) !== "text/event-stream"
+  ) {
     return item;
   }
 
   const { type, schema } = item;
 
-  if (!schema || item.binary === true) {
-    return { type, events: "text" };
+  if (!schema || item.kind === "binary") {
+    return { type, kind: "events", events: "text" };
   }
 
   if (schema.value !== false && !Object.keys(fields(schema)).length) {
-    return { type, events: "text" };
+    return { type, kind: "events", events: "text" };
   }
 
   return {
     type,
+    kind: "events",
     schema,
     events: jsonEvents(graph, schema) ? "json" : "text",
   };
@@ -321,7 +338,7 @@ function sequenceFields(graph: Graph, entry: NodeRef, mime: string) {
   if (
     !graph.dialect.positions.mediaTypes.some(([key]) => key === "itemSchema")
   ) {
-    return {};
+    return null;
   }
 
   const sequence = mime.endsWith("+json-seq")
@@ -338,8 +355,12 @@ function sequenceFields(graph: Graph, entry: NodeRef, mime: string) {
     );
   }
 
+  if (!sequence) {
+    return null;
+  }
+
   return {
-    ...(sequence && { sequence }),
+    sequence,
     ...(itemSchema.value !== undefined && { itemSchema }),
   };
 }
@@ -349,7 +370,7 @@ function multipartContent(
   entry: NodeRef,
   type: string,
   request: boolean
-): Media {
+): SharedMedia {
   const schema = graph.child(entry, "schema");
   const itemSchema = graph.child(entry, "itemSchema");
   const explicit = encodingMode(graph, entry);
@@ -357,7 +378,7 @@ function multipartContent(
   if (
     schema.value === undefined &&
     itemSchema.value === undefined &&
-    mediaType(type) === "multipart/form-data"
+    mediaType(type) === multipart
   ) {
     if (request || explicit) {
       throw new GenerationError(
@@ -367,72 +388,79 @@ function multipartContent(
       );
     }
 
-    return { type };
+    return { type, kind: "value" };
   }
 
   return {
     type,
+    kind: "multipart",
     ...(itemSchema.value !== undefined && { itemSchema }),
-    multipart: entry,
+    entry,
     encoding: graph.child(entry, "encoding"),
     ...(schema.value !== undefined && { schema }),
   };
 }
 
-const contentOf = (graph: Graph, node: NodeRef, request = false) => {
+function contentOf<T extends Media>(
+  graph: Graph,
+  node: NodeRef,
+  read: (entry: NodeRef, type: string) => T
+) {
   const content = graph.child(node, "content");
 
-  return Object.keys(fields(content)).map((type) => {
-    const entry = mediaEntry(graph, graph.child(content, type), "body");
-    const schema = graph.child(entry, "schema");
-    const mime = mediaType(type);
+  return Object.keys(fields(content)).map((type) =>
+    read(mediaEntry(graph, graph.child(content, type), "body"), type)
+  );
+}
 
-    if (
-      graph.dialect.positions.mediaTypes.some(
-        ([key]) => key === "itemEncoding"
-      ) &&
-      mime.startsWith("multipart/")
-    ) {
-      return multipartContent(graph, entry, type, request);
+function bodyMedia(
+  graph: Graph,
+  entry: NodeRef,
+  type: string,
+  direction: Direction
+): SharedMedia {
+  const schema = graph.child(entry, "schema");
+  const mime = mediaType(type);
+
+  if (
+    graph.dialect.positions.mediaTypes.some(
+      ([key]) => key === "itemEncoding"
+    ) &&
+    mime.startsWith("multipart/")
+  ) {
+    return multipartContent(graph, entry, type, direction === "input");
+  }
+
+  const stream = sequenceFields(graph, entry, mime);
+
+  if (stream) {
+    return {
+      type,
+      kind: "sequence",
+      ...stream,
+      ...(schema.value !== undefined && { schema }),
+    };
+  }
+
+  if (direction === "input" && mime === multipart) {
+    if (schema.value === undefined) {
+      throw new GenerationError(
+        "INPUT_MULTIPART",
+        "A multipart request needs an object schema.",
+        entry.location
+      );
     }
 
-    const stream = sequenceFields(graph, entry, mime);
+    return {
+      type,
+      kind: "multipart",
+      schema,
+      encoding: graph.child(entry, "encoding"),
+    };
+  }
 
-    if (stream.sequence) {
-      return {
-        type,
-        ...stream,
-        ...(schema.value !== undefined && { schema }),
-      };
-    }
-
-    if (request && mime === "multipart/form-data") {
-      if (schema.value === undefined) {
-        throw new GenerationError(
-          "INPUT_MULTIPART",
-          "A multipart request needs an object schema.",
-          entry.location
-        );
-      }
-
-      return { type, schema, encoding: graph.child(entry, "encoding") };
-    }
-
-    const item = media(graph, type, schema);
-
-    if (mime === "application/x-www-form-urlencoded") {
-      const encoding = graph.child(entry, "encoding");
-
-      if (request && encoding.value !== undefined) {
-        item.urlEncoded = formEncodings(graph, encoding, schema);
-      } else if (!request && graph.dialect.form.responses && item.schema) {
-        item.encoding = encoding;
-      }
-    }
-
-    return item;
-  });
-};
+  return media(graph, type, schema);
+}
 
 export const requestBody = (
   graph: Graph,
@@ -445,7 +473,29 @@ export const requestBody = (
   }
 
   const { node, ...docs } = follow(graph, request, "requestBodies");
-  const content = contentOf(graph, node, true);
+
+  const content = contentOf<InputMedia>(graph, node, (entry, type) => {
+    const item = bodyMedia(graph, entry, type, "input");
+
+    if (mediaType(type) !== "application/x-www-form-urlencoded") {
+      return item;
+    }
+
+    const encoding = graph.child(entry, "encoding");
+
+    return encoding.value === undefined
+      ? item
+      : {
+          type,
+          kind: "urlEncodedRequest",
+          ...(item.schema && { schema: item.schema }),
+          urlEncoded: formEncodings(
+            graph,
+            encoding,
+            graph.child(entry, "schema")
+          ),
+        };
+  });
 
   if (!content.length) {
     throw new GenerationError(
@@ -512,7 +562,24 @@ const responseContent = (
     });
   }
 
-  return contentOf(graph, node);
+  return contentOf<OutputMedia>(graph, node, (entry, type) => {
+    const item = bodyMedia(graph, entry, type, "output");
+
+    if (
+      graph.dialect.form.responses &&
+      item.schema &&
+      mediaType(type) === "application/x-www-form-urlencoded"
+    ) {
+      return {
+        type,
+        kind: "urlEncodedResponse",
+        schema: item.schema,
+        encoding: graph.child(entry, "encoding"),
+      };
+    }
+
+    return item;
+  });
 };
 
 export const responses = (
