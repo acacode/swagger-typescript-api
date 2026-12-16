@@ -60,7 +60,8 @@ jobs:
           cache: false
       - run: test "$(node -p process.versions.node)" = "$MISE_NODE_VERSION"
       - run: bun install --frozen-lockfile
-      - run: bun run test tests/e2e/schema-depth.test.ts tests/e2e/multipart.test.ts
+      - run: >-
+          bun run test tests/e2e/schema-depth.test.ts tests/e2e/multipart.test.ts tests/e2e/projection-contract.test.ts tests/e2e/runtime-selection.test.ts tests/e2e/schema-work.test.ts
 
   prove-writes:
     runs-on: ubuntu-latest

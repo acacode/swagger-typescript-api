@@ -64,9 +64,32 @@ The [graph property](../tests/property/schema-graphs.test.ts) sends two branches
 
 The [array observer](../tests/conformance/indices.test.ts) also compares 3,840 request decisions with jsonschema-rs. Its [Spock model](../spec/indices.spock) records the remaining indices after each union. An omitted `items` and an explicit `items: true` can accept the same input while leaving different indices for the next rule.
 
+## Check the same value across layers
+
+The [schema rewrites](../tests/property/projections.ts) use two facts about [JSON Schema alternatives](https://json-schema.org/draft/2020-12/json-schema-core#section-10.2.1). A typed record already implies its less restrictive integer guard and excludes `null`. Adding a choice between the guard and `null` therefore preserves acceptance. The converse places the exact record inside the choice. The outer guard excludes `null`, so the exact branch must match. If more than one branch could supply a field, the compiler cannot assume that one branch always supplies its representation. Duplicating a matching `oneOf` arm must fail. The reference moves a closed fragment without changing its base URI. These rewrites exclude consumers of evaluation annotations and changes of dynamic scope.
+
+The [generated consumer](../tests/e2e/projection-contract.test.ts) checks all 252 combinations in this domain.
+
+| Dimension | Values |
+| --- | --- |
+| Dialect and media | JSON on 3.1.2 and 3.2.1. On 3.2.1 also NDJSON, JSON Lines, JSON Text Sequences, ordered multipart and server-sent events. |
+| Schema spelling | Direct, inclusive, exclusive, grouped, conditional, nested, two choices with the exact field inside the branch and a choice at the integer field |
+| Other constraint | An ordinary integer field or a constant record |
+| Exact integer position | First or second member of `allOf` for JSON. For [sequential media](https://spec.openapis.org/oas/v3.2.1.html#complete-vs-streaming-content), either `schema.items` or `itemSchema`. |
+
+Each document produces one client. TypeScript checks valid and invalid caller values, the public schema's result and the operation types. Vitest executes that same caller. A rejected request must stop before authorisation and Fetch. A valid request must reach both. The observer checks the outgoing bytes, supplies independent response bytes and checks the decoded value. An invalid reply must retain its HTTP status and headers. An array-level issue includes the index. A record-level issue starts at the field. Union diagnostics may add further issues.
+
+The integer representation is a [client convention](../docs/types.mdx#why-int64-uses-bigint). The [Hegel property](../tests/property/literal-projections.test.ts) varies the integer and up to four nested field or array positions. It checks quoted integers, overflow and a neighbouring ordinary representation.
+
+The separate [nested schema check](../tests/exhaustive/projections.test.ts) enumerates the bare integer and four levels of nesting on OpenAPI 3.2.1. The outer level can use `properties`, `patternProperties`, `additionalProperties`, `items` or `prefixItems`. Inner levels also allow `unevaluatedProperties` and `unevaluatedItems`. At the outer level a new branch could change which fields or items the fallback evaluates. The check therefore covers `1 + 5 × (1 + 7 + 7² + 7³) = 2,001` placements. Each of eight spellings must accept the same typed caller. Five runtime inputs exercise exact digits, safe conversion, the signed minimum, overflow and a quoted number. The products and samples leave other shapes and arbitrary depths open.
+
 ## Test the observers
 
-The [sensitivity checks](../tests/verification/sensitivity.test.ts) run each observer on a clean copy and again after changing one expression. They check the test identity, result and expected diagnostic. A syntax error or missing test fails the check. The twelve faults cover default and explicit multipart media types, an empty query, indices evaluated by `contains`, an inherited event ID, a dropped read error, a blocked iterator return, `$self`, loss of integer precision, a tag that names itself as parent, a dynamic reference and a replaced file. These cases establish that specific faults are observable. They do not measure the proportion of all implementation defects that the suite would catch.
+The [sensitivity checks](../tests/verification/sensitivity.test.ts) require a unique source edit and a passing baseline. Vitest must report exactly the same selected test after the edit. The runner checks the failed assertion's diagnostic or a specific Spock difference. Missing tests, setup errors and unrelated failures fail the check.
+
+The 30 edits cover schema scope and precision, generated types, request framing, record validation and limits, multipart positions and media, hooks, references, publication, object copies, accessor reads and binding resolution. A separate control renames a local variable in the real response decoder. Both strict consumers must still compile and run. These results establish sensitivity to the listed changes. They give no estimate of the proportion of all possible defects the suite would detect.
+
+The [binding tests](../tests/e2e/runtime-selection.test.ts) rename a local to six runtime names in eight lexical contexts. Each pair must select identical runtime code. Adding a free use must select its dependencies even when a nested binding has the same spelling.
 
 ## Interpret the limits
 
@@ -74,9 +97,13 @@ The proofs quantify over the stated mathematical models. The links to the TypeSc
 
 The [depth tests](../tests/e2e/schema-depth.test.ts) compile a consumer with 8,000 alias links and run the emitted validators. The [alias tests](../tests/e2e/alias-depth.test.ts) also exercise chains with `$schema`, `$defs` and `true` alongside a reference in `allOf`. A chain that adds constraints at each link can hit the [generation limits](../docs/troubleshooting.mdx#the-cli-reports-a-warning-or-error) earlier. The [source limits](../docs/references.mdx#check-source-limits) apply to the document itself. A budget failure does not decide whether an instance is valid under JSON Schema.
 
+TypeScript syntax trees can be deeper than the document. The [tree traversal](../src/typescript.ts) uses an explicit stack to visit type products and runtime references. The depth tests also generate, type-check and load 509 levels of nullable and untyped dictionaries. They exercise shallow values for those two shapes. The separate weighted runtime limit still applies.
+
 The [intersection tests](../tests/e2e/intersections.test.ts) check the projected type after the compiler narrows containers. The [combination limit](../docs/troubleshooting.mdx#generation-reaches-a-limit) is conservative. TypeScript may simplify some alternatives further. The estimate treats imported types as opaque.
 
 The [validation tests](../tests/e2e/schema-work.test.ts) check the path to each reference separately from the deepest sibling. A parser can reuse its last successful scalar result in the same validation at an equal or shallower depth. The input must be identical under `Object.is`. Objects, failures and results from a re-entrant public parse stay separate. A custom Zod error handler disables reuse.
+
+In an isolated Node.js process the same suite counts writes to a sentinel field through `Object.defineProperty` and `Object.fromEntries`. A shared array of 50,000 untouched records must produce zero such writes, even with an unrelated `int64` declaration. A shared accessor input needs one snapshot and one getter read. Separate assertions check reference identity on unchanged paths. When two properties refer to the same input and only one requires an integer conversion, the other must keep the original object. These checks cover specific materialisation mechanisms and observable identities. They cannot measure total heap allocation.
 
 [Depth, checks and reuse](../docs/troubleshooting.mdx#validation-reaches-a-limit) have independent limits. A synchronous parse inside a getter shares these limits with the outer parse. The work counter measures calls through `boundedSchema` and explicit charges such as dictionary traversal. Inline Zod element checks can occur inside one such call. The budget gives no bound on elapsed time or total memory.
 

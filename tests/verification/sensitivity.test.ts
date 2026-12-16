@@ -11,9 +11,19 @@ const request = "src/runtime/request.ts";
 const validation = "src/runtime/validation.ts";
 const response = "src/runtime/response.ts";
 
+const resource = "src/emit/resource.ts";
+const selection = "e2e/runtime-selection";
+const projections = "e2e/projection-contract";
+
+const rename =
+  "Generated runtime dependencies > ignores capture-free renames to octets and retains free uses";
+
+const contract = (media: string) =>
+  `Equivalent integer schemas > agrees across types, validators and HTTP in 3.2.1 ${media}`;
+
 const faults = [
   [
-    "multipart",
+    "conformance/multipart",
     request,
     "const type = part?.contentTypes?.[0] ?? jsonMedia;",
     "const type = part?.contentTypes?.[0] ?? plainText;",
@@ -21,7 +31,7 @@ const faults = [
     "AssertionError: text/plain: expected undefined to not equal undefined",
   ],
   [
-    "exchange",
+    "conformance/exchange",
     request,
     'form.append(name, new Blob([json.text], { type }), "");',
     'form.append(name, new Blob([json.text], { type: plainText }), "");',
@@ -29,7 +39,7 @@ const faults = [
     "AssertionError: expected 'text/plain' to be 'application/json'",
   ],
   [
-    "publication",
+    "conformance/publication",
     "src/api/writer.ts",
     "owned.delete(alias);",
     "void alias;",
@@ -47,7 +57,7 @@ const faults = [
     },
   ],
   [
-    "wholequery",
+    "conformance/wholequery",
     request,
     'return body || "?";',
     "return body;",
@@ -55,7 +65,7 @@ const faults = [
     { path: "result", spec: { Sent: "Question" }, seen: { Sent: "NoQuery" } },
   ],
   [
-    "indices",
+    "conformance/indices",
     validation,
     "return matched ? { data, [indices]: matched } : data;",
     "return matched ? { data, [indices]: true } : data;",
@@ -63,7 +73,7 @@ const faults = [
     { path: "remaining", spec: [1], seen: [] },
   ],
   [
-    "records",
+    "conformance/records",
     "src/runtime/media.ts",
     "fields = id ? { id } : {};",
     "fields = {};",
@@ -81,7 +91,7 @@ const faults = [
     },
   ],
   [
-    "streams",
+    "conformance/streams",
     response,
     "await transport;",
     "void transport;",
@@ -89,7 +99,7 @@ const faults = [
     "Transport failure reported as invalid input",
   ],
   [
-    "streams",
+    "conformance/streams",
     response,
     "returned = true;\n      cancel();",
     "returned = true;",
@@ -97,7 +107,7 @@ const faults = [
     "Return must interrupt the source",
   ],
   [
-    "identity",
+    "conformance/identity",
     "src/input/schema-resources.ts",
     'kind === "schemas" ? "$id" : identity',
     'kind === "schemas" ? "$id" : undefined',
@@ -105,7 +115,7 @@ const faults = [
     { path: "reads", spec: ["Logical"], seen: ["Retrieved"] },
   ],
   [
-    "schema-integers",
+    "conformance/schema-integers",
     validation,
     "return new JsonNumber(value, source);",
     "return new JsonNumber(value, String(value));",
@@ -113,7 +123,7 @@ const faults = [
     'AssertionError: {"full":-9223372036854775808}',
   ],
   [
-    "schema-aliases",
+    "conformance/schema-aliases",
     "src/dialects/tags.ts",
     "if (parent === undefined) {",
     "if (parent === undefined || parent === name) {",
@@ -121,16 +131,164 @@ const faults = [
     "A tag graph must be acyclic: expected true to be false",
   ],
   [
-    "schema-scopes",
+    "conformance/schema-scopes",
     "src/input/dynamic-graph.ts",
     "return bind(anchors.get(name) ?? target, anchors);",
     "return bind(target, anchors);",
     "OpenAPI 3.2.1 dynamic scope > inherits each outermost dynamic anchor and preserves static targets across recursion",
     '"node":["outer","middle","default","plain","base"]',
   ],
+  [
+    "property/literal-projections",
+    "src/compiler/composition.ts",
+    "rules?.roots.filter((root) => root.id !== node.id) ?? []",
+    "rules?.roots.slice(0, 0) ?? []",
+    "OpenAPI 3.2.1 literal projection > keeps the same integer through redundant container constraints",
+    'AssertionError: {"name":"Grouped"',
+  ],
+  [
+    "property/literal-projections",
+    "src/dialects/positions.ts",
+    "for (const key of [fallbackKeyword(schema), itemsKeyword(schema)])",
+    'for (const key of ["additionalProperties", "items"])',
+    "OpenAPI 3.2.1 literal projection > shares conversions only at the positions covered by both constraints",
+    "AssertionError: SeparateObject",
+  ],
+  [
+    projections,
+    "src/compiler/containers.ts",
+    "const shared = rules?.children.get(otherProperties);",
+    'const shared = fallback === "unevaluatedProperties" ? undefined : rules?.children.get(otherProperties);',
+    "Equivalent integer schemas > keeps the shared integer type in an unevaluated dictionary inside a choice in 3.2.1",
+    "TS2322 in const exact: api.Choice",
+  ],
+  [
+    projections,
+    "src/runtime/types.ts",
+    ": Whole[Index] & Item;",
+    ": Whole[Index];",
+    contract("application/x-ndjson"),
+    "TS2344 in type InDirectLiteralFirst",
+  ],
+  [
+    projections,
+    response,
+    "projections.push(sequenceProjection(media.itemValidator, value));",
+    "projections.push(undefined);",
+    contract("application/jsonl"),
+    "DirectLiteralFirst accepted an invalid response",
+  ],
+  [
+    projections,
+    request,
+    'sequence === "json-seq" ? "\\u001E" : ""',
+    '""',
+    contract("application/json-seq"),
+    "DirectLiteralFirst sent unexpected application/json-seq bytes",
+  ],
+  [
+    projections,
+    request,
+    "encoded.body,\n      encoded.type,\n      disposition",
+    "encoded.body,\n      plainText,\n      disposition",
+    contract("multipart/mixed"),
+    "DirectLiteralFirst sent unexpected multipart/mixed bytes",
+  ],
+  [
+    "e2e/multipart32",
+    "src/runtime/media.ts",
+    "descriptor.prefix[index] ?? descriptor.tail",
+    "descriptor.prefix[index + 1] ?? descriptor.tail",
+    "OpenAPI 3.2 ordered multipart > encodes schema and media prefixes independently and preserves opaque bytes",
+    "TypeError: Expected a file for request body item 0",
+  ],
+  [
+    "e2e/sequences",
+    request,
+    "const retry = isBigInt(delay) ? Number(delay) : delay;",
+    "const retry = delay;",
+    "OpenAPI 3.2 sequential media > can send an event with the int64 retry returned by the iterator",
+    "TypeError: Expected a non-negative safe integer for event retry",
+  ],
+  [
+    "e2e/sequences",
+    response,
+    "count(1);",
+    "count(0);",
+    "OpenAPI 3.2 sequential media > counts the LF in an SSE record, including across chunks (split true)",
+    "promise resolved",
+  ],
+  [
+    "e2e/cli",
+    "src/api/plugins.ts",
+    '"then" in result',
+    '"then" in result && Object.hasOwn(result, "then")',
+    "Command line > rejects the asynchronous transform () => Object.create({ then() {} }) before writing",
+    "exclude.*transformOperation.*updatePet.*synchronous",
+  ],
+  [
+    "e2e/schema-work",
+    validation,
+    "plainInput(value) ? value : modelSnapshot(value, accessors)",
+    "modelSnapshot(value, accessors)",
+    "recursive validation work > preserves untouched graphs with int64 = false",
+    "AssertionError [ERR_ASSERTION]: untouched fields were materialised",
+  ],
+  [
+    "e2e/schema-work",
+    validation,
+    "let result = data;",
+    "let result = copyFields(data);",
+    "recursive validation work > preserves untouched graphs with int64 = true",
+    "AssertionError [ERR_ASSERTION]: unchanged graph lost identity",
+  ],
+  [
+    "e2e/schema-work",
+    validation,
+    "if (deferredField(value, key))",
+    "if (false)",
+    "recursive validation work > compares alternatives without reading unrelated accessors or following cycles",
+    "Error: unexpected read in a numeric probe",
+  ],
+  [
+    selection,
+    resource,
+    "top.has(symbol) ||",
+    "top.has(symbol) || symbol.declarations[0]?.kind === ts.SyntaxKind.Parameter ||",
+    rename,
+    "spurious dependency on octets in parameter",
+  ],
+  [
+    selection,
+    resource,
+    "await checker.getShorthandAssignmentValueSymbol(node.parent)",
+    "symbols[declarations.length + index]",
+    rename,
+    "dropped a free use of octets",
+  ],
+  [
+    projections,
+    "src/compiler/composition.ts",
+    "includeRequiredBranches(graph, layers);",
+    "",
+    contract("application/json"),
+    "TS2344 in type InInnerLiteralFirst",
+  ],
+  [
+    "property/literal-projections",
+    validation,
+    "return selected ? selected.data : value;",
+    "return value;",
+    "OpenAPI 3.2.1 literal projection > shares conversions only at the positions covered by both constraints",
+    "AssertionError: RequiredPattern",
+  ],
 ] as const;
 
-const assertion = z.object({ fullName: z.string(), status: z.string() });
+const assertion = z.object({
+  fullName: z.string(),
+  status: z.string(),
+  failureMessages: z.array(z.string()),
+});
 
 const report = z.object({
   testResults: z.tuple([z.object({ assertionResults: z.array(assertion) })]),
@@ -145,9 +303,9 @@ async function workspace() {
     "spec",
     "tests/conformance",
     "tests/consumer.ts",
-    "tests/e2e/process.ts",
-    "tests/property/jsonschema-rs.ts",
-    "tests/property/schema-base.ts",
+    "tests/e2e",
+    "tests/http.ts",
+    "tests/property",
     "tests/schema.ts",
     "tests/support.ts",
     "tests/temporary.ts",
@@ -196,20 +354,108 @@ async function checkDifference(
   ).toMatchObject(expected);
 }
 
-async function checkDiagnostic(
-  failed: ReturnType<typeof execute>,
-  diagnostic: (typeof faults)[number][5],
-  file: string
-) {
-  const mismatch = z.safeParse(difference, diagnostic);
+type Diagnostic = (typeof faults)[number][5];
 
-  if (mismatch.success) {
-    await checkDifference(file, mismatch.data);
+async function checkReport(
+  file: string,
+  title: string,
+  expectedStatus: "passed" | "failed"
+) {
+  const json = await readFile(file, "utf-8");
+  const [suite] = report.parse(JSON.parse(json)).testResults;
+
+  const selected = suite.assertionResults.filter(
+    (result) => result.status !== "skipped"
+  );
+
+  expect(
+    selected.map(({ fullName, status }) => ({ fullName, status }))
+  ).toStrictEqual([
+    {
+      fullName: title.replace(" > ", " "),
+      status: expectedStatus,
+    },
+  ]);
+
+  return selected[0]?.failureMessages.join("\n");
+}
+
+// Match the sole selected assertion in Vitest's report. A failed worker or
+// an unrelated console message cannot serve as evidence for a mutation.
+async function replay(
+  cwd: string,
+  observer: string,
+  title: string,
+  stage: string,
+  diagnostic?: Diagnostic
+) {
+  const file = join(cwd, `${stage}.json`);
+  const mismatch = join(cwd, `${stage}.divergence.json`);
+
+  const env = {
+    ...process.env,
+    FORCE_COLOR: "0",
+    STA_LEAN: "1",
+    STA_SPOCK_FAILURE: mismatch,
+    STA_JSONSCHEMA_RS: "0",
+  };
+
+  const args = [
+    "run",
+    "--dir=tests",
+    `tests/${observer}.test.ts`,
+    "-t",
+    `^${title.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`,
+    "--no-cache",
+    "--no-fsModuleCache",
+    "--no-color",
+    "--reporter=default",
+    "--reporter=json",
+    `--outputFile.json=${file}`,
+  ];
+
+  const run = execute("vitest", args, { cwd, env });
+
+  if (diagnostic === undefined) {
+    await run;
+    await checkReport(file, title, "passed");
 
     return;
   }
 
-  await expect(failed).rejects.toThrow(z.parse(z.string(), diagnostic));
+  await expect(run).rejects.toMatchObject({ code: 1 });
+  const messages = await checkReport(file, title, "failed");
+
+  const delta = z.safeParse(difference, diagnostic);
+
+  if (delta.success) {
+    await checkDifference(mismatch, delta.data);
+
+    return;
+  }
+
+  expect(messages).toContain(z.parse(z.string(), diagnostic));
+}
+
+async function exercise(
+  observer: string,
+  path: string,
+  source: string,
+  replacement: string,
+  title: string,
+  diagnostic?: Diagnostic
+) {
+  const cwd = await workspace();
+  const file = join(cwd, path);
+  const original = await readFile(file, "utf-8");
+
+  expect(original.split(source)).toHaveLength(2);
+  await replay(cwd, observer, title, "before");
+  await writeFile(
+    file,
+    original.replace(source, () => replacement)
+  );
+  await replay(cwd, observer, title, "after", diagnostic);
 }
 
 const enabled = process.env["STA_SENSITIVITY"] === "1";
@@ -218,59 +464,28 @@ describe.runIf(enabled)("Implementation sensitivity", () => {
   it.each(faults)(
     "%s detects implementation fault %#",
     { timeout: 60_000 },
-    async (observer, path, source, mutant, title, diagnostic) => {
-      const cwd = await workspace();
-      const file = join(cwd, path);
-      const original = await readFile(file, "utf-8");
-      expect(original.split(source)).toHaveLength(2);
+    exercise
+  );
 
-      const env = {
-        ...process.env,
-        FORCE_COLOR: "0",
-        STA_LEAN: "1",
-        STA_SPOCK_FAILURE: join(cwd, "divergence.json"),
-        STA_JSONSCHEMA_RS: "0",
-      };
+  it(
+    "preserves strict clients after a local runtime rename",
+    { timeout: 60_000 },
+    async () => {
+      const local = `const bytes = await response.arrayBuffer();
+  let text: string;
+  let data: unknown;
 
-      const args = [
-        "run",
-        "--dir=tests/conformance",
-        `tests/conformance/${observer}.test.ts`,
-        "-t",
-        `^${title.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&")}$`,
-        "--no-cache",
-        "--no-fsModuleCache",
-        "--no-color",
-        "--reporter=default",
-        "--reporter=json",
-      ];
+  try {
+    text = new TextDecoder(charset, { fatal: true }).decode(bytes);`;
 
-      const run = async (status: string) =>
-        await execute("vitest", [...args, `--outputFile.json=${status}.json`], {
-          cwd,
-          env,
-        });
-
-      async function check(status: string) {
-        const json = await readFile(join(cwd, `${status}.json`), "utf-8");
-        const [suite] = report.parse(JSON.parse(json)).testResults;
-
-        const selected = suite.assertionResults.filter(
-          (result) => result.status !== "skipped"
-        );
-
-        expect(selected).toStrictEqual([
-          { fullName: title.replace(" > ", " "), status },
-        ]);
-      }
-
-      await run("passed");
-      await check("passed");
-      await writeFile(file, original.replace(source, mutant));
-      const failed = run("failed");
-      await expect(failed).rejects.toMatchObject({ code: 1 });
-      await checkDiagnostic(failed, diagnostic, env.STA_SPOCK_FAILURE);
-      await check("failed");
+      expect(local.match(/\bbytes\b/gu)).toHaveLength(2);
+      await exercise(
+        selection,
+        response,
+        local,
+        local.replaceAll("bytes", "octets"),
+        "Generated runtime dependencies > keeps both clients executable and valid in the same strict project"
+      );
     }
   );
 });

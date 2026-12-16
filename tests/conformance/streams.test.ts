@@ -234,9 +234,15 @@ describe("Response stream lifetime", () => {
     "interrupts %s pre-3.2 event streams",
     async (phase) => {
       const read = await client(events, true, false);
-      await expect(
-        observe(read, { type: events, bad: "" }, phase, "Return")
-      ).resolves.toMatchObject({
+
+      const result = await observe(
+        read,
+        { type: events, bad: "" },
+        phase,
+        "Return"
+      );
+
+      expect(result).toMatchObject({
         result: "Done",
         cancelled: true,
       });
