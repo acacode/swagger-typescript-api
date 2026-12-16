@@ -74,8 +74,8 @@ If your API uses [cookie parameters](/requests#authenticate-requests), provide `
 ## Check the generated models
 
 - Check required properties across `allOf` branches. The type can come from one branch and the requirement from another.
-- Remove `readOnly` fields before reusing a response as a request. A `writeOnly` value in a response makes the body invalid. The generated types use optional `never` properties for these fields in the restricted direction, so their names appear in `keyof`.
-- Check `INPUT_XML` and `INPUT_TEXT` warnings. Use string schemas for serialised text. The Fetch client excludes unsupported alternatives from text bodies and parameters.
+- Omit `readOnly` fields from requests and `writeOnly` fields from responses. The corresponding generated types mark these fields as optional `never`, so their names still appear in `keyof`.
+- Check `INPUT_XML` and `INPUT_TEXT` warnings. Use non-nullable strings for serialised text and JSON when you need to preserve `null`.
 - Pass a non-empty array for a required style-encoded list. Choose JSON content if a parameter must preserve an empty array, `null` or nested objects.
 - For operations with overlapping media ranges, keep `contentType` as a literal so TypeScript can check the body against the most specific declaration.
 - For [`int64` integers](/types#why-int64-uses-bigint), change values such as `42` to `42n`. Plain integers and `int32` still use `number`. Keep dates and timestamps as strings.
