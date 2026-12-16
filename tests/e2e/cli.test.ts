@@ -196,6 +196,7 @@ export default defineConfig({
     "async () => null",
     'async () => ({ path: "/changed" })',
     'async () => { throw new Error("failed filter"); }',
+    '() => { const failed = Promise.reject(new Error("failed filter")); return { then: failed.then.bind(failed) }; }',
     "() => Object.create({ then() {} })",
     "() => Object.assign(() => null, { then() {} })",
     "() => Object.assign([], { then() {} })",
@@ -219,6 +220,10 @@ export default defineConfig({
         expect.stringMatching(
           /\[PLUGIN_ERROR\].*exclude.*transformOperation.*updatePet.*synchronous/u
         )
+      );
+      await expect(failed).rejects.toHaveProperty(
+        "stderr",
+        expect.not.stringContaining("failed filter")
       );
       await expect(readdir(join(cwd, "generated"))).rejects.toMatchObject({
         code: "ENOENT",
