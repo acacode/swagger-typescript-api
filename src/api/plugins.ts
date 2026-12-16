@@ -15,7 +15,7 @@ import type {
   OperationPatch,
   GeneratedFile,
 } from "./contracts.ts";
-import { checkPaths, generatedFiles } from "./paths.ts";
+import { checkFiles, generatedFiles } from "./paths.ts";
 
 export function callPlugin<T>(
   plugin: Plugin,
@@ -71,6 +71,10 @@ export function proposeName(
   plugins: readonly Plugin[],
   symbol: SymbolView
 ): string {
+  if (!plugins.length) {
+    return symbol.suggested;
+  }
+
   const view = Object.freeze({
     ...symbol,
     source: Object.freeze({ ...symbol.source }),
@@ -317,16 +321,20 @@ export function extendFiles(
   { operations, tagDefinitions }: ApiModel,
   plugins: readonly Plugin[]
 ) {
+  const all = files.map((file) => Object.freeze(file));
+
+  if (!plugins.length) {
+    return all;
+  }
+
   const view = Object.freeze({
     tagDefinitions,
     operations: Object.freeze(
       operations.map((op) => operationView(op, tagDefinitions))
     ),
     names: Object.freeze(names),
-    files: Object.freeze(files.map((file) => Object.freeze(file))),
+    files: Object.freeze([...all]),
   });
-
-  const all = [...files];
 
   for (const plugin of plugins) {
     if (!plugin.emitExtra) {
@@ -348,7 +356,7 @@ export function extendFiles(
         all.push(file);
       }
 
-      checkPaths(all);
+      checkFiles(all);
     });
   }
 

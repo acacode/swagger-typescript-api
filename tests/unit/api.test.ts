@@ -158,6 +158,29 @@ describe("Public API", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("reserves generated suffixes when Unicode operation names collide", async () => {
+    const names = ["get__水", "get-水", "get水1", "get水11", "get.水"];
+
+    const paths = Object.fromEntries(
+      names.map((operationId, index) => [
+        `/pets/${index}`,
+        { get: { operationId } },
+      ])
+    );
+
+    const result = await pets({ source: doc({ openapi: "3.1.0", paths }) });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Methods = keyof ReturnType<typeof api.createClient>["pets"];
+      type Names = Assert<Equal<Methods, "get水" | "get水1" | "get水11" | "get水111" | "get水2">>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("keeps byte strings and separates PATCH input from the response (#1841, #468, #667)", async () => {
     const content = {
       "application/json": { schema: { $ref: "#/components/schemas/User" } },
@@ -251,6 +274,7 @@ describe("Public API", () => {
       "Unknown source option url",
     ],
     [{ source: { kind: "document" } }, "Invalid source"],
+    [{ source: { kind: "file", path: "api\uDFFF.json" } }, "Invalid source"],
     [
       { plugins: [{ name: "example", emitExtra: 42 }] },
       "Invalid emitExtra hook on plugin example",

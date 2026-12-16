@@ -74,7 +74,10 @@ describe("source resource limits", () => {
       )
     ).rejects.toMatchObject({
       code: "INPUT_EXPANSION",
-      source: { uri: "memory:/openapi" },
+      source: {
+        uri: "memory:/openapi",
+        pointer: "/components/schemas/Tree/anyOf/0/anyOf/0/anyOf/0/anyOf/1",
+      },
     });
   });
 });

@@ -2,7 +2,7 @@
 
 Run `git submodule update --init vendor/json-schema-test-suite` to fetch the pinned JSON Schema tests. Run `bun run test` to start Vitest on Node.js. The tests use local files and loopback HTTP servers. They work before the first build. Pass a directory or file to narrow the run, for example `bun run test tests/property`.
 
-Run `bun run typecheck` to check the source, tests, and tool configuration together. The TypeScript projects created during tests live in temporary directories. They model consumers of the generated code.
+Run `bun run typecheck` to check the generator, tests and tool configuration with `ESNext` and `DOM`. Code in `src/runtime` can also appear in generated clients. The [runtime selection tests](e2e/runtime-selection.test.ts) compile JSON and mixed-media clients in temporary projects with both `ES2022` and `ESNext`, the DOM library and no ambient Node.js types.
 
 ## Choose a regression test
 
@@ -14,7 +14,7 @@ Run `bun run typecheck` to check the source, tests, and tool configuration toget
 | Fetch behaviour | [Transport tests](unit/runtime/fetch.test.ts) | The URL, headers, and body sent over HTTP, or the result the caller receives |
 | Generated validation | [Client validation tests](e2e/validation.test.ts) | Invalid inputs fail before authorisation. Invalid responses retain their status and headers. |
 | Request encoding | [Parameters and forms](e2e/requests.test.ts), [media ranges](e2e/request-media.test.ts) and [encoded uploads](e2e/encoded-upload.test.ts) | Check which fields, bytes and media type reach Fetch. Missing required fields and ambiguous media types must fail before authorisation. |
-| Plugins and output files | [Public API tests](unit/api.test.ts) | Plugin effects, diagnostics, and files left on disk after success or failure |
+| Plugins and output files | [Public API](unit/api.test.ts), [plugins](unit/plugins.test.ts) and [writer](unit/writer.test.ts) | Reject unpaired surrogates before writing. Preserve valid Unicode, ownership and the reported paths across retries. |
 | Invariants across many inputs | [Hegel properties](property) | Reordering schemas preserves output. Path and query values survive URL encoding. Keep each property's database key stable for replay. |
 | CLI and documentation | [End-to-end tests](e2e) | Run the generated TypeScript directly in Node.js and check the request and response. The Docs7 tests run examples directly from the guides. |
 

@@ -6,7 +6,7 @@ import type {
   Diagnostic,
 } from "./api/contracts.ts";
 import { options } from "./api/options.ts";
-import { checkPaths } from "./api/paths.ts";
+import { checkFiles } from "./api/paths.ts";
 import { extendFiles, transformOperations } from "./api/plugins.ts";
 import { checkFetchMethod } from "./dialects/methods.ts";
 import { formatFiles } from "./emit/format.ts";
@@ -81,7 +81,7 @@ export async function generate(
         return { ok: false, diagnostics };
       }
 
-      checkPaths(built.files);
+      checkFiles(built.files);
       const output = await formatFiles(built.files);
       access.signal?.throwIfAborted();
 

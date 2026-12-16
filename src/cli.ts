@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { defineCommand, renderUsage } from "citty";
 import * as z from "zod";
 
-import { accessSchema, nonBlank, referenceModes } from "./api/options.ts";
+import { accessSchema, filePath, referenceModes } from "./api/options.ts";
 import { packageVersion } from "./assets.ts" with { type: "macro" };
 import * as Sta from "./index.ts";
 
@@ -66,7 +66,7 @@ const configModule = z
 
 // Leave malformed paths for the API to diagnose, instead of resolving them to cwd.
 const configPath = (cwd: string, path: string) =>
-  nonBlank.safeParse(path).success ? resolve(cwd, path) : path;
+  filePath.safeParse(path).success ? resolve(cwd, path) : path;
 
 async function readJsonConfig(file: string) {
   const text = await readFile(file, "utf-8");

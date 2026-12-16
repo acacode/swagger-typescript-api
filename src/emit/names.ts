@@ -14,15 +14,10 @@ export function groupOperations(
   operations: Operation[],
   plugins: readonly Plugin[]
 ) {
-  const byGroup = new Map<string, Operation[]>();
-
-  for (const op of operations) {
-    const raw = op.tags[0] ?? op.path.split("/").find(Boolean) ?? "common";
-
-    const group = byGroup.get(raw) ?? [];
-    group.push(op);
-    byGroup.set(raw, group);
-  }
+  const byGroup = Map.groupBy(
+    operations,
+    (op) => op.tags[0] ?? op.path.split("/").find(Boolean) ?? "common"
+  );
 
   const groupName = allocate(["__proto__", "then"]);
   const paths = new Set(["index", "runtime", "contracts"].map(pathKey));

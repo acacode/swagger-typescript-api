@@ -44,6 +44,68 @@ describe("generated files", () => {
     syncBuiltinESMExports();
   });
 
+  it.each([
+    ["path", "a\uD800b.ts", "text"],
+    ["content", "b.ts", "text\uDFFF"],
+  ])(
+    "rejects a lone surrogate in the %s before writing",
+    async (_, path, text) => {
+      const directory = await temporaryDirectory();
+      const files = output({ "a.ts": "valid", [path]: text });
+
+      await expect(Sta.write(files, { directory })).rejects.toThrow("Unicode");
+      await expect(fs.readdir(directory)).resolves.toStrictEqual([]);
+    }
+  );
+
+  it("rejects an ill-formed destination before creating it", async () => {
+    const base = await temporaryDirectory();
+    const directory = join(base, "out\uD800");
+    await expect(
+      Sta.write(output({ "a.ts": "" }), { directory })
+    ).rejects.toThrow("destination directory");
+    await expect(fs.readdir(base)).resolves.toStrictEqual([]);
+  });
+
+  it("preserves supplementary characters and literal replacement characters on retry", async () => {
+    const directory = await temporaryDirectory();
+    const path = "🚄\uFFFD.ts";
+    const content = "🚀\uFFFD";
+    const files = output({ [path]: content });
+
+    await Sta.write(files, { directory });
+    const report = await Sta.write(files, { directory });
+    expect(report.written).toStrictEqual([path]);
+    await expect(fs.readFile(join(directory, path), "utf-8")).resolves.toBe(
+      content
+    );
+  });
+
+  it.each(["files", "pending"])(
+    "rejects an ill-formed path in the manifest's %s before recovery",
+    async (section) => {
+      const directory = await temporaryDirectory();
+      const manifest = join(directory, ".sta-manifest.json");
+      const entry = section === "files" ? "0".repeat(64) : {};
+
+      const original = JSON.stringify({
+        version: 1,
+        files: {},
+        [section]: { "old\uD800.ts": entry },
+      });
+
+      await fs.writeFile(manifest, original);
+
+      await expect(
+        Sta.write(output({ "new.ts": "" }), { directory, clean: true })
+      ).rejects.toThrow("Unicode");
+      await expect(fs.readFile(manifest, "utf-8")).resolves.toBe(original);
+      await expect(fs.readdir(directory)).resolves.toStrictEqual([
+        ".sta-manifest.json",
+      ]);
+    }
+  );
+
   it("scans each output directory once when regenerating siblings", async () => {
     const directory = await temporaryDirectory();
 

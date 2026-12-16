@@ -309,7 +309,12 @@ function* rootPositions(graph: Graph, node: NodeRef) {
 }
 
 export const checkDepth = (node: NodeRef) => {
-  if (node.location.pointer.split("/").length - 1 > maxSourceDepth) {
+  const { pointer } = node.location;
+
+  if (
+    pointer.length > maxSourceDepth &&
+    pointer.split("/").length - 1 > maxSourceDepth
+  ) {
     throw new GenerationError(
       "INPUT_DEPTH",
       `Source nesting exceeds ${maxSourceDepth} levels.`,
