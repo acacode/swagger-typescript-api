@@ -83,10 +83,11 @@ function constant(
     return objectSchema(fields, false);
   }
 
-  const literal =
-    int64 === "conditional" && isNumber(value)
-      ? `z.literal([${value}, ${value}n])`
-      : `z.literal(${JSON.stringify(value)})`;
+  if (int64 === "conditional" && isNumber(value)) {
+    return `integerLiteral(${value})`;
+  }
+
+  const literal = `z.literal(${JSON.stringify(value)})`;
 
   return isNumber(value)
     ? `z.pipe(z.transform(JsonNumber.number), ${literal})`

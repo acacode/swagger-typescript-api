@@ -21,6 +21,57 @@ async function client(schemas: Raw) {
 }
 
 describe("recursive validation work", () => {
+  it("checks the longest path through shared data in either key order", async () => {
+    const { directory } = await client({
+      Row: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          shared: { type: "object", properties: { next: { type: "object" } } },
+        },
+      },
+    });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+        import { RowSchema } from "./index.ts";
+
+        function chain(length, tail) {
+          for (let i = 0; i < length; i++) tail = i % 2 ? { next: tail } : [tail];
+          return tail;
+        }
+        for (const depth of [512, 513]) {
+          for (const mode of ["plain", "snapshot", "lazy"]) {
+            const tail = chain(254, {});
+            let reads = 0;
+            const shared = mode === "lazy" ? { get next() { reads++; return tail; } } : { next: tail };
+            const long = chain(depth - 256, shared);
+            for (const fields of [{ shared, long }, { long, shared }]) {
+              const row = mode === "snapshot"
+                ? { get name() { return "Ada"; }, ...fields }
+                : { name: "Ada", ...fields };
+              reads = 0;
+              const result = RowSchema.safeParse(row);
+              assert.equal(result.success, depth === 512, [depth, mode, ...Object.keys(fields)].join(" "));
+              if (result.success) {
+                assert.equal(reads, Number(mode === "lazy"));
+                if (mode === "plain") assert.equal(result.data, row);
+              } else {
+                assert.deepEqual(result.error.issues, [{
+                  code: "custom", path: [], message: "Validation exceeds the maximum nesting depth.",
+                }]);
+              }
+            }
+          }
+        }
+      `
+    );
+
+    expect(stdout).toBe("");
+  });
+
   it.each([false, true])(
     "preserves untouched graphs with int64 = %s",
     async (exact) => {
