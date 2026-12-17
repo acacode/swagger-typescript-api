@@ -34,7 +34,12 @@ import type {
   WireField,
   WireResult,
 } from "./types.ts";
-import { decodedData, isString, parseJson } from "./validation.ts";
+import {
+  decodedData,
+  isString,
+  parseJson,
+  sequenceBuffer,
+} from "./validation.ts";
 
 // RFC 9110 §5.6.6 permits empty parameters. RFC 2046 §5.1.1 also
 // constrains the boundary itself after removing quotes and escapes.
@@ -926,28 +931,35 @@ async function decodeSequence(
   }
 
   if (media.complete === true) {
-    const raw: unknown[] = [];
-    const projections: unknown[] = [];
+    const buffer = sequenceBuffer(media.validator, media.itemValidator);
 
     try {
       for await (const value of items()) {
         signal?.throwIfAborted();
 
-        if (raw.length >= sequenceItemLimit) {
+        if (buffer.values.length >= sequenceItemLimit) {
           throw new RangeError("Too many items in response sequence");
         }
 
-        projections.push(sequenceProjection(media.itemValidator, value));
-        raw.push(value);
+        const item = buffer.append(value);
+
+        if (item && !item.success) {
+          throw item.error;
+        }
       }
 
       signal?.throwIfAborted();
-      const whole = sequenceProjection(media.validator, raw);
+
+      const result = buffer.finish();
+
+      if (!result.success) {
+        return { kind: "invalid", cause: result.error };
+      }
 
       return {
         kind: "decoded",
         contentType,
-        data: decodedData(raw, [whole, projections]),
+        data: decodedData(buffer.values, [result.data]),
       };
     } catch (error) {
       signal?.throwIfAborted();
