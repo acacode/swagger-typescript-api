@@ -288,10 +288,24 @@ describe("schema depth", () => {
     "compiles and validates an 8,000-edge alias chain",
     { timeout: 60_000 },
     async () => {
+      const keys = Array.from({ length: 128 }, (_, index) => `id${index}`);
+
       const source = sourceOf({
         ...chain(8000, { type: "integer", minimum: 1 }),
         Limited: { ...ref("Link0"), maximum: 2 },
         Composed: { allOf: [ref("Link0")] },
+        ReadOnly: { ...ref("Link0"), readOnly: true },
+        Batch: {
+          type: "object",
+          properties: Object.fromEntries(
+            keys.map((name) => [name, ref("ReadOnly")])
+          ),
+          required: keys,
+        },
+        Choice: {
+          type: "integer",
+          anyOf: keys.map((_, index) => ({ allOf: [ref(`Link${index}`)] })),
+        },
       });
 
       const result = await pets({ source });
@@ -302,6 +316,10 @@ describe("schema depth", () => {
           const first: api.Link0 = 1;
           const middle: api.Link4000 = first;
           const last: api.Link8000 = middle;
+          const choice: api.Choice = last;
+          declare const batch: api.Batch;
+          const id: api.Link0 = batch.id127;
+          type Hidden = Assert<Equal<api.BatchInput["id127"], undefined>>;
           // An alias retains the leaf type.
           const /*TS2322*/bad/*end*/: api.Link0 = "1";
           const value: number = api.Link0Schema.parse(last);
@@ -323,6 +341,9 @@ describe("schema depth", () => {
             Link8000Schema,
             ComposedSchema,
             LimitedSchema,
+            ChoiceSchema,
+            BatchInputSchema,
+            BatchSchema,
           } from "./index.ts";
           for (const schema of [
             Link0Schema,
@@ -330,6 +351,7 @@ describe("schema depth", () => {
             Link8000Schema,
             ComposedSchema,
             LimitedSchema,
+            ChoiceSchema,
           ]) {
             assert.equal(schema.parse(1), 1);
             assert.equal(schema.safeParse(0).success, false);
@@ -337,6 +359,10 @@ describe("schema depth", () => {
           }
           assert.equal(Link0Schema.parse(3), 3);
           assert.equal(LimitedSchema.safeParse(3).success, false);
+          const batch = Object.fromEntries(Array.from({ length: 128 }, (_, i) => ["id" + i, i + 1]));
+          assert.deepEqual(BatchSchema.parse(batch), batch);
+          assert.equal(BatchInputSchema.safeParse(batch).success, false);
+          assert.deepEqual(BatchInputSchema.parse({}), {});
         `
       );
     }

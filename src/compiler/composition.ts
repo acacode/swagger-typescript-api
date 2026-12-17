@@ -14,12 +14,12 @@ import {
 } from "../input/values.ts";
 import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import type { TranslationContext } from "./containers.ts";
-import { checkSchemaDepth } from "./limits.ts";
+import { checkSchemaDepth, constraintTarget } from "./limits.ts";
 import type { TypeExpr } from "./types.ts";
 
 // Only references and allOf constrain the same value unconditionally.
 const conjuncts = (graph: Graph, root: NodeRef) =>
-  schemaLayers(graph, root, "allOf");
+  schemaLayers(graph, root, "allOf", constraintTarget);
 
 export function hidden(node: NodeRef, graph: Graph, direction: Direction) {
   const key = direction === "input" ? "readOnly" : "writeOnly";
@@ -154,7 +154,12 @@ export function literalLayers(
   const pending = [roots];
 
   for (const batch of pending) {
-    for (const { node, schema } of schemaLayers(graph, batch, mode)) {
+    for (const { node, schema } of schemaLayers(
+      graph,
+      batch,
+      mode,
+      constraintTarget
+    )) {
       if (layers.has(node.id)) {
         continue;
       }
@@ -264,7 +269,10 @@ function sharedTargets(graph: Graph, layers: Layer[]) {
       let child = graph.child(node, "allOf", index);
 
       while (isRecord(child.value) && isString(child.value["$ref"])) {
-        child = graph.resolve(child, child.value["$ref"]);
+        child = constraintTarget(
+          graph,
+          graph.resolve(child, child.value["$ref"])
+        );
 
         if (seen.has(child.id)) {
           shared.add(child.id);
@@ -629,7 +637,12 @@ function branchContext(graph: Graph, layers: Layer[]) {
   let dynamic = false;
   let exact = false;
 
-  for (const { schema } of schemaLayers(graph, roots, "projection")) {
+  for (const { schema } of schemaLayers(
+    graph,
+    roots,
+    "projection",
+    constraintTarget
+  )) {
     dynamic ||= dictionary(schema);
     exact ||= schema["format"] === "int64";
 

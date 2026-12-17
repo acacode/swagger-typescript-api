@@ -42,15 +42,39 @@ export function compilerGraph(graph: Graph): Graph {
   };
 }
 
+// The input graph has already rejected alias cycles. Compress only pure
+// references, keyed by the scoped node id so dynamic bindings stay distinct.
+const targets = new WeakMap<Graph, Map<string, NodeRef>>();
+
 export function constraintTarget(graph: Graph, start: NodeRef): NodeRef {
   let node = start;
+  const path: string[] = [];
+  const cache = targets.get(graph);
 
   while (
     isRecord(node.value) &&
     isString(node.value["$ref"]) &&
     Object.keys(node.value).length === 1
   ) {
+    const known = cache?.get(node.id);
+
+    if (known) {
+      node = known;
+      break;
+    }
+
+    path.push(node.id);
     node = graph.resolve(node, node.value["$ref"]);
+  }
+
+  if (path.length) {
+    const resolved = cache ?? new Map<string, NodeRef>();
+
+    for (const id of path) {
+      resolved.set(id, node);
+    }
+
+    targets.set(graph, resolved);
   }
 
   return node;
