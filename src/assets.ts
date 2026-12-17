@@ -295,6 +295,7 @@ export function packageVersion(): string {
 export function fetchSource(): string {
   return [
     "types",
+    "integer-choices",
     "validation",
     "media",
     "representations",

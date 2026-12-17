@@ -1,5 +1,7 @@
 import * as z from "zod/mini";
 
+import { IntegerBranch } from "./integer-choices.ts";
+import type { IntegerPath } from "./integer-choices.ts";
 import type { DecodedBody, RequestInput } from "./types.ts";
 
 export const isString = <T>(value: T): value is T & string =>
@@ -231,6 +233,15 @@ function copyFields(data: ObjectEvaluation["data"]) {
   return copy;
 }
 
+type ProjectionProbe =
+  | { mode: "plan" }
+  | { mode: "check"; original: DecodedBody["data"] };
+
+const projectionInputs = new WeakMap<object, ProjectionProbe>();
+
+const projectionProbe = (value: DecodedBody["data"]) =>
+  isContainer(value) ? projectionInputs.get(value) : undefined;
+
 const int64Probes = new WeakSet<object>();
 
 const isInt64Probe = (value: DecodedBody["data"]) =>
@@ -267,19 +278,18 @@ class JsonNumber {
       return new JsonNumber(Number(value), String(value));
     }
 
-    if (
-      value instanceof JsonNumber &&
-      value.shared === undefined &&
-      (probe || isInt64Probe(value))
-    ) {
-      return new JsonNumber(value.value, value.source);
+    if (value instanceof JsonNumber) {
+      const fresh =
+        probe ||
+        isInt64Probe(value) ||
+        projectionProbe(value)?.mode === "check";
+
+      return fresh && value.shared === undefined
+        ? new JsonNumber(value.value, value.source)
+        : value;
     }
 
-    if (!validation.int64 || !isContainer(value)) {
-      return value;
-    }
-
-    if (value instanceof JsonNumber || value instanceof Blob) {
+    if (!validation.int64 || !isContainer(value) || value instanceof Blob) {
       return value;
     }
 
@@ -399,7 +409,12 @@ class JsonNumber {
 
   static int64(value: RequestInput["body"]) {
     if (value instanceof JsonNumber) {
-      return value.shared ?? value.integer();
+      return (
+        value.shared ??
+        (projectionProbe(value)?.mode === "check"
+          ? value.value
+          : value.integer())
+      );
     }
 
     return isNumber(value) && Number.isSafeInteger(value)
@@ -622,6 +637,29 @@ function mergeEvaluations(
   return { data, [evaluated]: keys, ...(branches && { branches }) };
 }
 
+// Keep the successful branches as a conjunction or disjunction until the
+// surrounding intersection has supplied its own representation constraints.
+const integerGroup = Symbol("integer constraints");
+
+interface ProjectionGroup {
+  [integerGroup]: { kind: "anyOf" | "allOf"; members: DecodedBody["data"][] };
+}
+
+const hasGroup = (data: DecodedBody["data"]): data is ProjectionGroup =>
+  isContainer(data) && integerGroup in data;
+
+function projectionGroup(
+  value: ObjectEvaluation["data"],
+  members: DecodedBody["data"][],
+  kind: "anyOf" | "allOf"
+) {
+  const data = Object.assign(emptyContainer(value), {
+    [integerGroup]: { kind, members },
+  });
+
+  return mergeEvaluations(data, members);
+}
+
 function withBranch(
   result: ObjectEvaluation,
   id: string,
@@ -785,7 +823,13 @@ export function containsItems(
       });
     }
 
-    return matched ? { data, [indices]: matched } : data;
+    const result = matched ? { data, [indices]: matched } : data;
+
+    // contains tests JSON tokens. Its matches can supply conversions, but
+    // items may require the original number representation.
+    return projectionProbe(value)?.mode === "plan"
+      ? projectionGroup(value, [value, result], "anyOf")
+      : result;
   });
 }
 
@@ -816,6 +860,10 @@ export function unevaluatedItems(
         matched?.has(index) === true
           ? evaluation?.data[index]
           : parseValue(remaining, items[index], context, index);
+    }
+
+    if (hasGroup(evaluation?.data)) {
+      Object.assign(data, { [integerGroup]: evaluation.data[integerGroup] });
     }
 
     return { data, [indices]: true };
@@ -1055,6 +1103,17 @@ function shareRequiredInt64(schema: z.ZodMiniType) {
   );
 }
 
+/** A conditional literal checks the value and allows either representation. @public */
+export function integerLiteral(value: number) {
+  const literal = z.literal([value, BigInt(value)]);
+
+  return z.transform((input, context) => {
+    const parsed = parseValue(literal, JsonNumber.number(input), context);
+
+    return projectionProbe(input)?.mode === "plan" ? input : parsed;
+  });
+}
+
 /** @public */
 export function conditionalSchema(
   condition: z.ZodMiniType,
@@ -1070,25 +1129,48 @@ export function conditionalSchema(
       return parseValue(otherwise, value, context);
     }
 
-    const projections = [match.data, parseValue(then, value, context)];
+    const consequent = parseValue(then, value, context);
+
+    if (isContainer(value) && projectionProbe(value)?.mode === "plan") {
+      const conditionResult = projectionGroup(
+        value,
+        [value, match.data],
+        "anyOf"
+      );
+
+      return projectionGroup(value, [conditionResult, consequent], "allOf");
+    }
+
+    const projections = [match.data, consequent];
 
     return mergeEvaluations(mergeData(value, projections), projections);
   });
 }
 
-const acceptanceOnlyInputs = new WeakSet<object>();
-
-function copyForAcceptanceCheck(
+function projectionInput(
   value: DecodedBody["data"],
+  probe: ProjectionProbe,
   depth = 0,
   copies = new WeakMap<object, object>()
 ): DecodedBody["data"] {
-  if (
-    !isContainer(value) ||
-    value instanceof Blob ||
-    value instanceof JsonNumber
-  ) {
+  // During planning, a numeric token distinguishes an untyped result from a
+  // validator that returned a number. During checking, forbid further coercion.
+  if (isNumber(value) && Number.isSafeInteger(value)) {
+    const token = new JsonNumber(value, String(value));
+    projectionInputs.set(token, probe);
+
+    return token;
+  }
+
+  if (!isContainer(value) || value instanceof Blob) {
     return value;
+  }
+
+  if (value instanceof JsonNumber) {
+    const token = new JsonNumber(value.value, value.source, value.shared);
+    projectionInputs.set(token, probe);
+
+    return token;
   }
 
   const previous = copies.get(value);
@@ -1100,18 +1182,147 @@ function copyForAcceptanceCheck(
   checkValidation(depth);
   const copy = emptyContainer(value);
   copies.set(value, copy);
-  acceptanceOnlyInputs.add(copy);
+  projectionInputs.set(copy, probe);
 
   for (const key of Object.keys(value)) {
-    deferField(copy, key, () =>
-      copyForAcceptanceCheck(ownValue(value, key), depth + 1, copies)
-    );
+    deferField(copy, key, () => {
+      const child =
+        probe.mode === "check" && isContainer(probe.original)
+          ? ({
+              mode: "check",
+              original: ownValue(probe.original, key),
+            } as const)
+          : probe;
+
+      return projectionInput(ownValue(value, key), child, depth + 1, copies);
+    });
   }
 
   return copy;
 }
 
-const rejectedMergeByFirstMatch = new WeakMap<object, DecodedBody["data"]>();
+// Use one variable per input path. Repeated references to the same object
+// can have different constraints at different positions.
+function integerBranch(
+  root: IntegerPath,
+  projections: DecodedBody["data"][],
+  depth = 0
+): IntegerBranch {
+  const branch = new IntegerBranch();
+
+  function add(
+    path: IntegerPath,
+    projection: DecodedBody["data"],
+    level: number
+  ) {
+    if (isBigInt(projection)) {
+      branch.requireBigInt(path, projection);
+
+      return;
+    }
+
+    if (isNumber(projection)) {
+      branch.requireNumber(path);
+
+      return;
+    }
+
+    const data = projectedFields(projection);
+
+    // An untyped validator returns its input token unchanged.
+    if (
+      !data ||
+      projectionInputs.has(data) ||
+      data instanceof JsonNumber ||
+      data instanceof Blob
+    ) {
+      return;
+    }
+
+    checkValidation(level);
+
+    if (hasGroup(data)) {
+      const { kind, members } = data[integerGroup];
+
+      if (kind === "anyOf") {
+        branch.anyOf(
+          path,
+          members.map((member) => integerBranch(path, [member], level + 1))
+        );
+      } else {
+        for (const member of members) {
+          add(path, member, level + 1);
+        }
+      }
+    }
+
+    for (const key of Object.keys(data)) {
+      path.fields ??= new Map();
+      const child = path.fields.get(key) ?? {};
+      path.fields.set(key, child);
+      add(child, ownValue(data, key), level + 1);
+    }
+  }
+
+  for (const projection of projections) {
+    add(root, projection, depth);
+  }
+
+  return branch;
+}
+
+function compatibleProjection(
+  value: DecodedBody["data"],
+  schemas: z.ZodMiniType[]
+) {
+  const input = projectionInput(value, { mode: "plan" });
+  const root: IntegerPath = {};
+  const projections: DecodedBody["data"][] = [];
+
+  for (const schema of schemas) {
+    const result = schema.safeParse(input, jsonErrors);
+
+    if (!result.success) {
+      return null;
+    }
+
+    projections.push(result.data);
+  }
+
+  const constraints = integerBranch(root, projections);
+
+  return constraints.solve(
+    root,
+    (work) => {
+      checkValidation(0, work);
+    },
+    (projection) => {
+      const data = mergeData(value, [projection]);
+
+      const candidate = projectionInput(data, {
+        mode: "check",
+        original: value,
+      });
+
+      return schemas.every(
+        (schema) => schema.safeParse(candidate, jsonErrors).success
+      )
+        ? { data }
+        : null;
+    }
+  );
+}
+
+function matchingProjections(
+  members: z.ZodMiniType[],
+  value: DecodedBody["data"]
+) {
+  return members.flatMap((schema) => {
+    const result = schema.safeParse(value, jsonErrors);
+
+    return result.success ? [result.data] : [];
+  });
+}
 
 /** Combine int64 conversions from matching anyOf branches. @public */
 export function anyOfSchema(members: z.ZodMiniType[]) {
@@ -1145,7 +1356,12 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       return z.NEVER;
     }
 
-    if (isBigInt(match.data) || !(isNumber(value) || isContainer(value))) {
+    const probe = projectionProbe(value);
+
+    if (
+      (probe?.mode !== "plan" && isBigInt(match.data)) ||
+      !(isNumber(value) || isContainer(value))
+    ) {
       return match.data;
     }
 
@@ -1153,26 +1369,29 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       ? validation.collectItems
       : validation.collectProperties;
 
-    if (
-      !collect &&
-      (!validation.int64 ||
-        (isContainer(value) && acceptanceOnlyInputs.has(value)))
-    ) {
+    if (probe?.mode === "check") {
+      // The candidate needs one compatible arm, but unevaluated keywords
+      // still see annotations from every arm that matched the original input.
+      return collect
+        ? mergeEvaluations(value, matchingProjections(members, probe.original))
+        : match.data;
+    }
+
+    if (!collect && !validation.int64) {
       return match.data;
     }
 
-    const projections = [match.data];
-
-    for (const schema of members.slice(match.index + 1)) {
-      const result = schema.safeParse(value, jsonErrors);
-
-      if (result.success) {
-        projections.push(result.data);
-      }
-    }
+    const projections = [
+      match.data,
+      ...matchingProjections(members.slice(match.index + 1), value),
+    ];
 
     if (projections.length === 1) {
       return match.data;
+    }
+
+    if (probe?.mode === "plan" && isContainer(value)) {
+      return projectionGroup(value, projections, "anyOf");
     }
 
     const conflicts = new Set<number>();
@@ -1180,71 +1399,16 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
 
     const mergedMatchesAnyBranch =
       conflicts.size < projections.length ||
-      choices.safeParse(copyForAcceptanceCheck(merged)).success;
+      choices.safeParse(
+        projectionInput(merged, { mode: "check", original: value })
+      ).success;
 
     if (mergedMatchesAnyBranch) {
       return mergeEvaluations(merged, projections);
     }
 
-    const first = mergeEvaluations(mergeData(value, [match.data]), projections);
-
-    if (isContainer(first)) {
-      rejectedMergeByFirstMatch.set(first, merged);
-    }
-
-    return first;
+    return mergeEvaluations(mergeData(value, [match.data]), projections);
   });
-}
-
-function restoreNumberAtIssuePath(
-  merged: DecodedBody["data"],
-  value: DecodedBody["data"],
-  issue: z.core.$ZodIssue,
-  path = issue.path
-): DecodedBody["data"] {
-  if (Object.is(merged, value)) {
-    return merged;
-  }
-
-  const [key, ...rest] = path;
-
-  if (key === undefined) {
-    if (issue.code === "invalid_union" && isContainer(merged)) {
-      const branchesWithNestedIssues = issue.errors.filter((errors) =>
-        errors.some((error) => error.path.length > 0)
-      );
-
-      if (branchesWithNestedIssues.length === 1) {
-        for (const child of branchesWithNestedIssues.flat()) {
-          restoreNumberAtIssuePath(merged, value, child);
-        }
-      }
-    }
-
-    const original = JsonNumber.number(value);
-
-    return isBigInt(merged) && isNumber(original) ? original : merged;
-  }
-
-  const name = String(key);
-
-  if (
-    isContainer(merged) &&
-    hasOwnKey(merged, name) &&
-    isContainer(value) &&
-    hasOwnKey(value, name)
-  ) {
-    const item = restoreNumberAtIssuePath(
-      merged[name],
-      value[name],
-      issue,
-      rest
-    );
-
-    Object.defineProperty(merged, name, { value: item });
-  }
-
-  return merged;
 }
 
 const isScalar = (value: DecodedBody["data"]): value is Scalar =>
@@ -1292,45 +1456,77 @@ function checkInputFields(count: number) {
   }
 }
 
-// Inspect descriptors without evaluating getters. If a getter can mutate a
-// sibling, take the full snapshot before allowing validation to read either.
-function plainInput(value: DecodedBody["data"]) {
-  const seen = new WeakSet<object>();
+// Inspect descriptors without evaluating getters. A shared subtree contributes
+// its height on every path, but its fields are charged only once.
+function inspectInput(value: DecodedBody["data"], mode: "input" | "snapshot") {
+  const heights = new WeakMap<object, number>();
   let fields = 0;
 
-  function inspect(source: DecodedBody["data"], depth: number): boolean {
-    if (!isContainer(source) || source instanceof Blob || seen.has(source)) {
-      return true;
+  function inspect(source: DecodedBody["data"], depth: number): number | false {
+    if (!isContainer(source) || source instanceof Blob) {
+      return -1;
     }
 
-    seen.add(source);
+    const height = heights.get(source);
+
+    if (height !== undefined) {
+      if (height >= 0) {
+        checkValidation(depth + height, 0);
+      }
+
+      return height;
+    }
+
+    // An edge to a node still on the stack ends this path. A validator
+    // following the cycle remains subject to the validation depth limit.
+    heights.set(source, -1);
     checkValidation(depth, 0);
     const keys = Object.keys(source);
-    const array = Array.isArray(source);
-    fields += keys.length;
-    checkInputFields(fields);
 
-    if (
-      Object.getPrototypeOf(source) !==
-        (array ? Array.prototype : Object.prototype) ||
-      Object.getOwnPropertyNames(source).length !== keys.length + Number(array)
-    ) {
-      return false;
+    if (mode === "input") {
+      const array = Array.isArray(source);
+      fields += keys.length;
+      checkInputFields(fields);
+
+      if (
+        Object.getPrototypeOf(source) !==
+          (array ? Array.prototype : Object.prototype) ||
+        Object.getOwnPropertyNames(source).length !==
+          keys.length + Number(array)
+      ) {
+        return false;
+      }
     }
+
+    let longest = 0;
 
     for (const key of keys) {
       const field: { value?: unknown } | undefined =
         Object.getOwnPropertyDescriptor(source, key);
 
-      if (!field || !("value" in field) || !inspect(field.value, depth + 1)) {
+      if (!field || !("value" in field)) {
+        if (mode === "input") {
+          return false;
+        }
+
+        continue;
+      }
+
+      const child = inspect(field.value, depth + 1);
+
+      if (child === false) {
         return false;
       }
+
+      longest = Math.max(longest, child + 1);
     }
 
-    return true;
+    heights.set(source, longest);
+
+    return longest;
   }
 
-  if (!inspect(value, 0)) {
+  if (inspect(value, 0) === false) {
     return false;
   }
 
@@ -1340,20 +1536,28 @@ function plainInput(value: DecodedBody["data"]) {
   return true;
 }
 
-function modelSnapshot(
-  value: DecodedBody["data"],
-  accessors: [object, string][]
-) {
+// If a getter can mutate a sibling, snapshot both before reading either.
+function modelSnapshot(value: DecodedBody["data"]) {
   const copies = new WeakMap<object, object>();
+  const accessors: [object, string][] = [];
+  let shared = false;
+  let extended = false;
 
-  function read(source: DecodedBody["data"], depth = 0): DecodedBody["data"] {
+  function read(
+    source: DecodedBody["data"],
+    depth = 0,
+    deferred = false
+  ): DecodedBody["data"] {
     if (!isContainer(source) || source instanceof Blob) {
       return source;
     }
 
+    extended ||= deferred;
     const previous = copies.get(source);
 
     if (previous) {
+      shared = true;
+
       return previous;
     }
 
@@ -1375,13 +1579,33 @@ function modelSnapshot(
       }
 
       accessors.push([copy, key]);
-      deferField(copy, key, () => read(ownValue(source, key), depth + 1));
+      deferField(copy, key, () => read(ownValue(source, key), depth + 1, true));
     }
 
     return copy;
   }
 
-  return read(value);
+  const input = read(value);
+
+  if (shared) {
+    inspectInput(input, "snapshot");
+  }
+
+  function finish() {
+    // An unread accessor can still contribute to required or dependent keys.
+    for (const [copy, key] of accessors) {
+      if (Object.getOwnPropertyDescriptor(copy, key)?.get) {
+        Object.defineProperty(copy, key, { writable: true });
+      }
+    }
+
+    // A getter can extend a subtree after its height was first computed.
+    if (shared && extended) {
+      inspectInput(input, "snapshot");
+    }
+  }
+
+  return { input, finish };
 }
 
 function parseModel(
@@ -1389,20 +1613,15 @@ function parseModel(
   value: DecodedBody["data"],
   context: z.core.ParsePayload
 ) {
-  const accessors: [object, string][] = [];
-  const input = plainInput(value) ? value : modelSnapshot(value, accessors);
+  const snapshot = inspectInput(value, "input") ? null : modelSnapshot(value);
+  const input = snapshot?.input ?? value;
   const parsed = parseValue(schema, input, context);
 
   if (context.issues.length) {
     return z.NEVER;
   }
 
-  // An unread accessor can still contribute to required or dependent keys.
-  for (const [copy, key] of accessors) {
-    if (Object.getOwnPropertyDescriptor(copy, key)?.get) {
-      Object.defineProperty(copy, key, { writable: true });
-    }
-  }
+  snapshot?.finish();
 
   return mergeData(input, [parsed]);
 }
@@ -1514,7 +1733,13 @@ export function allOfSchema(...schemas: z.ZodMiniType[]) {
       return z.NEVER;
     }
 
-    if (isContainer(value) && acceptanceOnlyInputs.has(value)) {
+    const mode = projectionProbe(value)?.mode;
+
+    if (mode === "plan" && isContainer(value)) {
+      return projectionGroup(value, projections, "allOf");
+    }
+
+    if (mode === "check") {
       return mergeEvaluations(value, projections);
     }
 
@@ -1523,56 +1748,39 @@ export function allOfSchema(...schemas: z.ZodMiniType[]) {
         ? new Set<number>()
         : undefined;
 
-    let merged = mergeData(value, projections, conflicts);
+    const merged = mergeData(value, projections, conflicts);
 
     if (!conflicts || conflicts.size === 0) {
       return mergeEvaluations(merged, projections);
     }
 
-    const candidate = copyForAcceptanceCheck(merged);
+    const candidate = projectionInput(merged, {
+      mode: "check",
+      original: value,
+    });
 
     const issues = schemas
       .filter((_, index) => conflicts.has(index))
-      .flatMap((schema) => schema.safeParse(candidate).error?.issues ?? []);
+      .flatMap(
+        (schema) => schema.safeParse(candidate, jsonErrors).error?.issues ?? []
+      );
 
     if (!issues.length) {
       return mergeEvaluations(merged, projections);
     }
 
-    const alternatives = projections
-      .filter(isContainer)
-      .map((projection) => rejectedMergeByFirstMatch.get(projection))
-      .filter(isContainer);
+    const alternative = compatibleProjection(value, schemas);
 
-    if (alternatives.length) {
-      const combined = mergeData(value, [merged, ...alternatives]);
-
-      for (const issue of issues) {
-        restoreNumberAtIssuePath(combined, value, issue);
-      }
-
-      const input = copyForAcceptanceCheck(combined);
-
-      if (schemas.every((schema) => schema.safeParse(input).success)) {
-        return mergeEvaluations(combined, projections);
-      }
+    if (alternative) {
+      return mergeEvaluations(alternative.data, projections);
     }
 
     for (const issue of issues) {
-      merged = restoreNumberAtIssuePath(merged, value, issue);
+      const payload = { input: issue.input };
+      context.issues.push(Object.assign(payload, { ...issue }));
     }
 
-    if (!Object.is(merged, value)) {
-      const replacement = copyForAcceptanceCheck(merged);
-
-      for (const schema of schemas) {
-        parseValue(schema, replacement, context);
-      }
-    }
-
-    return context.issues.length
-      ? z.NEVER
-      : mergeEvaluations(merged, projections);
+    return z.NEVER;
   });
 }
 

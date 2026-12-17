@@ -177,12 +177,67 @@ function ownCandidates(schema: Raw) {
 const composite = ({ value }: Member) =>
   isRecord(value) || Array.isArray(value);
 
+interface LiteralResult<T> {
+  value: T;
+  height: number;
+}
+
+// Share completed subgraphs within one analysis. A back edge depends on the
+// active path, so none of the nodes that traversed it can be reused elsewhere.
+function foldLiterals<T>(
+  root: NodeRef,
+  cycle: T,
+  expand: (node: NodeRef, visit: (child: NodeRef) => T) => T
+): T {
+  const active = new Set<string>();
+  const complete = new Map<string, LiteralResult<T>>();
+  let cycles = 0;
+
+  function visit(node: NodeRef, depth: number): LiteralResult<T> {
+    if (active.has(node.id)) {
+      cycles += 1;
+
+      return { value: cycle, height: 0 };
+    }
+
+    const previous = complete.get(node.id);
+    checkSchemaDepth(node, depth + (previous?.height ?? 0));
+
+    if (previous) {
+      return previous;
+    }
+
+    active.add(node.id);
+    const start = cycles;
+    let height = 0;
+
+    const value = expand(node, (child) => {
+      const result = visit(child, depth + 1);
+      height = Math.max(height, 1 + result.height);
+
+      return result.value;
+    });
+
+    active.delete(node.id);
+
+    const result = { value, height };
+
+    if (start === cycles) {
+      complete.set(node.id, result);
+    }
+
+    return result;
+  }
+
+  return visit(root, 0).value;
+}
+
 // Find a finite upper bound first. A single bounded branch suffices for an
 // intersection, whereas every branch of a choice must be bounded.
 function candidates(
   graph: Graph,
   node: NodeRef,
-  seen: Set<string>
+  visit: (child: NodeRef) => Member[] | undefined
 ): Member[] | undefined {
   if (node.value === false) {
     return [];
@@ -190,20 +245,14 @@ function candidates(
 
   const schema = node.value;
 
-  if (!isRecord(schema) || seen.has(node.id)) {
+  if (!isRecord(schema)) {
     return undefined;
   }
 
-  checkSchemaDepth(node, seen.size);
-  const ancestors = new Set(seen).add(node.id);
   const ref = schema["$ref"];
 
   if (isString(ref)) {
-    const inherited = candidates(
-      graph,
-      constraintTarget(graph, graph.resolve(node, ref)),
-      ancestors
-    );
+    const inherited = visit(constraintTarget(graph, graph.resolve(node, ref)));
 
     if (
       !graph.dialect.jsonSchema2020 ||
@@ -220,11 +269,7 @@ function candidates(
   }
 
   for (const index of list(schema["allOf"]).keys()) {
-    const branch = candidates(
-      graph,
-      graph.child(node, "allOf", index),
-      ancestors
-    );
+    const branch = visit(graph.child(node, "allOf", index));
 
     if (branch) {
       return branch;
@@ -236,24 +281,26 @@ function candidates(
       continue;
     }
 
-    const options: Member[][] = [];
+    const options = new Set<Member>();
 
-    for (const index of schema[key].keys()) {
-      const option = candidates(
-        graph,
-        graph.child(node, key, index),
-        ancestors
-      );
+    const bounded = schema[key].every((_, index) => {
+      const option = visit(graph.child(node, key, index));
 
       if (!option || option.some(composite)) {
-        break;
+        return false;
       }
 
-      options.push(option);
-    }
+      // Repeated paths to the same declaration share its members. The
+      // predicate below still counts every branch, including oneOf duplicates.
+      for (const member of option) {
+        options.add(member);
+      }
 
-    if (options.length === schema[key].length) {
-      return options.flat();
+      return true;
+    });
+
+    if (bounded) {
+      return [...options];
     }
   }
 
@@ -285,23 +332,32 @@ function localPredicate(graph: Graph, schema: Raw): Predicate<JsonValue> {
   };
 }
 
-function predicate(
-  graph: Graph,
-  node: NodeRef,
-  seen: Set<string>
-): Predicate<JsonValue> {
-  if (seen.has(node.id)) {
-    return () => true;
-  }
+function predicate(graph: Graph, root: NodeRef) {
+  return foldLiterals<Predicate<JsonValue>>(
+    root,
+    () => true,
+    (node, visit) => {
+      const check = schemaPredicate(
+        graph,
+        node,
+        (schema) => localPredicate(graph, schema),
+        (child) => visit(constraintTarget(graph, child))
+      );
 
-  checkSchemaDepth(node, seen.size);
-  const ancestors = new Set(seen).add(node.id);
+      // Every call in one traversal tests the same candidate. Remember just
+      // that verdict so evaluating a shared predicate also takes linear work.
+      let last: JsonValue | undefined;
+      let result: boolean | null = null;
 
-  return schemaPredicate(
-    graph,
-    node,
-    (schema) => localPredicate(graph, schema),
-    (child) => predicate(graph, constraintTarget(graph, child), ancestors)
+      return (value) => {
+        if (!Object.is(last, value)) {
+          result = check(value);
+          last = value;
+        }
+
+        return result;
+      };
+    }
   );
 }
 
@@ -320,7 +376,11 @@ export const finite = (
   node: NodeRef,
   int64 = false
 ): Member[] | undefined => {
-  const members = candidates(graph, node, new Set());
+  const members = foldLiterals<Member[] | undefined>(
+    node,
+    undefined,
+    (current, visit) => candidates(graph, current, visit)
+  );
 
   // Composite literals need the full object or array validator, including nested constraints.
   if (!members || members.some(composite)) {
@@ -335,7 +395,7 @@ export const finite = (
     members.push(memberOf(null));
   }
 
-  const accepts = predicate(graph, node, new Set());
+  const accepts = predicate(graph, node);
 
   const allowed = members.filter(({ value }) => accepts(value) !== false);
 
