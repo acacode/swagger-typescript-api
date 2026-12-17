@@ -44,6 +44,46 @@ const secured = (scheme: Raw) =>
 
 describe("Mutual TLS", () => {
   it.each(schemaVersions)(
+    "preserves certificate metadata through named references in OpenAPI %s",
+    async (version) => {
+      const source = doc({
+        openapi: version,
+        components: {
+          securitySchemes: {
+            Partner: { type: "mutualTLS" },
+            Previous: { type: "mutualTLS", deprecated: true },
+            Legacy: { $ref: "#/components/securitySchemes/Previous" },
+          },
+        },
+        security: [{ Partner: [] }, { Legacy: [] }],
+        paths: { "/jobs": { get: { operationId: "list", responses } } },
+      });
+
+      const directory = await writeClient(await pets({ source }));
+
+      const { stdout } = await runExample(
+        directory,
+        `
+        import { createClient } from "./index.ts";
+        await createClient({
+          baseUrl: "https://api.example.test",
+          authorize({ securitySchemes }) {
+            console.log(JSON.stringify(securitySchemes));
+            return { Partner: {} };
+          },
+          fetch: async () => new Response(null, { status: 204 })
+        }).jobs.list();
+      `
+      );
+
+      expect(JSON.parse(stdout)).toStrictEqual({
+        Partner: { type: "mutualTLS", deprecated: false },
+        Legacy: { type: "mutualTLS", deprecated: true },
+      });
+    }
+  );
+
+  it.each(schemaVersions)(
     "accepts explicit transport credentials in OpenAPI %s",
     async (version) => {
       const ref = "#/components/securitySchemes/clientCertificate";
