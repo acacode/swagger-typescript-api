@@ -4,7 +4,7 @@ import { proposeName } from "../api/plugins.ts";
 import { isString } from "../input/values.ts";
 import type { Direction, Options, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
-import { checkSchemaDepth } from "./limits.ts";
+import { checkSchemaDepth, schemaAliasCycle } from "./limits.ts";
 import type {
   TypeDeclaration,
   EnumMember,
@@ -205,11 +205,7 @@ function* aliasOrder(byId: Map<string, TypeDeclaration>, direction: Direction) {
     const declaration = byId.get(entry);
 
     if (declaration && active.has(entry)) {
-      throw new GenerationError(
-        "SCHEMA_ALIAS_CYCLE",
-        "Schema aliases form a cycle with no enclosing object or array.",
-        declaration.node.location
-      );
+      throw schemaAliasCycle(declaration.node);
     }
 
     if (declaration && !done.has(entry)) {
