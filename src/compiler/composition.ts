@@ -113,6 +113,7 @@ interface ObjectKeys {
   declared: Set<string>;
   required: Set<string>;
   hidden: Set<string>;
+  conditions: NodeRef[];
 }
 
 export interface Composition {
@@ -194,6 +195,7 @@ function hasSiblings(graph: Graph, schema: Raw) {
       "unevaluatedItems",
       "contains",
       "if",
+      "dependentRequired",
       "dependentSchemas",
       "oneOf",
       "anyOf",
@@ -483,10 +485,57 @@ function* childGroups(
   yield [remainingItems, items];
 }
 
-export const hasChoice = (schema: Raw) =>
+const hasChoice = (schema: Raw) =>
   ["anyOf", "oneOf", "if", "dependentSchemas"].some(
     (key) => schema[key] !== undefined
   );
+
+const introducesKeys = (schema: Raw) =>
+  hasChoice(schema) || isRecord(schema["dependentRequired"]);
+
+const declaresFields = (schema: Raw) =>
+  (isRecord(schema["properties"]) &&
+    Object.keys(schema["properties"]).length > 0) ||
+  strings(schema["required"]).length > 0;
+
+// Typed objects and conjuncts with their own fields expose their alternatives
+// directly. Bare guards need another conjunct to carry their names.
+function sharedConditions(layers: Iterable<Layer>) {
+  const conditions: NodeRef[] = [];
+
+  for (const { node, schema } of layers) {
+    if (
+      introducesKeys(schema) &&
+      schema["type"] !== "object" &&
+      !declaresFields(schema)
+    ) {
+      conditions.push(node);
+    }
+  }
+
+  return conditions;
+}
+
+export function conditionRoots({
+  graph,
+  node,
+  schema,
+  rules,
+}: TranslationContext) {
+  if (introducesKeys(schema)) {
+    return rules?.keys ? [node, ...rules.keys.conditions] : [node];
+  }
+
+  if (rules?.keys) {
+    return rules.keys.conditions;
+  }
+
+  if (!Array.isArray(schema["allOf"]) && !isString(schema["$ref"])) {
+    return [];
+  }
+
+  return sharedConditions(conjuncts(graph, node));
+}
 
 function* requiredBranches(
   graph: Graph,
@@ -592,7 +641,12 @@ function branchContext(graph: Graph, layers: Layer[]) {
   return exact && layers.length > 1 ? "container" : "local";
 }
 
-function collect(graph: Graph, layers: Layer[], direction: Direction) {
+function collect(
+  graph: Graph,
+  layers: Layer[],
+  direction: Direction,
+  roots: NodeRef[]
+) {
   const properties = new Map<string, NodeRef[]>();
   let prefixLength = 0;
   const required = new Set<string>();
@@ -630,8 +684,22 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
     prefixLength = Math.max(prefixLength, list(part["prefixItems"]).length);
   }
 
+  const conditions = sharedConditions(layers);
+
+  // A local field can carry the optional names without specialising any
+  // referenced model. Otherwise an allOf sibling must carry them.
+  const localFields = roots.some(
+    ({ value }) => isRecord(value) && declaresFields(value)
+  );
+
+  const sharedKeys =
+    !localFields && conditions.length > 0 && properties.size > 0;
+
+  const requiredKeys = restricted && required.size > 0;
+
   const projectKeys =
-    (restricted && required.size > 0) ||
+    sharedKeys ||
+    requiredKeys ||
     !shared.isDisjointFrom(required) ||
     !shared.isDisjointFrom(excluded);
 
@@ -656,7 +724,7 @@ function collect(graph: Graph, layers: Layer[], direction: Direction) {
       container: containerScope(graph, layers),
       declared,
       prefixLength,
-      keys: { declared, required, hidden: excluded },
+      keys: { declared, required, hidden: excluded, conditions },
     },
     groups: childGroups(
       graph,
@@ -721,7 +789,8 @@ export function sharedScope(
     const { rules, groups, deferred } = collect(
       graph,
       [...layers.values()],
-      direction
+      direction,
+      nodes
     );
 
     const result: Composition = {
@@ -923,7 +992,7 @@ export function composition(
     (schema["properties"] !== undefined || schema["required"] !== undefined);
 
   const branching =
-    hasChoice(schema) &&
+    introducesKeys(schema) &&
     (schema["type"] !== undefined || containerHint(schema) !== undefined);
 
   const grouped =
