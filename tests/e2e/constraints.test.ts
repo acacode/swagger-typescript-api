@@ -586,9 +586,12 @@ describe("generated request and response constraints", () => {
 
     for (const other of [first, second]) {
       const result = UniqueSchema.safeParse([first, other]);
-      expect(result.error?.issues).toStrictEqual([
-        { code: "custom", path: [1], message: "Duplicate array item" },
-      ]);
+      const issues = result.error?.issues;
+      assert.deepStrictEqual(
+        issues,
+        [{ code: "custom", path: [1], message: "Duplicate array item" }],
+        issues?.[0]?.message
+      );
     }
 
     leaf.key = "y";
