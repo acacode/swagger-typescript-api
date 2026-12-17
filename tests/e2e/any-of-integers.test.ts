@@ -97,7 +97,7 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
         const first = await method();
         assert.deepEqual(first.body.data, {
           a: 1, b: 9007199254740993n, c: 3, d: single ? 4 : 4n, e: 5,
-        });
+        }, "retain the original digits of b");
         wire = '{"a":-9.007199254740993e15,"b":2,"c":3,"d":4,"e":5}';
         const second = await method();
         assert.deepEqual(second.body.data, {
