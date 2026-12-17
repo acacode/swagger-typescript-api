@@ -202,26 +202,14 @@ const anyArray: TypeExpr = {
   item: "unknown",
 };
 
-export function alternatives(
-  type: Untyped,
-  traversal: Traversal = "all"
-): TypeExpr[] {
-  let { object } = type;
-
-  if (object === "unknown") {
-    object = anyObject;
-  } else if (traversal === "types" && type.array !== "unknown") {
-    // Arrays can structurally match an object with a length property.
-    object = intersect([object, anyObject]);
-  }
-
+export function alternatives(type: Untyped): TypeExpr[] {
   return [
     literal(null),
     "boolean",
     type.text,
     type.number,
     type.array === "unknown" ? anyArray : type.array,
-    object,
+    type.object === "unknown" ? anyObject : type.object,
   ];
 }
 
@@ -417,7 +405,7 @@ function dependencies(
     }
 
     case "untyped": {
-      return alternatives(expr, traversal);
+      return alternatives(expr);
     }
 
     case "object":

@@ -320,6 +320,7 @@ function bindContainerTypes(
       const id = `\0container\0${name}`;
       env.identifiers.input.set(id, name);
       env.identifiers.output.set(id, name);
+      env.types.set(name, typeProjection(member));
       containers.push({ name, type: member });
 
       return { kind: "ref", id };

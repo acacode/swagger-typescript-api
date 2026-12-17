@@ -205,7 +205,7 @@ describe.each(schemaVersions)("OpenAPI %s container projection", (openapi) => {
       declare const tree: api.Tree;
       if (tree.which === "a") tree.child satisfies api.Tree | undefined;
       // A numeric length cannot bypass the item constraints.
-      const /*TS2322*/bypass/*end*/: api.Sized = [1, "a"];
+      const bypass: api.Sized = [1, /*TS2322*/"a"/*end*/];
       declare const input: api.DirectionalInput, output: api.Directional;
       input.secret satisfies string;
       output.id satisfies string;

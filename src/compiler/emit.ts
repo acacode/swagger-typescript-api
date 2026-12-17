@@ -1,7 +1,7 @@
 import * as ts from "typescript/ast";
 
 import { proposeName, validIdentifier } from "../api/plugins.ts";
-import { isBoolean, isRecord, isString } from "../input/values.ts";
+import { arrayIndex, isBoolean, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, NodeRef, Options } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
@@ -74,6 +74,27 @@ function indexSignature(type: ts.TypeNode) {
   return f.createIndexSignature(undefined, [index], type);
 }
 
+const arrayProperty = (name: string) =>
+  name === "length" || arrayIndex.test(name);
+
+// Strings, arrays and tuples can satisfy object shapes consisting of length
+// and indices. Exclude them without reserving a JSON property name.
+function excludeIterables() {
+  const iterator = f.createPropertyAccessExpression(
+    f.createIdentifier("Symbol"),
+    undefined,
+    f.createIdentifier("iterator"),
+    ts.NodeFlags.None
+  );
+
+  return f.createPropertySignature(
+    undefined,
+    f.createComputedPropertyName(iterator),
+    optional(),
+    f.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword)
+  );
+}
+
 const literalType = (value: JsonValue, int64?: LiteralInt64): ts.TypeNode => {
   if (Array.isArray(value)) {
     return f.createTupleTypeNode(
@@ -91,16 +112,20 @@ const literalType = (value: JsonValue, int64?: LiteralInt64): ts.TypeNode => {
       ]);
     }
 
-    return f.createTypeLiteralNode(
-      entries.map(([name, item]) =>
-        f.createPropertySignature(
-          undefined,
-          key(name),
-          undefined,
-          literalType(item, childInt64(int64, name))
-        )
+    const fields = entries.map(([name, item]) =>
+      f.createPropertySignature(
+        undefined,
+        key(name),
+        undefined,
+        literalType(item, childInt64(int64, name))
       )
     );
+
+    if (entries.every(([name]) => arrayProperty(name))) {
+      fields.push(excludeIterables());
+    }
+
+    return f.createTypeLiteralNode(fields);
   }
 
   if (isBoolean(value)) {
@@ -149,6 +174,50 @@ const isContainer = (
   !isString(part) && (part.kind === "array" || part.kind === "object");
 
 type Lookup = (id: string) => TypeExpr | undefined;
+
+type ObjectExpr = Extract<TypeExpr, { kind: "object" }>;
+
+function objectGuard(expr: ObjectExpr) {
+  if (expr.index !== undefined) {
+    return null;
+  }
+
+  const required = expr.fields.filter((field) => field.required);
+
+  if (required.length) {
+    return required.every((field) => arrayProperty(field.name))
+      ? "excludeIterables"
+      : null;
+  }
+
+  if (expr.additional !== "never") {
+    return expr.fields.length || expr.conditionalNames !== undefined
+      ? "open"
+      : null;
+  }
+
+  return expr.fields.some((field) => arrayProperty(field.name))
+    ? "excludeIterables"
+    : null;
+}
+
+// Keep interfaces assignable when the object already excludes iterables.
+// Adding a string index signature here would rule out those interfaces.
+function objectAlternative(member: TypeExpr, lookup: Lookup) {
+  const arm = typeProjection(member);
+  const type = !isString(arm) && arm.kind === "ref" ? lookup(arm.id) : arm;
+
+  if (
+    type !== undefined &&
+    !isString(type) &&
+    type.kind === "object" &&
+    objectGuard(type)
+  ) {
+    return member;
+  }
+
+  return intersect([member, anyObject]);
+}
 
 type Constraints = Pick<
   Extract<TypeExpr, { kind: "untyped" }>,
@@ -263,7 +332,7 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
         choice.index === undefined &&
         constrainedArray
       ) {
-        return intersect([constraint, choice, anyObject]);
+        return intersect([constraint, objectAlternative(choice, lookup)]);
       }
 
       // Intersecting a typed array with unknown[] adds an unrestricted push overload.
@@ -320,10 +389,7 @@ const objectTypeNode = (fields: ts.TypeElement[]) =>
     ? f.createTypeLiteralNode(fields)
     : f.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword);
 
-function objectType(
-  expr: Extract<TypeExpr, { kind: "object" }>,
-  emit: (expr: TypeExpr) => ts.TypeNode
-) {
+function objectType(expr: ObjectExpr, emit: (expr: TypeExpr) => ts.TypeNode) {
   const fields: ts.TypeElement[] = expr.fields.map((field) =>
     documented(
       f.createPropertySignature(
@@ -335,6 +401,12 @@ function objectType(
       field.docs
     )
   );
+
+  const guard = objectGuard(expr);
+
+  if (guard) {
+    fields.push(excludeIterables());
+  }
 
   // A conditional pattern can introduce arbitrary keys in an object literal.
   // Keep the structural alternative for interfaces without an index signature.
@@ -374,30 +446,8 @@ function objectType(
     fields.push(signature);
   }
 
-  // The object intersection avoids TypeScript's weak-type check for variables
-  // with disjoint keys. Keep arrays out without claiming any JSON property name.
-  if (
-    fields.length &&
-    expr.index === undefined &&
-    expr.additional !== "never" &&
-    !expr.fields.some((field) => field.required)
-  ) {
-    const iterator = f.createPropertyAccessExpression(
-      f.createIdentifier("Symbol"),
-      undefined,
-      f.createIdentifier("iterator"),
-      ts.NodeFlags.None
-    );
-
-    fields.push(
-      f.createPropertySignature(
-        undefined,
-        f.createComputedPropertyName(iterator),
-        optional(),
-        f.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword)
-      )
-    );
-
+  // Only open models can accept variables with disjoint keys.
+  if (guard === "open") {
     return f.createIntersectionTypeNode([
       objectTypeNode([]),
       objectTypeNode(fields),
@@ -434,7 +484,12 @@ function expressionType(
     }
 
     case "untyped": {
-      return f.createUnionTypeNode(alternatives(expr, "types").map(emit));
+      const object =
+        expr.array === "unknown" || expr.object === "unknown"
+          ? expr.object
+          : objectAlternative(expr.object, lookup);
+
+      return f.createUnionTypeNode(alternatives({ ...expr, object }).map(emit));
     }
 
     case "anyOf": {

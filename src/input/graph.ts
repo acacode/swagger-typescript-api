@@ -15,6 +15,7 @@ import type { Graph, NodeRef, Options, Report } from "../ir.ts";
 import { openResources, resourceUri } from "./resources.ts";
 import { schemaResources } from "./schema-resources.ts";
 import {
+  arrayIndex,
   isBoolean,
   isRecord,
   isString,
@@ -22,7 +23,6 @@ import {
   pointerToken,
 } from "./values.ts";
 
-const arrayIndex = /^(?:0|[1-9]\d*)$/u;
 const invalidEscape = /~(?![01])/u;
 const bareName = /^[\w.-]+$/u;
 
