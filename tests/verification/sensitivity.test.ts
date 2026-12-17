@@ -173,8 +173,8 @@ const faults = [
   [
     projections,
     response,
-    "projections.push(sequenceProjection(media.itemValidator, value));",
-    "projections.push(undefined);",
+    "sequenceBuffer(media.validator, media.itemValidator)",
+    "sequenceBuffer(media.validator, undefined)",
     contract("application/jsonl"),
     "DirectLiteralFirst accepted an invalid response",
   ],

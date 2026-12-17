@@ -56,6 +56,7 @@ import {
   isTextScalar,
   jsonErrors,
   ownValue,
+  sequenceBuffer,
 } from "./validation.ts";
 
 function matchesFile(type: string, types?: readonly string[]) {
@@ -1015,7 +1016,7 @@ export function sequenceRequest(
   const encoder = new TextEncoder();
   const events = eventParser({ type, sequence: "sse" });
   const frames: string[] = [];
-  const projected: unknown[] = [];
+  const projected = sequenceBuffer(validator, itemValidator);
   let bytes = 0;
 
   for (const [index, value] of items.entries()) {
@@ -1043,12 +1044,11 @@ export function sequenceRequest(
       throw new RangeError("Request sequence exceeds its size limit");
     }
 
-    validateInput(itemValidator?.safeParse(wire), label);
+    validateInput(projected.append(wire), label);
     frames.push(frame);
-    projected.push(wire);
   }
 
-  validateInput(validator?.safeParse(projected), requestBodyLabel);
+  validateInput(projected.finish(), requestBodyLabel);
 
   return { type, body: frames.join("") };
 }
@@ -1251,7 +1251,7 @@ function writeSequence(
 ): FramedMessage {
   const items = sequenceInput(body, validator);
   const message = mimeMessage(type);
-  const projected: unknown[] = [];
+  const projected = sequenceBuffer(validator, itemValidator);
 
   for (const [index, item] of items.entries()) {
     const part = orderedPart(descriptor, index);
@@ -1287,8 +1287,7 @@ function writeSequence(
       name === undefined ? "" : formDispositionLine(name, file);
 
     const wire = name === undefined ? encoded.value : { [name]: encoded.value };
-    validateInput(itemValidator?.safeParse(wire), label);
-    projected.push(wire);
+    validateInput(projected.append(wire), label);
     message.append(
       encoded.body,
       encoded.type,
@@ -1296,7 +1295,10 @@ function writeSequence(
     );
   }
 
-  return { ...message.finish(), value: projected };
+  const result = message.finish();
+  validateInput(projected.finish(), requestBodyLabel);
+
+  return { ...result, value: projected.values };
 }
 
 function nestedWriter({ formValidators }: SelectedMedia["media"]) {
@@ -1318,7 +1320,6 @@ export function orderedRequest(
   selected: SelectedMedia,
   ordered: MultipartSequence
 ) {
-  const { validator } = selected.media;
   const error = orderedMediaError(selected.media.type, selected.type);
 
   if (error) {
@@ -1329,17 +1330,13 @@ export function orderedRequest(
     throw new TypeError("The client sets the multipart boundary");
   }
 
-  const message = writeSequence(
+  return writeSequence(
     ordered,
     body,
     selected.type,
     nestedWriter(selected.media),
     selected.media
   );
-
-  validateInput(validator?.safeParse(message.value), requestBodyLabel);
-
-  return message;
 }
 
 export function multipartRequest(

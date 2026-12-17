@@ -168,6 +168,47 @@ async function expectMultipartRequest(
 }
 
 describe("OpenAPI 3.2 ordered multipart", () => {
+  it("chooses a common representation for the sequence and each JSON part", async () => {
+    const integer = { type: "integer" };
+    const exact = { ...integer, format: "int64" };
+    const base = { type: "object", required: ["id", "count"] };
+
+    const media = {
+      schema: {
+        type: "array",
+        items: { ...base, properties: { count: integer } },
+      },
+      itemSchema: {
+        anyOf: [
+          { ...base, properties: { id: integer, count: exact } },
+          { ...base, properties: { id: exact, count: integer } },
+        ],
+      },
+      itemEncoding: { contentType: "application/json" },
+    };
+
+    const result = await pets({ source: source(media) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const body = [{ id: 9007199254740993n, count: 2 }];
+        const ok: api.ExchangeInput = { body };
+        const wrong = [{ id: 9007199254740992, count: 2n }];
+        const bad: api.ExchangeInput = { /*TS2322*/body/*end*/: wrong };
+        `
+      )
+    ).resolves.toStrictEqual([]);
+
+    const { exchange, fetch, respond } = await client(media);
+    const body = [{ id: 9_007_199_254_740_993n, count: 2 }];
+    const part = frame("application/json", '{"id":9007199254740993,"count":2}');
+    respond(message("inner", part));
+    const reply = await exchange({ body });
+    await expectMultipartRequest(fetch, [part]);
+    expect(reply.body).toMatchObject({ kind: "decoded", data: body });
+  });
+
   it.each(["items", "itemSchema"])(
     "shares the int64 format from %s across ordered parts",
     async (sourceKey) => {

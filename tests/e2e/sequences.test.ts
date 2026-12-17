@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import * as Sta from "../../src/index.ts";
-import type { JsonValue } from "../../src/ir.ts";
+import type { JsonValue, Raw } from "../../src/ir.ts";
 import type {
   CallOptions,
   ClientOptions,
@@ -38,6 +38,21 @@ const withRetry = (retry: JsonValue) => ({
   properties: { data: string, retry },
   required: ["data", "retry"],
 });
+
+const row = (properties: Raw) => ({
+  type: "object",
+  properties,
+  required: Object.keys(properties),
+});
+
+const alternatives = {
+  anyOf: [
+    row({ a: int64, b: integer, c: int64 }),
+    row({ a: integer, b: int64, c: integer }),
+  ],
+};
+
+const ordinary = row({ a: integer });
 
 function requiredEventField(key: "event" | "id") {
   return {
@@ -531,6 +546,58 @@ describe("OpenAPI 3.2 sequential media", () => {
     );
 
     expect(stdout).toBe("");
+  });
+
+  it.each([lines, "application/jsonl", seq])(
+    "selects compatible integer representations across both schemas in %s",
+    async (type) => {
+      const wire = `${type === seq ? "\u001E" : ""}{"a":1,"b":9007199254740993,"c":3}\n`;
+      const expected = [{ a: 1, b: 9_007_199_254_740_993n, c: 3 }];
+
+      for (const [items, itemSchema] of [
+        [ordinary, alternatives],
+        [alternatives, ordinary],
+      ] as const) {
+        const media = { schema: { type: "array", items }, itemSchema };
+        const { exchange, fetch } = await client(type, media, wire);
+        const reply = await exchange({ body: expected });
+        expect(reply.body).toStrictEqual({
+          kind: "decoded",
+          contentType: type,
+          data: expected,
+        });
+        const [request] = fetch.mock.calls[0] ?? [];
+        await expect(new Request(request ?? "").text()).resolves.toBe(wire);
+      }
+    }
+  );
+
+  it("rejects conflicting item choices before sending or returning a complete sequence", async () => {
+    const items = {
+      anyOf: [row({ a: integer, b: integer }), row({ a: int64, b: int64 })],
+    };
+
+    const media = {
+      schema: { type: "array", items },
+      itemSchema: alternatives,
+    };
+
+    const { exchange, fetch, authorize } = await client(
+      lines,
+      media,
+      '{"a":1,"b":2,"c":3}\n'
+    );
+
+    await expect(exchange({ body: [{ a: 1, b: 2, c: 3 }] })).rejects.toThrow(
+      "Invalid request body"
+    );
+    expect(authorize).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    const reply = await exchange({});
+    expect(reply.body).toMatchObject({
+      kind: "invalid",
+      cause: { issues: [{ path: [0] }] },
+    });
   });
 
   it("preserves the raw token for both whole and item validators", async () => {
