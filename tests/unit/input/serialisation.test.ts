@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { encoded } from "../../../src/dialects/encoding.ts";
 import type { Raw } from "../../../src/ir.ts";
 import { document, read } from "./helpers.ts";
 
@@ -8,6 +9,33 @@ const filter = { type: "object", properties: { nested: text } };
 const reference = { $ref: "#/components/schemas/Value" };
 const content = { "application/json": { schema: filter } };
 const deep = { style: "deepObject", explode: true };
+
+describe("Nested multipart", () => {
+  it("identifies the incompatible media type on a nested multipart message", () => {
+    const contentType = "application/json";
+
+    const location = {
+      uri: "memory:/openapi",
+      pointer: "/encoding/rows/contentType",
+    };
+
+    const source = { id: location.pointer, location, value: contentType };
+
+    expect(() =>
+      encoded(
+        { source, contentType },
+        { kind: "multipart", nested: { fields: {} } }
+      )
+    ).toThrow(
+      expect.objectContaining({
+        code: "INPUT_MULTIPART",
+        source: location,
+        message:
+          'A nested multipart message requires a multipart/* content type. Received "application/json".',
+      })
+    );
+  });
+});
 
 async function query(openapi: string, fields: Raw, value: Raw = text) {
   const parameter = { name: "q", in: "query", ...fields };

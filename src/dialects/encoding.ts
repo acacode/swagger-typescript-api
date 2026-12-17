@@ -501,7 +501,7 @@ function withContentType(
   if (part.kind === "multipart") {
     invalidMultipart(
       source,
-      "A nested multipart message needs its own encoding."
+      `A nested multipart message requires a multipart/* content type. Received ${JSON.stringify(contentType)}.`
     );
   }
 

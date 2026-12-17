@@ -30,6 +30,7 @@ import {
 import type {
   FormEncodings,
   MultipartDescriptor,
+  ParameterStyle,
   Part,
   RequestMedia,
   ResponseContent,
@@ -81,13 +82,21 @@ function describe<T extends ts.Node>(node: T, description?: string): T {
   );
 }
 
+function itemEncoding({ style, itemStyles }: ParameterStyle) {
+  return object(prop("item", true, literal(styleEncoding(style, itemStyles))));
+}
+
 function urlFieldEncoding(encoding: FormEncodings[string]) {
   if (isString(encoding)) {
     return encoding === "json" ? "json" : null;
   }
 
   if ("item" in encoding) {
-    return encoding.item === "json" ? "jsonItems" : null;
+    if (isString(encoding.item)) {
+      return encoding.item === "json" ? "jsonItems" : null;
+    }
+
+    return itemEncoding(encoding.item);
   }
 
   return styleEncoding(encoding.style, encoding.itemStyles);
@@ -102,15 +111,21 @@ function partEncoding(part: Part) {
     return styleEncoding(part.style, part.itemStyles);
   }
 
+  if (part.itemStyle) {
+    return itemEncoding(part.itemStyle);
+  }
+
   if (part.repeated === true) {
-    return part.kind === "json" && !part.itemStyle ? "jsonParts" : "parts";
+    return part.kind === "json" ? "jsonParts" : "parts";
   }
 
   return part.kind === "json" ? null : "part";
 }
 
-function formField(name: string, rule: string | null) {
-  return rule === null ? [] : [prop(name, true, literal(rule))];
+function formField(name: string, rule: string | ts.TypeNode | null) {
+  return rule === null
+    ? []
+    : [prop(name, true, isString(rule) ? literal(rule) : rule)];
 }
 
 function formInput(

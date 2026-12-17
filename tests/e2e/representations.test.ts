@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import { compileConsumer, consumerDiagnostics } from "../consumer.ts";
@@ -216,18 +216,23 @@ describe("Fetch representation types", () => {
       `
       );
 
-      const [save, upload, submit, empty] = sent;
-      await expect(save?.json()).resolves.toStrictEqual({
+      const [save, upload, ...submissions] = sent;
+      assert.isDefined(save);
+      assert.isDefined(upload);
+      await expect(save.json()).resolves.toStrictEqual({
         ids: [],
         optional: [],
       });
-      const data = await upload?.formData();
-      expect(data?.getAll("ids")).toStrictEqual(["1"]);
-      await expect(submit?.text()).resolves.toBe(
-        openapi === "3.1.2" ? "ids=%5B1%5D" : "ids=1"
+      const data = await upload.formData();
+      expect(data.getAll("ids")).toStrictEqual(["1"]);
+
+      const bodies = await Promise.all(
+        submissions.map(async (request) => await request.text())
       );
-      const body = await empty?.text();
-      expect(body).toBe(openapi === "3.1.2" ? "ids=%5B%5D" : undefined);
+
+      expect(bodies).toStrictEqual(
+        openapi === "3.1.2" ? ["ids=%5B1%5D", "ids=%5B%5D"] : ["ids=1"]
+      );
     }
   );
 
