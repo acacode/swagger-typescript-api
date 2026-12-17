@@ -50,7 +50,7 @@ Run `mise run differential` to compare [recursive schema trees](property/schema-
 
 To inspect the inputs Hegel tried, set `out=$(mktemp -d)` and run `HEGEL_OBSERVABILITY="$out" mise run differential`. Hegel writes individual cases and per-property statistics to separate JSON Lines files in that directory.
 
-Run `mise run sensitivity` to check [46 implementation faults and one equivalent rename](verification/sensitivity.test.ts) in isolated copies. The runner selects a single test by its full title. That test must pass before the edit. A fault must then produce the expected assertion or model difference. The rename must still pass. When a source expression or test name changes, update its case and verify both runs.
+Run `mise run sensitivity` to check [49 implementation faults and one equivalent rename](verification/sensitivity.test.ts) in isolated copies. The runner selects a single test by its full title. That test must pass before the edit. A fault must then produce the expected assertion or model difference. The rename must still pass. When a source expression or test name changes, update its case and verify both runs.
 
 [The trace helper](conformance/trace.ts) checks every observation against `spock x types`, including nested arguments, discriminated unions and option tags. Vitest uses `tear-spock` to require all actions and fields and disallow stuttering. Coverage counts distinguish successive calls by their starting state, action, arguments and final state. Reordering JSON fields or spelling `authorize` as `State::authorize` leaves the counts unchanged.
 
