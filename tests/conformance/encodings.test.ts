@@ -141,9 +141,7 @@ function examples(valid: string[], rejectsBoolean: number | null = 2322) {
 }
 
 const textValues = examples(['"aGk="']);
-
-// A boolean has no properties in common with an all-optional record.
-const entries = examples(['{ key: "hi" }'], 2559);
+const entries = examples(['{ key: "hi" }']);
 const lists = examples(['["hi"]']);
 const files = examples(["new Blob()"]);
 const alternatives = examples([...textValues.valid, ...entries.valid]);

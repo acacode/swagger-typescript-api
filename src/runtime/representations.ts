@@ -59,6 +59,10 @@ export type TextValue<T, Extra = never> = unknown extends T
 
 type ParameterStyleKind = ReturnType<typeof styleEncoding>;
 
+// Mapped types copy the fields but drop the object intersection that lets
+// open, all-optional models accept variables with no declared keys.
+type ObjectBase<T> = typeof Symbol.iterator extends keyof T ? object : unknown;
+
 type ParameterMembers<T, Style extends ParameterStyleKind> = {
   [Key in keyof T]: Style extends "style"
     ? Exclude<T[Key], null>
@@ -88,18 +92,47 @@ type SuppliedFields<T> =
   | DefinedFields<T>[keyof DefinedFields<T>]
   | Exclude<T, Record<string, undefined>>;
 
-type NonEmptyFields<T, Supplied> = string extends keyof T
+// Distribute over supplied alternatives before taking keyof. Each must
+// provide a definite extra field if no named field is present.
+type ExtraField<T, Supplied> = Supplied extends unknown
+  ? {
+      [K in keyof Supplied]-?: K extends keyof T | symbol
+        ? never
+        : undefined extends Supplied[K]
+          ? never
+          : Pick<Supplied, K>;
+    }[keyof Supplied]
+  : never;
+
+type NamedField<T> = {
+  [K in keyof T]-?: K extends symbol ? never : Required<Pick<T, K>>;
+}[keyof T];
+
+type NonEmptyFields<
+  T,
+  Supplied,
+  Style extends ParameterStyleKind,
+> = string extends keyof T
   ? T & Supplied & SuppliedFields<Supplied>
   : Partial<T> extends T
-    ? { [K in keyof T]-?: T & Required<Pick<T, K>> }[keyof T]
+    ? typeof Symbol.iterator extends keyof T
+      ? T &
+          Supplied &
+          ParameterMembers<Supplied, Style> &
+          (NamedField<T> | ExtraField<T, Supplied>)
+      : T & NamedField<T>
     : T;
 
-type RequiredParameter<T, Supplied> = T extends TextScalar
+type RequiredParameter<
+  T,
+  Supplied,
+  Style extends ParameterStyleKind,
+> = T extends TextScalar
   ? T
   : T extends readonly unknown[]
     ? NonEmptyItems<T>
     : T extends object
-      ? NonEmptyFields<T, Supplied>
+      ? NonEmptyFields<T, Supplied, Style>
       : never;
 
 type StyleValue<T, Style extends ParameterStyleKind> = T extends null
@@ -113,7 +146,7 @@ type StyleValue<T, Style extends ParameterStyleKind> = T extends null
         ? never
         : ParameterMembers<T, Style>
       : T extends object
-        ? ParameterMembers<T, Style>
+        ? ObjectBase<T> & ParameterMembers<T, Style>
         : never;
 
 // Ordinary styles can send a nested member as JSON. A null at the
@@ -138,10 +171,10 @@ export type StyledParameter<
   Supplied = unknown,
 > = unknown extends T
   ? Mandatory extends true
-    ? RequiredParameter<OpenParameter<Style>, Supplied>
+    ? RequiredParameter<OpenParameter<Style>, Supplied, Style>
     : OpenParameter<Style> | null
   : Mandatory extends true
-    ? RequiredParameter<StyleValue<T, Style>, Supplied>
+    ? RequiredParameter<StyleValue<T, Style>, Supplied, Style>
     : StyleValue<T, Style>;
 
 type ExpandedField<T> = T extends readonly unknown[] ? NonEmptyItems<T> : T;
@@ -230,7 +263,7 @@ type FormValue<
       : UrlFieldValue<T, Encoding, Mandatory>;
 
 /** @public */
-export type FormFields<T, Encodings = unknown, Kind = "url"> = {
+export type FormFields<T, Encodings = unknown, Kind = "url"> = ObjectBase<T> & {
   [K in keyof T]: FormValue<
     T[K],
     K extends keyof Encodings ? Encodings[K] : unknown,

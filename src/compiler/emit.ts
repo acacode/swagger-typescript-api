@@ -374,6 +374,36 @@ function objectType(
     fields.push(signature);
   }
 
+  // The object intersection avoids TypeScript's weak-type check for variables
+  // with disjoint keys. Keep arrays out without claiming any JSON property name.
+  if (
+    fields.length &&
+    expr.index === undefined &&
+    expr.additional !== "never" &&
+    !expr.fields.some((field) => field.required)
+  ) {
+    const iterator = f.createPropertyAccessExpression(
+      f.createIdentifier("Symbol"),
+      undefined,
+      f.createIdentifier("iterator"),
+      ts.NodeFlags.None
+    );
+
+    fields.push(
+      f.createPropertySignature(
+        undefined,
+        f.createComputedPropertyName(iterator),
+        optional(),
+        f.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword)
+      )
+    );
+
+    return f.createIntersectionTypeNode([
+      objectTypeNode([]),
+      objectTypeNode(fields),
+    ]);
+  }
+
   return objectTypeNode(fields);
 }
 
