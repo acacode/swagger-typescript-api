@@ -37,11 +37,13 @@ describe("Shared literal constraints", () => {
   it("filters each candidate on the shared graph within the compiler budget", async () => {
     const $defs: Raw = { N0: { type: "string" }, N1: { const: "a" } };
 
-    for (let i = 2; i <= 27; i += 1) {
+    // Even when every reference target is cached, walking the expanded
+    // tree visits more than a million allOf edges.
+    for (let i = 2; i <= 32; i += 1) {
       $defs[`N${i}`] = { allOf: [ref(`N${i - 1}`), ref(`N${i - 2}`)] };
     }
 
-    const root = { $defs, enum: ["a", "b"], allOf: [ref("N27")] };
+    const root = { $defs, enum: ["a", "b"], allOf: [ref("N32")] };
 
     await expect(values(root)).resolves.toStrictEqual(["a"]);
   });
