@@ -17,6 +17,8 @@ The Fetch client and [standalone contracts](/cli#choose-the-output) share the sa
 
 The same rules apply inside objects and arrays. An array of `int64` integers has type `bigint[]`. An optional property may be omitted. Pass `null` only when the schema allows it.
 
+An open object model with only optional fields accepts an existing object even if none of its keys match the declared fields. TypeScript still checks the spelling of keys in a fresh object literal. To keep arrays out of the object type, the generator adds `[Symbol.iterator]?: never`. Use `Extract<keyof Model, string>` to get only the JSON field names.
+
 ## Why int64 uses bigint
 
 The [signed 64-bit range](https://spec.openapis.org/registry/format/int64) extends from `-9223372036854775808` to `9223372036854775807`. JavaScript's [largest safe integer](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER) is `9007199254740991`. As a `number`, the ID `9007199254740993` rounds to `9007199254740992` and could identify a different record.
