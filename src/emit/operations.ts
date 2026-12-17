@@ -295,10 +295,24 @@ function parameterType(
 
   const supplied: ts.TypeNode[] = [];
 
-  if (parameter.required && compiler.allowsObject(parameter.schema)) {
+  const objectMode = parameter.required
+    ? compiler.parameterObject(parameter.schema)
+    : null;
+
+  if (objectMode !== null) {
     const name = `Supplied${inferred.length}`;
     inferred.push(name);
     supplied.push(f.createTypeReferenceNode(name));
+
+    if (objectMode === "closed") {
+      supplied.push(f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword));
+    } else if (objectMode !== "open") {
+      supplied.push(
+        objectMode.length
+          ? f.createUnionTypeNode(objectMode.map(literal))
+          : never()
+      );
+    }
   }
 
   return (inline) =>

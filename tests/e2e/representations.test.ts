@@ -17,6 +17,12 @@ const record = {
   properties: { name: text },
 };
 
+const closedObject = (properties: Raw) => ({
+  type: "object",
+  properties,
+  additionalProperties: false,
+});
+
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const done = { 204: { description: "Done" } };
 const json = "application/json";
@@ -317,11 +323,7 @@ describe("Fetch representation types", () => {
     const schema = { type: "object", properties: { name: text } };
     const query = { schema, style: "deepObject", explode: true };
 
-    const closed = {
-      type: "object",
-      properties: { length: number },
-      additionalProperties: false,
-    };
+    const closed = closedObject({ length: number });
 
     const source = document({
       "/form": send("form", { [form]: { schema } }),
@@ -329,6 +331,10 @@ describe("Fetch representation types", () => {
       "/required": read("required", query),
       "/optional": read("optional", { ...query, required: false }),
       "/closed": read("closed", { ...query, schema: closed }),
+      "/named": read("named", {
+        ...query,
+        schema: closedObject(schema.properties),
+      }),
       "/sized": send("sized", { [form]: { schema: closed } }),
     });
 
@@ -346,12 +352,22 @@ describe("Fetch representation types", () => {
       const absent = {id: undefined};
       const wrongName = {name: 1, id: "one"};
       const nested = {name: "Ada", id: {nested: true}};
+      const extraName = {name: "Ada", id: "one"};
+      const extraLength = {length: 1, id: "one"};
+      declare const mixed: {name: string} | {name: string, id: string};
       if (false) {
         items.closed({query: {q: {length: 1}}});
+        items.named({query: {q: {name: "Ada"}}});
         items.sized({body: {}});
         items.closed({query: {/*TS2322*/q/*end*/: other}});
+        items.named({query: {/*TS2322*/q/*end*/: other}});
+        items.closed({query: {/*TS2322*/q/*end*/: extraLength}});
+        items.named({query: {/*TS2322*/q/*end*/: extraName}});
+        items.named({query: {/*TS2322*/q/*end*/: mixed}});
         items.sized({/*TS2559*/body/*end*/: other});
         items.required({query: {q: either}});
+        items.required({query: {q: extraName}});
+        items.required({query: {q: mixed}});
         items.required({query: {q: {name: "Ada", id: "one"}}});
         // A required expansion needs a defined field.
         items.required({query: {/*TS2322*/q/*end*/: {}}});
@@ -372,6 +388,73 @@ describe("Fetch representation types", () => {
     expect(
       sent.slice(2).map((request) => new URL(request.url).search)
     ).toStrictEqual(["?q%5Bid%5D=one", "?q%5Bid%5D=one"]);
+  });
+
+  it("checks the supplied keys against each closed query alternative", async () => {
+    const left = closedObject({ x: number });
+    const right = closedObject({ y: number });
+    const open = { type: "object", properties: { x: number, y: number } };
+    const required = { ...left, required: ["x"] };
+
+    const source = document({
+      "/index": read("index", { schema: closedObject({ "0": number }) }),
+      "/choice": read("choice", { schema: { anyOf: [left, right] } }),
+      "/both": read("both", { schema: { allOf: [open, left] } }),
+      "/required": read("required", { schema: required }),
+      "/overlap": read("overlap", {
+        schema: {
+          allOf: [
+            closedObject({ x: number, y: number }),
+            closedObject({ y: number, z: number }),
+          ],
+        },
+      }),
+      "/alternatives": read("alternatives", {
+        schema: { anyOf: [required, { ...right, required: ["y"] }] },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      interface X { x: number }
+      interface Y { y: number }
+      const choices: (X | Y)[] = [{ x: 1 }, { y: 2 }];
+      const both: X & Y = { x: 1, y: 2 };
+      const x: X = { x: 6 };
+      await items.index({query: {q: {0: 1}}});
+      for (const q of choices) await items.choice({query: {q}});
+      await items.both({query: {q: {x: 3}}});
+      await items.required({query: {q: {x: 4}}});
+      await items.overlap({query: {q: {y: 5}}});
+      await items.alternatives({query: {q: x}});
+
+      for (const attempt of [
+        () => items.choice({query: {/*TS2322*/q/*end*/: both}}),
+        () => items.both({query: {/*TS2322*/q/*end*/: both}}),
+        () => items.required({query: {/*TS2322*/q/*end*/: both}}),
+        () => items.overlap({query: {/*TS2322*/q/*end*/: x}}),
+        () => items.alternatives({query: {/*TS2322*/q/*end*/: both}}),
+      ]) {
+        try {
+          await attempt();
+          throw new Error("Unexpected key reached Fetch");
+        } catch (error) {
+          if (!(error instanceof TypeError && error.message === "Invalid query parameter q")) throw error;
+        }
+      }
+    `
+    );
+
+    expect(sent.map((request) => new URL(request.url).search)).toStrictEqual([
+      "?0=1",
+      "?x=1",
+      "?y=2",
+      "?x=3",
+      "?x=4",
+      "?y=5",
+      "?x=6",
+    ]);
   });
 
   it("checks the fields supplied for each required dictionary independently", async () => {

@@ -4,7 +4,12 @@ import {
   itemsKeyword,
   schemaLayers,
 } from "../dialects/positions.ts";
-import { constantMatch, kindAnalysis, typesOf } from "../dialects/predicate.ts";
+import {
+  constantMatch,
+  evaluateSchema,
+  kindAnalysis,
+  typesOf,
+} from "../dialects/predicate.ts";
 import {
   isNumber,
   isRecord,
@@ -20,6 +25,52 @@ import type { TypeExpr } from "./types.ts";
 // Only references and allOf constrain the same value unconditionally.
 const conjuncts = (graph: Graph, root: NodeRef) =>
   schemaLayers(graph, root, "allOf", constraintTarget);
+
+const closedObject = (schema: Raw) =>
+  schema[fallbackKeyword(schema)] === false &&
+  !(
+    isRecord(schema["patternProperties"]) &&
+    Object.keys(schema["patternProperties"]).length
+  );
+
+export function parameterObjects(graph: Graph) {
+  const objects = kindAnalysis(graph, "object");
+  const results = new Map<string, boolean | null>();
+
+  // Consider objects with a name absent from every declaration. The same
+  // fact applies to each use of a shared schema, including choice branches.
+  const other = (schema: Raw) =>
+    closedObject(schema) ? false : objects.local(schema);
+
+  return (node: NodeRef) => {
+    if (objects.evaluate(node) === false) {
+      return null;
+    }
+
+    if (evaluateSchema(graph, node, other, results) !== false) {
+      return "open";
+    }
+
+    // keyof (A & B) includes names from either side. A closed conjunct
+    // allows only its own names, even beside an open index signature.
+    let allowed: Set<string> | undefined;
+
+    for (const { schema } of conjuncts(graph, node)) {
+      if (closedObject(schema)) {
+        const { properties } = schema;
+
+        const keys = new Set(
+          isRecord(properties) ? Object.keys(properties) : []
+        );
+
+        allowed = allowed?.intersection(keys) ?? keys;
+      }
+    }
+
+    // Without a common bound, check the keys of each closed alternative.
+    return allowed ? [...allowed].toSorted() : "closed";
+  };
+}
 
 export function hidden(node: NodeRef, graph: Graph, direction: Direction) {
   const key = direction === "input" ? "readOnly" : "writeOnly";
