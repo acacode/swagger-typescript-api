@@ -18,6 +18,22 @@ async function values(Root: Raw) {
 }
 
 describe("Shared literal constraints", () => {
+  it("shares long alias chains without skipping sibling constraints", async () => {
+    const $defs: Raw = { N0: { enum: ["a", "b"] } };
+
+    for (let i = 1; i <= 1200; i += 1) {
+      $defs[`N${i}`] = ref(`N${i - 1}`);
+    }
+
+    $defs["Filtered"] = { ...ref("N600"), not: { const: "b" } };
+    const allOf = Array.from({ length: 850 }, () => ref("N1200"));
+    const root = { $defs, enum: ["a", "b", "c"], allOf };
+    await expect(values(root)).resolves.toStrictEqual(["a", "b"]);
+    await expect(
+      values({ ...root, allOf: [...allOf, ref("Filtered")] })
+    ).resolves.toStrictEqual(["a"]);
+  });
+
   it("filters each candidate on the shared graph within the compiler budget", async () => {
     const $defs: Raw = { N0: { type: "string" }, N1: { const: "a" } };
 

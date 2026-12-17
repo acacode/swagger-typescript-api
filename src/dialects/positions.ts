@@ -432,7 +432,8 @@ function* singleChoices(graph: Graph, node: NodeRef, schema: Raw) {
 export function* schemaLayers(
   graph: Graph,
   root: NodeRef | NodeRef[],
-  mode: keyof typeof schemaPositions
+  mode: keyof typeof schemaPositions,
+  target?: (graph: Graph, node: NodeRef) => NodeRef
 ) {
   const scope =
     mode === "declarations" && !graph.dialect.jsonSchema2020
@@ -502,7 +503,8 @@ export function* schemaLayers(
     const ref = schema["$ref"];
 
     if (isString(ref)) {
-      queue.push({ node: graph.resolve(node, ref), parent: node });
+      const next = graph.resolve(node, ref);
+      queue.push({ node: target ? target(graph, next) : next, parent: node });
     }
 
     if (graph.dialect.jsonSchema2020 || !isString(ref)) {

@@ -577,7 +577,9 @@ export class TypeTranslator {
       );
     }
 
-    const id = `${target.id}\0${wireKey(wire)}\0${rules.key}`;
+    // Keep the public alias above, but share projections of the same constraints.
+    const resolved = constraintTarget(this.model.graph, target);
+    const id = `${resolved.id}\0${wireKey(wire)}\0${rules.key}`;
 
     if (this.pending.get(id)?.[direction] !== undefined) {
       return { kind: "ref", id };
@@ -597,7 +599,7 @@ export class TypeTranslator {
     rules.projections.set(id, undefined);
 
     const type = this.translate(
-      constraintTarget(this.model.graph, target),
+      resolved,
       direction,
       modelName(name),
       wire,
@@ -607,7 +609,7 @@ export class TypeTranslator {
       depth + 1
     );
 
-    if (rules.literals || rules.sharedTargets.has(target.id)) {
+    if (rules.literals || rules.sharedTargets.has(resolved.id)) {
       this.declareType(target, `${name}Projected`, "model", wire, id);
     }
 
