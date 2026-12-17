@@ -273,6 +273,10 @@ export function signedClient(token: string) {
 
 `authorize` receives `operationId`, `method`, `url`, and the effective `security` requirements. It can return credentials or a promise. Each scheme can supply `headers`, `query`, or `cookies`.
 
+For [mutual TLS](https://spec.openapis.org/oas/v3.2.1.html#security-scheme-object), configure the client certificate on your HTTPS transport. If the scheme is named `clientCertificate`, return `{ clientCertificate: {} }` from `authorize` to confirm that the transport is configured. The generated client adds no HTTP fields for that entry. Returning `{}` leaves the scheme unsatisfied. If the same requirement also lists an API key, supply it alongside the certificate entry.
+
+With OpenAPI 3.1, `securitySchemes` identifies named `mutualTLS` schemes in the effective requirements. Other schemes are available by name in `security`.
+
 With OpenAPI 3.2, `securitySchemes` describes the schemes in those alternatives. Look up each scheme using the exact name or URI from `security`. A document-level scheme name takes precedence over a URI with the same spelling. A scheme can be marked `deprecated`.
 
 For OAuth 2.0, inspect `oauth2MetadataUrl` and `flows.deviceAuthorization` for the metadata, device authorisation and token endpoints and the available scopes. Relative endpoints resolve against the selected API server and must use HTTPS. The application obtains the token. The client never fetches OAuth metadata automatically.

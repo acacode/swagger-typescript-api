@@ -2,9 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { consumerDiagnostics } from "../consumer.ts";
+import {
+  compileExample,
+  consumerDiagnostics,
+  writeClient,
+} from "../consumer.ts";
 import { listen } from "../http.ts";
-import { doc, pets } from "../support.ts";
+import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -37,6 +41,85 @@ const secured = (scheme: Raw) =>
       },
     },
   });
+
+describe("Mutual TLS", () => {
+  it.each(schemaVersions)(
+    "accepts explicit transport credentials in OpenAPI %s",
+    async (version) => {
+      const ref = "#/components/securitySchemes/clientCertificate";
+      const alias = version === "3.2.1" ? ref : "Alias";
+
+      const source = doc({
+        openapi: version,
+        components: {
+          securitySchemes: {
+            clientCertificate: { type: "mutualTLS" },
+            Alias: { $ref: ref },
+            Key: { type: "apiKey", name: "X-Key", in: "header" },
+            Token: { type: "http", scheme: "bearer" },
+          },
+        },
+        security: [{ clientCertificate: [] }],
+        paths: {
+          "/jobs": {
+            get: { operationId: "list", responses },
+            post: {
+              operationId: "submit",
+              security: [{ [alias]: [], Key: [] }, { Token: [] }],
+              responses,
+            },
+          },
+        },
+      });
+
+      const directory = await writeClient(await pets({ source }));
+
+      await compileExample(
+        directory,
+        `
+      export const sent: Request[] = [];
+      export function connect(credentials: api.Credentials, baseUrl = "https://api.example.test") {
+        return api.createClient({
+          baseUrl,
+          authorize: async () => credentials,
+          fetch: async input => {
+            sent.push(new Request(input));
+            return new Response(null, {status: 204});
+          }
+        }).jobs;
+      }
+      await connect({clientCertificate: {}}).list();
+      await connect({["${alias}"]: {}, Key: {headers: {"X-Key": "one"}}}).submit();
+    `
+      );
+
+      const { stdout } = await runExample(
+        directory,
+        `
+      import assert from "node:assert/strict";
+      import {connect, sent} from "./consumer.ts";
+      const missing = /Missing credentials/;
+      const certificate = {["${alias}"]: {}};
+      const key = {Key: {headers: {"X-Key": "unused"}}};
+      await assert.rejects(connect({}).list(), missing);
+      await assert.rejects(connect(Object.create({clientCertificate: {}})).list(), missing);
+      await assert.rejects(connect({clientCertificate: {}}, "http://api.example.test").list(), missing);
+      await assert.rejects(connect(key).submit(), missing);
+      await assert.rejects(connect({...certificate, Key: {}, Token: {}}).submit(), missing);
+      await connect({...key, Token: {headers: {Authorization: "fallback"}}}).submit();
+      console.log(JSON.stringify(sent.map(r => [r.method, r.url, [...r.headers]])));
+    `
+      );
+
+      const url = "https://api.example.test/jobs";
+      expect(JSON.parse(stdout)).toStrictEqual([
+        ["GET", url, []],
+        ["POST", url, [["x-key", "one"]]],
+        ["POST", url, [["authorization", "fallback"]]],
+      ]);
+    }
+  );
+});
 
 describe("OpenAPI 3.2 security metadata", () => {
   it("exposes only the required alternatives, preserves names and never fetches OAuth metadata", async () => {

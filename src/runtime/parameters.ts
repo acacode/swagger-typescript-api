@@ -654,28 +654,41 @@ export const authorizeRequest = async (
   signal?: AbortSignal
 ) => {
   const alternatives = context.security.map((requirement) =>
-    Object.keys(requirement)
+    Object.keys(requirement).map((name) => ({
+      name,
+      mutualTLS: ownValue(context.securitySchemes, name)?.type === "mutualTLS",
+    }))
   );
 
   const authCookies = new Map<string, string>();
 
-  if (!alternatives.some((names) => names.length)) {
+  if (!alternatives.some((group) => group.length)) {
     return authCookies;
   }
 
   const credentials =
     (await awaitHook(config.authorize?.(context) ?? {}, signal)) ?? {};
 
-  for (const names of alternatives.filter((group) => group.length)) {
-    const schemes = names.map((name) => ownValue(credentials, name));
+  for (const group of alternatives.filter((entry) => entry.length)) {
+    const schemes = group.map(({ name }) => ownValue(credentials, name));
 
-    const complete = schemes.every(
-      (scheme) =>
-        scheme !== undefined &&
-        [scheme.headers, scheme.query, scheme.cookies].some((values) =>
-          Object.values(values ?? {}).some(Boolean)
-        )
-    );
+    const complete = group.every(({ mutualTLS }, index) => {
+      const scheme = schemes[index];
+
+      if (!isRecord(scheme)) {
+        return false;
+      }
+
+      // An explicit entry acknowledges the certificate configured on the
+      // transport. Mutual TLS itself adds no HTTP fields.
+      if (mutualTLS) {
+        return context.url.protocol === "https:";
+      }
+
+      return [scheme.headers, scheme.query, scheme.cookies].some((values) =>
+        Object.values(values ?? {}).some(Boolean)
+      );
+    });
 
     if (!complete) {
       continue;
@@ -708,7 +721,7 @@ export const authorizeRequest = async (
     return authCookies;
   }
 
-  if (alternatives.every((names) => names.length)) {
+  if (alternatives.every((group) => group.length)) {
     throw new TypeError(`Missing credentials for ${context.operationId}`);
   }
 
