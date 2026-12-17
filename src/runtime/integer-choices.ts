@@ -1,20 +1,21 @@
 export interface IntegerPath {
   exact?: bigint;
+  ordinary?: number;
   fields?: Map<string, IntegerPath>;
 }
 
 type IntegerRepresentation = "number" | "bigint";
 
-type IntegerProjection = bigint | { [key: string]: IntegerProjection };
+type IntegerProjection = bigint | number | { [key: string]: IntegerProjection };
 
 function integerProjection(
   path: IntegerPath,
   assignment: ReadonlyMap<IntegerPath, IntegerRepresentation>
 ): IntegerProjection | undefined {
   if (!path.fields) {
-    // Preserve independent int64 conversions even when the chosen arm
-    // leaves a field open to either representation.
-    return assignment.get(path) === "number" ? undefined : path.exact;
+    // Keep exact values on unconstrained paths. Emit an explicit number
+    // when required so an enclosing group sees the constraint too.
+    return assignment.get(path) === "number" ? path.ordinary : path.exact;
   }
 
   const fields: [string, IntegerProjection][] = [];
@@ -56,7 +57,8 @@ export class IntegerBranch {
     this.requirements.push([path, "bigint"]);
   }
 
-  requireNumber(path: IntegerPath) {
+  requireNumber(path: IntegerPath, value: number) {
+    path.ordinary = value;
     this.requirements.push([path, "number"]);
   }
 
@@ -86,7 +88,7 @@ export class IntegerBranch {
 
   // An enclosing choice can constrain many items at once. Group by path,
   // visiting owners before their children even when both use the same path.
-  private orderedChoices(root: IntegerPath) {
+  private plan(root: IntegerPath) {
     const groups = new Map<IntegerPath, IntegerChoice[]>([
       [root, [{ owner: null, options: [this], end: 0 }]],
     ]);
@@ -104,8 +106,17 @@ export class IntegerBranch {
     }
 
     const result: IntegerChoice[] = [];
+    const assignment = new Map<IntegerPath, IntegerRepresentation>();
 
     function visit(path: IntegerPath) {
+      if (
+        path.exact !== undefined &&
+        path.ordinary !== undefined &&
+        !Number.isSafeInteger(path.ordinary)
+      ) {
+        assignment.set(path, "bigint");
+      }
+
       const local = groups.get(path) ?? [];
 
       for (const choice of local) {
@@ -124,7 +135,7 @@ export class IntegerBranch {
     collect(this);
     visit(root);
 
-    return result;
+    return { choices: result, assignment };
   }
 
   // Apply mandatory requirements before the choices, keeping groups at
@@ -134,10 +145,10 @@ export class IntegerBranch {
     charge: (work: number) => void,
     accept: (projection: IntegerProjection | undefined) => T | null
   ): T | null {
-    const assignment = new Map<IntegerPath, IntegerRepresentation>();
     const stack: IntegerDecision[] = [];
-    const choices = this.orderedChoices(root);
+    const { choices, assignment } = this.plan(root);
     const active = new Set<IntegerBranch>();
+    let preferExact = assignment.size > 0;
     let index = 0;
     let next = 0;
     let checked = false;
@@ -210,11 +221,19 @@ export class IntegerBranch {
 
       const previous = backtrack();
 
-      if (!previous) {
+      if (previous) {
+        ({ index, resume: next } = previous);
+      } else if (preferExact) {
+        // All decisions have been undone. If no solution preserves every
+        // large integer, retry with only the schema's own requirements.
+        preferExact = false;
+        assignment.clear();
+        index = 0;
+        next = 0;
+        checked = false;
+      } else {
         return null;
       }
-
-      ({ index, resume: next } = previous);
     }
   }
 }
