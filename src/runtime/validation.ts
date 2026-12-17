@@ -1784,6 +1784,58 @@ export function allOfSchema(...schemas: z.ZodMiniType[]) {
   });
 }
 
+// A complete sequence is the intersection of the array schema and an
+// array of itemSchema. Keep early item errors and reuse their projections.
+// Only conflicting representations need a joint parse of the original tokens.
+export function sequenceBuffer(
+  validator: z.ZodMiniType | undefined,
+  itemValidator: z.ZodMiniType | undefined
+) {
+  const values: unknown[] = [];
+  const projections: unknown[] = [];
+
+  function append(value: DecodedBody["data"]) {
+    const item = itemValidator?.safeParse(value, jsonErrors);
+
+    if (item && !item.success) {
+      return item;
+    }
+
+    values.push(value);
+
+    if (validation.int64 && item) {
+      projections.push(item.data);
+    }
+
+    return item;
+  }
+
+  function finish() {
+    if (!validator) {
+      return { success: true as const, data: projections };
+    }
+
+    const whole = validator.safeParse(values, jsonErrors);
+
+    if (!whole.success || !itemValidator || !validation.int64) {
+      return whole;
+    }
+
+    const conflicts = new Set<number>();
+    const data = mergeData(values, [whole.data, projections], conflicts);
+
+    if (!conflicts.size) {
+      return { success: true as const, data };
+    }
+
+    const both = allOfSchema(validator, z.array(itemValidator));
+
+    return boundedSchema(both, 1, both).safeParse(values, jsonErrors);
+  }
+
+  return { append, finish, values };
+}
+
 /** Check supplied positions before a tuple with rest can pad its suffix. @public */
 export function tuplePrefix(min: number, prefixLength: number) {
   return z.transform((value, context) => {
