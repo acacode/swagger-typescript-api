@@ -62,6 +62,18 @@ export const scalarLiteral = (value: string | number, int64 = false) => {
     : node;
 };
 
+function indexSignature(type: ts.TypeNode) {
+  const index = f.createParameterDeclaration(
+    undefined,
+    undefined,
+    f.createIdentifier("key"),
+    undefined,
+    f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
+  );
+
+  return f.createIndexSignature(undefined, [index], type);
+}
+
 const literalType = (value: JsonValue, int64?: LiteralInt64): ts.TypeNode => {
   if (Array.isArray(value)) {
     return f.createTupleTypeNode(
@@ -70,8 +82,17 @@ const literalType = (value: JsonValue, int64?: LiteralInt64): ts.TypeNode => {
   }
 
   if (isRecord(value)) {
+    const entries = sortedEntries(value);
+
+    // A literal {} has no keys. TypeScript's {} accepts every non-nullish value.
+    if (!entries.length) {
+      return f.createTypeLiteralNode([
+        indexSignature(f.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword)),
+      ]);
+    }
+
     return f.createTypeLiteralNode(
-      sortedEntries(value).map(([name, item]) =>
+      entries.map(([name, item]) =>
         f.createPropertySignature(
           undefined,
           key(name),
@@ -336,19 +357,7 @@ function objectType(
   }
 
   if (expr.index !== undefined) {
-    const index = f.createParameterDeclaration(
-      undefined,
-      undefined,
-      f.createIdentifier("key"),
-      undefined,
-      f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
-    );
-
-    const signature = f.createIndexSignature(
-      undefined,
-      [index],
-      emit(expr.index)
-    );
+    const signature = indexSignature(emit(expr.index));
 
     // Optional properties implicitly include undefined for some consumers.
     // Keep that detail out of the index signature for other keys.
