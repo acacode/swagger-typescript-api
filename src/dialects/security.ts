@@ -200,9 +200,12 @@ export function securityFor(
     for (const name of names) {
       const entry = component(graph, name);
       const { node, ...docs } = follow(graph, entry, "securitySchemes");
+      const data = fields(node);
 
-      if (fields(node)["type"] === "mutualTLS") {
-        schemes.set(name, { type: "mutualTLS", deprecated: false, ...docs });
+      if (data["type"] === "mutualTLS") {
+        // Preserve an explicit flag without imposing the 3.2 schema on 3.1.
+        const deprecated = data["deprecated"] === true;
+        schemes.set(name, { type: "mutualTLS", deprecated, ...docs });
       }
     }
 
