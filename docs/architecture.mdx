@@ -36,7 +36,9 @@ The loader in `src/input/graph.ts` follows references within the configured [acc
 
 The `200` response of `getPet` contains a `$ref` to `#/components/schemas/Pet`. Other operations can refer to the same node. Keeping these links in a graph lets a model refer to itself without expanding it indefinitely. A cycle of aliases with no concrete target produces a [diagnostic](/troubleshooting#the-cli-reports-a-warning-or-error).
 
-During constraint analysis, the compiler caches the target of each alias along a chain of references. It stops at the first schema with keywords beside `$ref` so that those constraints still apply. The cache belongs to one graph and leaves the names of generated types intact.
+The loader caches the target of each reference in `src/input/graph.ts`. During constraint analysis, `constraintTarget` in `src/compiler/limits.ts` also caches the end of a chain of aliases for each scoped node along the way. It follows only schemas whose sole key is `$ref`, so any sibling keywords remain visible to the compiler.
+
+Discriminator matching has a separate rule. The alias walk in `src/compiler/discriminator.ts` can follow a `$ref` alongside annotations such as `title` or `description` and extensions beginning with `x-`. It stops when a sibling constraint changes the alternative.
 
 ### Normalisation
 
@@ -86,7 +88,7 @@ For a Fetch client, the compiler also records each expression that needs validat
 
 Zod Mini can enforce constraints that TypeScript cannot express. For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `string`. The generator reports a `SCHEMA_APPROXIMATION` warning at that field. Both `PetSchema` and the client now reject an empty name.
 
-For an enum, `src/compiler/literals.ts` first finds candidate values, then filters them through the schema constraints. Each pass reuses completed subgraphs by scoped node ID and checks their height at each use. A result that depends on a cycle stays local to its path. Repeated entries in `oneOf` still count as separate matches.
+For an enum, `src/compiler/literals.ts` first finds candidate values, then filters them through the schema constraints. Each pass reuses completed subgraphs by scoped node ID and checks their height at each use. Repeated entries in `oneOf` still count as separate matches. If a path returns to the same schema on the same value, the compiler reports `SCHEMA_ALIAS_CYCLE`. Recursion through an object property or array item advances to a child value and is allowed.
 
 When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. A literal `if: true` or `if: false` selects a branch during translation. When the condition depends on the input, the compiler records names introduced by possible branches so a caller can supply them. Only the validator decides which properties were evaluated for `unevaluatedProperties`. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
 
