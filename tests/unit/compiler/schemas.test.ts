@@ -27,6 +27,10 @@ async function contracts(
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
+const select = (keyword: "then" | "else", schema: Raw) => ({
+  [keyword]: schema,
+});
+
 const pair = (name: string) => ({
   properties: { left: ref(name), right: ref(name) },
 });
@@ -58,8 +62,7 @@ describe("Schema types", () => {
       required: ["label"],
     };
 
-    const select = (keyword: "then" | "else") => ({ [keyword]: ref("Extra") });
-    const guarded = { ...base, if: condition, ...select("then") };
+    const guarded = { ...base, if: condition, ...select("then", ref("Extra")) };
 
     const result = await contracts({
       Extra: extra,
@@ -76,7 +79,7 @@ describe("Schema types", () => {
           flag: { patternProperties: { "^x": { type: "integer" } } },
         },
       },
-      Selected: { ...base, if: false, ...select("else") },
+      Selected: { ...base, if: false, ...select("else", ref("Extra")) },
       Closed: { ...guarded, additionalProperties: false },
       Choice: {
         ...base,
@@ -115,6 +118,92 @@ describe("Schema types", () => {
       const closed: api.Closed = {known: 1, /*TS2353*/label/*end*/: "bad"};
       // The selected alternative constrains label.
       const /*TS2322*/wrong/*end*/: api.Choice = {known: 1, flag: true, label: 3};
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("projects conditional names across references and allOf in each direction", async () => {
+    const flag = { type: "boolean" };
+    const base = { type: "object", properties: { flag }, required: ["flag"] };
+    const text = { type: "string" };
+
+    const properties = {
+      label: text,
+      id: ref("Id"),
+      token: { ...text, writeOnly: true },
+    };
+
+    const condition = {
+      if: { properties: { flag: { const: true } } },
+      ...select("then", { properties, required: ["id", "token"] }),
+    };
+
+    const result = await contracts({
+      Id: { ...text, readOnly: true },
+      Base: base,
+      Condition: condition,
+      Direct: { ...base, ...condition },
+      Directional: { properties },
+      Combined: {
+        ...base,
+        ...condition,
+        ...select("then", {
+          allOf: [
+            ref("Directional"),
+            { properties: { id: text, token: text } },
+          ],
+        }),
+      },
+      Inner: { ...base, allOf: [{ allOf: [ref("Condition")] }] },
+      Split: { allOf: [ref("Base"), condition] },
+      Reverse: { allOf: [ref("Condition"), base] },
+      Typed: {
+        allOf: [{ properties: { flag } }, { type: "object", ...condition }],
+      },
+      Dependent: {
+        ...base,
+        allOf: [{ dependentRequired: { flag: ["reason"] } }],
+      },
+      Patterned: {
+        ...base,
+        allOf: [
+          {
+            dependentSchemas: {
+              flag: { patternProperties: { "^x": text } },
+            },
+          },
+        ],
+      },
+      Visible: {
+        ...base,
+        ...condition,
+        else: { properties: { id: text, token: text } },
+      },
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const direct: api.DirectInput = {flag: true, token: "ok", label: "value"};
+      const result: api.Direct = {flag: true, id: "ok"};
+      const request: api.DirectInput = {flag: true, /*TS2353*/id/*end*/: "hidden"};
+      const response: api.Direct = {flag: true, /*TS2353*/token/*end*/: "hidden"};
+      const combined: api.CombinedInput = {flag: true, token: "ok"};
+      const wrongInput: api.CombinedInput = {flag: true, /*TS2353*/id/*end*/: "hidden"};
+      const wrongOutput: api.Combined = {flag: true, /*TS2353*/token/*end*/: "hidden"};
+      const inner: api.InnerInput = {flag: true, token: "ok"};
+      const nested: api.Inner = {flag: true, id: "ok"};
+      const split: api.SplitInput = {flag: true, token: "ok"};
+      const reverse: api.Reverse = {flag: true, id: "ok"};
+      const typed: api.TypedInput = {flag: true, token: "ok"};
+      const hidden: api.InnerInput = {flag: true, /*TS2353*/id/*end*/: "hidden"};
+      const typo: api.Split = {flag: false, /*TS2353*/typo/*end*/: "other"};
+      const dependent: api.Dependent = {flag: false, reason: "ok"};
+      const patterned: api.Patterned = {flag: true, x: "ok"};
+      const alternate: api.VisibleInput = {flag: false, id: "visible"};
+      const visible: api.Visible = {flag: false, token: "visible"};
     `
     );
 
@@ -293,13 +382,25 @@ describe("Schema types", () => {
   });
 
   it.each([
-    { model: { type: "object" }, sibling: {}, allOf: false, copies: 1 },
-    { model: {}, sibling: {}, allOf: false, copies: 1 },
-    { model: {}, sibling: { type: "object" }, allOf: false, copies: 2 },
-    { model: {}, sibling: {}, allOf: true, copies: 1 },
+    {
+      model: { type: "object" },
+      sibling: {},
+      allOf: false,
+      copies: 1,
+      span: "note",
+    },
+    { model: {}, sibling: {}, allOf: false, copies: 1, span: "wrong" },
+    {
+      model: {},
+      sibling: { type: "object" },
+      allOf: false,
+      copies: 2,
+      span: "wrong",
+    },
+    { model: {}, sibling: {}, allOf: true, copies: 1, span: "wrong" },
   ])(
     "shares referenced models across branches with distinct sibling properties in %j",
-    async ({ model, sibling, allOf, copies }) => {
+    async ({ model, sibling, allOf, copies, span }) => {
       const link = (name: string) =>
         allOf ? { allOf: [ref(name)] } : ref(name);
 
@@ -332,8 +433,8 @@ describe("Schema types", () => {
         result,
         `
         const root: api.Root = {left: {note: "cat", right: {note: true, id: 1n}}};
-        // Only the right child can have a boolean note.
-        ${annotate("const wrong: api.Root = {left: {note: true}};", [2322, "type" in model ? "note" : "wrong"])}
+        // The left child requires a string note. TypeScript can flag the field or the assignment.
+        ${annotate("const wrong: api.Root = {left: {note: true}};", [2322, span])}
       `
       );
 
@@ -430,6 +531,7 @@ describe("Schema types", () => {
 
     // Level1, Level1MultipartInput and Level1Multipart each declare flag1 once.
     expect(types.match(/flag1\?: boolean/gu) ?? []).toHaveLength(3);
+    expect(types).not.toContain("flag1?: unknown");
     expect(types.match(/x\?: Blob/gu) ?? []).toHaveLength(1);
   });
 
