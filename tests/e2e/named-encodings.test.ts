@@ -142,49 +142,75 @@ describe("OpenAPI 3.2 encoding by name", () => {
     });
   });
 
-  it("encodes rows and objects as one styled value per item", async () => {
-    const media = {
-      schema: {
-        type: "object",
-        properties: {
-          rows: list(list(text)),
-          objects: list({ type: "object" }),
+  it(
+    "encodes rows and objects as one styled value per item",
+    { timeout: 30_000 },
+    async () => {
+      const media = {
+        schema: {
+          type: "object",
+          properties: {
+            rows: list(list(text)),
+            objects: list({ type: "object" }),
+          },
         },
-      },
-      encoding: {
-        rows: { style: "pipeDelimited", explode: false },
-        objects: packed,
-      },
-    };
+        encoding: {
+          rows: { style: "pipeDelimited", explode: false },
+          objects: packed,
+        },
+      };
 
-    const send = await transport("3.2.1", [
-      upload(media),
-      query(media),
-      upload(media, multipart),
-    ]);
+      const send = await transport(
+        "3.2.1",
+        [upload(media), query(media), upload(media, multipart)],
+        `
+      client.wire.op0({body: {rows: [["a", "b"]], objects: [{a: "x", b: "y"}]}});
+      client.wire.op1({query: {rows: [["a"]]}});
+      client.wire.op2({body: {rows: [["a"]]}});
+      // Each row must produce a field, even when the outer array is optional.
+      client.wire.op0({body: {rows: [/*TS2322*/[]/*end*/]}});
+      client.wire.op1({query: {rows: [/*TS2322*/[]/*end*/]}});
+      client.wire.op2({body: {rows: [/*TS2322*/[]/*end*/]}});
+    `
+      );
 
-    const body: JsonValue = {
-      rows: [
-        ["桜", "a b"],
-        ["c", "d"],
-      ],
-      objects: [{ a: "x", b: "y" }, { c: "d" }],
-    };
+      const body: JsonValue = {
+        rows: [
+          ["桜", "a b"],
+          ["c", "d"],
+        ],
+        objects: [{ a: "x", b: "y" }, { c: "d" }],
+      };
 
-    const wire =
-      "rows=%E6%A1%9C%7Ca%20b&rows=c%7Cd&objects=a,x,b,y&objects=c,d";
+      const wire =
+        "rows=%E6%A1%9C%7Ca%20b&rows=c%7Cd&objects=a,x,b,y&objects=c,d";
 
-    await expect(observe(send, body)).resolves.toStrictEqual({
-      body: wire,
-      query: `https://wire.test/op1?${wire}`,
-      parts: [
-        ["rows", "桜|a b"],
-        ["rows", "c|d"],
-        ["objects", "a,x,b,y"],
-        ["objects", "c,d"],
-      ],
-    });
-  });
+      await expect(observe(send, body)).resolves.toStrictEqual({
+        body: wire,
+        query: `https://wire.test/op1?${wire}`,
+        parts: [
+          ["rows", "桜|a b"],
+          ["rows", "c|d"],
+          ["objects", "a,x,b,y"],
+          ["objects", "c,d"],
+        ],
+      });
+
+      const rows = [[]];
+
+      for (const index of [0, 1, 2]) {
+        const input = index === 1 ? { query: { rows } } : { body: { rows } };
+
+        const rejected = await send(
+          index,
+          input,
+          "Expected one field named rows per item"
+        );
+
+        expect(rejected.hooks).toBe("");
+      }
+    }
+  );
 
   it("repeats scalar values in nested forms even with explode disabled", async () => {
     const media = field({ ...list(text), minItems: 2 }, packed);
@@ -334,22 +360,59 @@ describe("OpenAPI 3.2 encoding by name", () => {
     await expectUnsupportedStyle(media);
   });
 
-  it("keeps compatible union branches when checking an item style", async () => {
-    const object = { type: ["array", "object"], items: text };
-    const rows = { type: ["array", "null"], items: list(text) };
+  it(
+    "keeps compatible union branches when checking an item style",
+    { timeout: 30_000 },
+    async () => {
+      const object = { type: ["array", "object"], items: text };
 
-    const send = await transport("3.2.1", [
-      upload(field(object, { style: "deepObject" })),
-      query(field(rows, { style: "pipeDelimited" })),
-    ]);
+      const rows = {
+        type: ["array", "null"],
+        items: list({ type: ["string", "null"] }),
+      };
 
-    const postedForm = await send(0, { body: { tags: { key: "one" } } });
-    await expect(postedForm.request?.text()).resolves.toBe("tags%5Bkey%5D=one");
+      const send = await transport(
+        "3.2.1",
+        [
+          upload(field(object, { style: "deepObject" })),
+          query(field(rows, { style: "pipeDelimited" })),
+        ],
+        `
+      client.wire.op0({body: {tags: {key: "one"}}});
+      client.wire.op1({query: {tags: [["a", "b"]]}});
+      // deepObject needs an object with scalar members, even in a union.
+      client.wire.op0({body: {/*TS2322*/tags/*end*/: ["x"]}});
+      client.wire.op0({body: {tags: {/*TS2322*/key/*end*/: {nested: true}}}});
+      // pipeDelimited applies to each row. Its members must be scalar.
+      client.wire.op1({query: {tags: [[/*TS2322*/null/*end*/]]}});
+      client.wire.op1({query: {/*TS2322*/tags/*end*/: []}});
+    `
+      );
 
-    const parameters = await send(1, { query: { tags: [["a", "b"]] } });
+      const postedForm = await send(0, { body: { tags: { key: "one" } } });
+      await expect(postedForm.request?.text()).resolves.toBe(
+        "tags%5Bkey%5D=one"
+      );
 
-    expect(parameters.request?.url).toBe("https://wire.test/op1?tags=a%7Cb");
-  });
+      const parameters = await send(1, { query: { tags: [["a", "b"]] } });
+
+      expect(parameters.request?.url).toBe("https://wire.test/op1?tags=a%7Cb");
+
+      const deep = await send(
+        0,
+        { body: { tags: { key: { nested: true } } } },
+        "Expected flat deepObject values for tags"
+      );
+
+      const row = await send(
+        1,
+        { query: { tags: [[null]] } },
+        "Expected flat pipeDelimited values for tags"
+      );
+
+      expect([deep.hooks, row.hooks]).toStrictEqual(["", ""]);
+    }
+  );
 
   it("uses only the occupied tuple positions for delimited fields", async () => {
     const itemKind = gs.sampledFrom(["scalar", "row", "object"] as const);

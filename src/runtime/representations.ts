@@ -175,20 +175,59 @@ type UrlFieldValue<
       ? T
       : FieldItems<T>;
 
+// Encoding by name repeats the outer field. Each item must itself produce
+// one named value, so even optional fields cannot contain an empty row.
+type StyledItems<
+  T extends readonly unknown[],
+  Style extends ParameterStyleKind,
+> = Style extends "deepObject"
+  ? never
+  : {
+      [K in keyof T]:
+        | StyledParameter<T[K], true, "flat">
+        | (Style extends "style" ? TextValue<T[K]> : never);
+    };
+
+type StyledField<
+  T,
+  Style extends ParameterStyleKind,
+  Mandatory extends boolean,
+  Kind,
+> = T extends readonly unknown[]
+  ? Kind extends "multipart"
+    ? NonEmptyItems<StyledItems<T, Style>>
+    : Mandatory extends true
+      ? NonEmptyItems<StyledItems<T, Style>>
+      : StyledItems<T, Style>
+  : StyledParameter<
+      Kind extends "multipart" ? Exclude<T, null> : T,
+      Mandatory,
+      Style
+    >;
+
 type FormValue<
   T,
   Encoding,
   Mandatory extends boolean,
   Kind,
-> = Encoding extends ParameterStyleKind
-  ? StyledParameter<
-      Kind extends "multipart" ? Exclude<T, null> : T,
+> = Encoding extends { item: infer Style extends ParameterStyleKind }
+  ? StyledField<
+      unknown extends T
+        ? Exclude<OpenParameter<Style>, readonly unknown[]> | unknown[] | null
+        : T,
+      Style,
       Mandatory,
-      Encoding
+      Kind
     >
-  : Kind extends "multipart"
-    ? NamedPartValue<T, Encoding>
-    : UrlFieldValue<T, Encoding, Mandatory>;
+  : Encoding extends ParameterStyleKind
+    ? StyledParameter<
+        Kind extends "multipart" ? Exclude<T, null> : T,
+        Mandatory,
+        Encoding
+      >
+    : Kind extends "multipart"
+      ? NamedPartValue<T, Encoding>
+      : UrlFieldValue<T, Encoding, Mandatory>;
 
 /** @public */
 export type FormFields<T, Encodings = unknown, Kind = "url"> = {
