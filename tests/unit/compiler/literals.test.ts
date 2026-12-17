@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { compilerGraph } from "../../../src/compiler/limits.ts";
 import { finite } from "../../../src/compiler/literals.ts";
+import { generate } from "../../../src/index.ts";
 import type { Raw } from "../../../src/ir.ts";
 import { schemaDocument } from "../../schema.ts";
 import { read } from "../input/helpers.ts";
@@ -65,9 +66,30 @@ describe("Shared literal constraints", () => {
     ).resolves.toStrictEqual([2]);
   });
 
-  it("keeps cycle cutoffs local to each path", async () => {
+  it("rejects same-value cycles before folding an enum or a constant", async () => {
     const $defs = { A: { not: ref("B") }, B: { not: ref("A") } };
-    const root = { $defs, enum: [1], allOf: [ref("A"), ref("B")] };
+    const allOf = [ref("A"), ref("B")];
+
+    for (const literal of [{ enum: [1] }, { const: 1 }]) {
+      const Root = { $defs, ...literal, allOf };
+      const source = schemaDocument("3.2.1", { Root });
+
+      await expect(generate({ source })).resolves.toMatchObject({
+        ok: false,
+        diagnostics: [
+          {
+            code: "SCHEMA_ALIAS_CYCLE",
+            severity: "error",
+            source: { pointer: "/components/schemas/Root/$defs/A" },
+          },
+        ],
+      });
+    }
+  });
+
+  it("does not follow a cycle in an unselected conditional branch", async () => {
+    const $defs = { Loop: { not: ref("Loop") } };
+    const root = { $defs, enum: [1], if: true, else: ref("Loop") };
 
     await expect(values(root)).resolves.toStrictEqual([1]);
   });
