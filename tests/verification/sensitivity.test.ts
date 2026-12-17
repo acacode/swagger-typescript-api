@@ -410,6 +410,30 @@ const faults = [
     "Internal compiler contracts > rejects contradictory descriptors even through intermediate types",
     "Missing TS2344 in type OptionalPath",
   ],
+  [
+    "unit/compiler/schemas",
+    "src/compiler/containers.ts",
+    "declared.difference(excluded)",
+    "declared",
+    "Schema types > projects conditional names across references and allOf in each direction",
+    'Missing TS2353 in const request: api.DirectInput = {flag: true, id: "hidden"};',
+  ],
+  [
+    "unit/compiler/schemas",
+    "src/compiler/composition.ts",
+    "return sharedConditions(conjuncts(graph, node));",
+    "return [];",
+    "Schema types > projects conditional names across references and allOf in each direction",
+    'TS2353 in const inner: api.InnerInput = {flag: true, token: "ok"};',
+  ],
+  [
+    "e2e/named-encodings",
+    "src/emit/operations.ts",
+    "return itemEncoding(encoding.item);",
+    "return null;",
+    "OpenAPI 3.2 encoding by name > encodes rows and objects as one styled value per item",
+    "Missing TS2322 in client.wire.op0({body: {rows: [[]]}});",
+  ],
 ] as const;
 
 const assertion = z.object({

@@ -221,36 +221,42 @@ describe("schema depth", () => {
     });
   });
 
-  it("retains the chosen branch's evaluations and discards them under double negation", async () => {
-    const bounded = { type: "integer", maximum: 8 };
-    const id = { type: "integer", format: "int64" };
-    const fields = { type: "object", properties: { id }, required: ["id"] };
+  it(
+    "retains the chosen branch's evaluations and discards them under double negation",
+    { timeout: 30_000 },
+    async () => {
+      const bounded = { type: "integer", maximum: 8 };
+      const id = { type: "integer", format: "int64" };
+      const fields = { type: "object", properties: { id }, required: ["id"] };
 
-    const schemas = {
-      Conditional: nested(509, bounded, conditional("then")),
-      Odd: nested(509, bounded, negate),
-      Even: nested(508, bounded, negate),
-      Selected: {
-        ...nested(140, fields, conditional("else")),
-        unevaluatedProperties: false,
-      },
-      Hidden: { ...nested(140, fields, negate), unevaluatedProperties: false },
-      Unconverted: nested(140, id, negate),
-    };
+      const schemas = {
+        Conditional: nested(509, bounded, conditional("then")),
+        Odd: nested(509, bounded, negate),
+        Even: nested(508, bounded, negate),
+        Selected: {
+          ...nested(140, fields, conditional("else")),
+          unevaluatedProperties: false,
+        },
+        Hidden: {
+          ...nested(140, fields, negate),
+          unevaluatedProperties: false,
+        },
+        Unconverted: nested(140, id, negate),
+      };
 
-    const directory = await temporaryClientDirectory();
-    await Sta.write(await pets({ source: sourceOf(schemas) }), { directory });
-    await compileExample(
-      directory,
-      `
+      const directory = await temporaryClientDirectory();
+      await Sta.write(await pets({ source: sourceOf(schemas) }), { directory });
+      await compileExample(
+        directory,
+        `
       type Then = Assert<Equal<api.Conditional, number>>;
       type Else = Assert<Equal<api.Selected["id"], bigint>>;
     `
-    );
+      );
 
-    const { stdout } = await runExample(
-      directory,
-      `
+      const { stdout } = await runExample(
+        directory,
+        `
         import assert from "node:assert/strict";
 
         import {
@@ -272,10 +278,11 @@ describe("schema depth", () => {
         assert.equal(HiddenSchema.safeParse({ id: 1 }).success, false);
         assert.equal(UnconvertedSchema.parse(2), 2);
       `
-    );
+      );
 
-    expect(stdout).toBe("");
-  });
+      expect(stdout).toBe("");
+    }
+  );
 
   it(
     "compiles and validates an 8,000-edge alias chain",

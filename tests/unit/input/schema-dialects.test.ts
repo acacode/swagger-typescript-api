@@ -108,6 +108,7 @@ describe("Schema dialects", () => {
   );
 
   it.each([
+    "http://json-schema.org/draft-04/schema#",
     legacy,
     "https://spec.openapis.org/oas/3.2/dialect/2099-12-30",
     "https://spec.openapis.org/oas/3.2/dialect/base",
