@@ -63,11 +63,15 @@ type ParameterStyleKind = ReturnType<typeof styleEncoding>;
 // a mapped type drops the object intersection on open, all-optional models.
 type DisjointFields = Record<typeof Symbol.toStringTag, string>;
 
-type ObjectBase<T> = typeof Symbol.iterator extends keyof T
+// Closed objects with a length or an index field also exclude iterables.
+// Only open models accept a variable with no declared fields in common.
+type OpenFields<T> = typeof Symbol.iterator extends keyof T
   ? DisjointFields extends T
-    ? object
-    : unknown
-  : unknown;
+    ? true
+    : false
+  : false;
+
+type ObjectBase<T> = OpenFields<T> extends true ? object : unknown;
 
 type ParameterMembers<T, Style extends ParameterStyleKind> = {
   [Key in keyof T]: Style extends "style"
@@ -114,6 +118,21 @@ type NamedField<T> = {
   [K in keyof T]-?: K extends symbol ? never : Required<Pick<T, K>>;
 }[keyof T];
 
+// Object.entries converts numeric keys to strings and omits symbols.
+type FieldNames<T> = `${keyof T & (string | number)}`;
+
+// Collect keys from each supplied alternative before checking each schema
+// branch. A key allowed in one branch may be forbidden in another.
+type ExtraKeys<T, Supplied> = Supplied extends TextScalar | readonly unknown[]
+  ? never
+  : Supplied extends object
+    ? Exclude<FieldNames<Supplied>, FieldNames<T>>
+    : never;
+
+type ClosedFields<T, Supplied> = T &
+  Partial<Record<ExtraKeys<T, Supplied>, never>> &
+  (Partial<T> extends T ? NamedField<T> : unknown);
+
 type NonEmptyFields<
   T,
   Supplied,
@@ -121,24 +140,26 @@ type NonEmptyFields<
 > = string extends keyof T
   ? T & Supplied & SuppliedFields<Supplied>
   : Partial<T> extends T
-    ? DisjointFields extends T
+    ? OpenFields<T> extends true
       ? T &
-          Supplied &
           ParameterMembers<Supplied, Style> &
           (NamedField<T> | ExtraField<T, Supplied>)
-      : T & NamedField<T>
+      : ClosedFields<T, Supplied>
     : T;
 
 type RequiredParameter<
   T,
   Supplied,
   Style extends ParameterStyleKind,
+  ClosedKeys extends string | false = false,
 > = T extends TextScalar
   ? T
   : T extends readonly unknown[]
     ? NonEmptyItems<T>
     : T extends object
-      ? NonEmptyFields<T, Supplied, Style>
+      ? false extends ClosedKeys
+        ? NonEmptyFields<T, Supplied, Style>
+        : ClosedFields<Pick<T, keyof T & (ClosedKeys | symbol)>, Supplied>
       : never;
 
 type StyleValue<T, Style extends ParameterStyleKind> = T extends null
@@ -169,18 +190,23 @@ type OpenParameter<Style extends ParameterStyleKind> =
       ? Record<string, TextScalar> | TextScalar[]
       : TextScalar | ParameterMember[] | Record<string, ParameterMember>;
 
+// Infer the whole argument before checking it against each alternative.
 /** @public */
 export type StyledParameter<
   T,
   Mandatory extends boolean,
   Style extends ParameterStyleKind,
   Supplied = unknown,
+  ClosedKeys extends string | false = false,
 > = unknown extends T
   ? Mandatory extends true
     ? RequiredParameter<OpenParameter<Style>, Supplied, Style>
     : OpenParameter<Style> | null
   : Mandatory extends true
-    ? RequiredParameter<StyleValue<T, Style>, Supplied, Style>
+    ? Supplied &
+        NoInfer<
+          RequiredParameter<StyleValue<T, Style>, Supplied, Style, ClosedKeys>
+        >
     : StyleValue<T, Style>;
 
 type ExpandedField<T> = T extends readonly unknown[] ? NonEmptyItems<T> : T;

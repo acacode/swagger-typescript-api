@@ -64,20 +64,23 @@ async function measure(depth: number, count: number, type = "string") {
   return { resolves, contracts: contracts?.content };
 }
 
-async function additionalResolutions(depth: number) {
-  const single = await measure(depth, 1);
-  const repeated = await measure(depth, 16);
+async function additionalResolutions(depth: number, type: string) {
+  const single = await measure(depth, 1, type);
+  const repeated = await measure(depth, 16, type);
 
   return repeated.resolves - single.resolves;
 }
 
 describe("Shared parameter schemas", () => {
-  it("adds the same work per operation regardless of reference depth", async () => {
-    const shallow = await additionalResolutions(8);
-    const deep = await additionalResolutions(128);
+  it.each(["string", "object"])(
+    "adds the same work per %s parameter regardless of reference depth",
+    async (type) => {
+      const shallow = await additionalResolutions(8, type);
+      const deep = await additionalResolutions(128, type);
 
-    expect(deep).toBe(shallow);
-  });
+      expect(deep).toBe(shallow);
+    }
+  );
 
   it("isolates identical schema pointers across compilations", async () => {
     const scalar = await measure(8, 2);
