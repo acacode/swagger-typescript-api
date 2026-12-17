@@ -1189,6 +1189,24 @@ components:
       Items: { items: integer },
       Sized: { ...ref("Items"), type: ["object", "array"], ...sized },
       Reversed: { allOf: [ref("Items")], type: ["array", "object"], ...sized },
+      Direct: { type: ["object", "array"], items: integer, ...sized },
+      Inferred: { items: integer, ...sized },
+      Conditional: {
+        type: ["object", "array"],
+        ...sized,
+        items: integer,
+        if: { required: ["ok"] },
+        ...select("then", { patternProperties: { "^p": integer } }),
+      },
+      Length: { type: "object", ...sized },
+      Choice: { anyOf: [ref("Length"), { type: "array", items: integer }] },
+      Closed: {
+        type: "object",
+        properties: sized.properties,
+        additionalProperties: false,
+      },
+      First: { type: "object", properties: { "0": integer }, required: ["0"] },
+      Fixed: { enum: [{ length: 2 }, { "0": 1 }] },
     });
 
     const issues = await consumerDiagnostics(
@@ -1196,6 +1214,24 @@ components:
       `
       const object: api.Sized = { length: 2 };
       const array: api.Reversed = [2];
+      interface SizedValue { length: number }
+      declare const sized: SizedValue;
+      const referenced: api.Sized = sized;
+      const inferred: api.Inferred = sized;
+      const conditional: api.Conditional[] = [sized, { length: 1, p: 2 }];
+      const direct: api.Direct[] = [sized, [1, 2]];
+      const choice: api.Choice[] = [sized, []];
+      const closed: api.Closed[] = [{}, sized];
+      const fixed: api.Fixed[] = [{ length: 2 }, { "0": 1 }];
+      const first: api.First = { "0": 3 };
+      type NoString = Assert<string extends api.Length ? false : true>;
+      type NoStringArray = Assert<string[] extends api.Direct ? false : true>;
+      type NoConditional = Assert<string[] extends api.Conditional ? false : true>;
+      type NoBypass = Assert<string[] extends api.Choice ? false : true>;
+      type NoEmpty = Assert<[] extends api.Closed ? false : true>;
+      type NoExtra = Assert<{extra: 1} extends api.Closed ? false : true>;
+      type NoTuple = Assert<[1] extends api.First ? false : true>;
+      type NoFixed = Assert<readonly [1, 2] extends api.Fixed ? false : true>;
       // A numeric length does not make a string array valid.
       const wrong: api.Sized = [/*TS2322*/"bad"/*end*/];
       // The same item constraint applies through allOf.

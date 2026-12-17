@@ -59,9 +59,15 @@ export type TextValue<T, Extra = never> = unknown extends T
 
 type ParameterStyleKind = ReturnType<typeof styleEncoding>;
 
-// Mapped types copy the fields but drop the object intersection that lets
-// open, all-optional models accept variables with no declared keys.
-type ObjectBase<T> = typeof Symbol.iterator extends keyof T ? object : unknown;
+// A symbol key cannot overlap a JSON field. Test for disjoint keys before
+// a mapped type drops the object intersection on open, all-optional models.
+type DisjointFields = Record<typeof Symbol.toStringTag, string>;
+
+type ObjectBase<T> = typeof Symbol.iterator extends keyof T
+  ? DisjointFields extends T
+    ? object
+    : unknown
+  : unknown;
 
 type ParameterMembers<T, Style extends ParameterStyleKind> = {
   [Key in keyof T]: Style extends "style"
@@ -115,7 +121,7 @@ type NonEmptyFields<
 > = string extends keyof T
   ? T & Supplied & SuppliedFields<Supplied>
   : Partial<T> extends T
-    ? typeof Symbol.iterator extends keyof T
+    ? DisjointFields extends T
       ? T &
           Supplied &
           ParameterMembers<Supplied, Style> &

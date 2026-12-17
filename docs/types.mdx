@@ -17,7 +17,9 @@ The Fetch client and [standalone contracts](/cli#choose-the-output) share the sa
 
 The same rules apply inside objects and arrays. An array of `int64` integers has type `bigint[]`. An optional property may be omitted. Pass `null` only when the schema allows it.
 
-An open object model with only optional fields accepts an existing object even if none of its keys match the declared fields. TypeScript still checks the spelling of keys in a fresh object literal. To keep arrays out of the object type, the generator adds `[Symbol.iterator]?: never`. Use `Extract<keyof Model, string>` to get only the JSON field names.
+An open object model with only optional fields accepts an existing object even if none of its keys match the declared fields. TypeScript still checks the spelling of keys in a fresh object literal.
+
+Some object shapes also match arrays or strings in TypeScript. For example, a string array has a numeric `length` and could pass as `{ length: number }` even when an API accepts only objects or arrays of numbers. The generator adds `[Symbol.iterator]?: never` to distinguish these shapes, including open models with only optional fields. This also excludes custom iterables. Use `Extract<keyof Model, string>` to get only the JSON field names.
 
 ## Why int64 uses bigint
 
