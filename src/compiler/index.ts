@@ -1,5 +1,4 @@
 import { binaryProjection } from "../dialects/content.ts";
-import { kindAnalysis } from "../dialects/predicate.ts";
 import type {
   ApiModel,
   Direction,
@@ -13,6 +12,7 @@ import type {
   MultipartDescriptor,
   MultipartSequence,
 } from "../runtime/types.ts";
+import { parameterObjects } from "./composition.ts";
 import { emitDeclarations, emitImports } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
 import { compilerGraph } from "./limits.ts";
@@ -37,7 +37,7 @@ interface Forms {
 export interface SchemaCollector {
   readonly client: boolean;
   readonly forms: Forms;
-  allowsObject: (node: NodeRef) => boolean;
+  parameterObject: ReturnType<typeof parameterObjects>;
   checkText: (site: Media | Parameter, omitNull?: boolean) => void;
   type: (
     node: NodeRef,
@@ -56,7 +56,6 @@ export function collectSchemas<T>(
   const graph = compilerGraph(model.graph);
   const scoped = { ...model, graph };
   const translator = new TypeTranslator(scoped, options, report);
-  const objects = kindAnalysis(graph, "object");
   const roots: ValidationRoot[] = [];
   const used = new Set<string>();
 
@@ -76,7 +75,7 @@ export function collectSchemas<T>(
   const operations = collect({
     client: options.client,
     forms,
-    allowsObject: (node) => objects.evaluate(node) !== false,
+    parameterObject: parameterObjects(graph),
     checkText: (site, omitNull) => {
       translator.checkText(site, omitNull);
     },
