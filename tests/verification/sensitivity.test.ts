@@ -482,6 +482,22 @@ const faults = [
     "OpenAPI 3.2 encoding by name > encodes rows and objects as one styled value per item",
     "Missing TS2322 in client.wire.op0({body: {rows: [[]]}});",
   ],
+  [
+    "property/integer-choices",
+    "src/compiler/emit.ts",
+    "f.createKeywordTypeNode(keywords[expr])",
+    'expr === "int64" ? f.createUnionTypeNode([emit("number"), f.createKeywordTypeNode(keywords.int64)]) : f.createKeywordTypeNode(keywords[expr])',
+    "Integer representations > accepts the unique representation and rejects each single-field swap",
+    "Missing TS2322 in const rejectedPairXaWithaXb_a:",
+  ],
+  [
+    "e2e/representations",
+    "src/runtime/representations.ts",
+    "Partial<Record<ExtraKeys<T, Supplied>, never>>",
+    "unknown",
+    "Fetch representation types > preserves open optional fields across form and query projections",
+    "Missing TS2322 in items.named({query: {q: extraName}});",
+  ],
 ] as const;
 
 const assertion = z.object({
