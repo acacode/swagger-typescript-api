@@ -513,6 +513,50 @@ export function* schemaLayers(
   }
 }
 
+const choices = schemaPositions.declarations.filter(([key]) => key !== "allOf");
+const alternativesOnly = choices.filter(([key]) => key !== "dependentSchemas");
+
+// A reference and its allOf siblings constrain the same value together.
+// Keep each alternative separate so its annotations cannot hide a property
+// in another alternative. A shared target can occur in several groups.
+export function* declarationGroups(graph: Graph, roots: NodeRef[]) {
+  const slots = graph.dialect.jsonSchema2020 ? choices : alternativesOnly;
+  const conditions = new Map<string, boolean | null>();
+  const pending = [roots];
+  const seen = new Set(roots.map(({ id }) => id));
+
+  function enqueue(node: NodeRef) {
+    if (!seen.has(node.id)) {
+      seen.add(node.id);
+      pending.push([node]);
+    }
+  }
+
+  for (const batch of pending) {
+    const layers = [...schemaLayers(graph, batch, "allOf")];
+    yield layers;
+
+    for (const { node, schema } of layers) {
+      for (const child of children(graph, { node, kind: "schemas" }, slots)) {
+        enqueue(child.node);
+      }
+
+      if (graph.dialect.jsonSchema2020 && schema["if"] !== undefined) {
+        enqueue(graph.child(node, "if"));
+
+        for (const branch of conditionalBranches(
+          graph,
+          node,
+          schema,
+          conditions
+        )) {
+          enqueue(branch);
+        }
+      }
+    }
+  }
+}
+
 const allowsReference = (kind: Position["kind"]): kind is Section =>
   kind !== "root" &&
   kind !== "operation" &&

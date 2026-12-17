@@ -2,6 +2,7 @@ import {
   arrayBounds,
   arrayPositions,
   bound,
+  declarationGroups,
   fallbackKeyword,
   fields as schemaFields,
 } from "../dialects/positions.ts";
@@ -10,9 +11,8 @@ import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { Composition } from "./composition.ts";
 import {
   branchScope,
-  hasChoice,
+  conditionRoots,
   hidden,
-  literalLayers,
   matchingProperties,
   otherProperties,
   propertyPatterns,
@@ -510,54 +510,79 @@ function dictionaryScope(fallback: string, rules?: Composition) {
 
 const sharedObject: TypeExpr = { kind: "object", fields: [] };
 
-// A sibling can declare all the fields and still accept non-objects.
-const objectConstraint = (schema: Raw): TypeExpr =>
-  schema["type"] === undefined ? "unknown" : sharedObject;
-
 // A conditional can introduce a field that is absent from the outer object.
 // Include its name in the static type without marking it evaluated. The
 // successful branches and their fallback still decide its value at runtime.
 function conditionalKeys(
-  { graph, node, schema }: TranslationContext,
+  context: TranslationContext,
   fields: Field[]
 ): Pick<Extract<TypeExpr, { kind: "object" }>, "conditionalNames"> {
-  if (!hasChoice(schema) && !isRecord(schema["dependentRequired"])) {
+  const { graph, direction } = context;
+  const roots = conditionRoots(context);
+
+  if (!roots.length) {
     return {};
   }
 
   const names = new Set<string>();
 
-  for (const { node: scope, schema: layer } of literalLayers(
-    graph,
-    [node],
-    "declarations"
-  )) {
-    const group = (key: string) => schemaFields(graph.child(scope, key));
+  for (const layers of declarationGroups(graph, roots)) {
+    const declared = new Set<string>();
+    const excluded = new Set<string>();
 
-    if (Object.keys(group("patternProperties")).length) {
-      return { conditionalNames: "dynamic" };
+    for (const { node, schema } of layers) {
+      const group = (key: string) => schemaFields(graph.child(node, key));
+
+      if (Object.keys(group("patternProperties")).length) {
+        return { conditionalNames: "dynamic" };
+      }
+
+      for (const name of Object.keys(group("properties"))) {
+        declared.add(name);
+
+        if (hidden(graph.child(node, "properties", name), graph, direction)) {
+          excluded.add(name);
+        }
+      }
+
+      const dependencies = group("dependentRequired");
+
+      const keys = [
+        ...strings(schema["required"]),
+        ...Object.keys(group("dependentSchemas")),
+        ...Object.keys(dependencies),
+        ...Object.values(dependencies).flatMap(strings),
+      ];
+
+      for (const name of keys) {
+        declared.add(name);
+      }
     }
 
-    const dependencies = group("dependentRequired");
-
-    const keys = [
-      ...Object.keys(group("properties")),
-      ...strings(layer["required"]),
-      ...Object.keys(group("dependentSchemas")),
-      ...Object.keys(dependencies),
-      ...Object.values(dependencies).flatMap(strings),
-    ];
-
-    for (const name of keys) {
+    // Exclusion wins within a conjunction. A separate branch can still
+    // declare the same name for this direction.
+    for (const name of declared.difference(excluded)) {
       names.add(name);
     }
   }
 
-  for (const field of fields) {
-    names.delete(field.name);
+  const own = new Set(fields.map(({ name }) => name));
+  const extra = names.difference(own);
+
+  return extra.size ? { conditionalNames: [...extra].toSorted() } : {};
+}
+
+// A sibling can declare all the fields and still accept non-objects.
+function objectConstraint(context: TranslationContext): TypeExpr {
+  if (context.schema["type"] === undefined) {
+    return "unknown";
   }
 
-  return names.size ? { conditionalNames: [...names].toSorted() } : {};
+  const { conditionalNames } = conditionalKeys(context, []);
+
+  return conditionalNames === undefined
+    ? sharedObject
+    : { kind: "object", fields: [], conditionalNames };
 }
 
 export const objectType = (context: TranslationContext): TypeExpr => {
@@ -596,7 +621,7 @@ export const objectType = (context: TranslationContext): TypeExpr => {
     }
 
     if (rules?.container === "object" && rules.declared.size) {
-      return objectConstraint(context.schema);
+      return objectConstraint(context);
     }
   }
 
