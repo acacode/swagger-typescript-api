@@ -84,7 +84,13 @@ For a Fetch client, the compiler also records each expression that needs validat
 
 Zod Mini can enforce constraints that TypeScript cannot express. For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `string`. The generator reports a `SCHEMA_APPROXIMATION` warning at that field. Both `PetSchema` and the client now reject an empty name.
 
+For an enum, `src/compiler/literals.ts` first finds candidate values, then filters them through the schema constraints. Each pass reuses completed subgraphs by scoped node ID and checks their height at each use. A result that depends on a cycle stays local to its path. Repeated entries in `oneOf` still count as separate matches.
+
 When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. A literal `if: true` or `if: false` selects a branch during translation. When the condition depends on the input, the compiler records names introduced by possible branches so a caller can supply them. Only the validator decides which properties were evaluated for `unevaluatedProperties`. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
+
+The runtime first combines compatible `int64` conversions from matching branches. If the result conflicts with a sibling constraint, `src/runtime/integer-choices.ts` tracks each branch's requirements by input path. It applies unconditional requirements first, then tries `anyOf` branches from the root down. For example, if the last item contradicts a choice for the whole array, changing an earlier item cannot resolve the conflict. The search can return directly to the enclosing choice.
+
+The validator checks the resulting value against the entire intersection without further conversions. The search shares the [validation budget](/troubleshooting#validation-reaches-a-limit). Evaluated properties and array indices still come from all successful branches of the original input.
 
 The compiler also considers the direction and [media type](/types#dates-and-files) of each use. Suppose a new `POST /pets` operation uses `Pet` for both its request and response. If you mark the required `id` field as `readOnly`, the compiler generates `id?: never` in `PetInput`. This prevents passing a saved `Pet` with an ID as input, even through a variable. The input validator rejects the ID before the request reaches Fetch. The response type `Pet` still requires it.
 

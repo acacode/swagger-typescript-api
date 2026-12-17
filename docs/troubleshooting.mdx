@@ -83,7 +83,7 @@ An intersection in a generated type can represent up to 65,536 combinations of a
 
 Look for a Zod issue beginning with `Validation exceeds`. The client allows 512 weighted steps along a nested path and one million uses of a cached result in one validation. A separate budget counts up to one million calls to generated validators and steps in selected traversals. An inline Zod validator can check many array items in one call. A shallow document can reach a limit if many branches follow the same references.
 
-Public schemas can inspect up to two million own enumerable fields per parse, including array elements. Shared objects count once within the same input. A synchronous parse inside a getter shares the outer limits.
+Public schemas can inspect up to two million own enumerable fields per parse, including array elements. A shared object's fields count once within the same input. The nesting limit applies to every path to that object, including its descendants. A synchronous parse inside a getter shares the outer limits.
 
 Check the value for cycles. For a large tree, try a smaller subtree and remove redundant branches from the schema. Keep repeated alternatives in `oneOf` when they are intentional. Matching two identical alternatives counts as two matches.
 
