@@ -40,7 +40,7 @@ export function addSecurityEdges(
   edges: Edge[]
 ) {
   if (
-    graph.dialect.security === "names" ||
+    graph.dialect.security !== "references" ||
     (kind !== "root" && kind !== "operation")
   ) {
     return;
@@ -191,6 +191,25 @@ export function securityFor(
   }
 
   const names = new Set(security.flatMap((group) => Object.keys(group)));
+
+  if (graph.dialect.security === "certificates") {
+    // 3.1 supports client certificates but only component names can
+    // identify a scheme. Leave URI keys and 3.2 endpoint metadata inert.
+    const schemes = new Map<string, SecurityScheme>();
+
+    for (const name of names) {
+      const entry = component(graph, name);
+      const { node, ...docs } = follow(graph, entry, "securitySchemes");
+
+      if (fields(node)["type"] === "mutualTLS") {
+        schemes.set(name, { type: "mutualTLS", deprecated: false, ...docs });
+      }
+    }
+
+    return schemes.size
+      ? { security, securitySchemes: Object.fromEntries(schemes) }
+      : { security };
+  }
 
   const securitySchemes = Object.fromEntries(
     names.values().map((name) => [name, resolveScheme(graph, owner, name)])

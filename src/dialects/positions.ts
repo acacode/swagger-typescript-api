@@ -124,6 +124,7 @@ const profiles = [
     ...legacy,
     ...modern,
     version: "3.1",
+    security: "certificates" as const,
     form: { ...legacy.form, multipartStyles: true },
   },
   {
