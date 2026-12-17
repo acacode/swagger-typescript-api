@@ -4,6 +4,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
+import { mark } from "../diagnostics.ts";
 import { modelSchemas, schemaDocument } from "../schema.ts";
 import { pets } from "../support.ts";
 
@@ -79,7 +80,7 @@ function* intersected() {
 }
 
 describe("Integer representations", () => {
-  it("returns a value assignable to each uniquely determined contract", async () => {
+  it("accepts the unique representation and rejects each single-field swap", async () => {
     const cases = [...guarded(), ...intersected()];
 
     const schemas: Raw = Object.fromEntries(
@@ -104,6 +105,16 @@ describe("Integer representations", () => {
       const parsed = schema.parse(input);
       assert.deepStrictEqual(parsed, expected, name);
       examples.push(`const actual${name}: api.${name} = ${inspect(parsed)};`);
+
+      for (const [key, value] of Object.entries(input)) {
+        const swapped = big.includes(key) ? value : BigInt(value);
+        const wrong = `wrong${name}_${key}`;
+        const rejected = mark(2322, `rejected${name}_${key}`);
+        examples.push(
+          `const ${wrong} = ${inspect({ ...expected, [key]: swapped })};`,
+          `const ${rejected}: api.${name} = ${wrong};`
+        );
+      }
     }
 
     const result = await pets({ source: schemaDocument("3.2.1", schemas) });
