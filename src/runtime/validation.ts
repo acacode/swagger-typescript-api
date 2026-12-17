@@ -870,37 +870,97 @@ export function unevaluatedItems(
   });
 }
 
-function uniqueKey(value: DecodedBody["data"], depth = 0): string {
-  checkValidation(depth);
+interface ItemKey {
+  id: number;
+  height: number;
+  binary: boolean;
+}
 
-  if (value instanceof JsonNumber) {
-    return String(value.integer() ?? value.value);
-  }
+// Intern each distinct JSON value once per comparison. Parent keys contain
+// only child IDs, so shared descendants never expand into repeated strings.
+function itemKeys() {
+  const keys = new Map<string, ItemKey>();
+  const visited = new WeakMap<object, ItemKey | null>();
 
-  if (Array.isArray(value)) {
-    const items: unknown[] = value;
-    const keys: string[] = [];
+  function intern(signature: string, height = 0, binary = false) {
+    const previous = keys.get(signature);
 
-    for (let index = 0; index < items.length; index += 1) {
-      keys[index] = uniqueKey(items[index], depth + 1);
+    if (previous) {
+      return previous;
     }
 
-    return `[${keys.join(",")}]`;
+    const key = { id: keys.size, height, binary };
+    keys.set(signature, key);
+
+    return key;
   }
 
-  if (isRecord(value)) {
-    const names = Object.keys(value);
-    names.sort();
+  function visit(value: DecodedBody["data"], depth = 0): ItemKey | null {
+    checkValidation(depth);
 
-    const keys = names.map(
-      (key) =>
-        `${JSON.stringify(key)}:${uniqueKey(ownValue(value, key), depth + 1)}`
+    if (value instanceof JsonNumber) {
+      return intern(String(value.integer() ?? value.value));
+    }
+
+    if (value instanceof Blob) {
+      return intern("binary", 0, true);
+    }
+
+    if (!isContainer(value)) {
+      return intern(isString(value) ? JSON.stringify(value) : String(value));
+    }
+
+    const previous = visited.get(value);
+
+    if (previous !== undefined) {
+      if (previous) {
+        checkValidation(depth + previous.height, 0);
+      }
+
+      return previous;
+    }
+
+    // A null entry is on the active path. A completed entry may be reused.
+    visited.set(value, null);
+    const array = Array.isArray(value);
+    const names = array ? [] : Object.keys(value);
+    names.sort();
+    const length = array ? value.length : names.length;
+    const fields: string[] = [];
+    let height = 0;
+    let binary = false;
+
+    for (let index = 0; index < length; index += 1) {
+      const name = names[index];
+      const child = visit(ownValue(value, name ?? String(index)), depth + 1);
+
+      if (!child) {
+        return null;
+      }
+
+      height = Math.max(height, child.height + 1);
+      binary ||= child.binary;
+      fields.push(
+        name === undefined
+          ? String(child.id)
+          : `${JSON.stringify(name)}:${child.id}`
+      );
+    }
+
+    const signature = fields.join(",");
+
+    const key = intern(
+      array ? `[${signature}]` : `{${signature}}`,
+      height,
+      binary
     );
 
-    return `{${keys.join(",")}}`;
+    visited.set(value, key);
+
+    return key;
   }
 
-  return isBigInt(value) ? String(value) : JSON.stringify(value);
+  return visit;
 }
 
 /** @public */
@@ -911,26 +971,33 @@ export function uniqueItems() {
     }
 
     const items: unknown[] = value;
-    const seen = new Set<string | null>();
+    const seen = new Set<number>();
+    const keyOf = itemKeys();
 
     for (let index = 0; index < items.length; index += 1) {
-      const item = items[index];
-      const key = item instanceof Blob ? null : uniqueKey(item);
+      const key = keyOf(items[index]);
 
-      if (seen.has(key)) {
-        context.issues.push({
-          code: "custom",
-          path: [index],
-          input: value,
-          message:
-            key === null
-              ? "Cannot compare binary items for uniqueness"
-              : "Duplicate array item",
-        });
-        break;
+      if (key && !seen.has(key.id)) {
+        seen.add(key.id);
+        continue;
       }
 
-      seen.add(key);
+      let message = "Duplicate array item";
+
+      if (!key) {
+        message = "Cannot compare cyclic items for uniqueness";
+      } else if (key.binary) {
+        message = "Cannot compare binary items for uniqueness";
+      }
+
+      context.issues.push({
+        code: "custom",
+        path: [index],
+        input: value,
+        message,
+      });
+
+      return items;
     }
 
     return items;

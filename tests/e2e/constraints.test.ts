@@ -1,13 +1,14 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 
 import * as Sta from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
+import { modelSchemas } from "../schema.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 
@@ -560,7 +561,66 @@ const cases: ConstraintCase[] = [
   },
 ];
 
+function sharedTree(leaf: Raw, reverse: boolean) {
+  let value = leaf;
+
+  for (let level = 0; level < 24; level += 1) {
+    const pair = [value, value];
+    value = reverse ? { z: pair, a: value } : { a: value, z: pair };
+  }
+
+  return value;
+}
+
 describe("generated request and response constraints", () => {
+  it("compares shared subtrees by value without expanding every path", async () => {
+    const { UniqueSchema } = await modelSchemas("3.2.1", {
+      Unique: { type: "array", uniqueItems: true },
+    });
+
+    assert.isDefined(UniqueSchema);
+
+    const leaf = { key: "x" };
+    const first = sharedTree(leaf, false);
+    const second = sharedTree({ key: "x" }, true);
+
+    for (const other of [first, second]) {
+      const result = UniqueSchema.safeParse([first, other]);
+      expect(result.error?.issues).toStrictEqual([
+        { code: "custom", path: [1], message: "Duplicate array item" },
+      ]);
+    }
+
+    leaf.key = "y";
+    const distinct = UniqueSchema.safeParse([first, second]);
+    assert.isTrue(distinct.success);
+    expect(
+      UniqueSchema.safeParse([
+        [1, 2],
+        [2, 1],
+      ]).success
+    ).toBeTruthy();
+    expect(UniqueSchema.safeParse([{}, []]).success).toBeTruthy();
+  });
+
+  it("reports a cycle at the item that cannot be compared", async () => {
+    const { UniqueSchema } = await modelSchemas("3.1.2", {
+      Unique: { uniqueItems: true },
+    });
+
+    assert.isDefined(UniqueSchema);
+    const cycle: object[] = [];
+    cycle.push(cycle);
+    const result = UniqueSchema.safeParse([{}, { cycle }]);
+    expect(result.error?.issues).toStrictEqual([
+      {
+        code: "custom",
+        path: [1],
+        message: "Cannot compare cyclic items for uniqueness",
+      },
+    ]);
+  });
+
   it("distinguishes an unsupported binary comparison from a JSON duplicate", async () => {
     const schemas = { Model: { uniqueItems: true } };
     const source = doc({ openapi: "3.1.1", components: { schemas } });
@@ -580,6 +640,18 @@ describe("generated request and response constraints", () => {
       },
     ]);
     expect(ModelSchema.safeParse([{}, files[0]]).success).toBeTruthy();
+    expect(
+      ModelSchema.safeParse([{ data: {} }, { data: files[0] }]).success
+    ).toBeTruthy();
+    expect(
+      ModelSchema.safeParse(files.map((data) => ({ data }))).error?.issues
+    ).toMatchObject([
+      {
+        code: "custom",
+        path: [1],
+        message: "Cannot compare binary items for uniqueness",
+      },
+    ]);
   });
 
   it.each(cases)(
