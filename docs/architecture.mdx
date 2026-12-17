@@ -36,6 +36,8 @@ The loader in `src/input/graph.ts` follows references within the configured [acc
 
 The `200` response of `getPet` contains a `$ref` to `#/components/schemas/Pet`. Other operations can refer to the same node. Keeping these links in a graph lets a model refer to itself without expanding it indefinitely. A cycle of aliases with no concrete target produces a [diagnostic](/troubleshooting#the-cli-reports-a-warning-or-error).
 
+During constraint analysis, the compiler caches the target of each alias along a chain of references. It stops at the first schema with keywords beside `$ref` so that those constraints still apply. The cache belongs to one graph and leaves the names of generated types intact.
+
 ### Normalisation
 
 At build time, Bun runs the macros in `src/assets.ts`. They extract syntax rules from the OpenAPI schemas and JSON Schema vocabularies in `vendor/`. These rules identify HTTP methods, parameter styles, and locations where a nested schema can occur.
@@ -89,6 +91,8 @@ For an enum, `src/compiler/literals.ts` first finds candidate values, then filte
 When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. A literal `if: true` or `if: false` selects a branch during translation. When the condition depends on the input, the compiler records names introduced by possible branches so a caller can supply them. Only the validator decides which properties were evaluated for `unevaluatedProperties`. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
 
 The runtime first combines compatible `int64` conversions from matching branches. If the result conflicts with a sibling constraint, `src/runtime/integer-choices.ts` tracks each branch's requirements by input path. It applies unconditional requirements first, then tries `anyOf` branches from the root down. For example, if the last item contradicts a choice for the whole array, changing an earlier item cannot resolve the conflict. The search can return directly to the enclosing choice.
+
+The first pass fixes ambiguous integers outside the safe range to `bigint`. If that fails, the search releases those preferences and tries again under the same work limit. Both passes use the original JSON tokens so that an earlier conversion to `number` cannot change the digits available to a later branch.
 
 The validator checks the resulting value against the entire intersection without further conversions. The search shares the [validation budget](/troubleshooting#validation-reaches-a-limit). Evaluated properties and array indices still come from all successful branches of the original input.
 

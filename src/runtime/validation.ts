@@ -1044,7 +1044,11 @@ export function unevaluatedProperties(
   });
 }
 
-type ProjectionMode = Set<number> | "share" | "wire";
+function integerConflicts() {
+  return { members: new Set<number>(), unsafe: false };
+}
+
+type ProjectionMode = ReturnType<typeof integerConflicts> | "share" | "wire";
 
 function projectedFields(value: DecodedBody["data"]) {
   if (hasEvaluation(value) || hasIndices(value)) {
@@ -1065,12 +1069,18 @@ function mergeInteger(
   }
 
   if (
-    mode instanceof Set &&
+    mode !== undefined &&
+    mode !== "wire" &&
     !(data instanceof JsonNumber && data.shared === integer)
   ) {
+    // Even a field with no numeric sibling can be lost if a conflict
+    // elsewhere forces us to discard the arm that converted this field.
+    mode.unsafe ||=
+      data instanceof JsonNumber && !Number.isSafeInteger(data.value);
+
     for (const [index, projection] of projections.entries()) {
       if (isNumber(projection)) {
-        mode.add(index);
+        mode.members.add(index);
       }
     }
   }
@@ -1289,7 +1299,7 @@ function integerBranch(
     }
 
     if (isNumber(projection)) {
-      branch.requireNumber(path);
+      branch.requireNumber(path, projection);
 
       return;
     }
@@ -1391,6 +1401,36 @@ function matchingProjections(
   });
 }
 
+function mergeAlternatives(
+  value: DecodedBody["data"],
+  projections: DecodedBody["data"][],
+  choices: z.ZodMiniType,
+  union: z.ZodMiniType
+) {
+  const conflicts = integerConflicts();
+  const merged = mergeData(value, projections, conflicts);
+
+  const mergedMatchesAnyBranch =
+    conflicts.members.size < projections.length ||
+    choices.safeParse(
+      projectionInput(merged, { mode: "check", original: value })
+    ).success;
+
+  if (mergedMatchesAnyBranch) {
+    return mergeEvaluations(merged, projections);
+  }
+
+  // The first match can round a wire integer that another arm can retain.
+  const alternative = conflicts.unsafe
+    ? compatibleProjection(value, [union])
+    : null;
+
+  return mergeEvaluations(
+    alternative?.data ?? mergeData(value, [projections[0]]),
+    projections
+  );
+}
+
 /** Combine int64 conversions from matching anyOf branches. @public */
 export function anyOfSchema(members: z.ZodMiniType[]) {
   if (
@@ -1412,7 +1452,7 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
     )
   );
 
-  return z.transform((value, context) => {
+  const union: z.ZodMiniType = z.transform((value, context) => {
     if (isInt64Probe(value)) {
       return JsonNumber.probeChoice(members, value);
     }
@@ -1461,21 +1501,10 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       return projectionGroup(value, projections, "anyOf");
     }
 
-    const conflicts = new Set<number>();
-    const merged = mergeData(value, projections, conflicts);
-
-    const mergedMatchesAnyBranch =
-      conflicts.size < projections.length ||
-      choices.safeParse(
-        projectionInput(merged, { mode: "check", original: value })
-      ).success;
-
-    if (mergedMatchesAnyBranch) {
-      return mergeEvaluations(merged, projections);
-    }
-
-    return mergeEvaluations(mergeData(value, [match.data]), projections);
+    return mergeAlternatives(value, projections, choices, union);
   });
+
+  return union;
 }
 
 const isScalar = (value: DecodedBody["data"]): value is Scalar =>
@@ -1812,12 +1841,12 @@ export function allOfSchema(...schemas: z.ZodMiniType[]) {
 
     const conflicts =
       schemas.length > 1 && validation.int64 && !isInt64Probe(value)
-        ? new Set<number>()
+        ? integerConflicts()
         : undefined;
 
     const merged = mergeData(value, projections, conflicts);
 
-    if (!conflicts || conflicts.size === 0) {
+    if (!conflicts || conflicts.members.size === 0) {
       return mergeEvaluations(merged, projections);
     }
 
@@ -1827,7 +1856,7 @@ export function allOfSchema(...schemas: z.ZodMiniType[]) {
     });
 
     const issues = schemas
-      .filter((_, index) => conflicts.has(index))
+      .filter((_, index) => conflicts.members.has(index))
       .flatMap(
         (schema) => schema.safeParse(candidate, jsonErrors).error?.issues ?? []
       );
@@ -1888,10 +1917,10 @@ export function sequenceBuffer(
       return whole;
     }
 
-    const conflicts = new Set<number>();
+    const conflicts = integerConflicts();
     const data = mergeData(values, [whole.data, projections], conflicts);
 
-    if (!conflicts.size) {
+    if (!conflicts.members.size) {
       return { success: true as const, data };
     }
 
