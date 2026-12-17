@@ -161,12 +161,14 @@ export async function checkSource(
   await writeFile(file, fixture.source);
 
   return await withCompiler(async () => {
-    const input = compilerOptions
-      ? { rootFiles: [file, ...extra], compilerOptions }
+    const config = compilerOptions
+      ? { rootFiles: [], compilerOptions }
       : await project(dirname(file));
 
+    const rootFiles = [...new Set([...config.rootFiles, file, ...extra])];
+
     const snapshot = await active().api.createSnapshot({
-      createPrograms: [input],
+      createPrograms: [{ ...config, rootFiles }],
     });
 
     try {

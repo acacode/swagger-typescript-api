@@ -95,6 +95,30 @@ describe("Abstract JSON kinds", () => {
     expect(analyse("string")).toMatchObject({ Alias: true });
   });
 
+  it("recognises only the dependency keywords in the 2020-12 vocabularies", async () => {
+    const dependencies = { a: ["b"], c: { required: ["d"] } };
+
+    const analyse = await evaluate({
+      Legacy: {
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        dependencies,
+      },
+      Names: { dependentRequired: { a: dependencies.a } },
+      Schemas: { dependentSchemas: { c: dependencies.c } },
+    });
+
+    expect(analyse("object")).toStrictEqual({
+      Legacy: true,
+      Names: null,
+      Schemas: null,
+    });
+    expect(analyse("string")).toStrictEqual({
+      Legacy: true,
+      Names: true,
+      Schemas: true,
+    });
+  });
+
   it("propagates decisive results through back edges in either visit order", async () => {
     const models = {
       None: { allOf: [ref("Alias"), false] },

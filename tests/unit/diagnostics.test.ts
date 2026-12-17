@@ -100,6 +100,23 @@ describe("TypeScript consumer diagnostics", () => {
     );
   });
 
+  it("checks the consumer and extra files outside the configured project roots", async () => {
+    const directory = await temporaryDirectory();
+    const file = join(directory, "consumer.ts");
+    const extra = join(directory, "extra.d.ts");
+    await writeFile(join(directory, "tsconfig.json"), '{"files":["main.ts"]}');
+    await writeFile(join(directory, "main.ts"), "export {};");
+    await writeFile(extra, "declare const fromExtra: string;");
+    await expect(
+      checkSource(
+        file,
+        "const /*TS2322*/x/*end*/: number = fromExtra;",
+        undefined,
+        [extra]
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
   it.each([
     "const /*TS2322*/x = 1",
     "const x/*end*/ = 1",

@@ -159,6 +159,8 @@ async function record(
         return [
           call(method, JSON.stringify({ headers })),
           call(method, "{headers: {}}", [2741, "headers"]),
+          // Even schema: {} uses StyledParameter for a required header.
+          // A null value cannot produce the required field.
           call(method, "{headers: {Value: null}}", [2322, "Value"]),
         ];
       })
