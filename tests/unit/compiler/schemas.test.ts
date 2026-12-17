@@ -1243,6 +1243,9 @@ components:
       Closed: { prefixItems: [{ const: "a" }], items: false },
       Impossible: { type: "array", items: false, minItems: 1 },
       ObjectConst: { const: { "field-name": [true, 2] } },
+      EmptyConst: { const: {} },
+      EmptyChoice: { enum: [{}, "ok"] },
+      NestedEmpty: { const: [{ data: {} }] },
       Dictionary: { additionalProperties: { type: "string" } },
       Keys: {
         type: "object",
@@ -1263,6 +1266,13 @@ components:
       type RejectType = Assert<["x","y"] extends api.Mixed ? false : true>;
       type RejectRest = Assert<["a",5] extends api.Closed ? false : true>;
       type RejectExtra = Assert<{ extra:1 } extends api.Empty ? false : true>;
+      type RejectScalar = Assert<number extends api.EmptyConst ? false : true>;
+      type RejectArray = Assert<[] extends api.EmptyConst ? false : true>;
+      type RejectKey = Assert<{ x:1 } extends api.EmptyConst ? false : true>;
+      type RejectOther = Assert<"bad" extends api.EmptyChoice ? false : true>;
+      type RejectNested = Assert<[{ data:true }] extends api.NestedEmpty ? false : true>;
+      const empties: api.EmptyChoice[] = [{}, "ok"];
+      const nested: api.NestedEmpty = [{ data: {} }];
       type Exact = Assert<Equal<keyof api.Keys, "one" | "two">>;
       type Impossible = Assert<Equal<api.Impossible, never>>;
       type Yes = Assert<Equal<api.Yes, unknown>>;
