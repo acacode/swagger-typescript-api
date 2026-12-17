@@ -4,6 +4,8 @@ import type { SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
 import type { JsonValue, Raw } from "../ir.ts";
 
+export const arrayIndex = /^(?:0|[1-9]\d*)$/u;
+
 export const isRecord = (value: JsonValue | undefined): value is Raw =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 

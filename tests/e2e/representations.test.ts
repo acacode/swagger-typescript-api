@@ -317,11 +317,19 @@ describe("Fetch representation types", () => {
     const schema = { type: "object", properties: { name: text } };
     const query = { schema, style: "deepObject", explode: true };
 
+    const closed = {
+      type: "object",
+      properties: { length: number },
+      additionalProperties: false,
+    };
+
     const source = document({
       "/form": send("form", { [form]: { schema } }),
       "/upload": send("upload", { "multipart/form-data": { schema } }),
       "/required": read("required", query),
       "/optional": read("optional", { ...query, required: false }),
+      "/closed": read("closed", { ...query, schema: closed }),
+      "/sized": send("sized", { [form]: { schema: closed } }),
     });
 
     const sent = await exercise(
@@ -339,6 +347,10 @@ describe("Fetch representation types", () => {
       const wrongName = {name: 1, id: "one"};
       const nested = {name: "Ada", id: {nested: true}};
       if (false) {
+        items.closed({query: {q: {length: 1}}});
+        items.sized({body: {}});
+        items.closed({query: {/*TS2322*/q/*end*/: other}});
+        items.sized({/*TS2559*/body/*end*/: other});
         items.required({query: {q: either}});
         items.required({query: {q: {name: "Ada", id: "one"}}});
         // A required expansion needs a defined field.
