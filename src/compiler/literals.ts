@@ -17,7 +17,11 @@ import {
 } from "./composition.ts";
 import { scalarPredicate } from "./constraints.ts";
 import type { TranslationContext } from "./containers.ts";
-import { checkSchemaDepth, constraintTarget } from "./limits.ts";
+import {
+  checkSchemaDepth,
+  constraintTarget,
+  schemaAliasCycle,
+} from "./limits.ts";
 import type { Member, LiteralInt64 } from "./types.ts";
 import { getString } from "./types.ts";
 
@@ -182,22 +186,18 @@ interface LiteralResult<T> {
   height: number;
 }
 
-// Share completed subgraphs within one analysis. A back edge depends on the
-// active path, so none of the nodes that traversed it can be reused elsewhere.
+// Both traversals stay on the same instance. A back edge would disappear
+// from alias analysis if we replaced the entire schema with its literals.
 function foldLiterals<T>(
   root: NodeRef,
-  cycle: T,
   expand: (node: NodeRef, visit: (child: NodeRef) => T) => T
 ): T {
   const active = new Set<string>();
   const complete = new Map<string, LiteralResult<T>>();
-  let cycles = 0;
 
   function visit(node: NodeRef, depth: number): LiteralResult<T> {
     if (active.has(node.id)) {
-      cycles += 1;
-
-      return { value: cycle, height: 0 };
+      throw schemaAliasCycle(node);
     }
 
     const previous = complete.get(node.id);
@@ -208,7 +208,6 @@ function foldLiterals<T>(
     }
 
     active.add(node.id);
-    const start = cycles;
     let height = 0;
 
     const value = expand(node, (child) => {
@@ -221,10 +220,7 @@ function foldLiterals<T>(
     active.delete(node.id);
 
     const result = { value, height };
-
-    if (start === cycles) {
-      complete.set(node.id, result);
-    }
+    complete.set(node.id, result);
 
     return result;
   }
@@ -333,32 +329,28 @@ function localPredicate(graph: Graph, schema: Raw): Predicate<JsonValue> {
 }
 
 function predicate(graph: Graph, root: NodeRef) {
-  return foldLiterals<Predicate<JsonValue>>(
-    root,
-    () => true,
-    (node, visit) => {
-      const check = schemaPredicate(
-        graph,
-        node,
-        (schema) => localPredicate(graph, schema),
-        (child) => visit(constraintTarget(graph, child))
-      );
+  return foldLiterals<Predicate<JsonValue>>(root, (node, visit) => {
+    const check = schemaPredicate(
+      graph,
+      node,
+      (schema) => localPredicate(graph, schema),
+      (child) => visit(constraintTarget(graph, child))
+    );
 
-      // Every call in one traversal tests the same candidate. Remember just
-      // that verdict so evaluating a shared predicate also takes linear work.
-      let last: JsonValue | undefined;
-      let result: boolean | null = null;
+    // Every call in one traversal tests the same candidate. Remember just
+    // that verdict so evaluating a shared predicate also takes linear work.
+    let last: JsonValue | undefined;
+    let result: boolean | null = null;
 
-      return (value) => {
-        if (!Object.is(last, value)) {
-          result = check(value);
-          last = value;
-        }
+    return (value) => {
+      if (!Object.is(last, value)) {
+        result = check(value);
+        last = value;
+      }
 
-        return result;
-      };
-    }
-  );
+      return result;
+    };
+  });
 }
 
 function checkInt64(node: NodeRef, value: number) {
@@ -376,10 +368,8 @@ export const finite = (
   node: NodeRef,
   int64 = false
 ): Member[] | undefined => {
-  const members = foldLiterals<Member[] | undefined>(
-    node,
-    undefined,
-    (current, visit) => candidates(graph, current, visit)
+  const members = foldLiterals<Member[] | undefined>(node, (current, visit) =>
+    candidates(graph, current, visit)
   );
 
   // Composite literals need the full object or array validator, including nested constraints.

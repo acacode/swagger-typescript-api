@@ -81,7 +81,16 @@ export function schemaPredicate<T extends JsonValue | undefined>(
     }
   }
 
-  if (schema["if"] !== undefined) {
+  const guard = schema["if"];
+
+  if (isBoolean(guard)) {
+    // As in translation, an unselected branch cannot introduce a dependency.
+    const selected = guard ? "then" : "else";
+
+    if (schema[selected] !== undefined) {
+      checks.push(visit(graph.child(node, selected)));
+    }
+  } else if (guard !== undefined) {
     const condition = visit(graph.child(node, "if"));
     const then = visit(graph.child(node, "then"));
     const otherwise = visit(graph.child(node, "else"));
