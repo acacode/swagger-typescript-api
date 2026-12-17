@@ -35,6 +35,89 @@ const guard = record({ a: integer });
 const content = { "application/json": { schema: ref("Row") } };
 
 describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
+  it("prefers a lossless wire representation across ambiguous groups", async () => {
+    const schemas = {
+      Single: { anyOf: left },
+      Open: {
+        anyOf: [
+          record({ a: exact, b: integer }),
+          record({ a: integer, b: exact, c: exact }),
+        ],
+      },
+      Pair: { allOf: [{ anyOf: left }, { anyOf: right }] },
+      Reversed: {
+        allOf: [{ anyOf: right.toReversed() }, { anyOf: left.toReversed() }],
+      },
+      Partial: {
+        allOf: [
+          { anyOf: [record({ a: exact }), true] },
+          {
+            anyOf: [
+              record({ a: integer, c: exact, d: integer }),
+              record({ b: exact, c: integer, d: exact }),
+            ],
+          },
+        ],
+      },
+    };
+
+    const paths = Object.fromEntries(
+      Object.keys(schemas).map((name) => {
+        const media = { "application/json": { schema: ref(name) } };
+
+        return [
+          `/rows/${name}`,
+          {
+            get: {
+              operationId: name.toLowerCase(),
+              tags: ["rows"],
+              responses: { 200: { description: "Row", content: media } },
+            },
+          },
+        ];
+      })
+    );
+
+    const source = doc({ openapi, components: { schemas }, paths });
+    const directory = await writeClient(await pets({ source }));
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { createClient } from "./index.ts";
+      let wire;
+      const { rows } = createClient({
+        baseUrl: "https://example.test",
+        fetch: async () => new Response(wire, { headers: { "content-type": "application/json" } }),
+      });
+      for (const method of [rows.single, rows.pair, rows.reversed]) {
+        const single = method === rows.single;
+        wire = '{"a":1,"b":9007199254740993,"c":3,"d":4,"e":5}';
+        const first = await method();
+        assert.deepEqual(first.body.data, {
+          a: 1, b: 9007199254740993n, c: 3, d: single ? 4 : 4n, e: 5,
+        });
+        wire = '{"a":-9.007199254740993e15,"b":2,"c":3,"d":4,"e":5}';
+        const second = await method();
+        assert.deepEqual(second.body.data, {
+          a: -9007199254740993n, b: 2, c: 3n, d: 4, e: single ? 5 : 5n,
+        });
+      }
+      wire = '{"a":1,"b":2,"c":9007199254740993}';
+      const open = await rows.open();
+      assert.deepEqual(open.body.data, { a: 1n, b: 2, c: 9007199254740993n });
+      wire = '{"a":9007199254740993,"b":9007199254740995,"c":3,"d":4}';
+      const partial = await rows.partial();
+      assert.deepEqual(partial.body.data, {
+        a: 9007199254740993n, b: 9007199254740995n, c: 3, d: 4n,
+      });
+    `
+    );
+
+    expect(stdout).toBe("");
+  });
+
   it("keeps exact wire values when both choices must change together", async () => {
     const schemas = {
       Left: { anyOf: left },

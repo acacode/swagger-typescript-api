@@ -37,6 +37,8 @@ For an `int64` ID and an `int32` count, the Fetch client preserves both values.
 
 When several `anyOf` groups apply, the client chooses integer types that satisfy all the groups together. Suppose one group requires exactly one of `id` and `count` to use `int64` and the other to use `int32`. A second group requires an `int64` ID and allows either format for the count. The only compatible result for `{"id":42,"count":2}` is `{ id: 42n, count: 2 }`.
 
+When decoding JSON, the client first tries to keep every integer outside the safe range in an available `bigint` field. If no combination can do that, the client falls back to the schema's permitted representations. A value decoded as a `number` can still round. To guarantee an exact ID, declare it as an `int64` integer in every alternative.
+
 If you have the ID as text, use `BigInt("9007199254740993")` directly. Converting it to `number` first loses precision. If the API itself sends a quoted ID, declare it as `type: string`. A quoted value fails integer validation.
 
 The generated client handles [JSON serialisation and parsing](/requests#send-large-integers-and-dates). With `--no-client`, your own JSON code must preserve the digits. Plain `JSON.stringify` throws on `bigint`, and plain `JSON.parse` can round large integers.
