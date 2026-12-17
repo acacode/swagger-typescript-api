@@ -1086,7 +1086,7 @@ components:
       // The name is required for object values.
       const /*TS2322*/missing/*end*/: api.Mixed = {};
       // An array's length cannot bypass its item constraints.
-      const bypass: api.Sized = [/*TS2322*/"x"/*end*/];
+      const /*TS2322*/bypass/*end*/: api.Sized = ["x"];
       // An explicit object constraint excludes primitives.
       const /*TS2322*/excluded/*end*/: api.NamedObject = 1;
       type Name = Assert<Equal<api.NamedObject["name"], string>>;
@@ -1136,6 +1136,45 @@ components:
       const badList: api.Mixed = [/*TS2322*/"bad"/*end*/];
       // Objects must have a numeric x.
       const badObject: api.Mixed = { /*TS2322*/x/*end*/: "bad" };
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("allows disjoint object variables for open models with only optional fields", async () => {
+    const properties = { x: { type: "string" } };
+    const open = { type: "object", properties };
+
+    const result = await contracts({
+      Open: open,
+      Implicit: { properties },
+      Nested: { type: "array", items: ref("Open") },
+      Closed: { ...open, additionalProperties: false },
+      Mixed: { ...open, type: ["object", "array"], items: { type: "number" } },
+      Sized: { type: "object", properties: { length: { type: "number" } } },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      interface Other { y: number }
+      interface Extended extends api.Open { y: number }
+      declare const other: Other;
+      const open: api.Open = other;
+      const implicit: api.Implicit = other;
+      const extended: Extended = other;
+      const values: api.Nested = [other, { x: "hello" }, {}];
+      const array: api.Mixed = [1, 2];
+      type Keys = Assert<Equal<Extract<keyof api.Open, string>, "x">>;
+      type NoExtra = Assert<Other extends api.Closed ? false : true>;
+      type NoArray = Assert<[] extends api.Open ? false : true>;
+      type NoReadonly = Assert<readonly string[] extends api.Sized ? false : true>;
+      type NoPrimitive = Assert<string extends api.Sized ? false : true>;
+      type NoBypass = Assert<string[] extends api.Mixed ? false : true>;
+      type WrongField = Assert<{ x: number } extends api.Open ? false : true>;
+      // Keep excess-property checks on fresh object literals.
+      const typo: api.Open = { /*TS2353*/xx/*end*/: "bad" };
     `
     );
 

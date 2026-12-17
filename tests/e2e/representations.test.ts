@@ -313,6 +313,55 @@ describe("Fetch representation types", () => {
     ]);
   });
 
+  it("preserves open optional fields across form and query projections", async () => {
+    const schema = { type: "object", properties: { name: text } };
+    const query = { schema, style: "deepObject", explode: true };
+
+    const source = document({
+      "/form": send("form", { [form]: { schema } }),
+      "/upload": send("upload", { "multipart/form-data": { schema } }),
+      "/required": read("required", query),
+      "/optional": read("optional", { ...query, required: false }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      interface Other { id: string }
+      const other: Other = { id: "one" };
+      await items.form({body: other});
+      await items.upload({body: other});
+      await items.required({query: {q: other}});
+      await items.optional({query: {q: other}});
+      declare const possible: { id?: string };
+      declare const either: { id: string } | { code: number };
+      const absent = {id: undefined};
+      const wrongName = {name: 1, id: "one"};
+      const nested = {name: "Ada", id: {nested: true}};
+      if (false) {
+        items.required({query: {q: either}});
+        items.required({query: {q: {name: "Ada", id: "one"}}});
+        // A required expansion needs a defined field.
+        items.required({query: {/*TS2322*/q/*end*/: {}}});
+        items.required({query: {/*TS2322*/q/*end*/: absent}});
+        items.required({query: {/*TS2375*/q/*end*/: possible}});
+        // An extra field must still be encodable by deepObject.
+        items.required({query: {q: {/*TS2322*/id/*end*/: {nested: true}}}});
+        items.required({query: {/*TS2322*/q/*end*/: nested}});
+        // A supplied field cannot change the declared type of name.
+        items.required({query: {/*TS2322*/q/*end*/: wrongName}});
+      }
+    `
+    );
+
+    const uploaded = await sent[1]?.formData();
+    await expect(sent[0]?.text()).resolves.toBe("id=one");
+    expect(uploaded?.get("id")).toBe("one");
+    expect(
+      sent.slice(2).map((request) => new URL(request.url).search)
+    ).toStrictEqual(["?q%5Bid%5D=one", "?q%5Bid%5D=one"]);
+  });
+
   it("checks the fields supplied for each required dictionary independently", async () => {
     const schema = { type: "object", additionalProperties: number };
 
