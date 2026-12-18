@@ -39,6 +39,19 @@ export interface Graph {
 
 export type Report = (diagnostic: Diagnostic) => void;
 
+// A plugin or an accessor can throw a value whose message or string
+// conversion also throws. Keep that secondary error out of the public API.
+export function errorMessage(cause: unknown, fallback?: string) {
+  try {
+    const message =
+      cause instanceof Error ? cause.message : (fallback ?? cause);
+
+    return String(message);
+  } catch {
+    return fallback ?? "Unknown error";
+  }
+}
+
 export class GenerationError extends Error {
   readonly code: string;
   readonly source: SourceLocation | undefined;

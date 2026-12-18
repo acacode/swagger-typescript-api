@@ -74,7 +74,20 @@ const invalidSource =
 
 const generation = z.strictObject(
   {
-    source: sourceSchema,
+    source: z.preprocess((value, ctx) => {
+      // Check ownership before parsing, without re-reading input.source.
+      if (
+        z.util.isObject(value) &&
+        !Object.hasOwn(value, "value") &&
+        value["kind"] === "document"
+      ) {
+        ctx.addIssue(invalidSource);
+
+        return z.NEVER;
+      }
+
+      return value;
+    }, sourceSchema),
     client: z.boolean("Expected a boolean for client").default(true),
     references: z
       .enum(
@@ -89,18 +102,35 @@ const generation = z.strictObject(
 
 const locations = z.array(z.string().min(1)).optional();
 
-export const accessSchema = z.strictObject({
-  roots: locations,
-  origins: locations,
-  signal: z.instanceof(AbortSignal).optional(),
-  headers: z
-    .union([
-      z.instanceof(Headers),
-      entriesOf(z.string()),
-      z.array(z.tuple([z.string(), z.string()])),
-    ])
-    .optional(),
-});
+const headers = z
+  .union([
+    z.instanceof(Headers),
+    entriesOf(z.string()),
+    z.array(z.tuple([z.string(), z.string()])),
+  ])
+  .transform((value, ctx) => {
+    try {
+      return new Headers(value);
+    } catch {
+      ctx.addIssue("Invalid source headers");
+
+      return z.NEVER;
+    }
+  });
+
+export const accessSchema = z
+  .strictObject({
+    roots: locations,
+    origins: locations,
+    signal: z.instanceof(AbortSignal).optional(),
+    headers: headers.optional(),
+  })
+  .transform((access): SourceAccess => ({
+    ...(access.roots && { roots: access.roots }),
+    ...(access.origins && { origins: access.origins }),
+    ...(access.signal && { signal: access.signal }),
+    ...(access.headers && { headers: access.headers }),
+  }));
 
 export const writeSchema = z.strictObject({
   directory: filePath,
@@ -137,7 +167,15 @@ function invalidOption(issue: z.core.$ZodIssue) {
   return issue.message;
 }
 
-export function options(input: GenerateOptions, access: SourceAccess): Options {
+interface ValidatedOptions {
+  config: Options;
+  access: SourceAccess;
+}
+
+export function options(
+  input: GenerateOptions,
+  access: SourceAccess
+): ValidatedOptions {
   const parsed = generation.safeParse(input);
 
   if (!parsed.success) {
@@ -152,13 +190,6 @@ export function options(input: GenerateOptions, access: SourceAccess): Options {
       "INVALID_OPTION",
       issue ? invalidOption(issue) : "Invalid generation options"
     );
-  }
-
-  if (
-    parsed.data.source.kind === "document" &&
-    !Object.hasOwn(input.source, "value")
-  ) {
-    throw new GenerationError("INVALID_OPTION", invalidSource);
   }
 
   const checked = accessSchema.safeParse(access);
@@ -183,5 +214,5 @@ export function options(input: GenerateOptions, access: SourceAccess): Options {
     throw new GenerationError("INVALID_OPTION", message);
   }
 
-  return parsed.data;
+  return { config: parsed.data, access: checked.data };
 }

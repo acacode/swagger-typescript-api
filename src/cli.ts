@@ -11,6 +11,7 @@ import * as z from "zod";
 import { accessSchema, filePath, referenceModes } from "./api/options.ts";
 import { packageVersion } from "./assets.ts" with { type: "macro" };
 import * as Sta from "./index.ts";
+import { errorMessage } from "./ir.ts";
 
 const version = packageVersion();
 
@@ -54,9 +55,7 @@ const command = defineCommand({
 
 // Validate only what the CLI reads before command-line overrides take effect.
 const configSchema = z.looseObject({
-  access: z
-    .custom<Sta.SourceAccess>((value) => accessSchema.safeParse(value).success)
-    .exactOptional(),
+  access: accessSchema.exactOptional(),
   output: z.looseObject({}).exactOptional(),
 });
 
@@ -69,10 +68,11 @@ const configPath = (cwd: string, path: string) =>
   filePath.safeParse(path).success ? resolve(cwd, path) : path;
 
 async function readJsonConfig(file: string) {
-  const text = await readFile(file, "utf-8");
+  const bytes = await readFile(file);
   let value: unknown;
 
   try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     value = JSON.parse(text);
   } catch (error) {
     throw new SyntaxError(`Invalid JSON in ${file}`, { cause: error });
@@ -259,7 +259,7 @@ async function run() {
   try {
     await main(process.argv.slice(2));
   } catch (error) {
-    console.error(error instanceof Error ? error.message : "Generation failed");
+    console.error(errorMessage(error, "Generation failed"));
     process.exitCode = 1;
   }
 }

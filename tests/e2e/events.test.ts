@@ -466,6 +466,32 @@ describe("Generated event streams (#1819)", () => {
     expect(stream.locked).toBeFalsy();
   });
 
+  it("bounds OpenAPI 3.1 events by UTF-8 bytes and releases an oversized record", async () => {
+    const encoder = new TextEncoder();
+    const cancel = vi.fn<() => void>();
+    const exact = `data: ok\n:${"😀".repeat((1024 * 1024 - 12) / 4)}`;
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(`${exact}\n\n`));
+        controller.enqueue(encoder.encode(`${exact}x\n`));
+        controller.enqueue(encoder.encode("\n"));
+      },
+      cancel,
+    });
+
+    const result = await events(stream, { schema: { type: "string" } });
+    const iterator = result[Symbol.asyncIterator]();
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { data: "ok" },
+    });
+    await expect(iterator.next()).rejects.toThrow(
+      "Response record exceeds its size limit"
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBeFalsy();
+  });
+
   it("cancels an unread stream before the first event", async () => {
     const { stream, cancel } = openStream("");
     const controller = new AbortController();
@@ -476,6 +502,26 @@ describe("Generated event streams (#1819)", () => {
     await expect(result[Symbol.asyncIterator]().next()).rejects.toBe(
       controller.signal.reason
     );
+  });
+
+  it("releases a buffered response after a successful call with a signal", async () => {
+    const controller = new AbortController();
+
+    const response = new Response("ready", {
+      headers: { "content-type": "application/text" },
+    });
+
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response);
+
+    await expect(
+      send(textMedia, fetch, controller.signal)
+    ).resolves.toStrictEqual({
+      kind: "decoded",
+      contentType: "application/text",
+      data: "ready",
+    });
+    expect(response.bodyUsed).toBeTruthy();
+    expect(response.body?.locked).toBeFalsy();
   });
 
   it("keeps wildcard responses as ordinary text", async () => {

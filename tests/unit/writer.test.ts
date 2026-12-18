@@ -38,6 +38,25 @@ async function interrupt(
   syncBuiltinESMExports();
 }
 
+function afterInstall(file: string, change: () => Promise<void>) {
+  const { rename } = fs;
+
+  const move = vi.spyOn(fs, "rename").mockImplementation(async (from, to) => {
+    await rename(from, to);
+
+    if (to === file) {
+      await change();
+    }
+  });
+
+  syncBuiltinESMExports();
+
+  return () => {
+    move.mockRestore();
+    syncBuiltinESMExports();
+  };
+}
+
 describe("generated files", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -79,6 +98,117 @@ describe("generated files", () => {
     await expect(fs.readFile(join(directory, path), "utf-8")).resolves.toBe(
       content
     );
+  });
+
+  it("refuses malformed manifest bytes instead of treating them as a literal replacement character", async () => {
+    const directory = await temporaryDirectory();
+    const file = "note\uFFFD.ts";
+    const manifest = join(directory, ".sta-manifest.json");
+    await Sta.write(output({ [file]: "original" }), { directory });
+    const original = await fs.readFile(manifest);
+    const offset = original.indexOf("\uFFFD");
+    expect(offset).toBeGreaterThan(0);
+
+    const damaged = Buffer.concat([
+      original.subarray(0, offset),
+      Buffer.of(0xff),
+      original.subarray(offset + 3),
+    ]);
+
+    await fs.writeFile(manifest, damaged);
+    await expect(
+      Sta.write(output({}), { directory, clean: true })
+    ).rejects.toThrow("Invalid ownership manifest");
+    await expect(fs.readFile(join(directory, file), "utf-8")).resolves.toBe(
+      "original"
+    );
+    await expect(fs.readFile(manifest)).resolves.toStrictEqual(damaged);
+  });
+
+  it.each([
+    ["replace", { "item.ts": "old" }, { "item.ts": "new" }],
+    ["create", {}, { "item.ts": "new" }],
+    ["prune", { "item.ts": "old" }, {}],
+    ["rename", { "item.ts": "old" }, { "Item.ts": "new" }],
+  ] as const)(
+    "preserves a file changed during publication before %s",
+    async (_, previous, incoming) => {
+      const directory = await temporaryDirectory();
+      const options = { directory, clean: true };
+      const path = join(directory, "item.ts");
+      await Sta.write(output(previous), options);
+      const replacement = join(directory, "manual");
+      await fs.writeFile(replacement, "edited");
+
+      const restore = afterInstall(join(directory, "first.ts"), async () => {
+        await fs.rename(replacement, path);
+      });
+
+      const next = output({ "first.ts": "done", ...incoming });
+      await expect(Sta.write(next, options)).rejects.toMatchObject({
+        name: "WriteError",
+        report: { written: ["first.ts"], removed: [] },
+      });
+      restore();
+      await expect(fs.readFile(path, "utf-8")).resolves.toBe("edited");
+
+      await expect(Sta.write(output({}), options)).resolves.toStrictEqual({
+        written: [],
+        removed: ["first.ts"],
+      });
+      await expect(fs.readFile(path, "utf-8")).resolves.toBe("edited");
+    }
+  );
+
+  it("preserves an in-place edit even when the file size and timestamp are restored", async () => {
+    const directory = await temporaryDirectory();
+    const path = join(directory, "item.ts");
+    const time = new Date("2000-01-01T00:00:00.000Z");
+    await Sta.write(output({ "item.ts": "previous" }), { directory });
+    await fs.utimes(path, time, time);
+
+    afterInstall(join(directory, "first.ts"), async () => {
+      await fs.writeFile(path, "personal");
+      await fs.utimes(path, time, time);
+    });
+
+    const files = output({ "first.ts": "ok", "item.ts": "next" });
+    await expect(Sta.write(files, { directory })).rejects.toMatchObject({
+      name: "WriteError",
+      report: { written: ["first.ts"], removed: [] },
+    });
+    await expect(fs.readFile(path, "utf-8")).resolves.toBe("personal");
+  });
+
+  it("does not commit over a manifest replaced during publication", async () => {
+    const directory = await temporaryDirectory();
+    const manifest = join(directory, ".sta-manifest.json");
+    const replacement = join(directory, "manual");
+    await fs.writeFile(replacement, "manual");
+    afterInstall(join(directory, "item.ts"), async () => {
+      await fs.rename(replacement, manifest);
+    });
+    await expect(
+      Sta.write(output({ "item.ts": "new" }), { directory })
+    ).rejects.toMatchObject({
+      name: "WriteError",
+      report: { written: ["item.ts"], removed: [] },
+    });
+    await expect(fs.readFile(manifest, "utf-8")).resolves.toBe("manual");
+  });
+
+  it("rechecks the parent directory before installing a new nested file", async () => {
+    const directory = await temporaryDirectory();
+    const other = await temporaryDirectory();
+    afterInstall(join(directory, "first.ts"), async () => {
+      await fs.symlink(other, join(directory, "nested"), "dir");
+    });
+    const files = output({ "first.ts": "ok", "nested/api/index.ts": "new" });
+    await expect(Sta.write(files, { directory })).rejects.toMatchObject({
+      name: "WriteError",
+      report: { written: ["first.ts"], removed: [] },
+    });
+    await expect(fs.readdir(other)).resolves.toStrictEqual([]);
   });
 
   it.each(["files", "pending"])(

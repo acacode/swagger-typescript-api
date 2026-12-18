@@ -9,11 +9,13 @@ import type { JsonValue } from "../../../src/ir.ts";
 
 export const read = async (
   input: GenerateOptions,
-  access: SourceAccess = {}
+  sourceAccess: SourceAccess = {}
 ) => {
   const diagnostics: Diagnostic[] = [];
 
-  const model = await readApi(options(input, access), access, (issue) => {
+  const { config, access } = options(input, sourceAccess);
+
+  const model = await readApi(config, access, (issue) => {
     diagnostics.push(issue);
   });
 

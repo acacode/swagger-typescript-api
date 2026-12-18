@@ -46,11 +46,31 @@ const addressOf = (input: string, base?: URL): URL => {
   return url;
 };
 
-const entryUrl = async (source: Source): Promise<URL> => {
+async function entryResource(source: Source) {
   if (source.kind === "document") {
-    return source.baseUri === undefined
-      ? new URL("memory:/openapi")
-      : addressOf(source.baseUri);
+    const url =
+      source.baseUri === undefined
+        ? new URL("memory:/openapi")
+        : addressOf(source.baseUri);
+
+    const location = locationOf(url);
+
+    const schema =
+      source.baseUri === undefined
+        ? jsonDocument
+        : documentAt(location, "snapshot");
+
+    const parsed = schema.safeParse(source.value);
+
+    if (!parsed.success) {
+      throw new GenerationError(
+        "INPUT_SHAPE",
+        "Expected a JSON-compatible document.",
+        location
+      );
+    }
+
+    return { url, value: parsed.data };
   }
 
   if (source.kind === "url") {
@@ -63,11 +83,11 @@ const entryUrl = async (source: Source): Promise<URL> => {
       );
     }
 
-    return url;
+    return { url };
   }
 
   try {
-    return pathToFileURL(await realpath(source.path));
+    return { url: pathToFileURL(await realpath(source.path)) };
   } catch {
     throw new GenerationError(
       "INPUT_READ",
@@ -75,7 +95,7 @@ const entryUrl = async (source: Source): Promise<URL> => {
       locationOf(pathToFileURL(source.path))
     );
   }
-};
+}
 
 const yamlOptions = { logLevel: "error", maxAliasCount: 100 } as const;
 
@@ -173,7 +193,9 @@ export const openResources = async (
 ) => {
   const { signal } = access;
   checkSignal(signal);
-  const entry = await entryUrl(source);
+
+  const { url: entry, value: input } = await entryResource(source);
+
   const documents = new Map<string, NodeRef>();
   const origins = new Set<string>([entry.origin]);
   const directories: string[] = [];
@@ -305,6 +327,14 @@ export const openResources = async (
     let url = initial;
     const visited = new Set<string>();
 
+    function rememberRedirects(document: NodeRef) {
+      for (const alias of visited) {
+        documents.set(alias, document);
+      }
+
+      return document;
+    }
+
     for (;;) {
       if (
         !remote(url) ||
@@ -318,18 +348,18 @@ export const openResources = async (
         );
       }
 
-      const cached = documents.get(url.href);
-
-      if (cached) {
-        return cached;
-      }
-
       if (visited.has(url.href) || visited.size > maxRedirects) {
         throw new GenerationError(
           "INPUT_REDIRECT",
           "Redirect loop or too many redirects.",
           from
         );
+      }
+
+      const cached = documents.get(url.href);
+
+      if (cached) {
+        return rememberRedirects(cached);
       }
 
       visited.add(url.href);
@@ -342,13 +372,7 @@ export const openResources = async (
       });
 
       if (response.ok && response.body) {
-        const document = await readBody(response.body, url);
-
-        for (const alias of visited) {
-          documents.set(alias, document);
-        }
-
-        return document;
+        return rememberRedirects(await readBody(response.body, url));
       }
 
       await response.body?.cancel();
@@ -410,28 +434,10 @@ export const openResources = async (
     }
   };
 
-  let root: NodeRef;
-
-  if (source.kind === "document") {
-    const schema =
-      source.baseUri === undefined
-        ? jsonDocument
-        : documentAt(locationOf(entry));
-
-    const parsed = schema.safeParse(source.value);
-
-    if (!parsed.success) {
-      throw new GenerationError(
-        "INPUT_SHAPE",
-        "Expected a JSON-compatible document.",
-        locationOf(entry)
-      );
-    }
-
-    root = remember(entry, parsed.data);
-  } else {
-    root = await read(entry, locationOf(entry));
-  }
+  const root =
+    input === undefined
+      ? await read(entry, locationOf(entry))
+      : remember(entry, input);
 
   const lookup = async (node: NodeRef, address: string) => {
     checkSignal(signal);

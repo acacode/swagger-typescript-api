@@ -133,6 +133,111 @@ describe("document references", () => {
     await expect(read(input)).rejects.toMatchObject({ code: "INPUT_SHAPE" });
   });
 
+  it("uses the validated value of each getter throughout reference resolution", async () => {
+    let reads = 0;
+
+    const shared = {
+      get allOf() {
+        reads += 1;
+
+        return [
+          { $ref: reads === 1 ? "#/components/schemas/Value" : "#/missing" },
+        ];
+      },
+    };
+
+    const schemas = {
+      Value: { type: "string" },
+      First: shared,
+      Second: shared,
+    };
+
+    const { graph } = await read(
+      document({ openapi: "3.1.0", components: { schemas } })
+    );
+
+    expect(
+      graph.resolve(graph.root, "#/components/schemas/Value").value
+    ).toStrictEqual(schemas.Value);
+    expect(reads).toBe(1);
+  });
+
+  it("reads a schema named constructor only once even when the map is shared", async () => {
+    let reads = 0;
+
+    const schemas = {
+      get constructor() {
+        reads += 1;
+
+        return { const: reads };
+      },
+    };
+
+    const result = await read(
+      document({ openapi: "3.1.0", components: { schemas }, "x-copy": schemas })
+    );
+
+    expect(result.schemas.get("constructor")?.value).toStrictEqual({
+      const: 1,
+    });
+    expect(reads).toBe(1);
+  });
+
+  it("isolates each in-memory generation before its first asynchronous read", async () => {
+    const shared = { type: "integer" };
+    const members = [shared];
+
+    const input = document({
+      openapi: "3.1.0",
+      components: { schemas: { A: { allOf: members }, ["__proto__"]: shared } },
+    });
+
+    const first = read(input);
+    shared.type = "string";
+    members.push({ type: "string" });
+    const second = read(input);
+
+    const { graph } = await first;
+    const schemas = graph.child(graph.root, "components", "schemas");
+    expect(graph.child(schemas, "A", "allOf").value).toStrictEqual([
+      { type: "integer" },
+    ]);
+    expect(graph.child(schemas, "A", "allOf", 0).value).toBe(
+      graph.child(schemas, "__proto__").value
+    );
+    const updated = await second;
+    expect(updated.schemas.get("A")?.value).toStrictEqual({ allOf: members });
+  });
+
+  it("captures the array length before reading any of its entries", async () => {
+    const values = [0];
+
+    Object.defineProperty(values, 0, {
+      get() {
+        values.push(2);
+
+        return 1;
+      },
+    });
+
+    const { graph } = await read(
+      document({ openapi: "3.1.0", "x-values": values })
+    );
+
+    expect(graph.child(graph.root, "x-values").value).toStrictEqual([1]);
+    expect(values).toHaveLength(2);
+  });
+
+  it("does not fill holes in a document array with inherited values", async () => {
+    const values: number[] = [];
+    values.length = 1;
+    Object.setPrototypeOf(values, [42]);
+
+    await expect(
+      read(document({ openapi: "3.1.0", "x-values": values }))
+    ).rejects.toMatchObject({ code: "INPUT_SHAPE" });
+  });
+
   it("rejects cyclic and non-JSON document values at the input boundary", async () => {
     const cyclic = { openapi: "3.1.0" };
     Object.assign(cyclic, { parent: cyclic });

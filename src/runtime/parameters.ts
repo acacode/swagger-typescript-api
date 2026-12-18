@@ -554,9 +554,10 @@ export async function awaitHook<T>(
 
   try {
     // oxlint-disable-next-line promise/avoid-new -- AbortSignal only exposes cancellation as an event.
-    const result = await new Promise<T | undefined>((resolve, reject) => {
+    const result = await new Promise<T>((resolve, reject) => {
       abort = () => {
-        resolve(undefined);
+        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- AbortSignal preserves any caller-supplied reason.
+        reject(signal.reason);
       };
 
       if (signal.aborted) {
