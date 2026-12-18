@@ -51,7 +51,7 @@
   "dependencies": {
     "citty": "^0.2.2",
     "oxfmt": "0.83.0",
-    "typescript": "7.1.1-rc",
+    "typescript": "7.1.2",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
