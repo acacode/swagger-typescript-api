@@ -59,7 +59,8 @@ const capture = async (
 
 const download = async (
   response: Response,
-  changes: Partial<OperationDescriptor> = {}
+  changes: Partial<OperationDescriptor> = {},
+  signal?: AbortSignal
 ) =>
   await request<
     HttpCase<
@@ -79,7 +80,8 @@ const download = async (
       ],
       ...changes,
     },
-    {}
+    {},
+    signal ? { signal } : undefined
   );
 
 const whole: OperationDescriptor = {
@@ -1184,6 +1186,114 @@ describe("Fetch client", () => {
     await expect(reply).rejects.toThrow(/stop waiting/u);
   });
 
+  it("interrupts a pending custom fetch and discards its late response", async () => {
+    const transport = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<undefined>();
+    const controller = new AbortController();
+    const cause = new Error("stop waiting for headers");
+    const cancel = vi.fn<() => void>();
+    const stream = new ReadableStream<Uint8Array>({ cancel });
+
+    const fetch = usingFetch(async () => {
+      started.resolve(undefined);
+
+      return await transport.promise;
+    });
+
+    const pending = request(
+      { fetch },
+      operation,
+      {},
+      { signal: controller.signal }
+    );
+
+    await started.promise;
+    controller.abort(cause);
+
+    try {
+      await expect(Promise.race([pending, nextTurn()])).rejects.toBe(cause);
+    } finally {
+      transport.resolve(new Response(stream));
+    }
+
+    await nextTurn();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBeFalsy();
+  });
+
+  it.each([
+    ["application/json", { type: "application/json" }],
+    ["application/pdf", { type: "application/pdf", binary: true }],
+    ["text/plain", { type: "text/plain" }],
+    ["text/csv", { type: "text/plain" }],
+    [
+      "application/x-www-form-urlencoded",
+      { type: "application/x-www-form-urlencoded", urlEncoded: { fields: {} } },
+    ],
+    [
+      "multipart/form-data; boundary=b",
+      {
+        type: "multipart/form-data",
+        form: { parse: parseMultipartStream, fields: {} },
+      },
+    ],
+    ["multipart/form-data; boundary=b", { type: "multipart/form-data" }],
+  ] as const)(
+    "aborts a pending buffered %s body and unlocks its stream (%#)",
+    async (type, media) => {
+      const started = Promise.withResolvers<undefined>();
+      const controller = new AbortController();
+      const cause = new Error("stop reading");
+
+      const cancel = vi.fn<() => void>(() => {
+        throw new Error("cleanup failed");
+      });
+
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull() {
+            started.resolve(undefined);
+          },
+          cancel,
+        },
+        { highWaterMark: 0 }
+      );
+
+      const response = new Response(stream, {
+        headers: { "content-type": type },
+      });
+
+      const responses = [{ status: "200", media: [media] }];
+
+      const pending = request(
+        { fetch: usingFetch(() => response) },
+        { ...operation, responses },
+        {},
+        { signal: controller.signal }
+      );
+
+      await started.promise;
+      controller.abort(cause);
+      await expect(Promise.race([pending, nextTurn()])).rejects.toBe(cause);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(stream.locked).toBeFalsy();
+    }
+  );
+
+  it("does not turn an already consumed response into an empty download when a signal is present", async () => {
+    const response = new Response("file bytes", {
+      headers: { "content-type": "application/pdf" },
+    });
+
+    const reader = response.body?.getReader();
+    await reader?.read();
+    reader?.releaseLock();
+    expect(response.bodyUsed).toBeTruthy();
+    const { signal } = new AbortController();
+
+    await expect(download(response, {}, signal)).rejects.toThrow(TypeError);
+  });
+
   it("returns binary responses as blobs", async () => {
     const reply = await download(
       new Response("file bytes", {
@@ -1205,9 +1315,14 @@ describe("Fetch client", () => {
     await expect(reply.body.data.text()).resolves.toBe("file bytes");
   });
 
-  it.each(["typed", "schema-free"])(
-    "propagates the original read failure for a %s multipart response",
-    async (mode) => {
+  it.each([
+    ["typed", false],
+    ["schema-free", false],
+    ["typed", true],
+    ["schema-free", true],
+  ] as const)(
+    "propagates the original read failure for a %s multipart response (signal: %s)",
+    async (mode, withSignal) => {
       const cause = new TypeError("Connection lost");
 
       const stream = new ReadableStream<Uint8Array>({
@@ -1226,10 +1341,12 @@ describe("Fetch client", () => {
       const type = "multipart/form-data";
       const form = { parse: parseMultipartStream, fields: {} };
       const media = mode === "typed" ? [{ type, form }] : [{ type }];
+      const signal = withSignal ? new AbortController().signal : undefined;
 
       await expect(
-        download(response, { responses: [{ status: "200", media }] })
+        download(response, { responses: [{ status: "200", media }] }, signal)
       ).rejects.toBe(cause);
+      expect(stream.locked).toBeFalsy();
     }
   );
 

@@ -10,7 +10,7 @@ import {
   pathBindingError,
 } from "../dialects/parameters.ts";
 import type { Dialect } from "../dialects/positions.ts";
-import { GenerationError } from "../ir.ts";
+import { errorMessage, GenerationError } from "../ir.ts";
 import type { ApiModel, Operation, Parameter } from "../ir.ts";
 import { parameterEncoding } from "../runtime/representations.ts";
 import type {
@@ -22,6 +22,50 @@ import type {
 } from "./contracts.ts";
 import { checkFiles, generatedFiles } from "./paths.ts";
 
+type Hook = Exclude<keyof Plugin, "name">;
+
+type HookResult = ReturnType<NonNullable<Plugin[Hook]>>;
+
+const thenMethod = z.function({ input: [z.function(), z.function()] });
+const ignore = () => null;
+
+export function synchronous<T extends HookResult>(
+  hook: Hook,
+  result: T,
+  operation?: Operation
+): T {
+  if (result === null || result === undefined) {
+    return result;
+  }
+
+  if (isPromise(result)) {
+    Promise.resolve(result).catch(ignore);
+  } else {
+    if (Object(result) !== result || !("then" in result)) {
+      return result;
+    }
+
+    const then = thenMethod.safeParse(result.then);
+
+    if (!then.success) {
+      return result;
+    }
+
+    // Promise.resolve(result) would read a then getter a second time, leaving
+    // the rejection from the first read unobserved.
+    Promise.resolve()
+      .then(() => then.data.call(result, ignore, ignore))
+      .catch(ignore);
+  }
+
+  const name =
+    operation &&
+    (operation.operationId ?? `${operation.wireMethod} ${operation.path}`);
+
+  const context = name === undefined ? "" : ` for ${name}`;
+  throw new TypeError(`${hook}${context} must be synchronous.`);
+}
+
 export function callPlugin<T>(
   plugin: Plugin,
   run: () => T,
@@ -32,7 +76,7 @@ export function callPlugin<T>(
   } catch (error) {
     throw new GenerationError(
       "PLUGIN_ERROR",
-      `Plugin ${plugin.name} failed. ${error instanceof Error ? error.message : String(error)}`,
+      `Plugin ${plugin.name} failed. ${errorMessage(error)}`,
       source
     );
   }
@@ -86,7 +130,11 @@ export function proposeName(
   });
 
   for (const plugin of plugins) {
-    const name = callPlugin(plugin, () => plugin.proposeName?.(view));
+    const name = callPlugin(
+      plugin,
+      () => synchronous("proposeName", plugin.proposeName?.(view)),
+      symbol.source
+    );
 
     if (name === undefined) {
       continue;
@@ -152,7 +200,6 @@ const invalidMetadata = "Invalid operation ID or tags";
 const invalidParameter = "Invalid parameter name or location";
 const invalidTransformation = "Invalid parameter transformation";
 const invalidView = "Invalid operation view";
-const callable = z.function();
 
 const transformedParameter = z.object(
   {
@@ -200,20 +247,6 @@ function applyTransform(
   result: OperationPatch,
   dialect: Dialect
 ): Operation {
-  if (
-    isPromise(result) ||
-    (Object(result) === result &&
-      "then" in result &&
-      callable.safeParse(result.then).success)
-  ) {
-    // Observe rejections from native promises and wrappers while reporting
-    // the synchronous hook violation to the caller immediately.
-    Promise.resolve(result).catch(() => null);
-
-    const name = op.operationId ?? `${op.wireMethod} ${op.path}`;
-    throw new TypeError(`transformOperation for ${name} must be synchronous.`);
-  }
-
   const parsed = transformedOperation.safeParse(result);
 
   if (!parsed.success) {
@@ -330,7 +363,11 @@ export function transformOperations(
       const updated = callPlugin(
         plugin,
         () => {
-          const result = transform(operationView(previous, tagDefinitions));
+          const result = synchronous(
+            "transformOperation",
+            transform(operationView(previous, tagDefinitions)),
+            previous
+          );
 
           return result === null
             ? null
@@ -377,7 +414,9 @@ export function extendFiles(
     }
 
     callPlugin(plugin, () => {
-      const extra = generatedFiles.safeParse(plugin.emitExtra?.(view));
+      const extra = generatedFiles.safeParse(
+        synchronous("emitExtra", plugin.emitExtra?.(view))
+      );
 
       if (!extra.success) {
         throw new TypeError(

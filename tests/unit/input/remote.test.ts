@@ -6,6 +6,118 @@ import { read, withReference } from "./helpers.ts";
 const remote = (url: string) => ({ kind: "url", url }) as const;
 
 describe("remote sources", () => {
+  it("remembers intermediate redirects when the destination was already loaded", async () => {
+    const seen: string[] = [];
+
+    const server = await listen((url) => {
+      seen.push(url.pathname);
+
+      if (url.pathname === "/schema") {
+        return Response.json({ type: "string" });
+      }
+
+      const target = url.pathname === "/first" ? "/second" : "/schema";
+
+      return Response.redirect(new URL(target, url));
+    });
+
+    const schemas = {
+      A: { $ref: "/schema" },
+      B: { $ref: "/first" },
+      C: { $ref: "/second" },
+    };
+
+    const value = { openapi: "3.1.0", components: { schemas } };
+
+    const { graph } = await read({
+      source: { kind: "document", value, baseUri: server.href },
+    });
+
+    const original = graph.resolve(graph.root, "/schema");
+
+    expect(graph.resolve(graph.root, "/first")).toBe(original);
+    expect(graph.resolve(graph.root, "/second")).toBe(original);
+    expect(seen).toStrictEqual(["/schema", "/first", "/second"]);
+  });
+
+  it("applies the five-redirect limit even for a cached destination", async () => {
+    const server = await listen((url) => {
+      const step = Number(url.pathname.slice(1));
+
+      return step === 0
+        ? Response.json({ type: "string" })
+        : Response.redirect(new URL(`/${step - 1}`, url));
+    });
+
+    const load = async (count: number) => {
+      const schemas = { A: { $ref: "/0" }, B: { $ref: `/${count}` } };
+      const value = { openapi: "3.1.0", components: { schemas } };
+
+      return await read({
+        source: { kind: "document", value, baseUri: server.href },
+      });
+    };
+
+    await expect(load(5)).resolves.toMatchObject({ diagnostics: [] });
+    await expect(load(6)).rejects.toMatchObject({
+      code: "INPUT_REDIRECT",
+      source: { pointer: "/components/schemas/B/$ref" },
+    });
+  });
+
+  it("uses the original headers and allowed origins for the entire read", async () => {
+    const received: string[] = [];
+    const models = await listen(() => Response.json({ type: "string" }));
+
+    const entry = await listen(({ pathname }, request) => {
+      received.push(request.headers["x-version"]?.toString() ?? "missing");
+
+      return Response.json(
+        pathname === "/" ? withReference("/model") : { $ref: models.href }
+      );
+    });
+
+    const origins = [models.origin];
+    const headers = new Headers({ "x-version": "first" });
+
+    const pending = read(
+      { source: remote(entry.href), references: "allow-list" },
+      { origins, headers }
+    );
+
+    origins.length = 0;
+    headers.set("x-version", "second");
+
+    await expect(pending).resolves.toMatchObject({ diagnostics: [] });
+    expect(received).toStrictEqual(["first", "first"]);
+  });
+
+  it("reads a header getter once and uses it for each document", async () => {
+    const received: string[] = [];
+
+    const entry = await listen(({ pathname }, request) => {
+      received.push(request.headers["x-version"]?.toString() ?? "missing");
+
+      return Response.json(
+        pathname === "/" ? withReference("/model") : { type: "integer" }
+      );
+    });
+
+    let reads = 0;
+
+    const headers = {
+      get "x-version"() {
+        reads += 1;
+
+        return String(reads);
+      },
+    };
+
+    await read({ source: remote(entry.href) }, { headers });
+    expect(received).toStrictEqual(["1", "1"]);
+    expect(reads).toBe(1);
+  });
+
   it.each([
     { servers: [{}], paths: { "/ping": { get: {} } } },
     { paths: { "/ping": { servers: [{}], get: {} } } },

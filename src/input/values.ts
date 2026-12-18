@@ -38,16 +38,29 @@ export const list = (value: JsonValue | undefined): JsonValue[] =>
 export const strings = (value: JsonValue | undefined): string[] =>
   list(value).filter(isString);
 
+// A key named constructor can itself be an accessor. Inspect the prototype
+// without reading data properties before the entry traversal.
+function plainRecord(value: unknown): value is object {
+  if (!z.util.isObject(value)) {
+    return false;
+  }
+
+  const prototype = Reflect.getPrototypeOf(value);
+
+  return prototype === null || Reflect.getPrototypeOf(prototype) === null;
+}
+
 // Zod records omit __proto__. Validate entries so user-provided keys survive unchanged.
 export const entriesOf = <T extends z.ZodType>(schema: T) =>
   z.preprocess(
-    (value) => (z.util.isPlainObject(value) ? Object.entries(value) : null),
+    (value) => (plainRecord(value) ? Object.entries(value) : null),
     z.array(z.tuple([z.string(), schema]))
   );
 
 interface Size {
   height: number;
   count: number;
+  snapshot?: Raw | JsonValue[];
 }
 
 interface SourceEntry {
@@ -72,7 +85,35 @@ export const maxSourceDepth = 512;
 export const pointerToken = (key: string | number) =>
   String(key).replaceAll("~", "~0").replaceAll("/", "~1");
 
-function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
+function* arrayEntries(
+  values: readonly unknown[]
+): Generator<[number, unknown]> {
+  const { length } = values;
+
+  for (let index = 0; index < length; index += 1) {
+    yield [index, Object.hasOwn(values, index) ? values[index] : undefined];
+  }
+}
+
+function capture(parent: Size, key: string | number, value: JsonValue) {
+  if (Array.isArray(parent.snapshot)) {
+    parent.snapshot.push(value);
+  } else if (parent.snapshot) {
+    // Define data properties even for a key such as __proto__.
+    Object.defineProperty(parent.snapshot, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+}
+
+function isJsonValue(
+  root: unknown,
+  source: SourceLocation,
+  snapshot?: JsonValue[]
+): root is JsonValue {
   const sizes = new WeakMap<object, Size | null>();
   const stack: SourceFrame[] = [];
   let shared = 0;
@@ -92,18 +133,20 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
 
   function enter({ value, key, parent }: SourceEntry) {
     if (value === null || isString(value) || isBoolean(value)) {
+      capture(parent, key, value);
       parent.count += 1;
 
       return true;
     }
 
     if (isNumber(value)) {
+      capture(parent, key, value);
       parent.count += 1;
 
       return Number.isFinite(value);
     }
 
-    if (!(Array.isArray(value) || z.util.isPlainObject(value))) {
+    if (!(Array.isArray(value) || plainRecord(value))) {
       return false;
     }
 
@@ -134,27 +177,40 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
 
       include(parent, size);
 
+      if (size.snapshot) {
+        capture(parent, key, size.snapshot);
+      }
+
       return true;
     }
 
     sizes.set(value, null);
 
     const children = Array.isArray(value)
-      ? value.entries()
+      ? arrayEntries(value)
       : Object.entries(value).values();
+
+    const next: Size = { height: 0, count: 1 };
+
+    if (snapshot) {
+      next.snapshot = Array.isArray(value) ? [] : {};
+      capture(parent, key, next.snapshot);
+    }
 
     stack.push({
       value,
       key,
       parent,
       children,
-      size: { height: 0, count: 1 },
+      size: next,
     });
 
     return true;
   }
 
-  if (!enter({ value: root, key: "", parent: { height: 0, count: 0 } })) {
+  const parent: Size = { height: 0, count: 0, ...(snapshot && { snapshot }) };
+
+  if (!enter({ value: root, key: "", parent })) {
     return false;
   }
 
@@ -177,7 +233,26 @@ function isJsonValue(root: unknown, source: SourceLocation): root is JsonValue {
   return true;
 }
 
-export const documentAt = (source: SourceLocation) =>
-  z.custom<JsonValue>((value) => isJsonValue(value, source));
+// Parsed files belong to the loader. For caller-owned documents, capture the
+// values during validation so no later pass has to read a getter again.
+export const documentAt = (
+  source: SourceLocation,
+  mode: "parsed" | "snapshot" = "parsed"
+) =>
+  z.transform((value, ctx) => {
+    const snapshot: JsonValue[] | undefined =
+      mode === "snapshot" ? [] : undefined;
 
-export const jsonDocument = documentAt({ uri: "memory:/openapi", pointer: "" });
+    if (isJsonValue(value, source, snapshot)) {
+      return snapshot?.[0] ?? value;
+    }
+
+    ctx.addIssue("Expected a JSON-compatible document.");
+
+    return z.NEVER;
+  });
+
+export const jsonDocument = documentAt(
+  { uri: "memory:/openapi", pointer: "" },
+  "snapshot"
+);

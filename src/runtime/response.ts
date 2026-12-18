@@ -305,7 +305,7 @@ function recordParser(media: ResponseMedia) {
   const count = (length: number) => {
     size += length;
 
-    if (media.sequence && size > recordLimit) {
+    if (size > recordLimit) {
       throw new RangeError("Response record exceeds its size limit");
     }
   };
@@ -405,7 +405,7 @@ async function* recordStream(
   }
 }
 
-function multipartResponse(
+function streamResponse(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   headers: Headers,
   bounded = false
@@ -768,7 +768,7 @@ async function* multipartStream(
   bounded: boolean
 ) {
   const source = reader
-    ? multipartResponse(reader, response.headers, bounded)
+    ? streamResponse(reader, response.headers, bounded)
     : response;
 
   for await (const { value } of decodedParts(source, descriptor, descriptor)) {
@@ -857,42 +857,23 @@ export async function readMultipart(
   response: Response,
   media: ResponseMedia
 ): Promise<WireResult["body"]> {
-  const reader = response.body?.getReader();
-
-  const source = reader
-    ? multipartResponse(reader, response.headers)
-    : response;
-
   let data: unknown;
 
   try {
     data = media.form
       ? await collectMultipart(
-          decodedParts(source, media.form, media.form),
+          decodedParts(response, media.form, media.form),
           media.form.repeatUnknown === true
         )
-      : await source.formData();
+      : await response.formData();
   } catch (error) {
-    if (reader) {
-      discard(reader);
-      await reader.closed;
-    }
-
     return { kind: "invalid", cause: error };
-  } finally {
-    reader?.releaseLock();
   }
 
   return validatedBody(media, multipart, data);
 }
 
-async function decodeSequence(
-  media: ResponseMedia,
-  response: Response,
-  read: (reader: ByteReader | undefined) => AsyncIterable<unknown>,
-  signal?: AbortSignal
-): Promise<WireResult["body"]> {
-  const contentType = media.type;
+function acquireReader(response: Response, signal?: AbortSignal) {
   const reader = response.body?.getReader();
 
   // Save the original promise. Releasing the lock replaces reader.closed.
@@ -919,6 +900,52 @@ async function decodeSequence(
   if (reader) {
     signal?.addEventListener("abort", cancel, { once: true });
   }
+
+  return { reader, transport, cancel };
+}
+
+export async function readBuffered(
+  response: Response,
+  type: string | undefined,
+  signal: AbortSignal | undefined,
+  read: (source: Response) => Promise<WireResult["body"]>
+) {
+  // Keep the reader available to interrupt a pending read or stop at an
+  // invalid multipart field, even when the decoder locks its own stream.
+  if ((!signal && type !== multipart) || !response.body) {
+    return await read(response);
+  }
+
+  const source = acquireReader(response, signal);
+
+  try {
+    const body = await read(
+      source.reader ? streamResponse(source.reader, response.headers) : response
+    );
+
+    if (body.kind === "invalid") {
+      // A multipart decoder can also report an underlying transport failure.
+      source.cancel();
+      await source.transport;
+    }
+
+    return body;
+  } catch (error) {
+    signal?.throwIfAborted();
+    throw error;
+  } finally {
+    source.cancel();
+  }
+}
+
+async function decodeSequence(
+  media: ResponseMedia,
+  response: Response,
+  read: (reader: ByteReader | undefined) => AsyncIterable<unknown>,
+  signal?: AbortSignal
+): Promise<WireResult["body"]> {
+  const contentType = media.type;
+  const { reader, transport, cancel } = acquireReader(response, signal);
 
   async function* items() {
     try {
@@ -976,7 +1003,7 @@ async function decodeSequence(
       for await (const value of items()) {
         signal?.throwIfAborted();
 
-        if (closed) {
+        if (returned) {
           return;
         }
 

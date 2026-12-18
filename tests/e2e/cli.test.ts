@@ -197,6 +197,7 @@ export default defineConfig({
     'async () => ({ path: "/changed" })',
     'async () => { throw new Error("failed filter"); }',
     '() => { const failed = Promise.reject(new Error("failed filter")); return { then: failed.then.bind(failed) }; }',
+    '() => ({ get then() { const failed = Promise.reject(new Error("failed filter")); return failed.then.bind(failed); } })',
     "() => Object.create({ then() {} })",
     "() => Object.assign(() => null, { then() {} })",
     "() => Object.assign([], { then() {} })",
@@ -231,6 +232,36 @@ export default defineConfig({
     }
   );
 
+  it.each(["mapScalar", "proposeName", "emitExtra"])(
+    "reports an asynchronous %s rejection without an unhandled error",
+    async (hook) => {
+      const cwd = await temporaryConfigDirectory();
+      await writeFile(join(cwd, "pets.json"), JSON.stringify(petApi));
+      await writeFile(
+        join(cwd, "swagger-typescript-api.config.ts"),
+        `export default {
+  plugins: [{ name: "delayed", async ${hook}() { throw new Error("hook rejection"); } }],
+};`
+      );
+
+      const failed = run(cwd, "-p", "pets.json");
+      await expect(failed).rejects.toMatchObject({ code: 1, stdout: "" });
+      await expect(failed).rejects.toHaveProperty(
+        "stderr",
+        expect.stringContaining(
+          `[PLUGIN_ERROR] Plugin delayed failed. ${hook} must be synchronous.`
+        )
+      );
+      await expect(failed).rejects.toHaveProperty(
+        "stderr",
+        expect.not.stringContaining("hook rejection")
+      );
+      await expect(readdir(join(cwd, "generated"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+  );
+
   it("requires a default configuration object even when --path supplies a source", async () => {
     const cwd = await temporaryDirectory();
     await writeFile(join(cwd, "options.ts"), "export const client = false;");
@@ -255,6 +286,29 @@ export default defineConfig({
       stdout: "",
       stderr: `Invalid JSON in ${file}\n`,
     });
+  });
+
+  it("rejects malformed UTF-8 in a JSON output path before writing", async () => {
+    const cwd = await temporaryDirectory();
+    const file = "options.json";
+    await writeFile(join(cwd, "pets.json"), JSON.stringify(petApi));
+    await writeFile(
+      join(cwd, file),
+      Buffer.concat([
+        Buffer.from('{"output":{"directory":"sdk-'),
+        Buffer.from([0xff]),
+        Buffer.from('"}}'),
+      ])
+    );
+
+    await expect(
+      run(cwd, "--config", file, "-p", "pets.json")
+    ).rejects.toMatchObject({
+      code: 1,
+      stdout: "",
+      stderr: `Invalid JSON in ${file}\n`,
+    });
+    await expect(readdir(cwd)).resolves.not.toContain("sdk-\uFFFD");
   });
 
   it("rejects plugins in an explicitly selected JSON config", async () => {
