@@ -475,7 +475,7 @@ describe("Generated TypeScript", () => {
   const documents = globSync(
     [
       "fixtures/schemas/**/*.{json,yaml,yml}",
-      "spec/**/{schema*,contract*,openapi}.{json,yaml,yml}",
+      "spec/**/{schema*,*-schema,contract*,openapi}.{json,yaml,yml}",
     ],
     { cwd: "tests" }
   )
@@ -491,7 +491,7 @@ describe("Generated TypeScript", () => {
       expect(
         documents.some((path) => path.startsWith("fixtures/schemas/"))
       ).toBeTruthy();
-      expect(documents.some((path) => path.startsWith("spec/"))).toBeTruthy();
+      expect(documents).toContain("spec/enumNamesAsValues/inline-schema.json");
 
       for (const [index, path] of documents.entries()) {
         const source = await corpusSource(path);

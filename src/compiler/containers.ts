@@ -80,7 +80,7 @@ export const arrayType = ({
 
   const prefix: TypeExpr[] = [];
 
-  const slots = isRecord(schema[tail]) && rules ? rules.prefixLength : count;
+  const slots = isRecord(tail?.value) && rules ? rules.prefixLength : count;
 
   for (let index = 0; index < slots && index < max; index += 1) {
     const element = translate(
@@ -99,11 +99,7 @@ export const arrayType = ({
 
   const item =
     max > prefix.length
-      ? translate(
-          graph.child(node, tail),
-          "Item",
-          rules?.children.get(remainingItems)
-        )
+      ? translate(at(count), "Item", rules?.children.get(remainingItems))
       : "never";
 
   if (item === "never") {
@@ -118,7 +114,7 @@ export const arrayType = ({
     kind: "array",
     prefix,
     item,
-    ...(schema[tail] !== undefined && { itemsDeclared: true }),
+    ...(tail?.value !== undefined && { itemsDeclared: true }),
     min,
     ...(max !== Infinity && { max }),
   };
