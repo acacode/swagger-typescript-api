@@ -54,16 +54,32 @@ export function itemsKeyword(schema: Raw) {
     : "items";
 }
 
+export function arrayPrefix(graph: Graph, schema: Raw) {
+  // Swagger 2 lists positional schemas under items and leaves the rest open.
+  const prefix =
+    graph.dialect.swagger && Array.isArray(schema["items"])
+      ? "items"
+      : "prefixItems";
+
+  return { prefix, count: list(schema[prefix]).length };
+}
+
 export function arrayPositions(graph: Graph, node: NodeRef, schema: Raw) {
-  const count = list(schema["prefixItems"]).length;
+  const { prefix, count } = arrayPrefix(graph, schema);
   const { min, max: upper } = arrayBounds(schema);
-  const tail = itemsKeyword(schema);
-  const max = schema[tail] === false ? Math.min(upper, count) : upper;
+  const keyword = prefix === "items" ? undefined : itemsKeyword(schema);
+
+  const tail =
+    keyword && schema[keyword] !== undefined
+      ? graph.child(node, keyword)
+      : undefined;
+
+  const max = tail?.value === false ? Math.min(upper, count) : upper;
 
   const at = (index: number) =>
-    index < count
-      ? graph.child(node, "prefixItems", index)
-      : graph.child(node, tail);
+    index >= count && keyword
+      ? (tail ?? graph.child(node, keyword))
+      : graph.child(node, prefix, index);
 
   return { at, count, min, max, tail };
 }
@@ -384,7 +400,7 @@ const schemaPositions = {
   // Visit fields constrained before an alternative is selected. In particular
   // an int64 confined to one branch cannot force the others to use bigint.
   projection: positions.schemas.filter(([key]) =>
-    ["allOf", "properties", "patternProperties", "prefixItems"].includes(key)
+    ["allOf", "properties", "patternProperties"].includes(key)
   ),
   alternatives,
   declarations: [
@@ -472,6 +488,12 @@ export function* schemaLayers(
     }
 
     if (scope === "projection") {
+      const { prefix, count } = arrayPrefix(graph, schema);
+
+      for (let index = 0; index < count; index += 1) {
+        queue.push({ node: graph.child(node, prefix, index), parent: node });
+      }
+
       // An unevaluated fallback on a separate conjunct has its own scope.
       // A sibling choice can still contribute annotations to a local one.
       for (const key of [fallbackKeyword(schema), itemsKeyword(schema)]) {
