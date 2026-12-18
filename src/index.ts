@@ -12,7 +12,7 @@ import { checkFetchMethod } from "./dialects/methods.ts";
 import { formatFiles } from "./emit/format.ts";
 import { emit } from "./emit/index.ts";
 import { readApi } from "./input/index.ts";
-import { GenerationError } from "./ir.ts";
+import { errorMessage, GenerationError } from "./ir.ts";
 import { withCompiler } from "./typescript.ts";
 
 /** @public */
@@ -44,21 +44,25 @@ export async function generate(
   access: SourceAccess = {}
 ): Promise<Generation> {
   const diagnostics: Diagnostic[] = [];
+  let signal: AbortSignal | undefined;
 
   const report = (diagnostic: Diagnostic) => {
     diagnostics.push(diagnostic);
   };
 
   try {
-    const config = options(input, access);
-    access.signal?.throwIfAborted();
-    const model = await readApi(config, access, report);
+    const { config, access: checked } = options(input, access);
+    ({ signal } = checked);
+    signal?.throwIfAborted();
+    const model = await readApi(config, checked, report);
+    signal?.throwIfAborted();
 
     if (diagnostics.some((d) => d.severity === "error")) {
       return { ok: false, diagnostics };
     }
 
     model.operations = transformOperations(model, config.plugins);
+    signal?.throwIfAborted();
 
     if (config.client) {
       for (const operation of model.operations) {
@@ -74,8 +78,9 @@ export async function generate(
       return a.path < b.path ? -1 : 1;
     });
 
-    return await withCompiler<Generation>(async () => {
+    const result = await withCompiler<Generation>(async () => {
       const built = await emit(model, config, report);
+      signal?.throwIfAborted();
 
       if (diagnostics.some((d) => d.severity === "error")) {
         return { ok: false, diagnostics };
@@ -83,7 +88,7 @@ export async function generate(
 
       checkFiles(built.files);
       const output = await formatFiles(built.files);
-      access.signal?.throwIfAborted();
+      signal?.throwIfAborted();
 
       return {
         ok: true,
@@ -91,8 +96,12 @@ export async function generate(
         diagnostics,
       };
     });
+
+    signal?.throwIfAborted();
+
+    return result;
   } catch (error) {
-    if (access?.signal?.aborted === true) {
+    if (signal?.aborted === true) {
       report({
         code: "ABORTED",
         severity: "error",
@@ -110,7 +119,7 @@ export async function generate(
       report({
         code: "GENERATION_ERROR",
         severity: "error",
-        message: error instanceof Error ? error.message : "Generation failed",
+        message: errorMessage(error, "Generation failed"),
       });
     }
 

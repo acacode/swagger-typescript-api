@@ -52,7 +52,7 @@ async function measure(depth: number, count: number, type = "string") {
 
   const { files } = await withCompiler(
     async () =>
-      await emit({ ...model, graph }, options(source, {}), (issue) => {
+      await emit({ ...model, graph }, options(source, {}).config, (issue) => {
         model.diagnostics.push(issue);
       })
   );

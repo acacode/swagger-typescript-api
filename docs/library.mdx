@@ -50,6 +50,8 @@ Set `client: false` for [standalone contracts](/cli#choose-the-output). Choose o
 
 Use JSON-compatible values in an in-memory document. Represent recursive schemas with `$ref`. Cyclic JavaScript objects and `bigint` values produce an `INPUT_SHAPE` diagnostic. To generate a [`bigint` field](/types#why-int64-uses-bigint), describe it with `{ type: "integer", format: "int64" }`.
 
+`Sta.generate` takes a snapshot of the in-memory document, headers, roots and origins before the first asynchronous read. Changes to these values apply to the next call. The original `AbortSignal` stays active until generation finishes.
+
 For an in-memory document with external references, add a `baseUri` such as `"https://api.example.com/openapi.json"`. See [loading referenced schemas](/references).
 
 ## Write files safely
@@ -73,7 +75,7 @@ try {
 
 Keep `.sta-manifest.json` with the output, including when you commit generated files. Before writing, the generator checks the recorded hashes and refuses to overwrite edited or unowned files.
 
-Only one generator can write to a directory at a time. Avoid editing the files during generation. The lock cannot prevent other programs from changing them after the ownership check.
+Only one generator can write to a directory at a time. Before replacing or removing a file, the writer reads it again and checks its identity, modification time and SHA-256 digest. It also checks each parent directory before installing a nested file. Avoid editing the files during generation. Other programs can still change a file between the last check and the filesystem operation.
 
 By default, obsolete files stay in place. With `clean: true`, the writer removes unchanged obsolete files. It leaves edited obsolete files on disk and stops tracking them.
 

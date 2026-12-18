@@ -23,6 +23,14 @@ const files = (...paths: string[]): Sta.Success => ({
   files: paths.map((path) => ({ path, content: path })),
 });
 
+function unreadableError() {
+  return Object.defineProperty(new Error("Original failure"), "message", {
+    get() {
+      throw new Error("Could not format this error");
+    },
+  });
+}
+
 const messageDeclaration = async (description: string) => {
   const source = doc({
     openapi: "3.1.0",
@@ -229,6 +237,62 @@ describe("Public API", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("keeps the plugin name and operation location when reading an error message fails", async () => {
+    const result = await Sta.generate({
+      source: doc(petApi),
+      plugins: [
+        {
+          name: "custom",
+          transformOperation() {
+            throw unreadableError();
+          },
+        },
+      ],
+    });
+
+    const [diagnostic] = result.diagnostics;
+    expect(diagnostic?.code).toBe("PLUGIN_ERROR");
+    expect(diagnostic?.message).toContain("custom");
+    expect(diagnostic?.source?.pointer).toContain("/paths/");
+    expect(result).not.toHaveProperty("files");
+  });
+
+  it("returns a diagnostic when an input error has no readable message", async () => {
+    const result = await Sta.generate({
+      get source(): Sta.Source {
+        throw unreadableError();
+      },
+    });
+
+    expect(result).toMatchObject({
+      ok: false,
+      diagnostics: [{ code: "GENERATION_ERROR", message: "Generation failed" }],
+    });
+  });
+
+  it("preserves the write report even when a cause has no readable message", async () => {
+    const cause = unreadableError();
+
+    let failure: unknown;
+
+    try {
+      await Sta.write(files("item.ts"), {
+        get directory(): string {
+          throw cause;
+        },
+      });
+    } catch (error) {
+      failure = error;
+    }
+
+    if (!(failure instanceof Sta.WriteError)) {
+      throw new TypeError("Expected a write error");
+    }
+
+    expect(failure.cause).toBe(cause);
+    expect(failure.report).toStrictEqual({ written: [], removed: [] });
+  });
+
   it("broken plugins cannot publish partial results", async () => {
     for (const plugin of [
       { mapScalar: false },
@@ -291,6 +355,28 @@ describe("Public API", () => {
     expect(result).not.toHaveProperty("files");
   });
 
+  it("validates the same source object that it reads", async () => {
+    let reads = 0;
+
+    const result = await javascript.generate({
+      get source() {
+        reads += 1;
+
+        return reads === 1 ? doc(petApi) : { kind: "document" };
+      },
+    });
+
+    expect(result.ok).toBeTruthy();
+    expect(reads).toBe(1);
+  });
+
+  it("requires an own document value even when the prototype provides one", async () => {
+    const source = { kind: "document" };
+    Object.setPrototypeOf(source, { value: petApi });
+    const result = await javascript.generate({ source });
+    expect(result.diagnostics[0]?.code).toBe("INVALID_OPTION");
+  });
+
   it("rejects invalid source access before trying to read a file", async () => {
     const result = await Sta.generate(
       { source: { kind: "file", path: "missing.yaml" } },
@@ -301,6 +387,42 @@ describe("Public API", () => {
       code: "INVALID_OPTION",
       message: "Expected a list of roots or origins",
     });
+  });
+
+  it("checks header syntax before reading any source", async () => {
+    const result = await Sta.generate(
+      { source: { kind: "file", path: "missing.yaml" } },
+      { headers: { "invalid name": "value" } }
+    );
+
+    expect(result.diagnostics[0]).toMatchObject({
+      code: "INVALID_OPTION",
+      message: "Invalid source access options",
+    });
+  });
+
+  it("discards files when the last plugin cancels generation", async () => {
+    const controller = new AbortController();
+
+    const plugin: Sta.Plugin = {
+      name: "stop",
+      emitExtra() {
+        controller.abort();
+
+        return [{ path: "extra.txt", content: "extra" }];
+      },
+    };
+
+    const result = await Sta.generate(
+      { source: doc(petApi), plugins: [plugin] },
+      { signal: controller.signal }
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      diagnostics: [{ code: "ABORTED" }],
+    });
+    expect(result).not.toHaveProperty("files");
   });
 
   it("rejects malformed generation results before creating output files", async () => {

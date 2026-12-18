@@ -33,6 +33,7 @@ import {
   decodeTextResponse,
   decodeUrlForm,
   discard,
+  readBuffered,
   readMultipart,
   readOrdered,
   readRecords,
@@ -203,22 +204,8 @@ function requestBody(
 async function decodeBody(
   response: Response,
   media: ResponseMedia,
-  type: string,
-  signal?: AbortSignal
+  type: string
 ): Promise<WireResult["body"]> {
-  if (media.ordered) {
-    return await codec(codecs.readOrdered)(
-      media,
-      response,
-      media.ordered,
-      signal
-    );
-  }
-
-  if (media.sequence ?? media.events) {
-    return await codec(codecs.readRecords)(media, response, signal);
-  }
-
   let data: unknown;
 
   if (binaryResponse(media, type)) {
@@ -272,6 +259,11 @@ async function decodeResponse(
     return { ...result, body: { kind: "empty" } };
   }
 
+  if (response.bodyUsed) {
+    discard(response.body);
+    throw new TypeError("Response body has already been read");
+  }
+
   const match =
     branch && matchMedia(branch.media, headers.get(contentTypeHeader) ?? "");
 
@@ -283,14 +275,34 @@ async function decodeResponse(
 
       return { ...result, body: { kind: "invalid", cause } };
     }
+
+    const body = await codec(codecs.readOrdered)(
+      match.media,
+      response,
+      match.media.ordered,
+      signal
+    );
+
+    return { ...result, body };
   }
 
-  return {
-    ...result,
-    body: match
-      ? await decodeBody(response, match.media, match.type, signal)
-      : { kind: "untyped", data: await response.blob() },
-  };
+  if (match && (match.media.sequence ?? match.media.events)) {
+    const body = await codec(codecs.readRecords)(match.media, response, signal);
+
+    return { ...result, body };
+  }
+
+  const body = await readBuffered(
+    response,
+    match?.type,
+    signal,
+    async (source) =>
+      match
+        ? await decodeBody(source, match.media, match.type)
+        : { kind: "untyped", data: await source.blob() }
+  );
+
+  return { ...result, body };
 }
 
 function checkMethod(url: URL, method: string) {
@@ -383,7 +395,28 @@ export const request = async <Result extends WireResult>(
   }
 
   const message = fetchRequest(target, method, payload, signal);
-  const response = await (config.fetch ?? globalThis.fetch)(message);
+  const pending = (config.fetch ?? globalThis.fetch)(message);
+  let response: Response;
+
+  try {
+    response = await awaitHook(pending, signal);
+    signal?.throwIfAborted();
+  } catch (error) {
+    if (signal?.aborted === true) {
+      // A custom transport can ignore the signal and still return a body.
+      Promise.resolve(pending)
+        .then((late) => {
+          discard(late.body);
+
+          return null;
+        })
+        .catch(() => null);
+      signal.throwIfAborted();
+    }
+
+    throw error;
+  }
+
   const result = await decodeResponse<Result>(operation, response, signal);
   signal?.throwIfAborted();
 

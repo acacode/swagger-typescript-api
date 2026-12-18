@@ -130,7 +130,7 @@ Run `npx sta generate` in that directory. The CLI looks for the TypeScript file 
 
 Flags take precedence. You can omit `source` when you pass `--path`. Configured paths resolve relative to the config file. Paths on the command line and the default output directory resolve relative to the working directory.
 
-Node.js executes TypeScript configs directly. Use a trusted ES module with [erasable TypeScript syntax](https://nodejs.org/api/typescript.html#type-stripping). Use TypeScript for [plugins](/plugins) or to read [download credentials](/references#read-a-protected-specification) from the environment. JSON configs contain only data.
+Node.js executes TypeScript configs directly. Use a trusted ES module with [erasable TypeScript syntax](https://nodejs.org/api/typescript.html#type-stripping). Use TypeScript for [plugins](/plugins) or to read [download credentials](/references#read-a-protected-specification) from the environment. JSON configs contain only data. Save them as UTF-8. The CLI rejects malformed bytes before resolving paths or writing files.
 
 ## Options
 

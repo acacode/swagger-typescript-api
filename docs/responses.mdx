@@ -164,11 +164,13 @@ The delay must be a non-negative safe integer in either representation. The clie
 
 ### Earlier versions
 
-Before OpenAPI 3.2, the event name defaults to `"message"` when omitted or empty. The ID starts empty and carries over until changed or cleared. It interprets `schema` under `text/event-stream` as the type of one event's **data**. Omit it or use `type: string` for text. For JSON events, the client joins the data lines, parses the JSON and validates each value. When upgrading a document, move event validation to `itemSchema` and check any JSON inside `data` in your application.
+Before OpenAPI 3.2, the same 1 MiB record limit applies. The event name defaults to `"message"` when omitted or empty. The ID starts empty and carries over until changed or cleared. The client interprets `schema` under `text/event-stream` as the type of one event's **data**. Omit it or use `type: string` for text. For JSON events, the client joins the data lines, parses the JSON and validates each value. When upgrading a document, move event validation to `itemSchema` and check any JSON inside `data` in your application.
 
 When the schema omits `type`, object, array and numeric constraints such as `dependentSchemas`, `minItems` or `minimum` select JSON decoding. A string constraint such as `maxLength` alone keeps the data as text. For OpenAPI 3.1 conditionals, either possible result can select JSON. With `if: true`, only `then` contributes. If a conditional selects JSON, send each string as a quoted JSON value, for example `data: "ready"`.
 
 ## Handle a cancelled call
+
+Cancellation interrupts the wait for headers and any pending body read. The client discards a late response from a custom Fetch implementation. Forward the request's signal to the underlying transport so it can also stop the network request.
 
 Use the signal and its reason to distinguish a timeout from another failure. This example uses the [Pets client](/requests) and `petName` above.
 

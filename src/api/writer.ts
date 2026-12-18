@@ -20,6 +20,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as z from "zod";
 
 import { entriesOf } from "../input/values.ts";
+import { errorMessage } from "../ir.ts";
 import type {
   GeneratedFile,
   Success,
@@ -38,7 +39,7 @@ import {
 export class WriteError extends Error {
   readonly report: WriteReport;
   constructor(cause: unknown, report: WriteReport) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    super(errorMessage(cause), { cause });
     this.name = "WriteError";
     this.report = report;
   }
@@ -52,18 +53,24 @@ const missing = z.object({ code: z.literal("ENOENT") });
 const fileId = ({ dev, ino, mtimeNs }: BigIntStats) =>
   `${dev}:${ino}:${mtimeNs}`;
 
-// A volume can resolve aliases that Unicode case folding alone does not identify.
-async function nativeConflict(base: string, part: string, alias?: string) {
-  let target;
-
+async function outputStat(file: string) {
   try {
-    target = await lstat(join(base, part), { bigint: true });
+    return await lstat(file, { bigint: true });
   } catch (error) {
     if (missing.safeParse(error).success) {
-      return false;
+      return null;
     }
 
     throw error;
+  }
+}
+
+// A volume can resolve aliases that Unicode case folding alone does not identify.
+async function nativeConflict(base: string, part: string, alias?: string) {
+  const target = await outputStat(join(base, part));
+
+  if (!target) {
+    return false;
   }
 
   if (alias === undefined) {
@@ -75,7 +82,12 @@ async function nativeConflict(base: string, part: string, alias?: string) {
   return previous.dev !== target.dev || previous.ino !== target.ino;
 }
 
-async function readOutput(file: string) {
+interface FileVersion {
+  id: string;
+  digest: string;
+}
+
+async function readOutput(file: string, expected?: FileVersion) {
   const handle = await open(
     file,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
@@ -83,14 +95,25 @@ async function readOutput(file: string) {
 
   try {
     const info = await handle.stat({ bigint: true });
-    const entry = await lstat(file, { bigint: true });
     const id = fileId(info);
 
-    if (!info.isFile() || !entry.isFile() || fileId(entry) !== id) {
+    if (!info.isFile() || (expected && id !== expected.id)) {
       throw new Error(`Unsafe or changed output file ${file}`);
     }
 
-    return { id, content: await handle.readFile() };
+    const content = await handle.readFile();
+    const digest = hash(content);
+    const entry = await lstat(file, { bigint: true });
+
+    if (
+      !entry.isFile() ||
+      fileId(entry) !== id ||
+      (expected && digest !== expected.digest)
+    ) {
+      throw new Error(`Unsafe or changed output file ${file}`);
+    }
+
+    return { id, content, digest };
   } finally {
     await handle.close();
   }
@@ -100,8 +123,9 @@ type DirectoryIndex = Map<string, string[]>;
 
 function outputInspector(directory: string) {
   const directories = new Map<string, DirectoryIndex>();
+  const versions = new Map<string, FileVersion>();
 
-  return async function inspect(path: string, previous?: string) {
+  async function inspect(path: string, previous?: string) {
     let base = directory;
     const parts = path.split("/");
 
@@ -134,7 +158,10 @@ function outputInspector(directory: string) {
       base = join(base, part);
 
       if (index === parts.length - 1) {
-        return await readOutput(base);
+        const file = await readOutput(base);
+        versions.set(path, { id: file.id, digest: file.digest });
+
+        return file;
       }
 
       const info = await lstat(base);
@@ -145,8 +172,38 @@ function outputInspector(directory: string) {
     }
 
     return null;
-  };
+  }
+
+  // Directory listings can be stale by the time earlier files are installed.
+  async function verify(path: string, original = path) {
+    const expected = versions.get(original);
+    let base = directory;
+
+    for (const part of path.split("/").slice(0, -1)) {
+      base = join(base, part);
+      const info = await outputStat(base);
+
+      if (!info && expected === undefined) {
+        await mkdir(base);
+      } else if (info?.isDirectory() !== true) {
+        throw new Error(`Unsafe output path ${path}`);
+      }
+    }
+
+    const file = join(directory, path);
+
+    if (expected) {
+      // Tools can restore the original timestamps after editing a file.
+      await readOutput(file, expected);
+    } else if (await outputStat(file)) {
+      throw new Error(`Output changed during publication: ${path}`);
+    }
+  }
+
+  return { inspect, verify, versions };
 }
+
+type Inspect = ReturnType<typeof outputInspector>["inspect"];
 
 const successfulGeneration = z.object({
   ok: z.literal(true),
@@ -164,14 +221,24 @@ const ownership = z.object({
 
 const busy = z.object({ code: z.literal("EEXIST") });
 
-async function readManifest(inspect: ReturnType<typeof outputInspector>) {
+function decodeManifest(bytes: Buffer) {
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+
+    return ownership.safeParse(JSON.parse(text));
+  } catch (error) {
+    throw new Error("Invalid ownership manifest", { cause: error });
+  }
+}
+
+async function readManifest(inspect: Inspect) {
   const file = await inspect(manifest);
 
   if (!file) {
     return new Map<string, string>();
   }
 
-  const parsed = ownership.safeParse(JSON.parse(file.content.toString()));
+  const parsed = decodeManifest(file.content);
 
   if (!parsed.success) {
     const [issue] = parsed.error.issues;
@@ -226,12 +293,11 @@ async function readManifest(inspect: ReturnType<typeof outputInspector>) {
 }
 
 async function prepare(
-  directory: string,
+  inspect: Inspect,
   stage: string,
   files: readonly GeneratedFile[],
   clean: boolean
 ) {
-  const inspect = outputInspector(directory);
   const owned = await readManifest(inspect);
   const original = new Map(owned);
   const pending = new Map<string, z.infer<typeof candidates>>();
@@ -248,7 +314,7 @@ async function prepare(
 
       const existing = await inspect(path);
 
-      if (existing && hash(existing.content) === digest) {
+      if (existing && existing.digest === digest) {
         stale.set(pathKey(path), path);
         pending.set(path, { [existing.id]: digest });
       } else {
@@ -266,15 +332,13 @@ async function prepare(
     const hashes: z.infer<typeof candidates> = {};
 
     if (existing) {
-      const current = hash(existing.content);
-
-      if (owned.get(path) !== current) {
+      if (owned.get(path) !== existing.digest) {
         throw new Error(
           `Refusing to overwrite unowned or modified file ${path}`
         );
       }
 
-      hashes[existing.id] = current;
+      hashes[existing.id] = existing.digest;
     }
 
     const target = join(stage, path);
@@ -337,6 +401,7 @@ async function publish(
   report: { written: string[]; removed: string[] }
 ) {
   const stage = await mkdtemp(join(directory, ".sta-stage-"));
+  const { inspect, verify, versions } = outputInspector(directory);
 
   const commit = async (
     snapshot: Record<string, string>,
@@ -344,15 +409,19 @@ async function publish(
   ) => {
     const data = { version: 1, files: snapshot, pending };
     const target = join(stage, manifest);
-    await writeFile(target, `${JSON.stringify(data, null, 2)}\n`, {
+    const content = `${JSON.stringify(data, null, 2)}\n`;
+    await writeFile(target, content, {
       flag: "wx",
     });
+    const id = fileId(await lstat(target, { bigint: true }));
+    await verify(manifest);
     await rename(target, join(directory, manifest));
+    versions.set(manifest, { id, digest: hash(content) });
   };
 
   try {
     const { stale, renames, original, pending, next } = await prepare(
-      directory,
+      inspect,
       stage,
       files,
       clean
@@ -362,20 +431,33 @@ async function publish(
 
     for (const { path } of files) {
       const dest = join(directory, path);
-      await mkdir(dirname(dest), { recursive: true });
       const previous = renames.get(path);
 
       if (previous !== undefined) {
         // Replacing a file on a case-insensitive volume can retain its old spelling.
+        await verify(previous);
+
+        if (
+          await nativeConflict(
+            dirname(dest),
+            basename(dest),
+            basename(previous)
+          )
+        ) {
+          throw new Error(`Case conflict at ${path}`);
+        }
+
         await rename(join(directory, previous), dest);
         report.removed.push(previous);
       }
 
+      await verify(path, previous);
       await rename(join(stage, path), dest);
       report.written.push(path);
     }
 
     for (const path of stale) {
+      await verify(path);
       await unlink(join(directory, path));
       report.removed.push(path);
     }

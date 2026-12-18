@@ -73,7 +73,7 @@ For a source under `spec/` that refers to `../shared/pet.yaml`, use a narrow ext
 
 ## Check source limits
 
-One generation can load up to 128 resources and read up to 32 MiB across files and downloads. Each download can follow up to five redirects. The generator checks each destination against the reference policy.
+One generation can load up to 128 resources and read up to 32 MiB across files and downloads. Each download can follow up to five redirects, even when the last URL is already cached. The generator checks each destination against the reference policy. After a successful download, references to any URL in the redirect chain reuse the same document for the rest of that generation.
 
 Limit the input to 512 levels of nesting and a JSON Pointer to 512 segments after URI decoding. A chain of references between separate components does not add a level for every link. Cycles need a property or array item that lets validation advance to a child value.
 

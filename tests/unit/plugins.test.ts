@@ -6,6 +6,31 @@ import { contents, doc, petApi, pets } from "../support.ts";
 import { javascript } from "./javascript.ts";
 
 describe("Plugin return values", () => {
+  it.each([
+    ["mapScalar", { name: "Id", from: "ids" }],
+    ["emitExtra", [{ path: "extra.txt", content: "extra" }]],
+  ] as const)(
+    "rejects thenable %s results even with valid data",
+    async (hook, data) => {
+      const result = await javascript.generate({
+        source: doc(petApi),
+        plugins: [
+          {
+            name: "later",
+            // oxlint-disable-next-line unicorn/no-thenable -- Simulate an asynchronous hook wrapper.
+            [hook]: () => Object.assign(data, { then() {} }),
+          },
+        ],
+      });
+
+      expect(result.diagnostics.at(-1)).toMatchObject({
+        code: "PLUGIN_ERROR",
+        message: `Plugin later failed. ${hook} must be synchronous.`,
+      });
+      expect(result).not.toHaveProperty("files");
+    }
+  );
+
   it("checks Fetch methods after plugins filter and transform operations", async () => {
     const operation = { responses: { 204: { description: "Done" } } };
 

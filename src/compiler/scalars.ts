@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import type { Plugin, ScalarView } from "../api/contracts.ts";
-import { callPlugin, validIdentifier } from "../api/plugins.ts";
+import { callPlugin, synchronous, validIdentifier } from "../api/plugins.ts";
 import { GenerationError } from "../ir.ts";
 import type { TranslationContext } from "./containers.ts";
 import type { Wire } from "./multipart.ts";
@@ -74,7 +74,11 @@ export const mapScalar = (
   );
 
   for (const plugin of plugins) {
-    const mapped = callPlugin(plugin, () => plugin.mapScalar?.(scalar));
+    const mapped = callPlugin(
+      plugin,
+      () => synchronous("mapScalar", plugin.mapScalar?.(scalar)),
+      source
+    );
 
     if (mapped === undefined) {
       continue;
