@@ -1,4 +1,6 @@
 import {
+  arrayPositions,
+  arrayPrefix,
   fallbackKeyword,
   fields,
   itemsKeyword,
@@ -389,23 +391,22 @@ function groupProperties(
 function groupItems(graph: Graph, layers: Layer[], prefix: NodeRef[][]) {
   const items: NodeRef[] = [];
 
-  for (const { node, schema } of layers) {
-    const count = list(schema["prefixItems"]).length;
+  const positions = layers.map(({ node, schema }) =>
+    arrayPositions(graph, node, schema)
+  );
 
+  for (const { at, count } of positions) {
     for (const [index, group] of prefix.slice(0, count).entries()) {
-      group.push(graph.child(node, "prefixItems", index));
+      group.push(at(index));
     }
   }
 
-  for (const { node, schema } of layers) {
-    const tail = itemsKeyword(schema);
+  for (const { count, tail } of positions) {
+    if (tail && isRecord(tail.value)) {
+      items.push(tail);
 
-    if (isRecord(schema[tail])) {
-      const item = graph.child(node, tail);
-      items.push(item);
-
-      for (const group of prefix.slice(list(schema["prefixItems"]).length)) {
-        group.push(item);
+      for (const group of prefix.slice(count)) {
+        group.push(tail);
       }
     }
   }
@@ -745,7 +746,7 @@ function collect(
       }
     }
 
-    prefixLength = Math.max(prefixLength, list(part["prefixItems"]).length);
+    prefixLength = Math.max(prefixLength, arrayPrefix(graph, part).count);
   }
 
   const conditions = sharedConditions(layers);

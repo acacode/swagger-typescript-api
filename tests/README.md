@@ -199,6 +199,10 @@ Run `bun run test tests/property`. The tests use local copies of the [OpenAPI sc
 
 - [References](property/references.test.ts) checks that a broken reference points to the right field, including names with a slash or tilde. The same reference in an example or default must have no effect.
 - [Operation descriptions](property/operation-docs.test.ts) checks which description wins along an OpenAPI 3.1 reference chain and where the schema comes from.
+- [Generated annotations](property/annotations.test.ts) checks the JSDoc attached to each method, input type, enum member and inline enum field. A description on a neighbouring declaration cannot satisfy the check.
+- [Operation contracts](property/operation-contracts.test.ts) checks dotted parameter names, optional queries and required bodies in typed calls and HTTP requests. It also compares the bytes of successful and unsuccessful spreadsheet responses.
+- [Collection types](property/collection-types.test.ts) checks enum arrays and typed dictionaries with `null` first or last in the type list.
+- [Swagger arrays](property/swagger-arrays.test.ts) checks the same positional constraints in TypeScript, Zod and both sides of Fetch. `mise run differential` also compares generated examples with a Draft 4 validator.
 - [Array bounds](property/array-bounds.test.ts) checks generated clients on both sides of the declared length limits. An invalid request must stop before Fetch and an invalid response must keep its status.
 - [Constraints](property/constraints.test.ts) compares the enum values exported by a generated module with the values allowed by the chosen bounds and exclusions.
 - [Object keys](property/object-keys.test.ts) combines named fields, overlapping patterns and fallbacks, including keys such as `__proto__`.
