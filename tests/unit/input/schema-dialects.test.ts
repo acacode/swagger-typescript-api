@@ -410,8 +410,8 @@ describe("Custom vocabularies", async () => {
   const { tests } = suite.parse(JSON.parse(await readFile(path, "utf-8")));
   const groups = tests.filter(({ compatibility }) => compatibility === "=2020");
 
-  if (groups.length !== 2) {
-    throw new Error("Expected two Draft 2020-12 vocabulary groups.");
+  if (groups.length !== 3) {
+    throw new Error("Expected three Draft 2020-12 vocabulary groups.");
   }
 
   it.each(groups)("declines $description", async ({ schema }) => {
