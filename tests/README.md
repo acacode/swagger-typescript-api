@@ -18,6 +18,7 @@ Run `bun run typecheck` to check the generator, tests and tool configuration wit
 | Request encoding | [Parameters and forms](e2e/requests.test.ts), [media ranges](e2e/request-media.test.ts) and [encoded uploads](e2e/encoded-upload.test.ts) | Check which fields, bytes and media type reach Fetch. Missing required fields and ambiguous media types must fail before authorisation. |
 | Plugins and output files | [Public API](unit/api.test.ts), [plugins](unit/plugins.test.ts) and [writer](unit/writer.test.ts) | Check plugin effects and diagnostics. Verify which files remain on disk after success or failure. Reject unpaired surrogates before writing. Preserve valid Unicode, ownership and the reported paths across retries. |
 | Invariants across many inputs | [Hegel properties](property) | Reordering schemas preserves output. Path and query values survive URL encoding. Keep each property's database key stable for replay. |
+| Interactions within a document | [Generated documents](property/documents.test.ts) | Compile and run the same calls with inherited references and with inline definitions. [Replay a reduced case](#replay-a-generated-document) after a failure. |
 | CLI and documentation | [End-to-end tests](e2e) | Run the generated TypeScript directly in Node.js and check the request and response. The Docs7 tests run examples directly from the guides. |
 
 Avoid snapshots of entire generated files. A change to whitespace or declaration order should leave a type test green. Compare output text when the text itself matters, such as a documentation comment or deterministic generation.
@@ -33,6 +34,30 @@ Run `bun run test tests/property/literal-projections.test.ts tests/e2e/projectio
 Run `bun run test tests/property/representation-equivalence.test.ts` for changes to form fields. The tests vary a constraint inside `not`, compare input and result types in both directions and run the generated validators. Each request is decoded with the platform form reader. The reply uses a separate fixture in reverse order. Keep a case where the change matters, such as `required: [id]` inside an object exclusion.
 
 Use [schema work](e2e/schema-work.test.ts) for observable copies, getter reads and object identity. Use [runtime selection](e2e/runtime-selection.test.ts) for local renames and free references. CI runs these two suites and the generated consumer on ARM64 at each supported Node.js minimum.
+
+## Test whole OpenAPI documents
+
+Run `bun run test tests/property/documents.test.ts` for a quick check. It runs the [saved cases](property/document-cases) and three Hegel cases per dialect with seed `1879`. Run `mise run differential` for eight cases per dialect and validation against the [published schemas](../vendor/openapi/README.md). Both commands run in pull request CI.
+
+The [generator](property/documents.ts) builds one to three paths in Swagger 2.0 and OpenAPI 3.0.4, 3.1.2 and 3.2.1. Cases vary the method, parameter names, query cardinality, JSON media type, security requirements, required and optional bodies, and single or list replies. Each operation has an exact success response and a shared default response. OpenAPI 3 also uses a `2XX` response to check that an exact match takes precedence. Swagger uses a second exact status.
+
+Each case produces two documents. One uses reusable definitions and path parameters inherited by the operation. The other inlines the definitions at the operation and reverses the `allOf` branches. The generator also varies equivalent enum constraints and the way a closed object rejects extra keys. These rewrites apply only to the restricted schemas in this generator.
+
+The test generates the first document twice and compares the files and diagnostics. Reversing the order of paths must preserve the files. Removing the last operation's path parameter definition must produce `REF_NOT_FOUND` at the broken reference.
+
+The [consumer](property/document-client.ts) compiles both clients together, checks valid calls and matches error codes and ranges for invalid uses. It runs the generated validators and client methods. The Fetch hook checks the request and supplies independent responses, including a 64-bit ID beyond the safe integer range.
+
+Ajv checks the payload examples in every run. The differential run also checks them with jsonschema-rs. This comparison uses shared JSON Schema keywords. The HTTP checks cover OpenAPI-specific behaviour such as nullable responses and the conversion to `bigint`.
+
+### Replay a generated document
+
+The test saves the first failing case as `initial.json`. Hegel then shrinks the operations, nested schemas and values together. The generator rebuilds path bindings and references after each shrink. The test prints the path to the reduced `case.json` and saves both valid documents and the broken reference example beside it. Local runs use `.hegel/documents` by default. Set `STA_DOCUMENT_FAILURES` to choose another directory.
+
+1. In CI, download the `document-failures-*` artifact and extract it.
+2. Run `STA_DOCUMENT_REPLAY=/path/to/case.json mise run differential` to try that case without drawing new documents. If shrinking was interrupted, use `initial.json` instead.
+3. Copy the reduced `case.json` into `tests/property/document-cases/` under a descriptive name. Keep the input that demonstrates the failure in the same change as the fix. The suite discovers every JSON file there.
+
+The [nightly workflow](../.github/workflows/documents.yml) uses the GitHub run ID as its seed and runs 100 cases per dialect. To repeat a search at the same revision, use the seed and count in the test title. For example, run `STA_DOCUMENT_SEED=42 STA_DOCUMENT_CASES=100 mise run differential`. The count must be between 1 and 1,000 per dialect.
 
 ## Check conformance
 
