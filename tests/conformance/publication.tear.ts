@@ -5,7 +5,7 @@ import { choice, host, serveTests } from "@anomaly/tear/host";
 import type { SnapshotOf } from "@anomaly/tear/host";
 import { runHostDrive, withSpock } from "tear-spock";
 
-import { mapAction } from "./drive.ts";
+import { mapAction, withCoverage } from "./drive.ts";
 import type { Operation } from "./publication.ts";
 import { init, operations, run } from "./publication.ts";
 
@@ -50,6 +50,15 @@ const publication = withSpock(
   }
 );
 
+const covered = withCoverage(
+  publication,
+  { Replaced: 1, Published: 1, Interrupted: 1, Refused: 1 },
+  (world) => {
+    const { report } = world.snapshots.writer;
+    world.collect(report === "None" ? "Replaced" : report.Some.outcome);
+  }
+);
+
 await (process.argv.includes("--spock")
   ? runHostDrive(writer, { mapAction: mapAction(operations) })
-  : serveTests([publication]));
+  : serveTests([covered]));

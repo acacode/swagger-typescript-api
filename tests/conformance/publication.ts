@@ -156,7 +156,7 @@ export async function run(directory: string, step: Operation | typeof init) {
     await fs.writeFile(replacement, bytes);
     await fs.rename(replacement, join(directory, path));
 
-    return { ...(await observe(directory)), report: "None" };
+    return { ...(await observe(directory)), report: "None" as const };
   }
 
   if (step.action === "init") {

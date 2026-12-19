@@ -161,7 +161,7 @@ async function payload(request: Request, target: Target) {
   return fields.join("");
 }
 
-export const initial = { last: "None", auth: false, sent: "None" };
+export const initial = { last: "None", auth: false, sent: "None" } as const;
 
 function observer(createClient: CreateClient) {
   const hooks: string[] = [];

@@ -206,7 +206,12 @@ To investigate a missing example, [run the Z3 probes](../verification/writes/REA
 
 ### Replay and exhaustive runs
 
-`bun run test:tear` uses `tear-spock` to check 24 file histories of up to eight steps and 16 request histories of up to twelve steps. On failure, prefix the printed replay command with `bun run` and append `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/projection.tear.ts' --runs 16 --seed 42`.
+`bun run test:tear` uses `tear-spock` to check 24 file histories of up to eight steps and 16 request histories of up to twelve steps. Tear requires each label in at least 1% of passing histories. With these run counts, each label must appear at least once after initialisation.
+
+- [File publication](conformance/publication.tear.ts) records file replacements, successful writes, interruptions and refusals.
+- [Request projection](conformance/projection.tear.ts) records each request target and input sample separately. The [transition test](conformance/projection.test.ts) checks every ordered pair of submissions.
+
+On failure, prefix the printed replay command with `bun run` and append `--twice` to confirm the reduced history. Keep a failing history as a Vitest regression. To try another seed, run `bun run tear test --host 'node tests/conformance/projection.tear.ts' --runs 16 --seed 42`.
 
 Run `bun run test:exhaustive` after changing schema composition, object evaluation, file ownership or the trace helper. This takes several minutes and runs separately from CI.
 
