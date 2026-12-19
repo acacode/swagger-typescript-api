@@ -1,0 +1,113 @@
+---
+title: "Generate your first client"
+sidebarTitle: "Quickstart"
+description: "Turn a small OpenAPI file into a Fetch client and run a request without starting a server."
+---
+
+Generate a Fetch client for a Pets API and run a request with a local response. You can follow the example without an API server or credentials.
+
+## Install the generator
+
+If you already have a generated client, read the [migration guide](/migration) before you regenerate it.
+
+Use Node.js 22.x (from 22.22.3), 24.x (from 24.8.0), or 26 and later. Run the commands in an ES module project with `"type": "module"` in `package.json`.
+
+Earlier Node.js releases can fail on ARM64 while stripping types from deeply nested contracts, even when the file passes `tsc`.
+
+```sh
+npm install --save-dev swagger-typescript-api
+npm install zod@^4.6.7
+```
+
+Zod is a peer dependency of the generator. The generated Fetch client also imports `zod/mini` at runtime. If you generate [standalone contracts](/cli#choose-the-output), the application that consumes them needs no Zod dependency.
+
+For [typed multipart responses](/responses#read-multipart-responses), also install `@remix-run/multipart-parser` in the client project.
+
+## Describe an endpoint
+
+Save this as `pets.yaml`. The tag `pets` names a group on the client. The operation ID `getPet` names the method in that group.
+
+```yaml pets.yaml
+openapi: 3.1.0
+info:
+  title: Pets
+  version: "1"
+components:
+  schemas:
+    Pet:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+paths:
+  /pets/{id}:
+    get:
+      tags: [pets]
+      operationId: getPet
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pet"
+        "404":
+          description: Pet not found
+```
+
+## Generate the files
+
+Generate the client in a fresh directory.
+
+```sh
+npx sta generate --path ./pets.yaml --output ./generated
+```
+
+The generator writes TypeScript source to `generated/`. The entry point is `index.ts`. Keep the modules together with `.sta-manifest.json` so future runs can recognise files they own.
+
+The named `Pet` model also gives you a [Zod Mini schema](/cli#validate-a-model) to validate data outside the client.
+
+## Make a request
+
+Save this as `demo.ts`. Keep the `.ts` extension in the import so Node.js can load the generated client directly. The local Fetch function lets you see the URL and response without contacting a server.
+
+```ts demo.ts
+import { createClient } from "./generated/index.ts";
+
+const client = createClient({
+  baseUrl: "https://pets.example.com",
+  fetch: async (input, init) => {
+    const request = new Request(input, init);
+    console.log(request.method, request.url);
+    return Response.json({ id: 42, name: "Tama" });
+  },
+});
+
+const reply = await client.pets.getPet({ path: { id: 42 } });
+if (reply.match === "200" && reply.body.kind === "decoded") {
+  console.log(reply.body.data.name);
+}
+```
+
+Run the example directly with Node.js.
+
+```sh
+node demo.ts
+```
+
+The example prints the request URL and the pet's name.
+
+```text
+GET https://pets.example.com/pets/42
+Tama
+```
+
+Node.js [strips types](https://nodejs.org/api/typescript.html) without checking them. If you use `tsc`, set [`rewriteRelativeImportExtensions`](https://www.typescriptlang.org/tsconfig/rewriteRelativeImportExtensions.html) to `true` in `compilerOptions`. This lets TypeScript check `.ts` imports and rewrite them to `.js` when you build.
+
+To call a real API, change `baseUrl` and remove the `fetch` override. Learn how to [send parameters and credentials](/requests), [handle errors](/responses) or [generate files from a script](/library).

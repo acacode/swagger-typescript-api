@@ -1,0 +1,94 @@
+---
+title: "Troubleshoot generation and requests"
+sidebarTitle: "Troubleshooting"
+description: "Find a missing reference, resolve an output conflict, or diagnose an unexpected response."
+---
+
+## The CLI reports a warning or error
+
+Read standard error for the diagnostic code. In library code, check `result.diagnostics` even on success. When the diagnostic includes a location, `source.uri` identifies the document and `source.pointer` identifies the field.
+
+| Diagnostic | What to check |
+| --- | --- |
+| `INVALID_OPTION` | Check [option names](/cli#options) and [replace obsolete settings](/migration#update-generation-settings). |
+| `ABORTED` | Check whether the caller cancelled generation or the timeout expired. Use a fresh `AbortSignal` to retry. |
+| `INPUT_READ`, `INPUT_HTTP` | Check the file path and read permissions, or the HTTP status and [download credentials](/references#read-a-protected-specification). Use the raw specification URL. |
+| `INPUT_URI` | Use an HTTP(S) URL for downloads. Use a file or HTTP(S) URI for `baseUri`. Keep credentials out of URIs. |
+| `INPUT_PARSE`, `INPUT_SHAPE` | Check JSON syntax or YAML indentation. Supply a JSON-compatible object for an in-memory source. |
+| `INPUT_DIALECT`, `INPUT_MIXED` | Use one version marker, such as `swagger: "2.0"` or `openapi: 3.1.0`. Keep the document and its references in the same dialect. |
+| `INPUT_LEGACY` | Start paths with `/`. Use the methods and body syntax of the declared specification version. |
+| `INPUT_OPERATION` | Supply an object under the HTTP method, such as `get`. Check [method spelling and Fetch restrictions](/requests#use-additional-http-methods). For a method that Fetch cannot send, use `--no-client` or [filter the operation](/plugins). |
+| `INPUT_TAG` | Give each declared tag a unique name. Each parent must name another declared tag. Check the parent chain for cycles. |
+| `INPUT_IMPLICIT_PATH` | Replace `/pets/:id` with `/pets/{id}` and declare `id` as a required path parameter with a schema. |
+| `INPUT_BODY` | Give the request body at least one media type. Each URL-encoded field in `encoding` must name a schema property. Use a valid query style or specify concrete media types with UTF-8. For a single field, either every type must be JSON or none may be JSON. For ambiguous responses, [distinguish form alternatives](/responses#distinguish-form-alternatives). In Swagger, use one body parameter or a set of form fields. |
+| `INPUT_MULTIPART` | Use an object with `encoding` for [named fields](/requests#upload-files) or an array with `prefixEncoding` and `itemEncoding` for [ordered parts](/requests#send-ordered-parts). Split incompatible file schemas by position or branch. Remove custom form headers, transfer encodings and caller-supplied boundaries. |
+| `INPUT_PARAMETER` | Check the [style and location](/requests#pass-parameters-by-location). Remove duplicates from the same list and set `required: true` for path parameters. In OpenAPI 3, use `schema` with any style options, or `content` with a single concrete media type. For Swagger arrays, check `items` and `collectionFormat` at each level. |
+| `INPUT_STATUS` | Use a three-digit status such as `200`, a range such as `2XX` with capital Xs, or `default` in lower case. |
+| `INPUT_MEDIA` | Give each media type an object with its schema and encoding settings, or a reference to a reusable media type. |
+| `INPUT_ITEM_SCHEMA` | Use `itemSchema` with a supported [sequential media type](/responses#read-a-sequence) or [ordered multipart message](/responses#read-ordered-parts). For a single JSON array, put `items` under `schema`. |
+| `INPUT_DISCRIMINATOR` | Include every possible target in the adjacent `oneOf` or `anyOf`, or use `allOf` on the child schemas to inherit the parent. Give an optional [discriminator](/cli#look-up-a-discriminator) a `defaultMapping`. If requiredness is unclear, check every branch. |
+| `INPUT_SERVER` | Give each variable in the server URL a string `default`. |
+| `INPUT_SECURITY` | Supply an array of security requirements. Map each scheme to a list of scopes. Use `[]` for no scopes. Check the referenced scheme and [OAuth endpoint URLs](/requests#authenticate-requests). |
+| `INPUT_SCHEMA` | Check the reported `int64` constant, enum member, or bound. Use safe integer literals in the specification. Omit the standard signed 64-bit bounds because `int64` enforces them. |
+| `INPUT_TEXT` | Check the indicated media type or parameter. Use a scalar for text, or declare JSON content to preserve an object, array or `null`. If no alternative can be represented, the generated value type is `never`. |
+| `INPUT_XML` | Use a non-nullable string for serialised XML in a request or response. The Fetch client cannot convert XML to or from objects, arrays or `null`. See [request bodies](/requests#send-a-body). |
+| `INPUT_SIZE`, `INPUT_LIMIT`, `INPUT_DEPTH`, `INPUT_EXPANSION`, `INPUT_REDIRECT` | Check [source limits](/references#check-source-limits). |
+| `REF_NOT_FOUND` | Check the case and spelling of the target within the document. Swagger 2 uses `#/definitions/Pet`. OpenAPI 3 uses `#/components/schemas/Pet`. |
+| `REF_INVALID` | Supply a string for `$ref`. Check the syntax of any [schema identifiers and anchors](/references). |
+| `REF_LEGACY`, `REF_AMBIGUOUS` | Replace a legacy component name such as `#Pet` with a full JSON Pointer. Give each schema resource a unique `$id` and each anchor a unique name within its resource. |
+| `REF_POINTER` | Check percent escapes in the URI fragment. Within a JSON Pointer token, write `~0` for `~` and `~1` for `/`. |
+| `REF_BASE` | Give an in-memory document an absolute `baseUri` for external references. |
+| `REF_DENIED`, `INPUT_ORIGIN` | Check each reference and redirect against the [allowed origins and directories](/references#choose-a-boundary). |
+| `REF_CYCLE`, `SCHEMA_ALIAS_CYCLE` | Break cycles of aliases. For a recursive model, put the reference inside an object property or array item. |
+| `SCHEMA_DEPTH`, `SCHEMA_EXPANSION` | Check for repeated combinations or large tuples. Simplify redundant branches and use named components for repeated structures. See [generation limits](#generation-reaches-a-limit). |
+| `SCHEMA_DIALECT` | Use a [supported schema dialect](/references#choose-a-schema-dialect). Put `$schema` at the root of a schema resource. |
+| `SCHEMA_INVALID` | Replace an invalid schema such as `name: null` under `properties` with `name: { type: string }` or `{}` to allow any value. OpenAPI 3.2 rejects invalid schema values. Earlier versions warn and use `unknown`. |
+| `SCHEMA_APPROXIMATION` | Check the named constraint and the warning text. The generated TypeScript type can be broader than the values the client accepts. Use the generated validator to check [object keys](/cli#validate-object-keys) and [array items](/cli#validate-array-items) at runtime. |
+| `SCHEMA_NEVER` | Check that `enum` or `const` matches the declared type. For an array of allowed strings, put the string enum under `items`. The generated type is `never`. |
+| `PLUGIN_NAME` | Choose a valid identifier for the proposed role. For example, `string` can name a method but cannot name a type alias. |
+| `PLUGIN_SCALAR` | Return a type compatible with the original wire value or a valid type import from `mapScalar`. |
+| `PLUGIN_ERROR` | Check the named [plugin hook](/plugins#choose-a-hook) and its return value. Match each path placeholder to a required path parameter. |
+| `INVALID_FILE`, `FILE_COLLISION` | Choose unique relative paths for generated files. Avoid reserved device names and paths that differ only in case. |
+| `FORMAT_ERROR`, `GENERATION_ERROR` | Check the reported error. If generation still fails without plugins, include a minimal specification and the generator version in a bug report. |
+
+## The generated type accepts more values than expected
+
+In OpenAPI 3.1 and 3.2, `properties` applies to objects and `items` applies to arrays. Other values can still pass. Specify `type: object` or `type: array` to restrict the accepted values.
+
+To narrow a `oneOf` union by `kind`, require `kind` in every branch and give each branch a distinct value. For example, use `kind: { const: dog }` under `properties` in OpenAPI 3.1 or `kind: { type: string, enum: [dog] }` in OpenAPI 3.0. A [discriminator mapping](https://spec.openapis.org/oas/v3.1.2.html#discriminator-object) alone leaves the values unrestricted.
+
+## The writer refuses to overwrite a file
+
+Generate into a fresh directory and compare the two versions. Move any manual edits into a wrapper or [plugin](/plugins) before switching. Keep `.sta-manifest.json` with the files. Deleting it removes the [ownership information](/library#write-files-safely) the writer needs.
+
+## The output directory is locked
+
+Wait for any other writer to finish. A terminated process can leave an empty `.sta-lock` directory behind. Once you have confirmed that no process is writing to this output directory, remove only that empty directory and retry. Keep `.sta-manifest.json` in place.
+
+## The client asks for an absolute base URL
+
+Pass `createClient({ baseUrl: "https://api.example.com" })`. Include any common prefix unless the [generated path](/requests) already contains it.
+
+## A request fails before reaching the server
+
+Check required inputs and the selected `contentType`. For a validation error, inspect the `TypeError` and its `cause`. Check the scheme names returned by `authorize` and provide a [cookie handler](/requests#authenticate-requests) if needed.
+
+## Generation reaches a limit
+
+Expansion allows 512 nested steps and one million graph operations. Each schema projection shares a budget of 65,536 type expressions across its main type and any generated aliases. A separate limit allows 65,536 visits to schemas that apply to the same value.
+
+An intersection in a generated type can represent up to 65,536 combinations of alternatives. For example, 17 independent two-way choices in an `allOf` can produce 131,072 combinations. Include only the combinations your API supports. Choices in separate object properties have independent limits.
+
+The compiler follows named unions when estimating the number of combinations. If the estimate exceeds the limit, it counts each shared term in nested intersections only once. It emits the reduced type if it fits and reports `SCHEMA_EXPANSION` only if the reduced count still exceeds 65,536.
+
+## Validation reaches a limit
+
+Look for a Zod issue beginning with `Validation exceeds`. The client allows 512 weighted steps along a nested path and one million uses of a cached result in one validation. A separate budget counts up to one million calls to generated validators and steps in selected traversals. An inline Zod validator can check many array items in one call. A shallow document can reach a limit if many branches follow the same references.
+
+Public schemas can inspect up to two million own enumerable fields per parse, including array elements. A shared object's fields count once within the same input. The nesting limit applies to every path to that object, including its descendants. A synchronous parse inside a getter shares the outer limits.
+
+Check the value for cycles. For a large tree, try a smaller subtree and remove redundant branches from the schema. Keep repeated alternatives in `oneOf` when they are intentional. Matching two identical alternatives counts as two matches.
+
+## A response has no typed data
+
+Check `reply.match` and `reply.headers.get("content-type")` against the response declaration. For a matched status without declared content, the client discards the payload. For a missing media type, it can return an untyped body. See [how to inspect each body kind](/responses#inspect-the-body).

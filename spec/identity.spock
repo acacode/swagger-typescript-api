@@ -1,0 +1,204 @@
+// OAS 3.2.1 OpenAPI, Security Requirement and OAuth Flow Objects.
+// Device names an entry component. ./Device addresses a separate scheme,
+// relative to the retrieval URI unless the document declares $self.
+type Reference =
+    | Name
+    | Alias
+    | Relative
+    | Canonical
+
+type Requirement =
+    | Inherit
+    | Replace
+    | Clear
+
+type Flow =
+    | Minimal
+    | Advertised
+    | NoDevice
+    | NoToken
+    | NoScopes
+    | HttpDevice
+    | HttpToken
+    | HttpRefresh
+    | HttpMetadata
+
+struct Input {
+    reference: Reference,
+    requirement: Requirement,
+    flow: Flow,
+    tls: Bool,
+}
+
+type Origin =
+    | Entry
+    | Retrieved
+    | Logical
+
+type Field =
+    | Device
+    | Token
+    | Scopes
+    | Refresh
+    | Metadata
+
+type Key =
+    | Direct
+    | Indirect
+    | Uri
+
+type Scope =
+    | Read
+    | Write
+
+type Hook =
+    | Authorize(Key, Scope, Origin, Bool)
+    | Fetch(Option<Key>)
+
+type Outcome =
+    | Idle
+    | Invalid(Origin, Field)
+    | InsecureServer
+    | Sent
+
+struct State {
+    input: Option<Input>,
+    reads: Seq<Origin>,
+    outcome: Outcome,
+    hooks: Seq<Hook>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, reads: [], outcome: Idle, hooks: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action submit(self, input: Input) -> State {
+        require self.outcome == Idle;
+        let origin = match input.reference {
+            Name | Alias => Entry,
+            Relative => Retrieved,
+            Canonical => Logical,
+        };
+        // The graph resolves references, even for overridden requirements.
+        let reads = if origin == Entry { [] } else { [origin] };
+        let outcome = if input.requirement == Clear {
+            Sent
+        } else {
+            match input.flow {
+                NoDevice | HttpDevice => Invalid(origin, Device),
+                NoToken | HttpToken => Invalid(origin, Token),
+                NoScopes => Invalid(origin, Scopes),
+                HttpRefresh => Invalid(origin, Refresh),
+                HttpMetadata => Invalid(origin, Metadata),
+                Minimal | Advertised => if input.tls { Sent } else { InsecureServer },
+            }
+        };
+        let key = match input.reference {
+            Name => Direct,
+            Alias => Indirect,
+            Relative | Canonical => Uri,
+        };
+        let scope = if input.requirement == Inherit { Read } else { Write };
+        let hooks = if outcome != Sent {
+            []
+        } else if input.requirement == Clear {
+            [Fetch(None)]
+        } else {
+            [Authorize(key, scope, origin, input.flow == Advertised), Fetch(Some(key))]
+        };
+        State { input: Some(input), reads, outcome, hooks }
+    }
+
+    action reset(self) -> State {
+        require self.outcome != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.submit(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn resolution(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => {
+                let target = match i.reference {
+                    Canonical => [Logical],
+                    Relative => [Retrieved],
+                    _ => [],
+                };
+                self.reads == target
+                && match self.outcome {
+                    Idle => false,
+                    Sent => i.requirement == Clear || (i.tls && i.flow in {Minimal, Advertised}),
+                    InsecureServer => !i.tls
+                    && i.requirement != Clear
+                    && i.flow in {Minimal, Advertised}
+                    && self.hooks == [],
+                    Invalid(source, field) => i.requirement != Clear
+                    && self.hooks == []
+                    && (if source == Entry { target == [] } else { target == [source] })
+                    && match field {
+                        Device => i.flow in {NoDevice, HttpDevice},
+                        Token => i.flow in {NoToken, HttpToken},
+                        Scopes => i.flow == NoScopes,
+                        Metadata => i.flow == HttpMetadata,
+                        Refresh => i.flow == HttpRefresh,
+                    },
+                }
+            },
+        }
+    }
+
+    fn credentials(self) -> Bool {
+        match self.input {
+            None => self.hooks == [],
+            Some(i) => if i.requirement == Clear {
+                self.hooks == [Fetch(None)]
+            } else if self.outcome == Sent {
+                let scope = if i.requirement == Replace { Write } else { Read };
+                let metadata = i.flow != Minimal;
+                match i.reference {
+                    Name => self.hooks == [
+                        Authorize(Direct, scope, Entry, metadata),
+                        Fetch(Some(Direct)),
+                    ],
+                    Alias => self.hooks == [
+                        Authorize(Indirect, scope, Entry, metadata),
+                        Fetch(Some(Indirect)),
+                    ],
+                    Relative => self.hooks == [
+                        Authorize(Uri, scope, Retrieved, metadata),
+                        Fetch(Some(Uri)),
+                    ],
+                    Canonical => self.hooks == [
+                        Authorize(Uri, scope, Logical, metadata),
+                        Fetch(Some(Uri)),
+                    ],
+                }
+            } else {
+                self.hooks == []
+            },
+        }
+    }
+}
+
+model identity {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::resolution,
+        State::credentials,
+    ];
+    deadlock = false;
+}

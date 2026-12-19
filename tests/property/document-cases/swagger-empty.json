@@ -1,0 +1,17 @@
+{
+  "version": "2.0",
+  "operations": [
+    {
+      "method": "post",
+      "field": "value",
+      "kind": "integer",
+      "layers": [],
+      "bound": 1,
+      "query": "required",
+      "token": "",
+      "media": "application/json",
+      "status": 200,
+      "secured": false
+    }
+  ]
+}

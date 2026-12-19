@@ -1,0 +1,150 @@
+// OAS 3.2.1 §4.25. Explicit mappings take priority over component names.
+// The fallback is a named alias of Voucher. Only Ticket has a single
+// declaration for both directions.
+type Tag =
+    | Missing
+    | Unknown
+    | TicketName
+    | VoucherName
+    | Short
+
+type Rule =
+    | Inclusive
+    | Exclusive
+
+type Hint =
+    | Ticket
+    | Voucher
+    | VoucherInput
+    | Backup
+    | BackupInput
+
+type Verdict =
+    | Accepted
+    | Neither
+    | Overlap
+
+struct Input {
+    rule: Rule,
+    overrideName: Bool,
+    tag: Tag,
+    seal: Bool,
+    pin: Bool,
+    id: Bool,
+}
+
+struct Observation {
+    requestHint: Hint,
+    replyHint: Hint,
+    request: Verdict,
+    reply: Verdict,
+}
+
+// Ticket requires a seal. Voucher accepts only the PIN on input and
+// only the ID on output. Neither branch tests the tag.
+fn validate(rule: Rule, ticket: Bool, voucher: Bool) -> Verdict {
+    if ticket && voucher && rule == Exclusive {
+        Overlap
+    } else if ticket || voucher {
+        Accepted
+    } else {
+        Neither
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    observed: Option<Observation>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, observed: None }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action inspect(self, input: Input) -> State {
+        require self.input == None;
+        let replyHint = match input.tag {
+            Missing | Unknown => Backup,
+            TicketName => if input.overrideName { Voucher } else { Ticket },
+            VoucherName => Voucher,
+            Short => Ticket,
+        };
+        let requestHint = match replyHint {
+            Voucher => VoucherInput,
+            Backup => BackupInput,
+            _ => Ticket,
+        };
+        let observed = Observation {
+            requestHint,
+            replyHint,
+            request: validate(input.rule, input.seal, input.pin && !input.id),
+            reply: validate(input.rule, input.seal, input.id && !input.pin),
+        };
+        State { input: Some(input), observed: Some(observed) }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.inspect(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn mapping(self) -> Bool {
+        match self.observed {
+            None => self.input == None,
+            Some(o) => match self.input {
+                None => false,
+                Some(i) => if i.tag in {Missing, Unknown} {
+                    o.requestHint == BackupInput && o.replyHint == Backup
+                } else if i.tag == Short || (i.tag == TicketName && !i.overrideName) {
+                    o.requestHint == Ticket && o.replyHint == Ticket
+                } else {
+                    o.requestHint == VoucherInput && o.replyHint == Voucher
+                },
+            },
+        }
+    }
+
+    // Count the matching alternatives independently of every hint.
+    fn validity(self) -> Bool {
+        match self.input {
+            None => self.observed == None,
+            Some(i) => match self.observed {
+                None => false,
+                Some(o) => {
+                    let ticket = if i.seal { 1 } else { 0 };
+                    let voucher = if i.pin != i.id { 1 } else { 0 };
+                    let send = ticket + (if i.pin { voucher } else { 0 });
+                    let receive = ticket + (if i.id { voucher } else { 0 });
+                    (o.request == Neither) == (send == 0)
+                    && (o.reply == Neither) == (receive == 0)
+                    && (o.request == Overlap) == (send == 2 && i.rule == Exclusive)
+                    && (o.reply == Overlap) == (receive == 2 && i.rule == Exclusive)
+                },
+            },
+        }
+    }
+}
+
+model hints {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::mapping,
+        State::validity,
+    ];
+    deadlock = false;
+}

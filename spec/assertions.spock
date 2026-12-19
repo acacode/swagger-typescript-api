@@ -1,0 +1,159 @@
+// JSON Schema Validation 2020-12 §§6.1.2–3 and Core §§10.2.1, 10.3.1.
+// Equivalent assertions share a rule. A missing type does not remove a
+// const, enum or negative assertion. Raw and Bounded are the client's
+// file convention from OAS 3.1.2 §4.4.2, including the octet bound.
+type Rule =
+    | Raw
+    | Bounded
+    | Impossible
+    | Constant
+    | Letters
+    | Mixed
+    | Number
+    | Flag
+    | Record
+    | NullOnly
+    | Ordered
+    | EitherOrder
+
+type Payload =
+    | X
+    | Y
+    | One
+    | Truth
+    | ObjectValue
+    | Nil
+    | Byte
+    | Double
+
+struct Input {
+    rule: Rule,
+    first: Payload,
+    second: Option<Payload>,
+}
+
+fn permits(rule: Rule, value: Payload) -> Bool {
+    match rule {
+        Raw => value in {Byte, Double},
+        Bounded => value == Byte,
+        Impossible | Ordered | EitherOrder => false,
+        Constant => value == X,
+        Letters => value in {X, Y},
+        Mixed => value in {X, One, Truth},
+        Number => value == One,
+        Flag => value == Truth,
+        Record => value == ObjectValue,
+        NullOnly => value == Nil,
+    }
+}
+
+// Check the item rules independently, starting from the supplied value.
+fn allowed(value: Payload, rule: Rule) -> Bool {
+    match value {
+        X => rule in {Constant, Letters, Mixed},
+        Y => rule == Letters,
+        One => rule in {Mixed, Number},
+        Truth => rule in {Mixed, Flag},
+        ObjectValue => rule == Record,
+        Nil => rule == NullOnly,
+        Byte => rule in {Raw, Bounded},
+        Double => rule == Raw,
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    auth: Bool,
+    sent: Bool,
+    parts: Seq<Payload>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, auth: false, sent: false, parts: [] }
+    }
+
+    // OAS 3.1.2, Encoding multipart Media Types. The Encoding Object
+    // specifies application/json. Repeated names retain item order.
+    action send(self, input: Input) -> State {
+        require self.input == None;
+        require input.second != None || !(input.rule in {Ordered, EitherOrder});
+        let values = match input.second {
+            None => [input.first],
+            Some(second) => [input.first, second],
+        };
+        let accepted = match input.rule {
+            Ordered => values == [Y, X],
+            EitherOrder => values == [Y, X] || values == [X, Y],
+            _ => all j in 0..values.len() {
+                permits(input.rule, values[j])
+            },
+        };
+        State {
+            input: Some(input),
+            auth: accepted,
+            sent: accepted,
+            parts: if accepted { values } else { [] },
+        }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.send(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn credentials(self) -> Bool {
+        self.auth == self.sent
+        && match self.input {
+            None => !self.auth,
+            Some(i) => self.auth == match i.rule {
+                Ordered => i.first == Y && i.second == Some(X),
+                EitherOrder => (i.first == Y && i.second == Some(X))
+                || (i.first == X && i.second == Some(Y)),
+                _ => allowed(i.first, i.rule)
+                && match i.second {
+                    None => true,
+                    Some(second) => allowed(second, i.rule),
+                },
+            },
+        }
+    }
+
+    fn bytes(self) -> Bool {
+        if !self.sent {
+            self.parts == []
+        } else {
+            match self.input {
+                None => false,
+                Some(i) => match i.second {
+                    None => self.parts.len() == 1,
+                    Some(second) => self.parts.len() == 2 && self.parts[1] == second,
+                }
+                && self.parts[0] == i.first,
+            }
+        }
+    }
+}
+
+model assertions {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::credentials,
+        State::bytes,
+    ];
+    deadlock = false;
+}

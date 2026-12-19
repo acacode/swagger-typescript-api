@@ -1,0 +1,295 @@
+// OAS 3.0.4 and 3.1.2 Media Type, Encoding Object and Style Examples.
+// Refusing undefined serialisations and unsupported codecs is client policy.
+type Dialect =
+    | V30
+    | V31
+
+type Form =
+    | Multipart
+    | UrlEncoded
+
+type Sample =
+    | ArrayMap
+    | ArrayEntry
+    | ExtraKey
+    | Extension
+    | Undeclared
+    | EscapedName
+    | NumericType
+    | UnsafeType
+    | ArrayHeaders
+    | SimpleStyle
+    | StringExplode
+    | StringReserved
+    | TypeHeader
+    | PartHeader
+    | DeepDefault
+    | DeepFalse
+    | DeepArray
+    | DeepReference
+    | PipeScalar
+    | PipeExploded
+    | SpaceExploded
+    | MediaList
+    | Range
+    | ListForm
+    | ListCompact
+    | ListForbid
+    | Utf8
+    | Latin1
+    | Byte
+    | Base64
+    | FileList
+    | FileRange
+    | StyledFile
+    | ObjectXml
+    | Nested
+    | NestedJson
+    | Base64Json
+    | NullOnly
+    | NullJson
+    | Conditional
+    | ConditionOnly
+    | DefaultChoice
+    | DefaultItems
+    | JsonChoice
+    | JsonItems
+    | JsonCardinality
+    | JsonStyled
+    | JsonTransfer
+    | JsonBinary
+
+type Pointer =
+    | MapField
+    | Entry
+    | Unknown
+    | Missing
+    | Escaped
+    | ContentType
+    | Headers
+    | Custom
+    | Style
+    | Explode
+    | Reserved
+    | Property
+    | Items
+    | Alternative
+    | ItemAlternative
+
+type Rule =
+    | Allowed
+    | Malformed(Pointer)
+    | UndefinedStyle
+    | Unsupported(Pointer)
+
+type Outcome =
+    | Idle
+    | Generated
+    | INPUT_MULTIPART(Pointer)
+    | INPUT_BODY(Pointer)
+
+struct Input {
+    dialect: Dialect,
+    form: Form,
+    sample: Sample,
+}
+
+impl Input {
+    fn rule(self) -> Rule {
+        let multipart = self.form == Multipart;
+        let styles = !multipart || self.dialect == V31;
+        let undefined_style = if styles { UndefinedStyle } else { Allowed };
+        let styled_list = if styles { Allowed } else { Unsupported(ContentType) };
+        let transfer = Unsupported(Property);
+        match self.sample {
+            ArrayMap => Malformed(MapField),
+            ArrayEntry => Malformed(Entry),
+            ExtraKey => Malformed(Unknown),
+            Undeclared => Malformed(Missing),
+            EscapedName => Malformed(Escaped),
+            NumericType => Malformed(ContentType),
+            UnsafeType => Malformed(ContentType),
+            ArrayHeaders => Malformed(Headers),
+            SimpleStyle => Malformed(Style),
+            StringExplode => Malformed(Explode),
+            StringReserved => Malformed(Reserved),
+            Extension => Allowed,
+            TypeHeader => Allowed,
+            PartHeader => if multipart { Unsupported(Custom) } else { Allowed },
+            DeepDefault => undefined_style,
+            DeepFalse => undefined_style,
+            DeepArray => undefined_style,
+            DeepReference => Allowed,
+            PipeScalar => undefined_style,
+            PipeExploded => undefined_style,
+            SpaceExploded => undefined_style,
+            MediaList => Unsupported(ContentType),
+            Range => Unsupported(ContentType),
+            ListForm => styled_list,
+            ListCompact => styled_list,
+            ListForbid => styled_list,
+            Utf8 => Allowed,
+            Latin1 => Unsupported(ContentType),
+            Byte => if multipart && self.dialect == V30 { transfer } else { Allowed },
+            Base64 => if multipart { transfer } else { Allowed },
+            Base64Json => transfer,
+            FileList => Allowed,
+            FileRange => Allowed,
+            StyledFile => if styles { Unsupported(Entry) } else { Allowed },
+            ObjectXml => Unsupported(ContentType),
+            Nested => Unsupported(Items),
+            NestedJson => Allowed,
+            NullOnly => Unsupported(Property),
+            NullJson => Allowed,
+            Conditional => Allowed,
+            ConditionOnly => Malformed(Entry),
+            DefaultChoice => Unsupported(Alternative),
+            DefaultItems => Unsupported(ItemAlternative),
+            JsonChoice => Allowed,
+            JsonItems => Allowed,
+            JsonCardinality => Unsupported(Alternative),
+            JsonStyled => if styles { Unsupported(Alternative) } else { Allowed },
+            JsonTransfer => Unsupported(Alternative),
+            JsonBinary => Unsupported(Alternative),
+        }
+    }
+
+    fn reject(self, at: Pointer) -> Outcome {
+        if self.form == Multipart { INPUT_MULTIPART(at) } else { INPUT_BODY(at) }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    outcome: Outcome,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, outcome: Idle }
+    }
+
+    action run(self, input: Input) -> State {
+        require self.outcome == Idle;
+        let outcome = match input.rule() {
+            Allowed => Generated,
+            Malformed(at) => input.reject(at),
+            UndefinedStyle => input.reject(Entry),
+            Unsupported(at) => input.reject(at),
+        };
+        State { input: Some(input), outcome }
+    }
+
+    action reset(self) -> State {
+        require self.outcome != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any dialect: Dialect,
+            form: Form,
+            sample: Sample {
+                let files = sample in {FileList, FileRange, StyledFile};
+                let parts = sample in {
+                    ObjectXml,
+                    Nested,
+                    NestedJson,
+                    Base64Json,
+                    NullOnly,
+                    NullJson,
+                    DefaultChoice,
+                    DefaultItems,
+                    JsonChoice,
+                    JsonItems,
+                    JsonCardinality,
+                    JsonStyled,
+                    JsonTransfer,
+                    JsonBinary,
+                };
+                require dialect == V31 || !(sample in {Base64, Base64Json, NullOnly, NullJson});
+                require dialect == V31 || !(sample in {Conditional, ConditionOnly});
+                require dialect == V30 || sample != JsonBinary;
+                require form == Multipart || !(files || parts);
+                self.run(Input { dialect, form, sample })
+            },
+            self.reset(),
+        }
+    }
+
+    fn scope(self) -> Bool {
+        match self.input {
+            None => self.outcome == Idle,
+            Some(i) => {
+                let accepted = self.outcome == Generated;
+                let target = match self.outcome {
+                    Idle => false,
+                    Generated => true,
+                    INPUT_MULTIPART(_) => i.form == Multipart,
+                    INPUT_BODY(_) => i.form == UrlEncoded,
+                };
+                target
+                && (i.sample in {Undeclared, EscapedName} ==> !accepted)
+                && (i.sample in {SimpleStyle, StringExplode, StringReserved} ==> !accepted)
+                && (i.sample in {TypeHeader, Extension, DeepReference} ==> accepted)
+                && (i.sample == Conditional ==> accepted)
+                && (i.sample == ConditionOnly ==> !accepted)
+                && (i.sample == PartHeader ==> accepted == (i.form == UrlEncoded))
+            },
+        }
+    }
+
+    fn precedence(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let ignored = i.dialect == V30 && i.form == Multipart;
+                let accepted = self.outcome == Generated;
+                (i.sample in {ListForm, ListCompact, ListForbid} ==> accepted == !ignored)
+                && (i.sample in {DeepDefault, DeepFalse, DeepArray} ==> accepted == ignored)
+                && (i.sample in {PipeScalar, PipeExploded, SpaceExploded} ==> accepted == ignored)
+                && (i.sample in {StyledFile, JsonStyled} ==> accepted == ignored)
+            },
+        }
+    }
+
+    fn codecs(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let accepted = self.outcome == Generated;
+                (i.sample in {FileList, FileRange, Utf8, NestedJson, NullJson} ==> accepted)
+                && (i.sample in {MediaList, Range, Latin1, Nested, NullOnly} ==> !accepted)
+                && (i.sample in {JsonChoice, JsonItems} ==> accepted)
+                && (
+                    i.sample in {
+                        DefaultChoice,
+                        DefaultItems,
+                        JsonCardinality,
+                        JsonTransfer,
+                        JsonBinary,
+                    }
+                    ==> !accepted
+                )
+                && (i.sample == ObjectXml ==> !accepted)
+                && (i.sample in {Base64, Base64Json} ==> accepted == (i.form == UrlEncoded))
+                && (i.sample == Byte ==> accepted == (i.form == UrlEncoded || i.dialect == V31))
+            },
+        }
+    }
+}
+
+model encodings {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::scope,
+        State::precedence,
+        State::codecs,
+    ];
+    deadlock = false;
+}

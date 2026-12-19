@@ -1,0 +1,821 @@
+import { isNumber, isRecord, isString } from "../input/values.ts";
+import type { Direction, JsonValue, Media, NodeRef } from "../ir.ts";
+import { jsonDecimalRatio } from "../runtime/validation.ts";
+import type { TypeBinding, TypeEnvironment } from "./names.ts";
+import { allocate, sortedEntries } from "./names.ts";
+import type {
+  Constraint,
+  NumberRule,
+  StringRule,
+  TypeExpr,
+  Enumeration,
+} from "./types.ts";
+import { alternatives, childInt64, isEnumeration, union } from "./types.ts";
+
+// Only these compiler-created references can become identifiers in request metadata.
+export class RuntimeRef {
+  readonly name: string;
+
+  constructor(name: string) {
+    this.name = name;
+  }
+}
+
+interface ValidationField {
+  name: string;
+  required: boolean;
+  validator: string;
+}
+
+const fieldValidator = ({ required, validator }: ValidationField) =>
+  required ? `z.nonoptional(${validator})` : `z.optional(${validator})`;
+
+function objectSchema(fields: ValidationField[], additional?: string | false) {
+  const properties = fields.map((field) =>
+    field.name === "__proto__"
+      ? '["__proto__"]: z.unknown()'
+      : `[${JSON.stringify(field.name)}]: ${fieldValidator(field)}`
+  );
+
+  const method = additional === false ? "strictObject" : "object";
+  let object = `z.${method}({${properties.join(",")}})`;
+
+  if (isString(additional)) {
+    object = `z.catchall(${object},${additional})`;
+  }
+
+  // Zod skips __proto__ in both declared fields and catchall validation.
+  const proto = fields.find(({ name }) => name === "__proto__");
+  const rule = proto ? fieldValidator(proto) : additional;
+
+  if (isString(rule)) {
+    object = `withPrototypeField(${object},${rule},${proto?.required === true})`;
+  }
+
+  return `objectSchema(${object})`;
+}
+
+function constant(
+  { value, int64 }: Extract<TypeExpr, { kind: "literal" }>,
+  emit: (expr: TypeExpr) => string
+): string {
+  const child = (item: JsonValue, key: string | number) => {
+    const projected = childInt64(int64, key);
+
+    return emit({
+      kind: "literal",
+      value: item,
+      ...(projected !== undefined && { int64: projected }),
+    });
+  };
+
+  if (Array.isArray(value)) {
+    return `z.tuple([${value.map(child).join(",")}])`;
+  }
+
+  if (isRecord(value)) {
+    const fields = sortedEntries(value).map(([name, item]) => ({
+      name,
+      required: true,
+      validator: child(item, name),
+    }));
+
+    return objectSchema(fields, false);
+  }
+
+  if (int64 === "conditional" && isNumber(value)) {
+    return `integerLiteral(${value})`;
+  }
+
+  const literal = `z.literal(${JSON.stringify(value)})`;
+
+  return isNumber(value)
+    ? `z.pipe(z.transform(JsonNumber.number), ${literal})`
+    : literal;
+}
+
+// An integer is a multiple of a fraction iff it is a multiple of the
+// numerator of that fraction in lowest terms.
+function integerDivisor(value: number) {
+  const ratio = jsonDecimalRatio(value);
+  let { numerator: divisor, denominator } = ratio;
+
+  while (denominator) {
+    [divisor, denominator] = [denominator, divisor % denominator];
+  }
+
+  return ratio.numerator / divisor;
+}
+
+function check(rule: StringRule | NumberRule, int64: boolean) {
+  if (rule.kind === "regex") {
+    return `z.regex(new RegExp(${JSON.stringify(rule.value)}, "u"))`;
+  }
+
+  if (rule.kind === "multipleOf") {
+    return int64
+      ? `z.multipleOf(${integerDivisor(rule.value)}n)`
+      : `multipleOf(${rule.value})`;
+  }
+
+  return `z.${rule.kind}(${rule.value})`;
+}
+
+function arrayValidator(
+  {
+    prefix,
+    item,
+    min,
+    max,
+    itemsDeclared,
+  }: Extract<TypeExpr, { kind: "array" }>,
+  emit: (expr: TypeExpr) => string
+) {
+  let validator: string;
+
+  if (prefix.length === 0) {
+    validator = `z.array(${emit(item)})`;
+  } else {
+    const items = prefix.map((element, index) =>
+      index < min
+        ? `z.nonoptional(${emit(element)})`
+        : `z.optional(${emit(element)})`
+    );
+
+    // Avoid recursive Zod tuple inference for long, explicit prefixes.
+    const types = "[z.ZodMiniType, ...z.ZodMiniType[]]";
+    const entries = `[${items.join(",")}]`;
+
+    validator =
+      item === "never"
+        ? `z.tuple<${types}>(${entries})`
+        : `z.tuple<${types},z.ZodMiniType>(${entries},${emit(item)})`;
+
+    if (min < prefix.length) {
+      validator = `z.pipe(tuplePrefix(${min},${prefix.length}),${validator})`;
+    }
+  }
+
+  const checks = [];
+
+  if (min > 0) {
+    checks.push(`z.minLength(${min})`);
+  }
+
+  if (max !== undefined) {
+    checks.push(`z.maxLength(${max})`);
+  }
+
+  if (checks.length) {
+    validator = `${validator}.check(${checks.join(",")})`;
+  }
+
+  const count = itemsDeclared ? true : prefix.length;
+
+  return count === 0 ? validator : `evaluatedItems(${validator}, ${count})`;
+}
+
+function dictionary(expr: TypeExpr, { reference }: ValidatorContext) {
+  let levels = 0;
+  let current = expr;
+
+  while (!isString(current) && current.kind === "object") {
+    const { fields, patterns, index, additional } = current;
+
+    if (
+      fields.length ||
+      patterns ||
+      additional === undefined ||
+      index !== additional
+    ) {
+      break;
+    }
+
+    levels += 1;
+    current = additional;
+  }
+
+  return levels > 1
+    ? `dictionarySchema(${levels}, ${reference(current)})`
+    : undefined;
+}
+
+function objectValidator(
+  expr: Extract<TypeExpr, { kind: "object" }>,
+  emit: (expr: TypeExpr) => string,
+  context: ValidatorContext
+) {
+  const nested = dictionary(expr, context);
+
+  if (nested !== undefined) {
+    return nested;
+  }
+
+  const { reference, features } = context;
+
+  const fields = expr.fields.map(({ name, required, type }) => ({
+    name,
+    required,
+    validator: name === "__proto__" ? reference(type) : emit(type),
+  }));
+
+  if (expr.patterns) {
+    if (expr.patterns.length > 1) {
+      features.add("sharedInt64");
+    }
+
+    const patterns = expr.patterns.map(
+      ({ source, type }) =>
+        `[new RegExp(${JSON.stringify(source)}, "u"), ${reference(type)}]`
+    );
+
+    const fallback =
+      expr.additional === undefined ? "" : `,${reference(expr.additional)}`;
+
+    return `patternProperties(${objectSchema(fields)}, [${patterns.join(",")}]${fallback})`;
+  }
+
+  const additional =
+    expr.additional === undefined ? undefined : reference(expr.additional);
+
+  return objectSchema(fields, additional);
+}
+
+function numericValidator(integer: boolean, rules: NumberRule[] = []) {
+  const base = integer
+    ? "z.number().check(z.refine(Number.isInteger))"
+    : "z.number()";
+
+  if (!rules.length) {
+    return `JsonNumber.numeric(${base})`;
+  }
+
+  const ordinary = rules.map((rule) => check(rule, false)).join(",");
+  const exact = rules.map((rule) => check(rule, true)).join(",");
+
+  return `JsonNumber.numeric(${base}.check(${ordinary}),z.bigint().check(${exact}))`;
+}
+
+function scalarChecks(
+  type: TypeExpr,
+  constraint: Extract<Constraint, { kind: "number" | "string" }>,
+  emit: (expr: TypeExpr) => string,
+  reference: ValidatorContext["reference"]
+) {
+  if (type === "unknown") {
+    const base = constraint.kind;
+
+    const validator = reference({ kind: "checked", type: base, constraint });
+    const guard = `typeof value !== "${base}" || ${validator}.safeParse(value).success`;
+
+    const condition =
+      constraint.kind === "number"
+        ? `typeof value === "bigint" ? z.bigint().check(${constraint.rules.map((rule) => check(rule, true)).join(",")}).safeParse(value).success : ${guard}`
+        : guard;
+
+    return `z.unknown().check(z.refine(input => {
+      const value = JsonNumber.int64(input) ?? JsonNumber.number(input);
+      return ${condition};
+    }))`;
+  }
+
+  const wire = !isString(type) && type.kind === "mapped" ? type.wire : type;
+
+  if (constraint.kind === "number" && wire !== "int64") {
+    return numericValidator(wire === "integer", constraint.rules);
+  }
+
+  const rules = constraint.rules
+    .map((rule) => check(rule, wire === "int64"))
+    .join(",");
+
+  return `${emit(type)}.check(${rules})`;
+}
+
+function selectedBranch(branch: TypeExpr) {
+  let current = branch;
+
+  while (
+    !isString(current) &&
+    current.kind === "checked" &&
+    current.type === "unknown" &&
+    current.constraint.kind === "if"
+  ) {
+    const { condition, consequent, alternative } = current.constraint;
+
+    if (condition === "unknown") {
+      current = consequent;
+    } else if (condition === "never") {
+      current = alternative;
+    } else {
+      break;
+    }
+  }
+
+  return current;
+}
+
+function negated(expr: TypeExpr) {
+  if (
+    !isString(expr) &&
+    expr.kind === "checked" &&
+    expr.constraint.kind === "not"
+  ) {
+    return expr.type === "unknown" ? expr.constraint.schema : null;
+  }
+
+  return null;
+}
+
+// Preserve the outer not so double negation still discards annotations and conversions.
+function exclusion(expr: TypeExpr) {
+  let current = expr;
+
+  for (;;) {
+    const inner = negated(current);
+    const next = inner === null ? null : negated(inner);
+
+    if (next === null) {
+      return current;
+    }
+
+    current = next;
+  }
+}
+
+function checked(
+  expr: Extract<TypeExpr, { kind: "checked" }>,
+  emit: (expr: TypeExpr) => string,
+  { reference, features }: ValidatorContext
+) {
+  const { constraint, type } = expr;
+
+  if (constraint.kind === "shareRequiredInt64") {
+    features.add("sharedInt64");
+
+    return `shareRequiredInt64(${emit(type)})`;
+  }
+
+  if (constraint.kind === "propertyNames") {
+    return `propertyNames(${reference(constraint.schema)})`;
+  }
+
+  if (constraint.kind === "dependent") {
+    return `dependentSchema(${JSON.stringify(constraint.name)}, ${reference(constraint.schema)})`;
+  }
+
+  if (constraint.kind === "dependentRequired") {
+    return `dependentRequired(${JSON.stringify(constraint.name)}, ${JSON.stringify(constraint.required)})`;
+  }
+
+  if (constraint.kind === "uniqueItems") {
+    return "uniqueItems()";
+  }
+
+  if (constraint.kind === "contains") {
+    const upper = constraint.max === undefined ? "" : `,${constraint.max}`;
+
+    return `containsItems(${reference(constraint.schema)}, ${constraint.min}${upper})`;
+  }
+
+  if (constraint.kind === "unevaluatedItems") {
+    features.add("collectItems");
+
+    return `unevaluatedItems(${emit(type)}, ${reference(constraint.schema)})`;
+  }
+
+  if (constraint.kind === "if") {
+    return `conditionalSchema(${reference(constraint.condition)}, ${reference(selectedBranch(constraint.consequent))}, ${reference(selectedBranch(constraint.alternative))})`;
+  }
+
+  if (constraint.kind === "formBranch") {
+    features.add("collectProperties");
+
+    return `formBranch(${emit(type)}, ${JSON.stringify(constraint.id)})`;
+  }
+
+  if (constraint.kind === "unevaluatedProperties") {
+    features.add("collectProperties");
+
+    const branch =
+      constraint.id === undefined ? "" : `,${JSON.stringify(constraint.id)}`;
+
+    return `unevaluatedProperties(${emit(type)}, ${reference(constraint.schema)}${branch})`;
+  }
+
+  if (constraint.kind === "binary") {
+    // Read the intrinsic size even when a Blob subclass overrides the getter.
+    return `${emit(type)}.check(z.refine((value: unknown) => !(value instanceof Blob) || globalThis.Reflect.get(Blob.prototype, "size", value) <= ${constraint.max}))`;
+  }
+
+  if (constraint.kind === "array") {
+    const { min, max } = constraint;
+    const upper = max === undefined ? "" : ` && value.length <= ${max}`;
+
+    return `z.unknown().check(z.refine(value => !Array.isArray(value) || (value.length >= ${min}${upper})))`;
+  }
+
+  if (constraint.kind === "not") {
+    const excluded = reference(exclusion(constraint.schema));
+
+    return `z.pipe(z.unknown().check(z.refine(value => isInt64Probe(value) || !${excluded}.safeParse(JsonNumber.token(value), jsonErrors).success)), ${emit(type)})`;
+  }
+
+  return scalarChecks(type, constraint, emit, reference);
+}
+
+type Int64Validator = (schema: string) => string;
+
+interface ValidatorContext {
+  depth: number;
+  paths: Map<string, number>;
+  reference: (expr: TypeExpr) => string;
+  inclusive: (members: TypeExpr[]) => TypeExpr[];
+  int64: Int64Validator;
+  features: Set<"int64" | "collectProperties" | "collectItems" | "sharedInt64">;
+}
+
+function referenceOffsets({ depth, paths }: ValidatorContext) {
+  const offsets = [...paths].flatMap(([name, path]) =>
+    path < depth ? [`[${name}, ${depth - path}]`] : []
+  );
+
+  return offsets.length ? `, new Map([${offsets.join(",")}])` : "";
+}
+
+function scalar(expr: Extract<TypeExpr, string>, int64: Int64Validator) {
+  if (expr === "Blob") {
+    return "z.instanceof(Blob)";
+  }
+
+  if (expr === "int64") {
+    return int64("z.int64()");
+  }
+
+  if (expr === "integer" || expr === "number") {
+    return numericValidator(expr === "integer");
+  }
+
+  return `z.${expr}()`;
+}
+
+function layerDepth(kind: Exclude<TypeExpr, string>["kind"]) {
+  if (kind === "mapped" || kind === "untyped") {
+    return 0;
+  }
+
+  if (kind === "array") {
+    return 1;
+  }
+
+  return kind === "object" ? 2 : 4;
+}
+
+function schema(expr: TypeExpr, context: ValidatorContext, depth = 0): string {
+  const { int64, paths } = context;
+
+  if (isString(expr)) {
+    return scalar(expr, int64);
+  }
+
+  // Keep each generated expression small enough for the TypeScript parser.
+  // A plain array adds a single call, objects and compositions add several.
+  const next = depth + layerDepth(expr.kind);
+
+  context.depth = Math.max(context.depth, next);
+
+  const reference = (part: TypeExpr) => {
+    const name = context.reference(part);
+    paths.set(name, Math.max(paths.get(name) ?? 4, next));
+
+    return name;
+  };
+
+  const emit = (part: TypeExpr) =>
+    next >= 64 && !isString(part)
+      ? reference(part)
+      : schema(part, context, next);
+
+  switch (expr.kind) {
+    case "checked": {
+      return checked(expr, emit, { ...context, reference });
+    }
+
+    case "ref": {
+      return reference(expr);
+    }
+
+    case "mapped": {
+      return emit(expr.wire);
+    }
+
+    case "literal": {
+      return expr.int64 === true && isNumber(expr.value)
+        ? int64(`z.literal(${expr.value}n)`)
+        : constant(expr, emit);
+    }
+
+    case "array": {
+      return arrayValidator(expr, emit);
+    }
+
+    case "object": {
+      const object = objectValidator(expr, emit, { ...context, reference });
+
+      const ignored = expr.fields
+        .filter((field) => field.evaluated === false)
+        .map((field) => field.name);
+
+      const skip = ignored.length ? `,${JSON.stringify(ignored)}` : "";
+
+      return `evaluatedProperties(${object}${skip})`;
+    }
+
+    case "untyped": {
+      return emit(union(alternatives(expr)));
+    }
+
+    case "anyOf": {
+      const members = context.inclusive(expr.members);
+      const [only] = members;
+
+      return members.length === 1 && only !== undefined
+        ? emit(only)
+        : `anyOfSchema([${members.map(emit).join(",")}])`;
+    }
+
+    case "union":
+    case "oneOf": {
+      const members = expr.members.map(emit).join(",");
+
+      return expr.kind === "oneOf"
+        ? `JsonNumber.oneOf([${members}])`
+        : `z.union([${members}])`;
+    }
+
+    case "intersection": {
+      return `allOfSchema(${expr.members.map(emit).join(",")})`;
+    }
+
+    default: {
+      expr satisfies never;
+      throw new Error("Unknown validation expression");
+    }
+  }
+}
+
+export type ValidationSite = Media | NodeRef;
+
+export interface ValidationRoot {
+  site: ValidationSite;
+  direction: Direction;
+  expr: TypeExpr;
+}
+
+interface Entry {
+  ref: RuntimeRef;
+  direction: Direction;
+}
+
+function enumValidator(
+  model: Enumeration,
+  name: string,
+  int64: Int64Validator
+) {
+  const validator = model.members.some((member) => member.int64 === true)
+    ? int64(`z.literal(Object.values(${name}))`)
+    : `z.pipe(z.transform(JsonNumber.number), z.enum(${name}))`;
+
+  return model.nullable ? `z.nullable(${validator})` : validator;
+}
+
+const discriminatorHelper = (name: string) => `
+function ${name}<S extends z.ZodMiniType, const N extends string = never, const D extends string | undefined = undefined>(
+  schema: S, property: string, entries: readonly (readonly [string, N])[], fallback: D,
+) {
+  const names = new Map(entries);
+
+  return Object.assign(schema, {
+    /** Suggests a generated model name. Use parse or safeParse to validate the value. */
+    discriminator(value: unknown): N | D {
+      const tag = isRecord(value) ? ownValue(value, property) : undefined;
+
+      return (isString(tag) ? names.get(tag) : undefined) ?? fallback;
+    },
+  });
+}`;
+
+function modelValidator(
+  model: TypeBinding,
+  ref: RuntimeRef,
+  env: TypeEnvironment,
+  helper: string
+) {
+  const { identifier, direction, declaration } = model;
+  const validator = `/* @__PURE__ */ modelSchema<Contracts.${identifier}>(${ref.name})`;
+  const hint = declaration.discriminator;
+
+  if (!hint) {
+    return validator;
+  }
+
+  const nameOf = (id: string) => {
+    const name = env.identifiers[direction].get(id);
+
+    if (name === undefined) {
+      throw new Error("Unbound discriminator target");
+    }
+
+    return name;
+  };
+
+  const mapping = Array.from(hint.mapping, ([key, id]) => [key, nameOf(id)]);
+
+  const fallback =
+    hint.fallback === undefined
+      ? "undefined"
+      : JSON.stringify(nameOf(hint.fallback));
+
+  return `/* @__PURE__ */ ${helper}(${validator}, ${JSON.stringify(hint.property)}, ${JSON.stringify(mapping)}, ${fallback})`;
+}
+
+export function emitValidators(
+  roots: ValidationRoot[],
+  env: TypeEnvironment,
+  client: boolean,
+  reserved: readonly string[]
+) {
+  const refs = {
+    input: new Map<ValidationSite, RuntimeRef>(),
+    output: new Map<ValidationSite, RuntimeRef>(),
+  };
+
+  const lookup = (site: ValidationSite, direction: Direction) =>
+    refs[direction].get(site);
+
+  const named = new Map<string, string>();
+
+  if (!client || (!roots.length && !env.models.length)) {
+    return { imports: [], source: "", lookup, named };
+  }
+
+  const models = new Map(env.models.map((model) => [model.identifier, model]));
+
+  const unique = allocate([...reserved, ...models.keys()]);
+
+  const entries = new Map<TypeExpr | TypeBinding, Entry>();
+  const enums: string[] = [];
+
+  // The same bound model shares a validator across input and output.
+  function resolve(expr: TypeExpr, direction: Direction) {
+    if (isString(expr) || expr.kind !== "ref") {
+      return expr;
+    }
+
+    const name = env.identifiers[direction].get(expr.id);
+    const model = name === undefined ? undefined : models.get(name);
+
+    if (!model) {
+      throw new Error("Unbound validation reference");
+    }
+
+    return model;
+  }
+
+  function inclusiveBranches(members: TypeExpr[], direction: Direction) {
+    const seen = new Map<TypeBinding, number>();
+    const selected: TypeExpr[] = [];
+
+    function visit(part: TypeExpr): number {
+      const start = seen.size;
+      const target = resolve(part, direction);
+      let model: TypeExpr | Enumeration = part;
+
+      if (!isString(target) && "declaration" in target) {
+        const previous = seen.get(target);
+
+        if (previous !== undefined) {
+          return previous;
+        }
+
+        seen.set(target, start);
+        model = target.declaration[direction];
+      }
+
+      const offset = selected.length;
+      let earliest = start;
+
+      if (!isString(model) && model.kind === "ref") {
+        earliest = Math.min(earliest, visit(model));
+      } else if (!isString(model) && model.kind === "anyOf") {
+        for (const branch of model.members) {
+          earliest = Math.min(earliest, visit(branch));
+        }
+      }
+
+      const hasNoEarlierReferences = earliest === start;
+
+      if (hasNoEarlierReferences) {
+        selected.length = offset;
+        selected.push(part);
+      }
+
+      return earliest;
+    }
+
+    for (const member of members) {
+      visit(member);
+    }
+
+    return selected;
+  }
+
+  function register(target: TypeExpr | TypeBinding, direction: Direction) {
+    const existing = entries.get(target);
+
+    if (existing) {
+      return existing.ref;
+    }
+
+    const ref = new RuntimeRef(unique(`v${entries.size}`));
+    entries.set(target, { direction, ref });
+
+    return ref;
+  }
+
+  const helper = unique("withDiscriminator");
+
+  for (const model of env.models) {
+    const ref = register(model, model.direction);
+    named.set(model.identifier, modelValidator(model, ref, env, helper));
+  }
+
+  for (const { site, direction, expr } of roots) {
+    if (!refs[direction].has(site)) {
+      refs[direction].set(site, register(resolve(expr, direction), direction));
+    }
+  }
+
+  const exposed = new Set([...refs.input.values(), ...refs.output.values()]);
+  const declarations: string[] = [];
+  const features: ValidatorContext["features"] = new Set();
+
+  const int64: Int64Validator = (validator) => {
+    features.add("int64");
+
+    return `z.pipe(z.transform(JsonNumber.int64), ${validator})`;
+  };
+
+  // Direct references let bundlers drop unrelated schemas. Lazy callbacks defer cycles.
+  for (const [target, { ref, direction }] of entries) {
+    const reference = (part: TypeExpr) =>
+      register(resolve(part, direction), direction).name;
+
+    const context = {
+      depth: 4,
+      paths: new Map<string, number>(),
+      reference,
+      int64,
+      features,
+      inclusive: (members: TypeExpr[]) => inclusiveBranches(members, direction),
+    };
+
+    let code: string;
+
+    if (!isString(target) && "declaration" in target) {
+      const model = target.declaration[direction];
+
+      if (isEnumeration(model)) {
+        const alias = unique(`enum${enums.length}`);
+        enums.push(`${target.identifier} as ${alias}`);
+        code = enumValidator(model, alias, int64);
+      } else {
+        code = schema(model, context);
+      }
+    } else {
+      code = schema(target, context);
+    }
+
+    const offsets = referenceOffsets(context);
+    const prefix = exposed.has(ref) ? "export " : "";
+    declarations.push(
+      `${prefix}const ${ref.name} = /* @__PURE__ */ z.lazy((): z.ZodMiniType => boundedSchema(${code}, ${context.depth}, ${ref.name}${offsets}));`
+    );
+  }
+
+  if (env.models.some(({ declaration }) => declaration.discriminator)) {
+    declarations.unshift(discriminatorHelper(helper));
+  }
+
+  const imports: string[] = [];
+
+  if (enums.length) {
+    imports.push(`import { ${enums.join(", ")} } from "./contracts.ts";`);
+  }
+
+  for (const feature of features) {
+    declarations.unshift(`validation.${feature} = true;`);
+  }
+
+  return { lookup, named, imports, source: declarations.join("\n") };
+}

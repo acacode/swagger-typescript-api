@@ -1,58 +1,90 @@
 # Swagger TypeScript API
 
-- Support for OpenAPI 3.0, 2.0, JSON and YAML
-- Generate the API Client for Fetch or Axios from an OpenAPI Specification
+Generate a typed Fetch client or standalone TypeScript contracts from Swagger 2.0 or OpenAPI 3.0, 3.1 or 3.2. Supply JSON or YAML. The client uses Zod Mini to check requests and responses.
 
-Any questions you can ask here: <https://github.com/acacode/swagger-typescript-api/discussions>
+Follow the [quickstart](docs/index.mdx) to run a request without a server. If you're upgrading, see the [migration guide](docs/migration.mdx).
 
-## Examples
+## Generate a client in your project
 
-All examples you can find here: <https://github.com/acacode/swagger-typescript-api/tree/main/tests>
+Use Node.js 22.x (from 22.22.3), 24.x (from 24.8.0), or 26 and later.
 
-## Usage
+Install the generator and Zod, then generate a client from your OpenAPI file.
 
-The generator requires Node.js 22.19 or later in the 22.x series, 24.x, or 26 and later.
-
-You can use this package in two ways:
-
-### CLI
-
-```bash
-npx swagger-typescript-api generate --path ./swagger.json
-```
-
-Or install locally in your project:
-
-```bash
+```sh
 npm install --save-dev swagger-typescript-api
-npx swagger-typescript-api generate --path ./swagger.json
+npm install zod@^4.6.7
+npx sta generate -p ./openapi.yaml
 ```
 
-### Library
+For [typed multipart responses](docs/responses.mdx#read-multipart-responses), also install `@remix-run/multipart-parser` in the client project.
 
-```bash
-npm install --save-dev swagger-typescript-api
+Import the client from `generated/index.ts`. Keep `.sta-manifest.json` with the generated files so the writer can detect manual edits.
+
+To reuse settings, export `defineConfig({ ... })` as the default in [`swagger-typescript-api.config.ts`](docs/cli.mdx#save-a-configuration) and run `npx sta generate`. Both `sta` and `swagger-typescript-api` accept the same options.
+
+| Option | Behaviour |
+| --- | --- |
+| `-p`, `--path` | Read a local file or an HTTP(S) URL. Omit if the config supplies a source. |
+| `-o`, `--output` | Write to this directory. Defaults to `./generated`. |
+| `--no-client` | Generate types and enum constants without a Fetch runtime or validators. |
+| `--references` | Choose `same-source` (default), `document`, or `allow-list`. |
+| `--clean`, `--no-clean` | Remove obsolete, unchanged generated files or disable configured cleanup. |
+| `--config` | Load a trusted TypeScript or JSON configuration file. |
+
+For the [Pets specification](docs/index.mdx#describe-an-endpoint), call the `getPet` operation through the `pets` group. Replace the example URL with your server's address.
+
+```ts
+import { createClient } from "./generated/index.ts";
+
+const client = createClient({ baseUrl: "https://pets.example.com" });
+const reply = await client.pets.getPet({ path: { id: 42 } });
+
+if (reply.match === "200" && reply.body.kind === "decoded") {
+  console.log(reply.body.data.name);
+}
 ```
 
-```typescript
-import * as path from "node:path";
-import * as process from "node:process";
-import { generateApi } from "swagger-typescript-api";
+HTTP errors also return a result. Check `reply.match` and `reply.body.kind` before reading the data.
 
-await generateApi({ input: path.resolve(process.cwd(), "./swagger.json") });
+## Guides
+
+- [CLI and configuration](docs/cli.mdx) covers flags, naming, enum values, and model validation.
+- [Library](docs/library.mdx) shows how to inspect diagnostics and write files with `generate` and `write`.
+- [Type mappings](docs/types.mdx) explains why `int64` integers use `bigint` and how the client handles dates and files.
+- [Sources and references](docs/references.mdx) covers protected specifications and external `$ref` targets.
+- [Plugins](docs/plugins.mdx) shows how to filter operations, change names, and add files.
+- [Requests](docs/requests.mdx) covers inputs, authentication, and uploads.
+- [Responses](docs/responses.mdx) explains status matching, validation errors, and event streams.
+- [Troubleshooting](docs/troubleshooting.mdx) helps diagnose generation and runtime failures.
+
+Ask questions in [Discussions](https://github.com/acacode/swagger-typescript-api/discussions).
+
+## Development
+
+The [architecture guide](docs/architecture.mdx) follows `getPet` through the [generator](src/index.ts), [schema compiler](src/compiler/index.ts), [emitter](src/emit/index.ts), and [Fetch runtime](src/runtime/fetch.ts).
+
+Use [mise](https://mise.jdx.dev/) to install the versions in [mise.toml](mise.toml).
+
+```sh
+git submodule update --init vendor/json-schema-test-suite
+mise install
+bun install --frozen-lockfile
+bun run lint
+bun run knip
+bun run typecheck
+mise run models
+mise run induction
+mise run differential
+mise run sensitivity
+bun run test
+bun run build
+bun run test:pack
 ```
 
-For more detailed configuration options, please consult the documentation.
+Run `bun run fix` to apply Ultracite fixes. See the [test guide](tests/README.md) for conformance, property tests and package checks. The [verification guide](verification/README.md) explains the proofs, their limits and the additional tools for checking mutations.
 
-## Mass media
-
-- [5 Lessons learned about swagger-typescript-api](https://christo8989.medium.com/5-lessons-learned-about-swagger-typescript-api-511240b34c1)
-- [Why Swagger schemes are needed in frontend development ?](https://dev.to/js2me/why-swagger-schemes-are-needed-in-frontend-development-2cb4)
-- [Migration en douceur vers TypeScript (French)](https://www.premieroctet.com/blog/migration-typescript/)
-- [swagger-typescript-api usage (Japanese)](https://zenn.dev/watahaya/articles/2f4a716c47903b)
-- [Working with REST APIs using swagger-typescript-api (Russian)](https://habr.com/ru/articles/799853/)
-- [Using custom templates and configs for swagger-typescript-api (Russian)](https://habr.com/ru/articles/802097/)
+Run `bun run docs` to preview the [Docs7 guides](docs/) locally. Edit [docs.json](docs/docs.json) to change the navigation.
 
 ## License
 
-Licensed under the [MIT License](https://github.com/acacode/swagger-typescript-api/blob/main/LICENSE).
+[MIT](LICENSE)

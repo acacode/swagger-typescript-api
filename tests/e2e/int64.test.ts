@@ -1,0 +1,889 @@
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { Hegel } from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
+import { describe, expect, it, vi } from "vitest";
+import type * as z from "zod/mini";
+
+import * as Sta from "../../src/index.ts";
+import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
+import { consumerDiagnostics } from "../consumer.ts";
+import { doc, pets } from "../support.ts";
+import { temporaryClientDirectory } from "../temporary.ts";
+
+const int64 = { type: "integer", format: "int64" };
+const id = { $ref: "#/components/schemas/Id" };
+const ids = { type: "array", items: id };
+const positive = { type: "integer", minimum: 1 };
+const entry = { type: "object", required: ["id"], properties: { id } };
+const positiveEntry = { ...entry, properties: { id: positive } };
+
+const opposing = [
+  { ...entry, properties: { id, count: positive } },
+  { ...entry, properties: { id: positive, count: id } },
+];
+
+const alternatives = [
+  { properties: { id } },
+  { properties: { nested: entry } },
+  { properties: { ignored: id }, required: ["missing"] },
+  ids,
+  id,
+];
+
+const min = -9_223_372_036_854_775_808n;
+const max = 9_223_372_036_854_775_807n;
+
+const content = {
+  "application/json": { schema: { $ref: "#/components/schemas/Batch" } },
+};
+
+const source = doc({
+  openapi: "3.1.0",
+  paths: {
+    "/batches/{id}": {
+      put: {
+        operationId: "save",
+        parameters: [
+          { in: "path", name: "id", required: true, schema: id },
+          { in: "query", name: "ids", schema: ids },
+          { in: "header", name: "x-owner", schema: int64 },
+        ],
+        requestBody: { required: true, content },
+        responses: { 200: { description: "Saved", content } },
+      },
+    },
+  },
+  components: {
+    schemas: {
+      Id: int64,
+      Entry: {
+        allOf: [
+          { properties: { id } },
+          { properties: { id: { minimum: 0 }, label: { type: "string" } } },
+        ],
+      },
+      Batch: {
+        type: "object",
+        required: ["ids"],
+        properties: {
+          ids,
+          unique: { ...ids, uniqueItems: true, contains: { const: 1 } },
+          entry: { $ref: "#/components/schemas/Entry" },
+          row: {
+            allOf: [
+              { prefixItems: [id, id] },
+              { prefixItems: [positive], items: positive },
+            ],
+          },
+          totals: {
+            allOf: [{ additionalProperties: positive }, { properties: { id } }],
+          },
+          counters: {
+            allOf: [
+              { properties: { count: positive }, additionalProperties: id },
+              { additionalProperties: positive },
+            ],
+          },
+          metrics: {
+            type: "object",
+            properties: { label: { type: "string" } },
+            allOf: [
+              {
+                patternProperties: { "^count": id, Positive$: positive },
+              },
+            ],
+            unevaluatedProperties: id,
+          },
+          readings: {
+            type: "object",
+            allOf: [
+              {
+                patternProperties: {
+                  Total$: { type: "number", minimum: 1, multipleOf: 7 },
+                  Exact$: { enum: [7, 14] },
+                },
+              },
+              {
+                patternProperties: {
+                  "^count": id,
+                  "^name": { type: "string" },
+                },
+              },
+            ],
+            unevaluatedProperties: false,
+          },
+          groups: {
+            type: "object",
+            patternProperties: {
+              "^group": { allOf: [entry] },
+              Positive$: positiveEntry,
+            },
+            additionalProperties: false,
+          },
+          counts: {
+            type: "object",
+            allOf: [
+              {
+                patternProperties: { "^count": positive },
+                additionalProperties: positive,
+              },
+              { patternProperties: { Local$: true }, additionalProperties: id },
+            ],
+          },
+          labels: {
+            type: "object",
+            properties: { count: positive },
+            patternProperties: { "^count": id },
+            additionalProperties: false,
+          },
+          measurements: {
+            type: "object",
+            allOf: [
+              { properties: { count: positive, label: positive } },
+              {
+                patternProperties: { "^count": id, "^label": true },
+                additionalProperties: id,
+              },
+            ],
+          },
+          even: {
+            allOf: [
+              { items: { properties: { id: { multipleOf: 2 } } } },
+              { items: { properties: { id } } },
+            ],
+          },
+          count: { type: "integer" },
+          date: { type: "string", format: "date-time" },
+          total: { type: "number", format: "int64" },
+          page: { ...int64, minimum: 0, multipleOf: 2 },
+          weight: { allOf: [id, { minimum: 0, multipleOf: 2.5 }] },
+          sequence: { allOf: [id, { type: "integer", minimum: 0 }] },
+          revision: { ...id, const: 7 },
+          state: { ...int64, enum: [-1, 1] },
+          version: { ...int64, const: 2 },
+          anyId: { ...int64, anyOf: [{ type: "integer" }, { type: "null" }] },
+          oneId: { ...int64, oneOf: [{ type: "integer" }, { type: "string" }] },
+          inherited: { allOf: [id, { anyOf: [positive, { type: "null" }] }] },
+          overlapping: { ...int64, oneOf: [positive, { type: "number" }] },
+          ambiguous: { oneOf: [id, { type: "number" }] },
+          choice: { oneOf: [entry, positiveEntry] },
+          choices: { type: "array", items: { anyOf: alternatives } },
+          reversed: {
+            type: "array",
+            items: { anyOf: alternatives.toReversed() },
+          },
+          unrestricted: { anyOf: [true, id] },
+          constrained: {
+            ...positive,
+            anyOf: [positive, id],
+          },
+          records: {
+            type: "array",
+            items: {
+              properties: { id: positive, total: true },
+              anyOf: [true, { properties: { id, total: id } }],
+            },
+          },
+          opposing: { anyOf: opposing },
+          constrainedPair: { ...positiveEntry, anyOf: opposing },
+          measurement: {
+            oneOf: [
+              {
+                ...entry,
+                properties: {
+                  id: { ...int64, minimum: 0 },
+                  count: { type: "integer" },
+                },
+              },
+              {
+                ...entry,
+                properties: { id: { type: "integer", maximum: -1 } },
+              },
+            ],
+          },
+          entries: {
+            type: "array",
+            items: entry,
+            not: { items: positiveEntry },
+          },
+          excluded: { ...int64, not: { const: 7 } },
+          ["__proto__"]: int64,
+        },
+      },
+    },
+  },
+});
+
+interface Client {
+  batches: {
+    save: (input: {
+      path: { id: bigint };
+      query?: { ids: bigint[] };
+      headers?: { "x-owner": bigint };
+      body: object;
+    }) => Promise<HttpCase<string, number, unknown>>;
+  };
+}
+
+async function generate() {
+  const directory = await temporaryClientDirectory();
+  const result = await pets({ source });
+  await Sta.write(result, { directory });
+
+  return await vi.importActual<{
+    BatchSchema: z.ZodMiniType;
+    EntrySchema: z.ZodMiniType;
+    createClient: (options: ClientOptions) => Client;
+  }>(pathToFileURL(join(directory, "index.ts")).href);
+}
+
+async function create(fetch: typeof globalThis.fetch) {
+  const { createClient } = await generate();
+
+  return createClient({ baseUrl: "https://api.example", fetch }).batches.save;
+}
+
+const json = (text: string) =>
+  new Response(text, { headers: { "content-type": "application/json" } });
+
+describe("Signed int64 wire values (#687)", () => {
+  it("keeps required int64 projections in alternatives without changing oneOf match counts", async () => {
+    const value = 9_007_199_254_740_993n;
+    const wire = `{"ids":[],"anyId":${value},"oneId":${value},"inherited":${value},"overlapping":-1}`;
+
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(json(wire));
+
+    const save = await create(fetch);
+    const path = { id: 1n };
+
+    const body = {
+      ids: [],
+      anyId: value,
+      oneId: value,
+      inherited: value,
+      overlapping: -1n,
+    };
+
+    await expect(
+      save({ path, body: { ...body, overlapping: value } })
+    ).rejects.toThrow("Invalid request body");
+    await expect(
+      save({ path, body: { ...body, inherited: -1n } })
+    ).rejects.toThrow("Invalid request body");
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+    const [request] = fetch.mock.calls[0] ?? [];
+    await expect(new Request(request ?? "").text()).resolves.toBe(wire);
+  });
+
+  it("counts integer literals and compares unique items before rounding", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(json(`{"ids":[],"unique":[1,${max},${max - 1n}]}`))
+      .mockResolvedValueOnce(json(`{"ids":[],"unique":[1,${max},${max}.0]}`));
+
+    const save = await create(fetch);
+    const path = { id: 1n };
+    const body = { ids: [], unique: [1n, max, max - 1n] };
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+    await expect(
+      save({ path, body: { ids: [], unique: [1n, 1] } })
+    ).rejects.toThrow("Invalid request body");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("combines int64 fields with constraints from other object branches", async () => {
+    const { EntrySchema } = await generate();
+    expect(
+      EntrySchema.parse({ id: 1, label: "ok", extra: true })
+    ).toStrictEqual({
+      id: 1n,
+      label: "ok",
+      extra: true,
+    });
+    expect(EntrySchema.safeParse({ id: -1 }).success).toBeFalsy();
+    expect(EntrySchema.safeParse({ id: 1, label: false }).success).toBeFalsy();
+  });
+
+  it("validates overlapping int64 conversions in requests and responses without rounding", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        json('{"ids":[],"entry":{"id":1},"even":[{"id":9223372036854775806}]}')
+      );
+
+    const save = await create(fetch);
+    const path = { id: 1n };
+    const body = { ids: [], entry: { id: 1n }, even: [{ id: max - 1n }] };
+    await expect(
+      save({ path, body: { ids: [], entry: { id: -1n } } })
+    ).rejects.toThrow("Invalid request body");
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+
+    for (const response of [
+      '{"ids":[],"entry":{"id":-1}}',
+      '{"ids":[],"weight":9007199254740991}',
+      '{"ids":[],"even":[{"id":9223372036854775807}]}',
+    ]) {
+      fetch.mockResolvedValueOnce(json(response));
+      await expect(save({ path, body })).resolves.toMatchObject({
+        body: { kind: "invalid" },
+      });
+    }
+  });
+
+  it("applies int64 only where tuple and dictionary constraints overlap", async () => {
+    const save = await create(async (message) =>
+      json(await new Request(message).text())
+    );
+
+    const path = { id: 1n };
+
+    const body = {
+      ids: [],
+      row: [1n, max, 3],
+      totals: { id: max, count: 2 },
+      counters: { id: max, count: 2 },
+    };
+
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+
+    for (const invalid of [
+      { row: [1n, 0n] },
+      { row: [1n, 2n, 3n] },
+      { totals: { id: 0n } },
+      { totals: { count: 2n } },
+      { counters: { count: 2n } },
+    ]) {
+      await expect(
+        save({ path, body: { ids: [], ...invalid } })
+      ).rejects.toThrow("Invalid request body");
+    }
+  });
+
+  it("combines int64 conversions from matching anyOf branches in either order", async () => {
+    const save = await create(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const choices = [
+      max,
+      [min, 42n],
+      { id: max, nested: { id: min }, ignored: 7 },
+    ];
+
+    const body = { ids: [], choices, reversed: choices, unrestricted: min };
+    await expect(save({ path: { id: 1n }, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+  });
+
+  it("respects sibling integer constraints when anyOf also matches int64", async () => {
+    const { BatchSchema, createClient } = await generate();
+
+    const reply = json(
+      '{"ids":[],"constrained":42,"records":[{"id":1,"total":9223372036854775807},{"id":2,"total":3}]}'
+    );
+
+    const client = createClient({
+      baseUrl: "https://api.example",
+      fetch: vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(reply),
+    });
+
+    const { body } = await client.batches.save({
+      path: { id: 1n },
+      body: { ids: [] },
+    });
+
+    const data = {
+      ids: [],
+      constrained: 42,
+      records: [
+        { id: 1, total: max },
+        { id: 2, total: 3n },
+      ],
+    };
+
+    expect(body).toStrictEqual({
+      kind: "decoded",
+      contentType: "application/json",
+      data,
+    });
+    expect(BatchSchema.parse(data)).toStrictEqual(data);
+  });
+
+  it("preserves the int64 from the alternative allowed by a sibling", async () => {
+    const save = await create(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const body = { ids: [], constrainedPair: { id: 42, count: max } };
+    await expect(save({ path: { id: 1n }, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+  });
+
+  it("keeps a valid anyOf representation when conversions conflict", async () => {
+    const { BatchSchema } = await generate();
+    expect(
+      BatchSchema.parse({ ids: [], opposing: { id: 1, count: 2 } })
+    ).toStrictEqual({
+      ids: [],
+      opposing: { id: 1n, count: 2 },
+    });
+
+    expect(
+      BatchSchema.safeParse({ ids: [], opposing: "invalid" })
+    ).toMatchObject({
+      success: false,
+      error: { issues: [{ code: "invalid_union", path: ["opposing"] }] },
+    });
+  });
+
+  it("checks nested integers against oneOf and not before sending JSON", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const save = await create(fetch);
+    const path = { id: 1n };
+
+    for (const [field, value] of [
+      ["choice", { id: 1n }],
+      ["entries", [{ id: 1n }]],
+    ] as const) {
+      const body = { ids: [], [field]: value };
+      await expect(save({ path, body })).rejects.toMatchObject({
+        message: "Invalid request body",
+        cause: { issues: [{ path: [field] }] },
+      });
+    }
+
+    expect(fetch).not.toHaveBeenCalled();
+
+    const valid = { id: min + 1n };
+    const body = { ids: [], choice: valid, entries: [valid] };
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+  });
+
+  it("checks the original types of fields in the matching oneOf branch", async () => {
+    const { BatchSchema, createClient } = await generate();
+
+    const fetch = vi.fn<typeof globalThis.fetch>(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const { save } = createClient({
+      baseUrl: "https://api.example",
+      fetch,
+    }).batches;
+
+    const path = { id: 1n };
+
+    for (const [field, measurement] of [
+      ["id", { id: -9_007_199_254_740_993n }],
+      ["count", { id: max, count: 1n }],
+    ] as const) {
+      const body = { ids: [], measurement };
+      const issue = { path: ["measurement", field] };
+      expect(BatchSchema.safeParse(body)).toMatchObject({
+        success: false,
+        error: { issues: [issue] },
+      });
+      await expect(save({ path, body })).rejects.toMatchObject({
+        message: "Invalid request body",
+        cause: { issues: [issue] },
+      });
+    }
+
+    expect(fetch).not.toHaveBeenCalled();
+
+    for (const measurement of [{ id: -1 }, { id: max, count: 1 }]) {
+      const body = { ids: [], measurement };
+      expect(BatchSchema.parse(body)).toStrictEqual(body);
+      await expect(save({ path, body })).resolves.toMatchObject({
+        body: { kind: "decoded", data: body },
+      });
+    }
+  });
+
+  it("uses bigint throughout the generated contracts and client", async () => {
+    const diagnostics = await consumerDiagnostics(
+      await pets({ source }),
+      `
+      type Id = Assert<Equal<api.Id, bigint>>;
+      type Count = Assert<Equal<api.Batch["count"], number | undefined>>;
+      type Total = Assert<Equal<api.Batch["total"], number | undefined>>;
+      type Sequence = Assert<Equal<api.Batch["sequence"], bigint | undefined>>;
+      type Revision = Assert<Equal<api.Batch["revision"], 7n | undefined>>;
+      type State = Assert<Equal<api.Batch["state"], -1n | 1n | undefined>>;
+      type Version = Assert<Equal<api.Batch["version"], 2n | undefined>>;
+      type AnyId = Assert<Equal<api.Batch["anyId"], bigint | undefined>>;
+      type OneId = Assert<Equal<api.Batch["oneId"], bigint | undefined>>;
+      type Inherited = Assert<Equal<api.Batch["inherited"], bigint | undefined>>;
+      const batch: api.Batch = {
+        ids: [], row: [1n, 2n, 3], totals: { id: 1n, count: 2 }, counters: { id: 1n, count: 2 },
+        counts: { countRemote: 1n, countLocal: 2, otherRemote: 3n, otherLocal: 4 }
+      };
+      const save = api.createClient().batches.save;
+      const reply = await save({
+        path: { id: 1n }, query: { ids: [2n] }, headers: { "x-owner": 3n },
+        body: { ids: [4n], page: 2n, state: 1n, version: 2n }
+      });
+      if (reply.match === "200" && reply.body.kind === "decoded") {
+        reply.body.data.ids satisfies bigint[];
+      }
+      // int64 parameters require bigint
+      save({ path: { /*TS2322*/id/*end*/: 1 }, body: { ids: [] } });
+      // int64 arrays require bigint
+      save({ path: { id: 1n }, body: { ids: [/*TS2322*/2/*end*/] } });
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("round-trips unquoted integers in arrays, parameters and models", async () => {
+    const save = await create(async (message) => {
+      const request = new Request(message);
+      const url = new URL(request.url);
+      expect(url.pathname).toBe("/batches/9223372036854775807");
+      expect(url.searchParams.getAll("ids")).toStrictEqual([String(min), "1"]);
+      expect(request.headers.get("x-owner")).toBe("-9223372036854775808");
+
+      const raw = await request.text();
+      expect(raw).toBe(
+        '{"ids":[-9223372036854775808,1,9223372036854775807],"count":2,"page":4,"state":-1,"version":2}'
+      );
+
+      return json(
+        '{"ids":[-9223372036854775808,1,9223372036854775807],"count":2,"page":4,"state":-1,"version":2,"total":1e30,"date":"2025-12-11T00:00:00Z","extra":{"number":1e22}}'
+      );
+    });
+
+    const body = {
+      ids: [min, 1n, max],
+      count: 2,
+      page: 4n,
+      state: -1n,
+      version: 2n,
+    };
+
+    await expect(
+      save({
+        path: { id: max },
+        query: { ids: [min, 1n] },
+        headers: { "x-owner": min },
+        body,
+      })
+    ).resolves.toMatchObject({
+      body: {
+        kind: "decoded",
+        data: {
+          ...body,
+          total: 1e30,
+          date: "2025-12-11T00:00:00Z",
+          extra: { number: 1e22 },
+        },
+      },
+    });
+  });
+
+  it("rejects unsafe pre-parsed numbers, overflow and failed constraints", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const save = await create(fetch);
+    const path = { id: 1n };
+
+    for (const body of [
+      { ids: [Number(max)] },
+      { ids: [max + 1n] },
+      { ids: [min - 1n] },
+      { ids: [], page: 3n },
+      { ids: [], ambiguous: 1n },
+      { ids: [], excluded: 7n },
+      { ids: [], sequence: -1n },
+      { ids: [], weight: 2n },
+      { ids: [], weight: -5n },
+      { ids: [], extra: { file: new Blob() } },
+    ]) {
+      await expect(save({ path, body })).rejects.toBeInstanceOf(TypeError);
+    }
+
+    expect(fetch).not.toHaveBeenCalled();
+
+    for (const value of [
+      "9223372036854775808",
+      "-9223372036854775809",
+      '"42"',
+      "1.1",
+      "2.00000000000000001",
+      "1e30",
+    ]) {
+      fetch.mockResolvedValueOnce(json(`{"ids":[${value}]}`));
+      await expect(save({ path, body: { ids: [] } })).resolves.toMatchObject({
+        body: { kind: "invalid" },
+      });
+    }
+
+    fetch.mockResolvedValueOnce(
+      json('{"ids":[],"ambiguous":9223372036854775807}')
+    );
+    await expect(save({ path, body: { ids: [] } })).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+    fetch.mockResolvedValueOnce(
+      json(
+        '{"ids":[-9.223372036854775808e18,9223372036854775807.0],"weight":5,"sequence":1,"revision":7}'
+      )
+    );
+    await expect(save({ path, body: { ids: [] } })).resolves.toMatchObject({
+      body: {
+        kind: "decoded",
+        data: { ids: [min, max], weight: 5n, sequence: 1n, revision: 7n },
+      },
+    });
+  });
+
+  it("preserves int64 values even when their key is a prototype name", async () => {
+    const save = await create(async (message) =>
+      json(await new Request(message).text())
+    );
+
+    const body = { ids: [], ["__proto__"]: max };
+    const reply = await save({ path: { id: 1n }, body });
+    expect(reply.body).toStrictEqual({
+      kind: "decoded",
+      contentType: "application/json",
+      data: body,
+    });
+  });
+
+  it("round-trips int64 values from matching patterns and the remaining keys", async () => {
+    const save = await create(async (message) =>
+      json(await new Request(message).text())
+    );
+
+    const path = { id: 1n };
+
+    const metrics = Object.freeze({
+      label: "ids",
+      countPositive: max,
+      otherPositive: 2,
+      ["__proto__"]: min,
+    });
+
+    const body = { ids: [], metrics };
+    const reply = await save({ path, body });
+    expect(reply.body).toStrictEqual({
+      kind: "decoded",
+      contentType: "application/json",
+      data: body,
+    });
+
+    for (const invalid of [
+      { countPositive: 0n },
+      { otherPositive: 2n },
+      { ["__proto__"]: min - 1n },
+    ]) {
+      await expect(
+        save({ path, body: { ...body, metrics: invalid } })
+      ).rejects.toThrow(TypeError);
+    }
+  });
+
+  it("merges matching int64 patterns with declared keys and excludes the catchall", async () => {
+    const { BatchSchema } = await generate();
+
+    const body = {
+      ids: [],
+      labels: { count: max },
+      measurements: { count: max, label: 1, other: min },
+    };
+
+    expect(BatchSchema.parse(body)).toStrictEqual(body);
+    expect(
+      BatchSchema.safeParse({ ids: [], labels: { count: 0n } }).success
+    ).toBeFalsy();
+  });
+
+  it("shares int64 constraints only where dynamic keys overlap", async () => {
+    const { BatchSchema, createClient } = await generate();
+
+    const fetch = vi.fn<typeof globalThis.fetch>(async (request) =>
+      json(await new Request(request).text())
+    );
+
+    const { save } = createClient({
+      baseUrl: "https://api.example",
+      fetch,
+    }).batches;
+
+    const path = { id: 1n };
+
+    const body = {
+      ids: [],
+      readings: Object.freeze({
+        countTotal: max,
+        countExact: 7n,
+        otherTotal: 7,
+        name: "active",
+      }),
+      groups: {
+        groupPositive: Object.freeze({ id: max }),
+        otherPositive: { id: 1 },
+      },
+      counts: {
+        countRemote: max,
+        countLocal: 1,
+        otherRemote: max,
+        otherLocal: 2,
+      },
+    };
+
+    expect(BatchSchema.parse(body)).toStrictEqual(body);
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "decoded", data: body },
+    });
+
+    for (const [field, key, value] of [
+      ["readings", "countTotal", max - 1n],
+      ["readings", "countTotal", -7n],
+      ["readings", "countTotal", 7 * 2 ** 51],
+      ["readings", "countExact", 21n],
+      ["readings", "otherTotal", 7n],
+      ["readings", "name", 7n],
+      ["groups", "groupPositive", { id: 0n }],
+      ["groups", "otherPositive", { id: 1n }],
+      ["counts", "countLocal", 1n],
+      ["counts", "otherLocal", 2n],
+    ] as const) {
+      const input = { ids: [], [field]: { [key]: value } };
+
+      const issue = {
+        path: field === "groups" ? [field, key, "id"] : [field, key],
+      };
+
+      expect(BatchSchema.safeParse(input)).toMatchObject({
+        success: false,
+        error: { issues: [issue] },
+      });
+      await expect(save({ path, body: input })).rejects.toMatchObject({
+        cause: { issues: [issue] },
+      });
+    }
+
+    expect(fetch).toHaveBeenCalledOnce();
+    fetch.mockResolvedValueOnce(
+      json('{"ids":[],"readings":{"countTotal":9223372036854775806}}')
+    );
+    await expect(save({ path, body })).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+  });
+
+  it("fails safely when the runtime lacks the lossless JSON APIs", async () => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(json('{"ids":[9223372036854775807]}'));
+
+    const save = await create(fetch);
+    const path = { id: 1n };
+    const { parse, stringify } = JSON;
+
+    try {
+      vi.stubGlobal("JSON", {
+        stringify,
+        parse: (text: string) => {
+          const result: unknown = parse(text);
+
+          return result;
+        },
+      });
+
+      await expect(save({ path, body: { ids: [max] } })).rejects.toBeInstanceOf(
+        TypeError
+      );
+      expect(fetch).not.toHaveBeenCalled();
+      await expect(save({ path, body: { ids: [] } })).resolves.toMatchObject({
+        body: { kind: "invalid" },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    { enum: [Number(max)] },
+    { const: Number(max) },
+    { minimum: Number(max) },
+    { multipleOf: Number(max) },
+  ])(
+    "diagnoses an unsafe int64 constraint inherited through a reference %j",
+    async (constraint) => {
+      const result = await Sta.generate({
+        source: doc({
+          openapi: "3.1.0",
+          paths: {},
+          components: {
+            schemas: { Id: int64, Unsafe: { ...id, ...constraint } },
+          },
+        }),
+      });
+
+      expect(result.ok).toBeFalsy();
+      expect(result.diagnostics.at(-1)).toMatchObject({
+        code: "INPUT_SCHEMA",
+        severity: "error",
+        source: { pointer: "/components/schemas/Unsafe" },
+      });
+    }
+  );
+
+  it("retains every digit across the signed range", async () => {
+    const save = await create(async (message) =>
+      json(await new Request(message).text())
+    );
+
+    const values = gs.bigIntegers({ minValue: min, maxValue: max });
+    const totals = gs.bigIntegers({ minValue: 1n, maxValue: max / 7n });
+
+    await new Hegel(async (tc) => {
+      const samples = tc.draw(gs.arrays(values, { minSize: 1, maxSize: 6 }));
+
+      const body = {
+        ids: samples,
+        anyId: tc.draw(values),
+        oneId: tc.draw(values),
+        readings: { countTotal: tc.draw(totals) * 7n, otherTotal: 7 },
+        even: samples
+          .filter((value) => value % 2n === 0n)
+          .map((value) => ({ id: value })),
+      };
+
+      await expect(save({ path: { id: 0n }, body })).resolves.toMatchObject({
+        body: { kind: "decoded", data: body },
+      });
+    })
+      .settings({ testCases: 100 })
+      .databaseKey("sta.signed-int64-json")
+      .run();
+  });
+});

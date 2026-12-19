@@ -1,0 +1,144 @@
+// Swagger 2.0 and OpenAPI 3.x share this operation contract. The dialect
+// determines the source spelling, never the wire value or reply branch.
+type Dialect =
+    | Swagger
+    | OpenAPI30
+    | OpenAPI31
+    | OpenAPI320
+    | OpenAPI321
+
+type Batch =
+    | Plain
+    | Escaped
+
+type Query =
+    | Simple
+    | Reserved
+
+type Hook =
+    | Authorize
+    | Fetch
+
+type Body =
+    | Decoded
+    | Invalid
+
+type Outcome =
+    | Idle
+    | Rejected
+    | Reply(Int, Bool, Body)
+
+struct Input {
+    dialect: Dialect,
+    batch: Batch,
+    query: Query,
+    id: Int,
+    status: Int,
+    validReply: Bool,
+}
+
+struct Wire {
+    batch: Batch,
+    query: Query,
+    id: Int,
+    authenticated: Bool,
+    json: Bool,
+}
+
+struct State {
+    input: Option<Input>,
+    hooks: Seq<Hook>,
+    wire: Option<Wire>,
+    outcome: Outcome,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, hooks: [], wire: None, outcome: Idle }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action submit(self, input: Input) -> State {
+        require self.outcome == Idle;
+        let valid = input.id >= 0;
+        let hooks = if valid { [Authorize, Fetch] } else { [] };
+        let wire = if valid {
+            Some(Wire {
+                batch: input.batch,
+                query: input.query,
+                id: input.id,
+                authenticated: true,
+                json: true,
+            })
+        } else {
+            None
+        };
+        let ok = input.status == 201;
+        let body = if input.validReply { Decoded } else { Invalid };
+        let outcome = if valid { Reply(input.status, ok, body) } else { Rejected };
+        State { input: Some(input), hooks, wire, outcome }
+    }
+
+    action reset(self) -> State {
+        require self.outcome != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any dialect: Dialect,
+            batch: Batch,
+            query: Query,
+            id in {-1, 0, 1},
+            status in {201, 422},
+            validReply: Bool {
+                self.submit(Input { dialect, batch, query, id, status, validReply })
+            },
+            self.reset(),
+        }
+    }
+
+    fn validation(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => if i.id in {0, 1} {
+                self.hooks == [Authorize, Fetch] && self.wire != None
+            } else {
+                self.hooks == [] && self.wire == None && self.outcome == Rejected
+            },
+        }
+    }
+
+    fn exchange(self) -> Bool {
+        match self.wire {
+            None => self.outcome in {Idle, Rejected},
+            Some(w) => match self.input {
+                None => false,
+                Some(i) => w.authenticated
+                && w.json
+                && w.id == i.id
+                && w.batch == i.batch
+                && w.query == i.query
+                && match self.outcome {
+                    Reply(status, ok, body) => status == i.status
+                    && ok == (status / 100 == 2)
+                    && (body == Decoded) == i.validReply,
+                    _ => false,
+                },
+            },
+        }
+    }
+}
+
+model equivalence {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::validation,
+        State::exchange,
+    ];
+    deadlock = false;
+}

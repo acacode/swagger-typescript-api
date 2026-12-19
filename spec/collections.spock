@@ -1,0 +1,224 @@
+// Swagger 2.0 Parameter and Items Objects. Each populated dimension has two elements.
+type Location =
+    | path
+    | header
+    | query
+    | UrlEncoded
+    | Multipart
+
+type Format =
+    | Default
+    | csv
+    | ssv
+    | tsv
+    | pipes
+    | multi
+
+type Input =
+    | Flat
+    | Nested(Format)
+    | RequiredEmpty
+    | OptionalEmpty
+
+type Hooks =
+    | Ready
+    | Rejected
+    | AuthorizeFetch
+
+type Data =
+    | Absent
+    | Literal
+    | Escaped
+
+type Separator =
+    | AbsentSeparator
+    | Comma
+    | Space
+    | Tab
+    | Pipe
+    | EncodedComma
+    | FormSpace
+    | EncodedSpace
+    | EncodedTab
+    | EncodedPipe
+
+struct Wire {
+    data: Data,
+    fields: Int,
+    outer: Separator,
+    inner: Separator,
+}
+
+fn separator(at: Location, format: Format) -> Separator {
+    let raw = at == header || at == Multipart;
+    match format {
+        multi => AbsentSeparator,
+        pipes => if raw { Pipe } else { EncodedPipe },
+        ssv => if raw { Space } else if at == UrlEncoded { FormSpace } else { EncodedSpace },
+        tsv => if raw { Tab } else { EncodedTab },
+        _ => if at == UrlEncoded { EncodedComma } else { Comma },
+    }
+}
+
+// All spellings of each separator carry the same collection semantics.
+fn represents(s: Separator, format: Format) -> Bool {
+    match s {
+        AbsentSeparator => format == multi,
+        Comma => format == Default || format == csv,
+        EncodedComma => format == Default || format == csv,
+        Space => format == ssv,
+        EncodedSpace => format == ssv,
+        FormSpace => format == ssv,
+        Tab => format == tsv,
+        EncodedTab => format == tsv,
+        _ => format == pipes,
+    }
+}
+
+struct Example {
+    at: Location,
+    format: Format,
+    input: Input,
+}
+
+struct State {
+    example: Example,
+    hooks: Hooks,
+    wire: Wire,
+}
+
+impl State {
+    fn initial() -> State {
+        let wire = Wire { data: Absent, fields: 0, outer: AbsentSeparator, inner: AbsentSeparator };
+        let example = Example { at: path, format: Default, input: Flat };
+        State { example, hooks: Ready, wire }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, example: Example) -> State {
+        let at = example.at;
+        let format = example.format;
+        let input = example.input;
+        require self.hooks == Ready;
+        require format != multi || (at != path && at != header);
+        require input != Nested(multi);
+        require input != OptionalEmpty || at != path;
+        let empty = input == RequiredEmpty || input == OptionalEmpty;
+        // The client rejects an empty repeated multipart field even when it is optional.
+        let reject = empty && (input == RequiredEmpty || (at == Multipart && format == multi));
+        let hooks = if reject { Rejected } else { AuthorizeFetch };
+        let wire = if empty {
+            self.wire
+        } else {
+            Wire {
+                data: if at == header || at == Multipart { Literal } else { Escaped },
+                fields: if format == multi { 2 } else { 1 },
+                outer: separator(at, format),
+                inner:
+                    match input {
+                        Nested(f) => separator(at, f),
+                        _ => AbsentSeparator,
+                    },
+            }
+        };
+        State { example, hooks, wire }
+    }
+
+    action reset(self) -> State {
+        require self.hooks != Ready;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any example: Example {
+                self.run(example)
+            },
+            self.reset(),
+        }
+    }
+
+    fn empty_expansion(self) -> Bool {
+        let w = self.wire;
+        let repeated_part = self.example.at == Multipart && self.example.format == multi;
+        (self.example.input == RequiredEmpty ==> self.hooks == Rejected)
+        && (
+            self.example.input == OptionalEmpty
+            ==> self.hooks == (if repeated_part { Rejected } else { AuthorizeFetch })
+        )
+        && (
+            self.hooks != AuthorizeFetch || self.example.input == OptionalEmpty
+            ==> w.fields == 0
+            && w.data == Absent
+            && w.outer == AbsentSeparator
+            && w.inner == AbsentSeparator
+        )
+    }
+
+    fn cardinality(self) -> Bool {
+        let w = self.wire;
+        let populated = self.example.input != RequiredEmpty && self.example.input != OptionalEmpty;
+        self.hooks != Ready
+        && populated
+        ==> (
+            self.hooks == AuthorizeFetch && w.data != Absent
+            && (
+                if self.example.format == multi {
+                    w.fields == 2
+                    && w.outer == AbsentSeparator
+                    && self.example.at != path
+                    && self.example.at != header
+                } else {
+                    w.fields == 1 && w.outer != AbsentSeparator
+                }
+            )
+        )
+    }
+
+    fn delimiter_roles(self) -> Bool {
+        let w = self.wire;
+        w.fields > 0
+        ==> represents(w.outer, self.example.format)
+        && match self.example.input {
+            Nested(f) => f != multi && represents(w.inner, f),
+            _ => self.example.input == Flat && w.inner == AbsentSeparator,
+        }
+    }
+
+    fn escaping(self) -> Bool {
+        let w = self.wire;
+        let raw = self.example.at == header || self.example.at == Multipart;
+        (w.data != Absent ==> (w.data == Literal) == raw)
+        && self.valid_separator(w.inner)
+        && self.valid_separator(w.outer)
+    }
+
+    fn valid_separator(self, s: Separator) -> Bool {
+        match s {
+            AbsentSeparator => true,
+            Comma => self.example.at != UrlEncoded,
+            EncodedComma => self.example.at == UrlEncoded,
+            FormSpace => self.example.at == UrlEncoded,
+            EncodedSpace => self.example.at in {path, query},
+            _ => (s == Space || s == Tab || s == Pipe) == (
+                self.example.at == header
+                || self.example.at == Multipart
+            ),
+        }
+    }
+}
+
+model collections {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::empty_expansion,
+        State::cardinality,
+        State::delimiter_roles,
+        State::escaping,
+    ];
+    deadlock = false;
+}

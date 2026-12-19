@@ -1,0 +1,31 @@
+name: Explore OpenAPI documents
+
+on:
+  schedule:
+    - cron: "23 17 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  documents:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+      - run: bun install --frozen-lockfile
+      - run: mise run differential
+        env:
+          STA_DOCUMENT_SEED: ${{ github.run_id }}
+          STA_DOCUMENT_CASES: "100"
+          STA_DOCUMENT_FAILURES: ${{ runner.temp }}/document-failures
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: document-failures-${{ github.run_id }}
+          path: ${{ runner.temp }}/document-failures
+          if-no-files-found: ignore

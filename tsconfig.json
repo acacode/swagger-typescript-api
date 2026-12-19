@@ -1,17 +1,24 @@
 {
-  "extends": [
-    "@tsconfig/strictest/tsconfig.json",
-    "@tsconfig/node22/tsconfig.json"
-  ],
   "compilerOptions": {
-    "declaration": true,
-    "declarationMap": true,
-    "exactOptionalPropertyTypes": false,
+    "target": "ESNext",
+    "lib": ["ESNext", "DOM"],
     "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "noEmit": true,
-    "noPropertyAccessFromIndexSignature": false,
-    "resolveJsonModule": true
+    "rewriteRelativeImportExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "exactOptionalPropertyTypes": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noEmitOnError": true,
+    "types": ["node"],
+    "outDir": "dist"
   },
-  "exclude": ["dist"]
+  "include": ["src", "tests", "*.config.ts"]
 }

@@ -1,0 +1,295 @@
+// OAS 3.2.1 Parameter Object, Style Values and RFC 6265 §§4.1.1, 4.2.1.
+// In 3.1 the application receives grouped values and owns all serialisation.
+type Style =
+    | Legacy
+    | Form
+    | Raw
+
+type Flag =
+    | Default
+    | Joined
+    | Reserved
+
+type Mode =
+    | Grouped
+    | Escaped
+    | Expanded
+    | Literal
+
+type Sample =
+    | Blank
+    | Symbols
+    | Triples
+    | Space
+    | Quote
+    | Quoted
+    | QuotedBlank
+    | Opening
+    | Closing
+    | Internal
+    | QuotedComma
+    | QuotedSemicolon
+    | QuotedSpace
+    | QuotedBackslash
+    | QuotedEscape
+    | QuotedLine
+    | QuotedUtf8
+    | Comma
+    | Semicolon
+    | Backslash
+    | Newline
+    | Utf8
+    | Surrogate
+    | Invalid
+
+type Supply =
+    | Absent
+    | EmptyList
+    | EmptyString
+
+type Credentials =
+    | Unchanged
+    | Replace
+    | Unsafe
+    | UnsafeQuoted
+
+type Input =
+    | Declare(Style, Flag)
+    | OldStyle
+    | Scalar(Mode, Sample)
+    | Repeated(Bool)
+    | Key(Bool, Bool)
+    | Presence(Bool, Supply, Bool)
+    | Order(Credentials, Bool)
+    | Project(Bool)
+
+type Field =
+    | Explode
+    | AllowReserved
+    | StyleKey
+
+type Wire =
+    | Unset
+    | Group
+    | Original
+    | Percent
+    | Mixed
+    | QuotedList
+    | EncodedKey
+    | EncodedQuotedKey
+    | Ordered
+    | Override
+    | Changed
+
+type Failure =
+    | Missing
+    | Validation
+    | Unicode
+    | BadValue
+    | BadKey
+    | BadQuotedKey
+    | BadAuth
+    | NoHook
+
+type Result =
+    | Idle
+    | Accepted
+    | Diagnostic(Field)
+    | Sent(Wire)
+    | Rejected(Failure)
+
+type Hook =
+    | Authorize
+    | Cookies
+    | Fetch
+
+struct State {
+    input: Option<Input>,
+    result: Result,
+    hooks: Seq<Hook>,
+}
+
+impl Sample {
+    fn scalar(self, mode: Mode) -> Result {
+        if self == Invalid {
+            Rejected(Validation)
+        } else {
+            match mode {
+                Grouped => Sent(Group),
+                Literal => if self in {Blank, Symbols, Triples, Quoted, QuotedBlank} {
+                    Sent(Original)
+                } else {
+                    Rejected(BadValue)
+                },
+                Escaped | Expanded => match self {
+                    Surrogate => Rejected(Unicode),
+                    Blank => Sent(Original),
+                    Symbols => Sent(if mode == Expanded { Original } else { Percent }),
+                    // "%2f%zz" has one valid percent triple and one literal percent.
+                    Triples => Sent(if mode == Expanded { Mixed } else { Percent }),
+                    _ => Sent(Percent),
+                },
+            }
+        }
+    }
+}
+
+impl Input {
+    fn outcome(self) -> Result {
+        match self {
+            Declare(style, flag) => match flag {
+                Default => Accepted,
+                Joined => if style == Legacy { Accepted } else { Diagnostic(Explode) },
+                Reserved => if style == Form { Accepted } else { Diagnostic(AllowReserved) },
+            },
+            OldStyle => Diagnostic(StyleKey),
+            Scalar(mode, sample) => sample.scalar(mode),
+            Repeated(valid) => if valid { Sent(QuotedList) } else { Rejected(BadValue) },
+            Key(raw, quoted) => if raw {
+                Rejected(if quoted { BadQuotedKey } else { BadKey })
+            } else {
+                Sent(if quoted { EncodedQuotedKey } else { EncodedKey })
+            },
+            Presence(required, supply, hook) => if supply == EmptyString {
+                if hook { Sent(Original) } else { Rejected(NoHook) }
+            } else if required {
+                Rejected(Missing)
+            } else {
+                Sent(Unset)
+            },
+            // Cookie credentials replace all earlier pairs with the same name.
+            Order(credentials, hook) => if hook {
+                match credentials {
+                    Unchanged => Sent(Ordered),
+                    Replace => Sent(Override),
+                    Unsafe | UnsafeQuoted => Rejected(BadAuth),
+                }
+            } else {
+                Rejected(NoHook)
+            },
+            Project(valid) => if valid { Sent(Changed) } else { Rejected(Validation) },
+        }
+    }
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, result: Idle, hooks: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.result == Idle;
+        let result = input.outcome();
+        let hooks = match result {
+            Sent(Unset) => [Authorize, Fetch],
+            Sent(_) => [Authorize, Cookies, Fetch],
+            Rejected(BadAuth) | Rejected(NoHook) => [Authorize],
+            _ => [],
+        };
+        State { input: Some(input), result, hooks }
+    }
+
+    action reset(self) -> State {
+        require self.result != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.run(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn octets(self) -> Bool {
+        match self.input {
+            None => self.result == Idle,
+            Some(i) => match i {
+                Scalar(mode, sample) => {
+                    let forbidden = sample in {
+                        Space,
+                        Quote,
+                        Opening,
+                        Closing,
+                        Internal,
+                        QuotedComma,
+                        QuotedSemicolon,
+                        QuotedSpace,
+                        QuotedBackslash,
+                        QuotedEscape,
+                        QuotedLine,
+                        QuotedUtf8,
+                        Comma,
+                        Semicolon,
+                        Backslash,
+                        Newline,
+                        Utf8,
+                        Surrogate,
+                    };
+                    let allowed = sample != Invalid
+                    && !(mode == Literal && forbidden)
+                    && !(sample == Surrogate && mode in {Escaped, Expanded});
+                    (self.hooks == [Authorize, Cookies, Fetch]) == allowed
+                    && (self.hooks == []) == !allowed
+                    && (
+                        !(sample in {Quoted, QuotedBlank})
+                        || (self.result == Sent(Original)) == (mode == Literal)
+                    )
+                    && match self.result {
+                        Sent(Group) => mode == Grouped,
+                        Sent(Original) => !forbidden && allowed && mode != Grouped,
+                        Sent(Percent) => mode in {Escaped, Expanded} && allowed,
+                        Sent(Mixed) => mode == Expanded && sample == Triples,
+                        Rejected(_) => !allowed,
+                        _ => false,
+                    }
+                },
+                _ => true,
+            },
+        }
+    }
+
+    fn delivery(self) -> Bool {
+        match self.input {
+            None => self.hooks == [],
+            Some(i) => {
+                let delivered = [Authorize, Cookies, Fetch];
+                match i {
+                    Declare(_, _) | OldStyle => self.hooks == [],
+                    Scalar(_, _) => self.octets(),
+                    Presence(required, supply, hook) => if supply == EmptyString {
+                        self.hooks == (if hook { delivered } else { [Authorize] })
+                    } else {
+                        self.hooks == (if required { [] } else { [Authorize, Fetch] })
+                    },
+                    Key(raw, quoted) => self.hooks == (if raw { [] } else { delivered })
+                    && (self.result == Sent(EncodedQuotedKey)) == (!raw && quoted),
+                    Repeated(valid) => self.hooks == (if valid { delivered } else { [] })
+                    && (self.result == Sent(QuotedList)) == valid,
+                    Order(credentials, hook) => {
+                        let valid = hook && credentials in {Unchanged, Replace};
+                        self.hooks == (if valid { delivered } else { [Authorize] })
+                        && (self.result == Sent(Override)) == (hook && credentials == Replace)
+                    },
+                    Project(valid) => self.hooks == (if valid { delivered } else { [] }),
+                }
+            },
+        }
+    }
+}
+
+model cookies {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::octets,
+        State::delivery,
+    ];
+    deadlock = false;
+}

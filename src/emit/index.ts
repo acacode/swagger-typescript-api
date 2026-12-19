@@ -1,0 +1,324 @@
+import * as ts from "typescript/ast";
+
+import type { GeneratedFile } from "../api/contracts.ts";
+import { proposeName } from "../api/plugins.ts";
+import { scalarLiteral } from "../compiler/emit.ts";
+import { bindSchemas, collectSchemas, emitSchemas } from "../compiler/index.ts";
+import { allocate } from "../compiler/names.ts";
+import { RuntimeRef } from "../compiler/validators.ts";
+import { isBoolean, isNumber, isString } from "../input/values.ts";
+import type { ApiModel, Options, Report } from "../ir.ts";
+import * as compilerApi from "../typescript.ts";
+import { groupOperations } from "./names.ts";
+import { compileOperation, withReachableResponseMedia } from "./operations.ts";
+import { contractTypes, loadRuntime } from "./resource.ts";
+
+const { print } = compilerApi;
+
+type Metadata =
+  | RuntimeRef
+  | string
+  | number
+  | boolean
+  | readonly Metadata[]
+  | { readonly [name: string]: Metadata | undefined };
+
+const literal = (value: Metadata): ts.Expression => {
+  const f = compilerApi.factory;
+
+  if (value instanceof RuntimeRef) {
+    return f.createPropertyAccessExpression(
+      f.createIdentifier("runtime"),
+      undefined,
+      f.createIdentifier(value.name),
+      ts.NodeFlags.None
+    );
+  }
+
+  if (isBoolean(value)) {
+    return value ? f.createTrue() : f.createFalse();
+  }
+
+  if (isString(value) || isNumber(value)) {
+    return scalarLiteral(value);
+  }
+
+  if (Array.isArray(value)) {
+    return f.createArrayLiteralExpression(value.map(literal));
+  }
+
+  const fields = Object.entries(value).flatMap(([name, item]) => {
+    if (item === undefined) {
+      return [];
+    }
+
+    const key = f.createStringLiteral(name);
+
+    return [
+      f.createPropertyAssignment(
+        name === "__proto__" ? f.createComputedPropertyName(key) : key,
+        literal(item)
+      ),
+    ];
+  });
+
+  return f.createObjectLiteralExpression(fields);
+};
+
+interface Method {
+  method: string;
+  input: string;
+  result: string;
+  required: boolean;
+  ranged: boolean;
+  inferred: string[];
+  comment: string;
+  descriptor: Metadata;
+}
+
+interface Group {
+  name: string;
+  path: string;
+  factory: string;
+  methods: Method[];
+}
+
+function methodSignature({ ranged, required, input, inferred }: Method) {
+  if (ranged) {
+    const parameters = [
+      "const M extends string",
+      ...inferred.map((name) => `${name} = unknown`),
+    ];
+
+    const types = ["NoInfer<M>", ...inferred];
+
+    return `<${parameters.join(", ")}>(input${required ? "" : "?"}: {contentType?: M} & Contracts.${input}<${types.join(", ")}>, call?: runtime.CallOptions)`;
+  }
+
+  const generics = inferred.length ? `<${inferred.join(", ")}>` : "";
+
+  return `${generics}(input: Contracts.${input}${generics}${required ? "" : " = {}"}, call?: runtime.CallOptions)`;
+}
+
+async function groupFactory(group: Group) {
+  const members = await Promise.all(
+    group.methods.map(async (entry) => {
+      const { method, result, required, descriptor, comment } = entry;
+      const signature = methodSignature(entry);
+      const value = entry.ranged && !required ? "input ?? {}" : "input";
+      const response = `Contracts.${result}`;
+      const argument = await print(literal(descriptor));
+
+      return `${comment}${method}: ${signature}: Promise<${response}> => runtime.request<${response}>(config, ${argument}, ${value}, call)`;
+    })
+  );
+
+  return [
+    'import type * as Contracts from "./contracts.ts";',
+    'import * as runtime from "./runtime.ts";',
+    `export const ${group.factory} = (config: runtime.ClientOptions) => ({\n${members.join(",\n")}\n});`,
+  ].join("\n");
+}
+
+function client(groups: Group[], publicTypes: string[]) {
+  const props = groups.map(
+    (group) => `${group.name}: ${group.factory}(config)`
+  );
+
+  return [
+    'import type { ClientOptions } from "./runtime.ts";',
+    `export type { ${publicTypes.join(", ")} } from "./runtime.ts";`,
+    ...groups.map(
+      ({ factory, path }) => `import { ${factory} } from "./${path}.ts";`
+    ),
+    `export const createClient = (${groups.length ? "" : "_"}config: ClientOptions = {}) => ({\n${props.join(",\n")}\n});`,
+    "export type Client = ReturnType<typeof createClient>;",
+  ].join("\n");
+}
+
+function usedContractTypes(declarations: ts.Node[]) {
+  const referenced = new Set<string>();
+
+  for (const declaration of declarations) {
+    for (const node of compilerApi.walk(declaration)) {
+      if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+        referenced.add(node.typeName.text);
+      }
+    }
+  }
+
+  return contractTypes.filter((name) => referenced.has(name));
+}
+
+export async function emit(model: ApiModel, options: Options, report: Report) {
+  const runtime = await loadRuntime();
+  const operations = model.operations.map(withReachableResponseMedia);
+
+  const { operations: compiledGroups, schemas: collected } = collectSchemas(
+    { ...model, operations },
+    options,
+    report,
+    (collector) =>
+      groupOperations(operations, options.plugins).map((group) => ({
+        ...group,
+        methods: group.methods.map(({ op, method, hint }) => ({
+          op,
+          hint,
+          compiled: compileOperation(collector, op, method, hint),
+        })),
+      }))
+  );
+
+  const reserved = [
+    ...runtime.bindings,
+    ...compiledGroups.flatMap(({ methods }) =>
+      methods.flatMap(({ compiled }) => compiled.inferred)
+    ),
+    "Client",
+    "createClient",
+    "ReturnType",
+    "SelectedContentType",
+    "Record",
+    "AsyncIterable",
+    "Promise",
+    "Blob",
+    "File",
+    "FormData",
+    "parseMultipartStream",
+    "Headers",
+    "Contracts",
+    ...(options.client ? ["z"] : []),
+  ];
+
+  const bound = bindSchemas(collected, reserved);
+
+  const unique = allocate([
+    ...reserved,
+    ...bound.names,
+    ...bound.importedNames,
+  ]);
+
+  const names = [...bound.names];
+  const schema = emitSchemas(bound);
+  const declarations = [...schema.statements];
+
+  const groups = compiledGroups.map(({ name, path, methods }, index) => ({
+    name,
+    path,
+    factory: unique(`createGroup${index}`),
+    methods: methods.map(({ op, hint, compiled }) => {
+      const input = unique(
+        proposeName(options.plugins, {
+          suggested: `${hint}Input`,
+          role: "input",
+          source: op.source,
+        })
+      );
+
+      const result = unique(
+        proposeName(options.plugins, {
+          suggested: `${hint}Result`,
+          role: "result",
+          source: op.source,
+        })
+      );
+
+      names.push(input, result);
+
+      const { declarations: aliases, ...method } = compiled.emit(
+        schema,
+        input,
+        result
+      );
+
+      declarations.push(...aliases);
+
+      return method;
+    }),
+  }));
+
+  const files: GeneratedFile[] = [];
+
+  const add = (stem: string, parts: string[]) => {
+    files.push({
+      path: `${stem}.ts`,
+      content: `${parts.filter(Boolean).join("\n\n")}\n`,
+    });
+  };
+
+  const contracts = await Promise.all(schema.imports.map(print));
+
+  const simplified = schema.simplify(declarations, unique);
+  const types = await Promise.all(simplified.map(print));
+
+  if (!options.client) {
+    if (groups.length) {
+      contracts.push(runtime.cases);
+    }
+
+    contracts.push(...types);
+    add("index", contracts.length ? contracts : ["export {};"]);
+
+    return { files, names };
+  }
+
+  const used = usedContractTypes(simplified);
+
+  if (groups.length) {
+    contracts.push(`import type { ${used.join(", ")} } from "./runtime.ts";`);
+  }
+
+  contracts.push(...types);
+  add("contracts", contracts.length ? contracts : ["export {};"]);
+
+  const schemas = Array.from(
+    schema.validators.named,
+    ([identifier, validator]) => ({
+      name: unique(`${identifier}Schema`),
+      validator,
+    })
+  );
+
+  names.push(...schemas.map(({ name }) => name));
+
+  const schemaExports = schemas.length
+    ? `export { ${schemas.map(({ name }) => name).join(", ")} } from "./runtime.ts";`
+    : "";
+
+  const validators = [
+    schema.validators.source,
+    ...schemas.map(
+      ({ name, validator }) => `export const ${name} = ${validator};`
+    ),
+  ].join("\n");
+
+  add("runtime", [
+    ...schema.validators.imports,
+    ...(schema.usesMultipartParser
+      ? ['export { parseMultipartStream } from "@remix-run/multipart-parser";']
+      : []),
+    ...(schemas.length
+      ? ['import type * as Contracts from "./contracts.ts";']
+      : []),
+    await runtime.select(
+      groups.flatMap((group) =>
+        group.methods.map(({ descriptor }) => descriptor)
+      ),
+      validators,
+      used
+    ),
+    validators,
+  ]);
+
+  for (const group of groups) {
+    add(group.path, [await groupFactory(group)]);
+  }
+
+  add("index", [
+    'export * from "./contracts.ts";',
+    schemaExports,
+    client(groups, runtime.publicTypes),
+  ]);
+
+  return { files, names };
+}

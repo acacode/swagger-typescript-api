@@ -1,0 +1,176 @@
+---
+title: "How the generator works"
+sidebarTitle: "Architecture"
+description: "Follow a single OpenAPI operation through the compiler, the generated TypeScript files, and a Fetch call."
+---
+
+The generator compiles a Swagger or OpenAPI document into TypeScript. Each generated method tells a shared Fetch runtime how to send its request and read its response. Your application can run the client without loading the specification or the compiler.
+
+In the [quickstart](/#describe-an-endpoint), `GET /pets/{id}` requires an integer and can return a `Pet`. The compiler generates a method called `getPet`. When you call it, the runtime validates the ID and checks the decoded response against the declared schema.
+
+## The compiler pipeline
+
+The CLI in `src/cli.ts` calls the same [`Sta.generate` function](/library#read-a-specification) as a library consumer. This function in `src/index.ts` coordinates generation and collects diagnostics.
+
+```mermaid
+flowchart TD
+    accTitle: From an API document to generated files
+    accDescr: Sta.generate resolves references and normalises the API before generating a Fetch client or standalone contracts. It reports unsupported text or XML values as warnings when generating a client. Sta.write saves the files and manifest to disk.
+    subgraph generate["Sta.generate"]
+        source["Swagger or OpenAPI"] -->|load| refs["Reference graph"]
+        refs -->|normalise| model["ApiModel"]
+        model -->|transformOperation| emitter["emit"]
+        emitter -.->|checkText| warnings["INPUT_TEXT, INPUT_XML<br/>Unsupported null,<br/>object or array"]
+        emitter -->|Fetch client| client["index.ts, contracts.ts,<br/>runtime.ts, group files"]
+        emitter -->|--no-client| standalone["index.ts<br/>Standalone contracts"]
+        client --> format["Check and format files"]
+        standalone --> format
+        format -->|emitExtra| files["Files in memory"]
+    end
+    files -->|Sta.write| disk["Files and manifest on disk"]
+```
+
+### Reference resolution
+
+The loader in `src/input/graph.ts` follows references within the configured [access boundaries](/references#choose-a-boundary). It represents each node with a `NodeRef`, which retains the source URI and JSON Pointer for diagnostics.
+
+The `200` response of `getPet` contains a `$ref` to `#/components/schemas/Pet`. Other operations can refer to the same node. Keeping these links in a graph lets a model refer to itself without expanding it indefinitely. A cycle of aliases with no concrete target produces a [diagnostic](/troubleshooting#the-cli-reports-a-warning-or-error).
+
+The loader caches the target of each reference in `src/input/graph.ts`. During constraint analysis, `constraintTarget` in `src/compiler/limits.ts` also caches the end of a chain of aliases for each scoped node along the way. It follows only schemas whose sole key is `$ref`, so any sibling keywords remain visible to the compiler.
+
+Discriminator matching has a separate rule. The alias walk in `src/compiler/discriminator.ts` can follow a `$ref` alongside annotations such as `title` or `description` and extensions beginning with `x-`. It stops when a sibling constraint changes the alternative.
+
+### Normalisation
+
+At build time, Bun runs the macros in `src/assets.ts`. They extract syntax rules from the OpenAPI schemas and JSON Schema vocabularies in `vendor/`. These rules identify HTTP methods, parameter styles, and locations where a nested schema can occur.
+
+At generation time, `src/dialects/positions.ts` selects the rules for the document version. The `normalise` function in `src/dialects/index.ts` translates each operation into a common form. For example, a Swagger body parameter and an OpenAPI `requestBody` both become `Operation.body`.
+
+The resulting `ApiModel` in `src/ir.ts` holds the graph, named schemas, tag definitions, and operations. The [`transformOperation` hook](/plugins#choose-a-hook) runs before the generator groups operations and assigns names.
+
+## Why types and validators share a representation
+
+The emitter in `src/emit/index.ts` processes the whole API in three stages. A model such as `Pet` can appear in many operations, so the compiler needs to see all its uses before assigning names.
+
+1. `collectSchemas` starts with the named schemas. As `compileOperation` visits parameters, request bodies and responses, the translator records each use as a `TypeUse`. It contains a type expression, the input or output direction and the source node.
+2. `bindSchemas` assigns identifiers to declarations and imports. It reserves names used by the runtime and by operation signatures.
+3. `emitSchemas` uses the resulting `TypeEnvironment` to generate TypeScript declarations and Zod Mini validators. The operation emitter can now turn each `TypeUse` into a TypeScript node with the right identifiers, including references to recursive models.
+
+```mermaid
+flowchart TD
+    accTitle: From schema expressions to Fetch client types and validators
+    accDescr: For required styled parameters that allow objects, the emitter reserves type parameter names before binding models. TypeScript declarations and Zod Mini validators share those models. Each group module combines method signatures with operation descriptors.
+    subgraph collect["collectSchemas"]
+        schemas["Named schemas"] --> translator["TypeTranslator"]
+        operations["compileOperation"] --> translator
+        translator --> expr["TypeExpr"]
+        expr --> uses["TypeUse"]
+    end
+    expr -->|Declarations| bind["bindSchemas"]
+    operations -->|Reserved names| bind
+    bind --> env["TypeEnvironment"]
+    subgraph generate["emitSchemas"]
+        env --> types["emitDeclarations"]
+        env --> validators["emitValidators"]
+    end
+    expr -->|Validation roots| validators
+    uses -->|Inline types| types
+    types -->|TypeScript types| contracts["contracts.ts"]
+    validators -->|Zod Mini validators| runtime["runtime.ts"]
+    validators -->|Validator lookup| descriptor["OperationDescriptor"]
+    operations -->|HTTP metadata| descriptor
+    operations -->|methodSignature| group["Group module"]
+    descriptor -->|Select Fetch helpers| runtime
+    descriptor --> group
+```
+
+For a Fetch client, the compiler also records each expression that needs validation, where the operation uses it and whether it describes input or output. These records are the validation roots. The emitter uses the location and direction to look up each validator when it builds the operation descriptor.
+
+Zod Mini can enforce constraints that TypeScript cannot express. For example, adding `minLength: 1` to `Pet.name` leaves its TypeScript type as `string`. The generator reports a `SCHEMA_APPROXIMATION` warning at that field. Both `PetSchema` and the client now reject an empty name.
+
+For an enum, `src/compiler/literals.ts` first finds candidate values, then filters them through the schema constraints. Each pass reuses completed subgraphs by scoped node ID and checks their height at each use. Repeated entries in `oneOf` still count as separate matches. If a path returns to the same schema on the same value, the compiler reports `SCHEMA_ALIAS_CYCLE`. Recursion through an object property or array item advances to a child value and is allowed.
+
+When several schemas apply to the same value, `src/compiler/composition.ts` tracks which constraints they share. An `integer` with `format: int64` keeps its [`bigint` representation](/types#why-int64-uses-bigint) inside an `anyOf` or `oneOf` branch. The validator still checks each branch separately. A literal `if: true` or `if: false` selects a branch during translation. When the condition depends on the input, the compiler records names introduced by possible branches so a caller can supply them. Only the validator decides which properties were evaluated for `unevaluatedProperties`. For sequences and ordered multipart bodies, the compiler combines constraints from `schema` and `itemSchema` at the corresponding item and field positions.
+
+The runtime first combines compatible `int64` conversions from matching branches. If the result conflicts with a sibling constraint, `src/runtime/integer-choices.ts` tracks each branch's requirements by input path. It applies unconditional requirements first, then tries `anyOf` branches from the root down. For example, if the last item contradicts a choice for the whole array, changing an earlier item cannot resolve the conflict. The search can return directly to the enclosing choice.
+
+The first pass fixes ambiguous integers outside the safe range to `bigint`. If that fails, the search releases those preferences and tries again under the same work limit. Both passes use the original JSON tokens so that an earlier conversion to `number` cannot change the digits available to a later branch.
+
+The validator checks the resulting value against the entire intersection without further conversions. The search shares the [validation budget](/troubleshooting#validation-reaches-a-limit). Evaluated properties and array indices still come from all successful branches of the original input.
+
+The compiler also considers the direction and [media type](/types#dates-and-files) of each use. Suppose a new `POST /pets` operation uses `Pet` for both its request and response. If you mark the required `id` field as `readOnly`, the compiler generates `id?: never` in `PetInput`. This prevents passing a saved `Pet` with an ID as input, even through a variable. The input validator rejects the ID before the request reaches Fetch. The response type `Pet` still requires it.
+
+## How an operation becomes a method
+
+The emitter in `src/emit/operations.ts` derives the input type, result type, and `OperationDescriptor` from the same operation. The descriptor is an object that the generated method passes to the runtime. It holds the HTTP method, path, security requirements, and rules for parameters, request bodies, and responses.
+
+The descriptor types rule out conflicting choices. A path parameter is always required. A multipart body has named fields or ordered parts. A response uses one stream reader, and a whole-sequence constraint requires the reader to finish validation before returning the sequence.
+
+### How the compiler chooses a representation
+
+Consider a form field that allows strings and objects, with `not: { type: object }`. The compiler can decode the field as text. Adding a description to the exclusion leaves that decision unchanged. Adding `required: [id]` inside the exclusion changes it, since an object without `id` now remains possible.
+
+For each JSON kind, `src/dialects/predicate.ts` asks whether the schema accepts every value, rejects every value or leaves the answer open. Only a definite rejection removes a candidate. The compiler tracks integers and fractional numbers separately through logical operators, then combines their results for `number`.
+
+Required styled parameters share the object analysis for one compilation. Each cache key includes the active dynamic reference scope. If a circular reference leaves a result open, the compiler revisits dependent checks when more information becomes available. An unresolved cycle stays undecided.
+
+The emitter and Fetch runtime share the encoding decisions in `src/runtime/representations.ts`. The operation type applies the selected encoding to the schema type at each use. A required query list expanded with the `form` style needs at least one item. A JSON parameter can carry an empty list if the schema allows it. Named form inputs apply the [encoding of each field](/requests#send-a-body) to distinguish one JSON value from repeated values. Standalone contracts keep the original schema types.
+
+When `parameterObject` finds that a required styled parameter may accept an object, the emitter reserves a name such as `Supplied0` or `Supplied1`. The generated method and its input type share these type parameters. This lets `StyledParameter` check each dictionary independently and reject an empty literal at the call site.
+
+For closed objects, `StyledParameter` checks the inferred argument keys against each alternative. In `allOf`, `parameterObject` takes the intersection of the keys allowed by the closed schemas. For example, if one allows only `x` and `y` and another allows only `y` and `z`, the argument can contain only `y`. The runtime checks the actual fields before authorisation.
+
+For text parameters and bodies, `checkText` distinguishes an unsupported `null` from an object or array. For example, a nullable string used as an XML body produces an [`INPUT_XML` warning](/troubleshooting#the-cli-reports-a-warning-or-error). The generated `TextValue` type excludes `null`. A JSON body using the same schema can still carry `null`.
+
+For overlapping request media types, `src/runtime/media.ts` supplies the same preference order to the generated type and to Fetch. The compiler orders alternatives once and the generated method infers the concrete content type. The runtime matches the actual header, including parameters. The media conformance tests apply the same examples to both paths.
+
+For `getPet`, a `ParameterDescriptor` marks `id` as a required path parameter. The `200` case links `application/json` to the validator for `Pet`. The `404` case declares no body. For operations with [named file uploads](/requests#upload-files), a `MultipartDescriptor` describes how to encode each field. The compiler and the runtime share these internal definitions in `src/runtime/types.ts`.
+
+### Generated modules
+
+The [quickstart command](/#generate-the-files) produces these modules.
+
+| Module | Role in `getPet` |
+| --- | --- |
+| `index.ts` | Exports `createClient`, `PetSchema`, and the contracts. The client exposes the `pets` group. |
+| `contracts.ts` | Declares `Pet`, `GetPetInput`, and `GetPetResult`. |
+| `pets.ts` | Passes the descriptor, client configuration, and call arguments to `runtime.request`. |
+| `runtime.ts` | Contains the validators and the shared code that builds a Fetch request and decodes the response. |
+
+The emitter uses the TypeScript compiler API to print declarations and descriptor objects. It selects request encoders and response readers separately in `src/emit/resource.ts`. It follows TypeScript symbol references from these functions and the validators to find the helpers they use. A local variable can share a helper's name without pulling it into the client. The Pets client can read JSON without including a multipart reader.
+
+With [`--no-client`](/cli#choose-the-output), the generator emits the contracts in `index.ts` and omits the runtime and validators.
+
+### File ownership
+
+Oxfmt formats the built-in files before [`emitExtra`](/plugins#choose-a-hook) can add files. On success, `Sta.generate` returns the files in memory. If generation fails, it returns diagnostics without files.
+
+The CLI passes a successful result to [`Sta.write`](/library#write-files-safely). The writer in `src/api/writer.ts` checks file hashes against `.sta-manifest.json` to detect manual edits. It replaces one file at a time, so an interrupted write can leave a mixture of old and new files.
+
+## What happens when you call `getPet`
+
+The generated request function comes from `src/runtime/fetch.ts`. Each method supplies its own descriptor, so the runtime needs no OpenAPI version checks.
+
+1. For `client.pets.getPet({ path: { id: 42 } })`, the runtime checks the required integer and builds the path `/pets/42`. Invalid input stops the call before authorisation or network access.
+2. The runtime applies any [credentials and cookies](/requests#authenticate-requests), constructs a `Request`, and calls the configured Fetch function or the global `fetch`.
+3. The response status selects a case. The runtime tries an exact status, a range such as `2XX`, then `default`. The response's `Content-Type` selects the decoder within that case.
+4. For a matching JSON response, the decoder parses the body and runs the selected validator. The result keeps the HTTP status and headers even if validation fails.
+
+The [response type](/responses#inspect-the-body) separates the matched HTTP case from the outcome of decoding.
+
+| Response to `getPet`                     | `reply.match` | `reply.body.kind` |
+| ---------------------------------------- | ------------- | ----------------- |
+| 200 with a valid JSON pet                | `"200"`       | `"decoded"`       |
+| 200 with JSON missing `name`             | `"200"`       | `"invalid"`       |
+| 200 with an undeclared `text/plain` body | `"200"`       | `"untyped"`       |
+| 404 with no body                         | `"404"`       | `"empty"`         |
+
+A network failure rejects the call because there is no HTTP response to inspect.
+
+## How the project checks the design
+
+The Spock model in `spec/exchange.spock` specifies the order of validation, authorisation, and Fetch. For example, an out-of-range [`int64` value](/types#why-int64-uses-bigint) must stop the request before authorisation. The test in `tests/conformance/exchange.test.ts` records calls made by a generated client and compares them with the model. It also compiles a TypeScript caller against the same generated files to check that the method accepts a `bigint` and rejects a `number`.
+
+The test in `tests/e2e/projection-contract.test.ts` compiles and runs a caller against several equivalent descriptions of the same operation. It checks the generated TypeScript and Zod schemas, the bytes sent by Fetch and the value decoded from an independently constructed response. This catches cases where a client accepts an ID as a `bigint` but sends the wrong digits.
+
+The proofs cover the modelled rules and their assumptions. The implementation checks cover the inputs and histories the tests exercise. See `verification/README.md` for the proof boundaries and `tests/README.md` for the corresponding tests.

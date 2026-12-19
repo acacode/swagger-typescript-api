@@ -1,0 +1,22 @@
+[package]
+name = "write-coverage"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "write-coverage"
+path = "coverage.rs"
+
+[features]
+probes = ["dep:spock_smt"]
+
+[dependencies]
+serde_json = "1"
+spock_cache = { path = "../../vendor/spock/crates/spock_cache" }
+spock_engine = { path = "../../vendor/spock/crates/spock_engine" }
+spock_ir = { path = "../../vendor/spock/crates/spock_ir" }
+spock_report = { path = "../../vendor/spock/crates/spock_report" }
+spock_smt = { path = "../../vendor/spock/crates/spock_smt", optional = true }
+spock_syntax = { path = "../../vendor/spock/crates/spock_syntax" }
+spock_types = { path = "../../vendor/spock/crates/spock_types" }

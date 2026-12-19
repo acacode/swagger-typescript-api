@@ -1,0 +1,349 @@
+import { assert, describe, expect, it } from "vitest";
+
+import * as Sta from "../../src/index.ts";
+import type { JsonValue } from "../../src/ir.ts";
+import { parts, transport } from "../conformance/transport.ts";
+import { consumerDiagnostics } from "../consumer.ts";
+import { doc, pets } from "../support.ts";
+import { temporaryClientDirectory } from "../temporary.ts";
+import { runExample } from "./process.ts";
+
+const upload = (operationId: string, content: JsonValue) => ({
+  operationId,
+  tags: ["files"],
+  requestBody: { required: true, content },
+  responses: { "204": { description: "Uploaded" } },
+});
+
+const binary = (openapi: string) =>
+  openapi === "3.0.4" ? { type: "string", format: "binary" } : {};
+
+const generate = async (openapi: string) =>
+  await pets({
+    source: doc({
+      openapi,
+      components: {
+        securitySchemes: {
+          key: { type: "apiKey", in: "header", name: "X-Key" },
+        },
+      },
+      security: [{ key: [] }],
+      paths: {
+        "/odd": { post: upload("odd", { "x%|`/*": {} }) },
+        "/image": { post: upload("image", { "image/*": {} }) },
+        "/parts": {
+          post: upload("parts", {
+            "multipart/form-data": {
+              schema: {
+                type: "object",
+                properties: {
+                  bare: binary(openapi),
+                  image: binary(openapi),
+                  png: binary(openapi),
+                },
+              },
+              encoding: {
+                image: { contentType: "image/*" },
+                png: { contentType: "image/png" },
+              },
+            },
+          }),
+        },
+        "/file": {
+          post: upload("file", {
+            "*/*": {},
+            "image/*": { schema: { type: "string", format: "binary" } },
+            "application/*": { schema: { type: "string" } },
+            "application/json": { schema: { type: "integer" } },
+            "application/json;v=2": { schema: { type: "boolean" } },
+          }),
+        },
+      },
+    }),
+  });
+
+describe("Request media ranges", () => {
+  it("accepts a concrete type or an inferred Blob for a single range", async () => {
+    await expect(
+      consumerDiagnostics(
+        await generate("3.1.2"),
+        `
+          const odd: api.OddInput = { contentType: "x%|\u0060/png", body: new Blob() };
+          const implicit: api.ImageInput = { body: new Blob() };
+          const explicit: api.ImageInput = { contentType: "image/png", body: new Blob() };
+          const selected: api.FileInput = { contentType: "video/mp4", body: new Blob() };
+          type WrongGroup = Assert<Equal<{ contentType: "text/plain", body: Blob } extends api.ImageInput ? true : false, false>>;
+          type MissingType = Assert<Equal<{ body: Blob } extends api.FileInput ? true : false, false>>;
+        `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
+  it.each(["3.0.4", "3.1.2"])(
+    "sends concrete headers and validates the most specific %s representation",
+    async (version) => {
+      const directory = await temporaryClientDirectory();
+      await Sta.write(await generate(version), { directory });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+          import { createClient } from "./index.ts";
+          const sent = [];
+          let authorised = 0;
+          const { image, file } = createClient({
+            baseUrl: "https://files.example",
+            authorize() {
+              authorised++;
+              return { key: { headers: { "X-Key": "secret" } } };
+            },
+            async fetch(request) {
+              sent.push([request.headers.get("Content-Type"), await request.text()]);
+              return new Response(null, { status: 204 });
+            },
+          }).files;
+          const body = new Blob(["PNG"], { type: "image/png" });
+          await image({ body });
+          assert.deepEqual(sent[0], ["image/png", "PNG"]);
+          await image({ body: new Blob(["JPEG"]), contentType: "image/jpeg" });
+          await file({ body, contentType: "image/png" });
+          await file({ body: "raw", contentType: "text/plain" });
+          await file({ body: "text", contentType: "application/report+json" });
+          await file({ body: 3, contentType: "application/json" });
+          const versioned = 'Application/JSON; charset=utf-8; note="a,b\\\\";v=1"; V="2"';
+          await file({ body: false, contentType: versioned });
+          assert.deepEqual(sent, [
+            ["image/png", "PNG"],
+            ["image/jpeg", "JPEG"],
+            ["image/png", "PNG"],
+            ["text/plain", "raw"],
+            ["application/report+json", '"text"'],
+            ["application/json", "3"],
+            [versioned, "false"],
+          ]);
+
+          for (const contentType of [
+            "text/plain", "image/*", "*/*", "image/", "image/a/b", "image/p ng",
+            "image/png;bad", "image/png, text/plain", 'image/png;v="unclosed', null,
+          ]) {
+            await assert.rejects(image({ body, contentType }), TypeError);
+          }
+          await assert.rejects(image({ body: new Blob() }), TypeError);
+          await assert.rejects(image({ body: new Blob([], { type: "text/plain" }) }), TypeError);
+          await assert.rejects(file({ body }), TypeError);
+          await assert.rejects(file({ body: "text", contentType: "image/png" }), TypeError);
+          await assert.rejects(file({ body: "text", contentType: "application/json" }), TypeError);
+          await assert.rejects(file({ body: 3, contentType: versioned }), TypeError);
+          for (const contentType of ["application/json;V=1;v=2", "application/json;v=2;v=2"]) {
+            await assert.rejects(file({ body: true, contentType }), TypeError);
+          }
+          await assert.rejects(file({ body: {}, contentType: "text/plain" }), TypeError);
+          assert.equal(authorised, 7);
+          console.log(sent.length);
+        `
+      );
+
+      expect(stdout.trim()).toBe("7");
+    }
+  );
+
+  it.each(["3.0.4", "3.1.2"])(
+    "requires concrete file types before authorisation in %s",
+    async (version) => {
+      const directory = await temporaryClientDirectory();
+      await Sta.write(await generate(version), { directory });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+          import { createClient } from "./index.ts";
+          const events = [];
+          const { parts } = createClient({
+            baseUrl: "https://files.example",
+            authorize() {
+              events.push("auth");
+              return { key: { headers: { "X-Key": "secret" } } };
+            },
+            async fetch(request) {
+              const data = await request.formData();
+              events.push(data.get("image")?.type, data.get("png")?.type, data.get("bare")?.type);
+              return new Response(null, { status: 204 });
+            },
+          }).files;
+          const blob = type => new Blob(["bytes"], { type });
+          await parts({ body: { image: blob("image/jpeg"), png: blob(""), bare: blob("") } });
+          console.log(events.join(","));
+          events.length = 0;
+          for (const name of ["bare", "image", "png"]) {
+            for (const type of ["image/*", "image/", "image/png;bad", "image/png;v=1;V=2"]) {
+              await assert.rejects(parts({ body: { [name]: blob(type) } }), TypeError);
+            }
+          }
+          assert.deepEqual(events, []);
+        `
+      );
+
+      expect(stdout.trim()).toBe(
+        "auth,image/jpeg,image/png,application/octet-stream"
+      );
+    }
+  );
+});
+
+describe.each(["3.0.4", "3.1.2"] as const)(
+  "Request media syntax in %s",
+  (openapi) => {
+    const content = (
+      contentType: string,
+      file: JsonValue = binary(openapi)
+    ) => ({
+      "multipart/form-data": {
+        schema: { type: "object", properties: { file } },
+        encoding: { file: { contentType } },
+      },
+    });
+
+    it("checks each ASCII token character, qdtext and quoted-pair before authorisation", async () => {
+      const punctuation = "!#$%&'+-.^_\u0060|~";
+      const fixed = `application/x${punctuation}`;
+
+      const send = await transport(openapi, [
+        { requestBody: { content: { "*/*": {} } } },
+        { requestBody: { content: { [fixed]: {} } } },
+      ]);
+
+      const body = new Blob(["data"]);
+      const declared = await send(1, { body });
+      expect(declared.request?.headers.get("Content-Type")).toBe(fixed);
+
+      const check = async (contentType: string, valid: boolean) => {
+        const { hooks, request } = await send(
+          0,
+          { body, contentType },
+          valid ? undefined : "Expected a concrete request content type"
+        );
+
+        assert.strictEqual(hooks, valid ? "authorize,fetch" : "", contentType);
+        expect(request?.headers.get("Content-Type")).toBe(
+          valid ? contentType : undefined
+        );
+        const text = await request?.text();
+        expect(text).toBe(valid ? "data" : undefined);
+      };
+
+      for (let code = 0; code <= 256; code += 1) {
+        const char = String.fromCodePoint(code);
+        const token = punctuation.includes(char) || /[A-Za-z0-9]/u.test(char);
+
+        const quoted =
+          code === 9 || (code >= 32 && code !== 127 && code <= 255);
+
+        await check(`${char}x/plain`, token);
+        await check(`image/a${char}z`, token);
+        await check(
+          `image/png;v="${char}"`,
+          quoted && char !== '"' && char !== "\\"
+        );
+        await check(`image/png;v="\\${char}"`, quoted);
+      }
+    });
+
+    it("keeps quoted commas and escaped quotes inside one encoding choice", async () => {
+      const type = 'image/png;note="a\\",b\\\\;c";v=""';
+
+      const send = await transport(openapi, [
+        { requestBody: { content: content(type) } },
+        { requestBody: { content: content(`${type}, image/gif`) } },
+      ]);
+
+      for (const [index, mime] of [
+        [0, ""],
+        [1, type],
+        [1, "image/gif"],
+      ] as const) {
+        const file = new Blob(["bytes"], { type: mime });
+        const { request } = await send(index, { body: { file } });
+        assert.isDefined(request);
+        const fields = await parts(request);
+        expect(
+          fields.map((part) => [part.headers["content-type"], part.text])
+        ).toStrictEqual([[mime || type, "bytes"]]);
+      }
+    });
+
+    it("accepts case-insensitive charset and representable file alternatives", async () => {
+      const text = content("Text/Plain; CHARSET=UTF-8", { type: "string" });
+      const choices = "image/png;note=Hi, image/gif";
+      const types = content(choices);
+
+      const send = await transport(openapi, [
+        { requestBody: { content: text } },
+        { requestBody: { content: types } },
+      ]);
+
+      for (const [index, value, expected] of [
+        [0, "data", "text/plain;charset=utf-8"],
+        [1, new Blob(["data"], { type: "image/gif" }), "image/gif"],
+      ] as const) {
+        const { request } = await send(index, { body: { file: value } });
+        assert.isDefined(request);
+        const fields = await parts(request);
+        expect(
+          fields.map((part) => part.headers["content-type"])
+        ).toStrictEqual([expected]);
+      }
+
+      for (const type of ["", "image/png;note=hi"]) {
+        const file = new Blob(["data"], { type });
+        await expect(
+          send(
+            1,
+            { body: { file } },
+            `Expected a file of type ${choices} for file`
+          )
+        ).resolves.toStrictEqual({ hooks: "" });
+      }
+    });
+
+    it.each([
+      ["image/png;bad"],
+      ["image/png;v=1;V=2"],
+      ['image/png;v="a"b'],
+      ["image/*x"],
+      ["*/png"],
+      ["image/png,"],
+      ['image/png;note="Hi!"'],
+      ["image/*;v=A, image/png;note=Hi"],
+      ["text/csv;version=V1", { type: "string" }],
+      [
+        'application/vnd.a+json;profile="https://example.org/Profiles/Pet"',
+        { type: "object" },
+      ],
+    ] satisfies [string, JsonValue?][])(
+      "diagnoses invalid or unsupported encoding %s at its declaration",
+      async (...[value, file]) => {
+        const source = doc({
+          openapi,
+          paths: {
+            "/upload": { post: upload("upload", content(value, file)) },
+          },
+        });
+
+        await expect(Sta.generate({ source })).resolves.toMatchObject({
+          ok: false,
+          diagnostics: [
+            {
+              code: "INPUT_MULTIPART",
+              source: {
+                pointer:
+                  "/paths/~1upload/post/requestBody/content/multipart~1form-data/encoding/file/contentType",
+              },
+            },
+          ],
+        });
+      }
+    );
+  }
+);

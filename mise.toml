@@ -1,3 +1,30 @@
 [tools]
-bun = "latest"
+bun = "1.5.0"
 node = "26"
+
+[tasks.models]
+tools = { uv = "0.14.0", "pypi:z3-solver" = "5.5.0.0" }
+run = ["bun run test:models", "bun run test:tear"]
+
+[tasks.writes]
+tools = { uv = "0.14.0", "pypi:z3-solver" = "5.5.0.0" }
+run = "python3 verification/writes/check.py"
+
+[tasks.induction]
+tools = { lean = "4.37.1" }
+env.STA_LEAN = "1"
+run = "bun run test tests/conformance/schema-*.test.ts"
+
+[tasks.differential]
+tools = { uv = "0.14.0" }
+env.STA_JSONSCHEMA_RS = "1"
+run = "bun run test tests/property/documents.test.ts tests/property/schema-differential.test.ts tests/property/schema-graphs.test.ts tests/property/dialect-documents.test.ts tests/property/swagger-arrays.test.ts tests/conformance/indices.test.ts tests/conformance/identity.test.ts"
+
+[tasks.sensitivity]
+tools = { lean = "4.37.1" }
+env.STA_SENSITIVITY = "1"
+run = "bun run test --dir tests/verification tests/verification/sensitivity.test.ts"
+
+[tasks.conformance]
+depends = ["models"]
+run = "bun run test tests/conformance"
