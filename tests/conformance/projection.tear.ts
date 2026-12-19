@@ -2,7 +2,7 @@ import { choice, host, serveTests } from "@anomaly/tear/host";
 import type { SnapshotOf } from "@anomaly/tear/host";
 import { runHostDrive, withSpock } from "tear-spock";
 
-import { mapAction } from "./drive.ts";
+import { mapAction, withCoverage } from "./drive.ts";
 import { initial, projection, submissions } from "./projection.ts";
 import type { Submission } from "./projection.ts";
 
@@ -47,6 +47,28 @@ const requests = withSpock(
   }
 );
 
+const covered = withCoverage(
+  requests,
+  {
+    query: 1,
+    urlencoded: 1,
+    multipart: 1,
+    Stable: 1,
+    Updated: 1,
+    Invalid: 1,
+    Changed: 1,
+    Recovered: 1,
+  },
+  (world) => {
+    const { last } = world.snapshots.client;
+
+    if (last !== "None") {
+      world.collect(last.Some.target);
+      world.collect(last.Some.sample);
+    }
+  }
+);
+
 await (process.argv.includes("--spock")
   ? runHostDrive(client, { mapAction: mapAction(submissions) })
-  : serveTests([requests]));
+  : serveTests([covered]));
