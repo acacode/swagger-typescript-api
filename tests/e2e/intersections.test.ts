@@ -91,6 +91,70 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
     );
   });
 
+  it("counts a shared group of alternatives once across nested intersections", async () => {
+    const filter = { allOf: [ref("Left"), ref("Right")] };
+
+    const source = schemaDocument(openapi, {
+      Filter: filter,
+      Left: { allOf: [ref("Shared"), { anyOf: alternatives(8) }] },
+      Right: {
+        allOf: [
+          ref("Shared"),
+          { anyOf: alternatives(9) },
+          { type: "object", properties: { next: filter } },
+        ],
+      },
+      Shared: { allOf: choices.slice(0, 8) },
+    });
+
+    const result = await pets({ source });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+        declare const shared: api.Shared;
+        const filter: api.Filter = { ...shared, a8: 1, b9: 2 };
+        const nested: api.Filter = { ...filter, next: filter };
+        const /*TS2322*/noShared/*end*/: api.Filter = { a8: 1, b9: 2 };
+        const /*TS2322*/partial/*end*/: api.Filter = { ...shared, a8: 1 };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("still bounds the independent choices after removing a shared factor", async () => {
+    const source = schemaDocument(openapi, {
+      Filter: { allOf: [ref("Left"), ref("Right")] },
+      Left: { allOf: [ref("Shared"), ...choices.slice(8, 12)] },
+      Right: { allOf: [ref("Shared"), ...choices.slice(12)] },
+      Shared: { allOf: choices.slice(0, 8) },
+    });
+
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
+      expansion("/components/schemas/Filter")
+    );
+  });
+
+  it("keeps overlapping recursive properties in the projected intersection", async () => {
+    const schemas = {
+      Root: {
+        allOf: [ref("Left"), ref("Shared")],
+        unevaluatedProperties: false,
+      },
+      Left: { ...ref("Shared"), properties: { x: { const: 1 } } },
+      Shared: {
+        properties: { n: ref("Root") },
+        patternProperties: { "^n": ref("Left") },
+      },
+    };
+
+    const accepts = await validators(openapi, schemas);
+    expect(accepts("Root", { n: { x: 1 } })).toBeTruthy();
+    expect(accepts("Root", { n: { x: 2 } })).toBeFalsy();
+    expect(accepts("Root", { extra: true })).toBeFalsy();
+  });
+
   it("includes null in a named enumeration's alternatives", async () => {
     const source = schemaDocument(openapi, {
       Filter: {
