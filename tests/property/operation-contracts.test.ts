@@ -5,12 +5,13 @@ import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, expect, it, vi } from "vitest";
 
+import type { Plugin } from "../../src/index.ts";
 import type {
   ClientOptions,
   RequestInput,
   WireResult,
 } from "../../src/runtime/types.ts";
-import { compileExample, writeClient } from "../consumer.ts";
+import { compileConsumer, compileExample, writeClient } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 
 const info = { title: "Contract", version: "1" };
@@ -33,14 +34,12 @@ async function operations<Group extends string, Name extends string>(
   return createClient;
 }
 
-const post = (operationId: string, required: boolean) => ({
-  post: {
-    operationId,
-    tags: ["api"],
-    parameters: [{ name: "mode", in: "query", schema }],
-    requestBody: { required, content: { "application/json": { schema } } },
-    responses,
-  },
+const withBody = (operationId: string, required: boolean) => ({
+  operationId,
+  tags: ["api"],
+  parameters: [{ name: "mode", in: "query", schema }],
+  requestBody: { required, content: { "application/json": { schema } } },
+  responses,
 });
 
 const find = (operationId: string, path: string, query: string) => ({
@@ -129,8 +128,8 @@ describe("Generated operation contracts", () => {
 
   it("keeps the request body required with an optional query", async () => {
     const paths = {
-      "/submit": post("submit", true),
-      "/draft": post("draft", false),
+      "/submit": { post: withBody("submit", true) },
+      "/draft": { post: withBody("draft", false) },
     };
 
     const result = await pets({
@@ -189,6 +188,97 @@ describe("Generated operation contracts", () => {
       .settings({ testCases: 32 })
       .databaseKey("sta.operation.optional-query")
       .run();
+  });
+
+  it("omits optional GET and HEAD bodies only for Fetch after plugin edits", async () => {
+    const source = doc({
+      openapi: "3.0.3",
+      info,
+      paths: {
+        "/items": {
+          get: withBody("read", false),
+          head: withBody("send", false),
+          post: withBody("check", false),
+        },
+      },
+    });
+
+    const plugins: Plugin[] = [
+      {
+        name: "swapHeadAndPost",
+        transformOperation({ method }) {
+          if (method === "get") {
+            return {};
+          }
+
+          return { method: method === "post" ? "head" : "post" };
+        },
+      },
+    ];
+
+    const contracts = await pets({ source, plugins, client: false });
+    expect(contracts.diagnostics).toStrictEqual([]);
+    await compileConsumer(
+      contracts,
+      `
+        type Read = Assert<Equal<api.ReadInput["body"], string | undefined>>;
+        type Check = Assert<Equal<api.CheckInput["body"], string | undefined>>;
+      `
+    );
+
+    const result = await pets({ source, plugins });
+    expect(result.diagnostics).toMatchObject(
+      ["get", "post"].map((method) => ({
+        code: "INPUT_OPERATION",
+        severity: "warning",
+        source: { pointer: `/paths/~1items/${method}` },
+      }))
+    );
+    const directory = await writeClient(result);
+    await compileExample(
+      directory,
+      `
+        const { read, check, send } = api.createClient().api;
+        read();
+        check({ query: { mode: "fast" } });
+        read({ /*TS2353*/body/*end*/: "filter" });
+        check({ /*TS2353*/body/*end*/: "filter" });
+        check({ /*TS2353*/contentType/*end*/: "application/json" });
+        send({ body: "filter" });
+      `
+    );
+
+    const createClient = await operations<"api", "read" | "check" | "send">(
+      directory
+    );
+
+    const sent: string[][] = [];
+
+    const { read, check, send } = createClient({
+      baseUrl,
+      async fetch(message) {
+        const request = new Request(message);
+        sent.push([request.method, request.url, await request.text()]);
+
+        return new Response();
+      },
+    }).api;
+
+    for (const call of [read, check]) {
+      await call({ query: { mode: "fast" } });
+      await expect(call({ body: "filter" })).rejects.toThrow(TypeError);
+      await expect(call({ body: null })).rejects.toThrow(TypeError);
+      await expect(call({ contentType: "application/json" })).rejects.toThrow(
+        TypeError
+      );
+    }
+
+    await send({ body: "filter" });
+    expect(sent).toStrictEqual([
+      ["GET", `${baseUrl}/items?mode=fast`, ""],
+      ["HEAD", `${baseUrl}/items?mode=fast`, ""],
+      ["POST", `${baseUrl}/items`, '"filter"'],
+    ]);
   });
 
   it("preserves dotted path and query names", async () => {

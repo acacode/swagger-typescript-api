@@ -38,6 +38,7 @@ function selectCodecs(operations: Operation[]) {
   );
 
   const required = {
+    parseYaml: responses.some((media) => media.yaml),
     wholeQuery: operations.some(({ parameters }) =>
       parameters.some((parameter) => parameter.in === "querystring")
     ),

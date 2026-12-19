@@ -17,7 +17,7 @@ import { emitDeclarations, emitImports } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
 import { compilerGraph } from "./limits.ts";
 import type { Wire } from "./multipart.ts";
-import { bindTypes } from "./names.ts";
+import { allocate, bindTypes } from "./names.ts";
 import { TypeTranslator } from "./translate.ts";
 import { references } from "./types.ts";
 import type { Enumeration, TypeExpr, TypeUse } from "./types.ts";
@@ -153,18 +153,23 @@ export function bindSchemas(
   reserved: readonly string[]
 ) {
   const env = bindTypes(declarations, imported, reserved, context.options);
+  const names = env.models.map(({ identifier }) => identifier);
+
+  const unique = allocate([
+    ...reserved,
+    ...names,
+    ...env.imports.map(({ local }) => local),
+    ...env.models.flatMap(({ containers }) =>
+      containers.map(({ name }) => name)
+    ),
+  ]);
 
   return {
     ...context,
     env,
     reserved,
-    names: env.models.map(({ identifier }) => identifier),
-    importedNames: [
-      ...env.imports.map(({ local }) => local),
-      ...env.models.flatMap(({ containers }) =>
-        containers.map(({ name }) => name)
-      ),
-    ],
+    names,
+    unique,
   };
 }
 
@@ -173,11 +178,12 @@ export function emitSchemas({
   options,
   roots,
   reserved,
+  unique,
   forms,
   usesMultipartParser,
 }: ReturnType<typeof bindSchemas>) {
   return {
-    ...emitDeclarations(env, options),
+    ...emitDeclarations(env, options, unique),
     validators: emitValidators(roots, env, options.client, reserved),
     imports: emitImports(env),
     forms,

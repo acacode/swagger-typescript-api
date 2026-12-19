@@ -1,5 +1,6 @@
 import { GenerationError } from "../ir.ts";
-import type { Operation } from "../ir.ts";
+import type { Operation, Report } from "../ir.ts";
+import { forbidsRequestBody } from "../runtime/representations.ts";
 import type { Dialect } from "./positions.ts";
 
 export function additionalMethodError(dialect: Dialect, method: string) {
@@ -26,7 +27,11 @@ export function additionalMethodError(dialect: Dialect, method: string) {
 const forbidden = new Set(["CONNECT", "TRACE", "TRACK"]);
 const normalised = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"]);
 
-export function checkFetchMethod({ wireMethod, body, source }: Operation) {
+export function fetchOperation(
+  operation: Operation,
+  report: Report
+): Operation {
+  const { wireMethod, body, source } = operation;
   const upper = wireMethod.toUpperCase();
   let reason: string | undefined;
 
@@ -34,8 +39,20 @@ export function checkFetchMethod({ wireMethod, body, source }: Operation) {
     reason = `Fetch forbids ${wireMethod} requests.`;
   } else if (wireMethod !== upper && normalised.has(upper)) {
     reason = `Fetch changes the HTTP method ${wireMethod} to ${upper}.`;
-  } else if (body && (wireMethod === "GET" || wireMethod === "HEAD")) {
+  } else if (body && forbidsRequestBody(wireMethod)) {
     reason = `Fetch forbids request bodies on ${wireMethod}.`;
+
+    if (!body.required) {
+      report({
+        code: "INPUT_OPERATION",
+        severity: "warning",
+        message: `${reason} The client omits the optional request body.`,
+        source,
+      });
+      const { body: _, ...withoutBody } = operation;
+
+      return withoutBody;
+    }
   }
 
   if (reason !== undefined) {
@@ -45,4 +62,6 @@ export function checkFetchMethod({ wireMethod, body, source }: Operation) {
       source
     );
   }
+
+  return operation;
 }

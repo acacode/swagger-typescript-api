@@ -24,7 +24,11 @@ For Swagger 2.0, the client uses `host`, `schemes`, and `basePath`. Without `hos
 
 OpenAPI 3.2 adds a [`query` operation](https://spec.openapis.org/oas/v3.2.1.html#path-item-object) for requests using the HTTP method `QUERY`. Declare its body with `requestBody` and pass it to the client as `body`. An [`in: query` parameter](#pass-parameters-by-location) still goes in the URL.
 
-For other methods, put the exact case-sensitive name under `additionalOperations`, for example `SEARCH`. Use the standard fields for methods such as `GET` and `QUERY`. Fetch forbids `CONNECT`, `TRACE` and `TRACK`, and disallows bodies on `GET` and `HEAD`. Before authorisation, the client checks whether the built-in `Request` constructor changes the case of a mixed-case or lower-case method. If it does, the call fails. A custom `fetch` implementation must preserve the method on the supplied request.
+For other methods, put the exact case-sensitive name under `additionalOperations`, for example `SEARCH`. Use the standard fields for methods such as `GET` and `QUERY`. Fetch forbids `CONNECT`, `TRACE` and `TRACK`. Before authorisation, the client checks whether the built-in `Request` constructor changes the case of a mixed-case or lower-case method. If it does, the call fails. A custom `fetch` implementation must preserve the method on the supplied request.
+
+Fetch forbids request bodies on `GET` and `HEAD`. The generator checks the method after all [`transformOperation` hooks](/plugins#read-operation-metadata) run. If the body is optional, the generator reports an `INPUT_OPERATION` warning and keeps the method without the body. Omit `body` and `contentType` when you call it. The client rejects either field before authorisation.
+
+A required body on `GET` or `HEAD` stops client generation. [Filter the operation](/plugins) to generate the remaining methods. Use `--no-client` to keep both optional and required bodies in the TypeScript contracts.
 
 ## Pass parameters by location
 
@@ -129,6 +133,12 @@ If an endpoint accepts both JSON and XML, use the object schema for JSON and a s
 
 The client encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `UTF-8`. For a raw `Blob`, supply bytes that match the declared media type.
 
+### Send YAML
+
+For a YAML object or array, pass the value described by the schema. For example, pass `{ items: [] }` for an object with an empty `items` list. The client validates the value and sends `{"items":[]}` with the declared YAML content type. [YAML 1.2 accepts JSON syntax](https://www.rfc-editor.org/rfc/rfc9512.html#section-3.4).
+
+This applies to `application/yaml`, `application/x-yaml`, `text/yaml`, `text/x-yaml` and [media types ending in `+yaml`](https://www.rfc-editor.org/rfc/rfc9512.html#section-2.2). For a string schema, supply the serialised text. Sending YAML needs no extra dependency. See [Read YAML](/responses#read-yaml) for the response parser.
+
 ### Send a sequence
 
 For OpenAPI 3.2 [sequential media](/responses#read-a-sequence), pass an array as `body`. The client checks the items and the complete array before sending. For example, `[1, 2]` with `application/jsonl` sends two lines.
@@ -183,7 +193,9 @@ Declare files as separate fields. JSON cannot contain a `Blob`. To embed bytes i
 | [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#encoding-object) | Omit `type`, as in `items: {}` above | Repeated names by default. Explicit `style`, `explode` or `allowReserved` selects query-style serialisation without percent-encoding. |
 | [OpenAPI 3.2](https://spec.openapis.org/oas/v3.2.1.html#encoding-by-name) | Omit `type`, as in `items: {}` above | One part per item under the same name. Styles apply to each item without percent-encoding. |
 
-In OpenAPI 3.1 and 3.2 a `string` stays text even when it has a `contentMediaType`. Set `encoding.<field>.contentType` to specify a part's media type. For a range such as `image/*` or a list such as `image/png, image/jpeg`, supply a matching `Blob.type`. Use UTF-8 for text and JSON. Fetch sets each form part's headers. Custom form headers and transfer encodings are unsupported.
+In OpenAPI 3.1 and 3.2 a `string` stays text even when it has a `contentMediaType`. Set `encoding.<field>.contentType` to specify a part's media type. For a range such as `image/*` or a list such as `image/png, image/jpeg`, supply a matching `Blob.type`. Use UTF-8 for text and JSON. Fetch sets each form part's headers. Use a string for UTF-8 `application/sdp` session descriptions.
+
+In OpenAPI 3.1 and 3.2, supply a `Blob` or `File` for a multipart string with `contentEncoding: binary`. The client sends its [unchanged bytes](https://www.rfc-editor.org/rfc/rfc2045#section-6.2) and omits the [deprecated transfer header](https://www.rfc-editor.org/rfc/rfc7578#section-4.7). The binary encoding must apply to every alternative. The compiler rejects text constraints such as `pattern`, custom form headers and other transfer encodings. A `format: binary` annotation alone keeps a string as text in OpenAPI 3.1 and 3.2.
 
 `Blob` lowercases the entire media type, including parameter values. Given `image/png;note=Hi, image/gif`, choose `image/gif`. The client rejects `image/png;note=hi` before authorisation because `note` is case-sensitive.
 
@@ -195,6 +207,8 @@ Keep control characters out of field names and filenames. A horizontal tab is al
 
 The client checks `propertyNames` on the supplied keys and again after conversion. This includes keys sent as separate fields, keys in `deepObject` brackets and keys packed into a text part. A quote counts as one character even though the multipart header spells it `%22`. The client rejects names that collide during conversion or header escaping.
 
+In OpenAPI 3.1 and 3.2, a named request field can accept a scalar or an object. With the default encoding, the client sends the scalar as text and the object as JSON. A scalar and an array of that scalar type can also share a name. For example, `"a"` sends one part and `["a", "b"]` sends two.
+
 For a field that accepts either a string or an integer, set `contentType: application/json` to preserve the choice. An array of these values sends one JSON part per item. In OpenAPI 3.1 and 3.2, `const` and `enum` can constrain the value even when `type` is absent. For example, a field with `const: "draft"` takes the string `"draft"`.
 
 In OpenAPI 3.1 and 3.2, separate branches of the form schema can declare the same name differently. For example, if the selected branch declares `x` as an array of integers, `[1, 2]` sends two parts named `x`. If another branch declares `x` as an object, it sends one JSON part. An explicit JSON `contentType` applies to each part. A rule in `unevaluatedProperties` applies only to names left over after the successful branches have evaluated their fields.
@@ -203,7 +217,7 @@ If a field can be either a file or text, declare it in each branch. The client t
 
 If serialisation selects a different branch or field name, the parts must still satisfy the applicable schema, media type and repetition rule. For example, two separate text parts cannot become a single comma-separated part. The client rejects incompatible changes before calling `authorize`.
 
-Within a single field schema, alternatives must agree on whether to repeat the part. For dynamic names, check every matching `patternProperties` rule. A field cannot be both a file and a number. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
+With an explicit encoding, alternatives in a single field schema must agree on whether to repeat the part. For dynamic names, check every matching `patternProperties` rule. A field cannot be both a file and a number. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
 
 ### Send ordered parts
 
@@ -241,6 +255,8 @@ For parts outside form data, required `Content-*` headers need a fixed printable
 ## Send large integers and dates
 
 For an [`int64` integer](/types#why-int64-uses-bigint), pass a `bigint` such as `42n` in a parameter or request body. The client sends the decimal digits without the `n` suffix or quotes. Other integers use `number`. These rules also apply inside objects and arrays constrained by `const` or `enum`. If only some schema alternatives use `int64`, supply the representation that matches the chosen alternative.
+
+For a `number` that holds a large integer, the client validates and sends the integer stored in JavaScript. For example, `2 ** 60` prints as `1152921504606847000`, but the client sends its exact value of `1152921504606846976`. The client cannot recover digits lost before the call.
 
 For lossless JSON, the runtime must support the source text argument of the [`JSON.parse` reviver](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse) and [`JSON.rawJSON`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/rawJSON). If you supply a custom Fetch implementation, pass through the original response bytes. Calling `response.json()` first can round a large number before the client sees it.
 

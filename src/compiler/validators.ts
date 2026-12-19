@@ -112,13 +112,15 @@ function check(rule: StringRule | NumberRule, int64: boolean) {
     return `z.regex(new RegExp(${JSON.stringify(rule.value)}, "u"))`;
   }
 
+  const value = "exact" in rule ? `${rule.exact}n` : String(rule.value);
+
   if (rule.kind === "multipleOf") {
     return int64
-      ? `z.multipleOf(${integerDivisor(rule.value)}n)`
-      : `multipleOf(${rule.value})`;
+      ? `z.multipleOf(${rule.exact ?? integerDivisor(rule.value)}n)`
+      : `multipleOf(${value})`;
   }
 
-  return `z.${rule.kind}(${rule.value})`;
+  return `z.${rule.kind}(${value})`;
 }
 
 function arrayValidator(

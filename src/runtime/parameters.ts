@@ -22,7 +22,8 @@ import {
   isTextScalar,
   jsonErrors,
   ownValue,
-  parseJson,
+  parseRequestJson,
+  scalarText,
   stringifyJson,
 } from "./validation.ts";
 
@@ -105,7 +106,7 @@ export function collectionItem(
       throw new TypeError(`Expected a scalar item for ${name}`);
     }
 
-    const text = String(value);
+    const text = scalarText(value);
 
     return { text: raw ? text : encodeValue(text), value };
   }
@@ -139,7 +140,7 @@ export const requestBodyLabel = "request body";
 export function jsonField(value: WireField[1], label = requestBodyLabel) {
   const text = jsonText(value, label);
 
-  return { text, value: parseJson(text) };
+  return { text, value: parseRequestJson(text) };
 }
 
 function textField(
@@ -365,7 +366,7 @@ export function requestJson(
   const text = jsonText(value, label);
 
   // Getters and toJSON can change a value after input validation.
-  validateInput(validator?.safeParse(parseJson(text)), label);
+  validateInput(validator?.safeParse(parseRequestJson(text)), label);
 
   return text;
 }

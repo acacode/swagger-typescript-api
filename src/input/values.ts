@@ -1,8 +1,10 @@
+import type { ToJSOptions } from "yaml";
 import * as z from "zod";
 
 import type { SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
 import type { JsonValue, Raw } from "../ir.ts";
+import { isBigInt } from "../runtime/validation.ts";
 
 export const arrayIndex = /^(?:0|[1-9]\d*)$/u;
 
@@ -28,6 +30,55 @@ export function isUriReference(value: string) {
 
 export const isNumber = (value: unknown): value is number =>
   typeof value === "number";
+
+const integerBoundDigits = new WeakMap<Raw, Map<string, string>>();
+
+const boundKeys = new Set([
+  "minimum",
+  "maximum",
+  "exclusiveMinimum",
+  "exclusiveMaximum",
+  "multipleOf",
+]);
+
+export const integerBound = (schema: Raw, key: string) =>
+  integerBoundDigits.get(schema)?.get(key);
+
+export function inheritIntegerBounds(from: Raw, to: Raw) {
+  const digits = integerBoundDigits.get(from);
+
+  if (digits) {
+    integerBoundDigits.set(to, digits);
+  }
+}
+
+export const reviveIntegerBound: NonNullable<ToJSOptions["reviver"]> =
+  function reviveIntegerBound(
+    this: Raw,
+    key,
+    value,
+    context?: { source?: string }
+  ) {
+    const number = isBigInt(value) ? Number(value) : value;
+
+    if (!isNumber(number) || Number.isSafeInteger(number)) {
+      return number;
+    }
+
+    if (isString(key) && boundKeys.has(key)) {
+      const digits = isBigInt(value) ? String(value) : context?.source;
+
+      if (digits !== undefined && /^-?\d{16,}$/u.test(digits)) {
+        const bounds =
+          integerBoundDigits.get(this) ?? new Map<string, string>();
+
+        bounds.set(key, digits);
+        integerBoundDigits.set(this, bounds);
+      }
+    }
+
+    return number;
+  };
 
 export const isBoolean = (value: unknown): value is boolean =>
   typeof value === "boolean";

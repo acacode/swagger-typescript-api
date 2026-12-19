@@ -4,7 +4,6 @@ import type { GeneratedFile } from "../api/contracts.ts";
 import { proposeName } from "../api/plugins.ts";
 import { scalarLiteral } from "../compiler/emit.ts";
 import { bindSchemas, collectSchemas, emitSchemas } from "../compiler/index.ts";
-import { allocate } from "../compiler/names.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import { isBoolean, isNumber, isString } from "../input/values.ts";
 import type { ApiModel, Options, Report } from "../ir.ts";
@@ -192,17 +191,10 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
 
   const bound = bindSchemas(collected, reserved);
 
-  const unique = allocate([
-    ...reserved,
-    ...bound.names,
-    ...bound.importedNames,
-  ]);
-
+  const { unique } = bound;
   const names = [...bound.names];
-  const schema = emitSchemas(bound);
-  const declarations = [...schema.statements];
 
-  const groups = compiledGroups.map(({ name, path, methods }, index) => ({
+  const namedGroups = compiledGroups.map(({ name, path, methods }, index) => ({
     name,
     path,
     factory: unique(`createGroup${index}`),
@@ -225,6 +217,16 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
 
       names.push(input, result);
 
+      return { input, result, compiled };
+    }),
+  }));
+
+  const schema = emitSchemas(bound);
+  const declarations = [...schema.statements];
+
+  const groups = namedGroups.map(({ methods, ...group }) => ({
+    ...group,
+    methods: methods.map(({ input, result, compiled }) => {
       const { declarations: aliases, ...method } = compiled.emit(
         schema,
         input,
@@ -248,7 +250,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
 
   const contracts = await Promise.all(schema.imports.map(print));
 
-  const simplified = schema.simplify(declarations, unique);
+  const simplified = schema.simplify(declarations);
   const types = await Promise.all(simplified.map(print));
 
   if (!options.client) {

@@ -5,6 +5,7 @@ import {
   httpParameter,
   isBinaryMediaType,
   isJsonMediaType,
+  isTextPart,
   jsonMedia,
   matchMedia,
   mediaParameters,
@@ -103,10 +104,7 @@ function decodePart(
 
   const json = isJsonMediaType(type);
 
-  if (
-    !json &&
-    (!mediaType(type).startsWith("text/") || field?.kind === "json")
-  ) {
+  if (!json && (!isTextPart(type) || field?.kind === "json")) {
     throw new TypeError(`Unexpected multipart content type ${type}`);
   }
 
@@ -788,19 +786,20 @@ function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
     return { kind: "invalid", cause: parsed.error };
   }
 
-  let scalar: unknown;
-
   try {
-    scalar = parseJson(text);
+    const scalar = parseJson(text);
+    const result = validator.safeParse(scalar);
+
+    return result.success
+      ? {
+          kind: "decoded",
+          contentType,
+          data: decodedData(scalar, [result.data]),
+        }
+      : { kind: "invalid", cause: result.error };
   } catch (error) {
     return { kind: "invalid", cause: error };
   }
-
-  const result = validator.safeParse(scalar);
-
-  return result.success
-    ? { kind: "decoded", contentType, data: result.data }
-    : { kind: "invalid", cause: result.error };
 }
 
 export const binaryResponse = (media: ResponseMedia, type: string) =>
@@ -818,20 +817,26 @@ export function validatedBody(
     return { kind: "invalid", cause: parsed.error };
   }
 
-  return {
-    kind: "decoded",
-    contentType: media.type,
-    data:
-      isJsonMediaType(type) || media.form || media.urlEncoded
-        ? decodedData(data, [parsed?.data])
-        : data,
-  };
+  const structured =
+    isJsonMediaType(type) ||
+    Boolean(media.yaml ?? media.form ?? media.urlEncoded);
+
+  try {
+    return {
+      kind: "decoded",
+      contentType: media.type,
+      data: structured ? decodedData(data, [parsed?.data]) : data,
+    };
+  } catch (error) {
+    return { kind: "invalid", cause: error };
+  }
 }
 
 export async function decodeTextResponse(
   response: Response,
   media: ResponseMedia,
-  type: string
+  type: string,
+  yaml?: (text: string) => Promise<DecodedBody["data"]>
 ): Promise<WireResult["body"]> {
   const json = bodyEncoding(type) === "json";
   const header = response.headers.get(contentTypeHeader) ?? media.type;
@@ -845,12 +850,16 @@ export async function decodeTextResponse(
 
     if (json) {
       data = parseJson(text);
+    } else if (yaml) {
+      data = await yaml(text);
     }
   } catch (error) {
     return { kind: "invalid", cause: error };
   }
 
-  return json ? validatedBody(media, type, data) : decodeText(text, media);
+  return json || yaml
+    ? validatedBody(media, type, data)
+    : decodeText(text, media);
 }
 
 export async function readMultipart(

@@ -118,8 +118,24 @@ function checkValidation(depth: number, work = 1) {
   }
 }
 
+function integerDigits(value: number) {
+  if (Number.isSafeInteger(value) || !Number.isInteger(value)) {
+    return null;
+  }
+
+  const digits = String(BigInt(value));
+
+  return digits === String(value) ? null : digits;
+}
+
+export function scalarText(value: string | number | bigint | boolean) {
+  return isNumber(value)
+    ? (integerDigits(value) ?? String(value))
+    : String(value);
+}
+
 export function jsonDecimalRatio(value: number) {
-  const [decimal = "", exponent = "0"] = String(value).split("e");
+  const [decimal = "", exponent = "0"] = scalarText(value).split("e");
   const [whole = "", fraction = ""] = decimal.split(".");
   const power = Number(exponent) - fraction.length;
 
@@ -129,8 +145,10 @@ export function jsonDecimalRatio(value: number) {
   };
 }
 
-export function multipleOf(divisor: number) {
-  const step = jsonDecimalRatio(divisor);
+export function multipleOf(divisor: number | bigint) {
+  const step = isBigInt(divisor)
+    ? { numerator: divisor, denominator: 1n }
+    : jsonDecimalRatio(divisor);
 
   return z.check<number>(({ value, issues }) => {
     const { numerator, denominator } = jsonDecimalRatio(value);
@@ -142,7 +160,10 @@ export function multipleOf(divisor: number) {
         code: "not_multiple_of",
         origin: "number",
         input: value,
-        divisor,
+        divisor: Number(divisor),
+        ...(isBigInt(divisor) && {
+          message: `Expected a multiple of ${divisor}.`,
+        }),
         continue: true,
       });
     }
@@ -390,7 +411,7 @@ class JsonNumber {
     value instanceof JsonNumber ? value.value : value;
 
   static numeric(ordinary: z.ZodMiniType, exact?: z.ZodMiniType) {
-    if (!validation.int64 || !validation.sharedInt64) {
+    if (!validation.int64 || !(validation.sharedInt64 || exact)) {
       return z.pipe(z.transform(JsonNumber.number), ordinary);
     }
 
@@ -401,9 +422,25 @@ class JsonNumber {
 
       const number = JsonNumber.number(value);
 
-      return isInt64Probe(value) && isNumber(number)
-        ? number
-        : parseValue(ordinary, number, context);
+      if (isInt64Probe(value) && isNumber(number)) {
+        return number;
+      }
+
+      if (
+        exact &&
+        value instanceof JsonNumber &&
+        !Number.isSafeInteger(number)
+      ) {
+        const integer = value.integer();
+
+        if (integer !== null) {
+          parseValue(exact, integer, context);
+
+          return number;
+        }
+      }
+
+      return parseValue(ordinary, number, context);
     });
   }
 
@@ -436,7 +473,7 @@ class JsonNumber {
     const [mantissa = "", exponent = "0"] = this.source.split(/[Ee]/u);
     const [whole = "", fraction = ""] = mantissa.split(".");
     const negative = whole.startsWith("-");
-    const digits = (whole.replace("-", "") + fraction).replace(/^0+/u, "");
+    const digits = (whole.replace(/^[+-]/u, "") + fraction).replace(/^0+/u, "");
 
     if (!digits) {
       return 0n;
@@ -455,21 +492,41 @@ class JsonNumber {
   }
 }
 
+// A decimal integer token may round even when String(value) spells the
+// same digits. Compare the integer stored by the engine with the wire.
+function wireNumber(value: number, source: string) {
+  if (
+    !Number.isSafeInteger(value) &&
+    !/[.Ee]/u.test(source) &&
+    (!Number.isFinite(value) || String(BigInt(value)) !== source)
+  ) {
+    throw new RangeError(
+      "The response integer cannot be represented exactly as a number.",
+      {
+        cause: source,
+      }
+    );
+  }
+
+  return value;
+}
+
 function reviveNumber(
   _key: string,
   value: DecodedBody["data"],
   context?: { source?: string }
 ) {
-  if (!isNumber(value) || !Number.isInteger(value)) {
+  const source = context?.source;
+
+  if (!isNumber(value) || source === undefined) {
     return value;
   }
 
-  const source = context?.source;
+  if (!validation.int64 || !Number.isInteger(value)) {
+    return wireNumber(value, source);
+  }
 
-  if (
-    source !== undefined &&
-    (!Number.isSafeInteger(value) || /[.Ee]/u.test(source))
-  ) {
+  if (!Number.isSafeInteger(value) || /[.Ee]/u.test(source)) {
     return new JsonNumber(value, source);
   }
 
@@ -500,17 +557,63 @@ function checkJsonDepth(text: string) {
   }
 }
 
-export function parseJson(text: string) {
-  if (validation.int64 && text.length > 1024) {
+function readJson(text: string, revive: boolean) {
+  if (revive && text.length > 1024) {
     checkJsonDepth(text);
   }
 
-  const data: unknown = JSON.parse(
-    text,
-    validation.int64 ? reviveNumber : undefined
-  );
+  const data: unknown = JSON.parse(text, revive ? reviveNumber : undefined);
 
   return data;
+}
+
+export const parseRequestJson = (text: string) =>
+  readJson(text, validation.int64);
+
+export const parseJson = (text: string) =>
+  readJson(text, validation.int64 || /\d{16}/u.test(text));
+
+export async function parseYaml(text: string): Promise<DecodedBody["data"]> {
+  const { isScalar, parseDocument, visit } = await import("yaml");
+
+  const document = parseDocument(text, {
+    schema: "core",
+    intAsBigInt: true,
+    stringKeys: true,
+    resolveKnownTags: false,
+    prettyErrors: false,
+  });
+
+  const problem = document.errors[0] ?? document.warnings[0];
+
+  if (problem) {
+    throw problem;
+  }
+
+  visit(document, (_key, node) => {
+    if (!isScalar(node)) {
+      return;
+    }
+
+    const { value } = node;
+    const number = isBigInt(value) ? Number(value) : value;
+
+    if (!isNumber(number)) {
+      return;
+    }
+
+    if (!Number.isFinite(number)) {
+      throw new TypeError("Expected a finite YAML number");
+    }
+
+    const source = isBigInt(value)
+      ? String(value)
+      : (node.source ?? String(number));
+
+    node.value = reviveNumber("", number, { source });
+  });
+
+  return document.toJS({ maxAliasCount: 0 });
 }
 
 export function stringifyJson(value: RequestInput["body"]) {
@@ -545,15 +648,17 @@ export function stringifyJson(value: RequestInput["body"]) {
         depths.set(item, depth);
       }
 
-      if (!isBigInt(item)) {
+      const digits = isNumber(item) ? integerDigits(item) : null;
+
+      if (digits === null && !isBigInt(item)) {
         return item;
       }
 
       if (!supportsRawJson(JSON)) {
-        throw new TypeError("Serialising bigint requires JSON.rawJSON");
+        throw new TypeError("Serialising large integers requires JSON.rawJSON");
       }
 
-      return JSON.rawJSON(String(item));
+      return JSON.rawJSON(digits ?? String(item));
     }
   );
 }
@@ -899,7 +1004,11 @@ function itemKeys() {
     checkValidation(depth);
 
     if (value instanceof JsonNumber) {
-      return intern(String(value.integer() ?? value.value));
+      return intern(scalarText(value.integer() ?? value.value));
+    }
+
+    if (isNumber(value)) {
+      return intern(scalarText(value));
     }
 
     if (value instanceof Blob) {
@@ -1107,6 +1216,10 @@ function mergeData(
   }
 
   if (data instanceof JsonNumber) {
+    if (mode === "wire") {
+      return wireNumber(data.value, data.source);
+    }
+
     return mode === "share" ? data : data.value;
   }
 

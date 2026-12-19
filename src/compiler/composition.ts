@@ -13,6 +13,7 @@ import {
   typesOf,
 } from "../dialects/predicate.ts";
 import {
+  inheritIntegerBounds,
   isNumber,
   isRecord,
   isString,
@@ -22,6 +23,14 @@ import {
 import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import type { TranslationContext } from "./containers.ts";
 import { checkSchemaDepth, constraintTarget } from "./limits.ts";
+import {
+  checkPatternBounds,
+  checkSharedBounds,
+  predicateScope,
+  hasUncertainBounds,
+  int64Type,
+} from "./numbers.ts";
+import type { PatternScope } from "./numbers.ts";
 import type { TypeExpr } from "./types.ts";
 
 // Only references and allOf constrain the same value unconditionally.
@@ -90,24 +99,6 @@ export function hidden(node: NodeRef, graph: Graph, direction: Direction) {
   return false;
 }
 
-// A reference may supply the format while a sibling supplies the type.
-export function int64Type(layers: Iterable<{ schema: Raw }>) {
-  let integer = false;
-  let format = false;
-
-  for (const { schema } of layers) {
-    const { type } = schema;
-    integer ||= type === "integer" || strings(type).includes("integer");
-    format ||= schema["format"] === "int64";
-
-    if (integer && format) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
 export const usesInt64 = (graph: Graph, root: NodeRef) =>
   int64Type(conjuncts(graph, root));
 
@@ -150,6 +141,12 @@ export function containerHint(schema: Raw) {
     ? "array"
     : undefined;
 }
+
+export const hasUntypedContainer = (graph: Graph, schema: Raw) =>
+  schema["type"] === undefined &&
+  (graph.dialect.jsonSchema2020
+    ? containerHint(schema) !== undefined
+    : arrayPrefix(graph, schema).prefix === "items");
 
 export const remainingItems = Symbol("items");
 export const matchingProperties = Symbol("patternProperties");
@@ -257,6 +254,7 @@ function hasSiblings(graph: Graph, schema: Raw) {
       "dependentSchemas",
       "oneOf",
       "anyOf",
+      "not",
       "items",
       "additionalProperties",
     ].some((key) => schema[key] !== undefined) ||
@@ -274,10 +272,6 @@ function containerScope(
   graph: Graph,
   layers: Layer[]
 ): Composition["container"] {
-  if (!graph.dialect.jsonSchema2020) {
-    return undefined;
-  }
-
   let container: Composition["container"];
   let untyped = 0;
 
@@ -291,7 +285,7 @@ function containerScope(
       strings(type).some((name) => name === "object" || name === "array")
     ) {
       container = "mixed";
-    } else if (type === undefined && containerHint(schema) !== undefined) {
+    } else if (hasUntypedContainer(graph, schema)) {
       untyped += 1;
     }
   }
@@ -346,7 +340,7 @@ function groupProperties(
   properties: Map<string, NodeRef[]>
 ) {
   const extras: NodeRef[] = [];
-  const dynamic: NodeRef[] = [];
+  const dynamic: PatternScope[] = [];
   let dictionaries = 0;
 
   for (const { node, schema } of layers) {
@@ -360,11 +354,14 @@ function groupProperties(
       ? graph.child(node, keyword)
       : undefined;
 
-    dynamic.push(...patterns.map(({ child }) => child));
+    dynamic.push(...patterns);
 
     if (extra) {
-      const group = patterns.length ? dynamic : extras;
-      group.push(extra);
+      if (patterns.length) {
+        dynamic.push({ child: extra });
+      } else {
+        extras.push(extra);
+      }
     }
 
     if (extra || patterns.length > 0) {
@@ -536,13 +533,99 @@ function* childGroups(
   // Only catchalls without patterns are shared unconditionally. Other
   // overlaps depend on the key and must be resolved during validation.
   if (dynamic.length && dictionaries > 1) {
-    yield [matchingProperties, [...dynamic, ...extras]];
+    checkPatternBounds(graph, [
+      ...dynamic,
+      ...extras.map((child) => ({ child })),
+    ]);
+    yield [
+      matchingProperties,
+      [...dynamic.map(({ child }) => child), ...extras],
+    ];
   }
 
   yield [otherProperties, extras];
   const items = groupItems(graph, layers, prefix);
   yield* prefix.entries();
   yield [remainingItems, items];
+}
+
+function* predicateGroups(graph: Graph, layers: Layer[]) {
+  const properties = new Map<string, NodeRef[]>();
+  const contains: NodeRef[] = [];
+  let length = 0;
+
+  for (const { node, schema } of layers) {
+    for (const name of Object.keys(fields(graph.child(node, "properties")))) {
+      const declarations = properties.get(name) ?? [];
+
+      declarations.push(graph.child(node, "properties", name));
+      properties.set(name, declarations);
+    }
+
+    if (isRecord(schema["contains"])) {
+      contains.push(graph.child(node, "contains"));
+    }
+
+    length = Math.max(length, arrayPrefix(graph, schema).count);
+  }
+
+  const prefix = Array.from({ length }, (): NodeRef[] => []);
+
+  for (const [position, group] of childGroups(
+    graph,
+    layers,
+    properties,
+    prefix
+  )) {
+    if (isNumber(position) || position === remainingItems) {
+      group.push(...contains);
+    }
+
+    if (group.length > 1 && position !== matchingProperties) {
+      yield group;
+    }
+  }
+}
+
+function checkConditionalBounds(graph: Graph, roots: NodeRef[]) {
+  if (!hasUncertainBounds(graph, roots)) {
+    return;
+  }
+
+  const scope = predicateScope(graph);
+  const pending = [roots];
+  const visited = new Set<string>();
+
+  for (const nodes of pending) {
+    const layers = [
+      ...schemaLayers(scope.graph, nodes, "predicates", constraintTarget),
+    ];
+
+    const key = JSON.stringify(layers.map(({ node }) => node.id).toSorted());
+
+    if (visited.has(key)) {
+      continue;
+    }
+
+    visited.add(key);
+    scope.check(layers);
+
+    for (const group of predicateGroups(scope.graph, layers)) {
+      pending.push(group);
+    }
+  }
+}
+
+function intersectsPredicates(layers: Layer[]) {
+  return (
+    layers.some(
+      ({ schema }) => isRecord(schema["not"]) || isRecord(schema["contains"])
+    ) ||
+    layers.filter(
+      ({ schema }) =>
+        schema["anyOf"] !== undefined || schema["oneOf"] !== undefined
+    ).length > 1
+  );
 }
 
 const hasChoice = (schema: Raw) =>
@@ -818,11 +901,7 @@ export function sharedScope(
   let contextual = false;
   let dynamic = false;
 
-  function project(nodes: NodeRef[], depth = 0): Composition {
-    if (nodes[0]) {
-      checkSchemaDepth(nodes[0], depth);
-    }
-
+  function sharedLayers(nodes: NodeRef[]) {
     const layers = new Map<string, Layer>();
 
     for (const node of nodes) {
@@ -840,6 +919,16 @@ export function sharedScope(
     }
 
     includeRequiredBranches(graph, layers);
+
+    return layers;
+  }
+
+  function project(nodes: NodeRef[], depth = 0, at?: Position): Composition {
+    if (nodes[0]) {
+      checkSchemaDepth(nodes[0], depth);
+    }
+
+    const layers = sharedLayers(nodes);
     const key = JSON.stringify([...layers.keys()].toSorted());
     const known = scopes.get(key);
 
@@ -851,12 +940,17 @@ export function sharedScope(
       return known;
     }
 
-    const { rules, groups, deferred } = collect(
-      graph,
-      [...layers.values()],
-      direction,
-      nodes
-    );
+    const parts = [...layers.values()];
+
+    if (at !== matchingProperties) {
+      checkSharedBounds(graph, parts, nodes);
+
+      if (intersectsPredicates(parts)) {
+        checkConditionalBounds(graph, nodes);
+      }
+    }
+
+    const { rules, groups, deferred } = collect(graph, parts, direction, nodes);
 
     const result: Composition = {
       ...rules,
@@ -891,7 +985,7 @@ export function sharedScope(
         continue;
       }
 
-      const child = project(siblings, depth + 1);
+      const child = project(siblings, depth + 1, position);
       const links = parents.get(child) ?? [];
       links.push({ parent: result, position });
       parents.set(child, links);
@@ -966,6 +1060,7 @@ export function branchScope(
     Object.entries(schema).filter(([key]) => !excluded.has(key))
   );
 
+  inheritIntegerBounds(schema, own);
   const inherited = rules?.roots.filter((root) => root.id !== node.id) ?? [];
 
   if (keyword === "then" && isRecord(schema["if"])) {
@@ -1064,6 +1159,10 @@ export function composition(
     Array.isArray(schema["allOf"]) && !singleReference(graph, schema);
 
   if (!overlap && !branching && !grouped && !hasSiblings(graph, schema)) {
+    if (isRecord(schema["contains"]) || isRecord(schema["not"])) {
+      checkConditionalBounds(graph, [root]);
+    }
+
     return undefined;
   }
 

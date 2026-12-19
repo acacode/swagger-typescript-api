@@ -15,7 +15,7 @@ import {
   validateInput,
   wholeSearch,
 } from "./parameters.ts";
-import { bodyEncoding } from "./representations.ts";
+import { bodyEncoding, forbidsRequestBody } from "./representations.ts";
 import type { SelectedMedia } from "./request.ts";
 import {
   encodedBody,
@@ -54,7 +54,14 @@ import type {
   WireResult,
 } from "./types.ts";
 import type { EvaluatedBranches } from "./validation.ts";
-import { isRecord, isString, isTextScalar, jsonErrors } from "./validation.ts";
+import {
+  isRecord,
+  isString,
+  isTextScalar,
+  jsonErrors,
+  scalarText,
+  parseYaml,
+} from "./validation.ts";
 
 type BodyEncoder = (
   body: RequestInput["body"],
@@ -62,6 +69,7 @@ type BodyEncoder = (
 ) => Payload;
 
 export interface RuntimeCodecs {
+  parseYaml: (text: string) => Promise<WireField[1]>;
   wholeQuery: (parameter: WholeQuery, value: RequestInput["query"]) => string;
   sequenceRequest: BodyEncoder;
   orderedRequest: (
@@ -99,6 +107,7 @@ export interface RuntimeCodecs {
 }
 
 const codecs: Partial<RuntimeCodecs> = {
+  parseYaml,
   wholeQuery,
   sequenceRequest,
   orderedRequest,
@@ -151,7 +160,7 @@ function ordinaryBody(
     );
   }
 
-  if (encoding === "json") {
+  if (encoding === "json" || selected.media.yaml) {
     return { type, body: requestJson(body, validator, requestBodyLabel) };
   }
 
@@ -170,16 +179,20 @@ function ordinaryBody(
   }
 
   if (isTextScalar(body)) {
-    return { type, body: String(body) };
+    return { type, body: scalarText(body) };
   }
 
   throw new TypeError(`No request body representation for ${type}`);
 }
 
 function requestBody(
-  descriptor: OperationDescriptor["body"],
+  { method, body: descriptor }: OperationDescriptor,
   { body, contentType }: RequestInput
 ): Payload | null {
+  if (body !== undefined && forbidsRequestBody(method)) {
+    throw new TypeError(`Fetch forbids request bodies on ${method}.`);
+  }
+
   if (!descriptor || body === undefined) {
     if (descriptor?.required === true || contentType !== undefined) {
       throw new TypeError("Missing request body");
@@ -225,7 +238,12 @@ async function decodeBody(
   } else if (type === multipart) {
     return await codec(codecs.readMultipart)(response, media);
   } else {
-    return await decodeTextResponse(response, media, type);
+    return await decodeTextResponse(
+      response,
+      media,
+      type,
+      media.yaml ? codec(codecs.parseYaml) : undefined
+    );
   }
 
   return validatedBody(media, type, data);
@@ -374,7 +392,7 @@ export const request = async <Result extends WireResult>(
     search = wholeSearch(url);
   }
 
-  const payload = requestBody(operation.body, input);
+  const payload = requestBody(operation, input);
 
   const credentials = await authorizeRequest(
     config,

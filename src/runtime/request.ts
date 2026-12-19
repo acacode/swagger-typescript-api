@@ -4,6 +4,7 @@ import {
   commonPart,
   eventParser,
   isJsonMediaType,
+  isTextPart,
   jsonMedia,
   matchMedia,
   mediaParameters,
@@ -56,6 +57,7 @@ import {
   isTextScalar,
   jsonErrors,
   ownValue,
+  scalarText,
   sequenceBuffer,
 } from "./validation.ts";
 
@@ -235,7 +237,7 @@ export function wholeQuery(
       throw new TypeError(`Expected text for ${label}`);
     }
 
-    return encodeValue(String(value)) || "?";
+    return encodeValue(scalarText(value)) || "?";
   }
 
   if (!isRecord(value)) {
@@ -275,7 +277,7 @@ function unrestrictedKind(types: readonly string[]) {
     return "json";
   }
 
-  return mediaType(type).startsWith("text/") ? "string" : "binary";
+  return isTextPart(type) ? "string" : "binary";
 }
 
 function requestPart(
@@ -283,7 +285,34 @@ function requestPart(
   [name, value]: WireField,
   active: EvaluatedBranches | undefined
 ): Part | undefined {
-  let result = partFor(descriptor, name);
+  function select(form: MultipartDescriptor): Part | undefined {
+    const part = partFor(form, name);
+
+    if (part?.repeated === "optional") {
+      const { repeated: _, ...single } = part;
+
+      return Array.isArray(value) ? { ...single, repeated: true } : single;
+    }
+
+    if (part?.kind === "choice") {
+      if (isJsonObject(value)) {
+        return { ...part, kind: "json" };
+      }
+
+      if (isTextScalar(value)) {
+        return {
+          ...part,
+          kind: isNumber(value) || isBigInt(value) ? "number" : "boolean",
+        };
+      }
+
+      return { ...part, kind: "string" };
+    }
+
+    return part;
+  }
+
+  let result = select(descriptor);
 
   if (!descriptor.branches) {
     return result;
@@ -294,7 +323,7 @@ function requestPart(
       continue;
     }
 
-    const part = partFor(branch, name);
+    const part = select(branch);
 
     if (part) {
       result = commonPart(name, result, part);
@@ -505,8 +534,8 @@ function appendValue(
   const asBlob = type !== undefined && type !== plainText;
 
   const text = asBlob
-    ? scalarString(String(value))
-    : multipartText(String(value));
+    ? scalarString(scalarText(value))
+    : multipartText(scalarText(value));
 
   if (asBlob) {
     form.append(name, new Blob([text], { type }), "");
@@ -1117,11 +1146,7 @@ function checkedForm<T>(
 
     // Keep each field aligned with the part used to encode it, even
     // if normalisation selects another name or a different branch.
-    if (
-      form &&
-      fieldSet.selected &&
-      (form.branches || projection === fieldSet.normalised)
-    ) {
+    if (form && fieldSet.selected) {
       for (const [index, field] of projection.entries()) {
         const [name, value] = field;
         const source = fieldSet.projected[index]?.[0] ?? name;
@@ -1230,7 +1255,7 @@ function mimeValue(part: Part, value: WireField[1], label: string) {
     throw new TypeError(`Expected a text value for ${label}`);
   }
 
-  const body = scalarString(String(value));
+  const body = scalarString(scalarText(value));
 
   return {
     body,

@@ -8,7 +8,13 @@ import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import { typeProducts } from "./type-products.ts";
-import type { Enumeration, LiteralInt64, TypeExpr, TypeUse } from "./types.ts";
+import type {
+  ArrayTypeExpr,
+  Enumeration,
+  LiteralInt64,
+  TypeExpr,
+  TypeUse,
+} from "./types.ts";
 import {
   alternatives,
   annotation,
@@ -457,11 +463,129 @@ function objectType(expr: ObjectExpr, emit: (expr: TypeExpr) => ts.TypeNode) {
   return objectTypeNode(fields);
 }
 
+function itemRequirements(type: Exclude<TypeExpr, string>, lookup: Lookup) {
+  if (type.kind === "ref") {
+    const target = lookup(type.id);
+
+    return target === undefined ? [] : [target];
+  }
+
+  if (type.kind === "array") {
+    const required = type.prefix.slice(0, type.min);
+
+    if (type.min > type.prefix.length) {
+      required.push(type.item);
+    }
+
+    return required;
+  }
+
+  return type.kind === "anyOf" || type.kind === "oneOf" || type.kind === "union"
+    ? type.members
+    : [];
+}
+
+function projection(env: TypeEnvironment, direction: Direction) {
+  const names = env.identifiers[direction];
+
+  const lookup = (id: string) => {
+    const name = names.get(id);
+
+    return name === undefined ? undefined : env.types.get(name);
+  };
+
+  const impossible = new Map<TypeExpr, boolean>([["never", true]]);
+
+  const excluded = (item: TypeExpr) =>
+    impossible.get(typeProjection(item)) === true;
+
+  function impossibleItem(root: TypeExpr) {
+    const pending: { item: TypeExpr; children?: TypeExpr[] }[] = [
+      { item: root },
+    ];
+
+    for (let step = pending.pop(); step; step = pending.pop()) {
+      const type = typeProjection(step.item);
+
+      if (isString(type)) {
+        continue;
+      }
+
+      if (step.children) {
+        const required = type.kind === "array" || type.kind === "ref";
+
+        impossible.set(
+          type,
+          required
+            ? step.children.some(excluded)
+            : step.children.every(excluded)
+        );
+      } else if (!impossible.has(type)) {
+        impossible.set(type, false);
+        const children = itemRequirements(type, lookup);
+
+        if (children.length) {
+          pending.push({ item: type, children });
+
+          for (const item of children) {
+            pending.push({ item });
+          }
+        }
+      }
+    }
+
+    return excluded(root);
+  }
+
+  return { names, lookup, impossibleItem };
+}
+
+type Projection = ReturnType<typeof projection>;
+
+function arrayTypeNode(
+  expr: ArrayTypeExpr,
+  impossibleItem: Projection["impossibleItem"],
+  emit: (expr: TypeExpr) => ts.TypeNode,
+  repeated: (expr: TypeExpr) => ts.TypeNode
+) {
+  const end = expr.prefix.findIndex(impossibleItem);
+  let length = tupleLength(expr);
+  let rest = length !== expr.max;
+
+  if (end !== -1 || impossibleItem(expr.item)) {
+    length = end === -1 ? expr.prefix.length : end;
+    rest = false;
+
+    if (expr.min > length) {
+      return emit("never");
+    }
+  }
+
+  if (length === 0 && rest) {
+    return f.createArrayTypeNode(emit(expr.item));
+  }
+
+  const item = length - expr.prefix.length > 1 ? repeated : emit;
+
+  const items = Array.from({ length }, (_, index) => {
+    const prefix = expr.prefix[index];
+    const type = prefix === undefined ? item(expr.item) : emit(prefix);
+
+    return index < expr.min ? type : f.createOptionalTypeNode(type);
+  });
+
+  if (rest) {
+    items.push(f.createRestTypeNode(f.createArrayTypeNode(item(expr.item))));
+  }
+
+  return f.createTupleTypeNode(items);
+}
+
 function expressionType(
   expr: TypeExpr,
-  names: Map<string, string>,
+  { names, lookup, impossibleItem }: Projection,
   emit: (expr: TypeExpr) => ts.TypeNode,
-  lookup: Lookup
+  repeated: (expr: TypeExpr) => ts.TypeNode
 ): ts.TypeNode {
   if (isString(expr)) {
     return expr === "Blob"
@@ -506,25 +630,7 @@ function expressionType(
     }
 
     case "array": {
-      const length = tupleLength(expr);
-
-      if (length === 0 && expr.max !== 0) {
-        return f.createArrayTypeNode(emit(expr.item));
-      }
-
-      const items = Array.from({ length }, (_, index) => {
-        const type = emit(expr.prefix[index] ?? expr.item);
-
-        return index < expr.min ? type : f.createOptionalTypeNode(type);
-      });
-
-      if (length !== expr.max) {
-        items.push(
-          f.createRestTypeNode(f.createArrayTypeNode(emit(expr.item)))
-        );
-      }
-
-      return f.createTupleTypeNode(items);
+      return arrayTypeNode(expr, impossibleItem, emit, repeated);
     }
 
     case "object": {
@@ -539,20 +645,14 @@ function expressionType(
 }
 
 function typeEmitter(
-  direction: Direction,
-  env: TypeEnvironment,
-  node: NodeRef
+  context: Projection,
+  node: NodeRef,
+  bindItem: (type: ts.TypeNode, source: NodeRef) => ts.TypeReferenceNode
 ) {
   let remaining = 65_536;
-  const names = env.identifiers[direction];
+  const items = new Map<TypeExpr, ts.TypeReferenceNode>();
 
-  const lookup = (id: string) => {
-    const name = names.get(id);
-
-    return name === undefined ? undefined : env.types.get(name);
-  };
-
-  function emit(member: TypeExpr): ts.TypeNode {
+  function count() {
     remaining -= 1;
 
     if (remaining < 0) {
@@ -562,8 +662,33 @@ function typeEmitter(
         node.location
       );
     }
+  }
 
-    return expressionType(member, names, emit, lookup);
+  function emit(member: TypeExpr): ts.TypeNode {
+    count();
+
+    function repeated(item: TypeExpr): ts.TypeNode {
+      const type = typeProjection(item);
+
+      if (
+        isString(type) ||
+        !["object", "oneOf", "anyOf", "union"].includes(type.kind)
+      ) {
+        return emit(item);
+      }
+
+      count();
+      let reference = items.get(type);
+
+      if (!reference) {
+        reference = bindItem(emit(type), node);
+        items.set(type, reference);
+      }
+
+      return reference;
+    }
+
+    return expressionType(member, context, emit, repeated);
   }
 
   return emit;
@@ -635,8 +760,35 @@ const enumDeclarations = (
   ];
 };
 
-export function emitDeclarations(env: TypeEnvironment, options: Options) {
+export function emitDeclarations(
+  env: TypeEnvironment,
+  options: Options,
+  unique: (name: string) => string
+) {
   const products = typeProducts();
+
+  const projections = {
+    input: projection(env, "input"),
+    output: projection(env, "output"),
+  };
+
+  const tupleItems: ts.TypeAliasDeclaration[] = [];
+
+  function bindItem(type: ts.TypeNode, source: NodeRef) {
+    const name = unique("TupleItem");
+
+    const alias = f.createTypeAliasDeclaration(
+      undefined,
+      f.createIdentifier(name),
+      undefined,
+      type
+    );
+
+    products.register(alias, source);
+    tupleItems.push(alias);
+
+    return f.createTypeReferenceNode(name);
+  }
 
   const statements = env.models.flatMap((binding) => {
     const { identifier, declaration, direction, containers } = binding;
@@ -649,7 +801,11 @@ export function emitDeclarations(env: TypeEnvironment, options: Options) {
       return pair;
     }
 
-    const emit = typeEmitter(direction, env, declaration.node);
+    const emit = typeEmitter(
+      projections[direction],
+      declaration.node,
+      bindItem
+    );
 
     const aliases = containers.map(({ name, type }) =>
       f.createTypeAliasDeclaration(
@@ -679,16 +835,20 @@ export function emitDeclarations(env: TypeEnvironment, options: Options) {
     return declarations;
   });
 
-  products.checkDeclarations();
-
   function inline({ expr, direction, node }: TypeUse) {
-    const type = typeEmitter(direction, env, node)(expr);
+    const type = typeEmitter(projections[direction], node, bindItem)(expr);
     products.check(type, node);
 
     return type;
   }
 
-  return { statements, inline, simplify: products.simplify };
+  function simplify(declarations: ts.Statement[]) {
+    products.checkDeclarations();
+
+    return products.simplify([...tupleItems, ...declarations], unique);
+  }
+
+  return { statements, inline, simplify };
 }
 
 export const emitImports = (env: TypeEnvironment): ts.ImportDeclaration[] =>

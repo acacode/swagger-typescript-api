@@ -59,6 +59,12 @@ When multiple media types are declared, the client checks the exact media type f
 
 Within each match, the client prefers the declaration with the most matching parameters. For example, a response with `application/json; v=2; charset=utf-8` matches `application/json;v=2` before `application/json`. It cannot match `application/json;v=1`. JSON responses can omit a declared `charset=utf-8`.
 
+## Read YAML
+
+If the response declares [YAML](/requests#send-yaml) with a structured schema, run `npm install yaml@^2.9.1` in the application that imports the client. The client loads the parser when it reads a matching response. With a string schema or no schema, the client returns the original text.
+
+The client reads one YAML document and validates the decoded value. For example, `items: []` becomes `{ items: [] }` for an object schema. Duplicate keys, aliases, unknown tags and non-finite numbers produce an `invalid` body. The same [integer rules](/types#why-int64-uses-bigint) apply to JSON and YAML.
+
 ## Read URL-encoded responses
 
 In OpenAPI 3.2, declare an object schema for `application/x-www-form-urlencoded` to read fields from `body.data`. For example, with `tags` declared as an array of strings and `flag` as a boolean, `tags=red+fox&flag=true&tags=blue` gives `{ tags: ["red fox", "blue"], flag: true }`. An array with one value stays an array. Untyped values stay as strings. Without a schema, the client returns the original text.
