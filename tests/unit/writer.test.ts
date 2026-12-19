@@ -200,6 +200,8 @@ describe("generated files", () => {
   it("rechecks the parent directory before installing a new nested file", async () => {
     const directory = await temporaryDirectory();
     const other = await temporaryDirectory();
+    const api = join(other, "api");
+    await fs.mkdir(api);
     afterInstall(join(directory, "first.ts"), async () => {
       await fs.symlink(other, join(directory, "nested"), "dir");
     });
@@ -208,8 +210,32 @@ describe("generated files", () => {
       name: "WriteError",
       report: { written: ["first.ts"], removed: [] },
     });
-    await expect(fs.readdir(other)).resolves.toStrictEqual([]);
+    await expect(fs.readdir(api)).resolves.toStrictEqual([]);
   });
+
+  it.each([
+    ["I.ts", "ı.ts"],
+    ["nested/I.ts", "nested/ı.ts"],
+    ["I/index.ts", "ı/manual.ts"],
+    ["api/index.ts", "Api/manual.ts"],
+  ])(
+    "rejects a folded alias added before installing %s",
+    async (path, alias) => {
+      const directory = await temporaryDirectory();
+      const manual = join(directory, alias);
+      afterInstall(join(directory, "first.ts"), async () => {
+        await fs.mkdir(dirname(manual), { recursive: true });
+        await fs.writeFile(manual, "mine");
+      });
+
+      const files = output({ "first.ts": "ok", [path]: "new" });
+      await expect(Sta.write(files, { directory })).rejects.toMatchObject({
+        name: "WriteError",
+        report: { written: ["first.ts"], removed: [] },
+      });
+      await expect(fs.readFile(manual, "utf-8")).resolves.toBe("mine");
+    }
+  );
 
   it.each(["files", "pending"])(
     "rejects an ill-formed path in the manifest's %s before recovery",
@@ -279,6 +305,26 @@ describe("generated files", () => {
       );
     }
   );
+
+  it("rejects a second folded alias added during a case-only rename", async () => {
+    const directory = await temporaryDirectory();
+    const options = { directory, clean: true };
+    await Sta.write(output({ "I.ts": "old" }), options);
+    const manual = join(directory, "ı.ts");
+    afterInstall(join(directory, "first.ts"), async () => {
+      await fs.writeFile(manual, "mine", { flag: "wx" });
+    });
+
+    const next = output({ "first.ts": "ok", "i.ts": "new" });
+    await expect(Sta.write(next, options)).rejects.toMatchObject({
+      name: "WriteError",
+      report: { written: ["first.ts"], removed: [] },
+    });
+    await expect(fs.readFile(manual, "utf-8")).resolves.toBe("mine");
+    await expect(fs.readFile(join(directory, "I.ts"), "utf-8")).resolves.toBe(
+      "old"
+    );
+  });
 
   it("prunes the obsolete file and leaves a third, unowned path alone", async () => {
     const directory = await temporaryDirectory();
