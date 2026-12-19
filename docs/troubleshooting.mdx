@@ -77,7 +77,9 @@ Check required inputs and the selected `contentType`. For a validation error, in
 
 Expansion allows 512 nested steps and one million graph operations. Each schema projection shares a budget of 65,536 type expressions across its main type and any generated aliases. A separate limit allows 65,536 visits to schemas that apply to the same value.
 
-An intersection in a generated type can represent up to 65,536 combinations of alternatives. For example, 17 independent two-way choices in an `allOf` can produce 131,072 combinations. Include only the combinations your API supports. The estimate follows named unions. If nested intersections exceed the limit, the compiler counts each shared reference once before reporting an error. Choices in separate object properties have independent limits.
+An intersection in a generated type can represent up to 65,536 combinations of alternatives. For example, 17 independent two-way choices in an `allOf` can produce 131,072 combinations. Include only the combinations your API supports. Choices in separate object properties have independent limits.
+
+The compiler follows named unions when estimating the number of combinations. If the estimate exceeds the limit, it counts each shared term in nested intersections only once. It emits the reduced type if it fits and reports `SCHEMA_EXPANSION` only if the reduced count still exceeds 65,536.
 
 ## Validation reaches a limit
 
