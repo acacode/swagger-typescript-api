@@ -5,13 +5,12 @@ import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { assert, describe, expect, it, vi } from "vitest";
 
-import type { Success } from "../../src/index.ts";
 import type {
   ClientOptions,
   RequestInput,
   WireResult,
 } from "../../src/runtime/types.ts";
-import { consumerDiagnostics, writeClient } from "../consumer.ts";
+import { compileExample, writeClient } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 
 const info = { title: "Contract", version: "1" };
@@ -23,10 +22,8 @@ const text = gs.text({ alphabet: "ab09#&%+= ?@é水/", maxSize: 16 });
 type Operation = (input: RequestInput) => Promise<WireResult>;
 
 async function operations<Group extends string, Name extends string>(
-  result: Success
+  directory: string
 ) {
-  const directory = await writeClient(result);
-
   const { createClient } = await vi.importActual<{
     createClient: (
       options: ClientOptions
@@ -67,7 +64,11 @@ describe("Generated operation contracts", () => {
       source: { kind: "file", path: "tests/spec/binary-produces/schema.json" },
     });
 
-    const createClient = await operations<"reports", "getReportExport">(result);
+    const directory = await writeClient(result);
+
+    const createClient = await operations<"reports", "getReportExport">(
+      directory
+    );
 
     async function check(status: number, bytes: Uint8Array<ArrayBuffer>) {
       const headers = { "Content-Type": xlsx };
@@ -102,8 +103,8 @@ describe("Generated operation contracts", () => {
       await check(status, new Uint8Array([0, 255, 254, 1]));
     }
 
-    const issues = await consumerDiagnostics(
-      result,
+    await compileExample(
+      directory,
       `
         const reply = await api.createClient().reports.getReportExport({ query: { period: "2026" } });
         if (reply.match === "200" && reply.body.kind === "decoded") {
@@ -115,8 +116,6 @@ describe("Generated operation contracts", () => {
         }
       `
     );
-
-    expect(issues).toStrictEqual([]);
 
     await new Hegel(async (tc) => {
       const bytes = new Uint8Array(tc.draw(gs.binary({ maxSize: 256 })));
@@ -138,8 +137,9 @@ describe("Generated operation contracts", () => {
       source: doc({ openapi: "3.0.3", info, paths }),
     });
 
-    const issues = await consumerDiagnostics(
-      result,
+    const directory = await writeClient(result);
+    await compileExample(
+      directory,
       `
         const { submit, draft } = api.createClient().api;
         submit({ body: "send" });
@@ -151,9 +151,7 @@ describe("Generated operation contracts", () => {
       `
     );
 
-    expect(issues).toStrictEqual([]);
-
-    const createClient = await operations<"api", "submit" | "draft">(result);
+    const createClient = await operations<"api", "submit" | "draft">(directory);
 
     async function check(body: string, mode: string) {
       const sent: string[][] = [];
@@ -208,8 +206,9 @@ describe("Generated operation contracts", () => {
       source: doc({ openapi: "3.0.3", info, paths }),
     });
 
-    const issues = await consumerDiagnostics(
-      result,
+    const directory = await writeClient(result);
+    await compileExample(
+      directory,
       `
         const { find, same, deep } = api.createClient().api;
         find({ path: { "truck.id": "x" } });
@@ -221,10 +220,8 @@ describe("Generated operation contracts", () => {
       `
     );
 
-    expect(issues).toStrictEqual([]);
-
     const createClient = await operations<"api", "find" | "same" | "deep">(
-      result
+      directory
     );
 
     async function check(path: string, query: string) {

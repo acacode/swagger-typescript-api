@@ -9,7 +9,7 @@ import type * as z from "zod/mini";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
-import { consumerDiagnostics, writeClient } from "../consumer.ts";
+import { compileExample, writeClient } from "../consumer.ts";
 import { mark } from "../diagnostics.ts";
 import { pets } from "../support.ts";
 import { temporaryDirectory } from "../temporary.ts";
@@ -57,7 +57,7 @@ async function generate(array: Raw, baseUri?: string) {
     createClient: (options: ClientOptions) => { example: { echo: Echo } };
   }>(pathToFileURL(join(directory, "index.ts")).href);
 
-  return { ...api, result };
+  return { ...api, directory, diagnostics: result.diagnostics };
 }
 
 async function check(
@@ -113,7 +113,7 @@ async function check(
     );
   }
 
-  return await consumerDiagnostics(api.result, examples.join("\n"));
+  await compileExample(api.directory, examples.join("\n"));
 }
 
 describe("Swagger 2 positional items", () => {
@@ -124,7 +124,7 @@ describe("Swagger 2 positional items", () => {
       "Swagger 2 items[0] must reject [0]"
     );
 
-    const issues = await check(
+    await check(
       api,
       [[], ["a"], ["a", 0], ["a", false, null]],
       [[0], [false, "a"]],
@@ -136,11 +136,11 @@ describe("Swagger 2 positional items", () => {
       type Received = Assert<Equal<Data, [string?, ...unknown[]]>>;
     `
     );
-
-    expect(issues).toStrictEqual([]);
   });
 
   it("requires exactly two positions when both bounds are two", async () => {
+    expect.hasAssertions();
+
     const api = await generate({
       type: "array",
       items: [text, integer],
@@ -148,31 +148,20 @@ describe("Swagger 2 positional items", () => {
       maxItems: 2,
     });
 
-    const issues = await check(
-      api,
-      [["a", 1]],
-      [["a"], ["a", 1, true], [0, 1], ["a", false]]
-    );
-
-    expect(issues).toStrictEqual([]);
+    await check(api, [["a", 1]], [["a"], ["a", 1, true], [0, 1], ["a", false]]);
   });
 
   it("infers the array when the type is omitted", async () => {
+    expect.hasAssertions();
     const api = await generate({ items: [text, integer] });
 
-    const issues = await check(
-      api,
-      [[], ["a"], ["a", 1, false]],
-      [[0], ["a", "b"]]
-    );
-
-    expect(issues).toStrictEqual([]);
+    await check(api, [[], ["a"], ["a", 1, false]], [[0], ["a", "b"]]);
   });
 
   it("applies a single items schema to every element", async () => {
+    expect.hasAssertions();
     const api = await generate({ type: "array", items: text });
-    const issues = await check(api, [[], ["a", "b"]], [[0], ["a", 0]]);
-    expect(issues).toStrictEqual([]);
+    await check(api, [[], ["a", "b"]], [[0], ["a", 0]]);
   });
 
   it("resolves nested references through the original items pointers", async () => {
@@ -195,14 +184,14 @@ describe("Swagger 2 positional items", () => {
       pathToFileURL(join(directory, "api.json")).href
     );
 
-    expect(api.result.diagnostics).toMatchObject([
+    expect(api.diagnostics).toMatchObject([
       {
         code: "SCHEMA_APPROXIMATION",
         source: { uri: pathToFileURL(file).href, pointer: "/items/0" },
       },
     ]);
 
-    const issues = await check(
+    await check(
       api,
       [[["a", 1], 2]],
       [
@@ -210,8 +199,6 @@ describe("Swagger 2 positional items", () => {
         [["a"], false],
       ]
     );
-
-    expect(issues).toStrictEqual([]);
   });
 
   it("shares int64 across allOf only where the tuple overlaps an integer array", async () => {
@@ -225,16 +212,14 @@ describe("Swagger 2 positional items", () => {
 
     expect(api.AnotherArrayType1Schema.parse([1, 2])).toStrictEqual([1n, 2]);
 
-    const issues = await consumerDiagnostics(
-      api.result,
+    await compileExample(
+      api.directory,
       `
       const value: api.AnotherArrayType1 = [1n, 2];
       const wrong: api.AnotherArrayType1 = [/*TS2322*/1/*end*/, 2];
       const tail: api.AnotherArrayType1 = [1n, /*TS2322*/2n/*end*/];
     `
     );
-
-    expect(issues).toStrictEqual([]);
   });
 
   it(
@@ -303,8 +288,7 @@ describe("Swagger 2 positional items", () => {
           );
         }
 
-        const issues = await check(await generate(array), accepted, rejected);
-        expect(issues).toStrictEqual([]);
+        await check(await generate(array), accepted, rejected);
       })
         .settings({ testCases: 16, seed: 1879 })
         .databaseKey("sta.swagger-array-positions")
