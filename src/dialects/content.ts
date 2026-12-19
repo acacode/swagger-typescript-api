@@ -226,33 +226,7 @@ function supportsFileHint(type: string) {
   return mime.startsWith("image/") && !isJsonMediaType(mime);
 }
 
-type SharedMedia = Exclude<InputMedia, { kind: "urlEncodedRequest" }>;
-
-export const media = (
-  graph: Graph,
-  type: string,
-  schema: NodeRef
-): SharedMedia => {
-  if (isBinaryMediaType(type)) {
-    return { type, schema, kind: "binary" };
-  }
-
-  if (schema.value === undefined) {
-    return { type, kind: "value" };
-  }
-
-  if (mediaType(type) === multipart) {
-    return { type, schema, kind: "multipart" };
-  }
-
-  const binary = graph.dialect.jsonSchema2020
-    ? supportsFileHint(type) && matchesSchema(graph, schema, hasBinaryFormat)
-    : hasBinaryFormat(fields(follow(graph, schema, "schemas").node));
-
-  return { type, schema, kind: binary ? "binary" : "value" };
-};
-
-function* eventBranches(
+function* schemaBranches(
   graph: Graph,
   node: NodeRef,
   schema: Raw,
@@ -267,7 +241,7 @@ function* eventBranches(
   yield* conditionalBranches(graph, node, schema, conditions);
 }
 
-function jsonEvents(graph: Graph, root: NodeRef) {
+function hasNonStringSchema(graph: Graph, root: NodeRef) {
   if (!graph.dialect.jsonSchema2020) {
     return matchesSchema(graph, root, declaresJson);
   }
@@ -291,7 +265,7 @@ function jsonEvents(graph: Graph, root: NodeRef) {
         return true;
       }
 
-      for (const branch of eventBranches(graph, node, schema, conditions)) {
+      for (const branch of schemaBranches(graph, node, schema, conditions)) {
         queue.set(branch.id, branch);
       }
     }
@@ -299,6 +273,46 @@ function jsonEvents(graph: Graph, root: NodeRef) {
 
   return false;
 }
+
+type SharedMedia = Exclude<InputMedia, { kind: "urlEncodedRequest" }>;
+
+export const media = (
+  graph: Graph,
+  type: string,
+  schema: NodeRef
+): SharedMedia => {
+  if (isBinaryMediaType(type)) {
+    return { type, schema, kind: "binary" };
+  }
+
+  if (schema.value === undefined) {
+    return { type, kind: "value" };
+  }
+
+  const mime = mediaType(type);
+
+  if (mime === multipart) {
+    return { type, schema, kind: "multipart" };
+  }
+
+  const binary = graph.dialect.jsonSchema2020
+    ? supportsFileHint(type) && matchesSchema(graph, schema, hasBinaryFormat)
+    : hasBinaryFormat(fields(follow(graph, schema, "schemas").node));
+
+  if (binary) {
+    return { type, schema, kind: "binary" };
+  }
+
+  if (
+    (/^(?:application|text)\/(?:x-)?yaml$/u.test(mime) ||
+      mime.endsWith("+yaml")) &&
+    hasNonStringSchema(graph, schema)
+  ) {
+    return { type, schema, kind: "yaml" };
+  }
+
+  return { type, schema, kind: "value" };
+};
 
 const responseMedia = (graph: Graph, item: OutputMedia): OutputMedia => {
   if (
@@ -322,7 +336,7 @@ const responseMedia = (graph: Graph, item: OutputMedia): OutputMedia => {
     type,
     kind: "events",
     schema,
-    events: jsonEvents(graph, schema) ? "json" : "text",
+    events: hasNonStringSchema(graph, schema) ? "json" : "text",
   };
 };
 

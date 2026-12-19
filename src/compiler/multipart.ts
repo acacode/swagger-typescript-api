@@ -8,11 +8,17 @@ import {
 } from "../dialects/encoding.ts";
 import type { Part } from "../dialects/encoding.ts";
 import { swaggerStyle } from "../dialects/parameters.ts";
-import { arrayPositions, fields, schemaLayers } from "../dialects/positions.ts";
+import {
+  arrayPositions,
+  fields,
+  schemaLayers,
+  fallbackKeyword,
+} from "../dialects/positions.ts";
 import {
   constantMatch,
   evaluateSchema,
   possibleType,
+  typesOf,
 } from "../dialects/predicate.ts";
 import { isRecord, isString, list } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
@@ -24,12 +30,18 @@ import type {
   NodeRef,
   Raw,
 } from "../ir.ts";
-import { isJsonMediaType, matchingParts, mediaType } from "../runtime/media.ts";
+import {
+  isJsonMediaType,
+  isTextPart,
+  matchingParts,
+  mediaType,
+} from "../runtime/media.ts";
 import { validMultipartName } from "../runtime/request.ts";
 import type {
   MultipartDescriptor,
   MultipartSequence,
 } from "../runtime/types.ts";
+import { hasUntypedContainer, propertyPatterns } from "./composition.ts";
 import {
   fieldLayers,
   narrowTypes,
@@ -44,7 +56,7 @@ import { finite, literals } from "./literals.ts";
 
 interface FormWire {
   kind: "form" | "part";
-  binary: Set<string>;
+  binary: Map<string, "file" | "binary">;
   projected: Set<string>;
   children: Map<string, FormWire>;
   branches: Map<string, string>;
@@ -62,7 +74,7 @@ type MediaContext =
 function formWire(projected: Set<string>): FormWire {
   return {
     kind: "form",
-    binary: new Set(),
+    binary: new Map(),
     children: new Map(),
     branches: new Map(),
     inherited: [],
@@ -79,7 +91,9 @@ export function wireKey(wire: Wire) {
 }
 
 export function filePart(wire: Wire, node: NodeRef) {
-  return !isString(wire) && wire.kind === "part" && wire.binary.has(node.id);
+  return !isString(wire) && wire.kind === "part"
+    ? wire.binary.get(node.id)
+    : undefined;
 }
 
 export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
@@ -148,11 +162,14 @@ function fieldType(entries: FieldLayer[], json = false) {
   return type ?? (nullable ? "null" : undefined);
 }
 
-function checkTransfer(graph: Graph, items: Layer[]) {
+// RFC 2045 §6.2 defines binary as an identity transfer. RFC 7578 §4.7
+// discourages sending a Content-Transfer-Encoding header over HTTP.
+function checkTransfer(graph: Graph, items: Layer[], binary = false) {
   for (const { node, schema } of items) {
     if (
       graph.dialect.jsonSchema2020
-        ? schema["contentEncoding"] !== undefined
+        ? schema["contentEncoding"] !== undefined &&
+          !(binary && schema["contentEncoding"] === "binary")
         : schema["format"] === "byte"
     ) {
       invalid(
@@ -164,8 +181,237 @@ function checkTransfer(graph: Graph, items: Layer[]) {
 }
 
 const binaryString = (graph: Graph, parts: Layer[]) =>
-  !graph.dialect.jsonSchema2020 &&
-  parts.some(({ schema }) => schema["format"] === "binary");
+  parts.find(({ schema }) =>
+    graph.dialect.jsonSchema2020
+      ? schema["contentEncoding"] === "binary"
+      : schema["format"] === "binary"
+  );
+
+type PartStep = "items" | { index: number } | { name: string };
+
+function partNodes(graph: Graph, { node, schema }: Layer, step: PartStep) {
+  if (step === "items") {
+    return [graph.child(node, step)];
+  }
+
+  if ("index" in step) {
+    return [arrayPositions(graph, node, schema).at(step.index)];
+  }
+
+  const declared = graph.child(node, "properties", step.name);
+
+  const matches = propertyPatterns(graph, node).flatMap(({ pattern, child }) =>
+    pattern?.test(step.name) === true ? [child] : []
+  );
+
+  if (declared.value !== undefined) {
+    matches.push(declared);
+  }
+
+  return matches.length
+    ? matches
+    : [graph.child(node, fallbackKeyword(schema))];
+}
+
+// A binary annotation in one array alternative says nothing about its
+// siblings. Start at the field before descending into the item or position.
+function requiresBinary(
+  graph: Graph,
+  roots: NodeRef[],
+  [step, ...rest]: PartStep[]
+) {
+  const known = new Map<string, boolean>();
+
+  function required(root: NodeRef): boolean {
+    const cached = known.get(root.id);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    known.set(root.id, false);
+
+    const result = schemaLayers(graph, root, "unconditional").some((layer) => {
+      const { node, schema } = layer;
+
+      const binary =
+        step === undefined
+          ? schema["contentEncoding"] === "binary"
+          : requiresBinary(graph, partNodes(graph, layer, step), rest);
+
+      if (binary) {
+        return true;
+      }
+
+      for (const key of ["oneOf", "anyOf"]) {
+        const choices = list(schema[key]);
+
+        if (
+          choices.length > 1 &&
+          choices.every((_, i) => required(graph.child(node, key, i)))
+        ) {
+          return true;
+        }
+      }
+
+      return (
+        schema["if"] !== undefined &&
+        required(graph.child(node, "then")) &&
+        required(graph.child(node, "else"))
+      );
+    });
+
+    known.set(root.id, result);
+
+    return result;
+  }
+
+  return roots.some(required);
+}
+
+function* assertionLayers(graph: Graph, roots: NodeRef[], scalar = false) {
+  const assertions = scalar
+    ? ["enum", "const", "pattern", "minLength"]
+    : ["enum", "const"];
+
+  const pending: { root: NodeRef; guard?: string }[] = roots.map((root) => ({
+    root,
+  }));
+
+  const seen = new Set<string>();
+
+  for (const { root, guard } of pending) {
+    for (const layer of schemaLayers(graph, root, "declarations")) {
+      if (!seen.has(layer.node.id)) {
+        if (assertions.some((key) => layer.schema[key] !== undefined)) {
+          invalid(layer.node, "A binary part cannot enforce text constraints.");
+        }
+
+        seen.add(layer.node.id);
+        yield { ...layer, guard };
+
+        for (const key of ["if", "not"]) {
+          if (isRecord(layer.schema[key])) {
+            pending.push({
+              root: graph.child(layer.node, key),
+              guard: guard ?? layer.node.id,
+            });
+          }
+        }
+      }
+    }
+  }
+}
+
+function checkBinaryValue(
+  graph: Graph,
+  wire: FormWire,
+  root: NodeRef,
+  project: boolean
+) {
+  for (const { node, schema } of assertionLayers(graph, [root], true)) {
+    if (hasUntypedContainer(graph, schema)) {
+      invalid(
+        node,
+        "A binary part cannot enforce an untyped container predicate."
+      );
+    }
+
+    if (wire.binary.has(root.id) || !typesOf(schema).includes("string")) {
+      continue;
+    }
+
+    if (!project) {
+      invalid(
+        node,
+        "A shared string predicate cannot be projected to a binary part."
+      );
+    }
+
+    wire.binary.set(root.id, "binary");
+  }
+}
+
+function checkBinaryAssertions(
+  graph: Graph,
+  wire: FormWire,
+  roots: NodeRef[],
+  [step, ...rest]: PartStep[],
+  project = false
+) {
+  if (step === undefined) {
+    for (const root of roots) {
+      checkBinaryValue(graph, wire, root, project);
+    }
+
+    return;
+  }
+
+  const children = [];
+
+  for (const layer of assertionLayers(graph, roots)) {
+    const { node, schema } = layer;
+    wire.projected.add(node.id);
+    children.push(...partNodes(graph, layer, step));
+
+    if (step === "items" || "index" in step) {
+      children.push(
+        graph.child(node, "contains"),
+        graph.child(node, "unevaluatedItems")
+      );
+    }
+
+    if (step === "items") {
+      for (const i of list(schema["prefixItems"]).keys()) {
+        children.push(graph.child(node, "prefixItems", i));
+      }
+    }
+  }
+
+  checkBinaryAssertions(graph, wire, children, rest, project);
+}
+
+function checkBinaryTransfer(
+  graph: Graph,
+  source: NodeRef,
+  targets: { roots: NodeRef[]; steps: PartStep[] }[]
+) {
+  if (
+    !targets.some(({ roots, steps }) => requiresBinary(graph, roots, steps))
+  ) {
+    invalid(source, "A binary transfer must apply to every alternative.");
+  }
+}
+
+function binaryFields(
+  graph: Graph,
+  layers: Layer[],
+  roots: NodeRef[],
+  name?: string
+) {
+  if (name !== undefined) {
+    return { exact: true, matches: (key: string) => name === key };
+  }
+
+  const ids = new Set(roots.map(({ id }) => id));
+
+  // An unevaluated fallback may depend on the success of the predicate
+  // itself. It cannot determine a predicate's representation in advance.
+  const deferred = layers.some(
+    ({ node, schema }) =>
+      fallbackKeyword(schema) !== "unevaluatedProperties" &&
+      ids.has(graph.child(node, "unevaluatedProperties").id)
+  );
+
+  const matches = (key: string) =>
+    layers.some((layer) =>
+      partNodes(graph, layer, { name: key }).some(
+        ({ id, value }) => ids.has(id) || (deferred && value === undefined)
+      )
+    );
+
+  return { exact: !deferred, matches };
+}
 
 function partType(
   graph: Graph,
@@ -192,7 +438,7 @@ function representation(
     graph.dialect.jsonSchema2020 ||
     parts.some(({ types }) => types.includes("string"))
   ) {
-    checkTransfer(graph, parts);
+    checkTransfer(graph, parts, type === "string" || type === undefined);
   }
 
   switch (type) {
@@ -306,6 +552,40 @@ function partValues(graph: Graph, roots: NodeRef[], entries: FieldLayer[]) {
   }
 
   return { values: nodes, items, repeated: true };
+}
+
+// A request supplies a value before encoding. On a reply, one text part
+// cannot identify a scalar type or distinguish it from a singleton array.
+function requestChoice(
+  graph: Graph,
+  entries: FieldLayer[],
+  items: FieldLayer[],
+  repeated: boolean
+): Part | undefined {
+  const types = new Set(entries.flatMap((entry) => entry.types));
+  types.delete("null");
+
+  if (types.size < 2 || !types.values().every((type) => jsonTypes.has(type))) {
+    return undefined;
+  }
+
+  checkTransfer(graph, entries);
+
+  if (!repeated) {
+    return { kind: "choice" };
+  }
+
+  const type = fieldType(items);
+
+  const scalar = type === "string" || type === "number" || type === "boolean";
+
+  if (scalar && types.size === 2 && types.has(type)) {
+    checkTransfer(graph, items);
+
+    return { kind: type, repeated: "optional" };
+  }
+
+  return undefined;
 }
 
 function swaggerArray(graph: Graph, node: NodeRef, part: Part): Part {
@@ -544,8 +824,7 @@ function undeclaredPart(options: Encoding = null): Part {
   const { source, contentType } = options;
   const type = mediaType(contentType);
 
-  const kind =
-    isJsonMediaType(type) || type.startsWith("text/") ? "string" : "binary";
+  const kind = isJsonMediaType(type) || isTextPart(type) ? "string" : "binary";
 
   return encoded({ source, contentType }, { kind, unrestricted: true }, true);
 }
@@ -576,13 +855,18 @@ function encodedMatch(options: Encoding, source: Part): Part {
   }
 }
 
-function projectFiles(wire: FormWire, values: NodeRef[], layers: Layer[]) {
+function projectFiles(
+  wire: FormWire,
+  values: NodeRef[],
+  layers: Layer[],
+  typed: boolean
+) {
   for (const { node } of layers) {
     wire.projected.add(node.id);
   }
 
   for (const node of values) {
-    wire.binary.add(node.id);
+    wire.binary.set(node.id, typed ? "binary" : "file");
   }
 }
 
@@ -602,7 +886,11 @@ function* allWires(roots: Iterable<FormWire>) {
 // Keep projection identities independent of traversal order.
 function projectionKeys(wires: Map<Media, FormWire>, typed: Set<string>) {
   for (const wire of allWires(wires.values())) {
-    const files = [...wire.binary.intersection(typed)].toSorted();
+    const files = wire.binary
+      .keys()
+      .filter((id) => typed.has(id) || wire.binary.get(id) === "binary")
+      .toArray()
+      .toSorted();
 
     if (files.length || wire.inherited.length || wire.defaults) {
       wire.key = JSON.stringify([
@@ -792,20 +1080,135 @@ function compileNamedForm(
 
   const projected = new Set<string>();
 
-  const needsJson = (type: ReturnType<typeof fieldType>) =>
-    (type === "array" && !graph.dialect.form.byItem) || type === "null";
+  function encodeField(
+    part: Part,
+    type: ReturnType<typeof fieldType>,
+    source: NodeRef,
+    fieldsOfValue: FieldLayer[],
+    options: Encoding
+  ) {
+    if (graph.dialect.swagger && part.repeated === true) {
+      return request
+        ? swaggerArray(graph, fieldsOfValue[0]?.node ?? root, part)
+        : part;
+    }
+
+    const result = encoded(options, part, !request);
+
+    const needsJson =
+      (type === "array" && !graph.dialect.form.byItem) || type === "null";
+
+    if (request && needsJson && result.contentTypes === undefined) {
+      invalid(
+        source,
+        "Declare application/json for a null-only field or a nested array."
+      );
+    }
+
+    return result;
+  }
+
+  function checkBinaryField(
+    wire: FormWire,
+    local: Layer[],
+    roots: NodeRef[],
+    source: NodeRef,
+    repeated: boolean,
+    name?: string
+  ) {
+    const steps: PartStep[] = repeated ? ["items"] : [];
+
+    const target =
+      name !== undefined && local === declarations
+        ? { roots: [root], steps: [{ name }, ...steps] }
+        : { roots, steps };
+
+    checkBinaryTransfer(graph, source, [target]);
+    checkBinaryAssertions(graph, wire, roots, steps, true);
+
+    const own = new Set(local.map(({ node }) => node.id));
+
+    const descendants = new Set<string>();
+
+    for (const { node, parent } of declarations) {
+      if (
+        parent &&
+        !own.has(node.id) &&
+        (own.has(parent.id) || descendants.has(parent.id))
+      ) {
+        descendants.add(node.id);
+      }
+    }
+
+    const { exact, matches } = binaryFields(graph, local, roots, name);
+
+    for (const layer of assertionLayers(graph, [root])) {
+      const { node, guard } = layer;
+
+      if (guard === undefined && !descendants.has(node.id)) {
+        continue;
+      }
+
+      wire.projected.add(node.id);
+
+      const names = Object.keys(fields(graph.child(node, "properties"))).filter(
+        matches
+      );
+
+      const named = names.map((key) => graph.child(node, "properties", key));
+
+      const dynamic =
+        name === undefined
+          ? [
+              ...propertyPatterns(graph, node).map(({ child }) => child),
+              graph.child(node, "additionalProperties"),
+            ]
+          : partNodes(graph, layer, { name }).filter(
+              (child) => child.id !== named[0]?.id
+            );
+
+      if (
+        (name === undefined || !named.length) &&
+        layer.schema["additionalProperties"] === undefined
+      ) {
+        dynamic.push(graph.child(node, "unevaluatedProperties"));
+      }
+
+      // A predicate on one known field can use that field's Blob projection.
+      // A pattern or catch-all may also evaluate text fields.
+      const project = exact && guard !== undefined && own.has(guard);
+
+      const predicates = named.filter(
+        (child) => guard !== undefined || !requiresBinary(graph, [child], steps)
+      );
+
+      checkBinaryAssertions(graph, wire, predicates, steps, project);
+      checkBinaryAssertions(graph, wire, dynamic, steps);
+    }
+  }
 
   function field(
     wire: FormWire,
+    local: Layer[],
     roots: NodeRef[],
     options: Encoding = null,
-    inherited?: Part
+    inherited?: Part,
+    name?: string
   ): Part {
     const fieldsOfValue = fieldLayers(graph, roots);
 
     const { values, items, repeated } = partValues(graph, roots, fieldsOfValue);
 
-    // All branches must agree on repetition before choosing a part encoding.
+    if (scoped && !options && !inherited && roots.length === 1) {
+      const choice = requestChoice(graph, fieldsOfValue, items, repeated);
+
+      if (choice) {
+        requireTyped(wire, [...roots, ...values]);
+
+        return choice;
+      }
+    }
+
     if (repeated) {
       fieldType(fieldsOfValue);
       requireTyped(wire, roots);
@@ -827,7 +1230,10 @@ function compileNamedForm(
 
     const context = inheritedPart(type, repeated, inherited);
 
-    if (context) {
+    const transfer = binaryString(graph, items);
+
+    if (context && (!transfer || context.kind !== "binary")) {
+      checkTransfer(graph, items, context.kind === "binary");
       requireTyped(wire, values);
       rememberRole(wire, roots, context);
 
@@ -837,25 +1243,19 @@ function compileNamedForm(
     if (kind !== "binary") {
       requireTyped(wire, values);
     } else if (graph.dialect.jsonSchema2020) {
-      projectFiles(wire, values, [...declarations, ...fieldsOfValue, ...items]);
-    }
-
-    if (graph.dialect.swagger && repeated) {
-      return request
-        ? swaggerArray(graph, fieldsOfValue[0]?.node ?? root, part)
-        : part;
-    }
-
-    const result = encoded(options, part, !request);
-
-    if (request && needsJson(type) && result.contentTypes === undefined) {
-      invalid(
-        source,
-        "Declare application/json for a null-only field or a nested array."
+      projectFiles(
+        wire,
+        values,
+        [...declarations, ...fieldsOfValue, ...items],
+        transfer !== undefined
       );
+
+      if (transfer) {
+        checkBinaryField(wire, local, roots, transfer.node, repeated, name);
+      }
     }
 
-    return result;
+    return encodeField(part, type, source, fieldsOfValue, options);
   }
 
   const scoped = request && graph.dialect.jsonSchema2020;
@@ -877,6 +1277,7 @@ function compileNamedForm(
 
       return field(
         wire,
+        layers,
         nodes,
         undefined,
         defer ? { kind: "binary", deferred: true } : undefined
@@ -910,7 +1311,7 @@ function compileNamedForm(
       return [
         name,
         roots.length
-          ? field(wire, roots, options, context)
+          ? field(wire, layers, roots, options, context, name)
           : undeclaredPart(options),
       ] as const;
     });
@@ -1081,7 +1482,7 @@ function compileOrderedParts(
 
       if (child && child !== wire) {
         for (const nested of allWires([child])) {
-          files.push(...nested.binary);
+          files.push(...nested.binary.keys());
         }
       }
 
@@ -1102,6 +1503,24 @@ function compileOrderedParts(
   const unrestricted =
     media.itemSchema !== undefined &&
     constantMatch(graph, media.itemSchema) === true;
+
+  function checkPosition(index: number, source: NodeRef, name?: string) {
+    const steps = name === undefined ? [] : [{ name }];
+
+    const targets = [
+      {
+        roots: media.schema ? [media.schema] : [],
+        steps: [{ index }, ...steps],
+      },
+      { roots: media.itemSchema ? [media.itemSchema] : [], steps },
+    ];
+
+    checkBinaryTransfer(graph, source, targets);
+
+    for (const target of targets) {
+      checkBinaryAssertions(graph, wire, target.roots, target.steps);
+    }
+  }
 
   function position(index: number): Part {
     const values = positionSchemas(graph, layers, index);
@@ -1157,7 +1576,18 @@ function compileOrderedParts(
     }
 
     if (kind === "binary") {
-      projectFiles(wire, roots, [...layers, ...declarations, ...items]);
+      const transfer = binaryString(graph, items);
+
+      projectFiles(
+        wire,
+        roots,
+        [...layers, ...declarations, ...items],
+        transfer !== undefined
+      );
+
+      if (transfer) {
+        checkPosition(index, transfer.node, name);
+      }
     } else {
       requireTyped(wire, roots);
     }

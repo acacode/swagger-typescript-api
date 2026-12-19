@@ -18,6 +18,8 @@ npx sta generate -p ./openapi.yaml
 
 For [typed multipart responses](docs/responses.mdx#read-multipart-responses), also install `@remix-run/multipart-parser` in the client project.
 
+For [structured YAML responses](docs/responses.mdx#read-yaml), install `yaml@^2.9.1` in the client project.
+
 Import the client from `generated/index.ts`. Keep `.sta-manifest.json` with the generated files so the writer can detect manual edits.
 
 To reuse settings, export `defineConfig({ ... })` as the default in [`swagger-typescript-api.config.ts`](docs/cli.mdx#save-a-configuration) and run `npx sta generate`. Both `sta` and `swagger-typescript-api` accept the same options.

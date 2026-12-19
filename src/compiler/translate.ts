@@ -30,6 +30,7 @@ import {
   branchScope,
   composition,
   containerHint,
+  hasUntypedContainer,
   remainingItems,
   sharedScope,
 } from "./composition.ts";
@@ -715,7 +716,7 @@ export class TypeTranslator {
           withChecks("unknown", context, "number"),
           untypedArrayBounds(schema)
         );
-      } else if (graph.dialect.jsonSchema2020 && schema["type"] === undefined) {
+      } else if (hasUntypedContainer(graph, schema)) {
         // Object and array keywords do not apply to raw bytes.
         parts.push(
           context.wire === "file" ? "Blob" : untypedContainer(context)
@@ -851,16 +852,16 @@ export class TypeTranslator {
     checkSchemaDepth(node, depth);
     const schema = node.value;
 
-    if (wire === "raw" || filePart(wire, node)) {
-      // Only the outer body or part must be a Blob. A string in a
-      // condition or negated schema stays a string.
+    const fileWire = wire === "raw" ? "file" : filePart(wire, node);
+
+    if (fileWire) {
       return intersect([
         "Blob",
         this.translate(
           node,
           direction,
           hint,
-          "file",
+          fileWire,
           role,
           parent,
           inheritedRules,

@@ -47,6 +47,95 @@ const dependent = (x: Raw) => ({
 });
 
 describe("Encoded uploads", () => {
+  it.each(["3.1.2", "3.2.1"] as const)(
+    "sends binary identity parts without a transfer header in %s",
+    async (version) => {
+      const file = { type: "string", contentEncoding: "binary", maxLength: 2 };
+
+      const schema = {
+        type: "object",
+        required: ["file", "files"],
+        properties: {
+          file,
+          files: { type: "array", items: { allOf: [file] } },
+        },
+      };
+
+      const encoding = { files: { contentType: "image/*" } };
+      const content = { "multipart/form-data": { schema, encoding } };
+
+      const send = await transport(version, [
+        { requestBody: { required: true, content } },
+      ]);
+
+      const bytes = Uint8Array.of(0xff, 0);
+      const item = new File([bytes], "sample.png", { type: "image/png" });
+      const body = { file: new Blob([bytes]), files: [item, item] };
+      const { request } = await send(0, { body });
+      assert.isDefined(request);
+      const fields = await parts(request);
+      expect(
+        fields.map((part) => [
+          part.name,
+          part.filename,
+          part.headers["content-type"],
+          part.headers["content-transfer-encoding"],
+          part.bytes,
+        ])
+      ).toStrictEqual([
+        ["file", "blob", "application/octet-stream", undefined, bytes],
+        ["files", "sample.png", "image/png", undefined, bytes],
+        ["files", "sample.png", "image/png", undefined, bytes],
+      ]);
+
+      for (const value of ["text", new Blob(["abc"])]) {
+        await expect(
+          send(0, { body: { ...body, file: value } })
+        ).rejects.toThrow("Invalid request body");
+      }
+
+      await expect(
+        send(
+          0,
+          { body: { ...body, files: [new Blob([], { type: "text/plain" })] } },
+          "Expected a file of type image/* for files"
+        )
+      ).resolves.toStrictEqual({ hooks: "" });
+    }
+  );
+
+  it("keeps a binary transfer local to multipart uses of a shared string", async () => {
+    const schema = {
+      type: "object",
+      required: ["data"],
+      properties: { data: { $ref: "#/components/schemas/Data" } },
+    };
+
+    const source = doc({
+      openapi: "3.1.0",
+      components: {
+        schemas: { Data: { type: "string", contentEncoding: "binary" } },
+      },
+      paths: {
+        "/files": upload("submit", {
+          "application/json": { schema },
+          "multipart/form-data": { schema },
+        }),
+      },
+    });
+
+    await expect(
+      consumerDiagnostics(
+        await pets({ source }),
+        `
+          const json: api.SubmitInput = {contentType: "application/json", body: {data: "text"}};
+          const file: api.SubmitInput = {contentType: "multipart/form-data", body: {data: new Blob()}};
+          const /*TS2322*/bad/*end*/: api.SubmitInput = {contentType: "multipart/form-data", body: {data: "text"}};
+        `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
   it.each(["text/plain", "application/vnd.parts+json"])(
     "encodes unrestricted %s fields independently of inactive declarations",
     async (type) => {

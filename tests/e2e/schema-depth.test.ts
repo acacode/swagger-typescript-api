@@ -409,6 +409,158 @@ describe("schema depth", () => {
     });
   });
 
+  it.each(["anyOf", "oneOf"])(
+    "preserves repeated %s choices in bounded tuples",
+    async (keyword) => {
+      const filter = {
+        type: "object",
+        required: ["id", "values"],
+        properties: {
+          id: { type: "string", readOnly: true },
+          values: {
+            type: "array",
+            minItems: 1,
+            maxItems: 100,
+            items: { type: "integer", format: "int64" },
+          },
+        },
+      };
+
+      const choice = { [keyword]: [filter, { type: "boolean" }] };
+
+      const Search = nested(2, choice, (items) => ({
+        type: "array",
+        minItems: 1,
+        maxItems: 32,
+        items,
+      }));
+
+      const result = await pets({ source: sourceOf({ Search }) });
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+          const input: api.SearchInput = [[true, { values: [1n] }]];
+          const output: api.Search = [[{ id: "one", values: [1n] }]];
+          type Length = Assert<Equal<Extract<api.Search["length"], 0 | 1 | 32 | 33>, 1 | 32>>;
+          type Missing = Assert<Equal<[[{ values: [1n] }]] extends api.Search ? true : false, false>>;
+          type Wrong = Assert<Equal<[[{ values: [string] }]] extends api.SearchInput ? true : false, false>>;
+        `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+      const directory = await temporaryClientDirectory();
+      await Sta.write(result, { directory });
+      await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+          import { SearchSchema, SearchInputSchema } from "./index.ts";
+          const input = [[true, { values: [1] }]];
+          assert.deepEqual(SearchInputSchema.parse(input), [[true, { values: [1n] }]]);
+          assert.equal(SearchSchema.safeParse(input).success, false);
+          const output = [[{ id: "one", values: [1n] }]];
+          assert.deepEqual(SearchSchema.parse(output), output);
+          assert.equal(SearchSchema.safeParse([Array(33).fill(true)]).success, false);
+          assert.equal(SearchInputSchema.safeParse([[{ values: [] }]]).success, false);
+        `
+      );
+    }
+  );
+
+  it("shares nested record types across bounded tuple positions", async () => {
+    const Config = nested(3, { type: "string" }, (items) => ({
+      type: "array",
+      maxItems: 50,
+      items: {
+        type: "object",
+        required: ["values"],
+        properties: { values: items },
+      },
+    }));
+
+    const result = await pets({ source: sourceOf({ Config }) });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+        const config: api.Config = [{ values: [{ values: [{ values: "test" }] }] }];
+        type Wrong = Assert<Equal<[{ values: [false] }] extends api.Config ? true : false, false>>;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it.each(["object", "anyOf", "oneOf"])(
+    "keeps component names and removes impossible %s tuple tails",
+    async (keyword) => {
+      const item = {
+        type: "object",
+        properties: { count: { type: "number" } },
+      };
+
+      const impossible =
+        keyword === "object"
+          ? { ...item, not: {} }
+          : { [keyword]: [false, false] };
+
+      const rows = { type: "array", maxItems: 2, items: impossible };
+
+      const result = await pets({
+        source: sourceOf({
+          Rows: { ...rows, items: item },
+          Allowed: {
+            ...rows,
+            items: { [keyword === "oneOf" ? "oneOf" : "anyOf"]: [false, item] },
+          },
+          RowsItem: { type: "string" },
+          TupleItem: { type: "boolean" },
+          Empty: rows,
+          Impossible: { ...rows, minItems: 1 },
+          Prefix: {
+            ...rows,
+            prefixItems: [{ type: "string" }],
+            minItems: 1,
+            maxItems: 3,
+          },
+          Closed: {
+            type: "array",
+            minItems: 1,
+            prefixItems: [{ type: "string" }, impossible],
+          },
+          Nested: { ...rows, items: { anyOf: [false, impossible] } },
+          Excluded: impossible,
+          Referenced: { ...rows, items: ref("Excluded") },
+          Outer: { ...rows, items: { ...rows, minItems: 1 } },
+          RequiredOuter: { ...rows, minItems: 1, items: ref("Impossible") },
+          OptionalInner: { ...rows, items: rows },
+        }),
+      });
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+          const row: api.RowsItem = "one";
+          const value: api.TupleItem = true;
+          const rows: api.Rows = [{ count: 1 }];
+          const allowed: api.Allowed = [{ count: 1 }];
+          type Empty = Assert<Equal<api.Empty, []>>;
+          type Impossible = Assert<Equal<api.Impossible, never>>;
+          type Prefix = Assert<Equal<api.Prefix, [string]>>;
+          type Closed = Assert<Equal<api.Closed, [string]>>;
+          type Nested = Assert<Equal<api.Nested, []>>;
+          type Referenced = Assert<Equal<api.Referenced, []>>;
+          type Outer = Assert<Equal<api.Outer, []>>;
+          type RequiredOuter = Assert<Equal<api.RequiredOuter, never>>;
+          const optionalInner: api.OptionalInner = [[], []];
+        `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
   it("counts both container aliases towards the schema projection limit", async () => {
     // Each tuple tree takes 1 + 32 + 32² + 32³ expressions.
     const tree = nested(3, { type: "integer" }, (items) => ({

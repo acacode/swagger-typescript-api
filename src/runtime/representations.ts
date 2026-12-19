@@ -1,6 +1,10 @@
 import { isJsonMediaType, mediaType, multipart } from "./media.ts";
 import type { ParameterDescriptor } from "./types.ts";
 
+export function forbidsRequestBody(method: string) {
+  return method === "GET" || method === "HEAD";
+}
+
 // Sequences, ordered multipart and binary responses select their codecs
 // separately. These are the ordinary body encodings after media matching.
 export function bodyEncoding(type: string) {

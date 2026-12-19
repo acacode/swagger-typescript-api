@@ -69,7 +69,7 @@ export type FormEncodings = Readonly<
 
 type PartContent =
   | {
-      kind: "string" | "number" | "boolean" | "json" | "binary";
+      kind: "string" | "number" | "boolean" | "json" | "binary" | "choice";
       nested?: never;
     }
   | { kind: "multipart"; nested: MultipartDescriptor | MultipartSequence };
@@ -84,7 +84,7 @@ export type Part = Readonly<
     deferred?: boolean;
     unsupported?: boolean;
     unrestricted?: boolean;
-    repeated?: boolean;
+    repeated?: boolean | "optional";
     itemStyle?: ParameterStyle;
     prefixKinds?: readonly ("json" | "string")[];
     contentTypes?: readonly string[];
@@ -162,6 +162,7 @@ export type RequestMedia<Validator> = {
   binary?: never;
 } & ExclusiveFields<
   | { urlEncoded?: FormEncodings }
+  | { yaml: true }
   | { sequence: SequenceFormat; itemValidator?: Validator }
   | (MultipartValidation<Validator> & {
       form: MultipartDescriptor & { parse?: never };
@@ -178,6 +179,7 @@ export type ResponseContent<Validator, Parser> = {
 } & ExclusiveFields<
   | ({ validator?: Validator } & (
       | { binary?: true }
+      | { yaml: true }
       | { events: "text" | "json" }
       | { urlEncoded: MultipartDescriptor }
       | { form: MultipartDescriptor & MultipartReader<Parser, Validator> }

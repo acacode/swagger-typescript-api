@@ -8,7 +8,7 @@ import type {
 import { captureAccess, isAborted, options } from "./api/options.ts";
 import { checkFiles } from "./api/paths.ts";
 import { extendFiles, transformOperations } from "./api/plugins.ts";
-import { checkFetchMethod } from "./dialects/methods.ts";
+import { fetchOperation } from "./dialects/methods.ts";
 import { formatFiles } from "./emit/format.ts";
 import { emit } from "./emit/index.ts";
 import { readApi } from "./input/index.ts";
@@ -67,9 +67,9 @@ export async function generate(
     signal?.throwIfAborted();
 
     if (config.client) {
-      for (const operation of model.operations) {
-        checkFetchMethod(operation);
-      }
+      model.operations = model.operations.map((operation) =>
+        fetchOperation(operation, report)
+      );
     }
 
     model.operations.sort((a, b) => {

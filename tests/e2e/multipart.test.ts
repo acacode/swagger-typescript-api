@@ -11,7 +11,12 @@ import { runExample } from "./process.ts";
 
 const mediaType = "multipart/form-data";
 const text = { type: "string" };
+const encodedFile = { ...text, contentEncoding: "binary" };
 const numbers = { type: "array", items: { type: "integer" } };
+
+const branch = (key: "then" | "else", value: Raw | boolean) => ({
+  [key]: value,
+});
 
 const metadata = {
   type: "object",
@@ -19,7 +24,7 @@ const metadata = {
   properties: { id: { type: "integer", format: "int64" } },
 };
 
-function field(value: Raw): Raw {
+function field(value: Raw) {
   return { schema: { type: "object", properties: { v: value } } };
 }
 
@@ -894,6 +899,371 @@ describe("OpenAPI multipart representations", () => {
       );
     }
   );
+
+  it.each(["3.1.2", "3.2.1"] as const)(
+    "uses text or JSON for the selected named request value in %s",
+    async (version) => {
+      const config = {
+        type: "object",
+        required: ["mode"],
+        properties: { mode: { type: "string", const: "voice" } },
+      };
+
+      const schema = {
+        type: "object",
+        required: ["strategy", "id"],
+        properties: {
+          strategy: {
+            anyOf: [
+              { anyOf: [{ type: "string", const: "auto" }, config] },
+              { type: "null" },
+            ],
+          },
+          id: { oneOf: [{ type: "integer" }, text] },
+        },
+      };
+
+      const send = await transport(version, [requestBody({ schema })]);
+
+      const observe = async (
+        strategy: string | { mode: string },
+        id: string | number
+      ) => {
+        const { request } = await send(0, { body: { strategy, id } });
+        assert.isDefined(request);
+
+        const fields = await parts(request);
+
+        return fields.map((part) => [
+          part.name,
+          part.headers["content-type"],
+          part.text,
+        ]);
+      };
+
+      await expect(observe("auto", 42)).resolves.toStrictEqual([
+        ["strategy", undefined, "auto"],
+        ["id", undefined, "42"],
+      ]);
+      const voice = { mode: "voice" };
+      await expect(observe(voice, "0042")).resolves.toStrictEqual([
+        ["strategy", "application/json", '{"mode":"voice"}'],
+        ["id", undefined, "0042"],
+      ]);
+      await expect(observe({ mode: "other" }, 42)).rejects.toThrow(
+        "Invalid request body"
+      );
+      const changed = { ...voice, toJSON: () => "auto" };
+      await expect(
+        send(
+          0,
+          { body: { strategy: changed, id: 42 } },
+          "Multipart representation changed for strategy"
+        )
+      ).resolves.toStrictEqual({ hooks: "" });
+    }
+  );
+
+  it.each(["3.1.2", "3.2.1"] as const)(
+    "repeats only the array alternative of a named request field in %s",
+    async (version) => {
+      const ids = { type: "array", items: text, maxItems: 2 };
+
+      const choices = { oneOf: [text, ids, { type: "null" }] };
+
+      const fields = [
+        field(choices),
+        field({ anyOf: [ids, text] }),
+        {
+          schema: {
+            type: "object",
+            properties: { v: choices },
+            anyOf: [{ properties: { v: text } }, { properties: { v: ids } }],
+          },
+        },
+      ];
+
+      const send = await transport(
+        version,
+        fields.map((entry) => requestBody(entry))
+      );
+
+      for (const index of fields.keys()) {
+        for (const v of ["x", ["x"], ["x", "y"]]) {
+          const { request } = await send(index, { body: { v } });
+          assert.isDefined(request);
+          const form = await request.formData();
+          expect(form.getAll("v")).toStrictEqual([v].flat());
+        }
+
+        await expect(
+          send(
+            index,
+            { body: { v: [] } },
+            "Expected at least one multipart value for v"
+          )
+        ).resolves.toStrictEqual({ hooks: "" });
+        await expect(
+          send(index, { body: { v: ["a", "b", "c"] } })
+        ).rejects.toThrow("Invalid request body");
+      }
+
+      const result = await pets({
+        source: operation(field(choices), undefined, version),
+      });
+
+      await expect(
+        consumerDiagnostics(
+          result,
+          `
+        const single: api.SubmitInput = {body: {v: "x"}};
+        const repeated: api.SubmitInput = {body: {v: ["x", "y"]}};
+        const empty: api.SubmitInput = {body: {/*TS2322*/v/*end*/: []}};
+        const invalid: api.SubmitInput = {body: {/*TS2322*/v/*end*/: null}};
+      `
+        )
+      ).resolves.toStrictEqual([]);
+    }
+  );
+
+  it("preserves UTF-8 SDP as a standalone body and a named text part", async () => {
+    const contentType = "application/sdp";
+
+    const content = {
+      [contentType]: { schema: text },
+      [mediaType]: { ...field(text), encoding: { v: { contentType } } },
+    };
+
+    const send = await transport("3.1.2", [{ requestBody: { content } }]);
+    const sdp = "v=0\r\ns=会議\r\n";
+    const plain = await send(0, { contentType, body: sdp });
+    expect(plain.request?.headers.get("content-type")).toBe(contentType);
+    await expect(plain.request?.text()).resolves.toBe(sdp);
+
+    const { request } = await send(0, {
+      contentType: mediaType,
+      body: { v: sdp },
+    });
+
+    assert.isDefined(request);
+    const [part] = await parts(request);
+    expect(part?.headers["content-type"]).toBe(contentType);
+    expect(part?.text).toBe(sdp);
+  });
+
+  it.each([
+    { type: "string", contentEncoding: "quoted-printable" },
+    { type: "string", contentEncoding: "unknown" },
+    { ...encodedFile, pattern: "^text" },
+    { ...encodedFile, enum: ["text"] },
+    { ...encodedFile, minLength: 1 },
+    { ...encodedFile, not: { const: "x" } },
+    { ...encodedFile, if: { const: "x" }, ...branch("then", false) },
+    {
+      ...encodedFile,
+      $defs: { forbidden: { $anchor: "Forbidden", pattern: "^x$" } },
+      not: { $ref: "#Forbidden" },
+    },
+    { type: "array", items: encodedFile, not: { items: { const: "x" } } },
+    {
+      type: "array",
+      items: encodedFile,
+      not: { prefixItems: [{ const: "x" }] },
+    },
+    { anyOf: [text, encodedFile] },
+    {
+      oneOf: [
+        { type: "array", items: encodedFile, maxItems: 1 },
+        { type: "array", items: text, minItems: 2 },
+      ],
+    },
+    {
+      type: "array",
+      items: text,
+      $defs: { files: { $anchor: "Files", items: encodedFile } },
+      if: { maxItems: 1 },
+      ...branch("then", { $ref: "#Files" }),
+    },
+  ] satisfies Raw[])(
+    "rejects an unsupported binary declaration %j",
+    async (v) => {
+      await expect(
+        Sta.generate({ source: operation(field(v)) })
+      ).resolves.toMatchObject({
+        ok: false,
+        diagnostics: [{ code: "INPUT_MULTIPART" }],
+      });
+    }
+  );
+
+  const namedFile = { properties: { v: encodedFile } };
+  const literal = { properties: { v: { const: "x" } } };
+
+  it.each([
+    [namedFile, literal],
+    [namedFile, { patternProperties: { "^v$": { const: "x" } } }],
+    [namedFile, { additionalProperties: { const: "x" } }],
+    [{ patternProperties: { "^v$": encodedFile } }, literal],
+    [{ additionalProperties: encodedFile }, literal],
+    [{ unevaluatedProperties: encodedFile }, literal],
+    [
+      {
+        properties: { note: text },
+        additionalProperties: { contentEncoding: "binary", maxLength: 4 },
+      },
+      literal,
+    ],
+    [namedFile, { additionalProperties: { ...text, maxLength: 2 } }],
+    [namedFile, { properties: { v: { items: text } } }],
+  ] satisfies [Raw, Raw][])(
+    "rejects a text predicate on a binary part in %j guarded by %j",
+    async (fields, guard) => {
+      const schema = {
+        type: "object",
+        ...fields,
+        if: guard,
+        ...branch("then", false),
+      };
+
+      await expect(
+        Sta.generate({ source: operation({ schema }) })
+      ).resolves.toMatchObject({
+        ok: false,
+        diagnostics: [{ code: "INPUT_MULTIPART" }],
+      });
+    }
+  );
+
+  it.each(["3.1.2", "3.2.1"] as const)(
+    "checks byte lengths in predicates on binary parts in %s",
+    async (version) => {
+      const limit = { ...text, maxLength: 2 };
+
+      const guard = {
+        if: { properties: { v: limit } },
+        ...branch("then", false),
+      };
+
+      const files = { type: "array", items: encodedFile };
+
+      const forms = [
+        { ...namedFile, ...guard },
+        {
+          patternProperties: { "^v$": encodedFile },
+          additionalProperties: text,
+          ...guard,
+        },
+        { additionalProperties: encodedFile, ...guard },
+        { ...namedFile, not: { properties: { v: { maxLength: 2 } } } },
+      ];
+
+      const send = await transport(version, [
+        ...forms.map((fields) =>
+          requestBody({ schema: { type: "object", ...fields } })
+        ),
+        requestBody(
+          field({ ...files, if: { items: limit }, ...branch("then", false) })
+        ),
+      ]);
+
+      const short = new Blob(["é"]);
+      const long = new Blob(["éx"]);
+
+      for (let i = 0; i <= forms.length; i += 1) {
+        const body = (value: Blob) => ({
+          v: i === forms.length ? [value] : value,
+        });
+
+        await expect(send(i, { body: body(short) })).rejects.toThrow(
+          "Invalid request body"
+        );
+        const { request } = await send(i, { body: body(long) });
+        const form = await request?.formData();
+        const part = form?.get("v");
+        assert.instanceOf(part, Blob);
+        await expect(part.text()).resolves.toBe("éx");
+      }
+    }
+  );
+
+  it("rejects untagged replies with incompatible binary projections", async () => {
+    const schema = {
+      type: "object",
+      oneOf: [field(encodedFile).schema, field(text).schema],
+    };
+
+    const source = operation(field(text), { schema }, "3.2.1");
+
+    await expect(Sta.generate({ source })).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [{ code: "INPUT_MULTIPART" }],
+    });
+  });
+
+  it("rejects ordered form positions that alternate between text and files", async () => {
+    const schema = {
+      oneOf: [
+        { type: "array", items: field(encodedFile).schema, maxItems: 1 },
+        { type: "array", items: field(text).schema, minItems: 2 },
+      ],
+    };
+
+    const source = operation({ schema }, undefined, "3.2.1");
+
+    await expect(Sta.generate({ source })).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [{ code: "INPUT_MULTIPART" }],
+    });
+  });
+
+  it("keeps the text predicate on a separate form branch", async () => {
+    const schema = {
+      type: "object",
+      properties: { flag: { type: "boolean" } },
+      if: { required: ["flag"] },
+      ...branch("then", { properties: { v: encodedFile } }),
+      else: { properties: { v: { ...text, const: "ok" } } },
+    };
+
+    const send = await transport("3.1.2", [requestBody({ schema })]);
+    const file = new Blob(["é"]);
+    const textResult = await send(0, { body: { v: "ok" } });
+    const fileResult = await send(0, { body: { flag: true, v: file } });
+    const textForm = await textResult.request?.formData();
+    const fileForm = await fileResult.request?.formData();
+    expect(textForm?.get("v")).toBe("ok");
+    expect(fileForm?.get("v")).toBeInstanceOf(Blob);
+  });
+
+  it("keeps byte limits when every array alternative uses files", async () => {
+    const files = { type: "array", items: { ...encodedFile, maxLength: 2 } };
+
+    const v = {
+      oneOf: [
+        { ...files, maxItems: 1 },
+        { ...files, minItems: 2 },
+      ],
+    };
+
+    const send = await transport("3.1.2", [requestBody(field(v))]);
+    const file = new Blob(["é"]);
+
+    for (const values of [[file], [file, file]]) {
+      const { request } = await send(0, { body: { v: values } });
+      assert.isDefined(request);
+      const form = await request.formData();
+      expect(form.getAll("v")).toHaveLength(values.length);
+
+      for (const value of form.getAll("v")) {
+        assert.instanceOf(value, Blob);
+        await expect(value.text()).resolves.toBe("é");
+      }
+    }
+
+    await expect(
+      send(0, { body: { v: [file, new Blob(["éx"])] } })
+    ).rejects.toThrow("Invalid request body");
+  });
 
   it("uses explicit JSON for a null-only part", async () => {
     const source = operation({

@@ -50,6 +50,7 @@ export type StringRule =
 export interface NumberRule {
   kind: "gt" | "gte" | "lt" | "lte" | "multipleOf";
   value: number;
+  exact?: string;
 }
 
 export type Constraint =

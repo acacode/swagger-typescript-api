@@ -1,7 +1,7 @@
 import { fields } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, NodeRef, Raw } from "../ir.ts";
-import { isString, list } from "./values.ts";
+import { inheritIntegerBounds, isString, list } from "./values.ts";
 
 type Anchors = ReadonlyMap<string, NodeRef>;
 
@@ -113,6 +113,7 @@ export function dynamicGraph(
       owners.set(branch, node);
       const { $dynamicRef: _, ...siblings } = schema;
       value = { ...siblings, allOf: [...list(schema["allOf"]), branch] };
+      inheritIntegerBounds(schema, value);
     }
 
     if (anchors.size) {

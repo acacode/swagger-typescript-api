@@ -3,31 +3,11 @@ import * as z from "zod/mini";
 import { schemaLayers } from "../dialects/positions.ts";
 import { isNumber, isString } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
-import { GenerationError } from "../ir.ts";
 import { multipleOf } from "../runtime/validation.ts";
-import { propertyPatterns, unicodePattern, usesInt64 } from "./composition.ts";
+import { propertyPatterns, unicodePattern } from "./composition.ts";
 import type { TranslationContext } from "./containers.ts";
-import type { Constraint, TypeExpr, NumberRule, StringRule } from "./types.ts";
-
-function numericChecks(schema: Raw): NumberRule[] {
-  const checks: NumberRule[] = [];
-
-  for (const [key, kind] of [
-    ["minimum", schema["exclusiveMinimum"] === true ? "gt" : "gte"],
-    ["maximum", schema["exclusiveMaximum"] === true ? "lt" : "lte"],
-    ["exclusiveMinimum", "gt"],
-    ["exclusiveMaximum", "lt"],
-    ["multipleOf", "multipleOf"],
-  ] as const) {
-    const value = schema[key];
-
-    if (isNumber(value) && (kind !== "multipleOf" || value > 0)) {
-      checks.push({ kind, value });
-    }
-  }
-
-  return checks;
-}
+import { numericChecks, imprecise, checkBound } from "./numbers.ts";
+import type { Constraint, TypeExpr, StringRule } from "./types.ts";
 
 export function invalidPattern(
   graph: Graph,
@@ -109,7 +89,6 @@ const checks = {
   gte: z.gte,
   lt: z.lt,
   lte: z.lte,
-  multipleOf,
   minLength: z.minLength,
   maxLength: z.maxLength,
 };
@@ -137,7 +116,15 @@ export function scalarPredicate(schema: Raw) {
     : undefined;
 
   const numeric = numbers.length
-    ? z.number().check(...numbers.map((rule) => checks[rule.kind](rule.value)))
+    ? z.number().check(
+        ...numbers.map(({ kind, value, exact }) => {
+          const bound = exact === undefined ? value : BigInt(exact);
+
+          return kind === "multipleOf"
+            ? multipleOf(bound)
+            : checks[kind](bound);
+        })
+      )
     : undefined;
 
   return (value: JsonValue) => {
@@ -163,18 +150,8 @@ export function withChecks(
       ? { kind, rules: stringChecks(schema, warn) }
       : { kind, rules: numericChecks(schema) };
 
-  if (
-    constraint.kind === "number" &&
-    constraint.rules.some(
-      ({ value }) => Number.isInteger(value) && !Number.isSafeInteger(value)
-    ) &&
-    (rules?.int64 === true || usesInt64(graph, node))
-  ) {
-    throw new GenerationError(
-      "INPUT_SCHEMA",
-      "An int64 constraint is outside the safe integer range of the input document. Omit redundant signed 64-bit bounds.",
-      node.location
-    );
+  if (constraint.kind === "number" && constraint.rules.some(imprecise)) {
+    checkBound(graph, node, rules?.roots ?? [node]);
   }
 
   return constraint.rules.length ? { kind: "checked", type, constraint } : type;

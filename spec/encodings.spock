@@ -143,7 +143,7 @@ impl Input {
             NullJson => Allowed,
             Conditional => Allowed,
             ConditionOnly => Malformed(Entry),
-            DefaultChoice => Unsupported(Alternative),
+            DefaultChoice => if self.dialect == V31 { Allowed } else { Unsupported(Alternative) },
             DefaultItems => Unsupported(ItemAlternative),
             JsonChoice => Allowed,
             JsonItems => Allowed,
@@ -265,14 +265,9 @@ impl State {
                 (i.sample in {FileList, FileRange, Utf8, NestedJson, NullJson} ==> accepted)
                 && (i.sample in {MediaList, Range, Latin1, Nested, NullOnly} ==> !accepted)
                 && (i.sample in {JsonChoice, JsonItems} ==> accepted)
+                && (i.sample == DefaultChoice ==> accepted == (i.dialect == V31))
                 && (
-                    i.sample in {
-                        DefaultChoice,
-                        DefaultItems,
-                        JsonCardinality,
-                        JsonTransfer,
-                        JsonBinary,
-                    }
+                    i.sample in {DefaultItems, JsonCardinality, JsonTransfer, JsonBinary,}
                     ==> !accepted
                 )
                 && (i.sample == ObjectXml ==> !accepted)

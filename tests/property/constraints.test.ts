@@ -87,7 +87,11 @@ describe("JSON Schema number constraints", () => {
       const exponent = tc.draw(gs.integers({ minValue: -20, maxValue: 300 }));
       const x = Number(`${coefficient}e${exponent}`);
 
-      expect(ModelSchema.safeParse({ x }).success).toBe(coefficient % 3 === 0);
+      const divisible = Number.isInteger(x)
+        ? BigInt(x) % 3n === 0n
+        : coefficient % 3 === 0;
+
+      expect(ModelSchema.safeParse({ x }).success).toBe(divisible);
     })
       .settings({ testCases: 100 })
       .databaseKey("sta.pattern-multiple-of")

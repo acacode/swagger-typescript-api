@@ -7,6 +7,7 @@ import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import {
   isJsonMediaType,
+  isTextPart,
   mediaParameters,
   mediaType,
 } from "../runtime/media.ts";
@@ -528,7 +529,7 @@ function withContentType(
     return { ...part, kind: "json", contentTypes: choices };
   }
 
-  if (part.kind === "json" || !type.startsWith("text/")) {
+  if (part.kind === "json" || !isTextPart(type)) {
     invalidMultipart(
       source,
       "Use a JSON media type for structured values or a raw binary schema for other formats."

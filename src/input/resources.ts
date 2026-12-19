@@ -9,7 +9,7 @@ import * as z from "zod";
 import type { Source, SourceAccess, SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
 import type { JsonValue, NodeRef, Options } from "../ir.ts";
-import { documentAt, jsonDocument } from "./values.ts";
+import { documentAt, jsonDocument, reviveIntegerBound } from "./values.ts";
 
 const maxResources = 128;
 const maxRedirects = 5;
@@ -99,9 +99,17 @@ async function entryResource(source: Source) {
 
 const yamlOptions = { logLevel: "error", maxAliasCount: 100 } as const;
 
-const parseYaml = (text: string, location: SourceLocation): JsonValue => {
+const parseYaml = (
+  text: string,
+  location: SourceLocation,
+  exact: boolean
+): JsonValue => {
+  const options = exact
+    ? { ...yamlOptions, intAsBigInt: true, reviver: reviveIntegerBound }
+    : yamlOptions;
+
   try {
-    return documentAt(location).parse(parse(text, yamlOptions));
+    return documentAt(location).parse(parse(text, options));
   } catch (error) {
     if (error instanceof YAMLParseError && error.code === "MISSING_CHAR") {
       const [offset] = error.pos;
@@ -112,7 +120,7 @@ const parseYaml = (text: string, location: SourceLocation): JsonValue => {
         const joined =
           text.slice(0, offset - 1) + text.slice(offset + 1).trimStart();
 
-        return documentAt(location).parse(parse(joined, yamlOptions));
+        return documentAt(location).parse(parse(joined, options));
       }
     }
 
@@ -121,12 +129,16 @@ const parseYaml = (text: string, location: SourceLocation): JsonValue => {
 };
 
 function parseResource(text: string, location: SourceLocation): JsonValue {
+  const exact = /\d{16}/u.test(text);
+
   try {
     try {
-      return documentAt(location).parse(JSON.parse(text));
+      return documentAt(location).parse(
+        JSON.parse(text, exact ? reviveIntegerBound : undefined)
+      );
     } catch (error) {
       if (error instanceof SyntaxError) {
-        return parseYaml(text, location);
+        return parseYaml(text, location, exact);
       }
 
       throw error;

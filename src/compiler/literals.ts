@@ -11,7 +11,6 @@ import { GenerationError } from "../ir.ts";
 import {
   containerHint,
   usesInt64,
-  int64Type,
   literalChildren,
   literalLayers,
 } from "./composition.ts";
@@ -22,6 +21,7 @@ import {
   constraintTarget,
   schemaAliasCycle,
 } from "./limits.ts";
+import { int64Type } from "./numbers.ts";
 import type { Member, LiteralInt64 } from "./types.ts";
 import { getString } from "./types.ts";
 

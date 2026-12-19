@@ -19,6 +19,11 @@ export async function temporaryClientDirectory() {
   await mkdir(modules);
   await symlink(resolve("node_modules/zod"), join(modules, "zod"), "junction");
   await symlink(
+    resolve("node_modules/yaml"),
+    join(modules, "yaml"),
+    "junction"
+  );
+  await symlink(
     resolve("node_modules/@remix-run"),
     join(modules, "@remix-run"),
     "junction"

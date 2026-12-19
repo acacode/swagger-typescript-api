@@ -115,7 +115,7 @@ function partEncoding(part: Part) {
     return itemEncoding(part.itemStyle);
   }
 
-  if (part.repeated === true) {
+  if (part.repeated === true || part.repeated === "optional") {
     return part.kind === "json" ? "jsonParts" : "parts";
   }
 
@@ -625,6 +625,10 @@ function operationDescriptor(
         return base;
       }
 
+      case "yaml": {
+        return { ...base, yaml: true };
+      }
+
       case "sequence": {
         return {
           ...base,
@@ -678,6 +682,10 @@ function operationDescriptor(
     switch (media.kind) {
       case "binary": {
         return { ...base, binary: true };
+      }
+
+      case "yaml": {
+        return { ...base, yaml: true };
       }
 
       case "events": {

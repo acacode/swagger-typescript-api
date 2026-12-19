@@ -62,8 +62,8 @@ async function generate(array: Raw, baseUri?: string) {
 
 async function check(
   api: Awaited<ReturnType<typeof generate>>,
-  accepted: JsonValue[][],
-  rejected: JsonValue[][],
+  accepted: JsonValue[],
+  rejected: JsonValue[],
   consumer = ""
 ) {
   const [good] = accepted;
@@ -127,7 +127,7 @@ describe("Swagger 2 positional items", () => {
     await check(
       api,
       [[], ["a"], ["a", 0], ["a", false, null]],
-      [[0], [false, "a"]],
+      [[0], [false, "a"], "a", null, {}],
       `
       const { echo } = api.createClient().example;
       await echo({ body: ["a", 0] });
@@ -151,11 +151,79 @@ describe("Swagger 2 positional items", () => {
     await check(api, [["a", 1]], [["a"], ["a", 1, true], [0, 1], ["a", false]]);
   });
 
-  it("infers the array when the type is omitted", async () => {
+  it("checks positions only on arrays when the type is omitted", async () => {
     expect.hasAssertions();
-    const api = await generate({ items: [text, integer] });
+    const schema = { items: [text, integer] };
+    const nonArrays = [{ id: 7 }, "a", 1, true, null];
+    const accepted = [[], ["a"], ["a", 1, false], ...nonArrays];
+    const rejected = [[0], ["a", "b"]];
 
-    await check(api, [[], ["a"], ["a", 1, false]], [[0], ["a", "b"]]);
+    if (useJsonSchemaRs) {
+      const samples = [...accepted, ...rejected];
+      assert.deepStrictEqual(
+        await validateBatch(schema, samples, "4"),
+        samples.map((_, index) => index < accepted.length)
+      );
+    }
+
+    await check(
+      await generate(schema),
+      accepted,
+      rejected,
+      `
+      type Data = Extract<api.EchoResult["body"], { kind: "decoded" }>["data"];
+      type Tuple = Assert<Equal<Extract<Data, unknown[]>, [string?, number?, ...unknown[]]>>;
+    `
+    );
+  });
+
+  it("checks nested properties on objects and positions on arrays", async () => {
+    expect.hasAssertions();
+
+    const api = await generate({
+      type: "array",
+      items: {
+        items: [integer],
+        minItems: 1,
+        properties: { id: text },
+        required: ["id"],
+      },
+    });
+
+    await check(
+      api,
+      [[{ id: "a" }, "b", [1, true]]],
+      [[{}], [{ id: 1 }], [[]], [["a"]]]
+    );
+  });
+
+  it("preserves the tuple when allOf restricts a shared schema to arrays", async () => {
+    expect.hasAssertions();
+
+    const api = await generate({
+      type: "object",
+      required: ["value", "entries"],
+      properties: {
+        value: { items: [text] },
+        entries: {
+          type: "array",
+          allOf: [{ $ref: "#/definitions/AnotherArrayType1/properties/value" }],
+        },
+      },
+    });
+
+    await check(
+      api,
+      [{ value: "a", entries: ["a", 1] }],
+      [
+        { value: "a", entries: "a" },
+        { value: "a", entries: [0] },
+      ],
+      `
+      type Entries = api.AnotherArrayType1["entries"];
+      type Tuple = Assert<Equal<Entries, [string?, ...unknown[]]>>;
+    `
+    );
   });
 
   it("applies a single items schema to every element", async () => {

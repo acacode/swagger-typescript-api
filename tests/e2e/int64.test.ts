@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -11,9 +12,12 @@ import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
+import { runExample } from "./process.ts";
 
 const int64 = { type: "integer", format: "int64" };
 const id = { $ref: "#/components/schemas/Id" };
+const limit = { $ref: "#/components/schemas/Limit" };
+const nullableId = { anyOf: [id, { type: "null" }] };
 const ids = { type: "array", items: id };
 const positive = { type: "integer", minimum: 1 };
 const entry = { type: "object", required: ["id"], properties: { id } };
@@ -34,6 +38,16 @@ const alternatives = [
 
 const min = -9_223_372_036_854_775_808n;
 const max = 9_223_372_036_854_775_807n;
+
+function integerMedia(multipleOf: number) {
+  const schema = { type: "integer", multipleOf };
+
+  return {
+    "application/json": { schema },
+    "application/yaml": { schema },
+    "text/plain": { schema },
+  };
+}
 
 const content = {
   "application/json": { schema: { $ref: "#/components/schemas/Batch" } },
@@ -830,6 +844,295 @@ describe("Signed int64 wire values (#687)", () => {
     }
   });
 
+  it.each([false, true])(
+    "reports an inexact integer instead of returning another value (int64 fields: %s)",
+    async (exact) => {
+      const schema = {
+        type: "object",
+        properties: {
+          count: { type: "integer" },
+          ...(exact && { id: int64 }),
+        },
+      };
+
+      const result = await pets({
+        source: doc({
+          openapi: "3.1.0",
+          paths: {
+            "/stats": {
+              get: {
+                operationId: "read",
+                responses: {
+                  200: {
+                    description: "OK",
+                    content: {
+                      "application/json": { schema },
+                      "text/plain": { schema: { type: "integer" } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        }),
+      });
+
+      const directory = await temporaryClientDirectory();
+      await Sta.write(result, { directory });
+
+      const { stderr } = await runExample(
+        directory,
+        `
+        import assert from "node:assert/strict";
+        import { createClient } from "./index.ts";
+        let wire;
+        let type = "application/json";
+        const client = createClient({ baseUrl: "https://example.test", fetch: async () =>
+          new Response(wire, { headers: { "content-type": type } })
+        });
+        for (const digits of ["9007199254740993", "-9007199254740993", "9223372036854776000", "18446744073709552000"]) {
+          for (wire of ['{"count":'+digits+'}', '{"extra":['+digits+']}']) {
+            const { body } = await client.stats.read();
+            assert.equal(body.kind, "invalid", wire);
+            assert(body.cause instanceof RangeError);
+            assert.equal(body.cause.cause, digits);
+          }
+        }
+        wire = '{"count":9007199254740992,"label":"18446744073709552000","value":1e30}';
+        assert.deepEqual((await client.stats.read()).body.data, JSON.parse(wire));
+        type = "text/plain";
+        wire = "9007199254740992";
+        assert.equal((await client.stats.read()).body.data, 9007199254740992);
+        wire = "9007199254740993";
+        assert.equal((await client.stats.read()).body.kind, "invalid");
+      `
+      );
+
+      expect(stderr).toBe("");
+    }
+  );
+
+  it("round trips exact numbers whose shortest decimal changes the integer", async () => {
+    const result = await pets({
+      source: doc({
+        openapi: "3.1.0",
+        paths: {
+          "/ids": {
+            post: {
+              operationId: "echo",
+              parameters: [
+                { in: "query", name: "id", schema: { type: "integer" } },
+              ],
+              requestBody: { required: true, content: integerMedia(1024) },
+              responses: {
+                200: { description: "ID", content: integerMedia(1024) },
+              },
+            },
+            put: {
+              operationId: "thousands",
+              requestBody: { required: true, content: integerMedia(1000) },
+              responses: { 204: { description: "Saved" } },
+            },
+            patch: {
+              operationId: "fractionalStep",
+              parameters: [
+                { in: "query", name: "id", schema: { type: "number" } },
+              ],
+              requestBody: {
+                required: true,
+                content: {
+                  "application/json": {
+                    schema: { type: "number", multipleOf: 3e-20 },
+                  },
+                },
+              },
+              responses: {
+                200: { description: "Saved", content: integerMedia(1) },
+              },
+            },
+          },
+        },
+      }),
+    });
+
+    const directory = await temporaryClientDirectory();
+    await Sta.write(result, { directory });
+
+    const { stderr } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { createClient } from "./index.ts";
+      let requests = 0;
+      const client = createClient({ baseUrl: "https://example.test", fetch: async request => {
+        requests++;
+        const wire = await request.text();
+        assert.equal(wire, new URL(request.url).searchParams.get("id"));
+        assert.equal(BigInt(wire), BigInt(Number(wire)));
+        return new Response(wire, { headers: { "content-type": request.headers.get("content-type") } });
+      } });
+      for (const contentType of ["application/json", "application/yaml", "text/plain"]) {
+        await assert.rejects(client.ids.thousands({body:2 ** 60,contentType}), TypeError);
+        for (const id of [2 ** 53, 2 ** 60, -(2 ** 60), 2 ** 70]) {
+          const { body } = await client.ids.echo({body:id, query:{id}, contentType});
+          assert.equal(body.kind, "decoded");
+          assert.equal(body.data, id);
+        }
+      }
+      assert.equal(BigInt(1e55) % 3n, 0n);
+      assert.notEqual(BigInt(3e55) % 3n, 0n);
+      const saved = await client.ids.fractionalStep({ body: 1e55, query: { id: 1e55 } });
+      assert.equal(saved.body.data, 1e55);
+      await assert.rejects(client.ids.fractionalStep({ body: 3e55, query: { id: 3e55 } }), TypeError);
+      assert.equal(requests, 13);
+    `
+    );
+
+    expect(stderr).toBe("");
+  });
+
+  it("checks oneOf membership against the exact integer in both directions", async () => {
+    const directory = await temporaryClientDirectory();
+    const path = join(directory, "api.json");
+
+    const media = `{"application/json":{"schema":{"oneOf":[
+      {"type":"integer","maximum":9007199254740995},
+      {"type":"integer","format":"int64"}
+    ]}}}`;
+
+    await writeFile(
+      path,
+      `{"openapi":"3.1.0","paths":{"/ids":{"post":{
+      "operationId":"save","requestBody":{"required":true,"content":${media}},
+      "responses":{"200":{"description":"ID","content":${media}}}
+    }}}}`
+    );
+    const result = await pets({ source: { kind: "file", path } });
+    await Sta.write(result, { directory });
+
+    const { stderr } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { createClient } from "./index.ts";
+      let calls = 0;
+      let response;
+      const client = createClient({ baseUrl: "https://example.test", fetch: async request => {
+        calls++;
+        assert.equal(await request.text(), "9007199254740996");
+        return new Response(String(response), { headers: { "content-type": "application/json" } });
+      } });
+      const save = body => client.ids.save({body});
+      for (const n of [9007199254740994n, 9007199254740995n]) {
+        await assert.rejects(save(n));
+      }
+      assert.equal(calls, 0);
+      for (response of [9007199254740994n, 9007199254740995n]) {
+        assert.equal((await save(9007199254740996n)).body.kind, "invalid");
+      }
+      response = 9007199254740996n;
+      assert.equal((await save(response)).body.data, response);
+    `
+    );
+
+    expect(stderr).toBe("");
+  });
+
+  it.each(["json", "yaml"])(
+    "uses the original %s digits for int64 bounds that round to the same number",
+    async (format) => {
+      const directory = await temporaryClientDirectory();
+      const path = join(directory, `api.${format}`);
+
+      const bounds = `{
+        "Permissions": {"type": "integer", "maximum": 18014398509481983},
+        "Thousands": {"type": "integer", "multipleOf": 1152921504606847000},
+        "Wide": {"type": "integer", "multipleOf": 1180591620717411303424},
+        "Short": {"type": "integer", "multipleOf": 11805916207174113},
+        "Step": {"type": "integer", "format": "int64", "multipleOf": 1152921504606847000},
+        "Id": {"type": "integer", "format": "int64", "$dynamicAnchor": "identifier"},
+        "Dynamic": {"$dynamicRef": "#identifier", "maximum": 9007199254740993},
+        "Draft": {"$schema":"https://json-schema.org/draft/2020-12/schema",
+          "type": "integer", "format": "int64", "discriminator": {"propertyName": "tag"},
+          "maximum": 9007199254740993},
+        "Full": {"type": ["integer", "null"], "format": "int64", "minimum": ${min}, "maximum": ${max}},
+        "Inner": {"type": "integer", "format": "int64", "minimum": ${min + 1n}, "exclusiveMaximum": ${max}}
+      }`;
+
+      await writeFile(
+        path,
+        format === "json"
+          ? `{"openapi":"3.1.0","paths":{},"components":{"schemas":${bounds}}}`
+          : `openapi: 3.1.0\npaths: {}\ncomponents:\n  schemas: ${bounds}`
+      );
+      const file = { kind: "file", path } as const;
+      const result = await pets({ source: file });
+      await expect(
+        consumerDiagnostics(
+          result,
+          "const a: api.Full = 9223372036854775807n; const b: api.Inner = -9223372036854775807n;"
+        )
+      ).resolves.toStrictEqual([]);
+      await Sta.write(result, { directory });
+
+      const {
+        FullSchema,
+        InnerSchema,
+        PermissionsSchema,
+        ThousandsSchema,
+        WideSchema,
+        ShortSchema,
+        StepSchema,
+        DynamicSchema,
+        DraftSchema,
+      } = await vi.importActual<{
+        FullSchema: z.ZodMiniType;
+        InnerSchema: z.ZodMiniType;
+        PermissionsSchema: z.ZodMiniType;
+        ThousandsSchema: z.ZodMiniType;
+        WideSchema: z.ZodMiniType;
+        ShortSchema: z.ZodMiniType;
+        StepSchema: z.ZodMiniType;
+        DynamicSchema: z.ZodMiniType;
+        DraftSchema: z.ZodMiniType;
+      }>(pathToFileURL(join(directory, "index.ts")).href);
+
+      const divisor = 1_152_921_504_606_847_000n;
+
+      for (const [schema, accepted, rejected] of [
+        [PermissionsSchema, 2 ** 54 - 2, 2 ** 54],
+        [DynamicSchema, 9_007_199_254_740_993n, 9_007_199_254_740_994n],
+        [DraftSchema, 9_007_199_254_740_993n, 9_007_199_254_740_994n],
+        [ThousandsSchema, 0, 2 ** 60],
+        [WideSchema, 2 ** 70, 2 ** 69],
+        [ShortSchema, 0, 2 ** 70],
+        [StepSchema, divisor * 2n, 2n ** 60n],
+      ] as const) {
+        expect(schema.parse(accepted)).toBe(accepted);
+        expect(schema.safeParse(rejected).success).toBeFalsy();
+      }
+
+      expect(FullSchema.parse(null)).toBeNull();
+
+      for (const value of [min, max]) {
+        expect(FullSchema.parse(value)).toBe(value);
+        expect(InnerSchema.safeParse(value).success).toBeFalsy();
+      }
+
+      for (const value of [min + 1n, max - 1n]) {
+        expect(InnerSchema.parse(value)).toBe(value);
+      }
+
+      for (const value of [min - 1n, max + 1n]) {
+        expect(FullSchema.safeParse(value).success).toBeFalsy();
+      }
+
+      await expect(
+        Sta.generate({ source: file, client: false })
+      ).resolves.toMatchObject({ ok: true });
+    }
+  );
+
   it.each([
     { enum: [Number(max)] },
     { const: Number(max) },
@@ -856,6 +1159,131 @@ describe("Signed int64 wire values (#687)", () => {
       });
     }
   );
+
+  it.each([
+    { ...nullableId, minimum: Number(max) },
+    { oneOf: [id, { type: "null" }], maximum: Number(max) },
+    { ...nullableId, allOf: [limit] },
+    { ...id, not: limit },
+    { ...id, not: { not: limit } },
+    { ...entry, not: { properties: { id: limit } } },
+    { allOf: [{ if: { type: "string" }, else: id }, limit] },
+    { type: "array", items: id, contains: limit },
+    { type: "array", items: limit, contains: id },
+    { type: "array", prefixItems: [id], contains: limit },
+    { allOf: [{ type: "array", items: nullableId }, { contains: limit }] },
+    {
+      allOf: [
+        { anyOf: [entry, { type: "string" }] },
+        {
+          anyOf: [{ ...entry, properties: { id: limit } }, { type: "string" }],
+        },
+      ],
+    },
+    { allOf: [nullableId, { anyOf: [limit, { type: "string" }] }] },
+    {
+      allOf: [
+        { properties: { id: nullableId } },
+        { properties: { id: limit } },
+      ],
+    },
+    {
+      allOf: [
+        { type: "array", items: nullableId },
+        { type: "array", items: limit },
+      ],
+    },
+    {
+      allOf: [
+        { patternProperties: { "^i": id } },
+        { patternProperties: { d$: limit } },
+      ],
+    },
+    {
+      allOf: [nullableId, limit],
+    },
+    {
+      type: "object",
+      patternProperties: {
+        "^a": id,
+        a$: limit,
+      },
+    },
+  ])(
+    "diagnoses pre-parsed bounds that can apply to int64 values in %j",
+    async (schema) => {
+      const result = await Sta.generate({
+        source: doc({
+          openapi: "3.1.0",
+          paths: {},
+          components: {
+            schemas: {
+              Id: int64,
+              Limit: { maximum: Number(max) },
+              Unsafe: schema,
+            },
+          },
+        }),
+      });
+
+      expect(result.ok).toBeFalsy();
+      expect(result.diagnostics.at(-1)?.code).toBe("INPUT_SCHEMA");
+    }
+  );
+
+  it("keeps ordinary number bounds separate from unrelated int64 properties", async () => {
+    const ordinary = { type: "number", maximum: 2 ** 53 };
+
+    const separate = doc({
+      openapi: "3.1.0",
+      paths: {},
+      components: {
+        schemas: {
+          Id: int64,
+          Choice: { anyOf: [id, ordinary] },
+          Adjacent: { anyOf: [id, ordinary], not: { type: "boolean" } },
+          Independent: {
+            allOf: [
+              { anyOf: [id, ordinary] },
+              { anyOf: [{ type: "number" }, { type: "null" }] },
+            ],
+          },
+          Nested: {
+            allOf: [
+              { anyOf: [entry, { ...entry, properties: { id: ordinary } }] },
+              {
+                anyOf: [
+                  { properties: { other: { type: "string" } } },
+                  { type: "null" },
+                ],
+              },
+            ],
+          },
+          Prefixes: {
+            patternProperties: { "^id[.]": id, "^size[.]": ordinary },
+          },
+          Sizes: {
+            type: "object",
+            patternProperties: { "^id$": id, "^size$": ordinary },
+          },
+          Split: {
+            allOf: [
+              { patternProperties: { "^id$": id } },
+              { patternProperties: { "^size$": ordinary } },
+            ],
+          },
+          Groups: {
+            type: "object",
+            patternProperties: { "^id-": id, "^size-": ordinary },
+          },
+        },
+      },
+    });
+
+    await expect(Sta.generate({ source: separate })).resolves.toMatchObject({
+      ok: true,
+    });
+  });
 
   it("retains every digit across the signed range", async () => {
     const save = await create(async (message) =>

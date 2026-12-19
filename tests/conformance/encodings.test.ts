@@ -170,6 +170,7 @@ const values = new Map(
     NestedJson: examples(['[["hi"]]']),
     NullJson: examples(["null"]),
     Conditional: examples(lists.valid, null),
+    DefaultChoice: alternatives,
     JsonChoice: alternatives,
     JsonItems: examples(['["hi", 42]']),
     JsonStyled: alternatives,
@@ -217,7 +218,13 @@ async function observe(
 
   const result = await Sta.generate({ source });
 
-  const approximate = ["Conditional", "JsonChoice", "JsonItems", "JsonStyled"];
+  const approximate = [
+    "Conditional",
+    "DefaultChoice",
+    "JsonChoice",
+    "JsonItems",
+    "JsonStyled",
+  ];
 
   const warnings = approximate.includes(sample)
     ? [{ code: "SCHEMA_APPROXIMATION", severity: "warning" }]

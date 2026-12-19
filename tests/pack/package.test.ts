@@ -258,7 +258,20 @@ describe("npm package", () => {
         cwd: root,
       });
 
-      const get = { operationId: "download", responses: { 200: response } };
+      const failure = {
+        description: "Error ID",
+        content: {
+          "application/yaml": {
+            schema: { type: "integer", format: "int64" },
+          },
+        },
+      };
+
+      const get = {
+        operationId: "download",
+        responses: { 200: response, 400: failure },
+      };
+
       await save(
         "schema.json",
         JSON.stringify({ ...spec, paths: { "/files": { get } } })
@@ -273,6 +286,7 @@ describe("npm package", () => {
       expect(JSON.parse(routes)).toStrictEqual(["/files"]);
       const parser = "@remix-run/multipart-parser";
       install(root, `${parser}@${metadata.peerDependencies[parser]}`);
+      install(root, `yaml@${metadata.dependencies.yaml}`);
       compileClient();
       execFileSync(
         process.execPath,
@@ -293,6 +307,12 @@ describe("npm package", () => {
         assert.equal(files.length,1);
         assert.equal(files[0].name,"a.txt");
         assert.equal(await files[0].text(),"file");
+        const failed = createClient({baseUrl:"https://example.test",fetch:async ()=>
+          new Response("--- 9007199254740993", {status:400, headers:{"content-type":"application/yaml"}})
+        });
+        const error = await failed.files.download({});
+        assert.equal(error.body.kind, "decoded");
+        assert.equal(error.body.data, 9007199254740993n);
       `,
         ],
         { cwd: root }

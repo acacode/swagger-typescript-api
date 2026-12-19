@@ -72,6 +72,7 @@ export type Parameter = ParameterDescriptor & {
 export type Media = Readonly<
   { type: string } & ExclusiveFields<
     | { kind: "value"; schema?: NodeRef }
+    | { kind: "yaml"; schema: NodeRef }
     | { kind: "binary"; schema: NodeRef }
     | { kind: "events"; events: "text"; schema?: NodeRef }
     | { kind: "events"; events: "json"; schema: NodeRef }

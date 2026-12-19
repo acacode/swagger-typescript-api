@@ -93,11 +93,15 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
       });
       for (const method of [rows.single, rows.pair, rows.reversed]) {
         const single = method === rows.single;
-        wire = '{"a":1,"b":9007199254740993,"c":3,"d":4,"e":5}';
-        const first = await method();
-        assert.deepEqual(first.body.data, {
-          a: 1, b: 9007199254740993n, c: 3, d: single ? 4 : 4n, e: 5,
-        }, "retain the original digits of b");
+        for (const a of [1, 9007199254740992]) {
+          wire = '{"a":' + a + ',"b":9007199254740993,"c":3,"d":4,"e":5}';
+          const first = await method();
+          assert.deepEqual(first.body.data, {
+            a, b: 9007199254740993n, c: 3, d: single ? 4 : 4n, e: 5,
+          }, "retain the original digits of b");
+        }
+        wire = '{"a":9007199254740993,"b":9007199254740993,"c":3,"d":4,"e":5}';
+        assert.equal((await method()).body.kind, "invalid");
         wire = '{"a":-9.007199254740993e15,"b":2,"c":3,"d":4,"e":5}';
         const second = await method();
         assert.deepEqual(second.body.data, {

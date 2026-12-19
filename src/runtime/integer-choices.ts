@@ -112,7 +112,7 @@ export class IntegerBranch {
       if (
         path.exact !== undefined &&
         path.ordinary !== undefined &&
-        !Number.isSafeInteger(path.ordinary)
+        BigInt(path.ordinary) !== path.exact
       ) {
         assignment.set(path, "bigint");
       }

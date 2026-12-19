@@ -542,8 +542,8 @@ const faults = [
   [
     "property/swagger-arrays",
     "src/compiler/emit.ts",
-    "expr.prefix[index] ?? expr.item",
-    "expr.item",
+    "const prefix = expr.prefix[index];",
+    "const prefix = expr.item;",
     "Swagger 2 positional items > checks the first string and leaves later positions open",
     "Missing TS2322 in await echo({ body: [0] });",
   ],
@@ -629,7 +629,7 @@ const faults = [
   ],
   [
     "property/documents",
-    "src/compiler/constraints.ts",
+    "src/compiler/numbers.ts",
     '["minimum", schema["exclusiveMinimum"] === true ? "gt" : "gte"]',
     '["minimum", "gt"]',
     documents,

@@ -21,6 +21,7 @@ import {
 } from "./composition.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
+import { checkPatternBounds } from "./numbers.ts";
 import type { ArrayTypeExpr, TypeExpr, Field } from "./types.ts";
 import {
   annotation,
@@ -187,6 +188,10 @@ function compilePatterns({
       ];
     }
   );
+
+  if (expressions.length > 1) {
+    checkPatternBounds(graph, expressions);
+  }
 
   const patterns = expressions.map(({ pattern, type }) => ({
     source: pattern.source,

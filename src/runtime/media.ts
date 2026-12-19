@@ -21,6 +21,13 @@ export const isJsonMediaType = (type: string) => {
   return mime.endsWith("/json") || mime.endsWith("+json");
 };
 
+// RFC 8866 §5 defines application/sdp as text, with UTF-8 by default.
+export function isTextPart(type: string) {
+  const mime = mediaType(type);
+
+  return mime.startsWith("text/") || mime === "application/sdp";
+}
+
 const textualApplication =
   /[+/](?:json|xml|yaml|javascript|ecmascript|jwt|graphql|x-www-form-urlencoded|x-ndjson|x-yaml|csv|text)$/u;
 
@@ -32,6 +39,7 @@ export const isBinaryMediaType = (type: string) => {
   return (
     binaryGroup.test(mime) &&
     !mime.includes("*") &&
+    !isTextPart(mime) &&
     !textualApplication.test(mime)
   );
 };
