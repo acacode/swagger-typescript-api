@@ -14,6 +14,7 @@ const response = "src/runtime/response.ts";
 const resource = "src/emit/resource.ts";
 const selection = "e2e/runtime-selection";
 const projections = "e2e/projection-contract";
+const documents = "Generated documents > replays nested.json";
 
 const rename =
   "Generated runtime dependencies > ignores capture-free renames to octets and retains free uses";
@@ -617,6 +618,38 @@ const faults = [
     'prop(p.name.replaceAll(".", "_"), p.required, type(inline))',
     "Generated operation contracts > preserves dotted path and query names",
     'Missing TS2561 in find({ path: { truck_id: "x" } });',
+  ],
+  [
+    "property/documents",
+    "src/emit/operations.ts",
+    "          body.required,\n          single ?",
+    "          false,\n          single ?",
+    documents,
+    "TS2344 in type Body = Assert<Equal<api.Send0Input",
+  ],
+  [
+    "property/documents",
+    "src/compiler/constraints.ts",
+    '["minimum", schema["exclusiveMinimum"] === true ? "gt" : "gte"]',
+    '["minimum", "gt"]',
+    documents,
+    "AssertionError: Payload0 validation (referenced)",
+  ],
+  [
+    "property/documents",
+    "src/runtime/parameters.ts",
+    "appendQuery(url, query);",
+    "appendQuery(url, query.slice(0, 1));",
+    documents,
+    "AssertionError: send0 request URL",
+  ],
+  [
+    "property/documents",
+    "src/runtime/fetch.ts",
+    "match: branch?.status ?? null",
+    "match: branch ? String(status) : null",
+    documents,
+    "AssertionError: send0 response at HTTP 409",
   ],
 ] as const;
 

@@ -36,11 +36,20 @@ jobs:
         run: mise run induction
       - if: matrix.node-version == 26
         run: mise run differential
+        env:
+          STA_DOCUMENT_FAILURES: ${{ runner.temp }}/document-failures
       - if: matrix.node-version == 26
         run: mise run sensitivity
       - run: bun run test
         env:
           CI: "true"
+          STA_DOCUMENT_FAILURES: ${{ runner.temp }}/document-failures
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: document-failures-node-${{ matrix.node-version }}
+          path: ${{ runner.temp }}/document-failures
+          if-no-files-found: ignore
       - run: bun run build
       - run: bun run test:pack
 
