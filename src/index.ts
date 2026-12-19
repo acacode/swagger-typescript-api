@@ -5,7 +5,7 @@ import type {
   Generation,
   Diagnostic,
 } from "./api/contracts.ts";
-import { options } from "./api/options.ts";
+import { captureAccess, isAborted, options } from "./api/options.ts";
 import { checkFiles } from "./api/paths.ts";
 import { extendFiles, transformOperations } from "./api/plugins.ts";
 import { checkFetchMethod } from "./dialects/methods.ts";
@@ -51,8 +51,10 @@ export async function generate(
   };
 
   try {
-    const { config, access: checked } = options(input, access);
-    ({ signal } = checked);
+    const caller = captureAccess(access);
+    ({ signal } = caller);
+    signal?.throwIfAborted();
+    const { config, access: checked } = options(input, caller.access);
     signal?.throwIfAborted();
     const model = await readApi(config, checked, report);
     signal?.throwIfAborted();
@@ -101,7 +103,7 @@ export async function generate(
 
     return result;
   } catch (error) {
-    if (signal?.aborted === true) {
+    if (isAborted(signal)) {
       report({
         code: "ABORTED",
         severity: "error",
