@@ -18,10 +18,10 @@ const exampleCounts = {
   anyOf: 18,
   boolean_schema: 18,
   const: 54,
-  contains: 68,
+  contains: 73,
   content: 18,
   default: 7,
-  dependentRequired: 24,
+  dependentRequired: 26,
   dependentSchemas: 20,
   dynamicRef: 48,
   enum: 57,
@@ -73,7 +73,7 @@ const exampleCounts = {
   required: 18,
   type: 80,
   unevaluatedItems: 71,
-  unevaluatedProperties: 131,
+  unevaluatedProperties: 134,
   uniqueItems: 65,
 };
 
