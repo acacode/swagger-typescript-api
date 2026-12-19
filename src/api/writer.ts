@@ -119,6 +119,24 @@ async function readOutput(file: string, expected?: FileVersion) {
   }
 }
 
+// Directory listings can be stale by the time earlier files are installed.
+async function hasEntry(file: string, path: string, alias?: string) {
+  const names = await readdir(dirname(file));
+  const part = basename(file);
+
+  if (names.includes(part)) {
+    return true;
+  }
+
+  const key = pathKey(part);
+
+  if (names.some((name) => name !== alias && pathKey(name) === key)) {
+    throw new Error(`Case conflict at ${path}`);
+  }
+
+  return false;
+}
+
 type DirectoryIndex = Map<string, string[]>;
 
 function outputInspector(directory: string) {
@@ -174,18 +192,21 @@ function outputInspector(directory: string) {
     return null;
   }
 
-  // Directory listings can be stale by the time earlier files are installed.
   async function verify(path: string, original = path) {
     const expected = versions.get(original);
     let base = directory;
 
     for (const part of path.split("/").slice(0, -1)) {
       base = join(base, part);
+
+      if (!expected && !(await hasEntry(base, path))) {
+        await mkdir(base);
+        continue;
+      }
+
       const info = await outputStat(base);
 
-      if (!info && expected === undefined) {
-        await mkdir(base);
-      } else if (info?.isDirectory() !== true) {
+      if (info?.isDirectory() !== true) {
         throw new Error(`Unsafe output path ${path}`);
       }
     }
@@ -195,7 +216,7 @@ function outputInspector(directory: string) {
     if (expected) {
       // Tools can restore the original timestamps after editing a file.
       await readOutput(file, expected);
-    } else if (await outputStat(file)) {
+    } else if ((await hasEntry(file, path)) || (await outputStat(file))) {
       throw new Error(`Output changed during publication: ${path}`);
     }
   }
@@ -437,12 +458,11 @@ async function publish(
         // Replacing a file on a case-insensitive volume can retain its old spelling.
         await verify(previous);
 
+        const alias = basename(previous);
+
         if (
-          await nativeConflict(
-            dirname(dest),
-            basename(dest),
-            basename(previous)
-          )
+          (await hasEntry(dest, path, alias)) ||
+          (await nativeConflict(dirname(dest), basename(dest), alias))
         ) {
           throw new Error(`Case conflict at ${path}`);
         }
