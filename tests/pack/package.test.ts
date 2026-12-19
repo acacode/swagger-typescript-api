@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, readdir, writeFile, cp } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { join, dirname, resolve, sep } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -146,17 +146,16 @@ describe("npm package", () => {
       await save("schema.json", JSON.stringify(spec));
       install(cwd, archive);
 
-      const files = await readdir(
-        join(cwd, "node_modules", metadata.name, "dist"),
-        { recursive: true }
+      const dist = join(cwd, "node_modules", metadata.name, "dist");
+      const files = await readdir(dist, { recursive: true });
+
+      const unexpected = files.filter(
+        (file) =>
+          /\.[cm][jt]s(?:\.map)?$/u.test(file) ||
+          (file !== "src" && !file.startsWith(`src${sep}`))
       );
 
-      expect(
-        files.filter((file) => /\.[cm][jt]s(?:\.map)?$/u.test(file))
-      ).toStrictEqual([]);
-      expect(
-        files.filter((file) => file !== "src" && !file.startsWith("src/"))
-      ).toStrictEqual([]);
+      expect(unexpected).toStrictEqual([]);
       await cp("tests/pack/consumer.ts", join(cwd, "consumer.ts"));
       await cp("tests/pack/config.ts", join(cwd, "config.ts"));
       await save(
@@ -177,7 +176,27 @@ describe("npm package", () => {
         })
       );
       const tsc = join(cwd, "node_modules/typescript/bin/tsc");
-      execFileSync(process.execPath, [tsc], { cwd });
+
+      const listed = execFileSync(process.execPath, [tsc, "--listFiles"], {
+        cwd,
+        encoding: "utf-8",
+      });
+
+      const resolved = new Set(
+        listed
+          .trim()
+          .split(/\r?\n/u)
+          .map((file) => resolve(cwd, file))
+      );
+
+      const unused = files.filter(
+        (file) => file.endsWith(".d.ts") && !resolved.has(join(dist, file))
+      );
+
+      expect(
+        unused,
+        "Declarations unreachable from the public entry points"
+      ).toStrictEqual([]);
       await checkProject(cwd, invalidConsumer);
       execFileSync(process.execPath, ["--input-type=module", "-e", smoke], {
         cwd,

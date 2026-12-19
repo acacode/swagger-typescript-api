@@ -258,5 +258,5 @@ When a generated file fails to load, try the same file with the latest stable No
 Run `bun run build` followed by `bun run test:pack`. The [package test](pack/package.test.ts) needs npm registry access. CI runs it on Node.js 22, 24, and 26.
 
 1. Check the tarball with [publint](https://publint.dev/docs/cli) in strict mode and [Are the Types Wrong?](https://github.com/arethetypeswrong/arethetypeswrong.github.io/blob/main/packages/cli/README.md) with the `esm-only` profile.
-2. Install that tarball in a temporary project and compile the [TypeScript consumer](pack/consumer.ts). Check ESM imports and verify that CommonJS resolution fails.
+2. Install that tarball in a temporary project and compile the [TypeScript consumer](pack/consumer.ts). The consumer imports both public entry points. The test uses `tsc --listFiles` to check that the consumer loads every published declaration. Check ESM imports and verify that CommonJS resolution fails.
 3. Run both CLI names and compare their generated clients. Compile the generated client with `rewriteRelativeImportExtensions` and run a multipart upload in a separate project where only Zod is installed. Then install the optional parser and check a typed multipart response.
