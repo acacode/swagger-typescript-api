@@ -17,7 +17,9 @@ The Fetch client and [standalone contracts](/cli#choose-the-output) share the sa
 
 The same rules apply inside objects and arrays. An array of `int64` integers has type `bigint[]`. An optional property may be omitted. Pass `null` only when the schema allows it.
 
-In a Swagger 2.0 array schema, a single schema in `items` applies to every element. A list of schemas applies by position. For example, `items: [{ type: string }]` allows `[]`, `["a"]` and `["a", 42]` but rejects `[42]`. Use `minItems` and `maxItems` to set the length. In OpenAPI 3.1 and 3.2, use `prefixItems` for positional constraints.
+In a [Swagger 2.0 Schema Object](https://spec.openapis.org/oas/v2.0.html#schema-object), a single schema in `items` applies to every element. [A list of schemas applies by position](https://datatracker.ietf.org/doc/html/draft-fge-json-schema-validation-00#section-8.2.3.2). For example, `items: [{ type: string }]` allows `[]`, `["a"]` and `["a", 42]` but rejects `[42]`. Use `minItems` and `maxItems` to set the length.
+
+For Swagger 2.0 parameters outside the request body, `items` takes a single [Items Object](https://spec.openapis.org/oas/v2.0.html#items-object). In OpenAPI 3.1 and 3.2 schemas, use `prefixItems` for positional constraints.
 
 An open object model with only optional fields accepts an existing object even if none of its keys match the declared fields. TypeScript still checks the spelling of keys in a fresh object literal.
 
