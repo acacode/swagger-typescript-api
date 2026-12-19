@@ -15,7 +15,12 @@
     "swagger-typescript-api": "./dist/src/cli.js"
   },
   "files": [
-    "dist/src"
+    "dist/src/*.js",
+    "dist/src/*.js.map",
+    "dist/src/index.d.ts",
+    "dist/src/cli.d.ts",
+    "dist/src/api/contracts.d.ts",
+    "dist/src/api/writer.d.ts"
   ],
   "type": "module",
   "types": "./dist/src/index.d.ts",
