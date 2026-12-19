@@ -41,14 +41,14 @@ export type Report = (diagnostic: Diagnostic) => void;
 
 // A plugin or an accessor can throw a value whose message or string
 // conversion also throws. Keep that secondary error out of the public API.
-export function errorMessage(cause: unknown, fallback?: string) {
+export function errorMessage(cause: unknown, fallback = "Unknown error") {
   try {
-    const message =
-      cause instanceof Error ? cause.message : (fallback ?? cause);
+    const message: unknown =
+      cause instanceof Error ? cause.message : (cause ?? fallback);
 
     return String(message);
   } catch {
-    return fallback ?? "Unknown error";
+    return fallback;
   }
 }
 

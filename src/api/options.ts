@@ -101,6 +101,8 @@ const generation = z.strictObject(
 );
 
 const locations = z.array(z.string().min(1)).optional();
+const invalidHeaders = "Invalid source headers";
+const invalidAccess = "Invalid source access options";
 
 const headers = z
   .union([
@@ -112,7 +114,7 @@ const headers = z
     try {
       return new Headers(value);
     } catch {
-      ctx.addIssue("Invalid source headers");
+      ctx.addIssue(invalidHeaders);
 
       return z.NEVER;
     }
@@ -167,6 +169,42 @@ function invalidOption(issue: z.core.$ZodIssue) {
   return issue.message;
 }
 
+const aborted = Object.getOwnPropertyDescriptor(
+  AbortSignal.prototype,
+  "aborted"
+);
+
+export function isAborted(signal?: AbortSignal) {
+  return signal !== undefined && aborted?.get?.call(signal) === true;
+}
+
+function validateSignal(signal: AbortSignal) {
+  try {
+    isAborted(signal);
+
+    return signal;
+  } catch {
+    throw new GenerationError("INVALID_OPTION", invalidAccess);
+  }
+}
+
+export function captureAccess(access: SourceAccess) {
+  if (!z.util.isObject(access)) {
+    return { access };
+  }
+
+  const { signal } = access;
+
+  return {
+    signal: signal instanceof AbortSignal ? validateSignal(signal) : undefined,
+    access: new Proxy(access, {
+      get(target, key) {
+        return key === "signal" ? signal : target[key];
+      },
+    }),
+  };
+}
+
 interface ValidatedOptions {
   config: Options;
   access: SourceAccess;
@@ -206,10 +244,14 @@ export function options(
 
     const field = issue?.path[0];
 
+    if (field === "headers") {
+      throw new GenerationError("INVALID_OPTION", invalidHeaders);
+    }
+
     const message =
       field === "roots" || field === "origins"
         ? "Expected a list of roots or origins"
-        : "Invalid source access options";
+        : invalidAccess;
 
     throw new GenerationError("INVALID_OPTION", message);
   }
