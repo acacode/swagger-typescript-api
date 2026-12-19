@@ -490,20 +490,22 @@ describe("Public API", () => {
     expect(result.diagnostics[0]?.code).toBe("ABORTED");
   });
 
-  it("checks native cancellation even if the aborted getter throws", async () => {
-    const { signal } = new AbortController();
+  it("detects cancellation even if the aborted getter throws", async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
     Object.defineProperty(signal, "aborted", {
       get() {
         throw new Error("unreadable flag");
       },
     });
 
-    const result = await Sta.generate(
-      { source: { kind: "file", path: "" } },
-      { signal }
-    );
+    const source: Sta.Source = { kind: "file", path: "" };
+    const active = await Sta.generate({ source }, { signal });
+    expect(active.diagnostics[0]?.code).toBe("INVALID_OPTION");
 
-    expect(result.diagnostics[0]?.code).toBe("INVALID_OPTION");
+    controller.abort();
+    const cancelled = await Sta.generate({ source }, { signal });
+    expect(cancelled.diagnostics[0]?.code).toBe("ABORTED");
   });
 
   it("reports generation option errors before reading headers", async () => {

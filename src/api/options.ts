@@ -180,6 +180,7 @@ export function isAborted(signal?: AbortSignal) {
 
 function validateSignal(signal: AbortSignal) {
   try {
+    // The native getter throws for objects that merely inherit AbortSignal.prototype.
     isAborted(signal);
 
     return signal;
