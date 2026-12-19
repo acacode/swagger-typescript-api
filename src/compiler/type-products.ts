@@ -2,7 +2,7 @@ import * as ts from "typescript/ast";
 
 import { GenerationError } from "../ir.ts";
 import type { NodeRef } from "../ir.ts";
-import { walk } from "../typescript.ts";
+import { active, factory, walk } from "../typescript.ts";
 import type { Enumeration } from "./types.ts";
 
 const limit = 65_536;
@@ -12,6 +12,7 @@ const limit = 65_536;
 export function typeProducts() {
   const aliases = new Map<string, { type: ts.TypeNode; source: NodeRef }>();
   const widths = new Map<ts.TypeNode, number>();
+  const reduced = new Map<ts.IntersectionTypeNode, ts.TypeNode[]>();
 
   function register(
     alias: ts.TypeAliasDeclaration,
@@ -43,6 +44,67 @@ export function typeProducts() {
     return type;
   }
 
+  // A & (A & B) is A & B. Only descend through intersections. A union
+  // or a property starts a separate set of choices.
+  function reduceProduct(
+    type: ts.IntersectionTypeNode,
+    measure: (type: ts.TypeNode) => number
+  ) {
+    const seen = new Set<ts.TypeNode>();
+    const parts: ts.TypeNode[] = [];
+    let count = 1;
+
+    function collect(member: ts.TypeNode): boolean {
+      const target = resolve(member);
+
+      if (seen.has(target)) {
+        return false;
+      }
+
+      seen.add(target);
+
+      if (ts.isIntersectionTypeNode(target)) {
+        const start = parts.length;
+        let complete = true;
+
+        for (const part of target.types) {
+          if (!collect(part)) {
+            complete = false;
+          }
+
+          if (count > limit) {
+            return false;
+          }
+        }
+
+        if (!complete) {
+          return false;
+        }
+
+        // All factors were new. Keep the alias instead of its expansion.
+        parts.length = start;
+      } else {
+        count *= measure(target);
+      }
+
+      parts.push(member);
+
+      return true;
+    }
+
+    for (const member of type.types) {
+      collect(member);
+
+      if (count > limit) {
+        return limit + 1;
+      }
+    }
+
+    reduced.set(type, parts);
+
+    return count;
+  }
+
   function width(type: ts.TypeNode): number {
     const known = widths.get(type);
 
@@ -63,7 +125,7 @@ export function typeProducts() {
       count = product ? count * size : count + size;
 
       if (count > limit) {
-        count = limit + 1;
+        count = product ? reduceProduct(type, width) : limit + 1;
         break;
       }
     }
@@ -92,5 +154,84 @@ export function typeProducts() {
     }
   }
 
-  return { register, checkDeclarations, check };
+  // TypeScript distributes before it can remove duplicates. Emit the same
+  // factors we measured, naming extracted terms so recursive fields stay finite.
+  function simplify(
+    statements: ts.Statement[],
+    unique: (name: string) => string
+  ) {
+    if (!reduced.size) {
+      return statements;
+    }
+
+    const names = new Map<ts.Node, string>();
+    const updates = new Map<ts.Node, ts.Node>();
+    const { emitContext } = active();
+
+    for (const [type, parts] of reduced) {
+      const direct = new Set(type.types);
+
+      for (const part of parts) {
+        if (
+          !direct.has(part) &&
+          !ts.isTypeReferenceNode(part) &&
+          !names.has(part)
+        ) {
+          names.set(part, unique("IntersectionPart"));
+        }
+      }
+
+      updates.set(type, factory.createIntersectionTypeNode(parts));
+    }
+
+    const updated = (node: ts.Node) => updates.get(node) ?? node;
+
+    function substitute(node: ts.Node) {
+      const name = names.get(node);
+
+      return name === undefined
+        ? updated(node)
+        : factory.createTypeReferenceNode(name);
+    }
+
+    // Rewrite children before their parents, including references inside
+    // an extracted term. Synthetic documentation belongs to the original node.
+    for (const statement of statements) {
+      const nodes = [...walk(statement)];
+
+      if (!nodes.some((node) => updates.has(node) || names.has(node))) {
+        continue;
+      }
+
+      for (const node of nodes.toReversed()) {
+        const next = ts.visitEachChild(updated(node), substitute);
+
+        if (node !== next) {
+          const docs = emitContext.getSyntheticLeadingComments(node);
+
+          if (docs) {
+            emitContext.setSyntheticLeadingComments(next, [...docs]);
+          }
+
+          updates.set(node, next);
+        }
+      }
+    }
+
+    return [
+      ...Array.from(names, ([type, name]) =>
+        factory.createTypeAliasDeclaration(
+          undefined,
+          factory.createIdentifier(name),
+          undefined,
+          ts.visitNode(type, updated, ts.isTypeNode)
+        )
+      ),
+      ...statements.map((statement) =>
+        ts.visitNode(statement, updated, ts.isStatement)
+      ),
+    ];
+  }
+
+  return { register, checkDeclarations, check, simplify };
 }

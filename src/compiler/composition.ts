@@ -181,7 +181,7 @@ export interface Composition {
   declared: Set<string>;
   keys: ObjectKeys | undefined;
   branch: boolean;
-  projections: Map<string, TypeExpr | undefined>;
+  projections: Map<string, TypeExpr>;
   prefixLength: number;
   children: Map<Position, Composition>;
 }

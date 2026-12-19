@@ -385,6 +385,7 @@ export class TypeTranslator {
   private readonly hints = new Map<string, DiscriminatorHint | undefined>();
   private readonly branches = new Map<string, Set<string>>();
   private readonly pending = new Map<string, PendingDeclaration>();
+  private readonly activeProjections = new Set<string>();
   private readonly warned = new Set<string>();
   private readonly validPatterns = new Set<string>();
   private readonly model: ApiModel;
@@ -591,12 +592,12 @@ export class TypeTranslator {
       return projected;
     }
 
-    // A cycle can also cross an inline array or dictionary before its first reference.
-    if (rules.projections.has(id)) {
+    // An inline allOf can recreate the same scope with a fresh projection cache.
+    if (this.activeProjections.has(id)) {
       return this.declareType(target, `${name}Projected`, "model", wire, id);
     }
 
-    rules.projections.set(id, undefined);
+    this.activeProjections.add(id);
 
     const type = this.translate(
       resolved,
@@ -608,6 +609,8 @@ export class TypeTranslator {
       rules,
       depth + 1
     );
+
+    this.activeProjections.delete(id);
 
     if (rules.literals || rules.sharedTargets.has(resolved.id)) {
       this.declareType(target, `${name}Projected`, "model", wire, id);

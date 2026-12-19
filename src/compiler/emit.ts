@@ -688,7 +688,7 @@ export function emitDeclarations(env: TypeEnvironment, options: Options) {
     return type;
   }
 
-  return { statements, inline };
+  return { statements, inline, simplify: products.simplify };
 }
 
 export const emitImports = (env: TypeEnvironment): ts.ImportDeclaration[] =>
