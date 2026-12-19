@@ -270,6 +270,30 @@ describe("Public API", () => {
     });
   });
 
+  it.each([
+    ["bad source", "bad source"],
+    [false, "false"],
+    [0, "0"],
+    ["", ""],
+    [null, "Generation failed"],
+    [undefined, "Generation failed"],
+    [{ toString: null }, "Generation failed"],
+  ])(
+    "reports the value thrown by a source getter (%j)",
+    async (cause: unknown, message) => {
+      const result = await Sta.generate({
+        get source(): Sta.Source {
+          throw cause;
+        },
+      });
+
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: [{ code: "GENERATION_ERROR", message }],
+      });
+    }
+  );
+
   it("preserves the write report even when a cause has no readable message", async () => {
     const cause = unreadableError();
 
@@ -397,8 +421,102 @@ describe("Public API", () => {
 
     expect(result.diagnostics[0]).toMatchObject({
       code: "INVALID_OPTION",
-      message: "Invalid source access options",
+      message: "Invalid source headers",
     });
+  });
+
+  it.each([
+    [{ kind: "file", path: "" }, {}],
+    [doc(petApi), { roots: [""] }],
+  ] as const)(
+    "honours cancellation before validating options (%#)",
+    async (source, access) => {
+      const result = await Sta.generate(
+        { source },
+        { ...access, signal: AbortSignal.abort() }
+      );
+
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: [{ code: "ABORTED", message: "Generation cancelled" }],
+      });
+    }
+  );
+
+  it("reads the caller's signal once even when access has unknown keys", async () => {
+    let reads = 0;
+
+    const access = {
+      get signal() {
+        reads += 1;
+
+        return reads === 1 ? new AbortController().signal : AbortSignal.abort();
+      },
+      extra: true,
+    };
+
+    const result = await Sta.generate({ source: doc(petApi) }, access);
+    expect(reads).toBe(1);
+    expect(result.diagnostics[0]?.code).toBe("INVALID_OPTION");
+    expect(result.diagnostics[0]?.message).toContain(
+      "Unknown access option extra"
+    );
+  });
+
+  it("rejects a forged signal before checking cancellation", async () => {
+    const signal = { aborted: true };
+    Object.setPrototypeOf(signal, AbortSignal.prototype);
+    const access: Sta.SourceAccess = {};
+    Object.defineProperty(access, "signal", { value: signal });
+
+    const result = await Sta.generate({ source: doc(petApi) }, access);
+    expect(result.diagnostics[0]?.code).toBe("INVALID_OPTION");
+  });
+
+  it("honours cancellation when an access getter throws", async () => {
+    const controller = new AbortController();
+
+    const result = await Sta.generate(
+      { source: doc(petApi) },
+      {
+        signal: controller.signal,
+        get headers(): Headers {
+          controller.abort();
+          throw new Error("unreadable headers");
+        },
+      }
+    );
+
+    expect(result.diagnostics[0]?.code).toBe("ABORTED");
+  });
+
+  it("checks native cancellation even if the aborted getter throws", async () => {
+    const { signal } = new AbortController();
+    Object.defineProperty(signal, "aborted", {
+      get() {
+        throw new Error("unreadable flag");
+      },
+    });
+
+    const result = await Sta.generate(
+      { source: { kind: "file", path: "" } },
+      { signal }
+    );
+
+    expect(result.diagnostics[0]?.code).toBe("INVALID_OPTION");
+  });
+
+  it("reports generation option errors before reading headers", async () => {
+    const result = await Sta.generate(
+      { source: { kind: "file", path: "" } },
+      {
+        get headers(): Headers {
+          throw new Error("unreadable headers");
+        },
+      }
+    );
+
+    expect(result.diagnostics[0]?.code).toBe("INVALID_OPTION");
   });
 
   it("discards files when the last plugin cancels generation", async () => {
