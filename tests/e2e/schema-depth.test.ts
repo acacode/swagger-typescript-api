@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { compileExample, consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
+import { doc, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -442,6 +442,50 @@ describe("schema depth", () => {
       source: { uri: "memory:/openapi", pointer: "/components/schemas/Matrix" },
     });
   });
+
+  it.each(["2.0", "3.0.4", ...schemaVersions])(
+    "requires an id only on recursive parents in %s",
+    async (version) => {
+      const swagger = version === "2.0";
+      const root = swagger ? { $ref: "#/definitions/Root" } : ref("Root");
+      const parent = { allOf: [root, { required: ["id"] }] };
+      const properties = { id: { type: "string" }, parent };
+      const schemas = { Root: { type: "object", properties } };
+
+      const source = doc(
+        swagger
+          ? { swagger: version, definitions: schemas }
+          : { openapi: version, components: { schemas } }
+      );
+
+      const result = await pets({ source });
+      expect(result.diagnostics).toStrictEqual([]);
+      const directory = await temporaryClientDirectory();
+      await Sta.write(result, { directory });
+
+      await compileExample(
+        directory,
+        `
+          const root: api.Root = {};
+          const tree: api.Root = { parent: { id: "a", parent: { id: "b" } } };
+          type Parent = NonNullable<api.Root["parent"]>;
+          type Id = Assert<Equal<Parent["id"], string>>;
+          type Nested = Assert<Equal<NonNullable<Parent["parent"]>, Parent>>;
+        `
+      );
+
+      await runExample(
+        directory,
+        `
+          import assert from "node:assert/strict";
+          import { RootSchema } from "./index.ts";
+          assert.equal(RootSchema.safeParse({}).success, true);
+          assert.equal(RootSchema.safeParse({ parent: { id: "a", parent: { id: "b" } } }).success, true);
+          assert.equal(RootSchema.safeParse({ parent: { id: "a", parent: {} } }).success, false);
+        `
+      );
+    }
+  );
 
   it("keeps input and output aliases distinct under productive recursion", async () => {
     const source = sourceOf(
