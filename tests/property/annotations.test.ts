@@ -1,3 +1,6 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { Hegel } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it } from "vitest";
@@ -6,6 +9,7 @@ import type { Source } from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { schemaDocument } from "../schema.ts";
 import { contents, doc, pets } from "../support.ts";
+import { temporaryDirectory } from "../temporary.ts";
 
 function jsDoc(code: string, declaration: RegExp) {
   for (const match of code.matchAll(/\/\*\*(?<text>.*?)\*\//gsu)) {
@@ -131,6 +135,102 @@ describe("Generated annotations", () => {
   it("marks only deprecated methods and inputs", async () => {
     expect.hasAssertions();
     await checkMethods(methods);
+  });
+
+  it("marks only the deprecated Swagger query parameter", async () => {
+    const source: Source = {
+      kind: "file",
+      path: "tests/spec/deprecated/schema.json",
+    };
+
+    const code = contents(await pets({ source, client: false }));
+
+    expect(jsDoc(code, /^tags\?\s*:/u)).toBe("tags to filter by @deprecated");
+    expect(jsDoc(code, /^limit\?\s*:/u)).toBe(
+      "maximum number of results to return"
+    );
+    expect(jsDoc(code, /^page\?\s*:/u)).toBe("collection page number");
+  });
+
+  it("keeps parameter deprecation with local descriptions and whole queries", async () => {
+    const schema = { type: "string" };
+
+    const Id = {
+      name: "id",
+      in: "path",
+      required: true,
+      schema,
+      description: "Shared id",
+      deprecated: true,
+    };
+
+    const parameters = [
+      { $ref: "#/components/parameters/Id", description: "Local */ id" },
+    ];
+
+    const get = {
+      parameters: [
+        {
+          name: "q",
+          in: "querystring",
+          deprecated: true,
+          content: { "application/json": { schema } },
+        },
+      ],
+      responses: { 204: { description: "Done" } },
+    };
+
+    const result = await pets({
+      source: doc({
+        openapi: "3.2.1",
+        components: { parameters: { Id } },
+        paths: { "/pets/{id}": { parameters, get } },
+      }),
+    });
+
+    const code = contents(result, "contracts.ts");
+    expect(jsDoc(code, /^id\s*:/u)).toBe("Local *\\/ id @deprecated");
+    expect(jsDoc(code, /^query\?\s*:/u)).toBe("@deprecated");
+    expect(contents(result, "pets.ts")).not.toContain("deprecated");
+  });
+
+  it("documents formats, patterns, examples and defaults on their fields", async () => {
+    const path = join(await temporaryDirectory(), "pet.yaml");
+    await writeFile(
+      path,
+      `openapi: 3.1.0
+paths: {}
+components:
+  schemas:
+    Pet:
+      type: object
+      properties:
+        code: { type: string, description: Code, format: sku, pattern: "^a.*/", example: "a*/" }
+        id: { type: integer, format: int64, default: 0, example: 9007199254740993 }
+        active: { type: boolean, default: false }
+        data: { default: null, example: { note: "*/" } }`
+    );
+
+    const result = await pets({
+      source: { kind: "file", path },
+      client: false,
+    });
+
+    const code = contents(result);
+
+    expect(jsDoc(code, /^code\?\s*:/u)).toBe(
+      'Code @format sku @pattern ^a.*\\/ @example "a*\\/"'
+    );
+    expect(jsDoc(code, /^id\?\s*:/u)).toBe(
+      "@format int64 @default 0 @example 9007199254740993"
+    );
+    expect(jsDoc(code, /^active\?\s*:/u)).toBe("@default false");
+    expect(jsDoc(code, /^data\?\s*:/u)).toBe(
+      '@default null @example {"note":"*\\/"}'
+    );
+    await expect(
+      consumerDiagnostics(result, "const pet: api.Pet = {};")
+    ).resolves.toStrictEqual([]);
   });
 
   it("keeps escaped descriptions on their enum constants", async () => {
