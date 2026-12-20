@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
 
-import { isRecord, isString } from "../input/values.ts";
+import { integerBound, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, NodeRef } from "../ir.ts";
 
 export interface Field {
@@ -176,10 +176,24 @@ export const annotation = (value: JsonValue | undefined): string => {
     return "";
   }
 
+  const { format, pattern } = value;
+
+  const jsonTag = (key: "default" | "example") => {
+    const item = value[key];
+
+    return item === undefined
+      ? ""
+      : `@${key} ${integerBound(value, key) ?? JSON.stringify(item)}`;
+  };
+
   return [
     getString(value["title"]),
     getString(value["description"]),
     value["deprecated"] === true ? "@deprecated" : "",
+    isString(format) && `@format ${format}`,
+    jsonTag("default"),
+    isString(pattern) && `@pattern ${pattern}`,
+    jsonTag("example"),
   ]
     .filter(Boolean)
     .join("\n");

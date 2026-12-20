@@ -33,12 +33,14 @@ export const isNumber = (value: unknown): value is number =>
 
 const integerBoundDigits = new WeakMap<Raw, Map<string, string>>();
 
-const boundKeys = new Set([
+const exactIntegerKeys = new Set([
   "minimum",
   "maximum",
   "exclusiveMinimum",
   "exclusiveMaximum",
   "multipleOf",
+  "default",
+  "example",
 ]);
 
 export const integerBound = (schema: Raw, key: string) =>
@@ -65,7 +67,7 @@ export const reviveIntegerBound: NonNullable<ToJSOptions["reviver"]> =
       return number;
     }
 
-    if (isString(key) && boundKeys.has(key)) {
+    if (isString(key) && exactIntegerKeys.has(key)) {
       const digits = isBigInt(value) ? String(value) : context?.source;
 
       if (digits !== undefined && /^-?\d{16,}$/u.test(digits)) {
