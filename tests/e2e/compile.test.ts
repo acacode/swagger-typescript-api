@@ -296,7 +296,7 @@ describe("Generated TypeScript", () => {
         baseUrl: "https://example.test",
         fetch: async (input, init) => {
           const request = new Request(input, init);
-          const query = Object.fromEntries(new URL(request.url).searchParams);
+          const query = [...new URL(request.url).searchParams];
           console.log(JSON.stringify({ tenant: request.headers.get("X-Tenant-ID"), query }));
           return Response.json([]);
         }
@@ -312,7 +312,11 @@ describe("Generated TypeScript", () => {
 
     expect(JSON.parse(stdout)).toStrictEqual({
       tenant: "tenant1",
-      query: { limit: "10", cursor: "a+b=", returnCount: "false" },
+      query: [
+        ["limit", "10"],
+        ["cursor", "a+b="],
+        ["returnCount", "false"],
+      ],
     });
     await check(cwd);
   });
