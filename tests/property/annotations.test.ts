@@ -152,6 +152,29 @@ describe("Generated annotations", () => {
     expect(jsDoc(code, /^page\?\s*:/u)).toBe("collection page number");
   });
 
+  it("keeps Swagger parameter deprecation on the request body", async () => {
+    const body = {
+      name: "pet",
+      in: "body",
+      deprecated: true,
+      description: "Old payload",
+      schema: { type: "string" },
+    };
+
+    const post = {
+      parameters: [body],
+      responses: { 204: { description: "Done" } },
+    };
+
+    const result = await pets({
+      source: doc({ swagger: "2.0", paths: { "/pets": { post } } }),
+    });
+
+    expect(jsDoc(contents(result, "contracts.ts"), /^body\?\s*:/u)).toBe(
+      "Old payload @deprecated"
+    );
+  });
+
   it("keeps parameter deprecation with local descriptions and whole queries", async () => {
     const schema = { type: "string" };
 
@@ -231,6 +254,53 @@ components:
     await expect(
       consumerDiagnostics(result, "const pet: api.Pet = {};")
     ).resolves.toStrictEqual([]);
+  });
+
+  it("preserves the digits of integers inside JSON examples and defaults", async () => {
+    const path = join(await temporaryDirectory(), "ids.json");
+    await writeFile(
+      path,
+      `{
+        "openapi": "3.1.0",
+        "paths": {},
+        "components": { "schemas": { "Batch": {
+          "type": "object",
+          "properties": {
+            "ids": {
+              "type": "array",
+              "items": { "type": "integer", "format": "int64" },
+              "default": [-9007199254740993],
+              "example": [9007199254740993]
+            },
+            "owner": { "type": "object", "example": { "id": 9007199254740993 } }
+          }
+        } } }
+      }`
+    );
+
+    const code = contents(
+      await pets({ source: { kind: "file", path }, client: false })
+    );
+
+    expect(jsDoc(code, /^ids\?\s*:/u)).toBe(
+      "@default [-9007199254740993] @example [9007199254740993]"
+    );
+    expect(jsDoc(code, /^owner\?\s*:/u)).toBe(
+      '@example {"id":9007199254740993}'
+    );
+  });
+
+  it("keeps each schema example on one JSDoc line", async () => {
+    const label = { type: "string", example: "a\u2028b\u2029c" };
+    const price = { type: "integer", examples: [0, 42] };
+    const source = schemaDocument("3.1.2", {
+      Pet: { type: "object", properties: { label, price } },
+    });
+
+    const code = contents(await pets({ source, client: false }));
+
+    expect(jsDoc(code, /^label\?\s*:/u)).toBe('@example "a\\u2028b\\u2029c"');
+    expect(jsDoc(code, /^price\?\s*:/u)).toBe("@example 0 @example 42");
   });
 
   it("keeps escaped descriptions on their enum constants", async () => {
