@@ -404,7 +404,7 @@ ${snippet(guide, "yaml ordered")}
     expect(contracts).toContain("GetPetResult");
   });
 
-  it("the migration example handles malformed JSON on HTTP 200", async () => {
+  it("the migration example parses JSON only for a matching response", async () => {
     const guide = await page("migration");
     const cwd = await temporaryClientDirectory();
 
@@ -414,18 +414,29 @@ ${snippet(guide, "yaml ordered")}
     );
     await runCli(cwd, ...snippet(guide, "sh").split(" ").slice(2));
 
-    const { stderr } = await runExample(
-      cwd,
-      `
-      globalThis.fetch = async () => new Response("{", {
-        status: 200, headers: { "Content-Type": "application/json" }
-      });
-      ${snippet(guide, "ts call.ts")}
-      `
-    );
+    const request = async (status: number, contentType: string) => {
+      const { stderr } = await runExample(
+        cwd,
+        `
+        globalThis.fetch = async () => new Response("{", {
+          status: ${status}, headers: { "Content-Type": "${contentType}" }
+        });
+        ${snippet(guide, "ts call.ts")}
+        `
+      );
 
-    expect(stderr).toContain("Invalid response (HTTP 200)");
-    expect(stderr).toContain("SyntaxError");
+      return stderr;
+    };
+
+    const invalid = await request(200, "application/json");
+    expect(invalid).toContain("Invalid response (HTTP 200)");
+    expect(invalid).toContain("SyntaxError");
+    await expect(request(200, "text/plain")).resolves.toContain(
+      "Untyped response (HTTP 200)"
+    );
+    await expect(request(201, "application/json")).resolves.toContain(
+      "Untyped response (HTTP 201)"
+    );
   });
 
   it("groups operations with a configurable plugin imported from a TypeScript module", async () => {

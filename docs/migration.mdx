@@ -62,12 +62,16 @@ const reply = await client.pets.getPet({ path: { id: 42 } });
 
 if (reply.body.kind === "invalid") {
   console.error(`Invalid response (HTTP ${reply.status})`, reply.body.cause);
+} else if (reply.body.kind === "untyped") {
+  console.error(`Untyped response (HTTP ${reply.status})`);
 } else if (reply.match === "200" && reply.body.kind === "decoded") {
   console.log(reply.body.data);
 }
 ```
 
-HTTP errors now resolve with a typed result. When the client reads a complete JSON response, malformed JSON or a schema mismatch gives you `reply.body.kind === "invalid"`, even for HTTP 200. Check [`reply.body.kind`](/responses#inspect-the-body) before using the data.
+HTTP errors now resolve with a typed result. Check [`reply.body.kind`](/responses#inspect-the-body) even when `reply.ok` is true.
+
+The Pets specification declares a complete `application/json` response for HTTP 200. When both the status and media type match, malformed JSON or a schema mismatch sets `reply.body.kind` to `"invalid"`. Try the same payload with HTTP 200 and `text/plain`, or with HTTP 201 and `application/json`. Neither combination is declared, so the client returns an `"untyped"` body.
 
 The call can still reject if the input is invalid, the network fails, you cancel the request or the client cannot read a complete response. For a [streamed sequence](/responses#read-a-sequence) with `itemSchema` alone, the client parses and validates each item as you read it. Catch read, parse and validation errors around the `for await` loop.
 
