@@ -411,6 +411,9 @@ function groupItems(graph: Graph, layers: Layer[], prefix: NodeRef[][]) {
   return items;
 }
 
+const containsSchema = (graph: Graph, schema: Raw) =>
+  graph.dialect.jsonSchema2020 ? schema["contains"] : undefined;
+
 function literalPositions(
   graph: Graph,
   layers: Layer[],
@@ -424,7 +427,7 @@ function literalPositions(
     groupItems(graph, layers, items);
 
     for (const { node, schema } of layers) {
-      const { contains } = schema;
+      const contains = containsSchema(graph, schema);
 
       if (contains !== true && !isRecord(contains)) {
         continue;
@@ -562,7 +565,7 @@ function* predicateGroups(graph: Graph, layers: Layer[]) {
       properties.set(name, declarations);
     }
 
-    if (isRecord(schema["contains"])) {
+    if (isRecord(containsSchema(graph, schema))) {
       contains.push(graph.child(node, "contains"));
     }
 
@@ -616,11 +619,12 @@ function checkConditionalBounds(graph: Graph, roots: NodeRef[]) {
   }
 }
 
-function intersectsPredicates(layers: Layer[]) {
+const hasBoundPredicate = (graph: Graph, schema: Raw) =>
+  isRecord(schema["not"]) || isRecord(containsSchema(graph, schema));
+
+function intersectsPredicates(graph: Graph, layers: Layer[]) {
   return (
-    layers.some(
-      ({ schema }) => isRecord(schema["not"]) || isRecord(schema["contains"])
-    ) ||
+    layers.some(({ schema }) => hasBoundPredicate(graph, schema)) ||
     layers.filter(
       ({ schema }) =>
         schema["anyOf"] !== undefined || schema["oneOf"] !== undefined
@@ -945,7 +949,7 @@ export function sharedScope(
     if (at !== matchingProperties) {
       checkSharedBounds(graph, parts, nodes);
 
-      if (intersectsPredicates(parts)) {
+      if (intersectsPredicates(graph, parts)) {
         checkConditionalBounds(graph, nodes);
       }
     }
@@ -1159,7 +1163,7 @@ export function composition(
     Array.isArray(schema["allOf"]) && !singleReference(graph, schema);
 
   if (!overlap && !branching && !grouped && !hasSiblings(graph, schema)) {
-    if (isRecord(schema["contains"]) || isRecord(schema["not"])) {
+    if (hasBoundPredicate(graph, schema)) {
       checkConditionalBounds(graph, [root]);
     }
 
