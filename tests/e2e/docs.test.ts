@@ -404,6 +404,30 @@ ${snippet(guide, "yaml ordered")}
     expect(contracts).toContain("GetPetResult");
   });
 
+  it("the migration example handles malformed JSON on HTTP 200", async () => {
+    const guide = await page("migration");
+    const cwd = await temporaryClientDirectory();
+
+    await writeFile(
+      join(cwd, "pets.yaml"),
+      snippet(await page("index"), "yaml pets.yaml")
+    );
+    await runCli(cwd, ...snippet(guide, "sh").split(" ").slice(2));
+
+    const { stderr } = await runExample(
+      cwd,
+      `
+      globalThis.fetch = async () => new Response("{", {
+        status: 200, headers: { "Content-Type": "application/json" }
+      });
+      ${snippet(guide, "ts call.ts")}
+      `
+    );
+
+    expect(stderr).toContain("Invalid response (HTTP 200)");
+    expect(stderr).toContain("SyntaxError");
+  });
+
   it("groups operations with a configurable plugin imported from a TypeScript module", async () => {
     const cwd = await temporaryConfigDirectory();
     await writeFile(
