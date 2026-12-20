@@ -213,10 +213,15 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetEstimatesPriceInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetEstimatesPriceResult> => GET /estimates/price
-    parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true }
-    parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true }
-    parameters: { name: "end_latitude", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "end_longitude", in: "query", required: true, style: "form", explode: true },
+    operationId: "getEstimatesPrice"
+    server: "https://api.uber.com/v1"
+    parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "end_latitude", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "end_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** Time Estimates
    * The Time Estimates endpoint returns ETAs for all products offered at a given location, with the responses expressed as integers in seconds. We recommend that this endpoint be called every minute to provide the most accurate, up-to-date ETAs.
    * @request GET:/estimates/time */
@@ -224,10 +229,15 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetEstimatesTimeInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetEstimatesTimeResult> => GET /estimates/time
-    parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true }
-    parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true }
-    parameters: { name: "customer_uuid", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "product_id", in: "query", required: false, style: "form", explode: true },
+    operationId: "getEstimatesTime"
+    server: "https://api.uber.com/v1"
+    parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "customer_uuid", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "product_id", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
 });
 
 // index.ts
@@ -278,9 +288,13 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetProductsInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetProductsResult> => GET /products
-    parameters: { name: "latitude", in: "query", required: true, style: "form", explode: true }
-    parameters: { name: "longitude", in: "query", required: true, style: "form", explode: true }
-    security: { apikey: [] },
+    operationId: "getProducts"
+    server: "https://api.uber.com/v1"
+    parameters: { name: "latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    security: { apikey: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
 });
 
 // user.ts
@@ -294,13 +308,24 @@ export const createGroup2 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetHistoryInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetHistoryResult> => GET /history
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true },
+    operationId: "getHistory"
+    server: "https://api.uber.com/v1"
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** User Profile
    * The User Profile endpoint returns information about the Uber user that has authorized with the application.
    * @request GET:/me */
   getMe: (
     input: Contracts.GetMeInput = {},
     call?: runtime.CallOptions,
-  ): Promise<Contracts.GetMeResult> => GET /me,
+  ): Promise<Contracts.GetMeResult> => GET /me
+    operationId: "getMe"
+    server: "https://api.uber.com/v1"
+    parameters: []
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
 });

@@ -23,7 +23,7 @@ Run `bun run typecheck` to check the generator, tests and tool configuration wit
 
 ## Review generated API changes
 
-Run `bun run test tests/e2e/public-api.test.ts` to compare ten generated Fetch clients with the [committed snapshots](e2e/__snapshots__/public-api). Each snapshot records the files, exports, models, enums, JSDoc, method signatures and result types. The operation summaries show the HTTP method, path and serialisation settings. The clients share [one snapshot of the public runtime types](e2e/__snapshots__/public-api/runtime.snap).
+Run `bun run test tests/e2e/public-api.test.ts` to compare ten generated Fetch clients with the [committed snapshots](e2e/__snapshots__/public-api). Each snapshot records the files, exports, models, enums, JSDoc, method signatures and result types. The operation summaries include the server, HTTP method, path, serialisation settings, security requirements, response statuses and media types. The snapshots replace internal validator numbers with `<validator>`. The clients share [one snapshot of the public runtime types](e2e/__snapshots__/public-api/runtime.snap).
 
 For an intentional change, run `bun run test tests/e2e/public-api.test.ts -u`. Review the diff and commit it with the change. Keep consumer tests for the values TypeScript accepts and HTTP tests for the requests the client sends.
 

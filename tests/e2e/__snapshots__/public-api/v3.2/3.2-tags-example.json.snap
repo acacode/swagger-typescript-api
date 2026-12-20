@@ -58,7 +58,11 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   getFlightsDelayed: (
     input: Contracts.GetFlightsDelayedInput = {},
     call?: runtime.CallOptions,
-  ): Promise<Contracts.GetFlightsDelayedResult> => GET /flights/delayed,
+  ): Promise<Contracts.GetFlightsDelayedResult> => GET /flights/delayed
+    operationId: "getFlightsDelayed"
+    parameters: []
+    security: []
+    responses: [],
 });
 
 // domestic.ts
@@ -70,7 +74,11 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
   getFlightsDomestic: (
     input: Contracts.GetFlightsDomesticInput = {},
     call?: runtime.CallOptions,
-  ): Promise<Contracts.GetFlightsDomesticResult> => GET /flights/domestic,
+  ): Promise<Contracts.GetFlightsDomesticResult> => GET /flights/domestic
+    operationId: "getFlightsDomestic"
+    parameters: []
+    security: []
+    responses: [],
 });
 
 // flights.ts
@@ -82,7 +90,11 @@ export const createGroup2 = (config: runtime.ClientOptions) => ({
   getFlights: (
     input: Contracts.GetFlightsInput = {},
     call?: runtime.CallOptions,
-  ): Promise<Contracts.GetFlightsResult> => GET /flights,
+  ): Promise<Contracts.GetFlightsResult> => GET /flights
+    operationId: "getFlights"
+    parameters: []
+    security: []
+    responses: [],
 });
 
 // index.ts
@@ -123,5 +135,9 @@ export const createGroup3 = (config: runtime.ClientOptions) => ({
   getFlightsInternational: (
     input: Contracts.GetFlightsInternationalInput = {},
     call?: runtime.CallOptions,
-  ): Promise<Contracts.GetFlightsInternationalResult> => GET /flights/international,
+  ): Promise<Contracts.GetFlightsInternationalResult> => GET /flights/international
+    operationId: "getFlightsInternational"
+    parameters: []
+    security: []
+    responses: [],
 });
