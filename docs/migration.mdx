@@ -54,18 +54,22 @@ await Sta.write(result, { directory: "./generated-next" });
 
 Replace `new Api(...)` with `createClient(...)`. Pass one input object with fields for each [parameter location](/requests#pass-parameters-by-location). Pass a cancellation signal in the second argument.
 
-```ts
+```ts call.ts
 import { createClient } from "./generated-next/index.ts";
 
 const client = createClient({ baseUrl: "https://pets.example.com" });
 const reply = await client.pets.getPet({ path: { id: 42 } });
 
-if (reply.match === "200" && reply.body.kind === "decoded") {
+if (reply.body.kind === "invalid") {
+  console.error(`Invalid response (HTTP ${reply.status})`, reply.body.cause);
+} else if (reply.match === "200" && reply.body.kind === "decoded") {
   console.log(reply.body.data);
 }
 ```
 
-HTTP errors now resolve with a typed result. Handle `body.kind === "invalid"` for a malformed or mismatched response. Catch invalid request input, network failures, and cancellation.
+HTTP errors now resolve with a typed result. A `200` response can also contain malformed JSON or fail schema validation. In both cases the call resolves, so a `catch` block alone will miss the error. Check [`reply.body.kind`](/responses#inspect-the-body) even when `reply.ok` is true.
+
+Catch invalid request input, network failures, cancellation and failures to read the response stream.
 
 Move Axios interceptors for common headers, tracing, or retries into a [Fetch wrapper](/requests#authenticate-requests). Use `authorize` for security schemes. Check whether your application relies on Axios features such as upload progress.
 
