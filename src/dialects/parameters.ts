@@ -669,6 +669,12 @@ export const inputs = (
 
       form.set(name, node);
     } else if (isParameterLocation(graph, location)) {
+      if (data["deprecated"] === true) {
+        docs.description = [docs.description, "@deprecated"]
+          .filter(Boolean)
+          .join("\n");
+      }
+
       parameters.push({
         name,
         ...parameterValue(graph, node, location),
