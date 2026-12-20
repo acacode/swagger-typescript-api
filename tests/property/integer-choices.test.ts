@@ -3,9 +3,9 @@ import { inspect } from "node:util";
 import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { consumerDiagnostics } from "../consumer.ts";
+import { compileExample, writeClient } from "../consumer.ts";
 import { mark } from "../diagnostics.ts";
-import { modelSchemas, schemaDocument } from "../schema.ts";
+import { importSchemas, schemaDocument } from "../schema.ts";
 import { pets } from "../support.ts";
 
 const integer = { type: "integer" };
@@ -88,7 +88,9 @@ describe("Integer representations", () => {
     );
 
     expect(Object.keys(schemas)).toHaveLength(182 + 96);
-    const models = await modelSchemas("3.2.1", schemas);
+    const result = await pets({ source: schemaDocument("3.2.1", schemas) });
+    const directory = await writeClient(result);
+    const models = await importSchemas(directory);
     const examples: string[] = [];
 
     for (const { name, input, big } of cases) {
@@ -117,8 +119,6 @@ describe("Integer representations", () => {
       }
     }
 
-    const result = await pets({ source: schemaDocument("3.2.1", schemas) });
-    const issues = await consumerDiagnostics(result, examples.join("\n"));
-    expect(issues).toStrictEqual([]);
+    await compileExample(directory, examples.join("\n"));
   });
 });
