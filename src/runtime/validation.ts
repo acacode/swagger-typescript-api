@@ -268,6 +268,28 @@ const int64Probes = new WeakSet<object>();
 const isInt64Probe = (value: DecodedBody["data"]) =>
   (Array.isArray(value) || isRecord(value)) && int64Probes.has(value);
 
+export function decimalInteger(source: string, maxDigits: number) {
+  const [mantissa = "", exponent = "0"] = source.split(/[Ee]/u);
+  const [whole = "", fraction = ""] = mantissa.split(".");
+  const negative = whole.startsWith("-");
+  const digits = (whole.replace(/^[+-]/u, "") + fraction).replace(/^0+/u, "");
+
+  if (!digits) {
+    return 0n;
+  }
+
+  const end = digits.length + Number(exponent) - fraction.length;
+
+  // Reject fractions and bound the expansion before constructing a bigint.
+  if (end <= 0 || end > maxDigits || /[1-9]/u.test(digits.slice(end))) {
+    return null;
+  }
+
+  const magnitude = BigInt(digits.slice(0, end).padEnd(end, "0"));
+
+  return negative ? -magnitude : magnitude;
+}
+
 // Keep the token until validation determines whether this field is an int64.
 class JsonNumber {
   // Exclusions and exclusive unions compare candidates against the same JSON token.
@@ -470,25 +492,7 @@ class JsonNumber {
   }
 
   integer() {
-    const [mantissa = "", exponent = "0"] = this.source.split(/[Ee]/u);
-    const [whole = "", fraction = ""] = mantissa.split(".");
-    const negative = whole.startsWith("-");
-    const digits = (whole.replace(/^[+-]/u, "") + fraction).replace(/^0+/u, "");
-
-    if (!digits) {
-      return 0n;
-    }
-
-    const end = digits.length + Number(exponent) - fraction.length;
-
-    // Reject fractions and bound the expansion before constructing a bigint.
-    if (end <= 0 || end > 19 || /[1-9]/u.test(digits.slice(end))) {
-      return null;
-    }
-
-    const magnitude = BigInt(digits.slice(0, end).padEnd(end, "0"));
-
-    return negative ? -magnitude : magnitude;
+    return decimalInteger(this.source, 19);
   }
 }
 

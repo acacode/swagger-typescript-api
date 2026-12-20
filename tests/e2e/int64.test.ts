@@ -1137,20 +1137,20 @@ describe("Signed int64 wire values (#687)", () => {
   );
 
   it.each(["json", "yaml"])(
-    "reads exponent bounds without a run of sixteen digits in %s",
+    "keeps signed int64 bounds exact in %s exponent notation",
     async (format) => {
       const directory = await temporaryClientDirectory();
       const path = join(directory, `api.${format}`);
       const schema = `{"type":"integer","format":"int64","minimum":-9.007199254740993e15,"maximum":9.007199254740993E+15}`;
 
-      await writeFile(
-        path,
+      const document =
         format === "json"
           ? `{"openapi":"3.1.0","components":{"schemas":{"Id":${schema}}}}`
-          : `openapi: 3.1.0\ncomponents:\n  schemas:\n    Id: ${schema}`
-      );
+          : `openapi: 3.1.0\ncomponents:\n  schemas:\n    Id: ${schema}`;
 
-      const result = await pets({ source: { kind: "file", path } });
+      await writeFile(path, document);
+      const file = { kind: "file", path } as const;
+      const result = await pets({ source: file });
       await Sta.write(result, { directory });
 
       const { IdSchema } = await vi.importActual<{ IdSchema: z.ZodMiniType }>(
@@ -1162,6 +1162,16 @@ describe("Signed int64 wire values (#687)", () => {
         expect(IdSchema.parse(edge)).toBe(edge);
         expect(IdSchema.safeParse(edge + sign).success).toBeFalsy();
       }
+
+      await writeFile(
+        path,
+        document.replace("9.007199254740993E+15", "9007199254740993.5")
+      );
+      const fractional = await Sta.generate({ source: file });
+      expect(fractional.ok).toBeFalsy();
+      expect(fractional.diagnostics).toContainEqual(
+        expect.objectContaining({ code: "INPUT_SCHEMA" })
+      );
     }
   );
 

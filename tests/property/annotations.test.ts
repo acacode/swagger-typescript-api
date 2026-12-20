@@ -294,10 +294,12 @@ components:
     "keeps integral decimal and exponent examples exact in %s files",
     async (format) => {
       const path = join(await temporaryDirectory(), `ids.${format}`);
+
       const fields = `{
         "id": {"default": 9007199254740993.0, "example": 9007199254740993e0},
         "data": {"example": [-9.007199254740993E+15, 90071992547409930e-1, "1e18", 1.25]}
       }`;
+
       const batch = `{"type": "object", "properties": ${fields}}`;
 
       await writeFile(

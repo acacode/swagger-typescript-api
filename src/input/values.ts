@@ -4,7 +4,7 @@ import * as z from "zod";
 import type { SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
 import type { JsonValue, Raw } from "../ir.ts";
-import { isBigInt } from "../runtime/validation.ts";
+import { decimalInteger, isBigInt } from "../runtime/validation.ts";
 
 export const arrayIndex = /^(?:0|[1-9]\d*)$/u;
 
@@ -46,6 +46,20 @@ export function inheritIntegerDigits(from: Raw, to: Raw) {
   }
 }
 
+export function sourceInteger(value: number, source: string | undefined) {
+  if (
+    source === undefined ||
+    !Number.isInteger(value) ||
+    Number.isSafeInteger(value) ||
+    Number(source) !== value
+  ) {
+    return null;
+  }
+
+  // Finite numbers have at most 309 integer digits, even in exponent notation.
+  return decimalInteger(source, 309);
+}
+
 export const reviveInteger: NonNullable<ToJSOptions["reviver"]> =
   function reviveInteger(
     this: JsonContainer,
@@ -59,12 +73,14 @@ export const reviveInteger: NonNullable<ToJSOptions["reviver"]> =
       return number;
     }
 
-    const digits = isBigInt(value) ? String(value) : context?.source;
+    const exact = isBigInt(value)
+      ? value
+      : sourceInteger(number, context?.source);
 
-    if (isString(key) && digits !== undefined && /^-?\d{16,}$/u.test(digits)) {
+    if (isString(key) && exact !== null) {
       const entries = sourceIntegers.get(this) ?? new Map<string, string>();
 
-      entries.set(key, digits);
+      entries.set(key, String(exact));
       sourceIntegers.set(this, entries);
     }
 

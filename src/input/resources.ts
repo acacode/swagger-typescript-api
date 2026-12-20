@@ -3,13 +3,19 @@ import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { parse, YAMLParseError } from "yaml";
+import { isScalar, parseDocument, visit, YAMLParseError } from "yaml";
 import * as z from "zod";
 
 import type { Source, SourceAccess, SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
 import type { JsonValue, NodeRef, Options } from "../ir.ts";
-import { documentAt, jsonDocument, reviveInteger } from "./values.ts";
+import {
+  documentAt,
+  isNumber,
+  jsonDocument,
+  reviveInteger,
+  sourceInteger,
+} from "./values.ts";
 
 const maxResources = 128;
 const maxRedirects = 5;
@@ -97,19 +103,44 @@ async function entryResource(source: Source) {
   }
 }
 
-const yamlOptions = { logLevel: "error", maxAliasCount: 100 } as const;
+function yamlValue(
+  text: string,
+  location: SourceLocation,
+  exact: boolean
+): JsonValue {
+  const document = parseDocument(text, {
+    logLevel: "error",
+    intAsBigInt: exact,
+  });
+
+  if (document.errors[0]) {
+    throw document.errors[0];
+  }
+
+  if (exact) {
+    // intAsBigInt handles plain integers. Float scalars still carry their source here.
+    visit(document, (_, node) => {
+      if (isScalar(node) && isNumber(node.value)) {
+        node.value = sourceInteger(node.value, node.source) ?? node.value;
+      }
+    });
+  }
+
+  return documentAt(location).parse(
+    document.toJS({
+      maxAliasCount: 100,
+      ...(exact && { reviver: reviveInteger }),
+    })
+  );
+}
 
 const parseYaml = (
   text: string,
   location: SourceLocation,
   exact: boolean
 ): JsonValue => {
-  const options = exact
-    ? { ...yamlOptions, intAsBigInt: true, reviver: reviveInteger }
-    : yamlOptions;
-
   try {
-    return documentAt(location).parse(parse(text, options));
+    return yamlValue(text, location, exact);
   } catch (error) {
     if (error instanceof YAMLParseError && error.code === "MISSING_CHAR") {
       const [offset] = error.pos;
@@ -120,7 +151,7 @@ const parseYaml = (
         const joined =
           text.slice(0, offset - 1) + text.slice(offset + 1).trimStart();
 
-        return documentAt(location).parse(parse(joined, options));
+        return yamlValue(joined, location, exact);
       }
     }
 
@@ -129,7 +160,7 @@ const parseYaml = (
 };
 
 function parseResource(text: string, location: SourceLocation): JsonValue {
-  const exact = /\d{16}/u.test(text);
+  const exact = /\d{16}|\d\.?[Ee]\+?\d/u.test(text);
 
   try {
     try {
