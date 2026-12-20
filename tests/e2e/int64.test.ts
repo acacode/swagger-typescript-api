@@ -1024,7 +1024,10 @@ describe("Signed int64 wire values (#687)", () => {
       } });
       const save = body => client.ids.save({body});
       for (const n of [9007199254740994n, 9007199254740995n]) {
-        await assert.rejects(save(n));
+        await assert.rejects(save(n), {
+          name: "TypeError",
+          message: "Invalid request body",
+        });
       }
       assert.equal(calls, 0);
       for (response of [9007199254740994n, 9007199254740995n]) {
@@ -1134,19 +1137,21 @@ describe("Signed int64 wire values (#687)", () => {
   );
 
   it.each([
-    { enum: [Number(max)] },
-    { const: Number(max) },
-    { minimum: Number(max) },
-    { multipleOf: Number(max) },
+    { ...id, enum: [Number(max)] },
+    { ...id, const: Number(max) },
+    { ...id, minimum: Number(max) },
+    { ...id, multipleOf: Number(max) },
+    { ...nullableId, minimum: Number(max) },
+    { oneOf: [id, { type: "null" }], maximum: Number(max) },
   ])(
-    "diagnoses an unsafe int64 constraint inherited through a reference %j",
-    async (constraint) => {
+    "reports an unsafe int64 constraint on the schema that declares it in %j",
+    async (schema) => {
       const result = await Sta.generate({
         source: doc({
           openapi: "3.1.0",
           paths: {},
           components: {
-            schemas: { Id: int64, Unsafe: { ...id, ...constraint } },
+            schemas: { Id: int64, Unsafe: schema },
           },
         }),
       });
@@ -1161,8 +1166,6 @@ describe("Signed int64 wire values (#687)", () => {
   );
 
   it.each([
-    { ...nullableId, minimum: Number(max) },
-    { oneOf: [id, { type: "null" }], maximum: Number(max) },
     { ...nullableId, allOf: [limit] },
     { ...id, not: limit },
     { ...id, not: { not: limit } },
@@ -1210,7 +1213,7 @@ describe("Signed int64 wire values (#687)", () => {
       },
     },
   ])(
-    "diagnoses pre-parsed bounds that can apply to int64 values in %j",
+    "reports an unsafe int64 bound at the referenced schema in %j",
     async (schema) => {
       const result = await Sta.generate({
         source: doc({
@@ -1227,7 +1230,11 @@ describe("Signed int64 wire values (#687)", () => {
       });
 
       expect(result.ok).toBeFalsy();
-      expect(result.diagnostics.at(-1)?.code).toBe("INPUT_SCHEMA");
+      expect(result.diagnostics.at(-1)).toMatchObject({
+        code: "INPUT_SCHEMA",
+        severity: "error",
+        source: { pointer: "/components/schemas/Limit" },
+      });
     }
   );
 
@@ -1284,6 +1291,74 @@ describe("Signed int64 wire values (#687)", () => {
       ok: true,
     });
   });
+
+  it.each([
+    ["^foo{2}", "^foobar", true],
+    ["^foo{2,4}", "^foobar", true],
+    ["^foo{1000000000,}", "^foobar", true],
+    ["^foo{2}", "^fooobar", false],
+    ["^foo{0}", "^fobar", false],
+    ["^foo{0,2}", "^fobar", false],
+  ] as const)(
+    "checks whether %s and %s apply an int64 bound to the same key",
+    async (pattern, other, ok) => {
+      const schema = {
+        type: "object",
+        patternProperties: {
+          [pattern]: { maximum: Number(max) },
+          [other]: int64,
+        },
+      };
+
+      const result = await Sta.generate({
+        source: doc({
+          openapi: "3.1.0",
+          paths: {},
+          components: { schemas: { Counts: schema } },
+        }),
+      });
+
+      const errors = result.diagnostics.filter((d) => d.severity === "error");
+      const pointer = `/components/schemas/Counts/patternProperties/${pattern}`;
+
+      expect(result.ok).toBe(ok);
+      expect(errors).toMatchObject(
+        ok ? [] : [{ code: "INPUT_SCHEMA", source: { pointer } }]
+      );
+    }
+  );
+
+  it.each(["2.0", "3.0.3"])(
+    "ignores contains when checking int64 bounds in %s",
+    async (version) => {
+      const bound = { maximum: Number(max) };
+      const array = { type: "array", items: bound, contains: int64 };
+
+      const schemas = {
+        Plain: array,
+        Reversed: { type: "array", items: int64, contains: bound },
+        Negated: { ...array, not: { type: "string" } },
+        Joined: { allOf: [array, { type: "array" }] },
+        Literal: {
+          type: "array",
+          items: { type: "number" },
+          enum: [[Number(max)]],
+          contains: int64,
+        },
+      };
+
+      const input = doc({
+        paths: {},
+        ...(version === "2.0"
+          ? { swagger: version, definitions: schemas }
+          : { openapi: version, components: { schemas } }),
+      });
+
+      await expect(Sta.generate({ source: input })).resolves.toMatchObject({
+        ok: true,
+      });
+    }
+  );
 
   it("retains every digit across the signed range", async () => {
     const save = await create(async (message) =>
