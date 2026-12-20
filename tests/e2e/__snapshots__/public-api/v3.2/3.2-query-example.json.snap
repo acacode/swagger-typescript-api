@@ -1,0 +1,114 @@
+// contracts.ts
+import type { HttpCase, Decoded } from "./runtime.ts";
+
+/** @example "business" */
+export const SearchFlightsBodyCabinClassEnum = {
+  Economy: "economy",
+  PremiumEconomy: "premium-economy",
+  Business: "business",
+  First: "first",
+} as const;
+
+export type SearchFlightsBodyCabinClassEnum =
+  (typeof SearchFlightsBodyCabinClassEnum)[keyof typeof SearchFlightsBodyCabinClassEnum];
+
+/** Search flights with complex criteria
+ * Uses the HTTP QUERY method to perform a safe, idempotent flight search with filters that are too complex for a URL query string.
+ * @request QUERY:/flights/search */
+export type SearchFlightsInput = {
+  body: {
+    /** @example "business" */
+    cabinClass?: SearchFlightsBodyCabinClassEnum;
+    /** @format date
+     * @example "2026-06-15" */
+    departureDate: string;
+    /** @example "LHR" */
+    destination: string;
+    /** @example true */
+    nonStopOnly?: boolean;
+    /** @example "ATL" */
+    origin: string;
+    /** @example 2 */
+    passengers?: number;
+    /** @format date
+     * @example "2026-06-25" */
+    returnDate?: string;
+  };
+};
+
+export type SearchFlightsResult =
+  /** Matching flights */
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          flights?: (object & {
+            /** @format date-time
+             * @example "2026-06-16T10:15:00Z" */
+            arrivalTime?: string;
+            /** @format date-time
+             * @example "2026-06-15T22:30:00Z" */
+            departureTime?: string;
+            /** @example "LHR" */
+            destination?: string;
+            /** @example "DL30" */
+            flightNumber?: string;
+            /** @example "ATL" */
+            origin?: string;
+            /** @format float
+             * @example 1249.99 */
+            price?: number;
+            [Symbol.iterator]?: never;
+          })[];
+          [Symbol.iterator]?: never;
+        }
+      >
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+// flights.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup0 = (config: runtime.ClientOptions) => ({
+  /** Search flights with complex criteria
+   * Uses the HTTP QUERY method to perform a safe, idempotent flight search with filters that are too complex for a URL query string.
+   * @request QUERY:/flights/search */
+  searchFlights: (
+    input: Contracts.SearchFlightsInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.SearchFlightsResult> => QUERY /flights/search
+    body: { required: true, media: [{ type: "application/json" }] },
+});
+
+// index.ts
+export * from "./contracts.ts";
+
+export { SearchFlightsBodyCabinClassEnumSchema } from "./runtime.ts";
+
+import type { ClientOptions } from "./runtime.ts";
+export type {
+  SecurityRequirement,
+  SecurityScheme,
+  SecurityContext,
+  Credentials,
+  ClientOptions,
+  CallOptions,
+  HttpCase,
+  Decoded,
+  ParsedEvent,
+  ServerEvent,
+  SequenceItems,
+} from "./runtime.ts";
+import { createGroup0 } from "./flights.ts";
+export const createClient = (config: ClientOptions = {}) => ({
+  flights: createGroup0(config),
+});
+export type Client = ReturnType<typeof createClient>;

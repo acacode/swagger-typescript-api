@@ -21,7 +21,13 @@ Run `bun run typecheck` to check the generator, tests and tool configuration wit
 | Interactions within a document | [Generated documents](property/documents.test.ts) | Compile and run the same calls with inherited references and with inline definitions. [Replay a reduced case](#replay-a-generated-document) after a failure. |
 | CLI and documentation | [End-to-end tests](e2e) | Run the generated TypeScript directly in Node.js and check the request and response. The Docs7 tests run examples directly from the guides. |
 
-Avoid snapshots of entire generated files. A change to whitespace or declaration order should leave a type test green. Compare output text when the text itself matters, such as a documentation comment or deterministic generation.
+## Review generated API changes
+
+Run `bun run test tests/e2e/public-api.test.ts` to compare ten generated Fetch clients with the [committed snapshots](e2e/__snapshots__/public-api). Each snapshot records the files, exports, models, enums, JSDoc, method signatures and result types. The operation summaries show the HTTP method, path and serialisation settings. The clients share [one snapshot of the public runtime types](e2e/__snapshots__/public-api/runtime.snap).
+
+For an intentional change, run `bun run test tests/e2e/public-api.test.ts -u`. Review the diff and commit it with the change. Keep consumer tests for the values TypeScript accepts and HTTP tests for the requests the client sends.
+
+The [fixtures](fixtures/schemas) cover Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. The OpenAPI Initiative provides the [3.1 examples](https://github.com/OAI/learn.openapis.org/tree/e2a7747e4483544babff9210c1ac98e8ff667fae/examples/v3.1) and [3.2 examples](https://github.com/OAI/learn.openapis.org/tree/e2a7747e4483544babff9210c1ac98e8ff667fae/examples/v3.2) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The four files in those two fixture directories are unchanged copies.
 
 ## Check one contract across generated code
 

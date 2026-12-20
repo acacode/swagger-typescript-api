@@ -1,0 +1,96 @@
+// runtime.ts
+export type SecurityRequirement = Readonly<Record<string, readonly string[]>>;
+
+/** @public */
+export type SecurityScheme = Readonly<
+  { deprecated: boolean; description?: string } & (
+    | { type: "apiKey"; name: string; in: "header" | "query" | "cookie" }
+    | { type: "http"; scheme: string; bearerFormat?: string }
+    | { type: "mutualTLS" }
+    | { type: "oauth2"; flows: OAuthFlows; oauth2MetadataUrl?: string }
+    | { type: "openIdConnect"; openIdConnectUrl: string }
+  )
+>;
+
+/** @public */
+export interface SecurityContext {
+  operationId: string;
+  method: string;
+  url: URL;
+  security: readonly SecurityRequirement[];
+  securitySchemes?: Readonly<Record<string, SecurityScheme>>;
+}
+
+/** @public */
+export type Credentials = Readonly<
+  Record<
+    string,
+    {
+      headers?: Readonly<Record<string, string>>;
+      query?: Readonly<Record<string, string>>;
+      cookies?: Readonly<Record<string, string>>;
+    }
+  >
+>;
+
+/** @public */
+export interface ClientOptions {
+  baseUrl?: string;
+  fetch?: typeof globalThis.fetch;
+  authorize?: (context: SecurityContext) => Credentials | Promise<Credentials>;
+  applyCookies?: (
+    url: URL,
+    cookies: Readonly<Record<string, string | readonly string[]>>,
+    headers: Headers,
+    cookieHeader?: string,
+  ) => void | Promise<void>;
+}
+
+/** @public */
+export interface CallOptions {
+  signal?: AbortSignal;
+}
+
+/** A parsed OpenAPI 3.2 event. Only a schema can project retry to bigint. */
+export type ParsedEvent<Fields = unknown> = Fields & {
+  data: string;
+  event?: string;
+  id?: string;
+  retry?: number | (Fields extends { retry?: infer Delay } ? Extract<Delay, bigint> : never);
+};
+
+/** @public */
+export type SequenceItems<
+  Whole,
+  Item,
+  Kind extends "sse" | "data" = "data",
+> = Whole extends readonly unknown[]
+  ? {
+      [Index in keyof Whole]: Kind extends "sse"
+        ? ParsedEvent<Whole[Index] & Item>
+        : Whole[Index] & Item;
+    }
+  : Whole & (Kind extends "sse" ? ParsedEvent<Item> : Item)[];
+
+/** @public */
+export interface ServerEvent<T> {
+  event: string;
+  id: string;
+  data: T;
+}
+
+/** @public */
+export interface Decoded<M extends string, T> {
+  kind: "decoded";
+  contentType: M;
+  data: T;
+}
+
+/** @public */
+export interface HttpCase<K extends string | null, S extends number, B> {
+  match: K;
+  status: S;
+  ok: boolean;
+  headers: Headers;
+  body: B | { kind: "untyped"; data: unknown } | { kind: "invalid"; cause: unknown };
+}

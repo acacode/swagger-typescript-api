@@ -1,0 +1,48 @@
+// contracts.ts
+import type { HttpCase } from "./runtime.ts";
+
+/** @request GET:/users */
+export type GetUsersInput = Record<string, never>;
+
+export type GetUsersResult = HttpCase<
+  null,
+  number,
+  {
+    kind: "empty";
+  }
+>;
+
+// index.ts
+export * from "./contracts.ts";
+
+import type { ClientOptions } from "./runtime.ts";
+export type {
+  SecurityRequirement,
+  SecurityScheme,
+  SecurityContext,
+  Credentials,
+  ClientOptions,
+  CallOptions,
+  HttpCase,
+  Decoded,
+  ParsedEvent,
+  ServerEvent,
+  SequenceItems,
+} from "./runtime.ts";
+import { createGroup0 } from "./users.ts";
+export const createClient = (config: ClientOptions = {}) => ({
+  users: createGroup0(config),
+});
+export type Client = ReturnType<typeof createClient>;
+
+// users.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup0 = (config: runtime.ClientOptions) => ({
+  /** @request GET:/users */
+  getUsers: (
+    input: Contracts.GetUsersInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetUsersResult> => GET /users
+    security: { bearerAuth: ["read:users", "public"] },
+});
