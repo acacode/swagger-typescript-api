@@ -25,6 +25,11 @@ async function contracts(
   );
 }
 
+const decodedData = `
+  type Data<T extends { body: unknown }> =
+    Extract<T["body"], { kind: "decoded" }> extends { data: infer D } ? D : never;
+`;
+
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
 const select = (keyword: "then" | "else", schema: Raw) => ({
@@ -263,10 +268,41 @@ describe("Schema types", () => {
     const issues = await consumerDiagnostics(
       result,
       `
-      type Data<T extends {body:unknown}> = Extract<T["body"],{kind:"decoded"}> extends {data:infer D} ? D : never;
+      ${decodedData}
       type First = Assert<Equal<Data<api.GetAResult>, {a:string}>>;
       type Second = Assert<Equal<Data<api.GetBResult>, {b:string}>>;
       type Third = Assert<Equal<Data<api.GetCResult>, {c:string}>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps numbered models and their responses when a fourth name collides", async () => {
+    const result = await contracts(
+      {},
+      {
+        source: {
+          kind: "file",
+          path: "tests/spec/name-collision/schema-multiple-canonicals.json",
+        },
+      }
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      ${decodedData}
+      type Base = Assert<Equal<api.FooBar, {fromFooBar:string}>>;
+      type First = Assert<Equal<api.FooBar1, {fromFooBar1:string}>>;
+      type Second = Assert<Equal<api.FooBar2, {fromFooBar2:string}>>;
+      type Renamed = Assert<Equal<api.FooBar3, {fromFooUnderscoreBar:string}>>;
+      type Extra = api./*TS2724*/FooBar4/*end*/;
+
+      type BaseReply = Assert<Equal<Data<api.GetFoobarResult>, api.FooBar>>;
+      type FirstReply = Assert<Equal<Data<api.GetFoobar1Result>, api.FooBar1>>;
+      type SecondReply = Assert<Equal<Data<api.GetFoobar2Result>, api.FooBar2>>;
+      type RenamedReply = Assert<Equal<Data<api.GetFooBarResult>, api.FooBar3>>;
     `
     );
 
