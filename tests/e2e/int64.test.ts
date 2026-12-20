@@ -1136,6 +1136,35 @@ describe("Signed int64 wire values (#687)", () => {
     }
   );
 
+  it.each(["json", "yaml"])(
+    "reads exponent bounds without a run of sixteen digits in %s",
+    async (format) => {
+      const directory = await temporaryClientDirectory();
+      const path = join(directory, `api.${format}`);
+      const schema = `{"type":"integer","format":"int64","minimum":-9.007199254740993e15,"maximum":9.007199254740993E+15}`;
+
+      await writeFile(
+        path,
+        format === "json"
+          ? `{"openapi":"3.1.0","components":{"schemas":{"Id":${schema}}}}`
+          : `openapi: 3.1.0\ncomponents:\n  schemas:\n    Id: ${schema}`
+      );
+
+      const result = await pets({ source: { kind: "file", path } });
+      await Sta.write(result, { directory });
+
+      const { IdSchema } = await vi.importActual<{ IdSchema: z.ZodMiniType }>(
+        pathToFileURL(join(directory, "index.ts")).href
+      );
+
+      for (const sign of [1n, -1n]) {
+        const edge = sign * 9_007_199_254_740_993n;
+        expect(IdSchema.parse(edge)).toBe(edge);
+        expect(IdSchema.safeParse(edge + sign).success).toBeFalsy();
+      }
+    }
+  );
+
   it.each([
     { ...id, enum: [Number(max)] },
     { ...id, const: Number(max) },

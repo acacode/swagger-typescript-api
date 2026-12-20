@@ -290,6 +290,36 @@ components:
     );
   });
 
+  it.each(["json", "yaml"])(
+    "keeps integral decimal and exponent examples exact in %s files",
+    async (format) => {
+      const path = join(await temporaryDirectory(), `ids.${format}`);
+      const fields = `{
+        "id": {"default": 9007199254740993.0, "example": 9007199254740993e0},
+        "data": {"example": [-9.007199254740993E+15, 90071992547409930e-1, "1e18", 1.25]}
+      }`;
+      const batch = `{"type": "object", "properties": ${fields}}`;
+
+      await writeFile(
+        path,
+        format === "json"
+          ? `{"openapi":"3.1.0","components":{"schemas":{"Batch":${batch}}}}`
+          : `openapi: 3.1.0\ncomponents:\n  schemas:\n    Batch: ${batch}`
+      );
+
+      const code = contents(
+        await pets({ source: { kind: "file", path }, client: false })
+      );
+
+      expect(jsDoc(code, /^id\?\s*:/u)).toBe(
+        "@default 9007199254740993 @example 9007199254740993"
+      );
+      expect(jsDoc(code, /^data\?\s*:/u)).toBe(
+        '@example [-9007199254740993,9007199254740993,"1e18",1.25]'
+      );
+    }
+  );
+
   it("keeps each schema example on one JSDoc line", async () => {
     const label = { type: "string", example: "a\u2028b\u2029c" };
     const price = { type: "integer", examples: [0, 42] };
