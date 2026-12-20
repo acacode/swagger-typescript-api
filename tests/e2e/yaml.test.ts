@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parse } from "yaml";
 
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
@@ -76,7 +77,10 @@ describe("YAML payloads", () => {
         return new Response(reply, { headers: { "content-type": "application/yaml" } });
       } });
       const send = async () => (await client.policies.validate({ body: { items: [9007199254740993n] } })).body;
-      await assert.rejects(client.policies.validate({ body: "items: []" }));
+      await assert.rejects(client.policies.validate({ body: "items: []" }), {
+        name: "TypeError",
+        message: "Invalid request body",
+      });
       assert.equal(calls, 0);
       assert.deepEqual(await send(), {
         kind: "decoded", contentType: "application/yaml", data: { items: [9007199254740993n] }
@@ -95,6 +99,33 @@ describe("YAML payloads", () => {
       }
     `
     );
+  });
+
+  it("distinguishes strings from booleans when a YAML schema accepts both", async () => {
+    const mixed = {
+      "application/yaml": {
+        schema: { oneOf: [{ type: "string" }, { type: "boolean" }] },
+      },
+    };
+
+    const directory = await writeClient(await generate(mixed, mixed));
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { createClient } from "./index.ts";
+      const client = createClient({ baseUrl: "https://example.test", fetch: async request => {
+        process.stdout.write(await request.text());
+        return new Response("true", { headers: { "content-type": "application/yaml" } });
+      } });
+      const { body } = await client.policies.validate({ body: "true" });
+      assert.equal(body.kind, "decoded");
+      assert.equal(body.data, true);
+    `
+    );
+
+    expect(parse(stdout)).toBe("true");
   });
 
   it("keeps raw strings and omits the parser for request-only YAML", async () => {

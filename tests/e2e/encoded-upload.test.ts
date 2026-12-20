@@ -88,10 +88,22 @@ describe("Encoded uploads", () => {
         ["files", "sample.png", "image/png", undefined, bytes],
       ]);
 
-      for (const value of ["text", new Blob(["abc"])]) {
+      const lengthIssue = { code: "custom" as const, path: ["file"] };
+
+      const invalid = [
+        ["text", validationIssues(invalidType("Blob", "file"), lengthIssue)],
+        [new Blob(["abc"]), validationIssues(lengthIssue)],
+      ] as const;
+
+      for (const [value, inspect] of invalid) {
         await expect(
-          send(0, { body: { ...body, file: value } })
-        ).rejects.toThrow("Invalid request body");
+          send(
+            0,
+            { body: { ...body, file: value } },
+            "Invalid request body",
+            inspect
+          )
+        ).resolves.toStrictEqual({ hooks: "" });
       }
 
       await expect(

@@ -965,6 +965,27 @@ describe("OpenAPI multipart representations", () => {
   );
 
   it.each(["3.1.2", "3.2.1"] as const)(
+    "sends an array accepted by an unrestricted alternative as one JSON part in %s",
+    async (version) => {
+      const choice = { anyOf: [text, { type: "object" }, {}] };
+      const send = await transport(version, [requestBody(field(choice))]);
+      const { request } = await send(0, { body: { v: ["a", "b"] } });
+      assert.isDefined(request);
+
+      const fields = await parts(request);
+      expect(
+        fields.map((part) => [
+          part.name,
+          part.headers["content-type"],
+          part.bytes,
+        ])
+      ).toStrictEqual([
+        ["v", "application/json", new TextEncoder().encode('["a","b"]')],
+      ]);
+    }
+  );
+
+  it.each(["3.1.2", "3.2.1"] as const)(
     "repeats only the array alternative of a named request field in %s",
     async (version) => {
       const ids = { type: "array", items: text, maxItems: 2 };
