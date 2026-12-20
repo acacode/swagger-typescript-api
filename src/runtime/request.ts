@@ -295,7 +295,7 @@ function requestPart(
     }
 
     if (part?.kind === "choice") {
-      if (isJsonObject(value)) {
+      if (Array.isArray(value) || isJsonObject(value)) {
         return { ...part, kind: "json" };
       }
 

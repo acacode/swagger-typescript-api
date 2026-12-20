@@ -174,8 +174,8 @@ export interface PatternScope {
   pattern?: RegExp;
 }
 
-function literalPrefix(pattern: RegExp | undefined) {
-  if (!pattern || pattern.source.includes("|")) {
+function literalPrefix(pattern: RegExp, limit: number) {
+  if (pattern.source.includes("|")) {
     return "";
   }
 
@@ -191,18 +191,30 @@ function literalPrefix(pattern: RegExp | undefined) {
     return start.slice(1) + rest;
   }
 
+  const minimum = /^\{(?<min>\d+)[,}]/u.exec(rest)?.groups?.["min"];
+
+  if (minimum !== undefined) {
+    const count = Math.min(Number(minimum), limit);
+
+    return start.slice(1, -1) + start.slice(-1).repeat(count);
+  }
+
   return /^[?*{]/u.test(rest) ? start.slice(1, -1) : start.slice(1);
 }
 
 function canOverlap(a: RegExp | undefined, b: RegExp | undefined) {
-  const first = literalPrefix(a);
-  const second = literalPrefix(b);
+  if (!a || !b) {
+    return true;
+  }
 
-  if (first.endsWith("$") && b) {
+  const first = literalPrefix(a, b.source.length);
+  const second = literalPrefix(b, a.source.length);
+
+  if (first.endsWith("$")) {
     return b.test(first.slice(0, -1));
   }
 
-  if (second.endsWith("$") && a) {
+  if (second.endsWith("$")) {
     return a.test(second.slice(0, -1));
   }
 
