@@ -137,7 +137,9 @@ The client encodes text, JSON and forms as UTF-8. Omit `charset` or set it to `U
 
 For a YAML object or array, pass the value described by the schema. For example, pass `{ items: [] }` for an object with an empty `items` list. The client validates the value and sends `{"items":[]}` with the declared YAML content type. [YAML 1.2 accepts JSON syntax](https://www.rfc-editor.org/rfc/rfc9512.html#section-3.4).
 
-This applies to `application/yaml`, `application/x-yaml`, `text/yaml`, `text/x-yaml` and [media types ending in `+yaml`](https://www.rfc-editor.org/rfc/rfc9512.html#section-2.2). For a string schema, supply the serialised text. Sending YAML needs no extra dependency. See [Read YAML](/responses#read-yaml) for the response parser.
+For a string schema, supply the serialised text. The client sends it unchanged. If `oneOf` lists `string` and `boolean` alternatives, the client quotes `"true"` to distinguish the string from the boolean `true`.
+
+This applies to `application/yaml`, `application/x-yaml`, `text/yaml`, `text/x-yaml` and [media types ending in `+yaml`](https://www.rfc-editor.org/rfc/rfc9512.html#section-2.2). Sending YAML needs no extra dependency. See [Read YAML](/responses#read-yaml) for the response parser.
 
 ### Send a sequence
 
