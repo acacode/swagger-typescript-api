@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -8,6 +8,7 @@ import * as Sta from "../../../src/index.ts";
 import type { Raw } from "../../../src/ir.ts";
 import { compileConsumer, consumerDiagnostics } from "../../consumer.ts";
 import { annotate } from "../../diagnostics.ts";
+import { listen } from "../../http.ts";
 import { contents, doc, success } from "../../support.ts";
 import { temporaryDirectory } from "../../temporary.ts";
 
@@ -25,9 +26,11 @@ async function contracts(
   );
 }
 
-const decodedData = `
+const responseTypes = `
   type Data<T extends { body: unknown }> =
     Extract<T["body"], { kind: "decoded" }> extends { data: infer D } ? D : never;
+  // Optional fields alone can make different models mutually assignable.
+  type SameModel<A, B> = Equal<A, B> extends true ? Equal<keyof A, keyof B> : false;
 `;
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
@@ -268,7 +271,7 @@ describe("Schema types", () => {
     const issues = await consumerDiagnostics(
       result,
       `
-      ${decodedData}
+      ${responseTypes}
       type First = Assert<Equal<Data<api.GetAResult>, {a:string}>>;
       type Second = Assert<Equal<Data<api.GetBResult>, {b:string}>>;
       type Third = Assert<Equal<Data<api.GetCResult>, {c:string}>>;
@@ -292,7 +295,7 @@ describe("Schema types", () => {
     const issues = await consumerDiagnostics(
       result,
       `
-      ${decodedData}
+      ${responseTypes}
       type Base = Assert<Equal<api.FooBar, {fromFooBar:string}>>;
       type First = Assert<Equal<api.FooBar1, {fromFooBar1:string}>>;
       type Second = Assert<Equal<api.FooBar2, {fromFooBar2:string}>>;
@@ -797,6 +800,97 @@ describe("Schema types", () => {
       type Empty = Assert<Equal<api.Impossible, never>>;
       type Nullable = Assert<Equal<api.Nullable, null>>;
       type Flag = Assert<Equal<api.Flag, false>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("resolves a remote path and its response relative to their own documents", async () => {
+    const files = new Map<string, string>();
+
+    for (const name of [
+      "schema.yaml",
+      "parts/repro.yaml",
+      "parts/third.yaml",
+    ]) {
+      files.set(
+        `/api/${name}`,
+        await readFile(join("tests/spec/paths-by-url", name), "utf-8")
+      );
+    }
+
+    const origin = await listen(({ pathname }) => {
+      const file = files.get(pathname);
+
+      return file === undefined
+        ? new Response(null, { status: 404 })
+        : new Response(file);
+    });
+
+    const url = new URL("/api/schema.yaml", origin).href;
+
+    const result = success(
+      await Sta.generate({ source: { kind: "url", url } })
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      ${responseTypes}
+      type Reply = Awaited<ReturnType<api.Client["hello"]["getHello"]>>;
+      type Body = Data<Reply>;
+      type Response = Assert<SameModel<Body, api.Repository>>;
+      type Alias = Assert<SameModel<api.RootRepository, Body>>;
+      type Slug = Assert<Equal<Body["slug"], string | undefined>>;
+      type Owner = Assert<Equal<Body["owner"], api.User | undefined>>;
+      type Username = Assert<Equal<NonNullable<Body["owner"]>["username"], string | undefined>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("preserves models across recursive references in separate files", async () => {
+    const result = success(
+      await Sta.generate({
+        source: { kind: "file", path: "tests/spec/paths/schema-local.yaml" },
+      })
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      ${responseTypes}
+      type Repository = Data<api.GetRepositoryResult>;
+      type User = Data<api.GetExternalUserResult>;
+      type Container = Data<api.GetExternalContainerResult>;
+      type Bridge = Data<api.GetExternalBridgeResult>;
+      type RepositoryReply = Assert<SameModel<Repository, api.Repository>>;
+      type UserReply = Assert<SameModel<User, api.User>>;
+      type ContainerReply = Assert<SameModel<Container, api.CrossFileMixed>>;
+      type BridgeReply = Assert<SameModel<Bridge, api.CrossBridge>>;
+      type RootBridge = Assert<SameModel<api.BridgeViaRepro, Bridge>>;
+      type RootUser = Assert<SameModel<api.UserViaRepro, User>>;
+      type RootRepository = Assert<SameModel<api.RepositoryViaRepro, Repository>>;
+
+      type Slug = Assert<Equal<Repository["slug"], string | undefined>>;
+      type Username = Assert<Equal<User["username"], string | undefined>>;
+      type Alias = NonNullable<Container["externalRepositoryAlias"]>;
+      type Owner = Assert<SameModel<NonNullable<Alias["owner"]>, User>>;
+      type Nested = NonNullable<Bridge["nestedFromRepro"]>;
+      type UserAlias = Assert<SameModel<NonNullable<Nested["userAlias"]>, User>>;
+
+      type Complex = Extract<api.ReproCrossUnionRoot, {unionAlias?: unknown}>;
+      type Node = NonNullable<Complex["node"]>;
+      type Member = Assert<SameModel<NonNullable<Node["users"]>[number], User>>;
+      type Combined = NonNullable<Complex["allOfAlias"]>;
+      type Envelope = Assert<SameModel<NonNullable<Combined["envelope"]>, api.MultiFileEnvelope>>;
+      type Bundle = Extract<NonNullable<Complex["anyOfAlias"]>, {chain?: unknown}>;
+      type Chain = Assert<SameModel<NonNullable<Bundle["chain"]>[number], Nested>>;
+      type Cycle = NonNullable<Bundle["cyclic"]>;
+      type Back = NonNullable<Cycle["cyclics"]>["bar"];
+      type Recursive = Assert<SameModel<NonNullable<Back>, Cycle>>;
     `
     );
 
