@@ -1,0 +1,969 @@
+// contracts.ts
+import type { HttpCase, Decoded, StyledParameter } from "./runtime.ts";
+
+export type Gif = object & {
+  /** The unique bit.ly URL for this GIF
+   * @example "http://gph.is/1gsWDcL" */
+  bitly_url?: string;
+  /** Currently unused */
+  content_url?: string;
+  /** The date this GIF was added to the GIPHY database.
+   * @format date-time
+   * @example "2013-08-01 12:41:48" */
+  create_datetime?: string;
+  /** A URL used for embedding this GIF
+   * @example "http://giphy.com/embed/YsTs5ltWtEhnq" */
+  embded_url?: string;
+  /** An array of featured tags for this GIF (Note: Not available when using the Public Beta Key)
+   *  */
+  featured_tags?: string[];
+  /** This GIF's unique ID
+   * @example "YsTs5ltWtEhnq" */
+  id?: string;
+  /** An object containing data for various available formats and sizes of this GIF. */
+  images?: object & {
+    downsized?: Image;
+    downsized_large?: Image;
+    downsized_medium?: Image;
+    downsized_small?: Image;
+    downsized_still?: Image;
+    fixed_height?: Image;
+    fixed_height_downsampled?: Image;
+    fixed_height_small?: Image;
+    fixed_height_small_still?: Image;
+    fixed_height_still?: Image;
+    fixed_width?: Image;
+    fixed_width_downsampled?: Image;
+    fixed_width_small?: Image;
+    fixed_width_small_still?: Image;
+    fixed_width_still?: Image;
+    looping?: Image;
+    original?: Image;
+    original_still?: Image;
+    preview?: Image;
+    preview_gif?: Image;
+    [Symbol.iterator]?: never;
+  };
+  /** The creation or upload date from this GIF's source.
+   * @format date-time
+   * @example "2013-08-01 12:41:48" */
+  import_datetime?: string;
+  /** The MPAA-style rating for this content. Examples include Y, G, PG, PG-13 and R
+   * @example "g" */
+  rating?: string;
+  /** The unique slug used in this GIF's URL
+   * @example "confused-flying-YsTs5ltWtEhnq" */
+  slug?: string;
+  /** The page on which this GIF was found
+   * @example "http://www.reddit.com/r/reactiongifs/comments/1xpyaa/superman_goes_to_hollywood/" */
+  source?: string;
+  /** The URL of the webpage on which this GIF was found.
+   * @example "http://cheezburger.com/5282328320" */
+  source_post_url?: string;
+  /** The top level domain of the source URL.
+   * @example "cheezburger.com" */
+  source_tld?: string;
+  /** An array of tags for this GIF (Note: Not available when using the Public Beta Key)
+   *  */
+  tags?: string[];
+  /** The date on which this gif was marked trending, if applicable.
+   * @format date-time
+   * @example "2013-08-01 12:41:48" */
+  trending_datetime?: string;
+  /** Type of the gif. By default, this is almost always gif
+   * @default "gif" */
+  type?: GifTypeEnum;
+  /** The date on which this GIF was last updated.
+   * @format date-time
+   * @example "2013-08-01 12:41:48" */
+  update_datetime?: string;
+  /** The unique URL for this GIF
+   * @example "http://giphy.com/gifs/confused-flying-YsTs5ltWtEhnq" */
+  url?: string;
+  user?: User;
+  /** The username this GIF is attached to, if applicable
+   * @example "JoeCool4000" */
+  username?: string;
+  [Symbol.iterator]?: never;
+};
+
+export type Image = object & {
+  /** The number of frames in this GIF.
+   * @example "15" */
+  frames?: string;
+  /** The height of this GIF in pixels.
+   * @example "200" */
+  height?: string;
+  /** The URL for this GIF in .MP4 format.
+   * @example "https://media1.giphy.com/media/cZ7rmKfFYOvYI/giphy.mp4" */
+  mp4?: string;
+  /** The size in bytes of the .MP4 file corresponding to this GIF.
+   * @example "25123" */
+  mp4_size?: string;
+  /** The size of this GIF in bytes.
+   * @example "32381" */
+  size?: string;
+  /** The publicly-accessible direct URL for this GIF.
+   * @example "https://media1.giphy.com/media/cZ7rmKfFYOvYI/200.gif" */
+  url?: string;
+  /** The URL for this GIF in .webp format.
+   * @example "https://media1.giphy.com/media/cZ7rmKfFYOvYI/giphy.webp" */
+  webp?: string;
+  /** The size in bytes of the .webp file corresponding to this GIF.
+   * @example "12321" */
+  webp_size?: string;
+  /** The width of this GIF in pixels.
+   * @example "320" */
+  width?: string;
+  [Symbol.iterator]?: never;
+};
+
+/** The Meta Object contains basic information regarding the request, whether it was successful, and the response given by the API.  Check `responses` to see a description of types of response codes the API might give you under different cirumstances.
+ *  */
+export type Meta = object & {
+  /** HTTP Response Message
+   * @example "OK" */
+  msg?: string;
+  /** A unique ID paired with this response from the API.
+   * @example "57eea03c72381f86e05c35d2" */
+  response_id?: string;
+  /** HTTP Response Code
+   * @format int32
+   * @example 200 */
+  status?: number;
+  [Symbol.iterator]?: never;
+};
+
+/** The Pagination Object contains information relating to the number of total results available as well as the number of results fetched and their relative positions.
+ *  */
+export type Pagination = object & {
+  /** Total number of items returned.
+   * @format int32
+   * @example 25 */
+  count?: number;
+  /** Position in pagination.
+   * @format int32
+   * @example 75 */
+  offset?: number;
+  /** Total number of items available.
+   * @format int32
+   * @example 250 */
+  total_count?: number;
+  [Symbol.iterator]?: never;
+};
+
+/** The User Object contains information about the user associated with a GIF and URLs to assets such as that user's avatar image, profile, and more. */
+export type User = object & {
+  /** The URL for this user's avatar image.
+   * @example "https://media1.giphy.com/avatars/election2016/XwYrZi5H87o6.gif" */
+  avatar_url?: string;
+  /** The URL for the banner image that appears atop this user's profile page.
+   * @example "https://media4.giphy.com/avatars/cheezburger/XkuejOhoGLE6.jpg" */
+  banner_url?: string;
+  /** The display name associated with this user (contains formatting the base username might not).
+   * @example "JoeCool4000" */
+  display_name?: string;
+  /** The URL for this user's profile.
+   * @example "https://giphy.com/cheezburger/" */
+  profile_url?: string;
+  /** The Twitter username associated with this user, if applicable.
+   * @example "@joecool4000" */
+  twitter?: string;
+  /** The username associated with this user.
+   * @example "joecool4000" */
+  username?: string;
+  [Symbol.iterator]?: never;
+};
+
+/** Type of the gif. By default, this is almost always gif
+ * @default "gif" */
+export const GifTypeEnum = {
+  Gif: "gif",
+} as const;
+
+export type GifTypeEnum = (typeof GifTypeEnum)[keyof typeof GifTypeEnum];
+
+/** Get GIFs by ID
+ * A multiget version of the get GIF by ID endpoint.
+ * @request GET:/gifs */
+export type GetGifsByIdInput = {
+  query?: {
+    /** Filters results by specified GIF IDs, separated by commas. */
+    ids?: StyledParameter<string, false, "style">;
+  };
+};
+
+export type GetGifsByIdResult =
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif[];
+          meta?: Meta;
+          pagination?: Pagination;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Random GIF
+ * Returns a random GIF, limited by tag. Excluding the tag parameter will return a random GIF from the GIPHY catalog.
+ * @request GET:/gifs/random */
+export type RandomGifInput = {
+  query?: {
+    /** Filters results by specified tag. */
+    tag?: StyledParameter<string, false, "style">;
+    /** Filters results by specified rating. */
+    rating?: StyledParameter<string, false, "style">;
+  };
+};
+
+export type RandomGifResult =
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif;
+          meta?: Meta;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Search GIFs
+ * Search all GIPHY GIFs for a word or phrase. Punctuation will be stripped and ignored.  Use a plus or url encode for phrases. Example paul+rudd, ryan+gosling or american+psycho.
+ * @request GET:/gifs/search */
+export type SearchGifsInput = {
+  query: {
+    /** Search query term or prhase. */
+    q: StyledParameter<string, true, "style">;
+    /** The maximum number of records to return. */
+    limit?: StyledParameter<number, false, "style">;
+    /** An optional results offset. */
+    offset?: StyledParameter<number, false, "style">;
+    /** Filters results by specified rating. */
+    rating?: StyledParameter<string, false, "style">;
+    /** Specify default language for regional content; use a 2-letter ISO 639-1 language code. */
+    lang?: StyledParameter<string, false, "style">;
+  };
+};
+
+export type SearchGifsResult =
+  /** Search results */
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif[];
+          meta?: Meta;
+          pagination?: Pagination;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Translate phrase to GIF
+ * The translate API draws on search, but uses the GIPHY `special sauce` to handle translating from one vocabulary to another. In this case, words and phrases to GIF
+ * @request GET:/gifs/translate */
+export type TranslateGifInput = {
+  query: {
+    /** Search term. */
+    s: StyledParameter<string, true, "style">;
+  };
+};
+
+export type TranslateGifResult =
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif;
+          meta?: Meta;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Trending GIFs
+ * Fetch GIFs currently trending online. Hand curated by the GIPHY editorial team.  The data returned mirrors the GIFs showcased on the GIPHY homepage. Returns 25 results by default.
+ * @request GET:/gifs/trending */
+export type TrendingGifsInput = {
+  query?: {
+    /** The maximum number of records to return. */
+    limit?: StyledParameter<number, false, "style">;
+    /** An optional results offset. */
+    offset?: StyledParameter<number, false, "style">;
+    /** Filters results by specified rating. */
+    rating?: StyledParameter<string, false, "style">;
+  };
+};
+
+export type TrendingGifsResult =
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif[];
+          meta?: Meta;
+          pagination?: Pagination;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Get GIF by Id
+ * Returns a GIF given that GIF's unique ID
+ * @request GET:/gifs/{gifId} */
+export type GetGifByIdInput = {
+  path: {
+    /** Filters results by specified GIF ID. */
+    gifId: StyledParameter<number, true, "style">;
+  };
+};
+
+export type GetGifByIdResult =
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif;
+          meta?: Meta;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Random Sticker
+ * Returns a random GIF, limited by tag. Excluding the tag parameter will return a random GIF from the GIPHY catalog.
+ * @request GET:/stickers/random */
+export type RandomStickerInput = {
+  query?: {
+    /** Filters results by specified tag. */
+    tag?: StyledParameter<string, false, "style">;
+    /** Filters results by specified rating. */
+    rating?: StyledParameter<string, false, "style">;
+  };
+};
+
+export type RandomStickerResult =
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif;
+          meta?: Meta;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Search Stickers
+ * Replicates the functionality and requirements of the classic GIPHY search, but returns animated stickers rather than GIFs.
+ * @request GET:/stickers/search */
+export type SearchStickersInput = {
+  query: {
+    /** Search query term or prhase. */
+    q: StyledParameter<string, true, "style">;
+    /** The maximum number of records to return. */
+    limit?: StyledParameter<number, false, "style">;
+    /** An optional results offset. */
+    offset?: StyledParameter<number, false, "style">;
+    /** Filters results by specified rating. */
+    rating?: StyledParameter<string, false, "style">;
+    /** Specify default language for regional content; use a 2-letter ISO 639-1 language code. */
+    lang?: StyledParameter<string, false, "style">;
+  };
+};
+
+export type SearchStickersResult =
+  /** Search results */
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif[];
+          meta?: Meta;
+          pagination?: Pagination;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Translate phrase to Sticker
+ * The translate API draws on search, but uses the GIPHY `special sauce` to handle translating from one vocabulary to another. In this case, words and phrases to GIFs.
+ * @request GET:/stickers/translate */
+export type TranslateStickerInput = {
+  query: {
+    /** Search term. */
+    s: StyledParameter<string, true, "style">;
+  };
+};
+
+export type TranslateStickerResult =
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif;
+          meta?: Meta;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Trending Stickers
+ * Fetch Stickers currently trending online. Hand curated by the GIPHY editorial team. Returns 25 results by default.
+ * @request GET:/stickers/trending */
+export type TrendingStickersInput = {
+  query?: {
+    /** The maximum number of records to return. */
+    limit?: StyledParameter<number, false, "style">;
+    /** An optional results offset. */
+    offset?: StyledParameter<number, false, "style">;
+    /** Filters results by specified rating. */
+    rating?: StyledParameter<string, false, "style">;
+  };
+};
+
+export type TrendingStickersResult =
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        object & {
+          data?: Gif[];
+          meta?: Meta;
+          pagination?: Pagination;
+          [Symbol.iterator]?: never;
+        }
+      >
+    > /** Your request was formatted incorrectly or missing required parameters. */
+  | HttpCase<
+      "400",
+      400,
+      {
+        kind: "empty";
+      }
+    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
+  | HttpCase<
+      "403",
+      403,
+      {
+        kind: "empty";
+      }
+    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */
+  | HttpCase<
+      "429",
+      429,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+// gifs.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup0 = (config: runtime.ClientOptions) => ({
+  /** Get GIFs by ID
+   * A multiget version of the get GIF by ID endpoint.
+   * @request GET:/gifs */
+  getGifsById: (
+    input: Contracts.GetGifsByIdInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetGifsByIdResult> => GET /gifs
+    parameters: { name: "ids", in: "query", required: false, style: "form", explode: true }
+    security: { api_key: [] },
+  /** Random GIF
+   * Returns a random GIF, limited by tag. Excluding the tag parameter will return a random GIF from the GIPHY catalog.
+   * @request GET:/gifs/random */
+  randomGif: (
+    input: Contracts.RandomGifInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.RandomGifResult> => GET /gifs/random
+    parameters: { name: "tag", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+    security: { api_key: [] },
+  /** Search GIFs
+   * Search all GIPHY GIFs for a word or phrase. Punctuation will be stripped and ignored.  Use a plus or url encode for phrases. Example paul+rudd, ryan+gosling or american+psycho.
+   * @request GET:/gifs/search */
+  searchGifs: (
+    input: Contracts.SearchGifsInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.SearchGifsResult> => GET /gifs/search
+    parameters: { name: "q", in: "query", required: true, style: "form", explode: true }
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "lang", in: "query", required: false, style: "form", explode: true }
+    security: { api_key: [] },
+  /** Translate phrase to GIF
+   * The translate API draws on search, but uses the GIPHY `special sauce` to handle translating from one vocabulary to another. In this case, words and phrases to GIF
+   * @request GET:/gifs/translate */
+  translateGif: (
+    input: Contracts.TranslateGifInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.TranslateGifResult> => GET /gifs/translate
+    parameters: { name: "s", in: "query", required: true, style: "form", explode: true }
+    security: { api_key: [] },
+  /** Trending GIFs
+   * Fetch GIFs currently trending online. Hand curated by the GIPHY editorial team.  The data returned mirrors the GIFs showcased on the GIPHY homepage. Returns 25 results by default.
+   * @request GET:/gifs/trending */
+  trendingGifs: (
+    input: Contracts.TrendingGifsInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.TrendingGifsResult> => GET /gifs/trending
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+    security: { api_key: [] },
+  /** Get GIF by Id
+   * Returns a GIF given that GIF's unique ID
+   * @request GET:/gifs/{gifId} */
+  getGifById: (
+    input: Contracts.GetGifByIdInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetGifByIdResult> => GET /gifs/{gifId}
+    parameters: { name: "gifId", in: "path", required: true, style: "simple", explode: false }
+    security: { api_key: [] },
+});
+
+// index.ts
+export * from "./contracts.ts";
+
+export {
+  GifSchema,
+  ImageSchema,
+  MetaSchema,
+  PaginationSchema,
+  UserSchema,
+  GifTypeEnumSchema,
+} from "./runtime.ts";
+
+import type { ClientOptions } from "./runtime.ts";
+export type {
+  SecurityRequirement,
+  SecurityScheme,
+  SecurityContext,
+  Credentials,
+  ClientOptions,
+  CallOptions,
+  HttpCase,
+  Decoded,
+  ParsedEvent,
+  ServerEvent,
+  SequenceItems,
+} from "./runtime.ts";
+import { createGroup0 } from "./gifs.ts";
+import { createGroup1 } from "./stickers.ts";
+export const createClient = (config: ClientOptions = {}) => ({
+  gifs: createGroup0(config),
+  stickers: createGroup1(config),
+});
+export type Client = ReturnType<typeof createClient>;
+
+// stickers.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup1 = (config: runtime.ClientOptions) => ({
+  /** Random Sticker
+   * Returns a random GIF, limited by tag. Excluding the tag parameter will return a random GIF from the GIPHY catalog.
+   * @request GET:/stickers/random */
+  randomSticker: (
+    input: Contracts.RandomStickerInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.RandomStickerResult> => GET /stickers/random
+    parameters: { name: "tag", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+    security: { api_key: [] },
+  /** Search Stickers
+   * Replicates the functionality and requirements of the classic GIPHY search, but returns animated stickers rather than GIFs.
+   * @request GET:/stickers/search */
+  searchStickers: (
+    input: Contracts.SearchStickersInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.SearchStickersResult> => GET /stickers/search
+    parameters: { name: "q", in: "query", required: true, style: "form", explode: true }
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "lang", in: "query", required: false, style: "form", explode: true }
+    security: { api_key: [] },
+  /** Translate phrase to Sticker
+   * The translate API draws on search, but uses the GIPHY `special sauce` to handle translating from one vocabulary to another. In this case, words and phrases to GIFs.
+   * @request GET:/stickers/translate */
+  translateSticker: (
+    input: Contracts.TranslateStickerInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.TranslateStickerResult> => GET /stickers/translate
+    parameters: { name: "s", in: "query", required: true, style: "form", explode: true }
+    security: { api_key: [] },
+  /** Trending Stickers
+   * Fetch Stickers currently trending online. Hand curated by the GIPHY editorial team. Returns 25 results by default.
+   * @request GET:/stickers/trending */
+  trendingStickers: (
+    input: Contracts.TrendingStickersInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.TrendingStickersResult> => GET /stickers/trending
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+    security: { api_key: [] },
+});

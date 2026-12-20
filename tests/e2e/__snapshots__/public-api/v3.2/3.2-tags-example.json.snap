@@ -1,0 +1,127 @@
+// contracts.ts
+import type { HttpCase } from "./runtime.ts";
+
+/** Get delayed flights
+ * @request GET:/flights/delayed */
+export type GetFlightsDelayedInput = Record<string, never>;
+
+export type GetFlightsDelayedResult = HttpCase<
+  null,
+  number,
+  {
+    kind: "empty";
+  }
+>;
+
+/** List domestic flights
+ * @request GET:/flights/domestic */
+export type GetFlightsDomesticInput = Record<string, never>;
+
+export type GetFlightsDomesticResult = HttpCase<
+  null,
+  number,
+  {
+    kind: "empty";
+  }
+>;
+
+/** List all flights
+ * @request GET:/flights */
+export type GetFlightsInput = Record<string, never>;
+
+export type GetFlightsResult = HttpCase<
+  null,
+  number,
+  {
+    kind: "empty";
+  }
+>;
+
+/** List international flights
+ * @request GET:/flights/international */
+export type GetFlightsInternationalInput = Record<string, never>;
+
+export type GetFlightsInternationalResult = HttpCase<
+  null,
+  number,
+  {
+    kind: "empty";
+  }
+>;
+
+// delays.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup0 = (config: runtime.ClientOptions) => ({
+  /** Get delayed flights
+   * @request GET:/flights/delayed */
+  getFlightsDelayed: (
+    input: Contracts.GetFlightsDelayedInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetFlightsDelayedResult> => GET /flights/delayed,
+});
+
+// domestic.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup1 = (config: runtime.ClientOptions) => ({
+  /** List domestic flights
+   * @request GET:/flights/domestic */
+  getFlightsDomestic: (
+    input: Contracts.GetFlightsDomesticInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetFlightsDomesticResult> => GET /flights/domestic,
+});
+
+// flights.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup2 = (config: runtime.ClientOptions) => ({
+  /** List all flights
+   * @request GET:/flights */
+  getFlights: (
+    input: Contracts.GetFlightsInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetFlightsResult> => GET /flights,
+});
+
+// index.ts
+export * from "./contracts.ts";
+
+import type { ClientOptions } from "./runtime.ts";
+export type {
+  SecurityRequirement,
+  SecurityScheme,
+  SecurityContext,
+  Credentials,
+  ClientOptions,
+  CallOptions,
+  HttpCase,
+  Decoded,
+  ParsedEvent,
+  ServerEvent,
+  SequenceItems,
+} from "./runtime.ts";
+import { createGroup0 } from "./delays.ts";
+import { createGroup1 } from "./domestic.ts";
+import { createGroup2 } from "./flights.ts";
+import { createGroup3 } from "./international.ts";
+export const createClient = (config: ClientOptions = {}) => ({
+  delays: createGroup0(config),
+  domestic: createGroup1(config),
+  flights: createGroup2(config),
+  international: createGroup3(config),
+});
+export type Client = ReturnType<typeof createClient>;
+
+// international.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup3 = (config: runtime.ClientOptions) => ({
+  /** List international flights
+   * @request GET:/flights/international */
+  getFlightsInternational: (
+    input: Contracts.GetFlightsInternationalInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetFlightsInternationalResult> => GET /flights/international,
+});
