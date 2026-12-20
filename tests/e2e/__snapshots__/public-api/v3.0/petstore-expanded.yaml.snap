@@ -146,27 +146,48 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.FindPetsInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.FindPetsResult> => GET /pets
-    parameters: { name: "tags", in: "query", required: false, style: "form" }
-    parameters: { name: "limit", in: "query", required: false },
+    operationId: "findPets"
+    server: "http://petstore.swagger.io/api"
+    parameters: { name: "tags", in: "query", required: false, style: "form", validator: <validator> }
+    parameters: { name: "limit", in: "query", required: false, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** Creates a new pet in the store. Duplicates are allowed
    * @request POST:/pets */
   addPet: (
     input: Contracts.AddPetInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.AddPetResult> => POST /pets
-    body: { required: true, media: [{ type: "application/json" }] },
+    operationId: "addPet"
+    server: "http://petstore.swagger.io/api"
+    parameters: []
+    security: []
+    body: { required: true, media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** deletes a single pet based on the ID supplied
    * @request DELETE:/pets/{id} */
   deletePet: (
     input: Contracts.DeletePetInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.DeletePetResult> => DELETE /pets/{id}
-    parameters: { name: "id", in: "path", required: true },
+    operationId: "deletePet"
+    server: "http://petstore.swagger.io/api"
+    parameters: { name: "id", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "204", media: [] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** Returns a user based on a single ID, if the user does not have access to the pet
    * @request GET:/pets/{id} */
   findPetById: (
     input: Contracts.FindPetByIdInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.FindPetByIdResult> => GET /pets/{id}
-    parameters: { name: "id", in: "path", required: true },
+    operationId: "find pet by id"
+    server: "http://petstore.swagger.io/api"
+    parameters: { name: "id", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
 });

@@ -85,7 +85,11 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.SearchFlightsInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.SearchFlightsResult> => QUERY /flights/search
-    body: { required: true, media: [{ type: "application/json" }] },
+    operationId: "searchFlights"
+    parameters: []
+    security: []
+    body: { required: true, media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
 });
 
 // index.ts

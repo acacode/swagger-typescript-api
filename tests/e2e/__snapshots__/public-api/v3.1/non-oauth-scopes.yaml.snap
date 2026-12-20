@@ -44,5 +44,8 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetUsersInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetUsersResult> => GET /users
-    security: { bearerAuth: ["read:users", "public"] },
+    operationId: "getUsers"
+    parameters: []
+    security: { bearerAuth: ["read:users", "public"] }
+    responses: [],
 });

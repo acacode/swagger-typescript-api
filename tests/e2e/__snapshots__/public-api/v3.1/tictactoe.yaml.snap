@@ -131,8 +131,11 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetBoardInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetBoardResult> => GET /board
+    operationId: "get-board"
+    parameters: []
     security: { defaultApiKey: [] }
-    security: { app2AppOauth: ["board:read"] },
+    security: { app2AppOauth: ["board:read"] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
   /** Get a single board square
    * Retrieves the requested square.
    * @request GET:/board/{row}/{column} */
@@ -140,10 +143,13 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetSquareInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetSquareResult> => GET /board/{row}/{column}
-    parameters: { name: "row", in: "path", required: true }
-    parameters: { name: "column", in: "path", required: true }
+    operationId: "get-square"
+    parameters: { name: "row", in: "path", required: true, validator: <validator> }
+    parameters: { name: "column", in: "path", required: true, validator: <validator> }
     security: { bearerHttpAuthentication: [] }
-    security: { user2AppOauth: ["board:read"] },
+    security: { user2AppOauth: ["board:read"] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [{ type: "text/html", validator: <validator> }] },
   /** Set a single board square
    * Places a mark on the board and retrieves the whole board and the winner (if any).
    * @request PUT:/board/{row}/{column} */
@@ -151,12 +157,16 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.PutSquareInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.PutSquareResult> => PUT /board/{row}/{column}
-    parameters: { name: "row", in: "path", required: true }
-    parameters: { name: "column", in: "path", required: true }
-    parameters: { name: "progressUrl", in: "header", required: false }
+    operationId: "put-square"
+    parameters: { name: "row", in: "path", required: true, validator: <validator> }
+    parameters: { name: "column", in: "path", required: true, validator: <validator> }
+    parameters: { name: "progressUrl", in: "header", required: false, validator: <validator> }
     security: { bearerHttpAuthentication: [] }
     security: { user2AppOauth: ["board:write"] }
-    body: { required: true, media: [{ type: "application/json" }] },
+    body: { required: true, media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "202", media: [] }
+    responses: { status: "400", media: [{ type: "text/html", validator: <validator> }] },
 });
 
 // index.ts

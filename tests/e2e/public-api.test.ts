@@ -18,50 +18,51 @@ const fixtures = [
   "v3.2/3.2-tags-example.json",
 ] as const;
 
+function properties(value: ts.ObjectLiteralExpression) {
+  return value.properties.map((field) => {
+    assert(ts.isPropertyAssignment(field));
+
+    return [field.name.getText(), field.initializer] as const;
+  });
+}
+
 function compact(value: ts.Expression): string {
   if (ts.isArrayLiteralExpression(value)) {
     return `[${value.elements.map(compact).join(", ")}]`;
   }
 
   if (ts.isObjectLiteralExpression(value)) {
-    const fields = value.properties
-      .filter(ts.isPropertyAssignment)
-      .filter(({ initializer }) => !ts.isPropertyAccessExpression(initializer))
-      .map(
-        ({ name, initializer }) => `${name.getText()}: ${compact(initializer)}`
-      );
+    const fields = properties(value).map(
+      ([name, item]) => `${name}: ${compact(item)}`
+    );
 
     return `{ ${fields.join(", ")} }`;
   }
 
-  return value.getText();
+  const text = value.getText();
+
+  return /^runtime\.v\d+$/u.test(text) ? "<validator>" : text;
 }
 
 function operation(descriptor?: ts.Expression) {
   assert(descriptor && ts.isObjectLiteralExpression(descriptor));
 
-  const fields = new Map(
-    descriptor.properties
-      .filter(ts.isPropertyAssignment)
-      .map(({ name, initializer }) => [name.getText(), initializer])
+  const { method, path, ...fields } = Object.fromEntries(
+    properties(descriptor)
   );
-
-  const method = fields.get("method");
-  const path = fields.get("path");
 
   assert(method && ts.isStringLiteral(method));
   assert(path && ts.isStringLiteral(path));
 
   const lines = [`${method.text} ${path.text}`];
 
-  for (const [name, value] of fields) {
-    if (["parameters", "security", "body"].includes(name)) {
-      const items = ts.isArrayLiteralExpression(value)
+  for (const [name, value] of Object.entries(fields)) {
+    const items =
+      ts.isArrayLiteralExpression(value) && value.elements.length
         ? value.elements
         : [value];
 
-      lines.push(...items.map((item) => `${name}: ${compact(item)}`));
-    }
+    lines.push(...items.map((item) => `${name}: ${compact(item)}`));
   }
 
   return lines.join("\n    ");

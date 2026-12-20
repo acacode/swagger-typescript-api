@@ -166,7 +166,12 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   listDataSets: (
     input: Contracts.ListDataSetsInput = {},
     call?: runtime.CallOptions,
-  ): Promise<Contracts.ListDataSetsResult> => GET /,
+  ): Promise<Contracts.ListDataSetsResult> => GET /
+    operationId: "list-data-sets"
+    server: "https://developer.uspto.gov/ds-api"
+    parameters: []
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
   /** Provides the general information about the API and the list of fields that can be used to query the dataset.
    * This GET API returns the list of all the searchable field names that are in the oa_citations. Please see the 'fields' attribute which returns an array of field names. Each field or a combination of fields can be searched using the syntax options shown below.
    * @request GET:/{dataset}/{version}/fields */
@@ -174,8 +179,13 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.ListSearchableFieldsInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.ListSearchableFieldsResult> => GET /{dataset}/{version}/fields
-    parameters: { name: "dataset", in: "path", required: true }
-    parameters: { name: "version", in: "path", required: true },
+    operationId: "list-searchable-fields"
+    server: "https://developer.uspto.gov/ds-api"
+    parameters: { name: "dataset", in: "path", required: true, validator: <validator> }
+    parameters: { name: "version", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "404", media: [{ type: "application/json", validator: <validator> }] },
 });
 
 // search.ts
@@ -189,7 +199,12 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
     input: Contracts.PerformSearchInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.PerformSearchResult> => POST /{dataset}/{version}/records
-    parameters: { name: "version", in: "path", required: true }
-    parameters: { name: "dataset", in: "path", required: true }
-    body: { required: false, media: [{ type: "application/x-www-form-urlencoded" }] },
+    operationId: "perform-search"
+    server: "https://developer.uspto.gov/ds-api"
+    parameters: { name: "version", in: "path", required: true, validator: <validator> }
+    parameters: { name: "dataset", in: "path", required: true, validator: <validator> }
+    security: []
+    body: { required: false, media: [{ type: "application/x-www-form-urlencoded", validator: <validator> }] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "404", media: [] },
 });

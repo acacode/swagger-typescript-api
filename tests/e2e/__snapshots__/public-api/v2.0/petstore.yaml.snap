@@ -115,18 +115,34 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.ListPetsInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.ListPetsResult> => GET /pets
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true },
+    operationId: "listPets"
+    server: "http://petstore.swagger.io/v1"
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** Create a pet
    * @request POST:/pets */
   createPets: (
     input: Contracts.CreatePetsInput = {},
     call?: runtime.CallOptions,
-  ): Promise<Contracts.CreatePetsResult> => POST /pets,
+  ): Promise<Contracts.CreatePetsResult> => POST /pets
+    operationId: "createPets"
+    server: "http://petstore.swagger.io/v1"
+    parameters: []
+    security: []
+    responses: { status: "201", media: [] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** Info for a specific pet
    * @request GET:/pets/{petId} */
   showPetById: (
     input: Contracts.ShowPetByIdInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.ShowPetByIdResult> => GET /pets/{petId}
-    parameters: { name: "petId", in: "path", required: true, style: "simple", explode: false },
+    operationId: "showPetById"
+    server: "http://petstore.swagger.io/v1"
+    parameters: { name: "petId", in: "path", required: true, style: "simple", explode: false, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
 });

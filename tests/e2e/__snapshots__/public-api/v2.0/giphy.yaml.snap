@@ -829,8 +829,15 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetGifsByIdInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetGifsByIdResult> => GET /gifs
-    parameters: { name: "ids", in: "query", required: false, style: "form", explode: true }
-    security: { api_key: [] },
+    operationId: "getGifsById"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "ids", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
   /** Random GIF
    * Returns a random GIF, limited by tag. Excluding the tag parameter will return a random GIF from the GIPHY catalog.
    * @request GET:/gifs/random */
@@ -838,9 +845,16 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.RandomGifInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.RandomGifResult> => GET /gifs/random
-    parameters: { name: "tag", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
-    security: { api_key: [] },
+    operationId: "randomGif"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "tag", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
   /** Search GIFs
    * Search all GIPHY GIFs for a word or phrase. Punctuation will be stripped and ignored.  Use a plus or url encode for phrases. Example paul+rudd, ryan+gosling or american+psycho.
    * @request GET:/gifs/search */
@@ -848,12 +862,19 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.SearchGifsInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.SearchGifsResult> => GET /gifs/search
-    parameters: { name: "q", in: "query", required: true, style: "form", explode: true }
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "lang", in: "query", required: false, style: "form", explode: true }
-    security: { api_key: [] },
+    operationId: "searchGifs"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "q", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "lang", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
   /** Translate phrase to GIF
    * The translate API draws on search, but uses the GIPHY `special sauce` to handle translating from one vocabulary to another. In this case, words and phrases to GIF
    * @request GET:/gifs/translate */
@@ -861,8 +882,15 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.TranslateGifInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.TranslateGifResult> => GET /gifs/translate
-    parameters: { name: "s", in: "query", required: true, style: "form", explode: true }
-    security: { api_key: [] },
+    operationId: "translateGif"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "s", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
   /** Trending GIFs
    * Fetch GIFs currently trending online. Hand curated by the GIPHY editorial team.  The data returned mirrors the GIFs showcased on the GIPHY homepage. Returns 25 results by default.
    * @request GET:/gifs/trending */
@@ -870,10 +898,17 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.TrendingGifsInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.TrendingGifsResult> => GET /gifs/trending
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
-    security: { api_key: [] },
+    operationId: "trendingGifs"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
   /** Get GIF by Id
    * Returns a GIF given that GIF's unique ID
    * @request GET:/gifs/{gifId} */
@@ -881,8 +916,15 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetGifByIdInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetGifByIdResult> => GET /gifs/{gifId}
-    parameters: { name: "gifId", in: "path", required: true, style: "simple", explode: false }
-    security: { api_key: [] },
+    operationId: "getGifById"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "gifId", in: "path", required: true, style: "simple", explode: false, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
 });
 
 // index.ts
@@ -930,9 +972,16 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
     input: Contracts.RandomStickerInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.RandomStickerResult> => GET /stickers/random
-    parameters: { name: "tag", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
-    security: { api_key: [] },
+    operationId: "randomSticker"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "tag", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
   /** Search Stickers
    * Replicates the functionality and requirements of the classic GIPHY search, but returns animated stickers rather than GIFs.
    * @request GET:/stickers/search */
@@ -940,12 +989,19 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
     input: Contracts.SearchStickersInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.SearchStickersResult> => GET /stickers/search
-    parameters: { name: "q", in: "query", required: true, style: "form", explode: true }
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "lang", in: "query", required: false, style: "form", explode: true }
-    security: { api_key: [] },
+    operationId: "searchStickers"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "q", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "lang", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
   /** Translate phrase to Sticker
    * The translate API draws on search, but uses the GIPHY `special sauce` to handle translating from one vocabulary to another. In this case, words and phrases to GIFs.
    * @request GET:/stickers/translate */
@@ -953,8 +1009,15 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
     input: Contracts.TranslateStickerInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.TranslateStickerResult> => GET /stickers/translate
-    parameters: { name: "s", in: "query", required: true, style: "form", explode: true }
-    security: { api_key: [] },
+    operationId: "translateSticker"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "s", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
   /** Trending Stickers
    * Fetch Stickers currently trending online. Hand curated by the GIPHY editorial team. Returns 25 results by default.
    * @request GET:/stickers/trending */
@@ -962,8 +1025,15 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
     input: Contracts.TrendingStickersInput = {},
     call?: runtime.CallOptions,
   ): Promise<Contracts.TrendingStickersResult> => GET /stickers/trending
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
-    security: { api_key: [] },
+    operationId: "trendingStickers"
+    server: "https://api.giphy.com/v1"
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: { api_key: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [] }
+    responses: { status: "403", media: [] }
+    responses: { status: "404", media: [] }
+    responses: { status: "429", media: [] },
 });

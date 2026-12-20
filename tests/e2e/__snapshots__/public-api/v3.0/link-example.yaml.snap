@@ -166,44 +166,62 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     input: Contracts.GetRepositoriesByOwnerInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetRepositoriesByOwnerResult> => GET /2.0/repositories/{username}
-    parameters: { name: "username", in: "path", required: true },
+    operationId: "getRepositoriesByOwner"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
   /** @request GET:/2.0/repositories/{username}/{slug} */
   getRepository: (
     input: Contracts.GetRepositoryInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetRepositoryResult> => GET /2.0/repositories/{username}/{slug}
-    parameters: { name: "username", in: "path", required: true }
-    parameters: { name: "slug", in: "path", required: true },
+    operationId: "getRepository"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    parameters: { name: "slug", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
   /** @request GET:/2.0/repositories/{username}/{slug}/pullrequests */
   getPullRequestsByRepository: (
     input: Contracts.GetPullRequestsByRepositoryInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetPullRequestsByRepositoryResult> => GET /2.0/repositories/{username}/{slug}/pullrequests
-    parameters: { name: "username", in: "path", required: true }
-    parameters: { name: "slug", in: "path", required: true }
-    parameters: { name: "state", in: "query", required: false },
+    operationId: "getPullRequestsByRepository"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    parameters: { name: "slug", in: "path", required: true, validator: <validator> }
+    parameters: { name: "state", in: "query", required: false, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
   /** @request GET:/2.0/repositories/{username}/{slug}/pullrequests/{pid} */
   getPullRequestsById: (
     input: Contracts.GetPullRequestsByIdInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetPullRequestsByIdResult> => GET /2.0/repositories/{username}/{slug}/pullrequests/{pid}
-    parameters: { name: "username", in: "path", required: true }
-    parameters: { name: "slug", in: "path", required: true }
-    parameters: { name: "pid", in: "path", required: true },
+    operationId: "getPullRequestsById"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    parameters: { name: "slug", in: "path", required: true, validator: <validator> }
+    parameters: { name: "pid", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
   /** @request POST:/2.0/repositories/{username}/{slug}/pullrequests/{pid}/merge */
   mergePullRequest: (
     input: Contracts.MergePullRequestInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.MergePullRequestResult> => POST /2.0/repositories/{username}/{slug}/pullrequests/{pid}/merge
-    parameters: { name: "username", in: "path", required: true }
-    parameters: { name: "slug", in: "path", required: true }
-    parameters: { name: "pid", in: "path", required: true },
+    operationId: "mergePullRequest"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    parameters: { name: "slug", in: "path", required: true, validator: <validator> }
+    parameters: { name: "pid", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "204", media: [] },
   /** @request GET:/2.0/users/{username} */
   getUserByName: (
     input: Contracts.GetUserByNameInput,
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetUserByNameResult> => GET /2.0/users/{username}
-    parameters: { name: "username", in: "path", required: true },
+    operationId: "getUserByName"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
 });
 
 // index.ts
