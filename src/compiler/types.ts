@@ -1,7 +1,13 @@
 import * as z from "zod/mini";
 
-import { integerBound, isRecord, isString } from "../input/values.ts";
-import type { Direction, JsonValue, NodeRef } from "../ir.ts";
+import {
+  integerDigits,
+  isNumber,
+  isRecord,
+  isString,
+  list,
+} from "../input/values.ts";
+import type { Direction, JsonValue, NodeRef, Raw } from "../ir.ts";
 
 export interface Field {
   name: string;
@@ -171,19 +177,37 @@ export interface TypeImport {
 export const getString = (value: JsonValue | undefined): string =>
   isString(value) ? value : "";
 
+function annotationJson(item: JsonValue, digits: string | undefined) {
+  if (digits !== undefined) {
+    return digits;
+  }
+
+  return JSON.stringify(
+    item,
+    function preserveInteger(this: Raw | JsonValue[], key, child: JsonValue) {
+      const exact = isNumber(child) ? integerDigits(this, key) : undefined;
+
+      return exact === undefined ? child : JSON.rawJSON(exact);
+    }
+  )
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
 export const annotation = (value: JsonValue | undefined): string => {
   if (!isRecord(value)) {
     return "";
   }
 
   const { format, pattern } = value;
+  const examples = list(value["examples"]);
 
   const jsonTag = (key: "default" | "example") => {
     const item = value[key];
 
     return item === undefined
       ? ""
-      : `@${key} ${integerBound(value, key) ?? JSON.stringify(item)}`;
+      : `@${key} ${annotationJson(item, integerDigits(value, key))}`;
   };
 
   return [
@@ -194,6 +218,10 @@ export const annotation = (value: JsonValue | undefined): string => {
     jsonTag("default"),
     isString(pattern) && `@pattern ${pattern}`,
     jsonTag("example"),
+    ...examples.map(
+      (item, index) =>
+        `@example ${annotationJson(item, integerDigits(examples, String(index)))}`
+    ),
   ]
     .filter(Boolean)
     .join("\n");

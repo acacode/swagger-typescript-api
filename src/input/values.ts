@@ -31,32 +31,24 @@ export function isUriReference(value: string) {
 export const isNumber = (value: unknown): value is number =>
   typeof value === "number";
 
-const integerBoundDigits = new WeakMap<Raw, Map<string, string>>();
+type JsonContainer = Raw | JsonValue[];
 
-const exactIntegerKeys = new Set([
-  "minimum",
-  "maximum",
-  "exclusiveMinimum",
-  "exclusiveMaximum",
-  "multipleOf",
-  "default",
-  "example",
-]);
+const sourceIntegers = new WeakMap<JsonContainer, Map<string, string>>();
 
-export const integerBound = (schema: Raw, key: string) =>
-  integerBoundDigits.get(schema)?.get(key);
+export const integerDigits = (owner: JsonContainer, key: string) =>
+  sourceIntegers.get(owner)?.get(key);
 
-export function inheritIntegerBounds(from: Raw, to: Raw) {
-  const digits = integerBoundDigits.get(from);
+export function inheritIntegerDigits(from: Raw, to: Raw) {
+  const digits = sourceIntegers.get(from);
 
   if (digits) {
-    integerBoundDigits.set(to, digits);
+    sourceIntegers.set(to, digits);
   }
 }
 
-export const reviveIntegerBound: NonNullable<ToJSOptions["reviver"]> =
-  function reviveIntegerBound(
-    this: Raw,
+export const reviveInteger: NonNullable<ToJSOptions["reviver"]> =
+  function reviveInteger(
+    this: JsonContainer,
     key,
     value,
     context?: { source?: string }
@@ -67,16 +59,13 @@ export const reviveIntegerBound: NonNullable<ToJSOptions["reviver"]> =
       return number;
     }
 
-    if (isString(key) && exactIntegerKeys.has(key)) {
-      const digits = isBigInt(value) ? String(value) : context?.source;
+    const digits = isBigInt(value) ? String(value) : context?.source;
 
-      if (digits !== undefined && /^-?\d{16,}$/u.test(digits)) {
-        const bounds =
-          integerBoundDigits.get(this) ?? new Map<string, string>();
+    if (isString(key) && digits !== undefined && /^-?\d{16,}$/u.test(digits)) {
+      const entries = sourceIntegers.get(this) ?? new Map<string, string>();
 
-        bounds.set(key, digits);
-        integerBoundDigits.set(this, bounds);
-      }
+      entries.set(key, digits);
+      sourceIntegers.set(this, entries);
     }
 
     return number;

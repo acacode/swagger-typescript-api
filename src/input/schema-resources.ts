@@ -10,7 +10,7 @@ import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef } from "../ir.ts";
 import { dynamicGraph } from "./dynamic-graph.ts";
 import { resourceUri } from "./resources.ts";
-import { inheritIntegerBounds, isString, isUriReference } from "./values.ts";
+import { inheritIntegerDigits, isString, isUriReference } from "./values.ts";
 
 interface Resource {
   uri: string;
@@ -237,7 +237,7 @@ export function schemaResources(
           // The OAS discriminator is an annotation here. Never follow its mapping.
           const schema = fields(node);
           const { discriminator: _, ...value } = schema;
-          inheritIntegerBounds(schema, value);
+          inheritIntegerDigits(schema, value);
           projections.set(node.id, { ...node, value });
         } else {
           projections.set(node.id, {

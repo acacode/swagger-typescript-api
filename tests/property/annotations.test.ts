@@ -293,6 +293,7 @@ components:
   it("keeps each schema example on one JSDoc line", async () => {
     const label = { type: "string", example: "a\u2028b\u2029c" };
     const price = { type: "integer", examples: [0, 42] };
+
     const source = schemaDocument("3.1.2", {
       Pet: { type: "object", properties: { label, price } },
     });

@@ -6,6 +6,7 @@ import type {
   NodeRef,
   Operation,
   Parameter,
+  Raw,
   Report,
 } from "../ir.ts";
 import { isJsonMediaType, mediaType } from "../runtime/media.ts";
@@ -451,6 +452,16 @@ const formBody = (
   };
 };
 
+function parameterDocs(data: Raw, docs = description(data)) {
+  if (data["deprecated"] !== true) {
+    return docs;
+  }
+
+  return {
+    description: [docs.description, "@deprecated"].filter(Boolean).join("\n"),
+  };
+}
+
 const swaggerBody = (
   graph: Graph,
   operation: NodeRef,
@@ -499,7 +510,7 @@ const swaggerBody = (
 
     return {
       required: fields(body)["required"] === true,
-      ...description(fields(body)),
+      ...parameterDocs(fields(body)),
       content: types.map((type) => media(graph, type, schema)),
     };
   }
@@ -669,16 +680,10 @@ export const inputs = (
 
       form.set(name, node);
     } else if (isParameterLocation(graph, location)) {
-      if (data["deprecated"] === true) {
-        docs.description = [docs.description, "@deprecated"]
-          .filter(Boolean)
-          .join("\n");
-      }
-
       parameters.push({
         name,
         ...parameterValue(graph, node, location),
-        ...docs,
+        ...parameterDocs(data, docs),
       });
     } else {
       throw new GenerationError(

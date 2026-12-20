@@ -9,7 +9,7 @@ import * as z from "zod";
 import type { Source, SourceAccess, SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
 import type { JsonValue, NodeRef, Options } from "../ir.ts";
-import { documentAt, jsonDocument, reviveIntegerBound } from "./values.ts";
+import { documentAt, jsonDocument, reviveInteger } from "./values.ts";
 
 const maxResources = 128;
 const maxRedirects = 5;
@@ -105,7 +105,7 @@ const parseYaml = (
   exact: boolean
 ): JsonValue => {
   const options = exact
-    ? { ...yamlOptions, intAsBigInt: true, reviver: reviveIntegerBound }
+    ? { ...yamlOptions, intAsBigInt: true, reviver: reviveInteger }
     : yamlOptions;
 
   try {
@@ -134,7 +134,7 @@ function parseResource(text: string, location: SourceLocation): JsonValue {
   try {
     try {
       return documentAt(location).parse(
-        JSON.parse(text, exact ? reviveIntegerBound : undefined)
+        JSON.parse(text, exact ? reviveInteger : undefined)
       );
     } catch (error) {
       if (error instanceof SyntaxError) {
