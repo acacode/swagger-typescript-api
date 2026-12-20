@@ -33,7 +33,7 @@ The [signed 64-bit range](https://spec.openapis.org/registry/format/int64) exten
 
 The generator uses `bigint` for `type: integer` with `format: int64`, even for small values such as `42n`. This gives the field one type across its full range. Every `int32` value fits exactly in a `number`.
 
-For bounds and `multipleOf` values outside the safe integer range, supply a JSON or YAML file with plain decimal integers. The generator can read the original digits from the file. A JavaScript object may already contain rounded values, so the generator rejects unsafe `int64` constraints in that input.
+For bounds and `multipleOf` values outside the safe integer range, supply a JSON or YAML file. The generator reads the original digits, so `9007199254740993`, `9007199254740993.0` and `9.007199254740993e15` give the same integer bound. A JavaScript object may already contain rounded values, so the generator rejects unsafe `int64` constraints in that input.
 
 The [quickstart](/#describe-an-endpoint) uses `42` because its `id` is an integer with no format. A field declared as `type: number` also maps to `number`, even with `format: int64`.
 
