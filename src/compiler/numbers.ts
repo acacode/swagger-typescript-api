@@ -1,5 +1,5 @@
 import { schemaLayers } from "../dialects/positions.ts";
-import { integerBound, isNumber, strings } from "../input/values.ts";
+import { integerDigits, isNumber, strings } from "../input/values.ts";
 import type { Graph, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import { constraintTarget } from "./limits.ts";
@@ -36,7 +36,7 @@ export function numericChecks(schema: Raw): NumberRule[] {
     const value = schema[key];
 
     if (isNumber(value) && (kind !== "multipleOf" || value > 0)) {
-      const exact = integerBound(schema, key);
+      const exact = integerDigits(schema, key);
       checks.push({ kind, value, ...(exact !== undefined && { exact }) });
     }
   }

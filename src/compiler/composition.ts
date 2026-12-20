@@ -13,7 +13,7 @@ import {
   typesOf,
 } from "../dialects/predicate.ts";
 import {
-  inheritIntegerBounds,
+  inheritIntegerDigits,
   isNumber,
   isRecord,
   isString,
@@ -1064,7 +1064,7 @@ export function branchScope(
     Object.entries(schema).filter(([key]) => !excluded.has(key))
   );
 
-  inheritIntegerBounds(schema, own);
+  inheritIntegerDigits(schema, own);
   const inherited = rules?.roots.filter((root) => root.id !== node.id) ?? [];
 
   if (keyword === "then" && isRecord(schema["if"])) {
