@@ -290,7 +290,8 @@ export const openResources = async (
   };
 
   const readFile = async (url: URL, from: SourceLocation) => {
-    const requested = fileURLToPath(url);
+    // Linux realpath treats a trailing slash in file.yaml/#/... as a directory.
+    const requested = path.resolve(fileURLToPath(url));
     let file;
 
     try {

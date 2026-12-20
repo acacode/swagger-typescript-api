@@ -269,6 +269,8 @@ components:
       not: { enum: [hidden] }
     Second:
       $ref: "./sub/../sub/nodes.json#/A%20B~1~0"
+    Third:
+      $ref: "./sub/nodes.json/#/A%20B~1~0"
 `
       ),
       writeFile(
@@ -295,9 +297,13 @@ components:
       uri: pathToFileURL(path.join(nested, "nodes.json")).href,
       pointer: "/A B~1~0",
     });
-    expect(
-      graph.resolve(graph.root, "./sub/../sub/nodes.json#/A%20B~1~0").id
-    ).toBe(target.id);
+
+    for (const alias of ["./sub/../sub/nodes.json", "./sub/nodes.json/"]) {
+      expect(graph.resolve(graph.root, `${alias}#/A%20B~1~0`).id).toBe(
+        target.id
+      );
+    }
+
     const tail = graph.resolve(target, "../tail.yaml");
     expect(schemas.get("First")).toMatchObject({
       id: graph.resolve(tail, "./api.yaml#/components/schemas/First").id,
