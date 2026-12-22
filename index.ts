@@ -309,6 +309,12 @@ const generateCommand = defineCommand({
       description: "generate never instead of any for not: {} and not: true",
       default: codeGenBaseConfig.emptyNotAsNever,
     },
+    "exclusive-properties-from-not": {
+      type: "boolean",
+      description:
+        "generate a union when not makes object properties mutually exclusive",
+      default: codeGenBaseConfig.exclusivePropertiesFromNot,
+    },
     templates: {
       type: "string",
       alias: "t",
@@ -395,6 +401,7 @@ const generateCommand = defineCommand({
       sortRoutes: args["sort-routes"],
       sortTypes: args["sort-types"],
       emptyNotAsNever: args["empty-not-as-never"],
+      exclusivePropertiesFromNot: args["exclusive-properties-from-not"],
       templates: args.templates,
       toJS: args.js,
       typePrefix: args["type-prefix"],

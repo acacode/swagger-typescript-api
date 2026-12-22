@@ -134,6 +134,7 @@ export class CodeGenConfig {
   sortTypes = false;
   sortRoutes = false;
   emptyNotAsNever = false;
+  exclusivePropertiesFromNot = false;
   templatePaths = {
     /** `templates/base` */
     base: "",
