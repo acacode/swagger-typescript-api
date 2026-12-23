@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 STOCK = Path("node_modules/.bin/spock")
-SPOCK = "59c04aa3b50a7cb5f9dc74837fcf101a427d4668"
+SPOCK = "775ef065a01c57a3ba45b35a3c734ebd46b2a775"
 QUERIES = ("different", "same", "undefined", "site", "local")
 
 
@@ -182,6 +182,13 @@ def analyse(cli, path, stock, goals, out):
             )
             if result is not None:
                 results[key][mode] = {"model": result, "replay": g["replay"]}
+    for key, goal in selected.items():
+        assert (goal["explanation"] == "partial") == ("undefined" in results[key]), (
+            path,
+            key,
+            goal,
+            results[key],
+        )
     return results
 
 
@@ -371,7 +378,7 @@ def main():
     args.add_argument("--out", type=Path, required=True)
     out = args.parse_args().out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    assert subprocess.check_output([STOCK, "--version"]).strip() == b"spock 0.18.0"
+    assert subprocess.check_output([STOCK, "--version"]).strip() == b"spock 0.19.0"
     assert subprocess.check_output(["z3", "-version"]).startswith(b"Z3 version 5.5.0 ")
     with TemporaryDirectory() as target:
         cli = build(Path(target))

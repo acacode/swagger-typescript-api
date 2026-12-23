@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::BTreeMap, env, path::Path};
 
 use serde_json::{Value, json};
 use spock_cache::Digest;
-use spock_engine::cover::{Family, cover, plan};
+use spock_engine::cover::{Family, WriteExplanation, cover, plan};
 use spock_engine::{Options, Outcome, State, requires::Form};
 use spock_ir::{Program, Span};
 use spock_report::json::value_json;
@@ -102,7 +102,8 @@ fn main() {
                       suffix: String,
                       span: Span,
                       facts: Value,
-                      replay: Option<Value>| {
+                      replay: Option<Value>,
+                      explanation: Option<&str>| {
         let file = &p.files[span.file as usize];
         let input = &files[file];
         let (line, column) = line_col(input, span.lo);
@@ -121,7 +122,7 @@ fn main() {
             "id": format!("{action}.{suffix}.{}", &hash[..12]), "kind": kind, "action": action,
             "source": {"file": file, "line": line, "column": column, "text": text, "start_byte": span.lo, "end_byte": span.hi},
             "facts": facts, "status": if replay.is_some() { "reached" } else { "no_defined_witness" },
-            "replay": replay
+            "replay": replay, "explanation": explanation
         }));
     };
     let guards = planned.guards.unwrap();
@@ -146,6 +147,7 @@ fn main() {
                 hit.witness.as_ref().expect("guard has no refused call"),
                 "refused",
             )),
+            None,
         );
     }
 
@@ -157,7 +159,23 @@ fn main() {
             (goal.action, goal.index, goal.span, goal.op, goal.with),
             (hit.action, hit.index, hit.span, hit.op, hit.with.clone())
         );
-        assert!(hit.complete && !hit.undefined && !hit.constrained);
+        assert!(hit.complete && !hit.constrained);
+        let explanation = hit.explanation.expect("missing write explanation");
+        assert_ne!(explanation, WriteExplanation::Inconclusive);
+        assert_eq!(
+            hit.witness.is_some(),
+            explanation == WriteExplanation::Witnessed
+        );
+        assert_eq!(
+            hit.undefined,
+            matches!(
+                explanation,
+                WriteExplanation::Partial {
+                    witness: Some(_),
+                    ..
+                }
+            )
+        );
         let action = &p.actions[hit.action.index()].name;
         record(
             action,
@@ -166,6 +184,7 @@ fn main() {
             hit.span,
             json!({"index": hit.index, "operator": hit.op.name(), "replacement": hit.with}),
             hit.witness.as_ref().map(|w| replay(&p, w, "allowed")),
+            Some(explanation.kind()),
         );
     }
 

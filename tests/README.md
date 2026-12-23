@@ -69,7 +69,7 @@ The [nightly workflow](../.github/workflows/documents.yml) uses the GitHub run I
 
 After [setting up the project](../README.md#development), run `mise run conformance`. This runs `mise run models` and `bun run test tests/conformance`. CI runs the models once and includes the Vitest tests on every supported Node.js version.
 
-[Spock](https://github.com/leostera/spock) explores every reachable state of each finite model. Z3 proves its safety properties by induction. Vitest checks the implementation by recording what generated clients, validators and `write` actually do.
+[Spock](https://github.com/leostera/spock) explores every reachable state of each finite model. By default, its built-in solver proves safety properties by induction. Vitest checks the implementation by recording what generated clients, validators and `write` actually do.
 
 The [trace tests](conformance/trace.test.ts) always check model reachability, lint findings and documented input counts. Without `STA_SPOCK_INVENTORY`, Vitest marks each model's guard and comparison witness test as skipped. [Run the write probes](../verification/writes/README.md) to generate the inventory and run those tests, including the call argument type checks. A supplied inventory must cover every model.
 
