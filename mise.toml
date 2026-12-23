@@ -3,7 +3,6 @@ bun = "1.5.0"
 node = "26"
 
 [tasks.models]
-tools = { uv = "0.14.0", "pypi:z3-solver" = "5.5.0.0" }
 run = ["bun run test:models", "bun run test:tear"]
 
 [tasks.writes]

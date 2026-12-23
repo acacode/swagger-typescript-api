@@ -792,7 +792,7 @@ checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "spock_cache"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "blake3",
  "libc",
@@ -807,7 +807,7 @@ dependencies = [
 
 [[package]]
 name = "spock_engine"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "corosensei",
  "cranelift-codegen",
@@ -822,14 +822,14 @@ dependencies = [
 
 [[package]]
 name = "spock_ir"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "spock_report"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "anstyle",
  "serde",
@@ -842,7 +842,7 @@ dependencies = [
 
 [[package]]
 name = "spock_smt"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "rayon",
  "rustc-hash",
@@ -853,7 +853,7 @@ dependencies = [
 
 [[package]]
 name = "spock_syntax"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "annotate-snippets",
  "logos",
@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "spock_types"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "serde_json",
  "spock_ir",

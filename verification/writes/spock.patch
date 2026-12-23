@@ -9,7 +9,7 @@
 +pub use probes::inspect;
 
  /// A kind of wrong version of an expression.
-@@ -562,5 +566,8 @@
+@@ -627,5 +631,8 @@
                              cond,
                              then: Box::new(inner),
 -                            otherwise: Box::new(Step::Stop),
@@ -19,7 +19,7 @@
 +                            })),
                          },
                      }
-@@ -583,9 +590,9 @@
+@@ -648,9 +655,9 @@
              let differs = Step::If {
                  cond: Expr {
 -                    kind: ExprKind::Binary(BinOp::Ne, Box::new(e.clone()), Box::new(other)),
@@ -31,20 +31,20 @@
 +                then: Box::new(Step::Yield(this.clone())),
                  otherwise: Box::new(Step::Stop),
              };
-@@ -593,5 +600,5 @@
+@@ -658,5 +665,5 @@
                  None => differs,
                  Some(cond) => {
 -                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(Step::Stop) }
 +                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(probes::blocked(step, &this)) }
                  }
              }
-@@ -873,4 +880,5 @@
+@@ -938,4 +945,5 @@
          _ => {}
      }
 +    probes::mark(program, e, &mut out);
      // Each part's wrong versions, in place.
      let mut probe = e.clone();
-@@ -1076,4 +1084,7 @@
+@@ -1141,4 +1149,7 @@
      /// Where `e` is defined, or `None` where it always is.
      fn defined(&mut self, e: &Expr) -> Option<Expr> {
 +        if let Some(test) = self.probe_condition(e) {
@@ -54,15 +54,15 @@
          match &e.kind {
 --- a/crates/spock_smt/src/lib.rs
 +++ b/crates/spock_smt/src/lib.rs
-@@ -17,4 +17,5 @@
- mod epr;
+@@ -18,4 +18,5 @@
  mod evidence;
+ pub(crate) mod native;
 +pub mod obligations;
  mod progress;
  mod prove;
 --- a/crates/spock_smt/src/symbolic.rs
 +++ b/crates/spock_smt/src/symbolic.rs
-@@ -1657,5 +1657,5 @@
+@@ -2550,5 +2550,5 @@
  }
 
 -fn encode_value_smt(enc: &Encoded<'_>, ty: spock_ir::Ty, val: &spock_ir::Value) -> Option<String> {
