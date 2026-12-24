@@ -58,6 +58,19 @@ const schemas = {
     else: true,
   },
   RefGuard: { ...ref("Plain"), if: record, else: false },
+  RefThen: {
+    ...ref("Plain"),
+    if: record,
+    ...conditional("then", true),
+    else: false,
+  },
+  GuardedFallback: { ...constant, if: record, unevaluatedProperties: int64 },
+  SplitChoice: {
+    ...constant,
+    properties: {
+      n: { ...integer, anyOf: [{ format: "int64" }, { const: 2 }] },
+    },
+  },
   RefChoice: { ...ref("Plain"), anyOf: [record, { type: "string" }] },
   Positive: { if: record, ...conditional("then", ref("Plain")), else: false },
   Complete: {
@@ -164,6 +177,9 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
       type Evaluated = Assert<Equal<api.Evaluated[0], 1 | 2>>;
       const some:api.Some=[1n];
       const guard:api.Guard={n:1n};
+      type RefGuard = Assert<Equal<api.RefGuard["n"], 1>>;
+      type SplitChoice = Assert<Equal<api.SplitChoice["n"], 1n>>;
+      type RefThen = Assert<Equal<api.RefThen["n"], 1n>>;
       type Direct = Assert<Equal<api.Direct["n"], 1n>>;
       type Sibling = Assert<Equal<api.Sibling["n"], 1n>>;
       type ByRef = Assert<Equal<api.ByRef["n"], 1n>>;
@@ -216,7 +232,8 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
     const api = await generate();
 
     const cases: [z.ZodMiniType, bigint[]][] = [
-      [api.RefGuardSchema, [1n]],
+      [api.RefThenSchema, [1n]],
+      [api.SplitChoiceSchema, [1n]],
       [api.RefChoiceSchema, [1n]],
       [api.PositiveSchema, [1n]],
       [api.GroupedSchema, [1n, 2n]],
@@ -259,6 +276,7 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
     for (const schema of [
       api.AlternativesSchema,
       api.ReusedSchema,
+      api.RefGuardSchema,
       api.UnmatchedSchema,
       api.PlainSchema,
       api.OrdinarySchema,
@@ -294,6 +312,7 @@ describe.each(schemaVersions)("Compound literals in OpenAPI %s", (openapi) => {
       expect(schema.safeParse({ n: 1 }).success).toBeFalsy();
     }
 
+    expect(api.GuardedFallbackSchema.parse({ n: 1 })).toStrictEqual({ n: 1 });
     expect(api.ClosedArraySchema.safeParse([1]).success).toBeFalsy();
     expect(api.TailSchema.parse([1n])).toStrictEqual([1n]);
     expect(api.NestedSchema.parse([1, { n: 2 }, -3])).toStrictEqual([

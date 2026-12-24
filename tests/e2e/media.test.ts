@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 import * as Sta from "../../src/index.ts";
-import type { JsonValue } from "../../src/ir.ts";
+import type { JsonValue, Raw } from "../../src/ir.ts";
 import type {
   ClientOptions,
   Decoded,
@@ -307,9 +307,9 @@ describe("Response representations", () => {
           import type { Upload, Download } from "@app/files";
           type Input<T> = Extract<api.ExchangeInput, { contentType: T }>["body"];
           type Output<T> = Extract<api.ExchangeResult["body"], { kind: "decoded", contentType: T }>["data"];
-          type Send = Assert<Equal<Input<"application/octet-stream">, Upload | null>>;
+          type Send = Assert<Equal<Input<"application/octet-stream">, Upload>>;
           type Receive = Assert<Equal<Output<"application/octet-stream">, Download | null>>;
-          type Raw = Assert<Equal<Input<"image/png">, Blob | null>>;
+          type Raw = Assert<Equal<Input<"image/png">, Blob>>;
           type Json = Assert<Equal<Output<"application/json">, number | null>>;
         `,
         `declare module "@app/files" {
@@ -343,6 +343,53 @@ describe("Response representations", () => {
       `
     );
   });
+
+  it.each([
+    [{ const: "x" }, "const"],
+    [{ enum: ["x", "y"] }, "enum"],
+    [{ pattern: "^x" }, "pattern"],
+    [{ minLength: 1 }, "minLength"],
+    [{ not: { const: "x" } }, "not/const"],
+    [{ allOf: [{ pattern: "^x" }] }, "allOf/0/pattern"],
+  ] satisfies [Raw, string][])(
+    "reports incompatible text constraints on a binary upload %j",
+    async (constraints, key) => {
+      const schema = {
+        type: "string",
+        contentEncoding: "binary",
+        ...constraints,
+      };
+
+      const content = {
+        "application/octet-stream": {
+          schema: { $ref: "#/components/schemas/Data" },
+        },
+      };
+
+      const source = doc({
+        openapi: "3.1.2",
+        components: { schemas: { Data: schema } },
+        paths: {
+          "/upload": {
+            post: {
+              requestBody: { content },
+              responses: { 204: { description: "Done" } },
+            },
+          },
+        },
+      });
+
+      await expect(Sta.generate({ source })).resolves.toMatchObject({
+        ok: false,
+        diagnostics: [
+          {
+            code: "INPUT_SCHEMA",
+            source: { pointer: `/components/schemas/Data/${key}` },
+          },
+        ],
+      });
+    }
+  );
 
   it("uses a shared binary string as JSON text and as a raw file in OpenAPI 3.1", async () => {
     const value = { $ref: "#/components/schemas/BinaryText" };
@@ -394,7 +441,7 @@ describe("Response representations", () => {
           type Text = Assert<Equal<api.BinaryText, string>>;
           type Attachment = Assert<Equal<api.Attachment, string | null>>;
           type Raw = Extract<api.ExchangeInput, { contentType: "application/octet-stream" }>;
-          type Nullable = Assert<Equal<Raw["body"], Blob | null>>;
+          type Upload = Assert<Equal<Raw["body"], Blob>>;
           const root: api.ExchangeInput = { contentType: "application/json", body: "data" };
           const nested: api.ExchangeInput = { contentType: "application/report+json", body: { data: "data" } };
           const bytes: api.ExchangeInput = { contentType: "application/octet-stream", body: new Blob() };

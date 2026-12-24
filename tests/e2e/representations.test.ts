@@ -613,6 +613,294 @@ describe("Fetch representation types", () => {
     ]);
   });
 
+  it("excludes structured values and null only from binary uploads", async () => {
+    const octets = "application/octet-stream";
+    const schema = ref("RecordItem");
+    const mixed = { anyOf: [schema, number, nullable, list] };
+
+    const source = document({
+      "/record": send("record", { [octets]: { schema } }),
+      "/list": send("list", { [octets]: { schema: list } }),
+      "/nil": send("nil", { [octets]: { schema: { type: "null" } } }),
+      "/mixed": send("mixed", { "image/png": { schema: mixed } }),
+      "/json": send("json", { [json]: { schema } }),
+      "/toml": send("toml", { "application/toml": { schema: text } }),
+      "/raw": send("raw", { [octets]: { schema: { items: number } } }),
+    });
+
+    const standalone = await pets({ source, client: false });
+    expect(standalone.diagnostics).toStrictEqual([]);
+    await compileConsumer(
+      standalone,
+      `
+      type RecordBody = Assert<Equal<api.RecordInput["body"], api.RecordItem>>;
+      type ListBody = Assert<Equal<api.ListInput["body"], number[]>>;
+      type NullBody = Assert<Equal<api.NilInput["body"], null>>;
+    `
+    );
+
+    const sent = await exercise(
+      source,
+      `
+      type RecordBody = Assert<Equal<api.RecordInput["body"], never>>;
+      type ListBody = Assert<Equal<api.ListInput["body"], never>>;
+      type NullBody = Assert<Equal<api.NilInput["body"], never>>;
+      type MixedBody = Assert<Equal<api.MixedInput["body"], string | number>>;
+      type RawBody = Assert<Equal<api.RawInput["body"], Blob>>;
+      const value: api.RecordItem = {name:"Tama"};
+      await items.json({body:value});
+      await items.mixed({body:42});
+      await items.toml({body:'name = "Tama"'});
+    `
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual(['{"name":"Tama"}', "42", 'name = "Tama"']);
+    const result = await pets({ source });
+
+    const warnings = result.diagnostics.filter(
+      (d) => d.code === "INPUT_BINARY"
+    );
+
+    expect(warnings.map((d) => d.source?.pointer)).toStrictEqual([
+      "/paths/~1list/post/requestBody/content/application~1octet-stream/schema",
+      "/paths/~1mixed/post/requestBody/content/image~1png/schema",
+      "/paths/~1nil/post/requestBody/content/application~1octet-stream/schema",
+      "/paths/~1record/post/requestBody/content/application~1octet-stream/schema",
+    ]);
+  });
+
+  it("sends binary strings as bounded bytes while keeping shared JSON strings", async () => {
+    const file = { type: "string", contentEncoding: "binary", maxLength: 2 };
+    const schema = ref("Data");
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: { schemas: { Data: file } },
+      paths: {
+        "/inline": send("inline", { "image/png": { schema: file } }),
+        "/upload": send("upload", { "application/octet-stream": { schema } }),
+        "/choice": send("choice", {
+          "application/octet-stream": { schema: { anyOf: [schema, text] } },
+        }),
+        "/json": send("json", { [json]: { schema } }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      type Model = Assert<Equal<api.Data, string>>;
+      type Inline = Assert<Equal<api.InlineInput["body"], Blob>>;
+      type File = Assert<Equal<api.UploadInput["body"], Blob>>;
+      type Choice = Assert<Equal<api.ChoiceInput["body"], string | Blob>>;
+      type Json = Assert<Equal<api.JsonInput["body"], string>>;
+      const body = new Blob([Uint8Array.of(0, 255)]);
+      await items.inline({body});
+      await items.upload({body});
+      await items.choice({body:"plain"});
+      await items.json({body:"é"});
+      for (const invalid of [new Blob(["abc"]), "é"]) {
+        try {
+          await items.upload({/*TS2322*/body/*end*/:invalid});
+          throw new Error("Invalid upload reached Fetch");
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+        }
+      }
+    `
+    );
+
+    expect(
+      sent.map((request) => request.headers.get("content-type"))
+    ).toStrictEqual([
+      "image/png",
+      "application/octet-stream",
+      "application/octet-stream",
+      json,
+    ]);
+
+    for (const request of sent.slice(0, 2)) {
+      await expect(request.bytes()).resolves.toStrictEqual(
+        Uint8Array.of(0, 255)
+      );
+    }
+
+    await expect(sent[2]?.text()).resolves.toBe("plain");
+    await expect(sent[3]?.text()).resolves.toBe('"é"');
+  });
+
+  it("accepts bytes or a literal under a shared string declaration", async () => {
+    const octets = "application/octet-stream";
+    const bytes = { contentEncoding: "binary" };
+    const literal = { const: "x" };
+    const choice = { anyOf: [bytes, literal] };
+    const combined = { allOf: [ref("Text"), ref("Choice")] };
+    const mixed = { anyOf: [{ ...bytes, maxLength: 1 }, literal, record] };
+
+    const source = doc({
+      openapi: "3.2.1",
+      components: {
+        schemas: { Text: { ...text, maxLength: 1 }, Choice: choice },
+      },
+      paths: {
+        "/inline": send("inline", {
+          [octets]: { schema: { ...text, ...choice } },
+        }),
+        "/combined": send("combined", { [octets]: { schema: combined } }),
+        "/mixed": send("mixed", { [octets]: { schema: mixed } }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      type Inline = Assert<Equal<api.InlineInput["body"], Blob | "x">>;
+      type Combined = Assert<Equal<api.CombinedInput["body"], Blob | "x">>;
+      type Mixed = Assert<Equal<api.MixedInput["body"], Blob | "x">>;
+      for (const send of [items.inline, items.combined, items.mixed]) {
+        await send({body:new Blob([Uint8Array.of(255)])});
+        await send({body:"x"});
+      }
+      try {
+        await items.combined({body:new Blob(["ab"])});
+        throw new Error("Oversized upload reached Fetch");
+      } catch (error) {
+        if (!(error instanceof TypeError)) throw error;
+      }
+    `
+    );
+
+    const payloads = await Promise.all(
+      sent.map(async (request) => [...(await request.bytes())])
+    );
+
+    expect(payloads).toStrictEqual([[255], [120], [255], [120], [255], [120]]);
+    const result = await pets({ source });
+    expect(
+      result.diagnostics.filter((d) => d.code === "INPUT_BINARY")
+    ).toMatchObject([
+      {
+        source: {
+          pointer:
+            "/paths/~1mixed/post/requestBody/content/application~1octet-stream/schema",
+        },
+      },
+    ]);
+  });
+
+  it("applies string guards and byte limits to encoded alternatives", async () => {
+    const bytes = { contentEncoding: "binary", maxLength: 1 };
+    const binary = { ...text, ...bytes };
+    const octets = "application/octet-stream";
+    const branch = (key: "then", value: Raw = binary) => ({ [key]: value });
+    const small = ref("Small");
+
+    const split = {
+      type: ["string", "integer"],
+      if: text,
+      ...branch("then"),
+      else: { ...number, minimum: 2 },
+    };
+
+    const guarded = {
+      ...text,
+      if: { anyOf: [text, number] },
+      ...branch("then"),
+      else: false,
+    };
+
+    const bounded = { anyOf: [binary, { not: text }] };
+
+    const only = (constraint: Raw) => ({
+      ...text,
+      anyOf: [{ ...bytes, ...constraint }, { const: "ok" }],
+    });
+
+    const upload = (name: string, schema: Raw) =>
+      send(name, { [octets]: { schema } });
+
+    const paths = {
+      "/split": upload("split", split),
+      "/guarded": upload("guarded", guarded),
+      "/bounded": upload("bounded", { ...text, ...bounded }),
+      "/choice": upload("choice", bounded),
+      "/minimum": upload("minimum", only({ minimum: 1 })),
+      "/properties": upload("properties", only({ properties: { x: text } })),
+      "/size": upload("size", {
+        if: small,
+        ...branch("then", text),
+        else: { ...text, contentEncoding: "binary" },
+      }),
+      "/nested": upload("nested", { anyOf: [small, { not: { not: small } }] }),
+    };
+
+    const source = doc({
+      openapi: "3.2.1",
+      components: { schemas: { Small: binary } },
+      paths,
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      type Split = Assert<Equal<api.SplitInput["body"], Blob | number>>;
+      type Guarded = Assert<Equal<api.GuardedInput["body"], Blob>>;
+      type Bounded = Assert<Equal<api.BoundedInput["body"], Blob>>;
+      type Minimum = Assert<Equal<api.MinimumInput["body"], Blob | "ok">>;
+      type Properties = Assert<Equal<api.PropertiesInput["body"], Blob | "ok">>;
+      async function reject(call: Promise<unknown>) {
+        try {
+          await call;
+          throw new Error("Invalid body reached Fetch");
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+        }
+      }
+      for (const send of [items.split, items.guarded, items.bounded, items.minimum, items.properties]) {
+        await send({body:new Blob([Uint8Array.of(255)])});
+        await reject(send({body:new Blob(["ab"])}));
+        await reject(send({/*TS2322*/body/*end*/:"x"}));
+      }
+      await items.split({body:2});
+      await reject(items.split({body:1}));
+      await items.choice({body:new Blob([Uint8Array.of(255)])});
+      await items.choice({body:5});
+      await items.choice({body:true});
+      await reject(items.choice({body:new Blob(["ab"])}));
+      await reject(items.choice({/*TS2322*/body/*end*/:"x"}));
+      await items.minimum({body:"ok"});
+      await items.properties({body:"ok"});
+      await items.size({body:"a"});
+      await items.size({body:new Blob(["xy"])});
+      await reject(items.size({body:"xy"}));
+      await items.nested({body:"a"});
+    `
+    );
+
+    const payloads = await Promise.all(
+      sent.map(async (request) => [...(await request.bytes())])
+    );
+
+    expect(payloads).toStrictEqual([
+      [255],
+      [255],
+      [255],
+      [255],
+      [255],
+      [50],
+      [255],
+      [53],
+      [116, 114, 117, 101],
+      [111, 107],
+      [111, 107],
+      [97],
+      [120, 121],
+      [97],
+    ]);
+  });
+
   it("rejects structured XML even beside an unconstrained alternative", async () => {
     const schema = { anyOf: [{}, ref("RecordItem")] };
     const content = { "application/xml": { schema }, [json]: { schema } };

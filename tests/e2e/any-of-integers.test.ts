@@ -35,7 +35,324 @@ const right = [
 const guard = record({ a: integer });
 const content = { "application/json": { schema: ref("Row") } };
 
+async function rowClient(openapi: string, schemas: Raw) {
+  return await pets({
+    source: doc({
+      openapi,
+      components: { schemas },
+      paths: {
+        "/rows": {
+          post: {
+            operationId: "save",
+            requestBody: { required: true, content },
+            responses: { 200: { description: "Row", content } },
+          },
+        },
+      },
+    }),
+  });
+}
+
 describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
+  it("keeps annotations but discards conversions from if without then", async () => {
+    const schemas = {
+      Lone: { const: 1, if: exact },
+      Guard: { if: exact },
+      Fallback: { const: 1, if: exact, else: { type: "string" } },
+      Required: { if: exact, else: false },
+      Negative: { if: { type: "string" }, else: exact },
+      ObjectGuard: { if: record({ n: exact }), unevaluatedProperties: false },
+      ArrayGuard: { if: { prefixItems: [exact] }, unevaluatedItems: false },
+      Row: record({
+        lone: ref("Lone"),
+        guard: ref("Guard"),
+        fallback: ref("Fallback"),
+        required: ref("Required"),
+        negative: ref("Negative"),
+      }),
+    };
+
+    const result = await rowClient(openapi, schemas);
+    const directory = await writeClient(result);
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { RowSchema, ObjectGuardSchema, ArrayGuardSchema, createClient } from "./index.ts";
+      const raw = { lone: 1, guard: 2, fallback: 1, required: 3, negative: 4 };
+      const body = { ...raw, negative: 4n };
+      assert.deepEqual(RowSchema.parse(raw), body);
+      assert.equal(RowSchema.safeParse({ ...raw, required: "no" }).success, false);
+      assert.deepEqual(ObjectGuardSchema.parse({ n: 1 }), { n: 1 });
+      assert.equal(ObjectGuardSchema.safeParse({ n: "bad" }).success, false);
+      assert.deepEqual(ArrayGuardSchema.parse([1]), [1]);
+      assert.equal(ArrayGuardSchema.safeParse([1, 2]).success, false);
+      const { rows } = createClient({
+        baseUrl: "https://example.test",
+        fetch: async request => {
+          assert.deepEqual(await request.json(), raw);
+          return Response.json(raw);
+        },
+      });
+      assert.deepEqual((await rows.save({ body })).body.data, body);
+    `
+    );
+
+    expect(stdout).toBe("");
+    await compileExample(
+      directory,
+      `
+      type Lone = Assert<Equal<api.Lone, 1>>;
+      type Fallback = Assert<Equal<api.Fallback, 1>>;
+      api.createClient().rows.save({ body: { lone: 1, guard: 2, fallback: 1, required: 3, negative: 4n } });
+    `
+    );
+
+    for (const key of ["Lone", "Guard", "Fallback"]) {
+      expect(
+        result.diagnostics.filter(
+          (diagnostic) =>
+            diagnostic.code === "SCHEMA_APPROXIMATION" &&
+            diagnostic.source?.pointer === `/components/schemas/${key}`
+        )
+      ).toStrictEqual([]);
+    }
+  });
+
+  it("combines integer and int64 across alternatives with and without literals", async () => {
+    const format = { format: "int64" };
+    const either = { ...integer, anyOf: [format, { const: 2 }] };
+    const exclusive = { ...integer, oneOf: [format, { const: 2 }] };
+
+    const schemas = {
+      Either: either,
+      Exclusive: exclusive,
+      Reverse: { ...format, anyOf: [integer, { const: 2 }] },
+      Listed: { ...either, enum: [1, 2] },
+      Single: { ...exclusive, const: 1 },
+      Bounded: {
+        ...integer,
+        anyOf: [{ ...format, minimum: 1 }, { maximum: 0 }],
+      },
+      Row: record({
+        first: ref("Either"),
+        other: ref("Exclusive"),
+        overlap: ref("Reverse"),
+      }),
+    };
+
+    const directory = await writeClient(await rowClient(openapi, schemas));
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { EitherSchema, ExclusiveSchema, ReverseSchema, ListedSchema,
+        SingleSchema, BoundedSchema, createClient } from "./index.ts";
+      for (const schema of [EitherSchema, ReverseSchema, ListedSchema]) {
+        assert.equal(schema.parse(1), 1n);
+        assert.equal(schema.parse(2), 2);
+      }
+      assert.equal(ExclusiveSchema.parse(1), 1n);
+      assert.equal(ExclusiveSchema.safeParse(2).success, false);
+      assert.equal(SingleSchema.parse(1), 1n);
+      assert.equal(BoundedSchema.parse(1), 1n);
+      assert.equal(BoundedSchema.parse(0), 0);
+      assert.equal(BoundedSchema.safeParse(0.5).success, false);
+      const body = { first: 9007199254740993n, other: 1n, overlap: 2 };
+      const wire = '{"first":9007199254740993,"other":1,"overlap":2}';
+      const { rows } = createClient({
+        baseUrl: "https://example.test",
+        fetch: async request => {
+          assert.equal(await request.text(), wire);
+          return new Response(wire, { headers: { "content-type": "application/json" } });
+        },
+      });
+      assert.deepEqual((await rows.save({ body })).body.data, body);
+    `
+    );
+
+    expect(stdout).toBe("");
+    await compileExample(
+      directory,
+      `
+      type Either = Assert<Equal<api.Either, bigint | 2>>;
+      type Reverse = Assert<Equal<api.Reverse, bigint | 2>>;
+      type Listed = Assert<Equal<api.Listed, 1n | 2>>;
+      type Single = Assert<Equal<api.Single, 1n>>;
+      type Bounded = Assert<Equal<api.Bounded, bigint | number>>;
+      api.createClient().rows.save({ body: { first: 9007199254740993n, other: 1n, overlap: 2 } });
+    `
+    );
+  });
+
+  it.each(["anyOf", "oneOf"])(
+    "shares a split %s format with other integer constraints",
+    async (keyword) => {
+      const choice = { [keyword]: [{ format: "int64" }, { const: 2 }] };
+      const typed = { ...integer, ...choice };
+      const sibling = keyword === "anyOf" ? "oneOf" : "anyOf";
+
+      const schemas = {
+        Integer: integer,
+        Joined: { ...typed, allOf: [integer] },
+        ByRef: { ...typed, ...ref("Integer") },
+        Multiple: { ...typed, [sibling]: [integer, { type: "null" }] },
+        Separate: { allOf: [integer, choice] },
+        Incompatible: { allOf: [integer, { type: "string", ...choice }] },
+        Scoped: {
+          allOf: [
+            integer,
+            { [keyword]: [{ format: "int64", minimum: 1 }, { maximum: 0 }] },
+          ],
+        },
+        Mixed: { ...choice, type: ["integer", "number"] },
+        ReverseMixed: { ...choice, type: ["number", "integer"] },
+        Nested: { ...integer, [keyword]: [choice, { const: 3 }] },
+        Row: record({
+          joined: ref("Joined"),
+          byRef: ref("ByRef"),
+          multiple: ref("Multiple"),
+          separate: ref("Separate"),
+          mixed: ref("Mixed"),
+        }),
+      };
+
+      const directory = await writeClient(await rowClient(openapi, schemas));
+
+      const { stdout } = await runExample(
+        directory,
+        `
+        import assert from "node:assert/strict";
+        import { JoinedSchema, ByRefSchema, MultipleSchema, SeparateSchema, IncompatibleSchema,
+          ScopedSchema, MixedSchema, ReverseMixedSchema, NestedSchema, createClient } from "./index.ts";
+        for (const schema of [MixedSchema, ReverseMixedSchema]) {
+          assert.equal(schema.parse(0.5), 0.5);
+          assert.equal(schema.parse(1), 1n);
+        }
+        assert.equal(NestedSchema.parse(1), 1n);
+        assert.equal(IncompatibleSchema.safeParse(1).success, false);
+        assert.equal(ScopedSchema.parse(0), 0);
+        assert.equal(ScopedSchema.safeParse(0n).success, false);
+        for (const schema of [JoinedSchema, ByRefSchema, MultipleSchema, SeparateSchema]) {
+          assert.equal(schema.parse(1), 1n);
+          assert.equal(schema.parse(1n), 1n);
+          assert.equal(schema.safeParse(0.5).success, false);
+          assert.equal(schema.safeParse(2).data, ${keyword === "anyOf" ? "2" : "undefined"});
+        }
+        const body = { joined: 1n, byRef: 2n ** 53n + 1n, multiple: 3n, separate: 4n, mixed: 0.5 };
+        const wire = '{"joined":1,"byRef":9007199254740993,"multiple":3,"separate":4,"mixed":0.5}';
+        const { rows } = createClient({
+          baseUrl: "https://example.test",
+          fetch: async request => {
+            assert.equal(await request.text(), wire);
+            return new Response(wire, { headers: { "content-type": "application/json" } });
+          },
+        });
+        assert.deepEqual((await rows.save({ body })).body.data, body);
+      `
+      );
+
+      expect(stdout).toBe("");
+      await compileExample(
+        directory,
+        `
+        type Joined = Assert<Equal<api.Joined, bigint | 2>>;
+        type ByRef = Assert<Equal<api.ByRef, bigint | 2>>;
+        type Multiple = Assert<Equal<api.Multiple, bigint | 2>>;
+        type Separate = Assert<Equal<api.Separate, bigint | 2>>;
+        type Mixed = Assert<Equal<api.Mixed, bigint | number>>;
+        type Plain = Assert<Equal<api.Integer, number>>;
+        api.createClient().rows.save({ body: { joined: 1n, byRef: 9007199254740993n, multiple: 3n, separate: 4n, mixed: 0.5 } });
+      `
+      );
+    }
+  );
+
+  it.each(["anyOf", "oneOf"])(
+    "keeps finite and mixed %s constraints independent of allOf order",
+    async (keyword) => {
+      const choice = { [keyword]: [{ format: "int64" }, { const: 2 }] };
+      const mixed = { type: ["number", "integer"] };
+      const limited = { enum: [1, 2] };
+      const typed = { ...integer, ...choice };
+
+      const schemas = {
+        Constant: { ...typed, allOf: [{ const: 1 }] },
+        Listed: { ...typed, allOf: [limited] },
+        Reordered: { allOf: [choice, limited, integer] },
+        Inverse: {
+          format: "int64",
+          [keyword]: [integer, { const: 2 }],
+          allOf: [limited],
+        },
+        Field: { allOf: [choice, limited, integer].map((n) => record({ n })) },
+        Forward: { allOf: [integer, mixed, choice] },
+        Backward: { allOf: [choice, mixed, integer] },
+        Row: record({
+          constant: ref("Constant"),
+          listed: ref("Listed"),
+          forward: ref("Forward"),
+          backward: ref("Backward"),
+        }),
+      };
+
+      const directory = await writeClient(await rowClient(openapi, schemas));
+
+      const { stdout } = await runExample(
+        directory,
+        `
+        import assert from "node:assert/strict";
+        import { ConstantSchema, ListedSchema, ReorderedSchema, InverseSchema, FieldSchema, ForwardSchema, BackwardSchema, createClient } from "./index.ts";
+        const lists = [ListedSchema, ReorderedSchema, InverseSchema];
+        for (const schema of [ConstantSchema, ...lists]) {
+          assert.equal(schema.parse(1), 1n);
+          assert.equal(schema.parse(1n), 1n);
+          assert.equal(schema.safeParse(3).success, false);
+        }
+        assert.deepEqual(FieldSchema.parse({ n: 1 }), { n: 1n });
+        for (const schema of lists) {
+          assert.equal(schema.safeParse(2).data, ${keyword === "anyOf" ? "2" : "undefined"});
+        }
+        for (const schema of [ForwardSchema, BackwardSchema]) {
+          assert.equal(schema.safeParse(0.5).success, false);
+          assert.equal(schema.safeParse(2 ** 63).success, false);
+        }
+        const body = { constant: 1n, listed: 1n, forward: 3n, backward: 4n };
+        const wire = '{"constant":1,"listed":1,"forward":3,"backward":4}';
+        let reply = wire;
+        const { rows } = createClient({
+          baseUrl: "https://example.test",
+          fetch: async request => {
+            assert.equal(await request.text(), wire);
+            return new Response(reply, { headers: { "content-type": "application/json" } });
+          },
+        });
+        assert.deepEqual((await rows.save({ body })).body.data, body);
+        for (const value of [":3", ":4"]) {
+          reply = wire.replace(value, ":9223372036854775808");
+          assert.equal((await rows.save({ body })).body.kind, "invalid");
+        }
+      `
+      );
+
+      expect(stdout).toBe("");
+      await compileExample(
+        directory,
+        `
+        type Constant = Assert<Equal<api.Constant, 1n>>;
+        type Listed = Assert<Equal<api.Listed, ${keyword === "anyOf" ? "1n | 2" : "1n"}>>;
+        type Reordered = Assert<Equal<api.Reordered, api.Listed>>;
+        type Inverse = Assert<Equal<api.Inverse, api.Listed>>;
+        type Field = Assert<Equal<api.Field["n"], api.Listed>>;
+        type Forward = Assert<Equal<api.Forward, bigint | 2>>;
+        type Backward = Assert<Equal<api.Backward, api.Forward>>;
+      `
+      );
+    }
+  );
+
   it("uses bigint for literals that can only match an int64 alternative", async () => {
     const nil = { type: "null" };
 
@@ -75,21 +392,7 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
       }),
     };
 
-    const source = doc({
-      openapi,
-      components: { schemas },
-      paths: {
-        "/rows": {
-          post: {
-            operationId: "save",
-            requestBody: { required: true, content },
-            responses: { 200: { description: "Row", content } },
-          },
-        },
-      },
-    });
-
-    const directory = await writeClient(await pets({ source }));
+    const directory = await writeClient(await rowClient(openapi, schemas));
 
     const { stdout } = await runExample(
       directory,
@@ -112,6 +415,7 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
         assert.equal(SplitSchema.parse(1), 1n);
         assert.equal(SplitSchema.parse(2), 2);
         assert.equal(SplitSchema.safeParse(3).success, false);
+        assert.equal(MeasuredSchema.parse(1), 1n);
         assert.equal(MeasuredSchema.parse(1.5), 1.5);
         assert.equal(FractionSchema.parse(1.5), 1.5);
         assert.equal(OrdinarySchema.parse(1), 1);
