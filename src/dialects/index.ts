@@ -145,10 +145,12 @@ const swaggerServer = (graph: Graph, path: string, operation: NodeRef) => {
     return { path: base + path };
   }
 
-  const [scheme] = strings(fields(operation)["schemes"] ?? schemes);
+  const declared = strings(fields(operation)["schemes"] ?? schemes);
 
   const protocol =
-    scheme ?? (graph.root.location.uri.startsWith("http:") ? "http" : "https");
+    declared.find((scheme) => scheme === "https" || scheme === "http") ??
+    declared[0] ??
+    (graph.root.location.uri.startsWith("http:") ? "http" : "https");
 
   return {
     server: `${protocol}://${host}${base}`,

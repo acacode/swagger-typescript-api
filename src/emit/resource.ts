@@ -192,8 +192,6 @@ async function references(text: string, imports?: readonly string[]) {
 }
 
 async function extract(file: ts.SourceFile) {
-  const cases: string[] = [];
-
   const publicTypes = [
     "SecurityRequirement",
     "SecurityScheme",
@@ -210,10 +208,6 @@ async function extract(file: ts.SourceFile) {
     .map((statement) => {
       const name = binding(statement).text;
 
-      if (caseTypes.includes(name)) {
-        cases.push(statement.getText(file));
-      }
-
       const text = statement.getFullText(file);
       const offset = statement.getStart(file) - statement.pos;
 
@@ -224,6 +218,7 @@ async function extract(file: ts.SourceFile) {
 
       return {
         name,
+        declaration: text.slice(offset),
         text:
           internal && text.startsWith("export ", offset)
             ? text.slice(0, offset) + text.slice(offset + "export ".length)
@@ -237,6 +232,28 @@ async function extract(file: ts.SourceFile) {
 
   dependencies.set("codecs", new Set(["RuntimeCodecs"]));
   const bindings = [...dependencies.keys()];
+
+  function includeDependencies(used: Set<string>) {
+    for (const name of used) {
+      for (const dep of dependencies.get(name) ?? []) {
+        used.add(dep);
+      }
+    }
+  }
+
+  function standalone(contracts: string[]) {
+    const used = new Set([...caseTypes, ...contracts]);
+    includeDependencies(used);
+
+    return statements
+      .filter(({ name }) => used.has(name))
+      .map(({ name, declaration }) =>
+        caseTypes.includes(name)
+          ? declaration
+          : declaration.replace(/^export /u, "")
+      )
+      .join("\n");
+  }
 
   async function select(
     operations: Operation[],
@@ -257,11 +274,7 @@ async function extract(file: ts.SourceFile) {
       used.add(name);
     }
 
-    for (const name of used) {
-      for (const dep of dependencies.get(name) ?? []) {
-        used.add(dep);
-      }
-    }
+    includeDependencies(used);
 
     const declarations = statements
       .flatMap(({ name, text }) => {
@@ -286,7 +299,7 @@ async function extract(file: ts.SourceFile) {
   return {
     select,
     bindings,
-    cases: cases.join("\n"),
+    standalone,
     publicTypes,
   };
 }
