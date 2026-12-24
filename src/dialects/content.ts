@@ -20,7 +20,11 @@ import {
 } from "../runtime/media.ts";
 import { encodingMode, formEncodings } from "./encoding.ts";
 import { fields, isResponseKey, schemaLayers } from "./positions.ts";
-import { conditionalBranches, jsonKeywords } from "./predicate.ts";
+import {
+  conditionalBranches,
+  jsonKeywords,
+  possibleType,
+} from "./predicate.ts";
 
 export const description = ({ description: text }: Raw) =>
   isString(text) ? { description: text } : {};
@@ -183,6 +187,52 @@ function rawFile(graph: Graph, root: NodeRef, direction: Direction) {
   return direction === "input" || constrained;
 }
 
+const binaryEncoding = ({ schema }: { schema: Raw }) =>
+  schema["contentEncoding"] === "binary";
+
+export const binaryTextConstraints = [
+  "enum",
+  "const",
+  "pattern",
+  "minLength",
+] as const;
+
+export function binaryUpload(graph: Graph, root: NodeRef) {
+  if (!schemaLayers(graph, root, "declarations").some(binaryEncoding)) {
+    if (matchesSchema(graph, root, hasBinaryFormat)) {
+      return "binary";
+    }
+
+    return rawFile(graph, root, "input") ? "mixed" : "json";
+  }
+
+  const required = schemaLayers(graph, root, "unconditional").some(
+    binaryEncoding
+  );
+
+  if (required && !possibleType(graph, root, "string")) {
+    return "json";
+  }
+
+  const scope = required ? "predicates" : "unconditional";
+
+  for (const { node, schema } of schemaLayers(graph, root, scope)) {
+    const key = binaryTextConstraints.find(
+      (name) => schema[name] !== undefined
+    );
+
+    if (key && possibleType(graph, node, "string")) {
+      throw new GenerationError(
+        "INPUT_SCHEMA",
+        `A binary upload cannot enforce ${key}. Remove the text constraint or send a JSON string.`,
+        graph.child(node, key).location
+      );
+    }
+  }
+
+  return required ? "binary" : "mixed";
+}
+
 export function binaryProjection(
   graph: Graph,
   root: NodeRef,
@@ -196,7 +246,7 @@ export function binaryProjection(
     // A binary response is opaque even if its schema describes a JSON
     // value. An explicitly typed upload must still satisfy that schema.
     if (direction === "input") {
-      return matchesSchema(graph, root, hasBinaryFormat) ? "binary" : "json";
+      return binaryUpload(graph, root);
     }
   }
 

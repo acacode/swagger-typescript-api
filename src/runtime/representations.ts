@@ -215,6 +215,41 @@ export type StyledParameter<
 
 type ExpandedField<T> = T extends readonly unknown[] ? NonEmptyItems<T> : T;
 
+type NestedParts<
+  T extends readonly unknown[],
+  Rules extends readonly unknown[],
+> = number extends T["length"]
+  ? "0" extends keyof Rules
+    ? T & {
+        [K in keyof Rules]?: MultipartItems<
+          K extends keyof T ? T[K] : T[number],
+          Rules[K]
+        >;
+      }
+    : { [K in keyof T]: MultipartItems<T[K], Rules[number]> }
+  : {
+      [K in keyof T]: MultipartItems<
+        T[K],
+        K extends `${infer Index extends number}` ? Rules[Index] : unknown
+      >;
+    };
+
+// RFC 2046 §5.1.1 requires a first body part, even for a nested message.
+/** @public */
+export type MultipartItems<T, Rules = "ordered"> = Rules extends "ordered"
+  ? ExpandedField<T>
+  : Rules extends readonly unknown[]
+    ? T extends readonly unknown[]
+      ? NonEmptyItems<NestedParts<T, Rules>>
+      : never
+    : Rules extends object
+      ? {
+          [K in keyof T]: K extends keyof Rules
+            ? MultipartItems<T[K], Rules[K]>
+            : T[K];
+        }
+      : T;
+
 type FieldItems<T> = T extends readonly unknown[]
   ? ParameterMembers<T, "style">
   : T;

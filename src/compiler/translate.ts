@@ -1,9 +1,13 @@
+import { binaryProjection } from "../dialects/content.ts";
 import { itemsKeyword, schemaLayers } from "../dialects/positions.ts";
 import type { VirtualNode } from "../dialects/positions.ts";
 import {
   constantMatch,
+  evaluateSchema,
+  kindAnalysis,
   legacyNullable,
   possibleType,
+  typesOf,
   valueMatches,
 } from "../dialects/predicate.ts";
 import {
@@ -54,6 +58,7 @@ import type { Wire } from "./multipart.ts";
 import {
   childWire,
   filePart,
+  mixedWire,
   translateMultipart,
   wireKey,
 } from "./multipart.ts";
@@ -131,11 +136,46 @@ const literalUnion = (
 const binaryWire = (wire: Wire) =>
   wire === "binary" || wire === "opaque" || wire === "file";
 
+export function allowsPlainText(graph: Graph, node: NodeRef) {
+  const strings = kindAnalysis(graph, "string");
+
+  return (
+    evaluateSchema(
+      graph,
+      node,
+      (schema) =>
+        schema["contentEncoding"] === "binary" ? false : strings.local(schema),
+      undefined,
+      strings.evaluate
+    ) !== false
+  );
+}
+
+function wireString(context: WireContext, type: TypeExpr): TypeExpr {
+  const { graph, node, wire } = context;
+
+  if (
+    wire === "binary" ||
+    (wire === "mixed" && !allowsPlainText(graph, node))
+  ) {
+    return "Blob";
+  }
+
+  const text = withChecks(type, context, "string");
+
+  return mixedWire(wire) ? union([text, "Blob"]) : text;
+}
+
 function binaryMaxLength({ wire, graph, schema }: WireContext) {
   // A form predicate and a JSON string can share an untyped constraint.
   // The octet check only runs when the actual value is a Blob.
   const legacy = !graph.dialect.jsonSchema2020 && schema["format"] === "binary";
-  const applies = schema["type"] === undefined || legacy || binaryWire(wire);
+
+  const applies =
+    schema["type"] === undefined ||
+    legacy ||
+    binaryWire(wire) ||
+    mixedWire(wire);
 
   return !graph.dialect.swagger && applies ? schema["maxLength"] : undefined;
 }
@@ -181,10 +221,9 @@ const constraints = [
   "uniqueItems",
   "contains",
   "unevaluatedItems",
-  "if",
-  "then",
-  "else",
 ];
+
+const conditionalConstraints = [...constraints, "if", "then", "else"];
 
 const supportsFinite = (schema: Raw): boolean => {
   const finiteRef = isString(schema["$ref"]) && schema["type"] !== undefined;
@@ -214,7 +253,7 @@ const uniqueBranches = (members: TypeExpr[]) => {
   return [...unique.values()];
 };
 
-function untypedContainer(context: TranslationContext): TypeExpr {
+function untypedContainer(context: WireContext): TypeExpr {
   const { rules, schema } = context;
 
   if (rules?.container === "object") {
@@ -234,7 +273,7 @@ function untypedContainer(context: TranslationContext): TypeExpr {
 
   return {
     kind: "untyped",
-    text: withChecks("string", context, "string"),
+    text: wireString(context, "string"),
     number: withChecks(
       rules?.int64 === true ? "int64" : "number",
       context,
@@ -244,6 +283,26 @@ function untypedContainer(context: TranslationContext): TypeExpr {
     object:
       containerHint(schema) === "object" ? objectType(context) : "unknown",
   };
+}
+
+function untypedConstraints(context: WireContext): TypeExpr[] {
+  const { wire, schema } = context;
+
+  // OpenAPI 3.1.2 §4.4.2 measures unencoded binary data in octets.
+  if (wire === "binary" && schema["contentEncoding"] === "binary") {
+    return ["Blob"];
+  }
+
+  if (hasUntypedContainer(schema)) {
+    // Object and array keywords do not apply to raw bytes.
+    return [wire === "file" ? "Blob" : untypedContainer(context)];
+  }
+
+  return [
+    withChecks("unknown", context, "string"),
+    withChecks("unknown", context, "number"),
+    untypedArrayBounds(schema),
+  ];
 }
 
 function textRestriction(graph: Graph, node: NodeRef, omitNull: boolean) {
@@ -278,7 +337,11 @@ function textRestriction(graph: Graph, node: NodeRef, omitNull: boolean) {
     : undefined;
 }
 
-const compose = (context: TranslationContext, base: boolean): TypeExpr[] => {
+function compose(
+  context: TranslationContext,
+  base: boolean,
+  integer?: (scope: Composition | undefined) => TypeExpr
+) {
   const { graph, node, schema, translate, warn } = context;
   const parts: TypeExpr[] = [];
 
@@ -287,12 +350,27 @@ const compose = (context: TranslationContext, base: boolean): TypeExpr[] => {
       continue;
     }
 
-    const branches = list(schema[key]).map((_, index) => {
+    const scopes = list(schema[key]).map((_, index) => {
       const branch = graph.child(node, key, index);
 
-      const scope = key === "allOf" ? key : branchScope(context, branch, key);
+      const scope =
+        key === "allOf" ? undefined : branchScope(context, branch, key);
 
-      return translate(branch, `${modelName(key)}${index}`, scope);
+      return { branch, scope };
+    });
+
+    const distribute =
+      integer !== undefined &&
+      scopes.some(({ scope }) => scope?.int64 === true);
+
+    const branches = scopes.map(({ branch, scope }, index) => {
+      const type = translate(
+        branch,
+        `${modelName(key)}${index}`,
+        key === "allOf" ? key : scope
+      );
+
+      return distribute ? intersect([type, integer(scope)]) : type;
     });
 
     // Repeated references change the match count only for exclusive unions.
@@ -314,7 +392,7 @@ const compose = (context: TranslationContext, base: boolean): TypeExpr[] => {
   }
 
   return parts;
-};
+}
 
 function conditional(context: WireContext): TypeExpr {
   const { schema, graph, node } = context;
@@ -348,7 +426,7 @@ function conditional(context: WireContext): TypeExpr {
     constraint: {
       kind: "if",
       condition: branch("if"),
-      consequent: branch("then"),
+      ...(schema["then"] !== undefined && { consequent: branch("then") }),
       alternative: branch("else"),
     },
   };
@@ -424,7 +502,7 @@ export class TypeTranslator {
     wire: Wire = "json",
     projection?: string
   ) {
-    const binary = binaryWire(wire);
+    const binary = binaryWire(wire) || mixedWire(wire);
 
     const split = binary || (!isString(wire) && wire.projected.has(node.id));
 
@@ -465,7 +543,7 @@ export class TypeTranslator {
     }
   }
 
-  private scalar(context: WireContext, type: string): TypeExpr {
+  private scalar(context: WireContext, type: string, int64 = false): TypeExpr {
     const { warn, schema } = context;
 
     switch (type) {
@@ -487,7 +565,6 @@ export class TypeTranslator {
       case "number":
       case "boolean": {
         const numeric = type === "integer" || type === "number";
-        const int64 = numeric && context.rules?.int64 === true;
         const format = int64 ? "int64" : getString(schema["format"]);
 
         const scalar = mapScalar(
@@ -504,9 +581,7 @@ export class TypeTranslator {
           return withChecks(scalar, context, "number");
         }
 
-        return wire === "string"
-          ? withChecks(scalar, context, "string")
-          : scalar;
+        return wire === "string" ? wireString(context, scalar) : scalar;
       }
 
       default: {
@@ -643,10 +718,10 @@ export class TypeTranslator {
   }
 
   private finiteMembers({ node, schema, graph, rules }: TranslationContext) {
+    const scope = rules?.integerLiterals === true ? rules : undefined;
+
     const members =
-      supportsFinite(schema) || rules?.int64 === true
-        ? finite(graph, node, rules?.int64)
-        : undefined;
+      supportsFinite(schema) || scope ? finite(graph, node, scope) : undefined;
 
     if (
       members?.length === 0 &&
@@ -665,10 +740,26 @@ export class TypeTranslator {
   }
 
   private scalarTypes(context: WireContext, types: string[]): TypeExpr {
+    const { rules, schema } = context;
     const alternatives: TypeExpr[] = [];
+    const integer = types.includes("integer");
+    const numeric = integer || types.includes("number");
+
+    const exact =
+      rules?.int64 === true || (integer && schema["format"] === "int64");
+
+    if (numeric && exact) {
+      alternatives.push(this.scalar(context, "integer", true));
+    }
 
     for (const type of types) {
-      alternatives.push(this.scalar(context, type));
+      if (!exact || type !== "integer") {
+        alternatives.push(this.scalar(context, type));
+      }
+    }
+
+    if (numeric && rules?.integerChoice) {
+      alternatives.push(this.scalar(context, "integer", true));
     }
 
     return nullable(context, union(alternatives), "local");
@@ -697,6 +788,7 @@ export class TypeTranslator {
     const { node, schema, graph, warn } = context;
 
     const members = this.finiteMembers(context);
+    this.warnConstraints(node, schema, members !== undefined);
 
     if (
       members &&
@@ -706,7 +798,15 @@ export class TypeTranslator {
       return literalUnion(members);
     }
 
-    const parts = compose(context, base);
+    const choice = context.rules?.integerChoice;
+
+    const parts = compose(
+      context,
+      base,
+      choice && !members
+        ? (rules) => this.scalarTypes({ ...context, rules }, choice)
+        : undefined
+    );
 
     if (!members) {
       parts.unshift(reference ?? "unknown");
@@ -716,22 +816,12 @@ export class TypeTranslator {
         parts.push(nullable(context, literalUnion(values, context), "local"));
       }
 
-      const types = inferredType(schema);
+      const types = typesOf(schema);
 
-      if (!types.length) {
-        // Untyped constraints apply only to values of the corresponding JSON type.
-        parts.push(
-          withChecks("unknown", context, "string"),
-          withChecks("unknown", context, "number"),
-          untypedArrayBounds(schema)
-        );
-      } else if (hasUntypedContainer(schema)) {
-        // Object and array keywords do not apply to raw bytes.
-        parts.push(
-          context.wire === "file" ? "Blob" : untypedContainer(context)
-        );
-      } else {
+      if (types.length) {
         parts.push(this.scalarTypes(context, types));
+      } else {
+        parts.push(...untypedConstraints(context));
       }
     }
 
@@ -771,10 +861,19 @@ export class TypeTranslator {
     };
   }
 
-  private warnConstraints(node: VirtualNode, schema: Raw) {
+  private warnConstraints(
+    node: VirtualNode,
+    schema: Raw,
+    finiteValues: boolean
+  ) {
     const declared = node.declaredSchema ?? schema;
 
-    const unsupported = constraints.filter(
+    const guarded =
+      !finiteValues &&
+      declared["if"] !== undefined &&
+      (declared["then"] !== undefined || declared["else"] !== undefined);
+
+    const unsupported = (guarded ? conditionalConstraints : constraints).filter(
       (key) =>
         declared[key] !== undefined &&
         (declared[key] !== false ||
@@ -799,6 +898,28 @@ export class TypeTranslator {
 
     const parameter = "in" in site;
     const label = parameter ? `${site.in} parameter ${site.name}` : site.type;
+
+    if (!parameter && site.kind === "binary") {
+      const wire = binaryProjection(this.model.graph, node, "input");
+
+      if (
+        wire === "raw" ||
+        (wire === "opaque" && restriction === "structured")
+      ) {
+        return;
+      }
+
+      const value = restriction === "null" ? "null" : "objects or arrays";
+
+      this.warn(
+        node,
+        `The Fetch client cannot send ${value} as ${label}. Use a raw binary schema for bytes or a JSON media type for structured values.`,
+        "INPUT_BINARY"
+      );
+
+      return;
+    }
+
     const xml = !parameter && /[+/]xml$/u.test(mediaType(site.type));
 
     this.warn(
@@ -901,7 +1022,9 @@ export class TypeTranslator {
       : undefined;
 
     if (reference !== undefined && !graph.dialect.jsonSchema2020) {
-      return reference;
+      return legacyNullable(graph, schema)
+        ? union([reference, literal(null)])
+        : reference;
     }
 
     const context: WireContext = {
@@ -916,7 +1039,7 @@ export class TypeTranslator {
       },
       translate: (child, suffix, scope) => {
         const name = hint + suffix;
-        const childMode = childWire(wire, node, child);
+        const childMode = childWire(graph, wire, node, child);
 
         if (scope === "dictionary" && shouldDeclareDictionary(child)) {
           return this.declareType(child, name, "model", childMode);
@@ -953,11 +1076,9 @@ export class TypeTranslator {
       return "never";
     }
 
-    this.warnConstraints(node, schema);
-
     if (
       role === undefined &&
-      rules?.int64 !== true &&
+      rules?.integerLiterals !== true &&
       enumerationOf(graph, node)
     ) {
       return this.declareType(node, `${hint}Enum`, "enum");

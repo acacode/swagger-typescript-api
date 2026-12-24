@@ -167,7 +167,9 @@ export interface Composition {
   roots: NodeRef[];
   sharedTargets: Set<string>;
   literals: boolean;
+  integerLiterals: boolean;
   int64: boolean;
+  integerChoice: string[] | undefined;
   sharedInt64Root?: string;
   projectKeys: boolean;
   container: "array" | "object" | "mixed" | undefined;
@@ -194,7 +196,8 @@ type LiteralMode = "unconditional" | "declarations";
 export function literalLayers(
   graph: Graph,
   roots: NodeRef[],
-  mode: LiteralMode
+  mode: LiteralMode,
+  purpose: "projection" | "annotations" = "projection"
 ) {
   const layers = new Map<string, Layer>();
   const pending = [roots];
@@ -212,7 +215,12 @@ export function literalLayers(
 
       layers.set(node.id, { node, schema });
 
+      // JSON Schema Core §10.2.2.1 collects if annotations even without then.
+      const includeGuard =
+        purpose === "annotations" || schema["then"] !== undefined;
+
       if (
+        includeGuard &&
         isRecord(schema["if"]) &&
         (mode === "declarations" || schema["else"] === false)
       ) {
@@ -224,10 +232,16 @@ export function literalLayers(
   return [...layers.values()];
 }
 
-const hasLiterals = (graph: Graph, roots: NodeRef[]) =>
-  literalLayers(graph, roots, "declarations").some(({ schema }) =>
-    hasLiteral(schema)
-  );
+function literalScope(graph: Graph, roots: NodeRef[], int64 = false) {
+  const declarations = literalLayers(graph, roots, "declarations");
+
+  const literals = declarations.some(({ schema }) => hasLiteral(schema));
+
+  return {
+    literals,
+    integerLiterals: int64 || (literals && int64Type(declarations)),
+  };
+}
 
 function hasSiblings(graph: Graph, schema: Raw) {
   if (!graph.dialect.jsonSchema2020 || !isString(schema["$ref"])) {
@@ -493,7 +507,7 @@ export function literalChildren(
   for (const { node } of layers.filter(({ schema }) =>
     isRecord(schema[keyword])
   )) {
-    const scope = literalLayers(graph, [node], coverage);
+    const scope = literalLayers(graph, [node], coverage, "annotations");
 
     if (
       scope.some(
@@ -735,9 +749,8 @@ export function* matchingBranches(
     const result = match(condition);
 
     if (result === true || negative?.value === false) {
-      yield [condition];
-
       if (positive) {
+        yield [condition];
         yield [positive];
       }
     } else if ((result === false || positive?.value === false) && negative) {
@@ -829,6 +842,24 @@ function branchContext(graph: Graph, layers: Layer[]) {
   return exact && layers.length > 1 ? "container" : "local";
 }
 
+function integerChoice(graph: Graph, layers: Layer[]) {
+  const [first, ...others] = layers.flatMap(({ schema }) => {
+    const types = typesOf(schema);
+
+    return types.includes("integer") ? [types] : [];
+  });
+
+  const suppliesFormat = (group: NodeRef[] | Guard) =>
+    Array.isArray(group) &&
+    schemaLayers(graph, group, "alternatives", constraintTarget).some(
+      ({ schema }) => schema["format"] === "int64"
+    );
+
+  return first && branchGroups(graph, layers).some(suppliesFormat)
+    ? first.filter((type) => others.every((types) => types.includes(type)))
+    : undefined;
+}
+
 function collect(
   graph: Graph,
   layers: Layer[],
@@ -903,11 +934,14 @@ function collect(
     }
   }
 
+  const int64 = int64Type(layers);
+
   return {
     deferred: branchContext(graph, layers),
     rules: {
       sharedTargets: sharedTargets(graph, layers),
-      int64: int64Type(layers),
+      int64,
+      integerChoice: int64 ? undefined : integerChoice(graph, layers),
       projectKeys,
       container: containerScope(graph, layers),
       declared,
@@ -944,18 +978,16 @@ export function sharedScope(
   function sharedLayers(nodes: NodeRef[]) {
     const layers = new Map<string, Layer>();
 
-    for (const node of nodes) {
-      for (const layer of conjuncts(graph, node)) {
-        // A bare reference contributes no constraints of its own to this scope.
-        if (
-          isString(layer.schema["$ref"]) &&
-          Object.keys(layer.schema).length === 1
-        ) {
-          continue;
-        }
-
-        layers.set(layer.node.id, layer);
+    for (const layer of schemaLayers(graph, nodes, "allOf", constraintTarget)) {
+      // A bare reference contributes no constraints of its own to this scope.
+      if (
+        isString(layer.schema["$ref"]) &&
+        Object.keys(layer.schema).length === 1
+      ) {
+        continue;
       }
+
+      layers.set(layer.node.id, layer);
     }
 
     return layers;
@@ -993,10 +1025,10 @@ export function sharedScope(
 
     const result: Composition = {
       ...rules,
+      ...literalScope(graph, layers.size > 1 ? nodes : [], rules.int64),
       keys: { ...rules.keys, forcedBranches },
       branch: mode === "branch",
       roots: nodes,
-      literals: layers.size > 1 && hasLiterals(graph, nodes),
       key,
       children: new Map(),
       projections: new Map(),
@@ -1004,7 +1036,7 @@ export function sharedScope(
 
     scopes.set(key, result);
 
-    if (rules.int64) {
+    if (rules.int64 || rules.integerChoice) {
       numeric.add(result);
     }
 
@@ -1014,6 +1046,7 @@ export function sharedScope(
       needed.add(result);
     } else if (
       rules.int64 ||
+      rules.integerChoice ||
       rules.projectKeys ||
       rules.container !== undefined
     ) {
@@ -1098,7 +1131,7 @@ export function branchScope(
   const remainder =
     schema["unevaluatedItems"] ?? schema["unevaluatedProperties"];
 
-  if (remainder !== undefined && !hasLiterals(graph, [branch])) {
+  if (remainder !== undefined && !literalScope(graph, [branch]).literals) {
     excluded.add("unevaluatedItems");
     excluded.add("unevaluatedProperties");
   }

@@ -115,8 +115,14 @@ export function schemaResources(
       !graph.dialect.jsonSchema2020 &&
       Object.keys(fields(node)).length > 1
     ) {
+      const nullable =
+        graph.dialect.swagger && fields(node)["x-nullable"] === true;
+
       projections ??= new Map();
-      projections.set(node.id, { ...node, value: { $ref: ref } });
+      projections.set(node.id, {
+        ...node,
+        value: nullable ? { $ref: ref, "x-nullable": true } : { $ref: ref },
+      });
     }
   }
 

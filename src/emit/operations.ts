@@ -29,6 +29,7 @@ import {
 import type {
   FormEncodings,
   MultipartDescriptor,
+  MultipartSequence,
   ParameterStyle,
   Part,
   RequestMedia,
@@ -101,6 +102,63 @@ function urlFieldEncoding(encoding: FormEncodings[string]) {
   return styleEncoding(encoding.style, encoding.itemStyles);
 }
 
+function nestedParts(
+  message: MultipartSequence | MultipartDescriptor
+): ts.TypeNode | undefined {
+  function partRule(part: Part): ts.TypeNode | undefined {
+    if (!part.nested) {
+      return undefined;
+    }
+
+    const rule =
+      nestedParts(part.nested) ??
+      (part.nested.prefix ? literal("ordered") : undefined);
+
+    if (!rule) {
+      return undefined;
+    }
+
+    if (part.name !== undefined) {
+      return object(prop(part.name, true, rule));
+    }
+
+    return part.repeated === true || part.repeated === "optional"
+      ? f.createArrayTypeNode(rule)
+      : rule;
+  }
+
+  if (!message.prefix) {
+    const fields = Object.entries(message.fields).flatMap(([key, field]) => {
+      const rule = partRule(field);
+
+      return rule ? [prop(key, true, rule)] : [];
+    });
+
+    return fields.length ? object(...fields) : undefined;
+  }
+
+  const prefix = message.prefix.map(partRule);
+  const tail = message.tail && partRule(message.tail);
+
+  if (!tail && !prefix.some(Boolean)) {
+    return undefined;
+  }
+
+  const items = prefix.map((rule) => rule ?? unknownType());
+
+  if (message.tail) {
+    const rest = f.createArrayTypeNode(tail ?? unknownType());
+
+    if (!items.length) {
+      return rest;
+    }
+
+    items.push(f.createRestTypeNode(rest));
+  }
+
+  return f.createTupleTypeNode(items);
+}
+
 function partEncoding(part: Part) {
   if (part.deferred === true || part.unrestricted === true) {
     return null;
@@ -155,7 +213,12 @@ function formInput(
       args.push(literal("multipart"));
     }
 
-    return f.createTypeReferenceNode("FormFields", args);
+    const form = f.createTypeReferenceNode("FormFields", args);
+    const nested = multipart && nestedParts(multipart);
+
+    return nested
+      ? f.createTypeReferenceNode("MultipartItems", [form, nested])
+      : form;
   };
 }
 
@@ -172,9 +235,13 @@ function encodedPayload(
     return formInput(build, media.urlEncoded, multipart);
   }
 
+  const scalar =
+    media.kind === "value" ||
+    (media.kind === "binary" && direction === "input");
+
   if (
     compiler.client &&
-    media.kind === "value" &&
+    scalar &&
     !mediaType(media.type).includes("*") &&
     bodyEncoding(media.type) === "text"
   ) {
@@ -204,8 +271,14 @@ function payload(
   direction: "input" | "output",
   hint: string
 ): Deferred {
-  const build =
-    media.schema && defer(compiler.type(media.schema, direction, hint, media));
+  const body =
+    media.schema && compiler.type(media.schema, direction, hint, media);
+
+  if (media.kind === "binary" && body?.expr === "Blob") {
+    return defer(body);
+  }
+
+  const build = body && defer(body);
 
   const item =
     media.itemSchema &&
@@ -230,21 +303,32 @@ function payload(
         item?.(inline) ??
         (ordered && !build ? f.createTypeReferenceNode("Blob") : unknownType());
 
-      if (build) {
-        return f.createTypeReferenceNode("SequenceItems", [
-          build(inline),
-          fields,
-          ...(sse ? [literal("sse")] : []),
-        ]);
-      }
-
       const element = sse
         ? f.createTypeReferenceNode("ParsedEvent", [fields])
         : fields;
 
-      return direction === "output"
-        ? f.createTypeReferenceNode("AsyncIterable", [element])
+      if (!build && direction === "output") {
+        return f.createTypeReferenceNode("AsyncIterable", [element]);
+      }
+
+      const sequence = build
+        ? f.createTypeReferenceNode("SequenceItems", [
+            build(inline),
+            fields,
+            ...(sse ? [literal("sse")] : []),
+          ])
         : f.createArrayTypeNode(element);
+
+      if (compiler.client && ordered && direction === "input") {
+        const nested = nestedParts(multipart);
+
+        return f.createTypeReferenceNode(
+          "MultipartItems",
+          nested ? [sequence, nested] : [sequence]
+        );
+      }
+
+      return sequence;
     };
   }
 
@@ -258,7 +342,15 @@ function payload(
       ]);
   }
 
-  return encodedPayload(compiler, media, direction, build, multipart);
+  const value = encodedPayload(compiler, media, direction, build, multipart);
+
+  return body?.excludeString === true
+    ? (inline) =>
+        f.createTypeReferenceNode("Exclude", [
+          value(inline),
+          f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword),
+        ])
+    : value;
 }
 
 function parameterType(

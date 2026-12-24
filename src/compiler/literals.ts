@@ -389,7 +389,7 @@ function integerConstraints(graph: Graph, node: NodeRef) {
 
 function literalInt64(
   graph: Graph,
-  root: NodeRef,
+  roots: NodeRef[],
   cache: Map<string, ReturnType<typeof integerConstraints>>,
   matches: (node: NodeRef) => boolean | null
 ) {
@@ -417,15 +417,18 @@ function literalInt64(
     }
   );
 
-  const { integer, format } = declaration(root);
+  const declarations = roots.map(declaration);
 
-  return integer && format;
+  return (
+    declarations.some(({ integer }) => integer) &&
+    declarations.some(({ format }) => format)
+  );
 }
 
 export const finite = (
   graph: Graph,
   node: NodeRef,
-  int64 = false
+  scope?: TranslationContext["rules"]
 ): Member[] | undefined => {
   const candidatesFor = foldLiterals<Member[] | undefined>((current, visit) =>
     candidates(graph, current, visit)
@@ -448,13 +451,18 @@ export const finite = (
 
   const predicate = predicates(graph);
   const accepts = predicate(node);
+  const roots = scope?.roots ?? [node];
+  const numericChecks = scope?.roots.map(predicate) ?? [];
   const cache = new Map<string, ReturnType<typeof integerConstraints>>();
   const allowed: Member[] = [];
 
   for (const member of members) {
     const { value } = member;
 
-    if (accepts(value) === false) {
+    if (
+      accepts(value) === false ||
+      (isNumber(value) && numericChecks.some((check) => check(value) === false))
+    ) {
       continue;
     }
 
@@ -464,7 +472,7 @@ export const finite = (
       const matches = (branch: NodeRef) =>
         predicate(constraintTarget(graph, branch))(value);
 
-      if (int64 || literalInt64(graph, node, cache, matches)) {
+      if (scope?.int64 === true || literalInt64(graph, roots, cache, matches)) {
         checkInt64(node, value);
         member.int64 = true;
       }
@@ -478,6 +486,9 @@ export function projectLiteral(
   { graph, node, rules }: TranslationContext,
   value: JsonValue
 ) {
+  const predicate = predicates(graph);
+  const cache = new Map<string, ReturnType<typeof integerConstraints>>();
+
   function project(
     item: JsonValue,
     required: NodeRef[],
@@ -487,7 +498,12 @@ export function projectLiteral(
     checkSchemaDepth(node, depth);
 
     if (isNumber(item)) {
-      const exact = int64Type(literalLayers(graph, required, "unconditional"));
+      const matches = (branch: NodeRef) =>
+        predicate(constraintTarget(graph, branch))(item);
+
+      const exact =
+        int64Type(literalLayers(graph, required, "unconditional")) ||
+        literalInt64(graph, required, cache, matches);
 
       if (
         !exact &&
