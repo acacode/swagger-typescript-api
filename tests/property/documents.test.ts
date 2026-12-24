@@ -15,18 +15,19 @@ import { compilePair, exchange, payloadSamples } from "./document-client.ts";
 import { document, operations, scenario } from "./documents.ts";
 import type { Scenario } from "./documents.ts";
 import { useJsonSchemaRs, validateBatch } from "./jsonschema-rs.ts";
-import { validateBase } from "./schema-base.ts";
 
 async function validate(version: Scenario["version"], pair: JsonValue[]) {
   if (version === "2.0" || version === "3.0.4") {
     return await validateBatch(
-      version === "2.0" ? swagger : openapi30,
-      pair,
-      "4"
+      { schema: version === "2.0" ? swagger : openapi30, draft: "4" },
+      pair
     );
   }
 
-  return await validateBase(version === "3.1.2" ? "3.1" : "3.2", pair);
+  return await validateBatch(
+    { base: version === "3.1.2" ? "3.1" : "3.2" },
+    pair
+  );
 }
 
 function payload(value: ReturnType<typeof document>, index: number) {
@@ -95,9 +96,6 @@ async function check(example: Scenario) {
   expect(clients).toHaveLength(example.operations.length);
   const ajv = new Ajv2020({ strict: false, validateFormats: false });
 
-  const draft =
-    example.version === "2.0" || example.version === "3.0.4" ? "4" : "2020-12";
-
   for (const [i, op] of example.operations.entries()) {
     const pair = clients[i];
     assert.isDefined(pair);
@@ -114,15 +112,21 @@ async function check(example: Scenario) {
       ...candidates.map((data) => accepts(data)),
     ];
 
-    for (const [variant, schema, api] of [
-      ["referenced", original, pair[0]],
-      ["inline", payload(inline, i), pair[1]],
+    for (const [variant, source, api] of [
+      ["referenced", referenced, pair[0]],
+      ["inline", inline, pair[1]],
     ] as const) {
+      const schema = payload(source, i);
       const verify = ajv.compile(schema);
       expect(inputs.map((data) => verify(data))).toStrictEqual(expected);
 
       if (useJsonSchemaRs) {
-        assert.deepEqual(await validateBatch(schema, inputs, draft), expected);
+        const target =
+          example.version === "2.0" || example.version === "3.0.4"
+            ? { schema, draft: "4" as const }
+            : { document: source, pointer: `/components/schemas/Payload${i}` };
+
+        assert.deepEqual(await validateBatch(target, inputs), expected);
       }
 
       expect(

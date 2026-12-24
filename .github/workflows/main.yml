@@ -27,8 +27,6 @@ jobs:
       - if: matrix.node-version == 26
         run: bun run lint
       - if: matrix.node-version == 26
-        run: bun run knip
-      - if: matrix.node-version == 26
         run: bun run typecheck
       - if: matrix.node-version == 26
         run: mise run models
@@ -51,6 +49,8 @@ jobs:
           path: ${{ runner.temp }}/document-failures
           if-no-files-found: ignore
       - run: bun run build
+      - if: matrix.node-version == 26
+        run: bun run knip
       - run: bun run test:pack
 
   minimum-node:

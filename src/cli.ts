@@ -65,7 +65,7 @@ const configModule = z
 
 // Leave malformed paths for the API to diagnose, instead of resolving them to cwd.
 const configPath = (cwd: string, path: string) =>
-  filePath.safeParse(path).success ? resolve(cwd, path) : path;
+  filePath.validate(path) ? resolve(cwd, path) : path;
 
 async function readJsonConfig(file: string) {
   const bytes = await readFile(file);

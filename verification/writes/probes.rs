@@ -1,6 +1,6 @@
 // Only used in the instrumented build, as a child module of spock_engine::writes.
 use super::{Definer, Variant, augment, bind_goals};
-use spock_ir::{BinOp, Expr, ExprKind, Program, Span, Step};
+use spock_ir::{BinOp, Expr, ExprKind, Program, Span, Step, Ty};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Probe {
@@ -24,21 +24,10 @@ fn probe() -> Probe {
 }
 
 // Even a failing shadow let must satisfy subsequent original guards.
-pub(super) fn blocked(tail: &Step, state: &Expr) -> Step {
-    fn stutter(step: &mut Step, state: &Expr) {
-        if let Step::Yield(value) = step {
-            *value = state.clone();
-        } else {
-            crate::requires::each_child_mut(step, &mut |s| stutter(s, state));
-        }
-    }
+pub(super) fn blocked(tail: &Step, state_ty: Ty) -> Step {
     match probe() {
         Probe::Difference | Probe::Equal => Step::Stop,
-        _ => {
-            let mut step = tail.clone();
-            stutter(&mut step, state);
-            step
-        }
+        _ => super::original_reaches_yield(tail, state_ty),
     }
 }
 

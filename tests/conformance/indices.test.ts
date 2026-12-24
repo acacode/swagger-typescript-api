@@ -203,7 +203,7 @@ describe.each(schemaVersions)("OpenAPI %s array annotations", (openapi) => {
           for (const probe of probes) {
             reference.set(
               probe,
-              await validateBatch(schemas[probe], instances)
+              await validateBatch({ schema: schemas[probe] }, instances)
             );
           }
         }

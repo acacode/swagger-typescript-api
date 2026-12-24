@@ -82,21 +82,16 @@ export function callPlugin<T>(
   }
 }
 
-export const validIdentifier =
-  /^[$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*$/u;
-
-const proposedName = z.string().regex(validIdentifier);
+export const identifier = z.string().refine(ts.isIdentifierText);
 
 function allowedName(name: string, role: SymbolView["role"]) {
   if (["arguments", "eval", "__proto__"].includes(name)) {
     return false;
   }
 
-  const kind = ts
-    .createScanner(false, ts.LanguageVariant.Standard, name)
-    .scan();
+  const kind = ts.stringToToken(name);
 
-  if (kind === ts.SyntaxKind.Identifier) {
+  if (kind === undefined) {
     return true;
   }
 
@@ -140,9 +135,7 @@ export function proposeName(
       continue;
     }
 
-    const parsed = proposedName.safeParse(name);
-
-    if (!parsed.success || !allowedName(parsed.data, symbol.role)) {
+    if (!identifier.validate(name) || !allowedName(name, symbol.role)) {
       throw new GenerationError(
         "PLUGIN_NAME",
         `Plugin ${plugin.name} proposed an invalid ${symbol.role} identifier`,
@@ -150,7 +143,7 @@ export function proposeName(
       );
     }
 
-    return parsed.data;
+    return name;
   }
 
   return symbol.suggested;

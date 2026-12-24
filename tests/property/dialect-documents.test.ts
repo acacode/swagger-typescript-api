@@ -9,7 +9,6 @@ import openapi32 from "../../vendor/openapi/3.2.json" with { type: "json" };
 import { profiles, rowsDocument } from "../conformance/equivalence.ts";
 import { doc } from "../support.ts";
 import { useJsonSchemaRs, validateBatch } from "./jsonschema-rs.ts";
-import { validateBase } from "./schema-base.ts";
 
 const schemas = [
   [profiles.Swagger, swagger, "4"],
@@ -279,7 +278,7 @@ describe.runIf(useJsonSchemaRs)("Published document schemas", () => {
     "checks the embedded Schema Objects for %s",
     async (openapi, version) => {
       await expect(
-        validateBase(version, [
+        validateBatch({ base: version }, [
           rowsDocument(openapi),
           rowsDocument(openapi, true),
         ])
@@ -312,7 +311,7 @@ describe.runIf(useJsonSchemaRs)("Published document schemas", () => {
 
       const documents = [local, inherited, wrongLocation, invalid];
       await expect(
-        validateBatch(schema, documents, draft)
+        validateBatch({ schema, draft }, documents)
       ).resolves.toStrictEqual([true, true, false, false]);
     }
   );
@@ -322,12 +321,12 @@ describe.runIf(useJsonSchemaRs)("Published document schemas", () => {
     async ({ good, bad, structurallyValid }) => {
       const documents = [good, bad];
       const expected = [true, structurallyValid];
-      await expect(validateBatch(openapi32, documents)).resolves.toStrictEqual(
-        expected
-      );
-      await expect(validateBase("3.2", documents)).resolves.toStrictEqual(
-        expected
-      );
+      await expect(
+        validateBatch({ schema: openapi32 }, documents)
+      ).resolves.toStrictEqual(expected);
+      await expect(
+        validateBatch({ base: "3.2" }, documents)
+      ).resolves.toStrictEqual(expected);
     }
   );
 });

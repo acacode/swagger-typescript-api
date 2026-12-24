@@ -16,8 +16,8 @@ export default {
   includeEntryExports: true,
   includeSubpathExports: true,
   ignoreGlobalBinaries: false,
-  // mise.toml supplies Bun outside node_modules.
-  ignoreBinaries: ["bun"],
+  // mise.toml supplies Bun and Node.js outside node_modules.
+  ignoreBinaries: ["bun", "node"],
   include: [
     "files",
     "subpaths",

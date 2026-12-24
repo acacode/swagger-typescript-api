@@ -6,7 +6,6 @@ import type { JsonValue, Raw } from "../../src/ir.ts";
 import { schemaDocument, validators } from "../schema.ts";
 import { schemaVersions } from "../support.ts";
 import { useJsonSchemaRs, validateBatch } from "./jsonschema-rs.ts";
-import { validateBase } from "./schema-base.ts";
 
 const ref = (name: string) => ({ $ref: `#/$defs/${name}` });
 
@@ -61,6 +60,39 @@ describe.each(schemaVersions)(
   "OpenAPI %s shared recursive schemas",
   (openapi) => {
     it.runIf(useJsonSchemaRs)(
+      "resolves an anchor in another component and ignores the example",
+      async () => {
+        const id = "https://schemas.example.invalid/fields";
+
+        const schemas = {
+          Alias: { $ref: `${id}#count` },
+          Payload: {
+            $id: id,
+            example: { $anchor: "count", type: "string" },
+            $defs: {
+              Count: { $anchor: "count", type: "integer", minimum: 1 },
+            },
+          },
+        };
+
+        const { value } = schemaDocument(openapi, schemas);
+        const inputs = ["1", 0, 1];
+
+        const expected = await validateBatch(
+          { document: value, pointer: "/components/schemas/Alias" },
+          inputs
+        );
+
+        const accepts = await validators(openapi, schemas);
+
+        expect(expected).toStrictEqual([false, false, true]);
+        expect(inputs.map((item) => accepts("Alias", item))).toStrictEqual(
+          expected
+        );
+      }
+    );
+
+    it.runIf(useJsonSchemaRs)(
       "agrees with Draft 2020-12 across branch permutations and repeated parses",
       { timeout: 30_000 },
       async () => {
@@ -86,9 +118,9 @@ describe.each(schemaVersions)(
 
           const { value } = schemaDocument(openapi, schemas);
           const version = openapi.startsWith("3.2.") ? "3.2" : "3.1";
-          await expect(validateBase(version, [value])).resolves.toStrictEqual([
-            true,
-          ]);
+          await expect(
+            validateBatch({ base: version }, [value])
+          ).resolves.toStrictEqual([true]);
 
           const children: JsonValue[] = [
             0,
@@ -109,7 +141,11 @@ describe.each(schemaVersions)(
             [n, 0],
           ]);
 
-          const expected = await validateBatch(schemas.Forward, inputs);
+          const expected = await validateBatch(
+            { document: value, pointer: "/components/schemas/Forward" },
+            inputs
+          );
+
           const accepts = await validators(openapi, schemas);
 
           for (const [name, schema] of Object.entries(schemas)) {

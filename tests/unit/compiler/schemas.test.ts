@@ -235,6 +235,26 @@ describe("Schema types", () => {
     await expect(compilation).rejects.toThrow("TS2322 in const second");
   });
 
+  it("quotes property names outside the TypeScript identifier tables", async () => {
+    const key = "A\u1C89";
+
+    const result = await contracts({
+      [key]: {
+        type: "object",
+        required: [key],
+        properties: { [key]: { type: "string" } },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `const value: api.A = { "${key}": "ok" };
+       const field: string = value["${key}"];`
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("keeps recursive references bound when names collide with reserved names and suffixes", async () => {
     const result = await contracts({
       Foo_Bar: { properties: { a: ref("Foo_Bar") } },

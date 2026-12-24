@@ -209,7 +209,7 @@ async function existingParent(file: string) {
     } catch (error) {
       const parent = path.dirname(current);
 
-      if (parent === current || !missing.safeParse(error).success) {
+      if (parent === current || !missing.validate(error)) {
         return null;
       }
 

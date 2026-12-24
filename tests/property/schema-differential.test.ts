@@ -9,7 +9,7 @@ import { schemaDocument, validators } from "../schema.ts";
 import { schemaVersions } from "../support.ts";
 import { read } from "../unit/input/helpers.ts";
 import { useJsonSchemaRs, validateBatch } from "./jsonschema-rs.ts";
-import { validateBase } from "./schema-base.ts";
+import type { ValidationTarget } from "./jsonschema-rs.ts";
 
 type Schema = Raw | boolean;
 
@@ -160,13 +160,13 @@ function cases(extra: JsonValue) {
 }
 
 async function differences(
-  schema: Raw,
+  target: ValidationTarget,
   instances: JsonValue[],
   expected: boolean[],
   observations: Record<string, boolean[]>
 ) {
   if (useJsonSchemaRs) {
-    observations["jsonschema-rs"] = await validateBatch(schema, instances);
+    observations["jsonschema-rs"] = await validateBatch(target, instances);
   }
 
   return Object.entries(observations).flatMap(([name, results]) =>
@@ -205,7 +205,7 @@ describe.each(schemaVersions)(
         ];
 
         await expect(
-          validateBase(version, inputs.map(document))
+          validateBatch({ base: version }, inputs.map(document))
         ).resolves.toStrictEqual([
           true,
           false,
@@ -245,9 +245,14 @@ describe.each(schemaVersions)(
           }
 
           await expect(
-            differences(schema, instances, expected, {
-              ajv: instances.map((value) => validate(value)),
-            })
+            differences(
+              { document: source.value, pointer: "/components/schemas/Model" },
+              instances,
+              expected,
+              {
+                ajv: instances.map((value) => validate(value)),
+              }
+            )
           ).resolves.toStrictEqual([]);
         })
           .settings({ testCases: 128, seed: 1879 })
@@ -265,33 +270,40 @@ describe.each(schemaVersions)(
         await new Hegel(async (tc) => {
           const schemas = tree(tc.draw(schemaTree));
 
+          const source = schemaDocument(openapi, schemas);
+
           if (useJsonSchemaRs) {
-            const { value } = schemaDocument(openapi, schemas);
-            const [valid] = await validateBase(version, [value]);
+            const [valid] = await validateBatch({ base: version }, [
+              source.value,
+            ]);
 
             if (valid !== true) {
               throw new Error(
-                `Invalid OpenAPI test input: ${JSON.stringify(value)}`
+                `Invalid OpenAPI test input: ${JSON.stringify(source.value)}`
               );
             }
           }
 
           const instances = cases(tc.draw(values));
-          const schema = { ...ref("Tree"), components: { schemas } };
-          const validate = ajv.compile(schema);
+          const validate = ajv.compile({ ...ref("Tree"), ...source.value });
           const expected = instances.map((value) => validate(value));
 
           const accepts = await validators(openapi, schemas);
           const back = instances.toReversed();
 
           await expect(
-            differences(schema, instances, expected, {
-              forward: instances.map((value) => accepts("Tree", value)),
-              backward: back
-                .map((value) => accepts("Tree", value))
-                .toReversed(),
-              reordered: instances.map((value) => accepts("Reversed", value)),
-            })
+            differences(
+              { document: source.value, pointer: "/components/schemas/Tree" },
+              instances,
+              expected,
+              {
+                forward: instances.map((value) => accepts("Tree", value)),
+                backward: back
+                  .map((value) => accepts("Tree", value))
+                  .toReversed(),
+                reordered: instances.map((value) => accepts("Reversed", value)),
+              }
+            )
           ).resolves.toStrictEqual([]);
         })
           .settings({ testCases: 64, seed: 1879 })
@@ -320,7 +332,7 @@ describe.each(schemaVersions)(
       const accepts = await validators(openapi, { Model: schema });
 
       await expect(
-        differences(schema, inputs, expected, {
+        differences({ schema }, inputs, expected, {
           generated: inputs.map((value) => accepts("Model", value)),
         })
       ).resolves.toStrictEqual([]);
@@ -334,7 +346,7 @@ describe.each(schemaVersions)(
 
       await expect(
         differences(
-          schema,
+          { schema },
           inputs,
           [false, true, false, true, false, false, true],
           {
@@ -367,9 +379,9 @@ describe.each(schemaVersions)(
 
           const { value } = schemaDocument(openapi, schemas);
 
-          await expect(validateBase(version, [value])).resolves.toStrictEqual([
-            true,
-          ]);
+          await expect(
+            validateBatch({ base: version }, [value])
+          ).resolves.toStrictEqual([true]);
 
           const extra = tc.draw(values);
 
@@ -395,7 +407,11 @@ describe.each(schemaVersions)(
             { x: 0, xy: extra },
           ];
 
-          const expected = await validateBatch(inline, inputs);
+          const expected = await validateBatch(
+            { document: value, pointer: "/components/schemas/Sibling" },
+            inputs
+          );
+
           const accepts = await validators(openapi, schemas);
 
           for (const name of ["Inline", "Sibling", "Repeated"]) {

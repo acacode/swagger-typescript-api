@@ -268,11 +268,11 @@ function scalarChecks(
     const base = constraint.kind;
 
     const validator = reference({ kind: "checked", type: base, constraint });
-    const guard = `typeof value !== "${base}" || ${validator}.safeParse(value).success`;
+    const guard = `typeof value !== "${base}" || z.validate(${validator}, value)`;
 
     const condition =
       constraint.kind === "number"
-        ? `typeof value === "bigint" ? z.bigint().check(${constraint.rules.map((rule) => check(rule, true)).join(",")}).safeParse(value).success : ${guard}`
+        ? `typeof value === "bigint" ? z.validate(z.bigint().check(${constraint.rules.map((rule) => check(rule, true)).join(",")}), value) : ${guard}`
         : guard;
 
     return `z.unknown().check(z.refine(input => {
