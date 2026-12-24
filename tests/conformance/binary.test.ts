@@ -165,7 +165,7 @@ function api(openapi: string) {
     const rawRef = { $ref: "#/components/schemas/Raw" };
     operation("Unbounded", "Body", rawRef, { type: image, ...composed });
     add("Two", { ...rawRef, maxLength: 2 }, { type: image, ...composed });
-    add("Two", { if: { maxLength: 1 }, else: ref }, composed);
+    add("Two", { if: { maxLength: 1 }, else: ref });
     add("Zero", { if: false, ...branch("then", ref), else: empty }, zero);
     add(
       "Nonempty",

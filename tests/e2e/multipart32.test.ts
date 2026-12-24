@@ -168,6 +168,54 @@ async function expectMultipartRequest(
 }
 
 describe("OpenAPI 3.2 ordered multipart", () => {
+  it("keeps empty arrays in standalone contracts", async () => {
+    const result = await pets({
+      source: source({ schema: { type: "array", items: text } }),
+      client: false,
+    });
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        "const empty: api.ExchangeInput = { body: [] };"
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
+  it.each([
+    { media: { schema: { type: "array" } }, item: "new Blob()" },
+    { media: { itemSchema: text }, item: '"part"' },
+    {
+      media: {
+        schema: { type: "array", prefixItems: [text], items: false },
+      },
+      item: '"part"',
+    },
+  ])(
+    "requires a first part only when a body is supplied for $media",
+    async ({ media, item }) => {
+      const { exchange, fetch, authorize } = await client(media);
+      await expect(exchange({ body: [] })).rejects.toThrow(
+        "Expected at least one multipart item"
+      );
+      expect(authorize).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+
+      const result = await pets({ source: source(media) });
+      await expect(
+        consumerDiagnostics(
+          result,
+          `
+        const { exchange } = api.createClient().mail;
+        exchange({});
+        exchange({ body: [${item}] });
+        exchange({ /*TS2322*/body/*end*/: [] });
+        `
+        )
+      ).resolves.toStrictEqual([]);
+    }
+  );
+
   it("chooses a common representation for the sequence and each JSON part", async () => {
     const integer = { type: "integer" };
     const exact = { ...integer, format: "int64" };
@@ -192,10 +240,10 @@ describe("OpenAPI 3.2 ordered multipart", () => {
       consumerDiagnostics(
         result,
         `
-        const body = [{ id: 9007199254740993n, count: 2 }];
-        const ok: api.ExchangeInput = { body };
-        const wrong = [{ id: 9007199254740992, count: 2n }];
-        const bad: api.ExchangeInput = { /*TS2322*/body/*end*/: wrong };
+        const part = { id: 9007199254740993n, count: 2 };
+        const ok: api.ExchangeInput = { body: [part] };
+        const wrong = { id: 9007199254740992, count: 2n };
+        const bad: api.ExchangeInput = { body: [/*TS2322*/wrong/*end*/] };
         `
       )
     ).resolves.toStrictEqual([]);
@@ -731,6 +779,32 @@ const pairParts = [
 ];
 
 describe("Nested multipart messages", () => {
+  it("requires parts in nested messages and accepts empty JSON arrays", async () => {
+    const media = {
+      schema: { type: "array", items: { type: "array", items: text } },
+      prefixEncoding: [{ contentType: mixed }],
+      itemEncoding: { contentType: "application/json" },
+    };
+
+    const { exchange, fetch } = await client(media);
+    await expect(exchange({ body: [[]] })).rejects.toThrow(
+      "Expected at least one multipart item"
+    );
+    await exchange({ body: [["part"], []] });
+    expect(fetch).toHaveBeenCalledOnce();
+
+    const result = await pets({ source: source(media) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const ok: api.ExchangeInput = { body: [["part"], []] };
+        const empty: api.ExchangeInput = { body: [/*TS2322*/[]/*end*/] };
+        `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
   it("retains binary and nested projections beside a shared int64 position", async () => {
     const media = {
       schema: {
@@ -827,10 +901,22 @@ describe("Nested multipart messages", () => {
   });
 
   it("shares a schema between nested and JSON arrays of text", async () => {
-    const { exchange, respond } = await client({
+    const media = {
       schema: { type: "array", items: { type: "array", items: text } },
       prefixEncoding: [{}, { contentType: mixed }],
-    });
+    };
+
+    const { exchange, respond } = await client(media);
+    const result = await pets({ source: source(media) });
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const valid: api.ExchangeInput = { body: [[], ["part"]] };
+        const invalid: api.ExchangeInput = { body: [[], /*TS2322*/[]/*end*/] };
+        `
+      )
+    ).resolves.toStrictEqual([]);
 
     respond(
       message(
@@ -1342,6 +1428,7 @@ describe("Ordered MIME headers", () => {
         result,
         `
         const data: api.ExchangeInput = {body: [["input"]]};
+        const invalid: api.ExchangeInput = {body: [/*TS2322*/[]/*end*/]};
         declare const reply: api.ExchangeResult;
         if (reply.body.kind === "decoded") {
           const parts: string[][] = reply.body.data;

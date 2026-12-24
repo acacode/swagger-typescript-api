@@ -47,19 +47,26 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
     const record = wrap(["patternProperties"], exact);
     const guard = wrap(["patternProperties"], integer);
 
-    const conditional = (keyword: "then" | "else") => ({
-      ...guard,
-      if: keyword === "then" ? true : empty,
-      [keyword]: record,
+    const conditional = (
+      keyword: "then" | "else",
+      value: typeof record | boolean
+    ) => ({
+      [keyword]: value,
     });
 
     const models = await modelSchemas(openapi, {
       Empty: empty,
       Literal: { ...integer, anyOf: [exact, ref("Empty")] },
       Enum: { ...integer, oneOf: [{ enum: ["other", null] }, exact] },
-      Then: conditional("then"),
-      Else: conditional("else"),
+      Then: { ...guard, if: true, ...conditional("then", record) },
+      Else: { ...guard, if: empty, ...conditional("else", record) },
       Condition: { ...guard, if: record, else: false },
+      Positive: {
+        ...guard,
+        if: record,
+        ...conditional("then", true),
+        else: false,
+      },
       Intersected: { allOf: [guard, { if: { type: "array" }, else: record }] },
       Mixed: { ...integer, anyOf: [exact, { enum: [0, null] }] },
       Fraction: { type: "number", anyOf: [exact, { const: 0.5 }] },
@@ -72,12 +79,16 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
       assert.isFalse(schema.safeParse(null).success, name);
     }
 
-    for (const name of ["Then", "Else", "Condition", "Intersected"]) {
+    for (const name of ["Then", "Else", "Positive", "Intersected"]) {
       const schema = models[`${name}Schema`];
       assert.isDefined(schema);
       assert.deepStrictEqual(schema.safeParse({ n: id }).data, { n: id }, name);
     }
 
+    assert.deepStrictEqual(models["ConditionSchema"]?.parse({ n: 1 }), {
+      n: 1,
+    });
+    assert.isFalse(models["ConditionSchema"]?.safeParse({ n: id }).success);
     assert.strictEqual(models["MixedSchema"]?.safeParse(0).data, 0);
     assert.strictEqual(models["FractionSchema"]?.safeParse(0.5).data, 0.5);
   });

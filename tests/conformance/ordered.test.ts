@@ -152,9 +152,11 @@ const declarations = [...messages, nested];
 
 function consumer(direction: "send" | "receive") {
   const checks = declarations.map((media, index) => {
+    const lines = direction === "send" ? "[string, ...string[]]" : "string[]";
+
     const expected =
       media === nested
-        ? "[string[], {tag: string; title: string}]"
+        ? `[${lines}, {tag: string; title: string}]`
         : "[string, string?, string?]";
 
     const actual =
