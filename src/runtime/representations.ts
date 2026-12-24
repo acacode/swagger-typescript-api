@@ -355,35 +355,63 @@ export type FormQuery<T> = unknown extends T
 // for callers storing inputs before the concrete content type is known.
 type MediaChoice = [type: string, body: unknown];
 
+type TrimMediaEnd<S extends string> = S extends `${infer T}${" " | "\t"}`
+  ? TrimMediaEnd<T>
+  : S;
+
 type TrimMedia<S extends string> = S extends `${" " | "\t"}${infer T}`
   ? TrimMedia<T>
-  : S extends `${infer T}${" " | "\t"}`
-    ? TrimMedia<T>
-    : S;
+  : TrimMediaEnd<S>;
 
-type MediaEssence<S extends string> = Lowercase<
-  TrimMedia<S extends `${infer Base};${string}` ? Base : S>
->;
+type MediaBase<S extends string> = S extends `${infer Base};${string}`
+  ? TrimMediaEnd<Base>
+  : S;
+
+type MediaEssence<S extends string> = Lowercase<MediaBase<S>>;
+
+type LiteralCharacter<C extends string> =
+  Partial<Record<C, undefined>> extends Record<C, undefined> ? never : C;
 
 type TokenCharacters<
   S extends string,
   Seen = never,
 > = S extends `${infer First}${infer Rest}`
-  ? TokenCharacters<Rest, Seen | First>
+  ? TokenCharacters<Rest, Seen | LiteralCharacter<First>>
   : Seen;
 
-type MediaInitial =
+type MediaCharacter =
   TokenCharacters<"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'+-.^_`|~">;
+
+// RFC 9110 §5.6.2 and §8.3.1. Check the original spelling before case folding.
+type MediaToken<S extends string> = S extends ""
+  ? false
+  : TokenCharacters<S> extends MediaCharacter
+    ? true
+    : false;
+
+type ConcreteMedia<S extends string> =
+  MediaBase<S> extends `${infer Group}/${infer Subtype}`
+    ? MediaToken<Group> extends true
+      ? MediaToken<Subtype>
+      : false
+    : false;
 
 type MediaParameters<S extends string> =
   `${S | TrimMedia<S> | ` ${TrimMedia<S>}`}${"" | `;${string}`}`;
 
-type MediaRange<S extends string> = S extends `${infer Base};${infer Params}`
-  ? `${MediaRange<TrimMedia<Base>>};${MediaParameters<Params>}`
+type MediaSubtype = `${MediaCharacter}${string}`;
+
+// Before the slash, TypeScript matches one character for the first of the
+// adjacent placeholders. A standalone `${string}${string}` collapses to string.
+type MediaRange<
+  S extends string,
+  Subtype extends string = MediaSubtype,
+> = S extends `${infer Base};${infer Params}`
+  ? `${MediaRange<TrimMedia<Base>, Subtype>};${MediaParameters<Params>}`
   : S extends "*/*"
-    ? `${string}/${MediaInitial}${string}`
+    ? `${string}${string}/${Subtype}`
     : S extends `${infer Group}/*`
-      ? `${Group | Lowercase<Group>}/${MediaInitial}${string}`
+      ? `${Group | Lowercase<Group>}/${Subtype}`
       : S;
 
 // A semicolon inside a quoted value is data. Stop at its closing quote,
@@ -429,11 +457,11 @@ type MediaInput<Name, Body> = Name extends string
   ? { contentType: Name; body: Body }
   : never;
 
-type ContentChoice<Entry extends MediaChoice> = Entry extends [
-  infer Name extends string,
-  infer Body,
-]
-  ? MediaInput<MediaRange<Name>, Body>
+type ContentChoice<
+  Entry extends MediaChoice,
+  Subtype extends string = MediaSubtype,
+> = Entry extends [infer Name extends string, infer Body]
+  ? MediaInput<MediaRange<Name, Subtype>, Body>
   : never;
 
 type MatchedContent<
@@ -463,10 +491,7 @@ type ConcreteContent<
   Attributes = MediaAttributes<Name>,
 > = [Attributes] extends [never]
   ? never
-  : MediaEssence<Name> extends
-        | `${string}*${string}`
-        | `/${string}`
-        | `${string}/${string}/${string}`
+  : ConcreteMedia<Name> extends false
     ? never
     : MediaEssence<Name> extends `${string}/json` | `${string}+json`
       ? "charset" extends keyof Attributes
@@ -478,6 +503,13 @@ type ConcreteContent<
           >
       : MatchedContent<Name, Choices, Attributes>;
 
+type StoredRange<Name extends string> =
+  MediaBase<Name> extends `${infer Group}/${infer First}${infer Rest}`
+    ? [MediaCharacter, string] extends [First, Rest]
+      ? MediaToken<Group>
+      : false
+    : false;
+
 /** @public */
 export type RequestContent<
   Name extends string,
@@ -485,6 +517,8 @@ export type RequestContent<
   Implicit extends number[] = [],
 > = string extends Name
   ? ContentChoice<Choices[number]>
-  : Name extends `${string}/${string}`
-    ? ConcreteContent<Name, Choices, Implicit>
-    : never;
+  : StoredRange<Name> extends true
+    ? ContentChoice<Choices[number], string>
+    : Name extends `${string}/${string}`
+      ? ConcreteContent<Name, Choices, Implicit>
+      : never;
