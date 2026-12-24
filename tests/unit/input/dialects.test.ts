@@ -6,6 +6,122 @@ import openapi31 from "../../../vendor/openapi/3.1.json" with { type: "json" };
 import { document, read } from "./helpers.ts";
 
 describe("Swagger and OpenAPI dialects", () => {
+  it.each([true, false])(
+    "reports incoming operations at their definitions without emitting client routes (client: %s)",
+    async (client) => {
+      const notice = { $ref: "#/components/callbacks/Notice" };
+      const callback = { post: { operationId: "receive" } };
+
+      const source = document({
+        openapi: "3.2.1",
+        webhooks: {
+          "new/item": { post: { operationId: "created" } },
+          shared: { $ref: "#/components/pathItems/Changes" },
+          empty: {},
+        },
+        paths: {
+          "/items": {
+            post: { operationId: "subscribe", callbacks: { notice } },
+            put: { operationId: "renew", callbacks: { notice } },
+          },
+        },
+        components: {
+          pathItems: {
+            Changes: {
+              additionalOperations: { SYNC: { operationId: "sync" } },
+            },
+          },
+          callbacks: {
+            Notice: { "{$request.query.url}": callback },
+            Unused: { "{$request.query.other}": callback },
+          },
+        },
+      });
+
+      const result = await Sta.generate({ ...source, client });
+      expect(result.ok).toBeTruthy();
+      expect(result.diagnostics).toMatchObject([
+        {
+          code: "INPUT_WEBHOOK",
+          severity: "warning",
+          source: { pointer: "/webhooks/new~1item/post" },
+        },
+        {
+          code: "INPUT_WEBHOOK",
+          severity: "warning",
+          source: {
+            pointer: "/components/pathItems/Changes/additionalOperations/SYNC",
+          },
+        },
+        {
+          code: "INPUT_CALLBACK",
+          severity: "warning",
+          source: {
+            pointer: "/components/callbacks/Notice/{$request.query.url}/post",
+          },
+        },
+      ]);
+
+      const { operations } = await read(source);
+      expect(
+        new Set(operations.map(({ operationId }) => operationId))
+      ).toStrictEqual(new Set(["renew", "subscribe"]));
+    }
+  );
+
+  it("reports an inline OpenAPI 3.0 callback without warning for empty paths", async () => {
+    const { diagnostics } = await read(
+      document({
+        openapi: "3.0.4",
+        paths: {
+          "/jobs": {
+            post: {
+              callbacks: {
+                update: {
+                  "{$request.body#/url}": { put: {} },
+                  "{$request.query.other}": {},
+                  "x-extra": { get: {} },
+                },
+              },
+            },
+          },
+        },
+      })
+    );
+
+    expect(diagnostics).toMatchObject([
+      {
+        code: "INPUT_CALLBACK",
+        severity: "warning",
+        source: {
+          pointer:
+            "/paths/~1jobs/post/callbacks/update/{$request.body#~1url}/put",
+        },
+      },
+    ]);
+  });
+
+  it("visits a recursive callback once in a webhook-only document", async () => {
+    const notice = { $ref: "#/components/callbacks/Notice" };
+    const post = { callbacks: { notice } };
+
+    const result = await Sta.generate(
+      document({
+        openapi: "3.1.2",
+        webhooks: { updated: { post } },
+        components: {
+          callbacks: { Notice: { "{$request.query.url}": { post } } },
+        },
+      })
+    );
+
+    expect(result.ok).toBeTruthy();
+    expect(result.diagnostics.map(({ code }) => code)).toStrictEqual([
+      "INPUT_WEBHOOK",
+      "INPUT_CALLBACK",
+    ]);
+  });
+
   it("requires distinct server variables for OpenAPI 3.2", async () => {
     const paths = { "/items": { get: {} } };
     const variables = { region: { default: "eu" }, 版: { default: "v1" } };
@@ -306,6 +422,78 @@ describe("Swagger and OpenAPI dialects", () => {
       responses: [{ content: [] }],
     });
     expect(value).toStrictEqual(original);
+  });
+
+  it("omits WebSocket servers and warns once per effective Swagger declaration", async () => {
+    const source = document({
+      swagger: "2.0",
+      host: "api.example.org",
+      schemes: ["wss", "ws"],
+      paths: {
+        "/items": { get: {}, post: {} },
+        "/other": { get: { schemes: ["ws"] } },
+      },
+    });
+
+    const { operations, diagnostics } = await read(source);
+    expect(operations.map(({ server }) => server)).toStrictEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(diagnostics).toMatchObject([
+      {
+        code: "INPUT_SERVER",
+        severity: "warning",
+        source: { pointer: "/schemes" },
+      },
+      {
+        code: "INPUT_SERVER",
+        severity: "warning",
+        source: { pointer: "/paths/~1other/get/schemes" },
+      },
+    ]);
+
+    const contracts = await Sta.generate({ ...source, client: false });
+    expect(contracts.ok).toBeTruthy();
+  });
+
+  it("uses the Swagger document protocol when schemes are absent", async () => {
+    const { operations, diagnostics } = await read({
+      source: {
+        kind: "document",
+        baseUri: "http://docs.example.org/spec.json",
+        value: {
+          swagger: "2.0",
+          host: "api.example.org",
+          paths: { "/items": { get: {} } },
+        },
+      },
+    });
+
+    expect(operations[0]?.server).toBe("http://api.example.org");
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("warns about WebSocket-only schemes without dropping a hostless base path", async () => {
+    const { operations, diagnostics } = await read(
+      document({
+        swagger: "2.0",
+        basePath: "/api/",
+        schemes: ["ws"],
+        paths: { "/items": { get: {} } },
+      })
+    );
+
+    expect(operations[0]?.path).toBe("/api/items");
+    expect(operations[0]?.server).toBeUndefined();
+    expect(diagnostics).toMatchObject([
+      {
+        code: "INPUT_SERVER",
+        severity: "warning",
+        source: { pointer: "/schemes" },
+      },
+    ]);
   });
 
   it("appends Swagger paths verbatim when the host is absent", async () => {

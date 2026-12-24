@@ -635,7 +635,7 @@ get:
     }
   );
 
-  it.each(["\n", "\r\n"])(
+  it.each(["\n", "\r\n", "\r"])(
     "joins escaped YAML continuations with %j line endings only in double quotes",
     async (newline) => {
       const file = path.join(await temporaryDirectory(), "doc.yaml");
@@ -665,19 +665,39 @@ get:
     }
   );
 
-  it.each(['"unterminated', '"literal\\\\\n  next"', "'single\\\n  quoted'"])(
-    "rejects malformed YAML value %j",
-    async (title) => {
-      const file = path.join(await temporaryDirectory(), "doc.yaml");
-      await writeFile(file, `openapi: 3.0.3\ninfo:\n  title: ${title}`);
+  it("folds indented YAML lines with mixed line endings and preserves literal backslashes", async () => {
+    const file = path.join(await temporaryDirectory(), "doc.yaml");
+    await writeFile(
+      file,
+      'openapi: 3.0.3\r\ninfo:\n  title: "literal\\\\\r    next"\n' +
+        "  version: 'single\\\r\n    quoted'\r" +
+        '  description: "before\\rafter"'
+    );
 
-      await expect(
-        read({ source: { kind: "file", path: file } })
-      ).rejects.toMatchObject({
-        code: "INPUT_PARSE",
-      });
-    }
-  );
+    const { graph } = await read({ source: { kind: "file", path: file } });
+    expect(graph.child(graph.root, "info").value).toStrictEqual({
+      title: "literal\\ next",
+      version: "single\\ quoted",
+      description: "before\rafter",
+    });
+  });
+
+  it.each([
+    ["an unterminated double quote", '"unterminated'],
+    ["an unterminated single quote", "'unterminated"],
+    ["an invalid escape", '"bad\\q"'],
+    ["an under-indented line after two backslashes", '"literal\\\\\n  next"'],
+    ["an under-indented line in single quotes", "'single\\\n  quoted'"],
+  ])("rejects a YAML title with %s", async (_, title) => {
+    const file = path.join(await temporaryDirectory(), "doc.yaml");
+    await writeFile(file, `openapi: 3.0.3\ninfo:\n  title: ${title}`);
+
+    await expect(
+      read({ source: { kind: "file", path: file } })
+    ).rejects.toMatchObject({
+      code: "INPUT_PARSE",
+    });
+  });
 
   it("bounds the size of file resources before parsing", async () => {
     const dir = await temporaryDirectory();

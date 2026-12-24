@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import * as Sta from "../../src/index.ts";
 import { consumerDiagnostics } from "../consumer.ts";
+import { listen } from "../http.ts";
 import { doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
@@ -29,7 +30,125 @@ describe("Operation groups", () => {
   });
 });
 
+describe("OpenAPI server overrides", () => {
+  it.each(["3.0.4", "3.1.2", "3.2.1"])(
+    "resets an empty servers override to the document origin in %s",
+    async (openapi) => {
+      const directory = await temporaryClientDirectory();
+      const list = { operationId: "list", tags: ["items"] };
+
+      const result = await pets({
+        source: {
+          kind: "document",
+          baseUri: "https://docs.example.test/spec/api.json",
+          value: {
+            openapi,
+            servers: [{ url: "https://api.example.test/v1" }],
+            paths: {
+              "/items": {
+                servers: [{ url: "/v2" }],
+                get: { ...list, servers: [] },
+              },
+              "/more": {
+                servers: [],
+                get: { ...list, operationId: "more" },
+              },
+            },
+          },
+        },
+      });
+
+      await Sta.write(result, { directory });
+
+      const { stdout } = await runExample(
+        directory,
+        `
+          import { createClient } from "./index.ts";
+          const fetch = async request => {
+            console.log(request.url);
+            return new Response(null, { status: 204 });
+          };
+          const { items } = createClient({ fetch });
+          await items.list();
+          await items.more();
+          await createClient({ fetch, baseUrl: "https://custom.test/v1" }).items.list();
+        `
+      );
+
+      expect(stdout.trim().split("\n")).toStrictEqual([
+        "https://docs.example.test/items",
+        "https://docs.example.test/more",
+        "https://custom.test/v1/items",
+      ]);
+    }
+  );
+});
+
 describe("Swagger routing", () => {
+  it.each([
+    {
+      schemes: ["ws", "wss"],
+      get: {},
+      post: { schemes: ["http"] },
+      pointer: "/schemes",
+    },
+    {
+      schemes: ["http"],
+      get: { schemes: ["wss"] },
+      post: {},
+      pointer: "/paths/~1items/get/schemes",
+    },
+  ])(
+    "requires an explicit baseUrl for WebSocket-only schemes at $pointer",
+    async ({ schemes, get, post, pointer }) => {
+      const received: string[] = [];
+
+      const origin = await listen((url, request) => {
+        received.push(`${request.method} ${url.pathname}`);
+
+        return new Response(null, { status: 204 });
+      });
+
+      const source = doc({
+        swagger: "2.0",
+        host: origin.host,
+        basePath: "/api",
+        schemes,
+        paths: {
+          "/items": {
+            get: { operationId: "list", tags: ["items"], ...get },
+            post: { operationId: "add", tags: ["items"], ...post },
+          },
+        },
+      });
+
+      const result = await pets({ source });
+      expect(result.diagnostics).toMatchObject([
+        {
+          code: "INPUT_SERVER",
+          severity: "warning",
+          source: { pointer },
+        },
+      ]);
+      const directory = await temporaryClientDirectory();
+      await Sta.write(result, { directory });
+
+      await runExample(
+        directory,
+        `
+        import assert from "node:assert/strict";
+        import { createClient } from "./index.ts";
+        const { items } = createClient();
+        await assert.rejects(items.list(), /baseUrl/);
+        await items.add();
+        await createClient({ baseUrl: "${origin.origin}/proxy" }).items.list();
+      `
+      );
+
+      expect(received).toStrictEqual(["POST /api/items", "GET /proxy/items"]);
+    }
+  );
+
   it("uses the first HTTP scheme declared for each operation", async () => {
     const source = doc({
       swagger: "2.0",
