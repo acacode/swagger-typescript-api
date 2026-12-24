@@ -6,6 +6,27 @@ import { read, withReference } from "./helpers.ts";
 const remote = (url: string) => ({ kind: "url", url }) as const;
 
 describe("remote sources", () => {
+  it("reports an external webhook even when its name starts with x-", async () => {
+    const server = await listen(() => Response.json({ post: {} }));
+
+    const value = {
+      openapi: "3.1.2",
+      webhooks: { "x-updated": { $ref: "/events" } },
+    };
+
+    const { operations, diagnostics } = await read({
+      source: { kind: "document", value, baseUri: server.href },
+    });
+
+    expect(operations).toStrictEqual([]);
+    expect(diagnostics).toMatchObject([
+      {
+        code: "INPUT_WEBHOOK",
+        source: { uri: new URL("/events", server).href, pointer: "/post" },
+      },
+    ]);
+  });
+
   it("remembers intermediate redirects when the destination was already loaded", async () => {
     const seen: string[] = [];
 
@@ -152,7 +173,10 @@ describe("remote sources", () => {
             "/bad-path": { servers: [{ url: 42 }], get: {} },
             "/bad-list": { get: { servers: { "0": { url: "./v2" } } } },
             "/override": { servers: [{}], get: { servers: valid } },
-            "/inherit": { servers: valid, get: { servers: [] } },
+            "/inherit": { servers: valid, get: {} },
+            "/reset-operation": { servers: valid, get: { servers: [] } },
+            "/reset-path": { servers: [], get: {} },
+            "/from-root": { get: {} },
           },
         },
       },
@@ -164,6 +188,9 @@ describe("remote sources", () => {
       undefined,
       "https://docs.example.com/v2",
       "https://docs.example.com/v2",
+      "https://docs.example.com/",
+      "https://docs.example.com/",
+      "https://docs.example.com/root",
     ]);
   });
 
@@ -193,6 +220,36 @@ describe("remote sources", () => {
     expect(operations.map((op) => op.server)).toStrictEqual([
       api.href,
       new URL("/docs/v2", api).href,
+    ]);
+  });
+
+  it("resets servers against the document that declares the empty list", async () => {
+    const referenced = await listen(() =>
+      Response.json({ get: { servers: [] } })
+    );
+
+    const { operations } = await read(
+      {
+        source: {
+          kind: "document",
+          baseUri: new URL("openapi.json", import.meta.url).href,
+          value: {
+            openapi: "3.1.2",
+            servers: [{ url: "https://parent.example.test/v2" }],
+            paths: {
+              "/local": { get: { servers: [] } },
+              "/external": { $ref: new URL("/paths/item", referenced).href },
+            },
+          },
+        },
+        references: "allow-list",
+      },
+      { origins: [referenced.origin] }
+    );
+
+    expect(operations.map((op) => op.server)).toStrictEqual([
+      undefined,
+      referenced.href,
     ]);
   });
 
