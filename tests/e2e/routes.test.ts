@@ -30,6 +30,48 @@ describe("Operation groups", () => {
 });
 
 describe("Swagger routing", () => {
+  it("uses the first HTTP scheme declared for each operation", async () => {
+    const source = doc({
+      swagger: "2.0",
+      host: "example.test",
+      basePath: "/api",
+      schemes: ["ws", "https", "http"],
+      paths: {
+        "/items": {
+          get: { operationId: "list", tags: ["items"] },
+          post: {
+            operationId: "add",
+            tags: ["items"],
+            schemes: ["wss", "http", "https"],
+          },
+        },
+      },
+    });
+
+    const directory = await temporaryClientDirectory();
+    await Sta.write(await pets({ source }), { directory });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+        import { createClient } from "./index.ts";
+        const { items } = createClient({
+          fetch: async request => {
+            console.log(request.url);
+            return new Response(null, { status: 204 });
+          },
+        });
+        await items.list();
+        await items.add();
+      `
+    );
+
+    expect(stdout.trim().split("\n")).toStrictEqual([
+      "https://example.test/api/items",
+      "http://example.test/api/items",
+    ]);
+  });
+
   it.each([true, false])(
     "keeps distinct Swagger paths under a repeated base path (host present: %s)",
     async (host) => {

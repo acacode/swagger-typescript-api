@@ -18,8 +18,9 @@ const upload = (operationId: string, content: JsonValue) => ({
 const binary = (openapi: string) =>
   openapi === "3.0.4" ? { type: "string", format: "binary" } : {};
 
-const generate = async (openapi: string) =>
+const generate = async (openapi: string, client = true) =>
   await pets({
+    client,
     source: doc({
       openapi,
       components: {
@@ -31,6 +32,7 @@ const generate = async (openapi: string) =>
       paths: {
         "/odd": { post: upload("odd", { "x%|`/*": {} }) },
         "/image": { post: upload("image", { "image/*": {} }) },
+        "/versioned": { post: upload("versioned", { "image/*;v=1": {} }) },
         "/parts": {
           post: upload("parts", {
             "multipart/form-data": {
@@ -63,6 +65,43 @@ const generate = async (openapi: string) =>
   });
 
 describe("Request media ranges", () => {
+  it.each([true, false])(
+    "requires a concrete subtype and the parameters of a single range (client: %s)",
+    async (client) => {
+      const issues = await consumerDiagnostics(
+        await generate("3.1.2", client),
+        `
+          type Accepts<T, M extends string> = { contentType: M, body: Blob } extends T ? true : false;
+          type Valid = Assert<Accepts<api.VersionedInput, "image/png;v=1">>;
+          type Extra = Assert<Accepts<api.VersionedInput, "image/png; v=1;note=x">>;
+          type Missing = Assert<Equal<Accepts<api.VersionedInput, "image/png">, false>>;
+          type Wrong = Assert<Equal<Accepts<api.VersionedInput, "image/png;v=2">, false>>;
+          type Empty = Assert<Equal<Accepts<api.ImageInput, "image/">, false>>;
+          type Wildcard = Assert<Equal<Accepts<api.ImageInput, "image/*">, false>>;
+          type WildcardWithParams = Assert<Equal<Accepts<api.VersionedInput, "image/*;v=1">, false>>;
+          ${
+            client
+              ? `
+            const { versioned } = api.createClient().files;
+            const body = new Blob([], { type: "image/png;v=1" });
+            versioned({ body });
+            const explicit: api.VersionedInput = { contentType: "image/png;v=1", body };
+            versioned(explicit);
+            declare const stored: api.VersionedInput;
+            versioned(stored);
+            versioned({ contentType: 'Image/PNG; note=x; V="1"', body });
+            const invalid = { contentType: "image/png", body } as const;
+            versioned(/*TS2345*/invalid/*end*/);
+          `
+              : ""
+          }
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("accepts a concrete type or an inferred Blob for a single range", async () => {
     await expect(
       consumerDiagnostics(
@@ -92,7 +131,7 @@ describe("Request media ranges", () => {
           import { createClient } from "./index.ts";
           const sent = [];
           let authorised = 0;
-          const { image, file } = createClient({
+          const { image, file, versioned: sendVersioned } = createClient({
             baseUrl: "https://files.example",
             authorize() {
               authorised++;
@@ -106,6 +145,7 @@ describe("Request media ranges", () => {
           const body = new Blob(["PNG"], { type: "image/png" });
           await image({ body });
           assert.deepEqual(sent[0], ["image/png", "PNG"]);
+          await sendVersioned({ body, contentType: "image/png;v=1" });
           await image({ body: new Blob(["JPEG"]), contentType: "image/jpeg" });
           await file({ body, contentType: "image/png" });
           await file({ body: "raw", contentType: "text/plain" });
@@ -115,6 +155,7 @@ describe("Request media ranges", () => {
           await file({ body: false, contentType: versioned });
           assert.deepEqual(sent, [
             ["image/png", "PNG"],
+            ["image/png;v=1", "PNG"],
             ["image/jpeg", "JPEG"],
             ["image/png", "PNG"],
             ["text/plain", "raw"],
@@ -123,6 +164,9 @@ describe("Request media ranges", () => {
             [versioned, "false"],
           ]);
 
+          for (const contentType of ["image/png", "image/png;v=2", "image/*;v=1", "image/;v=1"]) {
+            await assert.rejects(sendVersioned({ body, contentType }), TypeError);
+          }
           for (const contentType of [
             "text/plain", "image/*", "*/*", "image/", "image/a/b", "image/p ng",
             "image/png;bad", "image/png, text/plain", 'image/png;v="unclosed', null,
@@ -139,12 +183,12 @@ describe("Request media ranges", () => {
             await assert.rejects(file({ body: true, contentType }), TypeError);
           }
           await assert.rejects(file({ body: {}, contentType: "text/plain" }), TypeError);
-          assert.equal(authorised, 7);
+          assert.equal(authorised, 8);
           console.log(sent.length);
         `
       );
 
-      expect(stdout.trim()).toBe("7");
+      expect(stdout.trim()).toBe("8");
     }
   );
 
