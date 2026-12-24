@@ -8,9 +8,10 @@ import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
 import * as Sta from "../../src/index.ts";
+import type { Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
+import { contents, doc, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -1136,6 +1137,35 @@ describe("Signed int64 wire values (#687)", () => {
     }
   );
 
+  it.each(["0x20000000000001", "0400_000_000_000_000_001"])(
+    "keeps signed YAML 1.1 int64 bounds exact for %s",
+    async (literal) => {
+      const directory = await temporaryClientDirectory();
+      const path = join(directory, "api.yaml");
+      await writeFile(
+        path,
+        `%YAML 1.1
+---
+openapi: 3.1.0
+components:
+  schemas:
+    Id: { type: integer, format: int64, minimum: -${literal}, maximum: +${literal} }`
+      );
+      const result = await pets({ source: { kind: "file", path } });
+      await Sta.write(result, { directory });
+
+      const { IdSchema } = await vi.importActual<{ IdSchema: z.ZodMiniType }>(
+        pathToFileURL(join(directory, "index.ts")).href
+      );
+
+      for (const sign of [1n, -1n]) {
+        const edge = sign * 9_007_199_254_740_993n;
+        expect(IdSchema.parse(edge)).toBe(edge);
+        expect(IdSchema.safeParse(edge + sign).success).toBeFalsy();
+      }
+    }
+  );
+
   it.each(["json", "yaml"])(
     "keeps signed int64 bounds exact in %s exponent notation",
     async (format) => {
@@ -1175,6 +1205,45 @@ describe("Signed int64 wire values (#687)", () => {
     }
   );
 
+  it("prints exact integer literals even when the shortest decimal differs", async () => {
+    const digits = "1152921504606846976";
+    const path = join(await temporaryClientDirectory(), "api.json");
+    await writeFile(
+      path,
+      `{"openapi":"3.1.0","components":{"schemas":{
+        "Id":{"const":${digits}},"Options":{"enum":[-${digits}]}
+      }}}`
+    );
+
+    const result = await pets({ source: { kind: "file", path } });
+    const contracts = contents(result, "contracts.ts");
+    expect(contracts).toContain(`type Id = ${digits}`);
+    expect(contracts).toContain(`ValueNegative${digits}: -${digits}`);
+    expect(contents(result, "runtime.ts")).toContain(digits);
+  });
+
+  it.each([
+    '"type":"integer","const":9007199254740993',
+    '"type":"integer","enum":[1,-9007199254740993]',
+    '"const":{"counts":[9.007199254740993e15]}',
+    '"enum":[{"id":9007199254740993.0}]',
+  ])("rejects a rounded integer literal in %s", async (literal) => {
+    const path = join(await temporaryClientDirectory(), "api.json");
+    await writeFile(
+      path,
+      `{"openapi":"3.1.0","components":{"schemas":{"Unsafe":{${literal}}}}}`
+    );
+
+    const result = await Sta.generate({ source: { kind: "file", path } });
+
+    expect(result.ok).toBeFalsy();
+    expect(result.diagnostics.at(-1)).toMatchObject({
+      code: "INPUT_SCHEMA",
+      severity: "error",
+      source: { pointer: "/components/schemas/Unsafe" },
+    });
+  });
+
   it.each([
     { ...id, enum: [Number(max)] },
     { ...id, const: Number(max) },
@@ -1201,6 +1270,31 @@ describe("Signed int64 wire values (#687)", () => {
         severity: "error",
         source: { pointer: "/components/schemas/Unsafe" },
       });
+    }
+  );
+
+  it.each([
+    [{ anyOf: [{ ...int64, maximum: Number(max) }, positive] }, "anyOf/0"],
+    [{ oneOf: [{ ...int64, const: Number(max) }, positive] }, "oneOf/0"],
+    [{ anyOf: [{ ...int64, enum: [Number(max)] }, positive] }, "anyOf/0"],
+    [{ if: false, else: { ...int64, minimum: Number(min) } }, "else"],
+  ] satisfies [Raw, string][])(
+    "checks unsafe int64 constraints in %j before narrowing literals",
+    async (branches, pointer) => {
+      for (const literal of [{ const: 1 }, { enum: [1] }]) {
+        const result = await Sta.generate({
+          source: doc({
+            openapi: "3.1.2",
+            components: { schemas: { Id: { ...literal, ...branches } } },
+          }),
+        });
+
+        expect(result.ok).toBeFalsy();
+        expect(result.diagnostics.at(-1)).toMatchObject({
+          code: "INPUT_SCHEMA",
+          source: { pointer: `/components/schemas/Id/${pointer}` },
+        });
+      }
     }
   );
 

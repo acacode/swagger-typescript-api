@@ -346,6 +346,60 @@ const cases: ConstraintCase[] = [
     valid: null,
     invalid: "x",
   },
+  ...["allOf", "anyOf", "oneOf"].map((key) => ({
+    name: `OpenAPI 3.0 ${key} constraints on a nullable string`,
+    version: "3.0.4",
+    schema: { ...string, nullable: true, [key]: [{ enum: ["a"] }] },
+    valid: "a",
+    invalid: null,
+  })),
+  {
+    name: "OpenAPI 3.0 nullable without a local type",
+    version: "3.0.4",
+    schema: { nullable: true, allOf: [string] },
+    valid: "a",
+    invalid: null,
+  },
+  {
+    name: "OpenAPI 3.0 nullable objects with untyped property constraints",
+    version: "3.0.4",
+    schema: {
+      type: "object",
+      nullable: true,
+      allOf: [{ properties: { name: string } }],
+    },
+    valid: null,
+    invalid: { name: 1 },
+  },
+  {
+    name: "OpenAPI 3.0 nullable arrays with untyped item constraints",
+    version: "3.0.4",
+    schema: {
+      type: "array",
+      nullable: true,
+      allOf: [{ items: string }],
+    },
+    valid: null,
+    invalid: [1],
+  },
+  {
+    name: "OpenAPI 3.0 nullable object enums",
+    version: "3.0.4",
+    schema: { nullable: true, enum: [{ id: 1 }] },
+    valid: null,
+    invalid: { id: 2 },
+  },
+  {
+    name: "OpenAPI 3.0 oneOf with a nullable branch",
+    version: "3.0.4",
+    schema: {
+      ...string,
+      nullable: true,
+      oneOf: [{ ...string, nullable: true }, { type: "integer" }],
+    },
+    valid: null,
+    invalid: 1,
+  },
   {
     name: "an object enum narrowed by const regardless of key order",
     schema: {
@@ -1047,6 +1101,7 @@ describe("generated request and response constraints", () => {
         multipleOf: 0.1,
       },
       Name: { ...string, nullable: true, not: { enum: ["x"] } },
+      Choice: { ...string, nullable: true, oneOf: [{ enum: ["a"] }] },
     };
 
     const result = await pets({
@@ -1061,6 +1116,7 @@ describe("generated request and response constraints", () => {
       type Score = Assert<Equal<api.Score,1 | 2>>;
       type Price = Assert<Equal<api.Price,0.3>>;
       type Name = Assert<Equal<api.Name,string | null>>;
+      type Choice = Assert<Equal<api.Choice,"a">>;
       type DefinedName = Assert<undefined extends api.Name ? false : true>;
       type NonNullColour = Assert<null extends api.Colour ? false : true>;
     `
