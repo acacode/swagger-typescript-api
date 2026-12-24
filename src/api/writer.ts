@@ -57,7 +57,7 @@ async function outputStat(file: string) {
   try {
     return await lstat(file, { bigint: true });
   } catch (error) {
-    if (missing.safeParse(error).success) {
+    if (missing.validate(error)) {
       return null;
     }
 
@@ -399,7 +399,7 @@ async function acquire(directory: string) {
 
       return lock;
     } catch (error) {
-      if (!busy.safeParse(error).success) {
+      if (!busy.validate(error)) {
         throw error;
       }
 

@@ -1,7 +1,7 @@
 import * as z from "zod";
 
 import type { Plugin, ScalarView } from "../api/contracts.ts";
-import { callPlugin, synchronous, validIdentifier } from "../api/plugins.ts";
+import { callPlugin, identifier, synchronous } from "../api/plugins.ts";
 import { GenerationError } from "../ir.ts";
 import type { TranslationContext } from "./containers.ts";
 import type { Wire } from "./multipart.ts";
@@ -12,7 +12,7 @@ export interface WireContext extends TranslationContext {
 }
 
 const importedScalar = z.object({
-  name: z.string().regex(validIdentifier),
+  name: identifier,
   from: z.string().refine((from) => from.trim() !== "" && !from.includes("\0")),
 });
 

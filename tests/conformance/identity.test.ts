@@ -7,7 +7,6 @@ import type {
 } from "../../src/runtime/types.ts";
 import openapi32 from "../../vendor/openapi/3.2.json" with { type: "json" };
 import { useJsonSchemaRs, validateBatch } from "../property/jsonschema-rs.ts";
-import { validateBase } from "../property/schema-base.ts";
 import { checkedModules } from "./client.ts";
 import { checkAllTransitions } from "./trace.ts";
 import type { Observation } from "./trace.ts";
@@ -298,10 +297,12 @@ describe("OpenAPI 3.2 device authorisation", () => {
         (flow) => !["NoDevice", "NoToken", "NoScopes"].includes(flow)
       );
 
-      await expect(validateBatch(openapi32, inputs)).resolves.toStrictEqual(
-        valid
-      );
-      await expect(validateBase("3.2", inputs)).resolves.toStrictEqual(valid);
+      await expect(
+        validateBatch({ schema: openapi32 }, inputs)
+      ).resolves.toStrictEqual(valid);
+      await expect(
+        validateBatch({ base: "3.2" }, inputs)
+      ).resolves.toStrictEqual(valid);
     }
   );
 

@@ -16,7 +16,6 @@ import { isEnumeration, references, typeKeys } from "./types.ts";
 const words = /[\p{ID_Continue}--_]+/gv;
 const startsWithNumber = /^\d/u;
 const uppercaseEnumKey = /^[A-Z_][A-Z0-9_]*$/u;
-const validStart = /^[$_\p{ID_Start}]/u;
 const numeric = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/u;
 
 const capitalize = (value: string): string =>
@@ -25,7 +24,13 @@ const capitalize = (value: string): string =>
 export const modelName = (value: string, prefix = "Type"): string => {
   const name = value.match(words)?.map(capitalize).join("") ?? "";
 
-  return validStart.test(name) ? name : prefix + name;
+  const candidate = ts.isIdentifierStart(name.codePointAt(0) ?? 0)
+    ? name
+    : prefix + name;
+
+  return candidate.replaceAll(/\P{ASCII}/gu, (char) =>
+    ts.isIdentifierPart(char.codePointAt(0) ?? 0) ? char : ""
+  );
 };
 
 export const enumKey = (member: EnumMember): string => {
@@ -408,14 +413,8 @@ export const bindTypes = (
   for (const [id, imported] of [...external].toSorted(([a], [b]) =>
     compare(a, b)
   )) {
-    const scanner = ts.createScanner(
-      false,
-      ts.LanguageVariant.Standard,
-      imported.name
-    );
-
     const local = unique(
-      scanner.scan() === ts.SyntaxKind.Identifier
+      ts.stringToToken(imported.name) === undefined
         ? imported.name
         : `Imported${modelName(imported.name)}`
     );

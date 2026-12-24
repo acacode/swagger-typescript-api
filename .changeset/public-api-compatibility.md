@@ -11,3 +11,5 @@ Send structured YAML and validate YAML responses. Install `yaml@^2.9.1` in the c
 Preserve decimal integer bounds and `multipleOf` values from JSON and YAML specifications. Report an invalid response if a plain integer would round and no exact representation matches its schema.
 
 Reuse private types for repeated tuple elements so nested arrays of objects and choices can compile within the existing expansion limit. Exclude array positions where every alternative is impossible.
+
+Quote property names that TypeScript cannot parse as identifiers. Omit unsupported characters from generated model names and report invalid identifiers returned by `proposeName` or `mapScalar`.

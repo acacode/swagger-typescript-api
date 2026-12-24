@@ -14,8 +14,14 @@ export default defineConfig({
     "vendor/json-schema-test-suite/**",
     "vendor/spock/**",
   ],
-  jsPlugins: [...(jsPlugins.jsPlugins ?? []), ...(antiSlop.jsPlugins ?? [])],
   options: { typeAware: true },
+  overrides: [
+    {
+      files: ["tests/**/*.test.ts"],
+      plugins: ["vitest"],
+      rules: { "vitest/padding-around-expect-groups": "off" },
+    },
+  ],
   rules: {
     "sonarjs/max-union-size": "off",
     "sonarjs/shorthand-property-grouping": "off",

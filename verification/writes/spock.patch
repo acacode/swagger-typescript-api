@@ -9,42 +9,34 @@
 +pub use probes::inspect;
 
  /// A kind of wrong version of an expression.
-@@ -627,5 +631,8 @@
+@@ -627,5 +631,5 @@
                              cond,
                              then: Box::new(inner),
 -                            otherwise: Box::new(Step::Stop),
-+                            otherwise: Box::new(probes::blocked(then, &Expr {
-+                                kind: ExprKind::Local(LocalId(0)),
-+                                ty: locals[0].ty, span: value.span,
-+                            })),
++                            otherwise: Box::new(probes::blocked(then, locals[0].ty)),
                          },
                      }
-@@ -648,9 +655,9 @@
+@@ -648,5 +652,5 @@
              let differs = Step::If {
                  cond: Expr {
 -                    kind: ExprKind::Binary(BinOp::Ne, Box::new(e.clone()), Box::new(other)),
 +                    kind: probes::comparison(e.clone(), other),
                      ty: bool_ty,
                      span,
-                 },
--                then: Box::new(Step::Yield(this)),
-+                then: Box::new(Step::Yield(this.clone())),
-                 otherwise: Box::new(Step::Stop),
-             };
-@@ -658,5 +665,5 @@
+@@ -658,5 +662,5 @@
                  None => differs,
                  Some(cond) => {
 -                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(Step::Stop) }
-+                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(probes::blocked(step, &this)) }
++                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(probes::blocked(step, e.ty)) }
                  }
              }
-@@ -938,4 +945,5 @@
+@@ -938,4 +942,5 @@
          _ => {}
      }
 +    probes::mark(program, e, &mut out);
      // Each part's wrong versions, in place.
      let mut probe = e.clone();
-@@ -1141,4 +1149,7 @@
+@@ -1141,4 +1146,7 @@
      /// Where `e` is defined, or `None` where it always is.
      fn defined(&mut self, e: &Expr) -> Option<Expr> {
 +        if let Some(test) = self.probe_condition(e) {
@@ -62,7 +54,7 @@
  mod prove;
 --- a/crates/spock_smt/src/symbolic.rs
 +++ b/crates/spock_smt/src/symbolic.rs
-@@ -2550,5 +2550,5 @@
+@@ -2647,5 +2647,5 @@
  }
 
 -fn encode_value_smt(enc: &Encoded<'_>, ty: spock_ir::Ty, val: &spock_ir::Value) -> Option<String> {

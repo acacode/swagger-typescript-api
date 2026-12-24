@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 STOCK = Path("node_modules/.bin/spock")
-SPOCK = "775ef065a01c57a3ba45b35a3c734ebd46b2a775"
+SPOCK = "9b7672717ffaf9cfebd42a55403c020a7e929e44"
 QUERIES = ("different", "same", "undefined", "site", "local")
 
 
@@ -378,7 +378,7 @@ def main():
     args.add_argument("--out", type=Path, required=True)
     out = args.parse_args().out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    assert subprocess.check_output([STOCK, "--version"]).strip() == b"spock 0.19.0"
+    assert subprocess.check_output([STOCK, "--version"]).strip() == b"spock 0.20.0"
     assert subprocess.check_output(["z3", "-version"]).startswith(b"Z3 version 5.5.0 ")
     with TemporaryDirectory() as target:
         cli = build(Path(target))

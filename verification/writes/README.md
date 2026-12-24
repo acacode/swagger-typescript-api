@@ -9,9 +9,9 @@ out=$(mktemp -d)
 mise run writes --out "$out"
 ```
 
-The [driver](check.py) builds a [small Rust binary](coverage.rs) against the [pinned Spock engine](https://github.com/leostera/spock/tree/v0.19.0/crates/spock_engine). Its first build uses unmodified sources. Its second build instruments a temporary copy for the five queries below. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The installed CLI and the submodule stay unchanged.
+The [driver](check.py) builds a [small Rust binary](coverage.rs) against the [pinned Spock engine](https://github.com/leostera/spock/tree/v0.20.0/crates/spock_engine). Its first build uses unmodified sources. Its second build instruments a temporary copy for the five queries below. Set `CARGO_TARGET_DIR` to reuse compiled dependencies. The installed CLI and the submodule stay unchanged.
 
-The binary uses [`cover::plan` and `cover::cover`](https://github.com/leostera/spock/blob/v0.19.0/crates/spock_engine/src/cover.rs) to find unique-cause guard witnesses and mutations of individual expressions. The [instrumentation](spock.patch) exposes the [write predicates](probes.rs) and [SMT queries](obligations.rs) for each mutation. Spock uses its built-in solver for `mise run models`. The write probes use Z3 to check the VM results independently.
+The binary uses [`cover::plan` and `cover::cover`](https://github.com/leostera/spock/blob/v0.20.0/crates/spock_engine/src/cover.rs) to find unique-cause guard witnesses and mutations of individual expressions. The [instrumentation](spock.patch) exposes the [write predicates](probes.rs) and [SMT queries](obligations.rs) for each mutation. Spock uses its built-in solver for `mise run models`. The write probes use Z3 to check the VM results independently.
 
 ## Read the evidence
 
@@ -19,7 +19,7 @@ The binary uses [`cover::plan` and `cover::cover`](https://github.com/leostera/s
 
 The final Vitest run compares each model's counts with the installed CLI and checks guard and comparison arguments against the generated TypeScript declarations. To repeat just this part, run `STA_SPOCK_INVENTORY="$out/inventory.json" bun run test tests/conformance/trace.test.ts`.
 
-Each write's `explanation` records [Spock's classification](https://github.com/leostera/spock/blob/v0.19.0/crates/spock_engine/src/writes.rs) for the enclosing action's `let` or `yield`. The `category` in `evidence.json` describes the mutated expression itself. For example, in [ordinary escaping](../../spec/escaping.spock), changing `pass` cannot affect the token. Spock reports `unchanged` for the action's result, while the expression probes report `masked`. A `partial` explanation needs a concrete witness and a matching `undefined` result in both the VM and Z3.
+Each write's `explanation` records [Spock's classification](https://github.com/leostera/spock/blob/v0.20.0/crates/spock_engine/src/writes.rs) for the enclosing action's `let` or `yield`. The `category` in `evidence.json` describes the mutated expression itself. For example, in [ordinary escaping](../../spec/escaping.spock), changing `pass` cannot affect the token. Spock reports `unchanged` for the action's result, while the expression probes report `masked`. A `partial` explanation needs a concrete witness and a matching `undefined` result in both the VM and Z3.
 
 For each affected model, `evidence.json` records the source, replacement, state counts and five solver results per write. A query under `sat` has two independently selected examples. The Z3 model gives a reachable pre-state and action arguments. The VM replay gives an original prefix and a triggering call. They can differ. An absent query in a completed report returned UNSAT. Rerun the corresponding file with `z3 -smt2 "$out/headers/undefined.smt2"`, for example. An UNKNOWN result stops the run and leaves the query name and solver reason in a neighbouring `.unknown.json` file.
 

@@ -1,6 +1,6 @@
 import * as ts from "typescript/ast";
 
-import { proposeName, validIdentifier } from "../api/plugins.ts";
+import { proposeName } from "../api/plugins.ts";
 import { arrayIndex, isBoolean, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, NodeRef, Options } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
@@ -31,7 +31,7 @@ const exported = () => f.createModifier(ts.SyntaxKind.ExportKeyword);
 const optional = () => f.createToken(ts.SyntaxKind.QuestionToken);
 
 const key = (name: string): ts.PropertyName =>
-  validIdentifier.test(name)
+  ts.isIdentifierText(name)
     ? f.createIdentifier(name)
     : f.createStringLiteral(name);
 

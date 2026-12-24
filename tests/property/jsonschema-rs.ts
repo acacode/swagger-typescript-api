@@ -44,15 +44,19 @@ afterAll(async () => {
   }
 });
 
+export type ValidationTarget =
+  | { schema: JsonValue; draft?: "4" | "2020-12" }
+  | { base: "3.1" | "3.2" }
+  | { document: JsonValue; pointer: string };
+
 export async function validateBatch(
-  schema: JsonValue,
-  instances: readonly JsonValue[],
-  draft: "4" | "2020-12" = "2020-12"
+  target: ValidationTarget,
+  instances: readonly JsonValue[]
 ): Promise<boolean[]> {
   session ??= start();
 
   const { child, replies } = await session;
-  child.stdin.write(`${JSON.stringify({ draft, schema, instances })}\n`);
+  child.stdin.write(`${JSON.stringify({ ...target, instances })}\n`);
 
   const reply = await replies.next();
 

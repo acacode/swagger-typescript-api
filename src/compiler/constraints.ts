@@ -129,14 +129,14 @@ export function scalarPredicate(schema: Raw) {
 
   return (value: JsonValue) => {
     if (isString(value)) {
-      if (text && !text.safeParse(value).success) {
+      if (text && !z.validate(text, value)) {
         return false;
       }
 
       return invalid ? null : true;
     }
 
-    return !numeric || !isNumber(value) || numeric.safeParse(value).success;
+    return !numeric || !isNumber(value) || z.validate(numeric, value);
   };
 }
 

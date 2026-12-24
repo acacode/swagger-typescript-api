@@ -161,7 +161,7 @@ describe("Swagger 2 positional items", () => {
     if (useJsonSchemaRs) {
       const samples = [...accepted, ...rejected];
       assert.deepStrictEqual(
-        await validateBatch(schema, samples, "4"),
+        await validateBatch({ schema, draft: "4" }, samples),
         samples.map((_, index) => index < accepted.length)
       );
     }
@@ -351,7 +351,7 @@ describe("Swagger 2 positional items", () => {
         if (useJsonSchemaRs) {
           const samples = [...accepted, ...rejected];
           assert.deepStrictEqual(
-            await validateBatch(array, samples, "4"),
+            await validateBatch({ schema: array, draft: "4" }, samples),
             samples.map((_, index) => index < accepted.length)
           );
         }

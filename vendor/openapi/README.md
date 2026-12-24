@@ -17,6 +17,6 @@ The [OpenAPI Initiative](https://spec.openapis.org/oas/) publishes these JSON Sc
 
 The [Bun macro](../../src/assets.ts) extracts HTTP methods from each version. It combines OpenAPI object definitions with the [JSON Schema vocabularies](../json-schema/README.md) to locate references. OpenAPI 3.2 supplies its own object definitions, parameter locations, styles and encoding fields. Earlier dialects share the 3.1 traversal rules for compatibility.
 
-For OpenAPI 3.1 and 3.2, the document schema leaves the Schema Object dialect open. The [differential tests](../../tests/property/schema-base.ts) bundle each `schema-base` with its document schema, dialect and base vocabulary for offline validation. This binding lets the tests reject malformed keywords inside nested schemas.
+For OpenAPI 3.1 and 3.2, the document schema leaves the Schema Object dialect open. The [differential tests](../../verification/schema/validate.py) register the document schema, dialect and base vocabulary by their canonical URIs. The official `schema-base` then checks the keywords in nested Schema Objects offline.
 
 When updating a schema, replace its JSON file, update the link and checksum here and run `bun run build`, `bun run test` and `mise run differential`.

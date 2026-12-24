@@ -72,7 +72,6 @@ git submodule update --init vendor/json-schema-test-suite
 mise install
 bun install --frozen-lockfile
 bun run lint
-bun run knip
 bun run typecheck
 mise run models
 mise run induction
@@ -80,6 +79,7 @@ mise run differential
 mise run sensitivity
 bun run test
 bun run build
+bun run knip
 bun run test:pack
 ```
 
