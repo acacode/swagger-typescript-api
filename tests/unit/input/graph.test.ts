@@ -635,24 +635,49 @@ get:
     }
   );
 
-  it("accepts explicitly escaped YAML line continuations but rejects malformed input", async () => {
-    const dir = await temporaryDirectory();
-    const pathName = path.join(dir, "doc.yaml");
-    const source = { kind: "file", path: pathName } as const;
-    await writeFile(
-      pathName,
-      'openapi: 3.0.3\ninfo:\n  title: "con\\\n  tinued"\n'
-    );
-    const { graph } = await read({ source });
-    expect(graph.child(graph.root, "info", "title").value).toBe("continued");
-    await writeFile(
-      pathName,
-      'openapi: 3.0.3\ninfo:\n  title: "unterminated\n'
-    );
-    await expect(read({ source })).rejects.toMatchObject({
-      code: "INPUT_PARSE",
-    });
-  });
+  it.each(["\n", "\r\n"])(
+    "joins escaped YAML continuations with %j line endings only in double quotes",
+    async (newline) => {
+      const file = path.join(await temporaryDirectory(), "doc.yaml");
+      await writeFile(
+        file,
+        [
+          "openapi: 3.0.3",
+          "info:",
+          '  title: "a \\',
+          "  - item \\",
+          '  \\"quoted\\" \\',
+          '  title"',
+          '  version: "1.\\',
+          '  0"',
+          "  description: |-",
+          "    keep\\",
+          "    this",
+        ].join(newline)
+      );
+
+      const { graph } = await read({ source: { kind: "file", path: file } });
+      expect(graph.child(graph.root, "info").value).toStrictEqual({
+        title: 'a - item "quoted" title',
+        version: "1.0",
+        description: "keep\\\nthis",
+      });
+    }
+  );
+
+  it.each(['"unterminated', '"literal\\\\\n  next"', "'single\\\n  quoted'"])(
+    "rejects malformed YAML value %j",
+    async (title) => {
+      const file = path.join(await temporaryDirectory(), "doc.yaml");
+      await writeFile(file, `openapi: 3.0.3\ninfo:\n  title: ${title}`);
+
+      await expect(
+        read({ source: { kind: "file", path: file } })
+      ).rejects.toMatchObject({
+        code: "INPUT_PARSE",
+      });
+    }
+  );
 
   it("bounds the size of file resources before parsing", async () => {
     const dir = await temporaryDirectory();
