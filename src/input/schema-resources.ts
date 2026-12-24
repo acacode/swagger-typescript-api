@@ -109,6 +109,17 @@ export function schemaResources(
   let projections: Map<string, VirtualNode> | undefined;
   const schemaNode = (node: NodeRef) => projections?.get(node.id) ?? node;
 
+  function projectReference({ kind, node }: Position, ref: string) {
+    if (
+      kind === "schemas" &&
+      !graph.dialect.jsonSchema2020 &&
+      Object.keys(fields(node)).length > 1
+    ) {
+      projections ??= new Map();
+      projections.set(node.id, { ...node, value: { $ref: ref } });
+    }
+  }
+
   function scopeFor(
     node: NodeRef,
     parent?: Resource,
@@ -335,6 +346,7 @@ export function schemaResources(
 
   return {
     schemaNode,
+    projectReference,
     indexSchemaPositions,
     documentScope,
     scopeId,
