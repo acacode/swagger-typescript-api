@@ -9,6 +9,7 @@ import { runExample } from "./process.ts";
 const integer = { type: "integer" };
 const exact = { ...integer, format: "int64" };
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const branch = (key: "then" | "else", schema: Raw) => ({ [key]: schema });
 
 const record = (properties: Raw) => ({
   type: "object",
@@ -35,6 +36,108 @@ const guard = record({ a: integer });
 const content = { "application/json": { schema: ref("Row") } };
 
 describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
+  it("uses bigint for literals that can only match an int64 alternative", async () => {
+    const nil = { type: "null" };
+
+    const measurements = [
+      { type: ["integer", "number"], format: "int64" },
+      nil,
+    ];
+
+    const schemas = {
+      Id: exact,
+      Count: { const: 1, anyOf: [exact, nil] },
+      Conditional: {
+        const: 1,
+        if: { anyOf: [exact, { const: 2 }] },
+        ...branch("then", integer),
+      },
+      Joined: { const: 1, anyOf: [exact, { const: 2 }], oneOf: [integer, nil] },
+      Shared: { const: 1, anyOf: [exact, { ...ref("Id"), minimum: 1 }] },
+      Selected: { const: 1, oneOf: [ref("Id"), { const: 2 }] },
+      Choice: { enum: [2, 3, null], oneOf: [nil, ref("Id")] },
+      Split: {
+        enum: [1, 2],
+        oneOf: [
+          { ...exact, maximum: 1 },
+          { ...integer, minimum: 2 },
+        ],
+      },
+      Measured: { enum: [1, 1.5], anyOf: measurements },
+      Fraction: { const: 1.5, oneOf: measurements },
+      Ordinary: { const: 1, anyOf: [exact, integer] },
+      Ambiguous: { const: 1, oneOf: [exact, integer] },
+      Row: record({
+        count: ref("Count"),
+        choice: ref("Choice"),
+        conditional: ref("Conditional"),
+        joined: ref("Joined"),
+      }),
+    };
+
+    const source = doc({
+      openapi,
+      components: { schemas },
+      paths: {
+        "/rows": {
+          post: {
+            operationId: "save",
+            requestBody: { required: true, content },
+            responses: { 200: { description: "Row", content } },
+          },
+        },
+      },
+    });
+
+    const directory = await writeClient(await pets({ source }));
+
+    const { stdout } = await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+        import { createClient, AmbiguousSchema, FractionSchema, MeasuredSchema, OrdinarySchema,
+          SelectedSchema, SharedSchema, SplitSchema } from "./index.ts";
+        const { rows } = createClient({
+          baseUrl: "https://example.test",
+          fetch: async (request) => {
+            const data = await request.json();
+            assert.deepEqual(data, { count: 1, choice: 2, conditional: 1, joined: 1 });
+            return Response.json(data);
+          },
+        });
+        const body = { count: 1n, choice: 2n, conditional: 1n, joined: 1n };
+        assert.deepEqual((await rows.save({ body })).body.data, body);
+        assert.equal(SelectedSchema.parse(1), 1n);
+        assert.equal(SharedSchema.parse(1), 1n);
+        assert.equal(SplitSchema.parse(1), 1n);
+        assert.equal(SplitSchema.parse(2), 2);
+        assert.equal(SplitSchema.safeParse(3).success, false);
+        assert.equal(MeasuredSchema.parse(1.5), 1.5);
+        assert.equal(FractionSchema.parse(1.5), 1.5);
+        assert.equal(OrdinarySchema.parse(1), 1);
+        assert.equal(AmbiguousSchema.safeParse(1).success, false);
+      `
+    );
+
+    expect(stdout).toBe("");
+    await compileExample(
+      directory,
+      `
+        type Count = Assert<Equal<api.Count, 1n>>;
+        type Conditional = Assert<Equal<api.Conditional, 1n>>;
+        type Joined = Assert<Equal<api.Joined, 1n>>;
+        type Shared = Assert<Equal<api.Shared, 1n>>;
+        type Split = Assert<Equal<api.Split, 1n | 2>>;
+        type Measured = Assert<Equal<api.Measured, 1n | 1.5>>;
+        type Fraction = Assert<Equal<api.Fraction, 1.5>>;
+        type Selected = Assert<Equal<api.Selected, 1n>>;
+        type Choice = Assert<Equal<api.Choice, 2n | 3n | null>>;
+        type Ordinary = Assert<Equal<api.Ordinary, 1>>;
+        type Ambiguous = Assert<Equal<api.Ambiguous, never>>;
+      `
+    );
+  });
+
   it("prefers a lossless wire representation across ambiguous groups", async () => {
     const schemas = {
       Single: { anyOf: left },

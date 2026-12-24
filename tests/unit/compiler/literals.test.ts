@@ -66,6 +66,18 @@ describe("Shared literal constraints", () => {
     ).resolves.toStrictEqual([2]);
   });
 
+  it("shares integer choices across the members of a large enum", async () => {
+    const ids = Array.from({ length: 1024 }, (_, index) => index);
+
+    const root = {
+      $defs: { Id: { type: "integer", format: "int64" } },
+      enum: ids,
+      oneOf: ids.map((id) => ({ ...ref("Id"), const: id })),
+    };
+
+    await expect(values(root)).resolves.toStrictEqual(ids);
+  });
+
   it("rejects same-value cycles before folding an enum or a constant", async () => {
     const $defs = { A: { not: ref("B") }, B: { not: ref("A") } };
     const allOf = [ref("A"), ref("B")];
