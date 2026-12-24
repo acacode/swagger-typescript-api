@@ -19,7 +19,11 @@ The same rules apply inside objects and arrays. An array of `int64` integers has
 
 In a [Swagger 2.0 Schema Object](https://spec.openapis.org/oas/v2.0.html#schema-object), a single schema in `items` applies to every element. [A list of schemas applies by position](https://datatracker.ietf.org/doc/html/draft-fge-json-schema-validation-00#section-8.2.3.2). For example, `items: [{ type: string }]` allows `[]`, `["a"]` and `["a", 42]` but rejects `[42]`. Use `minItems` and `maxItems` to set the length.
 
-If you omit `type`, a list in `items` [constrains only arrays](https://datatracker.ietf.org/doc/html/draft-fge-json-schema-validation-00#section-4.1). Other values still have to satisfy the remaining constraints. Set `type: array` to require an array.
+If you omit `type`, `items` [constrains only arrays](https://datatracker.ietf.org/doc/html/draft-fge-json-schema-validation-00#section-4.1). Likewise, `properties` and `additionalProperties` constrain only objects. Other values still have to satisfy the remaining constraints. Set `type: array` or `type: object` to require that type.
+
+In [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.3.html#schema-object), `nullable: true` adds `null` to the `type` declared in the same schema. For compatibility, the generator also treats an `enum` in that schema as including `null`, even if you omit `type`.
+
+The rules for `allOf`, `anyOf`, and `oneOf` still apply. For example, if an `allOf` branch references a schema that rejects `null`, the whole schema rejects `null`.
 
 For Swagger 2.0 parameters outside the request body, `items` takes a single [Items Object](https://spec.openapis.org/oas/v2.0.html#items-object). In OpenAPI 3.1 and 3.2 schemas, use `prefixItems` for positional constraints.
 
@@ -34,6 +38,8 @@ The [signed 64-bit range](https://spec.openapis.org/registry/format/int64) exten
 The generator uses `bigint` for `type: integer` with `format: int64`, even for small values such as `42n`. This gives the field one type across its full range. Every `int32` value fits exactly in a `number`.
 
 For bounds and `multipleOf` values outside the safe integer range, supply a JSON or YAML file. The generator reads the original digits, so `9007199254740993`, `9007199254740993.0` and `9.007199254740993e15` give the same integer bound. A JavaScript object may already contain rounded values, so the generator rejects unsafe `int64` constraints in that input.
+
+If an integer in a file's `const` or `enum` would round to a different `number`, generation stops with [`INPUT_SCHEMA`](/troubleshooting). For `int64` constants and enum members, stay within the safe integer range.
 
 The [quickstart](/#describe-an-endpoint) uses `42` because its `id` is an integer with no format. A field declared as `type: number` also maps to `number`, even with `format: int64`.
 

@@ -107,6 +107,8 @@ If the body is optional, omit both fields to send no body. JSON `null` is a valu
 
 For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. If the range is the only choice, the client can infer the type from `Blob.type`. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects a wildcard `contentType` such as `"image/*"` or a repeated media type parameter such as two `charset` values before authorisation.
 
+Include the parameters declared on the range. For example, `image/*;v=1` accepts `"image/png;v=1"` and rejects `"image/png"` even when the request declares only one range.
+
 When a request declares multiple media types including a wildcard, the method infers the matching body type from a literal `contentType`. An exact declaration takes precedence over a group range such as `application/*`, then `*/*`. For example, if `importPets` declares `application/json` as an integer and `application/*` as a string, pass a number for JSON. Use `ImportPetsInput<"application/json">` to check an input before calling the method. The default `ImportPetsInput` covers the entire range. A value widened to a range can lose the distinction between declarations. The runtime checks the concrete header and body before sending.
 
 For `application/x-www-form-urlencoded`, each key in `encoding` must name a property in the form schema. The result of `encoding.ids: { style: form, explode: false }` depends on the OpenAPI version.
