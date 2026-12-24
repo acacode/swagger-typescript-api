@@ -334,8 +334,8 @@ const faults = [
   [
     projections,
     "src/compiler/composition.ts",
-    "includeRequiredBranches(graph, layers);",
-    "",
+    "const forcedBranches = includeRequiredBranches(graph, layers);",
+    "const forcedBranches = null;",
     contract("application/json"),
     "TS2344 in type InInnerLiteralFirst",
   ],

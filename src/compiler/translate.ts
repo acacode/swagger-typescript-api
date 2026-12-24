@@ -144,11 +144,24 @@ const shouldDeclareDictionary = ({ value }: NodeRef) =>
   isRecord(value) &&
   Object.values(value).some((item) => isRecord(item) || Array.isArray(item));
 
-const nullable = (
+function nullable(
   { graph, schema }: TranslationContext,
-  result: TypeExpr
-): TypeExpr =>
-  legacyNullable(graph, schema) ? union([result, literal(null)]) : result;
+  result: TypeExpr,
+  scope: "schema" | "local" = "schema"
+): TypeExpr {
+  if (!legacyNullable(graph, schema)) {
+    return result;
+  }
+
+  const extension = graph.dialect.swagger || schema["x-nullable"] === true;
+
+  const applies = extension
+    ? scope === "schema"
+    : scope === "local" &&
+      (schema["type"] !== undefined || Array.isArray(schema["enum"]));
+
+  return applies ? union([result, literal(null)]) : result;
+}
 
 const constraints = [
   "pattern",
@@ -658,7 +671,7 @@ export class TypeTranslator {
       alternatives.push(this.scalar(context, type));
     }
 
-    return union(alternatives);
+    return nullable(context, union(alternatives), "local");
   }
 
   private opaqueBody(context: WireContext, reference?: TypeExpr): TypeExpr {
@@ -695,16 +708,12 @@ export class TypeTranslator {
 
     const parts = compose(context, base);
 
-    if (members) {
-      // A string enum intersected with its own wire literals can collapse to never.
-      // Resolve the finite set only here, retaining the original symbol at other uses.
-      parts.push(literalUnion(members));
-    } else {
+    if (!members) {
       parts.unshift(reference ?? "unknown");
       const values = literals(schema);
 
       if (values) {
-        parts.push(literalUnion(values, context));
+        parts.push(nullable(context, literalUnion(values, context), "local"));
       }
 
       const types = inferredType(schema);
@@ -716,7 +725,7 @@ export class TypeTranslator {
           withChecks("unknown", context, "number"),
           untypedArrayBounds(schema)
         );
-      } else if (hasUntypedContainer(graph, schema)) {
+      } else if (hasUntypedContainer(schema)) {
         // Object and array keywords do not apply to raw bytes.
         parts.push(
           context.wire === "file" ? "Blob" : untypedContainer(context)
@@ -726,15 +735,17 @@ export class TypeTranslator {
       }
     }
 
-    parts.push(...containerChecks(context), conditional(context));
-
-    const result = intersect(parts);
+    const checks = [...containerChecks(context), conditional(context)];
 
     if (members) {
-      return result;
+      const resolved = literalUnion(members);
+
+      return members.some(({ value }) => isNumber(value))
+        ? resolved
+        : intersect([...parts, resolved, ...checks]);
     }
 
-    const type = nullable(context, result);
+    const type = nullable(context, intersect([...parts, ...checks]));
 
     if (schema["not"] === undefined || schema["not"] === false) {
       return type;

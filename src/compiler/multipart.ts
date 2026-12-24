@@ -310,7 +310,7 @@ function checkBinaryValue(
   project: boolean
 ) {
   for (const { node, schema } of assertionLayers(graph, [root], true)) {
-    if (hasUntypedContainer(graph, schema)) {
+    if (hasUntypedContainer(schema)) {
       invalid(
         node,
         "A binary part cannot enforce an untyped container predicate."

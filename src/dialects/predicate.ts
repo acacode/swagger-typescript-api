@@ -328,15 +328,6 @@ function matchAtom(graph: Graph, schema: Raw, atom: Atom): Verdict {
     return false;
   }
 
-  // Earlier dialects can infer a container from its keywords alone.
-  if (
-    !graph.dialect.jsonSchema2020 &&
-    !types.length &&
-    jsonKeywords.some((key) => schema[key] !== undefined)
-  ) {
-    return null;
-  }
-
   const { const: constant, enum: values } = schema;
 
   if (atom === null || isBoolean(atom)) {

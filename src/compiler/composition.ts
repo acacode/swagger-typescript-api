@@ -10,6 +10,7 @@ import {
   constantMatch,
   evaluateSchema,
   kindAnalysis,
+  legacyNullable,
   typesOf,
 } from "../dialects/predicate.ts";
 import {
@@ -34,7 +35,7 @@ import type { PatternScope } from "./numbers.ts";
 import type { TypeExpr } from "./types.ts";
 
 // Only references and allOf constrain the same value unconditionally.
-const conjuncts = (graph: Graph, root: NodeRef) =>
+export const conjuncts = (graph: Graph, root: NodeRef) =>
   schemaLayers(graph, root, "allOf", constraintTarget);
 
 const closedObject = (schema: Raw) =>
@@ -99,9 +100,6 @@ export function hidden(node: NodeRef, graph: Graph, direction: Direction) {
   return false;
 }
 
-export const usesInt64 = (graph: Graph, root: NodeRef) =>
-  int64Type(conjuncts(graph, root));
-
 export function unicodePattern(pattern: string) {
   try {
     return new RegExp(pattern, "u");
@@ -142,11 +140,8 @@ export function containerHint(schema: Raw) {
     : undefined;
 }
 
-export const hasUntypedContainer = (graph: Graph, schema: Raw) =>
-  schema["type"] === undefined &&
-  (graph.dialect.jsonSchema2020
-    ? containerHint(schema) !== undefined
-    : arrayPrefix(graph, schema).prefix === "items");
+export const hasUntypedContainer = (schema: Raw) =>
+  schema["type"] === undefined && containerHint(schema) !== undefined;
 
 export const remainingItems = Symbol("items");
 export const matchingProperties = Symbol("patternProperties");
@@ -164,6 +159,7 @@ interface ObjectKeys {
   required: Set<string>;
   hidden: Set<string>;
   conditions: NodeRef[];
+  forcedBranches: Set<string> | null;
 }
 
 export interface Composition {
@@ -278,14 +274,17 @@ function containerScope(
   for (const { schema } of layers) {
     const { type } = schema;
 
-    if (type === "object" || type === "array") {
+    if (
+      (type === "object" || type === "array") &&
+      !legacyNullable(graph, schema)
+    ) {
       container = type;
     } else if (
       !container &&
-      strings(type).some((name) => name === "object" || name === "array")
+      typesOf(schema).some((name) => name === "object" || name === "array")
     ) {
       container = "mixed";
-    } else if (hasUntypedContainer(graph, schema)) {
+    } else if (hasUntypedContainer(schema)) {
       untyped += 1;
     }
   }
@@ -684,41 +683,66 @@ export function conditionRoots({
   return sharedConditions(conjuncts(graph, node));
 }
 
-function* requiredBranches(
+interface Guard {
+  condition: NodeRef;
+  positive?: NodeRef;
+  negative?: NodeRef;
+}
+
+export function* branchGroups(
   graph: Graph,
-  { node, schema }: Layer,
+  layers: Iterable<Layer>
+): Generator<NodeRef[] | Guard> {
+  for (const { node, schema } of layers) {
+    for (const key of ["oneOf", "anyOf"]) {
+      const options = list(schema[key]);
+
+      if (options.length) {
+        yield options.map((_, index) => graph.child(node, key, index));
+      }
+    }
+
+    if (schema["if"] !== undefined) {
+      yield {
+        condition: graph.child(node, "if"),
+        ...(schema["then"] !== undefined && {
+          positive: graph.child(node, "then"),
+        }),
+        ...(schema["else"] !== undefined && {
+          negative: graph.child(node, "else"),
+        }),
+      };
+    }
+  }
+}
+
+export function* matchingBranches(
+  groups: Iterable<NodeRef[] | Guard>,
   match: (child: NodeRef) => boolean | null
 ) {
-  for (const key of ["oneOf", "anyOf"]) {
-    const [branch, ...rest] = list(schema[key]).flatMap((_, index) => {
-      const child = graph.child(node, key, index);
+  for (const group of groups) {
+    if (Array.isArray(group)) {
+      const matching = group.filter((child) => match(child) !== false);
 
-      return match(child) === false ? [] : [child];
-    });
+      if (matching.length) {
+        yield matching;
+      }
 
-    if (branch && !rest.length) {
-      yield branch;
+      continue;
     }
-  }
 
-  if (schema["if"] === undefined) {
-    return;
-  }
+    const { condition, positive, negative } = group;
+    const result = match(condition);
 
-  const condition = graph.child(node, "if");
-  const result = match(condition);
+    if (result === true || negative?.value === false) {
+      yield [condition];
 
-  if (result === true || schema["else"] === false) {
-    yield condition;
-
-    if (schema["then"] !== undefined) {
-      yield graph.child(node, "then");
+      if (positive) {
+        yield [positive];
+      }
+    } else if ((result === false || positive?.value === false) && negative) {
+      yield [negative];
     }
-  } else if (
-    (result === false || schema["then"] === false) &&
-    schema["else"] !== undefined
-  ) {
-    yield graph.child(node, "else");
   }
 }
 
@@ -728,7 +752,7 @@ function includeRequiredBranches(graph: Graph, layers: Map<string, Layer>) {
   const parents = [...layers.values()];
 
   if (!parents.some(({ schema }) => hasChoice(schema))) {
-    return;
+    return null;
   }
 
   const integer = parents.some(({ schema }) => {
@@ -749,16 +773,28 @@ function includeRequiredBranches(graph: Graph, layers: Map<string, Layer>) {
     );
 
   if (!analysis || others.length) {
-    return;
+    return null;
   }
 
-  for (const parent of layers.values()) {
-    for (const branch of requiredBranches(graph, parent, analysis.evaluate)) {
-      for (const layer of conjuncts(graph, branch)) {
-        layers.set(layer.node.id, layer);
-      }
+  const branches = new Set<string>();
+
+  const groups = branchGroups(graph, layers.values());
+
+  for (const options of matchingBranches(groups, analysis.evaluate)) {
+    const [branch] = options;
+
+    if (!branch || options.length !== 1) {
+      continue;
+    }
+
+    branches.add(branch.id);
+
+    for (const layer of conjuncts(graph, branch)) {
+      layers.set(layer.node.id, layer);
     }
   }
+
+  return branches;
 }
 
 const dictionary = (schema: Raw) =>
@@ -922,8 +958,6 @@ export function sharedScope(
       }
     }
 
-    includeRequiredBranches(graph, layers);
-
     return layers;
   }
 
@@ -933,6 +967,7 @@ export function sharedScope(
     }
 
     const layers = sharedLayers(nodes);
+    const forcedBranches = includeRequiredBranches(graph, layers);
     const key = JSON.stringify([...layers.keys()].toSorted());
     const known = scopes.get(key);
 
@@ -958,6 +993,7 @@ export function sharedScope(
 
     const result: Composition = {
       ...rules,
+      keys: { ...rules.keys, forcedBranches },
       branch: mode === "branch",
       roots: nodes,
       literals: layers.size > 1 && hasLiterals(graph, nodes),
@@ -1042,6 +1078,13 @@ export function branchScope(
 ): Composition | undefined {
   if (!isRecord(branch.value)) {
     return undefined;
+  }
+
+  if (
+    rules?.projectKeys === true &&
+    rules.keys?.forcedBranches?.has(branch.id) === true
+  ) {
+    return rules;
   }
 
   const excluded = new Set([keyword]);

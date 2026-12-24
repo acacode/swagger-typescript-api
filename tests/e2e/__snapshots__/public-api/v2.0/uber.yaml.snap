@@ -1,7 +1,7 @@
 // contracts.ts
 import type { HttpCase, Decoded, StyledParameter } from "./runtime.ts";
 
-export type Activities = object & {
+type ActivitiesObject = object & {
   /** Total number of items available.
    * @format int32 */
   count?: number;
@@ -15,13 +15,17 @@ export type Activities = object & {
   [Symbol.iterator]?: never;
 };
 
-export type Activity = object & {
+export type Activities = null | boolean | string | number | unknown[] | ActivitiesObject;
+
+type ActivityObject = object & {
   /** Unique identifier for the activity */
   uuid?: string;
   [Symbol.iterator]?: never;
 };
 
-export type Error1 = object & {
+export type Activity = null | boolean | string | number | unknown[] | ActivityObject;
+
+type Error1Object = object & {
   /** @format int32 */
   code?: number;
   fields?: string;
@@ -29,7 +33,9 @@ export type Error1 = object & {
   [Symbol.iterator]?: never;
 };
 
-export type PriceEstimate = object & {
+export type Error1 = null | boolean | string | number | unknown[] | Error1Object;
+
+type PriceEstimateObject = object & {
   /** [ISO 4217](http://en.wikipedia.org/wiki/ISO_4217) currency code. */
   currency_code?: string;
   /** Display name of product. */
@@ -47,7 +53,9 @@ export type PriceEstimate = object & {
   [Symbol.iterator]?: never;
 };
 
-export type Product = object & {
+export type PriceEstimate = null | boolean | string | number | unknown[] | PriceEstimateObject;
+
+type ProductObject = object & {
   /** Capacity of product. For example, 4 people. */
   capacity?: number;
   /** Description of product. */
@@ -61,13 +69,17 @@ export type Product = object & {
   [Symbol.iterator]?: never;
 };
 
-export type ProductList = object & {
+export type Product = null | boolean | string | number | unknown[] | ProductObject;
+
+type ProductListObject = object & {
   /** Contains the list of products */
   products?: Product[];
   [Symbol.iterator]?: never;
 };
 
-export type Profile = object & {
+export type ProductList = null | boolean | string | number | unknown[] | ProductListObject;
+
+type ProfileObject = object & {
   /** Email address of the Uber user */
   email?: string;
   /** First name of the Uber user. */
@@ -80,6 +92,8 @@ export type Profile = object & {
   promo_code?: string;
   [Symbol.iterator]?: never;
 };
+
+export type Profile = null | boolean | string | number | unknown[] | ProfileObject;
 
 /** Price Estimates
  * The Price Estimates endpoint returns an estimated price range for each product offered at a given location. The price estimate is provided as a formatted string with the full price range and the localized currency symbol.<br><br>The response also includes low and high estimates, and the [ISO 4217](http://en.wikipedia.org/wiki/ISO_4217) currency code for situations requiring currency conversion. When surge is active for a particular product, its surge_multiplier will be greater than 1, but the price estimate already factors in this multiplier.

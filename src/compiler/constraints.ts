@@ -93,15 +93,30 @@ const checks = {
   maxLength: z.maxLength,
 };
 
+function checkedNumbers(
+  graph: Graph,
+  node: NodeRef,
+  schema: Raw,
+  roots?: NodeRef[]
+) {
+  const rules = numericChecks(schema);
+
+  if (rules.some(imprecise)) {
+    checkBound(graph, node, roots ?? [node]);
+  }
+
+  return rules;
+}
+
 // The compiler filters finite values with the same Zod rules the client will run.
-export function scalarPredicate(schema: Raw) {
+export function scalarPredicate(graph: Graph, node: NodeRef, schema: Raw) {
   let invalid = false;
 
   const strings = stringChecks(schema, () => {
     invalid = true;
   });
 
-  const numbers = numericChecks(schema);
+  const numbers = checkedNumbers(graph, node, schema);
 
   const text = strings.length
     ? z
@@ -148,11 +163,7 @@ export function withChecks(
   const constraint: Constraint =
     kind === "string"
       ? { kind, rules: stringChecks(schema, warn) }
-      : { kind, rules: numericChecks(schema) };
-
-  if (constraint.kind === "number" && constraint.rules.some(imprecise)) {
-    checkBound(graph, node, rules?.roots ?? [node]);
-  }
+      : { kind, rules: checkedNumbers(graph, node, schema, rules?.roots) };
 
   return constraint.rules.length ? { kind: "checked", type, constraint } : type;
 }

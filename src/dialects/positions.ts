@@ -1,6 +1,7 @@
 import { dialectTables } from "../assets.ts" with { type: "macro" };
 import type { Section, Target } from "../assets.ts";
 import {
+  integerDigits,
   isNumber,
   isRecord,
   isString,
@@ -594,6 +595,42 @@ const allowsReference = (kind: Position["kind"]): kind is Section =>
   kind !== "media" &&
   kind !== "encoding";
 
+function roundedLiteral(
+  value: JsonValue | undefined,
+  digits?: string
+): boolean {
+  if (isNumber(value)) {
+    return digits !== undefined && String(BigInt(value)) !== digits;
+  }
+
+  return (
+    (Array.isArray(value) || isRecord(value)) &&
+    Object.entries(value).some(([key, child]) =>
+      roundedLiteral(child, integerDigits(value, key))
+    )
+  );
+}
+
+function checkLiterals(graph: Graph, { node, kind }: Position, data: Raw) {
+  const parameter =
+    graph.dialect.swagger && (kind === "parameters" || kind === "headers");
+
+  if (kind !== "schemas" && !parameter) {
+    return;
+  }
+
+  if (
+    roundedLiteral(data["const"], integerDigits(data, "const")) ||
+    roundedLiteral(data["enum"])
+  ) {
+    throw new GenerationError(
+      "INPUT_SCHEMA",
+      "An integer constant or enum member cannot be represented exactly as a JavaScript number.",
+      node.location
+    );
+  }
+}
+
 // Walk only positions defined by the dialect. Example, default and extension values are data.
 export function* scan(
   graph: Graph,
@@ -643,6 +680,7 @@ export function* scan(
     edges.push({ source, ref, section: kind, mapping: false, dynamic: true });
   }
 
+  checkLiterals(graph, position, data);
   yield* children(graph, position);
 
   if (kind === "schemas" && isRecord(data["discriminator"])) {
