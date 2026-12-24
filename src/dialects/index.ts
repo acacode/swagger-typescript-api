@@ -11,7 +11,7 @@ import type {
   Raw,
   Report,
 } from "../ir.ts";
-import { description, responses } from "./content.ts";
+import { description, follow, responses } from "./content.ts";
 import { additionalMethodError } from "./methods.ts";
 import { inputs, pathBindingError } from "./parameters.ts";
 import { fields, supportsMethod } from "./positions.ts";
@@ -66,16 +66,26 @@ const remoteServer = (path: string, node: NodeRef) => {
     : undefined;
 };
 
+function defaultServer(origin: NodeRef) {
+  const server = remoteServer("/", origin);
+
+  return server === undefined ? {} : { server };
+}
+
 const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
   for (const origin of [operation, pathItem, graph.root]) {
     const { servers } = fields(origin);
 
-    if (servers !== undefined && !Array.isArray(servers)) {
+    if (servers === undefined) {
+      continue;
+    }
+
+    if (!Array.isArray(servers)) {
       return {};
     }
 
-    if (servers === undefined || servers.length === 0) {
-      continue;
+    if (servers.length === 0) {
+      return defaultServer(origin);
     }
 
     const node = graph.child(origin, "servers", 0);
@@ -121,9 +131,7 @@ const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
     };
   }
 
-  const server = remoteServer("/", graph.root);
-
-  return server === undefined ? {} : { server };
+  return defaultServer(graph.root);
 };
 
 const trimSlashes = (path: string) => {
@@ -136,27 +144,48 @@ const trimSlashes = (path: string) => {
   return path.slice(0, end);
 };
 
-const swaggerServer = (graph: Graph, path: string, operation: NodeRef) => {
-  const { host, schemes, basePath } = fields(graph.root);
-
+function swaggerRoutes(graph: Graph, report: Report) {
+  const { host, basePath } = fields(graph.root);
   const base = isString(basePath) ? trimSlashes(basePath) : "";
+  const hosted = isString(host) && host.length > 0;
 
-  if (!isString(host) || !host) {
-    return { path: base + path };
-  }
+  const fallback = graph.root.location.uri.startsWith("http:")
+    ? "http"
+    : "https";
 
-  const declared = strings(fields(operation)["schemes"] ?? schemes);
+  const warned = new Set<string>();
 
-  const protocol =
-    declared.find((scheme) => scheme === "https" || scheme === "http") ??
-    declared[0] ??
-    (graph.root.location.uri.startsWith("http:") ? "http" : "https");
+  return (path: string, operation: NodeRef) => {
+    const override = fields(operation)["schemes"];
 
-  return {
-    server: `${protocol}://${host}${base}`,
-    path,
+    const owner =
+      override === undefined || override === null ? graph.root : operation;
+
+    const declared = strings(fields(owner)["schemes"]);
+
+    const protocol =
+      declared.length === 0
+        ? fallback
+        : declared.find((scheme) => scheme === "https" || scheme === "http");
+
+    if (hosted && protocol !== undefined) {
+      return { server: `${protocol}://${host}${base}`, path };
+    }
+
+    if (protocol === undefined && !warned.has(owner.id)) {
+      warned.add(owner.id);
+      report({
+        code: "INPUT_SERVER",
+        severity: "warning",
+        message:
+          "Swagger schemes include neither http nor https. Supply an absolute HTTP(S) baseUrl to use Fetch.",
+        source: graph.child(owner, "schemes").location,
+      });
+    }
+
+    return { path: hosted ? path : base + path };
   };
-};
+}
 
 const pathOwner = (graph: Graph, entry: NodeRef, key: string) => {
   let current = entry;
@@ -271,75 +300,128 @@ function* operationsAt(graph: Graph, entry: NodeRef, report: Report) {
   }
 }
 
-const operationsFor = (
-  graph: Graph,
-  path: string,
-  entry: NodeRef,
-  extensions: ReturnType<typeof extensionReader>,
-  report: Report
-): Operation[] => {
-  const result: Operation[] = [];
-  const pathParameters = pathOwner(graph, entry, "parameters");
-  const pathServers = pathOwner(graph, entry, "servers");
+function reportIncoming(graph: Graph, callbacks: NodeRef[], report: Report) {
+  const seen = new Set<string>();
 
-  for (const { operation, method, wireMethod } of operationsAt(
-    graph,
-    entry,
-    report
-  )) {
-    if (!isRecord(operation.value)) {
-      throw new GenerationError(
-        "INPUT_OPERATION",
-        "Expected an operation object.",
-        operation.location
-      );
+  function visit(paths: NodeRef, kind: "webhook" | "callback") {
+    for (const key of Object.keys(fields(paths))) {
+      if (kind === "callback" && key.startsWith("x-")) {
+        continue;
+      }
+
+      const entry = graph.child(paths, key);
+
+      for (const { operation, wireMethod } of operationsAt(
+        graph,
+        entry,
+        report
+      )) {
+        const id = `${kind}:${operation.id}`;
+
+        if (seen.has(id)) {
+          continue;
+        }
+
+        seen.add(id);
+        report({
+          code: kind === "webhook" ? "INPUT_WEBHOOK" : "INPUT_CALLBACK",
+          severity: "warning",
+          message: `Skipped incoming ${wireMethod} ${kind}. Only operations under paths are generated.`,
+          source: operation.location,
+        });
+
+        if (fields(operation)["callbacks"] !== undefined) {
+          callbacks.push(graph.child(operation, "callbacks"));
+        }
+      }
     }
-
-    const { operationId, deprecated, tags, summary } = operation.value;
-
-    const route = graph.dialect.swagger
-      ? swaggerServer(graph, path, operation)
-      : { path, ...openApiServer(graph, pathServers, operation) };
-
-    const request = inputs(graph, pathParameters, operation, report);
-
-    const normalised = normalisePath(
-      route.path,
-      operation,
-      request.parameters,
-      report
-    );
-
-    const error = pathBindingError(
-      graph.dialect,
-      normalised,
-      request.parameters
-    );
-
-    if (error !== null) {
-      throw new GenerationError("INPUT_PARAMETER", error, operation.location);
-    }
-
-    result.push({
-      source: operation.location,
-      method,
-      wireMethod,
-      ...route,
-      path: normalised,
-      ...(isString(operationId) && { operationId }),
-      deprecated: deprecated === true,
-      extensions: extensions(operation.value),
-      ...(isString(summary) && { summary }),
-      ...description(operation.value),
-      tags: strings(tags),
-      ...request,
-      responses: responses(graph, operation, report),
-      ...securityFor(graph, operation),
-    });
   }
 
-  return result;
-};
+  visit(graph.child(graph.root, "webhooks"), "webhook");
+
+  for (const group of callbacks) {
+    for (const name of Object.keys(fields(group))) {
+      const entry = graph.child(group, name);
+      visit(follow(graph, entry, "callbacks").node, "callback");
+    }
+  }
+}
+
+function operationReader(graph: Graph, callbacks: NodeRef[], report: Report) {
+  const swaggerRoute = graph.dialect.swagger
+    ? swaggerRoutes(graph, report)
+    : undefined;
+
+  const extensions = extensionReader();
+
+  return (path: string, entry: NodeRef): Operation[] => {
+    const result: Operation[] = [];
+    const pathParameters = pathOwner(graph, entry, "parameters");
+    const pathServers = pathOwner(graph, entry, "servers");
+
+    for (const { operation, method, wireMethod } of operationsAt(
+      graph,
+      entry,
+      report
+    )) {
+      if (!isRecord(operation.value)) {
+        throw new GenerationError(
+          "INPUT_OPERATION",
+          "Expected an operation object.",
+          operation.location
+        );
+      }
+
+      const { operationId, deprecated, tags, summary } = operation.value;
+
+      if (operation.value["callbacks"] !== undefined) {
+        callbacks.push(graph.child(operation, "callbacks"));
+      }
+
+      const route = swaggerRoute
+        ? swaggerRoute(path, operation)
+        : { path, ...openApiServer(graph, pathServers, operation) };
+
+      const request = inputs(graph, pathParameters, operation, report);
+
+      const normalised = normalisePath(
+        route.path,
+        operation,
+        request.parameters,
+        report
+      );
+
+      const error = pathBindingError(
+        graph.dialect,
+        normalised,
+        request.parameters
+      );
+
+      if (error !== null) {
+        throw new GenerationError("INPUT_PARAMETER", error, operation.location);
+      }
+
+      result.push({
+        source: operation.location,
+        method,
+        wireMethod,
+        ...route,
+        path: normalised,
+        ...(isString(operationId) && { operationId }),
+        deprecated: deprecated === true,
+        extensions: extensions(operation.value),
+        ...(isString(summary) && { summary }),
+        ...description(operation.value),
+        tags: strings(tags),
+        ...request,
+        responses: responses(graph, operation, report),
+        ...securityFor(graph, operation),
+      });
+    }
+
+    return result;
+  };
+}
 
 export const normalise = (graph: Graph, report: Report): ApiModel => {
   const { root } = graph;
@@ -353,8 +435,9 @@ export const normalise = (graph: Graph, report: Report): ApiModel => {
   );
 
   const paths = graph.child(root, "paths");
-  const extensions = extensionReader();
   const operations: Operation[] = [];
+  const callbacks: NodeRef[] = [];
+  const operationsFor = operationReader(graph, callbacks, report);
 
   for (const key of Object.keys(fields(paths))) {
     if (key.startsWith("x-")) {
@@ -373,7 +456,11 @@ export const normalise = (graph: Graph, report: Report): ApiModel => {
       });
     }
 
-    operations.push(...operationsFor(graph, path, entry, extensions, report));
+    operations.push(...operationsFor(path, entry));
+  }
+
+  if (!graph.dialect.swagger) {
+    reportIncoming(graph, callbacks, report);
   }
 
   return { graph, schemas, operations, tagDefinitions: tagDefinitions(graph) };

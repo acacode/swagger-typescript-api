@@ -118,7 +118,7 @@ function joinYamlContinuations(text: string) {
       return;
     }
 
-    const token = /\\(?:\r?\n[ \t]*|.)|"/gsu;
+    const token = /\\(?:\n[ \t]*|.)|"/gsu;
     token.lastIndex = node.offset + 1;
 
     for (const match of text.matchAll(token)) {
@@ -146,10 +146,11 @@ function joinYamlContinuations(text: string) {
 }
 
 function parseYaml(
-  text: string,
+  source: string,
   location: SourceLocation,
   exact: boolean
 ): JsonValue {
+  const text = source.replaceAll(/\r\n?/gu, "\n");
   const options = { logLevel: "error", intAsBigInt: exact } as const;
   let document = parseDocument(text, options);
 

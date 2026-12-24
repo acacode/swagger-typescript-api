@@ -322,7 +322,7 @@ function* rootPositions(graph: Graph, node: NodeRef) {
       yield* many(graph, graph.child(components, section), section);
     }
 
-    yield* many(graph, graph.child(node, "webhooks"), "pathItems", true);
+    yield* many(graph, graph.child(node, "webhooks"), "pathItems");
   }
 }
 
