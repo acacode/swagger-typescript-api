@@ -33,6 +33,7 @@ const generate = async (openapi: string, client = true) =>
         "/odd": { post: upload("odd", { "x%|`/*": {} }) },
         "/image": { post: upload("image", { "image/*": {} }) },
         "/versioned": { post: upload("versioned", { "image/*;v=1": {} }) },
+        "/anyVersion": { post: upload("anyVersion", { "*/*;v=1": {} }) },
         "/parts": {
           post: upload("parts", {
             "multipart/form-data": {
@@ -101,6 +102,114 @@ describe("Request media ranges", () => {
       expect(issues).toStrictEqual([]);
     }
   );
+
+  it("checks both tokens of a concrete request media type", async () => {
+    const issues = await consumerDiagnostics(
+      await generate("3.1.2"),
+      `
+        const { anyVersion, file, image } = api.createClient().files;
+        const body = new Blob();
+        const empty: api.FileInput = { /*TS2322*/contentType/*end*/: "/png", body };
+        const badType = { contentType: "im age/png", body } as const;
+        const badSubtype = { contentType: "image/a b", body } as const;
+        file(/*TS2345*/badType/*end*/);
+        image(/*TS2345*/badSubtype/*end*/);
+        type Invalid =
+          | "/png" | "image/" | "image/a/b" | "image/*" | "image/p*ng"
+          | "im@ge/png" | "image/p:ng" | "image/a b;v=1" | "image/pñg" | "image/K"
+          | " image/png" | "image/png " | "image /png" | "image/ png";
+        type Rejected = Assert<Equal<api.FileInput<Invalid>, never>>;
+        const stored: api.FileInput = { contentType: "video/mp4", body };
+        file(stored);
+        image(/*TS2345*/stored/*end*/);
+        anyVersion(/*TS2345*/stored/*end*/);
+        const qualified: api.AnyVersionInput = { contentType: "video/mp4;v=1", body };
+        anyVersion(qualified);
+        file(qualified);
+        declare const anyFile: api.FileInput;
+        file(anyFile);
+        file({ contentType: 'X-Example/vnd.example+raw ; note="a/b; c"', body });
+        image({ contentType: "Image/PNG", body });
+        file({ contentType: "application/vnd.example.${"long.".repeat(40)}report+json", body: "ok" });
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("preserves the fixed parts of media template literal types", async () => {
+    const issues = await consumerDiagnostics(
+      await generate("3.1.2"),
+      `
+        const { file } = api.createClient().files;
+        type Vendor = \`application/vnd.\${string}+json\`;
+        declare const contentType: Vendor;
+        file({ contentType, body: "ok" });
+        const vendor: api.FileInput<Vendor> = {
+          contentType: "application/vnd.example+json",
+          body: "ok",
+        };
+        file(vendor);
+        type Version<T extends number | bigint> = \`application/vnd.v\${T}+json\`;
+        declare const numbered: Version<number>;
+        file({ contentType: numbered, body: "ok" });
+        type Named = \`application/vnd.\${Lowercase<string>}+json\`;
+        type Accepted<M extends string> =
+          { contentType: "application/vnd.v1+json"; body: string } extends api.FileInput<M> ? true : false;
+        type Numeric = Assert<Accepted<Version<number>>>;
+        type Integer = Assert<Accepted<Version<bigint>>>;
+        type Lower = Assert<Accepted<Named>>;
+
+        type StartsWithP = api.FileInput<\`image/p\${string}\`>;
+        type Accepts<M extends string> = { contentType: M; body: Blob } extends StartsWithP ? true : false;
+        type Png = Assert<Accepts<"image/png">>;
+        type Jpeg = Assert<Equal<Accepts<"image/jpeg">, false>>;
+        type OtherGroup = Assert<Equal<Accepts<"video/xyz">, false>>;
+        type Empty = Assert<Equal<Accepts<"image/">, false>>;
+        type Other = Exclude<api.ImageInput, { contentType: \`image/p\${string}\` }>;
+        type Removed = Assert<Equal<{ contentType: "image/png"; body: Blob } extends Other ? true : false, false>>;
+
+        type Invalid = \`image/*\${string}\` | \`im age/p\${string}\` | \`image//\${string}\`;
+        type Rejected = Assert<Equal<api.FileInput<Invalid>, never>>;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps the body associated with its media parameters when forwarding stored inputs", async () => {
+    const result = await pets({
+      source: doc({
+        openapi: "3.1.2",
+        paths: {
+          "/versions": {
+            post: upload("versions", {
+              "*/*;v=1": { schema: { type: "string" } },
+              "*/*;v=2": { schema: { type: "boolean" } },
+            }),
+          },
+        },
+      }),
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+        const { versions } = api.createClient().files;
+        declare const input: api.VersionsInput;
+        versions(input);
+        const v1: api.VersionsInput = { contentType: "text/plain;v=1", body: "ok" };
+        versions(v1);
+        type First = Extract<api.VersionsInput, { contentType: \`\${string};v=1\` }>;
+        const selected: First = { contentType: "text/plain;v=1", body: "ok" };
+        versions(selected);
+        const wrong = { ...v1, body: true };
+        versions(/*TS2345*/wrong/*end*/);
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
 
   it("accepts a concrete type or an inferred Blob for a single range", async () => {
     await expect(
