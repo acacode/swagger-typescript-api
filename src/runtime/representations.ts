@@ -330,11 +330,26 @@ type MediaEssence<S extends string> = Lowercase<
   TrimMedia<S extends `${infer Base};${string}` ? Base : S>
 >;
 
-type MediaRange<S extends string> = S extends "*/*"
-  ? `${string}/${string}`
-  : S extends `${infer Group}/*`
-    ? `${Group}/${string}`
-    : S;
+type TokenCharacters<
+  S extends string,
+  Seen = never,
+> = S extends `${infer First}${infer Rest}`
+  ? TokenCharacters<Rest, Seen | First>
+  : Seen;
+
+type MediaInitial =
+  TokenCharacters<"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'+-.^_`|~">;
+
+type MediaParameters<S extends string> =
+  `${S | TrimMedia<S> | ` ${TrimMedia<S>}`}${"" | `;${string}`}`;
+
+type MediaRange<S extends string> = S extends `${infer Base};${infer Params}`
+  ? `${MediaRange<TrimMedia<Base>>};${MediaParameters<Params>}`
+  : S extends "*/*"
+    ? `${string}/${MediaInitial}${string}`
+    : S extends `${infer Group}/*`
+      ? `${Group | Lowercase<Group>}/${MediaInitial}${string}`
+      : S;
 
 // A semicolon inside a quoted value is data. Stop at its closing quote,
 // consuming a quoted pair as one character.
@@ -375,11 +390,15 @@ type MediaAttributes<
     : never
   : Seen;
 
+type MediaInput<Name, Body> = Name extends string
+  ? { contentType: Name; body: Body }
+  : never;
+
 type ContentChoice<Entry extends MediaChoice> = Entry extends [
   infer Name extends string,
   infer Body,
 ]
-  ? { contentType: MediaRange<Name>; body: Body }
+  ? MediaInput<MediaRange<Name>, Body>
   : never;
 
 type MatchedContent<
@@ -392,7 +411,7 @@ type MatchedContent<
 ]
   ? MediaEssence<Name> extends MediaRange<MediaEssence<First[0]>>
     ? Attributes extends MediaAttributes<First[0]>
-      ? { contentType: Name; body: First[1] }
+      ? MediaInput<Name, First[1]>
       : MatchedContent<Name, Rest, Attributes>
     : MatchedContent<Name, Rest, Attributes>
   : never;
@@ -409,7 +428,10 @@ type ConcreteContent<
   Attributes = MediaAttributes<Name>,
 > = [Attributes] extends [never]
   ? never
-  : MediaEssence<Name> extends `${string}*${string}`
+  : MediaEssence<Name> extends
+        | `${string}*${string}`
+        | `/${string}`
+        | `${string}/${string}/${string}`
     ? never
     : MediaEssence<Name> extends `${string}/json` | `${string}+json`
       ? "charset" extends keyof Attributes

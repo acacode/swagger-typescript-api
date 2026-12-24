@@ -17,7 +17,6 @@ import type {
 } from "../ir.ts";
 import {
   mediaType,
-  validMedia,
   compareMedia,
   mediaPreference,
   mediaSpecificity,
@@ -326,40 +325,6 @@ function parameterType(
     ]);
 }
 
-function requestContentType(type: string) {
-  const mime = mediaType(type);
-
-  if (!mime.endsWith("/*") || !validMedia(mime, "range")) {
-    return literal(type);
-  }
-
-  const string = () => f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
-  const flags = ts.TokenFlags.None;
-  const head = mime === "*/*" ? "" : mime.slice(0, -1);
-  const spans = [];
-
-  if (!head) {
-    spans.push(
-      f.createTemplateLiteralTypeSpan(
-        string(),
-        f.createTemplateMiddle("/", "/", flags)
-      )
-    );
-  }
-
-  spans.push(
-    f.createTemplateLiteralTypeSpan(
-      string(),
-      f.createTemplateTail("", "", flags)
-    )
-  );
-
-  return f.createTemplateLiteralTypeNode(
-    f.createTemplateHead(head, head.replaceAll("`", "\\`"), flags),
-    spans
-  );
-}
-
 // The tuple follows the same precedence as matchMedia. A stable sort keeps
 // document order when two declarations have the same specificity.
 function requestChoices(
@@ -458,10 +423,7 @@ function requestType(
 
     const [single] = variants;
 
-    const infer =
-      variants.length === 1 &&
-      single !== undefined &&
-      mediaType(single.type).endsWith("/*");
+    const infer = variants.length === 1 && single !== undefined && ranged;
 
     if (variants.length > 1 || infer) {
       return (inline) => {
@@ -469,7 +431,7 @@ function requestType(
           ? [requestChoices(inline, variants, body.description)]
           : variants.map((v) =>
               object(
-                prop("contentType", true, requestContentType(v.type)),
+                prop("contentType", true, literal(v.type)),
                 describe(prop("body", true, v.build(inline)), body.description)
               )
             );
@@ -806,10 +768,7 @@ export function compileOperation(
 ) {
   const choices = op.body?.content ?? [];
 
-  const ranged =
-    compiler.client &&
-    choices.length > 1 &&
-    choices.some(({ type }) => mediaSpecificity(type) < 2);
+  const ranged = choices.some(({ type }) => mediaSpecificity(type) < 2);
 
   const inferred: string[] = [];
   const input = requestType(compiler, op, hint, ranged, inferred);

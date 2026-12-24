@@ -252,10 +252,11 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
 
   const simplified = schema.simplify(declarations);
   const types = await Promise.all(simplified.map(print));
+  const used = usedContractTypes(simplified);
 
   if (!options.client) {
     if (groups.length) {
-      contracts.push(runtime.cases);
+      contracts.push(runtime.standalone(used));
     }
 
     contracts.push(...types);
@@ -263,8 +264,6 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
 
     return { files, names };
   }
-
-  const used = usedContractTypes(simplified);
 
   if (groups.length) {
     contracts.push(`import type { ${used.join(", ")} } from "./runtime.ts";`);
