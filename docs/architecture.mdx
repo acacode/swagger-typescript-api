@@ -20,7 +20,7 @@ flowchart TD
         source["Swagger or OpenAPI"] -->|load| refs["Reference graph"]
         refs -->|normalise| model["ApiModel"]
         model -->|transformOperation| emitter["emit"]
-        emitter -.->|checkText| warnings["INPUT_TEXT, INPUT_XML<br/>Unsupported null,<br/>object or array"]
+        emitter -.->|checkText| warnings["INPUT_TEXT, INPUT_XML,<br/>INPUT_BINARY<br/>Unsupported null,<br/>object or array"]
         emitter -->|Fetch client| client["index.ts, contracts.ts,<br/>runtime.ts, group files"]
         emitter -->|--no-client| standalone["index.ts<br/>Standalone contracts"]
         client --> format["Check and format files"]
@@ -114,13 +114,15 @@ For each JSON kind, `src/dialects/predicate.ts` asks whether the schema accepts 
 
 Required styled parameters share the object analysis for one compilation. Each cache key includes the active dynamic reference scope. If a circular reference leaves a result open, the compiler revisits dependent checks when more information becomes available. An unresolved cycle stays undecided.
 
-The emitter and Fetch runtime share the encoding decisions in `src/runtime/representations.ts`. The operation type applies the selected encoding to the schema type at each use. A required query list expanded with the `form` style needs at least one item. A JSON parameter can carry an empty list if the schema allows it. Named form inputs apply the [encoding of each field](/requests#send-a-body) to distinguish one JSON value from repeated values. Standalone contracts keep the original schema types.
+The emitter and Fetch runtime share the encoding decisions in `src/runtime/representations.ts`. The operation type applies the selected encoding to the schema type at each use. A required query list expanded with the `form` style needs at least one item. A JSON parameter can carry an empty list if the schema allows it.
+
+Named form inputs apply the [encoding of each field](/requests#send-a-body) to distinguish one JSON value from repeated values. For [ordered multipart messages](/requests#send-ordered-parts), `MultipartItems` requires a first part at each position that contains a nested message. Standalone contracts keep the original array bounds.
 
 When `parameterObject` finds that a required styled parameter may accept an object, the emitter reserves a name such as `Supplied0` or `Supplied1`. The generated method and its input type share these type parameters. This lets `StyledParameter` check each dictionary independently and reject an empty literal at the call site.
 
 For closed objects, `StyledParameter` checks the inferred argument keys against each alternative. In `allOf`, `parameterObject` takes the intersection of the keys allowed by the closed schemas. For example, if one allows only `x` and `y` and another allows only `y` and `z`, the argument can contain only `y`. The runtime checks the actual fields before authorisation.
 
-For text parameters and bodies, `checkText` distinguishes an unsupported `null` from an object or array. For example, a nullable string used as an XML body produces an [`INPUT_XML` warning](/troubleshooting#the-cli-reports-a-warning-or-error). The generated `TextValue` type excludes `null`. A JSON body using the same schema can still carry `null`.
+For text parameters, text bodies and binary uploads, `checkText` distinguishes an unsupported `null` from an object or array. For example, a nullable string used as an XML body produces an [`INPUT_XML` warning](/troubleshooting#the-cli-reports-a-warning-or-error). The generated `TextValue` type excludes `null`. A JSON body using the same schema can still carry `null`.
 
 For overlapping request media types, `src/runtime/media.ts` supplies the same preference order to the generated type and to Fetch. The compiler orders alternatives once and the generated method infers the concrete content type. The runtime matches the actual header, including parameters. The media conformance tests apply the same examples to both paths.
 
