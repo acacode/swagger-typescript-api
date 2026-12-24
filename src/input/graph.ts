@@ -293,12 +293,13 @@ export const load = async (
         );
       }
 
-      return target;
+      return schemaNode(target);
     },
   };
 
   const {
     schemaNode,
+    projectReference,
     indexSchemaPositions,
     documentScope,
     scopeId,
@@ -445,6 +446,7 @@ export const load = async (
         trackDynamic(ref);
       } else if (!mapping && kind === section) {
         aliases.set(position.node.id, target);
+        projectReference(position, ref);
       }
     }
   }

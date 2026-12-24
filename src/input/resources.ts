@@ -3,7 +3,7 @@ import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { isScalar, parseDocument, visit, YAMLParseError } from "yaml";
+import { CST, isScalar, parseDocument, Parser, visit } from "yaml";
 import * as z from "zod";
 
 import type { Source, SourceAccess, SourceLocation } from "../api/contracts.ts";
@@ -103,15 +103,63 @@ async function entryResource(source: Source) {
   }
 }
 
-function yamlValue(
+// Some producers align continuations with the key. A line starting with "- "
+// can then hide later quoted scalars in the parsed document but not in the CST.
+function joinYamlContinuations(text: string) {
+  const parts: string[] = [];
+  let offset = 0;
+
+  function join(node: CST.Token | null | undefined) {
+    if (
+      node?.type !== "double-quoted-scalar" ||
+      node.offset < offset ||
+      !node.source.endsWith("\\")
+    ) {
+      return;
+    }
+
+    const token = /\\(?:\r?\n[ \t]*|.)|"/gsu;
+    token.lastIndex = node.offset + 1;
+
+    for (const match of text.matchAll(token)) {
+      if (match[0] === '"') {
+        break;
+      }
+
+      if (match[0].includes("\n")) {
+        parts.push(text.slice(offset, match.index));
+        offset = match.index + match[0].length;
+      }
+    }
+  }
+
+  for (const document of new Parser().parse(text)) {
+    if (document.type === "document") {
+      CST.visit(document, ({ key, value }) => {
+        join(key);
+        join(value);
+      });
+    }
+  }
+
+  return parts.join("") + text.slice(offset);
+}
+
+function parseYaml(
   text: string,
   location: SourceLocation,
   exact: boolean
 ): JsonValue {
-  const document = parseDocument(text, {
-    logLevel: "error",
-    intAsBigInt: exact,
-  });
+  const options = { logLevel: "error", intAsBigInt: exact } as const;
+  let document = parseDocument(text, options);
+
+  if (document.errors[0]?.code === "MISSING_CHAR") {
+    const joined = joinYamlContinuations(text);
+
+    if (joined !== text) {
+      document = parseDocument(joined, options);
+    }
+  }
 
   if (document.errors[0]) {
     throw document.errors[0];
@@ -134,31 +182,6 @@ function yamlValue(
   );
 }
 
-const parseYaml = (
-  text: string,
-  location: SourceLocation,
-  exact: boolean
-): JsonValue => {
-  try {
-    return yamlValue(text, location, exact);
-  } catch (error) {
-    if (error instanceof YAMLParseError && error.code === "MISSING_CHAR") {
-      const [offset] = error.pos;
-
-      // Some producers align a quoted continuation with its key. Only join an
-      // explicitly escaped newline at the parser's reported offset.
-      if (text[offset - 1] === "\\" && text[offset] === "\n") {
-        const joined =
-          text.slice(0, offset - 1) + text.slice(offset + 1).trimStart();
-
-        return yamlValue(joined, location, exact);
-      }
-    }
-
-    throw error;
-  }
-};
-
 function parseResource(text: string, location: SourceLocation): JsonValue {
   const exact = /\d{16}|\d\.?[Ee]\+?\d/u.test(text);
 
@@ -169,7 +192,11 @@ function parseResource(text: string, location: SourceLocation): JsonValue {
       );
     } catch (error) {
       if (error instanceof SyntaxError) {
-        return parseYaml(text, location, exact);
+        // Fourteen hex digits can exceed 53 bits. YAML 1.1 also allows digit separators.
+        const yamlExact =
+          exact || /0x[\dA-Fa-f]{14}|%YAML[ \t]+1\.1/u.test(text);
+
+        return parseYaml(text, location, yamlExact);
       }
 
       throw error;
