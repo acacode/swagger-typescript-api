@@ -256,6 +256,25 @@ components:
     ).resolves.toStrictEqual([]);
   });
 
+  it("keeps hexadecimal YAML defaults exact in JSDoc", async () => {
+    const path = join(await temporaryDirectory(), "id.yaml");
+    await writeFile(
+      path,
+      `openapi: 3.1.0
+components:
+  schemas:
+    Id: { type: integer, format: int64, default: 0x20000000000001 }`
+    );
+
+    const code = contents(
+      await pets({ source: { kind: "file", path }, client: false })
+    );
+
+    expect(jsDoc(code, /^export type Id\b/u)).toBe(
+      "@format int64 @default 9007199254740993"
+    );
+  });
+
   it("preserves the digits of integers inside JSON examples and defaults", async () => {
     const path = join(await temporaryDirectory(), "ids.json");
     await writeFile(
