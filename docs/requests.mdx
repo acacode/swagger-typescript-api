@@ -16,9 +16,13 @@ const reply = await client.pets.getPet(input, {
 });
 ```
 
-Set `baseUrl` to an absolute HTTP(S) URL to override the server. Otherwise, the client checks the operation, path, then document for the first applicable OpenAPI server. If the document omits `servers` or sets it to `[]`, the default is `/`. For a remote specification at `https://api.example.com/spec/openapi.json`, that means `https://api.example.com/`. For local documents with relative or missing server URLs, supply `baseUrl`.
+Set `baseUrl` to an absolute HTTP(S) URL to override the server. Otherwise, the client checks the operation, path, then document for the first declaration of `servers`. Omit `servers` to inherit the parent list. The client treats `servers: []` at any level as a reset to `/`.
 
-For Swagger 2.0, the client uses `host`, `schemes`, and `basePath`. Without `host`, the generated path already includes `basePath`. Omit that prefix from `baseUrl`.
+If no level declares a server, the default is also `/`. For a remote specification at `https://api.example.com/spec/openapi.json`, that means `https://api.example.com/`. For local documents with relative or missing server URLs, supply `baseUrl`.
+
+For Swagger 2.0, the client uses the first HTTP or HTTPS entry in `schemes`. An operation's list overrides the document's list. If the list contains only `ws` or `wss`, the generator reports [`INPUT_SERVER`](/troubleshooting#the-cli-reports-a-warning-or-error) and leaves the operation without a default server. Supply `baseUrl` if an HTTP endpoint is available.
+
+With `host`, include any required path prefix in a `baseUrl` override. Without `host`, the generated path already includes `basePath`. Omit that prefix from `baseUrl`.
 
 ## Use additional HTTP methods
 
@@ -109,7 +113,9 @@ For a media range such as `image/*`, supply a concrete `contentType` such as `"i
 
 Include the parameters declared on the range. For example, `image/*;v=1` accepts `"image/png;v=1"` and rejects `"image/png"` even when the request declares only one range.
 
-When a request declares multiple media types including a wildcard, the method infers the matching body type from a literal `contentType`. An exact declaration takes precedence over a group range such as `application/*`, then `*/*`. For example, if `importPets` declares `application/json` as an integer and `application/*` as a string, pass a number for JSON. Use `ImportPetsInput<"application/json">` to check an input before calling the method. The default `ImportPetsInput` covers the entire range. A value widened to a range can lose the distinction between declarations. The runtime checks the concrete header and body before sending.
+When a request declares multiple media types including a wildcard, the method infers the matching body type from a literal `contentType`. An exact declaration takes precedence over a group range such as `application/*`, then `*/*`. For example, if `importPets` declares `application/json` as an integer and `application/*` as a string, pass a number for JSON.
+
+Pass a literal to the method or use `ImportPetsInput<"application/json">` to check both media type tokens and the body at compile time. For example, `"image/a/b"` and `"im age/png"` are invalid even for `*/*`. The default `ImportPetsInput` covers the entire range, so it cannot check every character or distinguish every matching declaration. The runtime checks the concrete header and body before sending.
 
 For `application/x-www-form-urlencoded`, each key in `encoding` must name a property in the form schema. The result of `encoding.ids: { style: form, explode: false }` depends on the OpenAPI version.
 
@@ -154,6 +160,12 @@ For `text/event-stream`, supply an array of events with string `data` and option
 For a raw upload such as `image/png`, pass a `Blob` as the body. A media range without a schema accepts a `Blob` of already encoded bytes. Use `new Blob()` for an empty file. Raw bytes have no representation for `null`, even when the schema allows it.
 
 In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data) and 3.2, the client expects a `Blob` for `image/png` even if you omit the schema or use `schema: {}`. In OpenAPI 3.0, use `type: string` with `format: binary`. For raw binary data, `maxLength` limits the number of bytes per file. The client checks each file before authorisation.
+
+For `application/octet-stream` in OpenAPI 3.1 and 3.2, a plain `type: string` accepts UTF-8 text. Add `contentEncoding: binary` to send a `Blob` byte for byte. A JSON request that reuses the same string schema still takes a string.
+
+Use `maxLength` to limit the byte count. The compiler reports `INPUT_SCHEMA` if a binary upload would require a text check such as `const`, `enum`, `pattern` or `minLength`.
+
+The client cannot serialise an object, array or `null` as raw bytes. The compiler reports [`INPUT_BINARY`](/troubleshooting#the-cli-reports-a-warning-or-error) and excludes these values from the request type. If no value remains, the body type is `never`. Use a JSON media type to send structured values.
 
 Pass a plain object for named `multipart/form-data` fields or an [array for ordered parts](#send-ordered-parts). Use `File` to supply a filename or `Blob` for raw bytes. Fetch sets the boundary for a named form. The client preserves other media type parameters and rejects a caller-supplied boundary. A prebuilt `FormData` cannot preserve the original types for validation.
 
@@ -250,9 +262,13 @@ Set `multipart/mixed: { $ref: "#/components/mediaTypes/Gallery" }` under the ope
 await client.files.upload({ body: [{ title: "Cover" }, front, back] });
 ```
 
-`prefixEncoding` sets the encoding at each listed position. `itemEncoding` applies to the rest. Extra prefix entries have no effect on shorter arrays. Use `minItems` to require a part. For ordered `multipart/form-data`, each item must be an object with one declared property, which supplies the field name. Declare this media type explicitly. A range such as `multipart/*` cannot supply names for ordered parts.
+An ordered multipart body must contain at least one part. If the body is optional, omit it to send no parts. For a variable number of files, use a non-empty tuple such as `[Blob, ...Blob[]]` so TypeScript can check the first part.
 
-To nest a message, set the part's `contentType` to a concrete multipart type. Put `encoding` for named fields or `prefixEncoding` and `itemEncoding` for ordered parts inside that same entry. The client creates a separate boundary for each message and allows eight levels of nesting. A shared item schema that needs different binary fields at different positions must be split into separate `prefixItems`.
+`prefixEncoding` sets the encoding at each listed position. `itemEncoding` applies to the rest. Extra prefix entries have no effect on shorter arrays. Use `minItems` to require more than one part. For ordered `multipart/form-data`, each item must be an object with one declared property, which supplies the field name. Declare this media type explicitly. A range such as `multipart/*` cannot supply names for ordered parts.
+
+To nest a message, set the part's `contentType` to a concrete multipart type. Put `encoding` for named fields or `prefixEncoding` and `itemEncoding` for ordered parts inside that same entry. Each nested ordered message needs at least one part. A JSON part can contain an empty array if its schema allows one.
+
+The client creates a separate boundary for each message and allows eight levels of nesting. A shared item schema that needs different binary fields at different positions must be split into separate `prefixItems`.
 
 For parts outside form data, required `Content-*` headers need a fixed printable ASCII string, for example `schema: { const: "<cover>" }` for `Content-ID`. The client sets `Content-Type` from the encoding. Send between one and 100,000 parts. The entire ordered upload must fit within 16 MiB including framing.
 
