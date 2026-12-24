@@ -9,10 +9,12 @@ import { isNumber, isRecord, isString, list } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import {
+  branchGroups,
+  conjuncts,
   containerHint,
-  usesInt64,
   literalChildren,
   literalLayers,
+  matchingBranches,
 } from "./composition.ts";
 import { scalarPredicate } from "./constraints.ts";
 import type { TranslationContext } from "./containers.ts";
@@ -21,7 +23,7 @@ import {
   constraintTarget,
   schemaAliasCycle,
 } from "./limits.ts";
-import { int64Type } from "./numbers.ts";
+import { int64Type, integerDeclaration, unsafeInteger } from "./numbers.ts";
 import type { Member, LiteralInt64 } from "./types.ts";
 import { getString } from "./types.ts";
 
@@ -189,9 +191,8 @@ interface LiteralResult<T> {
 // Both traversals stay on the same instance. A back edge would disappear
 // from alias analysis if we replaced the entire schema with its literals.
 function foldLiterals<T>(
-  root: NodeRef,
   expand: (node: NodeRef, visit: (child: NodeRef) => T) => T
-): T {
+) {
   const active = new Set<string>();
   const complete = new Map<string, LiteralResult<T>>();
 
@@ -225,7 +226,7 @@ function foldLiterals<T>(
     return result;
   }
 
-  return visit(root, 0).value;
+  return (root: NodeRef) => visit(root, 0).value;
 }
 
 // Find a finite upper bound first. A single bounded branch suffices for an
@@ -303,13 +304,24 @@ function candidates(
   return undefined;
 }
 
-function localPredicate(graph: Graph, schema: Raw): Predicate<JsonValue> {
+function localPredicate(
+  graph: Graph,
+  node: NodeRef,
+  schema: Raw
+): Predicate<JsonValue> {
   const types = typesOf(schema);
-  const check = scalarPredicate(schema);
+  const check = scalarPredicate(graph, node, schema);
   const nullable = legacyNullable(graph, schema);
   const values = schema["enum"];
   const allowed = Array.isArray(values) ? new Set(values) : undefined;
   const constant = schema["const"];
+
+  if (
+    (unsafeInteger(constant) || list(values).some(unsafeInteger)) &&
+    int64Type(conjuncts(graph, node))
+  ) {
+    throw impreciseLiteral(node);
+  }
 
   return (value) => {
     if (nullable && value === null) {
@@ -328,12 +340,12 @@ function localPredicate(graph: Graph, schema: Raw): Predicate<JsonValue> {
   };
 }
 
-function predicate(graph: Graph, root: NodeRef) {
-  return foldLiterals<Predicate<JsonValue>>(root, (node, visit) => {
+function predicates(graph: Graph) {
+  return foldLiterals<Predicate<JsonValue>>((node, visit) => {
     const check = schemaPredicate(
       graph,
       node,
-      (schema) => localPredicate(graph, schema),
+      (schema) => localPredicate(graph, node, schema),
       (child) => visit(constraintTarget(graph, child))
     );
 
@@ -353,14 +365,61 @@ function predicate(graph: Graph, root: NodeRef) {
   });
 }
 
+const impreciseLiteral = (node: NodeRef) =>
+  new GenerationError(
+    "INPUT_SCHEMA",
+    "An int64 constant or enum member is outside the safe integer range.",
+    node.location
+  );
+
 function checkInt64(node: NodeRef, value: number) {
   if (!Number.isSafeInteger(value)) {
-    throw new GenerationError(
-      "INPUT_SCHEMA",
-      "An int64 constant or enum member cannot be represented exactly as a JavaScript number.",
-      node.location
-    );
+    throw impreciseLiteral(node);
   }
+}
+
+function integerConstraints(graph: Graph, node: NodeRef) {
+  const layers = [...conjuncts(graph, node)];
+
+  return {
+    base: integerDeclaration(layers),
+    groups: [...branchGroups(graph, layers)],
+  };
+}
+
+function literalInt64(
+  graph: Graph,
+  root: NodeRef,
+  cache: Map<string, ReturnType<typeof integerConstraints>>,
+  matches: (node: NodeRef) => boolean | null
+) {
+  const declaration = foldLiterals<ReturnType<typeof integerDeclaration>>(
+    (node, visit) => {
+      let constraints = cache.get(node.id);
+
+      if (!constraints) {
+        constraints = integerConstraints(graph, node);
+        cache.set(node.id, constraints);
+      }
+
+      const result = { ...constraints.base };
+
+      for (const group of matchingBranches(constraints.groups, matches)) {
+        const options = group.map((branch) =>
+          visit(constraintTarget(graph, branch))
+        );
+
+        result.integer ||= options.every((option) => option.integer);
+        result.format ||= options.every((option) => option.format);
+      }
+
+      return result;
+    }
+  );
+
+  const { integer, format } = declaration(root);
+
+  return integer && format;
 }
 
 export const finite = (
@@ -368,9 +427,11 @@ export const finite = (
   node: NodeRef,
   int64 = false
 ): Member[] | undefined => {
-  const members = foldLiterals<Member[] | undefined>(node, (current, visit) =>
+  const candidatesFor = foldLiterals<Member[] | undefined>((current, visit) =>
     candidates(graph, current, visit)
   );
+
+  const members = candidatesFor(node);
 
   // Composite literals need the full object or array validator, including nested constraints.
   if (!members || members.some(composite)) {
@@ -385,14 +446,26 @@ export const finite = (
     members.push(memberOf(null));
   }
 
-  const accepts = predicate(graph, node);
+  const predicate = predicates(graph);
+  const accepts = predicate(node);
+  const cache = new Map<string, ReturnType<typeof integerConstraints>>();
+  const allowed: Member[] = [];
 
-  const allowed = members.filter(({ value }) => accepts(value) !== false);
+  for (const member of members) {
+    const { value } = member;
 
-  if (int64 || usesInt64(graph, node)) {
-    for (const member of allowed) {
-      if (isNumber(member.value)) {
-        checkInt64(node, member.value);
+    if (accepts(value) === false) {
+      continue;
+    }
+
+    allowed.push(member);
+
+    if (isNumber(value) && Number.isInteger(value)) {
+      const matches = (branch: NodeRef) =>
+        predicate(constraintTarget(graph, branch))(value);
+
+      if (int64 || literalInt64(graph, node, cache, matches)) {
+        checkInt64(node, value);
         member.int64 = true;
       }
     }
@@ -419,7 +492,7 @@ export function projectLiteral(
       if (
         !exact &&
         !literalLayers(graph, possible, "declarations").some(
-          ({ node: option }) => usesInt64(graph, option)
+          ({ node: option }) => int64Type(conjuncts(graph, option))
         )
       ) {
         return undefined;

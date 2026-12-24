@@ -1,12 +1,12 @@
 import { schemaLayers } from "../dialects/positions.ts";
 import { integerDigits, isNumber, strings } from "../input/values.ts";
-import type { Graph, NodeRef, Raw } from "../ir.ts";
+import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import { constraintTarget } from "./limits.ts";
 import type { NumberRule } from "./types.ts";
 
 // A reference may supply the format while a sibling supplies the type.
-export function int64Type(layers: Iterable<{ schema: Raw }>) {
+export function integerDeclaration(layers: Iterable<{ schema: Raw }>) {
   let integer = false;
   let format = false;
 
@@ -16,11 +16,17 @@ export function int64Type(layers: Iterable<{ schema: Raw }>) {
     format ||= schema["format"] === "int64";
 
     if (integer && format) {
-      return true;
+      break;
     }
   }
 
-  return false;
+  return { integer, format };
+}
+
+export function int64Type(layers: Iterable<{ schema: Raw }>) {
+  const { integer, format } = integerDeclaration(layers);
+
+  return integer && format;
 }
 
 export function numericChecks(schema: Raw): NumberRule[] {
@@ -44,10 +50,11 @@ export function numericChecks(schema: Raw): NumberRule[] {
   return checks;
 }
 
+export const unsafeInteger = (value: JsonValue | undefined) =>
+  Number.isInteger(value) && !Number.isSafeInteger(value);
+
 export const imprecise = ({ value, exact }: NumberRule) =>
-  exact === undefined &&
-  Number.isInteger(value) &&
-  !Number.isSafeInteger(value);
+  exact === undefined && unsafeInteger(value);
 
 function impreciseBound(node: NodeRef) {
   return new GenerationError(

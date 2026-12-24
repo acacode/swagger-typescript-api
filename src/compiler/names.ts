@@ -4,6 +4,7 @@ import { proposeName } from "../api/plugins.ts";
 import { isString } from "../input/values.ts";
 import type { Direction, Options, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
+import { scalarText } from "../runtime/validation.ts";
 import { checkSchemaDepth, schemaAliasCycle } from "./limits.ts";
 import type {
   TypeDeclaration,
@@ -34,7 +35,7 @@ export const modelName = (value: string, prefix = "Type"): string => {
 };
 
 export const enumKey = (member: EnumMember): string => {
-  const raw = member.label || String(member.value).trim();
+  const raw = member.label || scalarText(member.value).trim();
 
   if (uppercaseEnumKey.test(raw)) {
     return raw;

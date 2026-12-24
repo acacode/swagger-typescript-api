@@ -1,6 +1,6 @@
 import { isNumber, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, Media, NodeRef } from "../ir.ts";
-import { jsonDecimalRatio } from "../runtime/validation.ts";
+import { jsonDecimalRatio, scalarText } from "../runtime/validation.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, sortedEntries } from "./names.ts";
 import type {
@@ -87,11 +87,9 @@ function constant(
     return `integerLiteral(${value})`;
   }
 
-  const literal = `z.literal(${JSON.stringify(value)})`;
-
   return isNumber(value)
-    ? `z.pipe(z.transform(JsonNumber.number), ${literal})`
-    : literal;
+    ? `z.pipe(z.transform(JsonNumber.number), z.literal(${scalarText(value)}))`
+    : `z.literal(${JSON.stringify(value)})`;
 }
 
 // An integer is a multiple of a fraction iff it is a multiple of the
@@ -584,9 +582,20 @@ function enumValidator(
   name: string,
   int64: Int64Validator
 ) {
-  const validator = model.members.some((member) => member.int64 === true)
-    ? int64(`z.literal(Object.values(${name}))`)
-    : `z.pipe(z.transform(JsonNumber.number), z.enum(${name}))`;
+  let validator = `z.pipe(z.transform(JsonNumber.number), z.enum(${name}))`;
+
+  if (model.members.some((member) => member.int64 === true)) {
+    const values = `z.literal(Object.values(${name}))`;
+    const exact = int64(values);
+
+    const ordinary = model.members.some(
+      (member) => isNumber(member.value) && member.int64 !== true
+    );
+
+    validator = ordinary
+      ? `z.union([${exact}, z.pipe(z.transform(JsonNumber.number), ${values})])`
+      : exact;
+  }
 
   return model.nullable ? `z.nullable(${validator})` : validator;
 }
