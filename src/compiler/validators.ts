@@ -292,7 +292,14 @@ function scalarChecks(
   return `${emit(type)}.check(${rules})`;
 }
 
-function selectedBranch(branch: TypeExpr) {
+function selectedBranch(
+  branch: TypeExpr | undefined,
+  reference: ValidatorContext["reference"]
+) {
+  if (branch === undefined) {
+    return "undefined";
+  }
+
   let current = branch;
 
   while (
@@ -304,7 +311,7 @@ function selectedBranch(branch: TypeExpr) {
     const { condition, consequent, alternative } = current.constraint;
 
     if (condition === "unknown") {
-      current = consequent;
+      current = consequent ?? "unknown";
     } else if (condition === "never") {
       current = alternative;
     } else {
@@ -312,7 +319,7 @@ function selectedBranch(branch: TypeExpr) {
     }
   }
 
-  return current;
+  return reference(current);
 }
 
 function negated(expr: TypeExpr) {
@@ -385,7 +392,7 @@ function checked(
   }
 
   if (constraint.kind === "if") {
-    return `conditionalSchema(${reference(constraint.condition)}, ${reference(selectedBranch(constraint.consequent))}, ${reference(selectedBranch(constraint.alternative))})`;
+    return `conditionalSchema(${reference(constraint.condition)}, ${selectedBranch(constraint.consequent, reference)}, ${selectedBranch(constraint.alternative, reference)})`;
   }
 
   if (constraint.kind === "formBranch") {

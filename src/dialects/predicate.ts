@@ -27,11 +27,22 @@ export const valueMatches = (value: JsonValue, type: string) =>
     ? Number.isInteger(value)
     : z.util.getParsedType(value) === type;
 
+function legacyReference<T>(
+  graph: Graph,
+  schema: Raw,
+  target: Predicate<T>
+): Predicate<T> {
+  return legacyNullable(graph, schema)
+    ? (value) => value === null || target(value)
+    : target;
+}
+
 export function schemaPredicate<T extends JsonValue | undefined>(
   graph: Graph,
   node: NodeRef,
   local: (schema: Raw) => Predicate<T>,
-  visit: (child: NodeRef) => Predicate<T>
+  visit: (child: NodeRef) => Predicate<T>,
+  test = visit
 ): Predicate<T> {
   const schema = node.value;
 
@@ -46,7 +57,7 @@ export function schemaPredicate<T extends JsonValue | undefined>(
     const inherited = visit(graph.resolve(node, ref));
 
     if (!graph.dialect.jsonSchema2020) {
-      return inherited;
+      return legacyReference(graph, schema, inherited);
     }
 
     checks.push(inherited);
@@ -91,7 +102,7 @@ export function schemaPredicate<T extends JsonValue | undefined>(
       checks.push(visit(graph.child(node, selected)));
     }
   } else if (guard !== undefined) {
-    const condition = visit(graph.child(node, "if"));
+    const condition = test(graph.child(node, "if"));
     const then = visit(graph.child(node, "then"));
     const otherwise = visit(graph.child(node, "else"));
 
@@ -114,7 +125,7 @@ export function schemaPredicate<T extends JsonValue | undefined>(
   }
 
   if (schema["not"] !== undefined) {
-    const excluded = visit(graph.child(node, "not"));
+    const excluded = test(graph.child(node, "not"));
     checks.push((value) => {
       const result = excluded(value);
 
@@ -150,7 +161,8 @@ export function evaluateSchema(
   graph: Graph,
   root: NodeRef,
   local: (schema: Raw, node: NodeRef) => Verdict,
-  results = new Map<string, Verdict>()
+  results = new Map<string, Verdict>(),
+  test?: Predicate<NodeRef>
 ) {
   const known = results.get(root.id);
 
@@ -186,7 +198,8 @@ export function evaluateSchema(
 
           return null;
         };
-      }
+      },
+      test && ((child) => () => test(child))
     );
   }
 

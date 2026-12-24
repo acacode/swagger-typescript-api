@@ -1,6 +1,10 @@
 import * as z from "zod/mini";
 
-import { follow } from "../dialects/content.ts";
+import {
+  binaryTextConstraints,
+  binaryUpload,
+  follow,
+} from "../dialects/content.ts";
 import {
   encoded,
   invalidMultipart as invalid,
@@ -84,7 +88,18 @@ function formWire(projected: Set<string>): FormWire {
   };
 }
 
-export type Wire = FormWire | "raw" | "file" | "json" | "binary" | "opaque";
+export type Wire =
+  | FormWire
+  | "raw"
+  | "file"
+  | "json"
+  | "binary"
+  | "mixed"
+  | "predicate"
+  | "opaque";
+
+export const mixedWire = (wire: Wire) =>
+  wire === "mixed" || wire === "predicate";
 
 export function wireKey(wire: Wire) {
   return isString(wire) ? wire : wire.kind + wire.key;
@@ -96,7 +111,12 @@ export function filePart(wire: Wire, node: NodeRef) {
     : undefined;
 }
 
-export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
+export function childWire(
+  graph: Graph,
+  wire: Wire,
+  parent: NodeRef,
+  child: NodeRef
+): Wire {
   if (wire === "json") {
     return wire;
   }
@@ -110,11 +130,19 @@ export function childWire(wire: Wire, parent: NodeRef, child: NodeRef): Wire {
   }
 
   const path = child.location.pointer.slice(parent.location.pointer.length);
+  const file = wire === "binary" || wire === "file" || mixedWire(wire);
 
-  if (
-    (wire === "binary" || wire === "file") &&
-    (path.startsWith("/prefixItems/") || path === "/items")
-  ) {
+  if (wire === "mixed") {
+    if (path === "/if" || path === "/not") {
+      return "predicate";
+    }
+
+    if (/^\/(?:anyOf|oneOf|then|else)\b/u.test(path)) {
+      return binaryUpload(graph, child);
+    }
+  }
+
+  if (file && (path.startsWith("/prefixItems/") || path === "/items")) {
     return "json";
   }
 
@@ -270,9 +298,7 @@ function requiresBinary(
 }
 
 function* assertionLayers(graph: Graph, roots: NodeRef[], scalar = false) {
-  const assertions = scalar
-    ? ["enum", "const", "pattern", "minLength"]
-    : ["enum", "const"];
+  const assertions = scalar ? binaryTextConstraints : ["enum", "const"];
 
   const pending: { root: NodeRef; guard?: string }[] = roots.map((root) => ({
     root,

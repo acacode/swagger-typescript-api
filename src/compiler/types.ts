@@ -76,7 +76,7 @@ export type Constraint =
   | {
       kind: "if";
       condition: TypeExpr;
-      consequent: TypeExpr;
+      consequent?: TypeExpr;
       alternative: TypeExpr;
     }
   | { kind: "unevaluatedProperties"; schema: TypeExpr; id?: string };
@@ -411,7 +411,7 @@ function checkedReferences(
   if (constraint.kind === "if") {
     return [
       constraint.condition,
-      constraint.consequent,
+      constraint.consequent ?? "unknown",
       constraint.alternative,
     ];
   }

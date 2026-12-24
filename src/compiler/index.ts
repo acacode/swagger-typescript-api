@@ -1,4 +1,5 @@
 import { binaryProjection } from "../dialects/content.ts";
+import { fields } from "../dialects/positions.ts";
 import type {
   ApiModel,
   Direction,
@@ -18,7 +19,7 @@ import { urlFormReplies } from "./form-fields.ts";
 import { compilerGraph } from "./limits.ts";
 import type { Wire } from "./multipart.ts";
 import { allocate, bindTypes } from "./names.ts";
-import { TypeTranslator } from "./translate.ts";
+import { allowsPlainText, TypeTranslator } from "./translate.ts";
 import { references } from "./types.ts";
 import type { Enumeration, TypeExpr, TypeUse } from "./types.ts";
 import { emitValidators } from "./validators.ts";
@@ -44,7 +45,7 @@ export interface SchemaCollector {
     direction: Direction,
     hint: string,
     media?: Media
-  ) => TypeUse;
+  ) => TypeUse & { excludeString: boolean };
 }
 
 export function collectSchemas<T>(
@@ -114,7 +115,14 @@ export function collectSchemas<T>(
         collectImports(expr);
       }
 
-      return { expr, direction, node };
+      // An untyped alternative can widen the input back to unknown.
+      const excludeString =
+        options.client &&
+        wire === "mixed" &&
+        fields(node)["type"] === undefined &&
+        !allowsPlainText(graph, node);
+
+      return { expr, direction, node, excludeString };
     },
   });
 

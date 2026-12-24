@@ -24,6 +24,7 @@ export const contractTypes = [
   "TextValue",
   "FormQuery",
   "FormFields",
+  "MultipartItems",
   "StyledParameter",
   "RequestContent",
 ];

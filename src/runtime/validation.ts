@@ -1311,7 +1311,7 @@ export function integerLiteral(value: number) {
 /** @public */
 export function conditionalSchema(
   condition: z.ZodMiniType,
-  then: z.ZodMiniType,
+  then: z.ZodMiniType | undefined,
   otherwise: z.ZodMiniType
 ) {
   return z.transform((value, context) => {
@@ -1321,6 +1321,10 @@ export function conditionalSchema(
 
     if (!match.success) {
       return parseValue(otherwise, value, context);
+    }
+
+    if (then === undefined) {
+      return mergeEvaluations(value, [match.data]);
     }
 
     const consequent = parseValue(then, value, context);
@@ -1524,6 +1528,12 @@ function mergeAlternatives(
   choices: z.ZodMiniType,
   union: z.ZodMiniType
 ) {
+  const plain = projections.find(isNumber);
+
+  if (plain !== undefined && Number.isSafeInteger(plain)) {
+    return plain;
+  }
+
   const conflicts = integerConflicts();
   const merged = mergeData(value, projections, conflicts);
 
@@ -1582,8 +1592,11 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
 
     const probe = projectionProbe(value);
 
+    const exact =
+      isBigInt(match.data) && !Number.isSafeInteger(JsonNumber.number(value));
+
     if (
-      (probe?.mode !== "plan" && isBigInt(match.data)) ||
+      (probe?.mode !== "plan" && exact) ||
       !(isNumber(value) || isContainer(value))
     ) {
       return match.data;
