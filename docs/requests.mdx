@@ -115,7 +115,17 @@ Include the parameters declared on the range. For example, `image/*;v=1` accepts
 
 When a request declares multiple media types including a wildcard, the method infers the matching body type from a literal `contentType`. An exact declaration takes precedence over a group range such as `application/*`, then `*/*`. For example, if `importPets` declares `application/json` as an integer and `application/*` as a string, pass a number for JSON.
 
-Pass a literal to the method or use `ImportPetsInput<"application/json">` to check both media type tokens and the body at compile time. For example, `"image/a/b"` and `"im age/png"` are invalid even for `*/*`. The default `ImportPetsInput` covers the entire range, so it cannot check every character or distinguish every matching declaration. The runtime checks the concrete header and body before sending.
+If the request declares a wildcard, the generated input type requires a concrete media type or a union of literal types. This applies to both Fetch clients and standalone contracts. A direct call infers the type from `contentType`. To store a request, supply the type argument explicitly.
+
+```ts
+const request: ImportPetsInput<"application/json"> = {
+  contentType: "application/json",
+  body: 3,
+};
+await client.pets.importPets(request);
+```
+
+TypeScript checks both tokens and selects the body type for each choice. Even `*/*` rejects `"/png"`, `"image/a/b"` and `"im age/png"`. If you read the media type at runtime, narrow it to a supported literal before constructing the request. The client checks the header and body again before sending.
 
 For `application/x-www-form-urlencoded`, each key in `encoding` must name a property in the form schema. The result of `encoding.ids: { style: form, explode: false }` depends on the OpenAPI version.
 
