@@ -164,6 +164,26 @@ async function checkMessage(
   expect(raw).toBe(`${expected.join("")}--${outer}--\r\n`);
 }
 
+async function checkBundles(request: Request, name: string, values: string[]) {
+  const wire = await request.text();
+
+  const boundaries = [
+    ...wire.matchAll(/multipart\/mixed; boundary=(?<id>[\w-]+)/gu),
+  ];
+
+  expect(boundaries).toHaveLength(values.length);
+
+  for (const [index, value] of values.entries()) {
+    const boundary = boundaries[index]?.groups?.["id"];
+    assert.isDefined(boundary);
+    expect(wire).toContain(
+      `Content-Disposition: form-data; name="${name}"\r\n` +
+        `Content-Type: multipart/mixed; boundary=${boundary}\r\n\r\n` +
+        `--${boundary}\r\nContent-Type: text/plain\r\n\r\n${value}\r\n--${boundary}--\r\n`
+    );
+  }
+}
+
 describe("nested multipart form alternatives", () => {
   it("requires a part in each branch's nested message and allows an empty JSON sibling", async () => {
     const bundles = { type: "array", items: list };
@@ -196,8 +216,16 @@ describe("nested multipart form alternatives", () => {
       "Expected at least one multipart value for right"
     );
     expect(fetch).not.toHaveBeenCalled();
+
     await exchange({ body: [{ left: [["a"], ["b"]] }, []] });
-    expect(fetch).toHaveBeenCalledOnce();
+    await exchange({ body: [{ right: [["c"]] }, []] });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    const [left] = fetch.mock.calls[0] ?? [];
+    const [right] = fetch.mock.calls[1] ?? [];
+    assert.instanceOf(left, Request);
+    assert.instanceOf(right, Request);
+    await checkBundles(left, "left", ["a", "b"]);
+    await checkBundles(right, "right", ["c"]);
 
     await expect(
       consumerDiagnostics(
