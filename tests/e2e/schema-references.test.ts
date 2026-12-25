@@ -1,5 +1,6 @@
 import { assert, describe, expect, it } from "vitest";
 
+import type { Raw } from "../../src/ir.ts";
 import {
   compileExample,
   consumerDiagnostics,
@@ -46,6 +47,13 @@ function document(version: string) {
 function swaggerRef(name: string) {
   return { $ref: `#/definitions/${name}` };
 }
+
+const post = (schema: Raw) => ({
+  post: {
+    parameters: [{ in: "body", name: "id", required: true, schema }],
+    responses: { 204: { description: "Saved" } },
+  },
+});
 
 describe("schema reference siblings", () => {
   it("keeps Swagger x-nullable local to a reference in fields and body schemas", async () => {
@@ -131,6 +139,33 @@ describe("schema reference siblings", () => {
     );
 
     expect(stdout).toBe("");
+  });
+
+  it("warns only where a Swagger text body can be null", async () => {
+    const id = swaggerRef("Id");
+    const maybe = { ...id, "x-nullable": true };
+
+    const source = doc({
+      swagger: "2.0",
+      consumes: ["text/plain"],
+      definitions: { Id: { type: "string" }, Maybe: maybe },
+      paths: {
+        "/plain": post(id),
+        "/nullable": post(swaggerRef("Maybe")),
+        "/composed": post({ allOf: [maybe] }),
+        "/required": post({ allOf: [maybe, id] }),
+        "/optional": post({ allOf: [id], "x-nullable": true }),
+        "/free": post({}),
+      },
+    });
+
+    const result = await pets({ source });
+    const warnings = result.diagnostics.filter((d) => d.code === "INPUT_TEXT");
+    expect(warnings.map((d) => d.source?.pointer)).toStrictEqual([
+      "/paths/~1composed/post/parameters/0/schema",
+      "/paths/~1nullable/post/parameters/0/schema",
+      "/paths/~1optional/post/parameters/0/schema",
+    ]);
   });
 
   it("ignores a discriminator mapping beside a 3.0 reference", async () => {

@@ -2,7 +2,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
 import { compileExample, writeClient } from "../consumer.ts";
-import { modelSchemas } from "../schema.ts";
+import { importSchemas, modelSchemas } from "../schema.ts";
 import { doc, pets, schemaVersions } from "../support.ts";
 import { runExample } from "./process.ts";
 
@@ -53,7 +53,117 @@ async function rowClient(openapi: string, schemas: Raw) {
   });
 }
 
+describe.each(["2.0", "3.0.4"])("%s nullable integers", (version) => {
+  const swagger = version === "2.0";
+
+  const link = (name: string) =>
+    swagger ? { $ref: `#/definitions/${name}` } : ref(name);
+
+  const id = link("Id");
+
+  const sourceFor = (schemas: Raw) =>
+    doc(
+      swagger
+        ? { swagger: version, definitions: schemas }
+        : { openapi: version, components: { schemas } }
+    );
+
+  it("keeps x-nullable local to each int64 reference in allOf", async () => {
+    const code = link("Code");
+    const alias = link("Alias");
+
+    const nullableId = {
+      ...(swagger ? id : { allOf: [id] }),
+      "x-nullable": true,
+    };
+
+    const source = sourceFor({
+      Id: exact,
+      Code: { ...exact, enum: [1, 2], "x-nullable": true },
+      MaybeId: nullableId,
+      Alias: link("MaybeId"),
+      Row: {
+        allOf: [
+          record({ id: code, parent: code, viaAlias: code }),
+          record({ id, parent: nullableId, viaAlias: alias }),
+          record({ id: alias }),
+        ],
+      },
+    });
+
+    const directory = await writeClient(await pets({ source }));
+    const { RowSchema } = await importSchemas(directory);
+    assert.isDefined(RowSchema);
+    const row = { id: 1, parent: null, viaAlias: null };
+    expect(RowSchema.parse(row)).toStrictEqual({ ...row, id: 1n });
+    expect(RowSchema.safeParse({ ...row, id: null }).success).toBeFalsy();
+    expect(RowSchema.safeParse({ ...row, parent: 3 }).success).toBeFalsy();
+    await compileExample(
+      directory,
+      `
+        type Id = Assert<Equal<api.Row["id"], 1n | 2n>>;
+        type Parent = Assert<Equal<api.Row["parent"], 1n | 2n | null>>;
+        type ViaAlias = Assert<Equal<api.Row["viaAlias"], 1n | 2n | null>>;
+      `
+    );
+  });
+
+  it("keeps x-nullable on a composed int64 field", async () => {
+    const listed = { ...exact, enum: [1], "x-nullable": true };
+
+    const field = (n: Raw) => ({
+      allOf: [record({ n: listed }), record({ n })],
+    });
+
+    const source = sourceFor({
+      Id: exact,
+      NullableRow: field({ allOf: [id], "x-nullable": true }),
+      StrictRow: field(
+        swagger ? id : { ...integer, allOf: [id], nullable: true }
+      ),
+    });
+
+    const directory = await writeClient(await pets({ source }));
+
+    const { NullableRowSchema, StrictRowSchema } =
+      await importSchemas(directory);
+
+    assert.isDefined(NullableRowSchema);
+    assert.isDefined(StrictRowSchema);
+    expect(NullableRowSchema.parse({ n: null })).toStrictEqual({ n: null });
+    expect(NullableRowSchema.parse({ n: 1 })).toStrictEqual({ n: 1n });
+    expect(NullableRowSchema.safeParse({ n: 2 }).success).toBeFalsy();
+    expect(StrictRowSchema.safeParse({ n: null }).success).toBeFalsy();
+    await compileExample(
+      directory,
+      `
+        type NullableRow = Assert<Equal<api.NullableRow["n"], 1n | null>>;
+        type StrictRow = Assert<Equal<api.StrictRow["n"], 1n>>;
+      `
+    );
+  });
+});
+
 describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
+  it("reports the null alternative when an int64 overflows", async () => {
+    const { AmountSchema } = await modelSchemas(openapi, {
+      Amount: { ...exact, anyOf: [integer, { type: "null" }] },
+    });
+
+    assert.isDefined(AmountSchema);
+    expect(AmountSchema.safeParse(null).success).toBeFalsy();
+    expect(AmountSchema.safeParse(2n ** 63n).error?.issues).toMatchObject([
+      {
+        code: "invalid_union",
+        errors: [
+          [{ code: "too_big" }],
+          [{ code: "invalid_value", values: [null] }],
+        ],
+      },
+      { code: "too_big" },
+    ]);
+  });
+
   it("keeps annotations but discards conversions from if without then", async () => {
     const schemas = {
       Lone: { const: 1, if: exact },
@@ -193,9 +303,62 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
       const choice = { [keyword]: [{ format: "int64" }, { const: 2 }] };
       const typed = { ...integer, ...choice };
       const sibling = keyword === "anyOf" ? "oneOf" : "anyOf";
+      const options = (...arms: Raw[]) => ({ [keyword]: arms });
+      const shared = ref("Format");
+      const text = { type: "string", ...shared };
+      const ordinary = { maximum: 0 };
+      const number = { type: "number" };
+      const positive = { if: { minimum: 1 }, ...branch("then", exact) };
+
+      const guarded = (condition: Raw) => ({
+        ...integer,
+        ...options(options(text, ordinary), condition),
+      });
 
       const schemas = {
         Integer: integer,
+        Format: { format: "int64" },
+        Id: exact,
+        Positive: guarded(positive),
+        Inverse: guarded({ if: ordinary, else: ref("Id") }),
+        Selected: guarded({ if: exact, ...branch("then", integer) }),
+        Direct: { ...integer, ...options(text, positive) },
+        Simple: { ...integer, ...options(ordinary, positive) },
+        Unreachable: guarded({
+          if: { type: "string" },
+          ...branch("then", exact),
+        }),
+        Ignored: guarded({ if: exact, else: integer }),
+        Options: options(number, text),
+        Plain: {
+          ...integer,
+          ...options(
+            options({ type: "string", format: "int64" }, number),
+            ordinary
+          ),
+        },
+        Reversed: { allOf: [options(ordinary, ref("Options")), integer] },
+        Conditional: {
+          ...integer,
+          ...options(
+            {
+              format: "int64",
+              if: integer,
+              ...branch("then", { type: "string" }),
+            },
+            number
+          ),
+        },
+        Overlap: {
+          allOf: [
+            options(number, { ...shared, oneOf: [integer, number] }),
+            integer,
+          ],
+        },
+        Compatible: {
+          ...integer,
+          ...options(text, { minimum: 1, ...shared }, ordinary),
+        },
         Joined: { ...typed, allOf: [integer] },
         ByRef: { ...typed, ...ref("Integer") },
         Multiple: { ...typed, [sibling]: [integer, { type: "null" }] },
@@ -226,7 +389,25 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
         `
         import assert from "node:assert/strict";
         import { JoinedSchema, ByRefSchema, MultipleSchema, SeparateSchema, IncompatibleSchema,
-          ScopedSchema, MixedSchema, ReverseMixedSchema, NestedSchema, createClient } from "./index.ts";
+          ScopedSchema, MixedSchema, ReverseMixedSchema, NestedSchema, PlainSchema,
+          PositiveSchema, InverseSchema, SelectedSchema, DirectSchema, SimpleSchema, UnreachableSchema, IgnoredSchema,
+          ReversedSchema, ConditionalSchema, OverlapSchema, CompatibleSchema, createClient } from "./index.ts";
+        for (const schema of [PositiveSchema, InverseSchema, SelectedSchema, DirectSchema, SimpleSchema]) {
+          assert.equal(schema.parse(1), 1n);
+          assert.equal(schema.parse(1n), 1n);
+        }
+        for (const schema of [PlainSchema, ReversedSchema, ConditionalSchema, OverlapSchema,
+          UnreachableSchema, IgnoredSchema]) {
+          assert.equal(schema.parse(1), 1);
+          assert.equal(schema.parse(2 ** 53), 2 ** 53);
+          assert.equal(schema.parse(2 ** 63), 2 ** 63);
+          assert.equal(schema.safeParse(0n).success, false);
+          assert.equal(schema.safeParse(1n).success, false);
+          assert.equal(schema.safeParse(0.5).success, false);
+        }
+        assert.equal(CompatibleSchema.parse(0), 0);
+        assert.equal(CompatibleSchema.parse(1), 1n);
+        assert.equal(CompatibleSchema.safeParse(2 ** 63).success, false);
         for (const schema of [MixedSchema, ReverseMixedSchema]) {
           assert.equal(schema.parse(0.5), 0.5);
           assert.equal(schema.parse(1), 1n);
@@ -264,6 +445,14 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
         type Separate = Assert<Equal<api.Separate, bigint | 2>>;
         type Mixed = Assert<Equal<api.Mixed, bigint | number>>;
         type Plain = Assert<Equal<api.Integer, number>>;
+        type Inline = Assert<Equal<api.Plain, number>>;
+        type Reversed = Assert<Equal<api.Reversed, number>>;
+        type Conditional = Assert<Equal<api.Conditional, number>>;
+        type Overlap = Assert<Equal<api.Overlap, number>>;
+        type Positive = Assert<Equal<api.Positive, number | bigint>>;
+        type Unreachable = Assert<Equal<api.Unreachable, number>>;
+        type Ignored = Assert<Equal<api.Ignored, number>>;
+        type Compatible = Assert<Equal<api.Compatible, number | bigint>>;
         api.createClient().rows.save({ body: { joined: 1n, byRef: 9007199254740993n, multiple: 3n, separate: 4n, mixed: 0.5 } });
       `
       );
@@ -356,6 +545,15 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
   it("uses bigint for literals that can only match an int64 alternative", async () => {
     const nil = { type: "null" };
 
+    const values = { enum: [1, "ok", "other", null, true] };
+
+    const mixed = {
+      type: ["integer", "string", "boolean", "null"],
+      format: "int64",
+    };
+
+    const allowed = { ...mixed, pattern: "^ok$", not: { type: "boolean" } };
+
     const measurements = [
       { type: ["integer", "number"], format: "int64" },
       nil,
@@ -363,6 +561,12 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
 
     const schemas = {
       Id: exact,
+      Values: values,
+      Filtered: {
+        allOf: [record({ n: allowed }), record({ n: ref("Values") })],
+      },
+      Reversed: { allOf: [record({ n: values }), record({ n: allowed })] },
+      All: { allOf: [record({ n: mixed }), record({ n: ref("Values") })] },
       Count: { const: 1, anyOf: [exact, nil] },
       Conditional: {
         const: 1,
@@ -399,7 +603,15 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
       `
         import assert from "node:assert/strict";
         import { createClient, AmbiguousSchema, FractionSchema, MeasuredSchema, OrdinarySchema,
-          SelectedSchema, SharedSchema, SplitSchema } from "./index.ts";
+          SelectedSchema, SharedSchema, SplitSchema, FilteredSchema, ReversedSchema, AllSchema } from "./index.ts";
+        for (const schema of [FilteredSchema, ReversedSchema]) {
+          assert.deepEqual(schema.parse({ n: 1 }), { n: 1n });
+          for (const n of ["ok", null]) assert.deepEqual(schema.parse({ n }), { n });
+          for (const n of ["other", true]) {
+            assert.equal(schema.safeParse({ n }).success, false);
+            assert.deepEqual(AllSchema.parse({ n }), { n });
+          }
+        }
         const { rows } = createClient({
           baseUrl: "https://example.test",
           fetch: async (request) => {
@@ -427,6 +639,9 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
     await compileExample(
       directory,
       `
+        type Filtered = Assert<Equal<api.Filtered["n"], 1n | "ok" | null>>;
+        type Reversed = Assert<Equal<api.Reversed["n"], api.Filtered["n"]>>;
+        type All = Assert<Equal<api.All["n"], 1n | "ok" | "other" | null | true>>;
         type Count = Assert<Equal<api.Count, 1n>>;
         type Conditional = Assert<Equal<api.Conditional, 1n>>;
         type Joined = Assert<Equal<api.Joined, 1n>>;
