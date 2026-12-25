@@ -19,6 +19,10 @@ export const legacyNullable = (graph: Graph, schema: Raw): boolean =>
   !graph.dialect.jsonSchema2020 &&
   (schema["nullable"] === true || schema["x-nullable"] === true);
 
+const nullableSchema = (graph: Graph, schema: Raw) =>
+  legacyNullable(graph, schema) &&
+  (graph.dialect.swagger || schema["x-nullable"] === true);
+
 export const typesOf = ({ type }: Raw) =>
   isString(type) ? [type] : strings(type);
 
@@ -133,7 +137,13 @@ export function schemaPredicate<T extends JsonValue | undefined>(
     });
   }
 
+  const nullable = nullableSchema(graph, schema);
+
   return (value) => {
+    if (nullable && value === null) {
+      return true;
+    }
+
     let accepted = true;
 
     for (const check of checks) {
@@ -162,7 +172,7 @@ export function evaluateSchema(
   root: NodeRef,
   local: (schema: Raw, node: NodeRef) => Verdict,
   results = new Map<string, Verdict>(),
-  test?: Predicate<NodeRef>
+  { test, kind }: { test?: Predicate<NodeRef>; kind?: string } = {}
 ) {
   const known = results.get(root.id);
 
@@ -178,6 +188,17 @@ export function evaluateSchema(
     const { node } = parent;
     visited.add(node.id);
     pending.push(parent);
+
+    if (
+      kind === "null" &&
+      isRecord(node.value) &&
+      nullableSchema(graph, node.value)
+    ) {
+      parent.check = () => true;
+
+      return;
+    }
+
     parent.check = schemaPredicate(
       graph,
       node,
@@ -392,7 +413,9 @@ export function kindAnalysis(graph: Graph, kind: string) {
   return {
     local: (schema: Raw) => join(({ local }) => local(schema)),
     evaluate: (node: NodeRef) =>
-      join(({ local, results }) => evaluateSchema(graph, node, local, results)),
+      join(({ local, results }) =>
+        evaluateSchema(graph, node, local, results, { kind })
+      ),
   };
 }
 

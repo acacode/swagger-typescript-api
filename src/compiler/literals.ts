@@ -452,7 +452,7 @@ export const finite = (
   const predicate = predicates(graph);
   const accepts = predicate(node);
   const roots = scope?.roots ?? [node];
-  const numericChecks = scope?.roots.map(predicate) ?? [];
+  const siblingChecks = scope?.roots.map(predicate) ?? [];
   const cache = new Map<string, ReturnType<typeof integerConstraints>>();
   const allowed: Member[] = [];
 
@@ -461,7 +461,7 @@ export const finite = (
 
     if (
       accepts(value) === false ||
-      (isNumber(value) && numericChecks.some((check) => check(value) === false))
+      siblingChecks.some((check) => check(value) === false)
     ) {
       continue;
     }

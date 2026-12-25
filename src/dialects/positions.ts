@@ -11,6 +11,7 @@ import {
 import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef, Parameter, Raw } from "../ir.ts";
 import { conditionalBranches } from "./predicate.ts";
+import type { Predicate } from "./predicate.ts";
 
 export const fields = (node: NodeRef): Raw =>
   isRecord(node.value) ? node.value : {};
@@ -453,11 +454,35 @@ function* singleChoices(graph: Graph, node: NodeRef, schema: Raw) {
   }
 }
 
+function* conditionalProjections(
+  graph: Graph,
+  node: NodeRef,
+  schema: Raw,
+  match: Predicate<NodeRef>
+) {
+  const guard = graph.child(node, "if");
+  const matches = match(guard);
+
+  if (matches !== false && schema["then"] !== undefined) {
+    const consequent = graph.child(node, "then");
+
+    if (match(consequent) !== false) {
+      yield guard;
+      yield consequent;
+    }
+  }
+
+  if (matches !== true && schema["else"] !== undefined) {
+    yield graph.child(node, "else");
+  }
+}
+
 export function* schemaLayers(
   graph: Graph,
   root: NodeRef | NodeRef[],
   mode: keyof typeof schemaPositions,
-  target?: (graph: Graph, node: NodeRef) => NodeRef
+  target?: (graph: Graph, node: NodeRef) => NodeRef,
+  include?: Predicate<NodeRef>
 ) {
   const scope =
     mode === "declarations" && !graph.dialect.jsonSchema2020
@@ -514,6 +539,15 @@ export function* schemaLayers(
       enqueue(node, singleChoices(graph, node, schema));
     }
 
+    if (
+      scope === "alternatives" &&
+      graph.dialect.jsonSchema2020 &&
+      include &&
+      schema["if"] !== undefined
+    ) {
+      enqueue(node, conditionalProjections(graph, node, schema, include));
+    }
+
     if (conditions) {
       enqueue(
         node,
@@ -525,7 +559,7 @@ export function* schemaLayers(
   for (const { node, parent } of queue) {
     const schema = node.value;
 
-    if (!isRecord(schema) || seen.has(node.id)) {
+    if (!isRecord(schema) || seen.has(node.id) || include?.(node) === false) {
       continue;
     }
 
@@ -541,6 +575,12 @@ export function* schemaLayers(
       yield { node, schema, parent };
 
       enqueueChildren(node, schema);
+    } else if (
+      mode === "declarations" &&
+      graph.dialect.swagger &&
+      schema["x-nullable"] === true
+    ) {
+      yield { node, schema, parent };
     }
   }
 }

@@ -13,6 +13,7 @@ import {
   legacyNullable,
   typesOf,
 } from "../dialects/predicate.ts";
+import type { Predicate } from "../dialects/predicate.ts";
 import {
   inheritIntegerDigits,
   isNumber,
@@ -169,7 +170,7 @@ export interface Composition {
   literals: boolean;
   integerLiterals: boolean;
   int64: boolean;
-  integerChoice: string[] | undefined;
+  integerChoice: { types: string[]; canEmitBigInt: boolean } | undefined;
   sharedInt64Root?: string;
   projectKeys: boolean;
   container: "array" | "object" | "mixed" | undefined;
@@ -188,7 +189,7 @@ const restrictsKeys = (schema: Raw) =>
 const projectable = (value: JsonValue | undefined) =>
   isNumber(value) || isRecord(value) || Array.isArray(value);
 
-const hasLiteral = (schema: Raw) =>
+const hasProjectableLiteral = (schema: Raw) =>
   projectable(schema["const"]) || list(schema["enum"]).some(projectable);
 
 type LiteralMode = "unconditional" | "declarations";
@@ -232,15 +233,26 @@ export function literalLayers(
   return [...layers.values()];
 }
 
-function literalScope(graph: Graph, roots: NodeRef[], int64 = false) {
+const declaresLiteral = ({ schema }: Layer) =>
+  schema["enum"] !== undefined || schema["const"] !== undefined;
+
+function literalScope(
+  graph: Graph,
+  roots: NodeRef[],
+  int64 = false,
+  atBranchRoot = false
+) {
   const declarations = literalLayers(graph, roots, "declarations");
 
-  const literals = declarations.some(({ schema }) => hasLiteral(schema));
+  const literals = declarations.some(({ schema }) =>
+    hasProjectableLiteral(schema)
+  );
 
-  return {
-    literals,
-    integerLiterals: int64 || (literals && int64Type(declarations)),
-  };
+  const integerLiterals = int64
+    ? !atBranchRoot || declarations.some(declaresLiteral)
+    : literals && int64Type(declarations);
+
+  return { literals, integerLiterals };
 }
 
 function hasSiblings(graph: Graph, schema: Raw) {
@@ -269,7 +281,7 @@ function hasSiblings(graph: Graph, schema: Raw) {
       "additionalProperties",
     ].some((key) => schema[key] !== undefined) ||
     restrictsKeys(schema) ||
-    hasLiteral(schema)
+    hasProjectableLiteral(schema)
   );
 }
 
@@ -842,22 +854,45 @@ function branchContext(graph: Graph, layers: Layer[]) {
   return exact && layers.length > 1 ? "container" : "local";
 }
 
-function integerChoice(graph: Graph, layers: Layer[]) {
+function integerChoice(
+  graph: Graph,
+  layers: Layer[]
+): Composition["integerChoice"] {
   const [first, ...others] = layers.flatMap(({ schema }) => {
     const types = typesOf(schema);
 
     return types.includes("integer") ? [types] : [];
   });
 
-  const suppliesFormat = (group: NodeRef[] | Guard) =>
-    Array.isArray(group) &&
-    schemaLayers(graph, group, "alternatives", constraintTarget).some(
+  if (!first) {
+    return undefined;
+  }
+
+  const roots = layers.flatMap(({ node, schema }) =>
+    hasChoice(schema) ? [node] : []
+  );
+
+  if (!roots.length) {
+    return undefined;
+  }
+
+  const hasFormat = (include?: Predicate<NodeRef>) =>
+    schemaLayers(graph, roots, "alternatives", constraintTarget, include).some(
       ({ schema }) => schema["format"] === "int64"
     );
 
-  return first && branchGroups(graph, layers).some(suppliesFormat)
-    ? first.filter((type) => others.every((types) => types.includes(type)))
-    : undefined;
+  const canEmitBigInt = hasFormat(kindAnalysis(graph, "integer").evaluate);
+
+  if (!canEmitBigInt && !hasFormat()) {
+    return undefined;
+  }
+
+  return {
+    types: first.filter((type) =>
+      others.every((types) => types.includes(type))
+    ),
+    canEmitBigInt,
+  };
 }
 
 function collect(
@@ -972,6 +1007,7 @@ export function sharedScope(
 
   const needed = new Set<Composition>();
   const numeric = new Set<Composition>();
+  const branchRoot = mode === "branch" ? roots : undefined;
   let contextual = false;
   let dynamic = false;
 
@@ -993,6 +1029,14 @@ export function sharedScope(
     return layers;
   }
 
+  function scopeKey(nodes: NodeRef[], layers: Map<string, Layer>) {
+    const ids = graph.dialect.jsonSchema2020
+      ? layers.keys()
+      : new Set(nodes.map((node) => constraintTarget(graph, node).id));
+
+    return JSON.stringify([...ids].toSorted());
+  }
+
   function project(nodes: NodeRef[], depth = 0, at?: Position): Composition {
     if (nodes[0]) {
       checkSchemaDepth(nodes[0], depth);
@@ -1000,7 +1044,7 @@ export function sharedScope(
 
     const layers = sharedLayers(nodes);
     const forcedBranches = includeRequiredBranches(graph, layers);
-    const key = JSON.stringify([...layers.keys()].toSorted());
+    const key = scopeKey(nodes, layers);
     const known = scopes.get(key);
 
     if (known) {
@@ -1025,7 +1069,12 @@ export function sharedScope(
 
     const result: Composition = {
       ...rules,
-      ...literalScope(graph, layers.size > 1 ? nodes : [], rules.int64),
+      ...literalScope(
+        graph,
+        layers.size > 1 ? nodes : [],
+        rules.int64,
+        nodes === branchRoot
+      ),
       keys: { ...rules.keys, forcedBranches },
       branch: mode === "branch",
       roots: nodes,
