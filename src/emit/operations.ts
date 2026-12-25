@@ -105,34 +105,43 @@ function urlFieldEncoding(encoding: FormEncodings[string]) {
 function nestedParts(
   message: MultipartSequence | MultipartDescriptor
 ): ts.TypeNode | undefined {
+  const repeated = f.createArrayTypeNode(literal("ordered"));
+
   function partRule(part: Part): ts.TypeNode | undefined {
     if (!part.nested) {
       return undefined;
     }
 
+    const nested = nestedParts(part.nested);
+
+    if (part.repeated === true || part.repeated === "optional") {
+      return nested ? f.createArrayTypeNode(nested) : repeated;
+    }
+
     const rule =
-      nestedParts(part.nested) ??
-      (part.nested.prefix ? literal("ordered") : undefined);
+      nested ?? (part.nested.prefix ? literal("ordered") : undefined);
 
-    if (!rule) {
-      return undefined;
-    }
-
-    if (part.name !== undefined) {
-      return object(prop(part.name, true, rule));
-    }
-
-    return part.repeated === true || part.repeated === "optional"
-      ? f.createArrayTypeNode(rule)
+    return rule && part.name !== undefined
+      ? object(prop(part.name, true, rule))
       : rule;
   }
 
   if (!message.prefix) {
-    const fields = Object.entries(message.fields).flatMap(([key, field]) => {
-      const rule = partRule(field);
+    const entries = [message, ...(message.branches ?? [])].flatMap((form) =>
+      Object.entries(form.fields)
+    );
 
-      return rule ? [prop(key, true, rule)] : [];
-    });
+    const fields = [...Map.groupBy(entries, ([name]) => name)].flatMap(
+      ([name, parts]) => {
+        const rules = new Set(
+          parts.flatMap(([, part]) => partRule(part) ?? [])
+        );
+
+        return rules.size
+          ? [prop(name, true, f.createUnionTypeNode([...rules]))]
+          : [];
+      }
+    );
 
     return fields.length ? object(...fields) : undefined;
   }
@@ -198,22 +207,18 @@ function formInput(
         formField(name, urlFieldEncoding(encoding))
       );
 
-  if (multipart && !fields.length) {
-    return build;
-  }
-
   return (inline) => {
-    const args = [build(inline)];
+    const input = build(inline);
 
-    if (fields.length) {
-      args.push(object(...fields));
-    }
+    const form =
+      multipart && !fields.length
+        ? input
+        : f.createTypeReferenceNode("FormFields", [
+            input,
+            ...(fields.length ? [object(...fields)] : []),
+            ...(multipart ? [literal("multipart")] : []),
+          ]);
 
-    if (multipart) {
-      args.push(literal("multipart"));
-    }
-
-    const form = f.createTypeReferenceNode("FormFields", args);
     const nested = multipart && nestedParts(multipart);
 
     return nested
