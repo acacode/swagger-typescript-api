@@ -13,7 +13,7 @@ Generate TypeScript Fetch clients and standalone contracts from Swagger 2.0 or O
 - Omit `readOnly` fields in requests and `writeOnly` fields in responses. The generated types mark them as optional `never` properties in the restricted direction.
 - Use a string schema for serialised text including XML. The Fetch generator warns about unsupported text representations and preserves branded scalar types.
 - Supply non-empty lists for required style-encoded array parameters. JSON parameters still accept empty arrays and nulls when declared.
-- For requests with wildcard media types, pass a literal `contentType` to the method. Explicit input annotations require a concrete media type, for example `UploadInput<"image/png">`.
+- For requests with wildcard media types, use a concrete type argument in annotations such as `UploadInput<"image/png">`. Direct calls infer it from a literal `contentType`. You can omit `contentType` if the wildcard is the only declaration and `Blob.type` matches it.
 - Use `bigint` for signed 64-bit integers. When several `anyOf` groups constrain the same fields, the client chooses compatible `number` and `bigint` representations together.
 - String and numeric enums now export a constant object and a type with the same name. Read server-sent events with `for await`.
 - Keep `.ts` extensions in relative imports. Enable `rewriteRelativeImportExtensions` if you compile the client with TypeScript.
