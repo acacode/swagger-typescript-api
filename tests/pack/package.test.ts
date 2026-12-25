@@ -50,6 +50,21 @@ const invalidConsumer = `
     name: "metadata",
     /*TS2322*/transformOperation/*end*/: () => ({ method: "post", wireMethod: "PUT" }),
   };
+  const contracts: Plugin = {
+    name: "contracts",
+    emitExtra({ operations, models }) {
+      for (const op of operations) {
+        op./*TS2540*/inputTypeName/*end*/ = "Changed";
+        for (const response of op.responses) {
+          response.content./*TS2339*/push/*end*/({});
+        }
+      }
+      for (const model of models) {
+        model./*TS2540*/name/*end*/ = "Changed";
+      }
+      return [];
+    },
+  };
   await write({ /*TS2322*/ok/*end*/: "false", files: [], diagnostics: [] }, { directory: "out" });
   await write({ ok: true, files: [{ path: "Api.ts", /*TS2322*/content/*end*/: 0 }], diagnostics: [] }, { directory: "out" });
 `;

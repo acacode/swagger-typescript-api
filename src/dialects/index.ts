@@ -1,10 +1,8 @@
-import type { ExtensionValue } from "../api/contracts.ts";
-import { isRecord, isString, strings } from "../input/values.ts";
+import { frozenCopy, isRecord, isString, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type {
   ApiModel,
   Graph,
-  JsonValue,
   NodeRef,
   Operation,
   Parameter,
@@ -19,31 +17,7 @@ import { securityFor } from "./security.ts";
 import { tagDefinitions } from "./tags.ts";
 
 function extensionReader() {
-  const copies = new WeakMap<object, ExtensionValue>();
-
-  function copy(value: JsonValue): ExtensionValue {
-    if (!Array.isArray(value) && !isRecord(value)) {
-      return value;
-    }
-
-    const cached = copies.get(value);
-
-    if (cached !== undefined) {
-      return cached;
-    }
-
-    const result = Object.freeze(
-      Array.isArray(value)
-        ? value.map(copy)
-        : Object.fromEntries(
-            Object.entries(value).map(([key, item]) => [key, copy(item)])
-          )
-    );
-
-    copies.set(value, result);
-
-    return result;
-  }
+  const copy = frozenCopy();
 
   return (operation: Raw) =>
     Object.freeze(

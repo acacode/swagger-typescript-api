@@ -1,7 +1,7 @@
 import type { ToJSOptions } from "yaml";
 import * as z from "zod";
 
-import type { SourceLocation } from "../api/contracts.ts";
+import type { ExtensionValue, SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
 import type { JsonValue, Raw } from "../ir.ts";
 import { decimalInteger, isBigInt } from "../runtime/validation.ts";
@@ -314,3 +314,33 @@ export const jsonDocument = documentAt(
   { uri: "memory:/openapi", pointer: "" },
   "snapshot"
 );
+
+export function frozenCopy() {
+  const copies = new WeakMap<object, ExtensionValue>();
+
+  function copy(value: JsonValue): ExtensionValue {
+    if (!Array.isArray(value) && !isRecord(value)) {
+      return value;
+    }
+
+    const cached = copies.get(value);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const result = Object.freeze(
+      Array.isArray(value)
+        ? value.map(copy)
+        : Object.fromEntries(
+            Object.entries(value).map(([key, item]) => [key, copy(item)])
+          )
+    );
+
+    copies.set(value, result);
+
+    return result;
+  }
+
+  return copy;
+}

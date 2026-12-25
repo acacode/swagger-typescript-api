@@ -119,9 +119,72 @@ type ScalarMapping =
   | "unknown"
   | Readonly<{ from: string; name: string }>;
 
-type ProgramView = Readonly<{
+type StyleView = Readonly<{
+  style?: string;
+  explode?: boolean;
+  itemStyles?: readonly string[];
+  allowReserved?: boolean;
+}>;
+
+type FieldView = StyleView | "json" | "text";
+
+type ParameterContract = OperationView["parameters"][number] &
+  Readonly<{
+    description?: string;
+    type: string;
+    serialization: StyleView &
+      Readonly<{
+        encoding: "json" | "text" | "style" | "flat" | "deepObject" | "form";
+        cookieStyle?: "form" | "cookie";
+        urlEncoded?: Readonly<
+          Record<string, FieldView | Readonly<{ item: FieldView }>>
+        >;
+      }>;
+  }>;
+
+type ContentView = readonly Readonly<{
+  contentType: string;
+  /** TypeScript expression using the Contracts namespace. */
+  type: string;
+}>[];
+
+export interface OperationContract extends OperationView {
+  readonly groupName: string;
+  readonly methodName: string;
+  readonly inputTypeName: string;
+  readonly resultTypeName: string;
+  /** The input alias requires a concrete media type argument. */
+  readonly ranged: boolean;
+  readonly summary?: string;
+  readonly description?: string;
+  readonly server?: string;
+  readonly security: readonly Readonly<Record<string, readonly string[]>>[];
+  readonly parameters: readonly ParameterContract[];
+  readonly requestBody?: Readonly<{
+    required: boolean;
+    description?: string;
+    content: ContentView;
+  }>;
+  readonly responses: readonly Readonly<{
+    status: string;
+    summary?: string;
+    description?: string;
+    content: ContentView;
+  }>[];
+}
+
+export type ModelView = Readonly<{
+  name: string;
+  direction: "input" | "output" | "both";
+  source: SourceLocation;
+  /** Original schema at this location. References are preserved. */
+  schema?: ExtensionValue;
+}>;
+
+export type ProgramView = Readonly<{
   tagDefinitions: OperationView["tagDefinitions"];
-  operations: readonly OperationView[];
+  operations: readonly OperationContract[];
+  models: readonly ModelView[];
   names: readonly string[];
   files: readonly GeneratedFile[];
 }>;
