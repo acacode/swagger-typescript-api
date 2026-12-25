@@ -812,6 +812,7 @@ describe("Fetch representation types", () => {
     };
 
     const bounded = { anyOf: [binary, { not: text }] };
+    const textOnly = { if: text, ...branch("then", text), else: small };
 
     const only = (constraint: Raw) => ({
       ...text,
@@ -826,6 +827,19 @@ describe("Fetch representation types", () => {
       "/guarded": upload("guarded", guarded),
       "/bounded": upload("bounded", { ...text, ...bounded }),
       "/choice": upload("choice", bounded),
+      "/plain": upload("plain", textOnly),
+      "/typed": upload("typed", { ...text, ...textOnly }),
+      "/singleton": upload("singleton", {
+        if: text,
+        ...branch("then", { type: ["string"] }),
+        else: small,
+      }),
+      "/mixed": upload("mixed", {
+        type: ["string", "integer"],
+        ...textOnly,
+        else: { anyOf: [small, number] },
+      }),
+      "/either": upload("either", { anyOf: [textOnly, binary] }),
       "/minimum": upload("minimum", only({ minimum: 1 })),
       "/properties": upload("properties", only({ properties: { x: text } })),
       "/size": upload("size", {
@@ -848,6 +862,11 @@ describe("Fetch representation types", () => {
       type Split = Assert<Equal<api.SplitInput["body"], Blob | number>>;
       type Guarded = Assert<Equal<api.GuardedInput["body"], Blob>>;
       type Bounded = Assert<Equal<api.BoundedInput["body"], Blob>>;
+      type Plain = Assert<Equal<api.PlainInput["body"], string>>;
+      type Typed = Assert<Equal<api.TypedInput["body"], string>>;
+      type Singleton = Assert<Equal<api.SingletonInput["body"], string>>;
+      type Mixed = Assert<Equal<api.MixedInput["body"], string | number>>;
+      type Either = Assert<Equal<api.EitherInput["body"], string | Blob>>;
       type Minimum = Assert<Equal<api.MinimumInput["body"], Blob | "ok">>;
       type Properties = Assert<Equal<api.PropertiesInput["body"], Blob | "ok">>;
       async function reject(call: Promise<unknown>) {
@@ -876,6 +895,14 @@ describe("Fetch representation types", () => {
       await items.size({body:new Blob(["xy"])});
       await reject(items.size({body:"xy"}));
       await items.nested({body:"a"});
+      await items.plain({body:"ok"});
+      await reject(items.typed({/*TS2322*/body/*end*/:new Blob(["a"])}));
+      await reject(items.singleton({/*TS2322*/body/*end*/:new Blob(["a"])}));
+      await items.mixed({body:"a"});
+      await items.mixed({body:2});
+      await reject(items.mixed({/*TS2322*/body/*end*/:new Blob(["a"])}));
+      await items.either({body:new Blob(["a"])});
+      await reject(items.either({body:new Blob(["ab"])}));
     `
     );
 
@@ -897,6 +924,10 @@ describe("Fetch representation types", () => {
       [111, 107],
       [97],
       [120, 121],
+      [97],
+      [111, 107],
+      [97],
+      [50],
       [97],
     ]);
   });

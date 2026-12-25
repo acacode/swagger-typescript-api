@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { kindAnalysis } from "../../../src/dialects/predicate.ts";
 import type { Raw } from "../../../src/ir.ts";
 import { schemaDocument } from "../../schema.ts";
-import { read } from "../input/helpers.ts";
+import { document, read } from "../input/helpers.ts";
 
 const integer = { type: "integer" };
 const number = { type: "number" };
@@ -13,10 +13,12 @@ const field = (type: string) => ({
   field: { $dynamicAnchor: "field", type },
 });
 
-async function evaluate(models: Raw, openapi = "3.2.1") {
-  const { graph, schemas } = await read({
-    source: schemaDocument(openapi, models),
-  });
+async function evaluate(models: Raw, version = "3.2.1") {
+  const { graph, schemas } = await read(
+    version === "2.0"
+      ? document({ swagger: version, definitions: models })
+      : { source: schemaDocument(version, models) }
+  );
 
   return (kind: string) => {
     const analysis = kindAnalysis(graph, kind);
@@ -81,16 +83,53 @@ describe("Abstract JSON kinds", () => {
     expect(analyse("string")).toMatchObject({ Custom: null });
   });
 
+  it("keeps Swagger nullability on the reference and its aliases", async () => {
+    const id = { $ref: "#/definitions/Id" };
+    const maybe = { ...id, "x-nullable": true, type: "object" };
+
+    const analyse = await evaluate(
+      {
+        Id: integer,
+        Maybe: maybe,
+        Alias: { $ref: "#/definitions/Maybe" },
+        Composed: { allOf: [maybe] },
+        RequiredId: { allOf: [maybe, id] },
+        OptionalId: { allOf: [id], "x-nullable": true },
+      },
+      "2.0"
+    );
+
+    expect(analyse("null")).toStrictEqual({
+      Id: false,
+      Maybe: true,
+      Alias: true,
+      Composed: true,
+      RequiredId: false,
+      OptionalId: true,
+    });
+    expect(analyse("integer")).toMatchObject({ Maybe: true });
+    expect(analyse("object")).toMatchObject({ Maybe: false });
+  });
+
   it("respects nullable and ignores reference siblings in the earlier dialect", async () => {
     const analyse = await evaluate(
       {
         Value: { type: "string", nullable: true },
         Alias: { ...ref("Value"), type: "object" },
+        Text: { type: "string" },
+        Link: { ...ref("Text"), nullable: true, "x-nullable": true },
+        Local: { type: "string", nullable: true, allOf: [ref("Text")] },
+        Extended: { "x-nullable": true, allOf: [ref("Text")] },
       },
       "3.0.4"
     );
 
-    expect(analyse("null")).toMatchObject({ Alias: true });
+    expect(analyse("null")).toMatchObject({
+      Alias: true,
+      Link: false,
+      Local: false,
+      Extended: true,
+    });
     expect(analyse("object")).toMatchObject({ Alias: false });
     expect(analyse("string")).toMatchObject({ Alias: true });
   });
