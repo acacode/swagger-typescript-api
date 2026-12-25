@@ -69,6 +69,48 @@ const tooShort = (minimum: number, ...path: (string | number)[]) => ({
 });
 
 describe("Form request validation", () => {
+  it("checks repeated messages without narrowing a single form under the same name", async () => {
+    const title = {
+      type: "object",
+      properties: { title: text },
+      required: ["title"],
+    };
+
+    const forms = { type: "array", items: title };
+    const batch = { type: "array", items: forms };
+
+    const form = {
+      schema: {
+        type: "object",
+        oneOf: [
+          { properties: { data: batch }, required: ["data"] },
+          { properties: { data: title }, required: ["data"] },
+          { properties: { rows: forms }, required: ["rows"] },
+        ],
+      },
+      encoding: {
+        data: { contentType: mediaType },
+        rows: { contentType: mediaType },
+      },
+    };
+
+    const result = await pets({ source: operation(form, undefined, "3.2.1") });
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const batch: api.SubmitInput = { body: { data: [[{ title: "a" }]] } };
+        const single: api.SubmitInput = { body: { data: { title: "a" } } };
+        const rows: api.SubmitInput = { body: { rows: [{ title: "a" }] } };
+        const noRows: api.SubmitInput = { /*TS2322*/body/*end*/: { rows: [] } };
+        const empty: api.SubmitInput = { /*TS2322*/body/*end*/: { data: [[]] } };
+        const none: api.SubmitInput = { /*TS2322*/body/*end*/: { data: [] } };
+        `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
   it("checks multipart text after line break conversion before authorisation", async () => {
     const short = { ...text, maxLength: 3 };
     const list = { type: "array", items: short };
