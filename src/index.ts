@@ -21,9 +21,12 @@ export type {
   ExtensionValue,
   GenerateOptions,
   Generation,
+  ModelView,
+  OperationContract,
   OperationPatch,
   OperationView,
   Plugin,
+  ProgramView,
   Source,
   SourceAccess,
   Success,
@@ -94,7 +97,7 @@ export async function generate(
 
       return {
         ok: true,
-        files: extendFiles(output, built.names, model, config.plugins),
+        files: extendFiles(output, built, config.plugins),
         diagnostics,
       };
     });

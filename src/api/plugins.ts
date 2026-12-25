@@ -15,6 +15,7 @@ import type { ApiModel, Operation, Parameter } from "../ir.ts";
 import { parameterEncoding } from "../runtime/representations.ts";
 import type {
   Plugin,
+  ProgramView,
   SymbolView,
   OperationView,
   OperationPatch,
@@ -149,7 +150,7 @@ export function proposeName(
   return symbol.suggested;
 }
 
-function parameterView(
+export function parameterView(
   parameter: Parameter
 ): OperationView["parameters"][number] {
   const { name, in: location, required } = parameter;
@@ -164,11 +165,11 @@ function parameterView(
   });
 }
 
-function operationView(
+export function operationMetadata(
   op: Operation,
   tagDefinitions: OperationView["tagDefinitions"]
-): OperationView {
-  const view = {
+) {
+  return {
     source: Object.freeze({ ...op.source }),
     tagDefinitions,
     ...(op.serverName !== undefined && { serverName: op.serverName }),
@@ -178,14 +179,18 @@ function operationView(
     deprecated: op.deprecated,
     extensions: op.extensions,
     tags: Object.freeze([...op.tags]),
-    parameters: Object.freeze(op.parameters.map(parameterView)),
+    ...(op.operationId !== undefined && { operationId: op.operationId }),
   };
+}
 
-  return Object.freeze(
-    op.operationId === undefined
-      ? view
-      : { ...view, operationId: op.operationId }
-  );
+function operationView(
+  op: Operation,
+  tags: OperationView["tagDefinitions"]
+): OperationView {
+  return Object.freeze({
+    ...operationMetadata(op, tags),
+    parameters: Object.freeze(op.parameters.map(parameterView)),
+  });
 }
 
 const invalidRoute = "Invalid operation path or method";
@@ -382,8 +387,7 @@ export function transformOperations(
 
 export function extendFiles(
   files: GeneratedFile[],
-  names: string[],
-  { operations, tagDefinitions }: ApiModel,
+  { names, operations, models, tagDefinitions }: ProgramView,
   plugins: readonly Plugin[]
 ) {
   const all = files.map((file) => Object.freeze(file));
@@ -394,9 +398,8 @@ export function extendFiles(
 
   const view = Object.freeze({
     tagDefinitions,
-    operations: Object.freeze(
-      operations.map((op) => operationView(op, tagDefinitions))
-    ),
+    operations,
+    models,
     names: Object.freeze(names),
     files: Object.freeze([...all]),
   });

@@ -1,15 +1,16 @@
 import * as ts from "typescript/ast";
 
-import type { GeneratedFile } from "../api/contracts.ts";
+import type { GeneratedFile, OperationContract } from "../api/contracts.ts";
 import { proposeName } from "../api/plugins.ts";
 import { scalarLiteral } from "../compiler/emit.ts";
 import { bindSchemas, collectSchemas, emitSchemas } from "../compiler/index.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import { isBoolean, isNumber, isString } from "../input/values.ts";
-import type { ApiModel, Options, Report } from "../ir.ts";
+import type { ApiModel, Operation, Options, Report } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import { groupOperations } from "./names.ts";
 import { compileOperation, withReachableResponseMedia } from "./operations.ts";
+import { modelViews, operationContract } from "./plugin-views.ts";
 import { contractTypes, loadRuntime } from "./resource.ts";
 
 const { print } = compilerApi;
@@ -217,21 +218,34 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
 
       names.push(input, result);
 
-      return { input, result, compiled };
+      return { op, input, result, compiled };
     }),
   }));
 
   const schema = emitSchemas(bound);
   const declarations = [...schema.statements];
 
+  const extra = options.plugins.some(
+    (plugin) => plugin.emitExtra !== undefined
+  );
+
+  const views = new Map<Operation, OperationContract>();
+
   const groups = namedGroups.map(({ methods, ...group }) => ({
     ...group,
-    methods: methods.map(({ input, result, compiled }) => {
+    methods: methods.map(({ op, input, result, compiled }) => {
       const { declarations: aliases, ...method } = compiled.emit(
         schema,
         input,
         result
       );
+
+      if (extra) {
+        views.set(
+          op,
+          operationContract(op, model.tagDefinitions, group.name, method)
+        );
+      }
 
       declarations.push(...aliases);
 
@@ -240,6 +254,14 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
   }));
 
   const files: GeneratedFile[] = [];
+
+  const program = {
+    files,
+    names,
+    tagDefinitions: model.tagDefinitions,
+    models: extra ? modelViews(bound.env) : [],
+    operations: Object.freeze(operations.flatMap((op) => views.get(op) ?? [])),
+  };
 
   const add = (stem: string, parts: string[]) => {
     files.push({
@@ -262,7 +284,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     contracts.push(...types);
     add("index", contracts.length ? contracts : ["export {};"]);
 
-    return { files, names };
+    return program;
   }
 
   if (groups.length) {
@@ -321,5 +343,5 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     client(groups, runtime.publicTypes),
   ]);
 
-  return { files, names };
+  return program;
 }
