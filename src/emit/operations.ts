@@ -825,13 +825,17 @@ function operationDescriptor(
   } satisfies OperationDescriptor<RuntimeRef, RuntimeRef>;
 }
 
-const typeParameter = (name: string, constraint?: ts.TypeNode) =>
+const typeParameter = (
+  name: string,
+  constraint?: ts.TypeNode,
+  defaultType?: ts.TypeNode
+) =>
   f.createTypeParameterDeclaration(
     undefined,
     f.createIdentifier(name),
     constraint,
     undefined,
-    constraint ?? unknownType()
+    defaultType
   );
 
 const alias = (
@@ -852,7 +856,7 @@ const alias = (
             ),
           ]
         : []),
-      ...inferred.map((id) => typeParameter(id)),
+      ...inferred.map((id) => typeParameter(id, undefined, unknownType())),
     ],
     type
   );
