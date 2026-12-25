@@ -234,6 +234,12 @@ type NestedParts<
       >;
     };
 
+type NestedField<T, Rules> = T extends readonly unknown[]
+  ? MultipartItems<T, Extract<Rules, readonly unknown[] | "ordered">>
+  : [Exclude<Rules, readonly unknown[]>] extends [never]
+    ? Exclude<T, null | undefined>
+    : MultipartItems<T, Exclude<Rules, readonly unknown[]>>;
+
 // RFC 2046 §5.1.1 requires a first body part, even for a nested message.
 /** @public */
 export type MultipartItems<T, Rules = "ordered"> = Rules extends "ordered"
@@ -245,7 +251,7 @@ export type MultipartItems<T, Rules = "ordered"> = Rules extends "ordered"
     : Rules extends object
       ? {
           [K in keyof T]: K extends keyof Rules
-            ? MultipartItems<T[K], Rules[K]>
+            ? NestedField<T[K], Rules[K]>
             : T[K];
         }
       : T;
