@@ -3,6 +3,7 @@ import * as z from "zod";
 
 import * as Sta from "../../../src/index.ts";
 import openapi31 from "../../../vendor/openapi/3.1.json" with { type: "json" };
+import { success } from "../../support.ts";
 import { document, read } from "./helpers.ts";
 
 describe("Swagger and OpenAPI dialects", () => {
@@ -10,13 +11,13 @@ describe("Swagger and OpenAPI dialects", () => {
     "reports incoming operations at their definitions without emitting client routes (client: %s)",
     async (client) => {
       const notice = { $ref: "#/components/callbacks/Notice" };
-      const callback = { post: { operationId: "receive" } };
+      const callback = { post: { operationId: "receiveNotice" } };
 
       const source = document({
         openapi: "3.2.1",
         webhooks: {
-          "new/item": { post: { operationId: "created" } },
-          shared: { $ref: "#/components/pathItems/Changes" },
+          "new/item": { post: { operationId: "itemCreated" } },
+          "x-changes": { $ref: "#/components/pathItems/Changes" },
           empty: {},
         },
         paths: {
@@ -28,7 +29,7 @@ describe("Swagger and OpenAPI dialects", () => {
         components: {
           pathItems: {
             Changes: {
-              additionalOperations: { SYNC: { operationId: "sync" } },
+              additionalOperations: { SYNC: { operationId: "syncChanges" } },
             },
           },
           callbacks: {
@@ -38,8 +39,7 @@ describe("Swagger and OpenAPI dialects", () => {
         },
       });
 
-      const result = await Sta.generate({ ...source, client });
-      expect(result.ok).toBeTruthy();
+      const result = success(await Sta.generate({ ...source, client }));
       expect(result.diagnostics).toMatchObject([
         {
           code: "INPUT_WEBHOOK",
@@ -62,10 +62,10 @@ describe("Swagger and OpenAPI dialects", () => {
         },
       ]);
 
-      const { operations } = await read(source);
-      expect(
-        new Set(operations.map(({ operationId }) => operationId))
-      ).toStrictEqual(new Set(["renew", "subscribe"]));
+      const output = result.files.map(({ content }) => content).join("\n");
+      expect(output).toContain("SubscribeInput");
+      expect(output).toContain("RenewInput");
+      expect(output).not.toMatch(/receiveNotice|itemCreated|syncChanges/iu);
     }
   );
 
