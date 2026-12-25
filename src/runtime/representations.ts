@@ -356,18 +356,16 @@ export type FormQuery<T> = unknown extends T
     ? never
     : Extract<T, object>;
 
-// For literal content types, match the first declaration in specificity
-// order. The default string parameter keeps an ordinary discriminated union
-// for callers storing inputs before the concrete content type is known.
+// Declarations are sorted by specificity before emission.
 type MediaChoice = [type: string, body: unknown];
 
 type TrimMediaEnd<S extends string> = S extends `${infer T}${" " | "\t"}`
   ? TrimMediaEnd<T>
   : S;
 
-type TrimMedia<S extends string> = S extends `${" " | "\t"}${infer T}`
-  ? TrimMedia<T>
-  : TrimMediaEnd<S>;
+type TrimMediaStart<S extends string> = S extends `${" " | "\t"}${infer T}`
+  ? TrimMediaStart<T>
+  : S;
 
 type MediaBase<S extends string> = S extends `${infer Base};${string}`
   ? TrimMediaEnd<Base>
@@ -375,23 +373,19 @@ type MediaBase<S extends string> = S extends `${infer Base};${string}`
 
 type MediaEssence<S extends string> = Lowercase<MediaBase<S>>;
 
-type LiteralCharacter<C extends string> =
-  Partial<Record<C, undefined>> extends Record<C, undefined> ? never : C;
-
-type TokenCharacters<
-  S extends string,
-  Seen = never,
-> = S extends `${infer First}${infer Rest}`
-  ? TokenCharacters<Rest, Seen | LiteralCharacter<First>>
-  : Seen;
+type TokenCharacters<S extends string, Seen = never> = S extends ""
+  ? Seen
+  : S extends `${infer First}${infer Rest}`
+    ? TokenCharacters<Rest, Seen | First>
+    : string;
 
 type MediaCharacter =
   TokenCharacters<"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'+-.^_`|~">;
 
 // RFC 9110 §5.6.2 and §8.3.1. Check the original spelling before case folding.
-type MediaToken<S extends string> = S extends ""
+type MediaToken<S extends string, Allowed = MediaCharacter> = S extends ""
   ? false
-  : TokenCharacters<S> extends MediaCharacter
+  : TokenCharacters<S> extends Allowed
     ? true
     : false;
 
@@ -402,73 +396,72 @@ type ConcreteMedia<S extends string> =
       : false
     : false;
 
-type MediaParameters<S extends string> =
-  `${S | TrimMedia<S> | ` ${TrimMedia<S>}`}${"" | `;${string}`}`;
+type MatchingRanges<Essence extends string> =
+  Essence extends `${infer Group}/${string}`
+    ? Essence | `${Group}/*` | "*/*"
+    : never;
 
-type MediaSubtype = `${MediaCharacter}${string}`;
+// RFC 9110 §5.6.4 permits horizontal tabs, printable ASCII and obs-text
+// (0x80 to 0xFF) in the decoded value of a quoted parameter.
+type QuotedCharacter =
+  | MediaCharacter
+  | TokenCharacters<'\t "()*,/:;<=>?@[\\]{}'>
+  | TokenCharacters<"\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008A\u008B\u008C\u008D\u008E\u008F">
+  | TokenCharacters<"\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009A\u009B\u009C\u009D\u009E\u009F">
+  | TokenCharacters<"\u00A0\u00A1\u00A2\u00A3\u00A4\u00A5\u00A6\u00A7\u00A8\u00A9\u00AA\u00AB\u00AC\u00AD\u00AE\u00AF">
+  | TokenCharacters<"\u00B0\u00B1\u00B2\u00B3\u00B4\u00B5\u00B6\u00B7\u00B8\u00B9\u00BA\u00BB\u00BC\u00BD\u00BE\u00BF">
+  | TokenCharacters<"\u00C0\u00C1\u00C2\u00C3\u00C4\u00C5\u00C6\u00C7\u00C8\u00C9\u00CA\u00CB\u00CC\u00CD\u00CE\u00CF">
+  | TokenCharacters<"\u00D0\u00D1\u00D2\u00D3\u00D4\u00D5\u00D6\u00D7\u00D8\u00D9\u00DA\u00DB\u00DC\u00DD\u00DE\u00DF">
+  | TokenCharacters<"\u00E0\u00E1\u00E2\u00E3\u00E4\u00E5\u00E6\u00E7\u00E8\u00E9\u00EA\u00EB\u00EC\u00ED\u00EE\u00EF">
+  | TokenCharacters<"\u00F0\u00F1\u00F2\u00F3\u00F4\u00F5\u00F6\u00F7\u00F8\u00F9\u00FA\u00FB\u00FC\u00FD\u00FE\u00FF">;
 
-// Before the slash, TypeScript matches one character for the first of the
-// adjacent placeholders. A standalone `${string}${string}` collapses to string.
-type MediaRange<
-  S extends string,
-  Subtype extends string = MediaSubtype,
-> = S extends `${infer Base};${infer Params}`
-  ? `${MediaRange<TrimMedia<Base>, Subtype>};${MediaParameters<Params>}`
-  : S extends "*/*"
-    ? `${string}${string}/${Subtype}`
-    : S extends `${infer Group}/*`
-      ? `${Group | Lowercase<Group>}/${Subtype}`
-      : S;
-
-// A semicolon inside a quoted value is data. Stop at its closing quote,
-// consuming a quoted pair as one character.
 type QuotedParameter<
   S extends string,
   Value extends string = "",
 > = S extends `"${infer Rest}`
-  ? [Value, Rest]
+  ? TokenCharacters<Value> extends QuotedCharacter
+    ? Rest extends ""
+      ? [Value, Rest]
+      : TrimMediaStart<Rest> extends `;${string}`
+        ? [Value, Rest]
+        : never
+    : never
   : S extends `\\${infer Char}${infer Rest}`
     ? QuotedParameter<Rest, `${Value}${Char}`>
     : S extends `${infer Char}${infer Rest}`
       ? QuotedParameter<Rest, `${Value}${Char}`>
       : never;
 
+type ParameterToken<S extends string> = MediaToken<S, MediaCharacter | "*">;
+
+type BareParameter<Value extends string, Tail extends string> =
+  ParameterToken<Value> extends true ? [Value, Tail] : never;
+
 type ParameterParts<S extends string> = S extends `"${infer Value}`
   ? QuotedParameter<Value>
   : S extends `${infer Value};${infer Rest}`
-    ? [TrimMedia<Value>, `;${Rest}`]
-    : [TrimMedia<S>, ""];
+    ? BareParameter<TrimMediaEnd<Value>, `;${Rest}`>
+    : BareParameter<S, "">;
+
+type AddParameter<Seen, Name extends string, Parts> = Name extends keyof Seen
+  ? never
+  : Parts extends [infer Value extends string, infer Tail extends string]
+    ? MediaAttributes<
+        Tail,
+        Seen & Record<Name, Name extends "charset" ? Lowercase<Value> : Value>
+      >
+    : never;
 
 type MediaAttributes<
   S extends string,
   Seen = unknown,
-> = S extends `${string};${infer Key}=${infer Input}`
-  ? Lowercase<TrimMedia<Key>> extends infer Name extends string
-    ? Name extends keyof Seen
-      ? never
-      : ParameterParts<Input> extends [
-            infer Value extends string,
-            infer Tail extends string,
-          ]
-        ? MediaAttributes<
-            Tail,
-            Seen &
-              Record<Name, Name extends "charset" ? Lowercase<Value> : Value>
-          >
-        : never
+> = S extends `${string};${infer Params}`
+  ? TrimMediaStart<Params> extends `${infer Key}=${infer Input}`
+    ? ParameterToken<Key> extends true
+      ? AddParameter<Seen, Lowercase<Key>, ParameterParts<Input>>
+      : never
     : never
   : Seen;
-
-type MediaInput<Name, Body> = Name extends string
-  ? { contentType: Name; body: Body }
-  : never;
-
-type ContentChoice<
-  Entry extends MediaChoice,
-  Subtype extends string = MediaSubtype,
-> = Entry extends [infer Name extends string, infer Body]
-  ? MediaInput<MediaRange<Name, Subtype>, Body>
-  : never;
 
 type MatchedContent<
   Name extends string,
@@ -478,9 +471,9 @@ type MatchedContent<
   infer First extends MediaChoice,
   ...infer Rest extends MediaChoice[],
 ]
-  ? MediaEssence<Name> extends MediaRange<MediaEssence<First[0]>>
+  ? MediaEssence<First[0]> extends MatchingRanges<MediaEssence<Name>>
     ? Attributes extends MediaAttributes<First[0]>
-      ? MediaInput<Name, First[1]>
+      ? { contentType: Name; body: First[1] }
       : MatchedContent<Name, Rest, Attributes>
     : MatchedContent<Name, Rest, Attributes>
   : never;
@@ -509,22 +502,11 @@ type ConcreteContent<
           >
       : MatchedContent<Name, Choices, Attributes>;
 
-type StoredRange<Name extends string> =
-  MediaBase<Name> extends `${infer Group}/${infer First}${infer Rest}`
-    ? [MediaCharacter, string] extends [First, Rest]
-      ? MediaToken<Group>
-      : false
-    : false;
-
 /** @public */
 export type RequestContent<
   Name extends string,
   Choices extends MediaChoice[],
   Implicit extends number[] = [],
-> = string extends Name
-  ? ContentChoice<Choices[number]>
-  : StoredRange<Name> extends true
-    ? ContentChoice<Choices[number], string>
-    : Name extends `${string}/${string}`
-      ? ConcreteContent<Name, Choices, Implicit>
-      : never;
+> = Name extends `${string}/${string}`
+  ? ConcreteContent<Name, Choices, Implicit>
+  : never;
