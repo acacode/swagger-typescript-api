@@ -146,9 +146,36 @@ export function allowsPlainText(graph: Graph, node: NodeRef) {
       (schema) =>
         schema["contentEncoding"] === "binary" ? false : strings.local(schema),
       undefined,
-      strings.evaluate
+      { test: strings.evaluate }
     ) !== false
   );
+}
+
+function stringOnly(graph: Graph, root: NodeRef) {
+  return schemaLayers(graph, root, "allOf").some(({ schema }) => {
+    const types = typesOf(schema);
+
+    return types.length === 1 && types[0] === "string";
+  });
+}
+
+function stringCondition(
+  { wire, graph, node, schema }: WireContext,
+  scope: "schema" | "string"
+) {
+  if (wire !== "mixed" || schema["if"] === undefined) {
+    return null;
+  }
+
+  const strings =
+    scope === "string" ||
+    stringOnly(graph, node) ||
+    (stringOnly(graph, graph.child(node, "then")) &&
+      stringOnly(graph, graph.child(node, "else")));
+
+  return strings
+    ? kindAnalysis(graph, "string").evaluate(graph.child(node, "if"))
+    : null;
 }
 
 function wireString(context: WireContext, type: TypeExpr): TypeExpr {
@@ -162,6 +189,18 @@ function wireString(context: WireContext, type: TypeExpr): TypeExpr {
   }
 
   const text = withChecks(type, context, "string");
+  const condition = stringCondition(context, "string");
+
+  if (condition !== null) {
+    const branch = graph.child(node, condition ? "then" : "else");
+
+    if (
+      stringOnly(graph, branch) &&
+      childWire(graph, wire, node, branch) === "json"
+    ) {
+      return text;
+    }
+  }
 
   return mixedWire(wire) ? union([text, "Blob"]) : text;
 }
@@ -332,7 +371,7 @@ function textRestriction(graph: Graph, node: NodeRef, omitNull: boolean) {
   }
 
   return declaresNull &&
-    (!graph.dialect.jsonSchema2020 || possibleType(graph, node, "null"))
+    (graph.dialect.version === "3.0" || possibleType(graph, node, "null"))
     ? "null"
     : undefined;
 }
@@ -412,10 +451,12 @@ function conditional(context: WireContext): TypeExpr {
     );
   }
 
-  // A boolean schema selects the same branch for every instance. Keep
-  // its type and validator together, including references and conversions.
-  if (isBoolean(guard)) {
-    const selected = guard ? "then" : "else";
+  const condition = isBoolean(guard)
+    ? guard
+    : stringCondition(context, "schema");
+
+  if (condition !== null) {
+    const selected = condition ? "then" : "else";
 
     return schema[selected] === undefined ? "unknown" : branch(selected);
   }
@@ -758,7 +799,7 @@ export class TypeTranslator {
       }
     }
 
-    if (numeric && rules?.integerChoice) {
+    if (numeric && rules?.integerChoice?.canEmitBigInt === true) {
       alternatives.push(this.scalar(context, "integer", true));
     }
 
@@ -804,7 +845,7 @@ export class TypeTranslator {
       context,
       base,
       choice && !members
-        ? (rules) => this.scalarTypes({ ...context, rules }, choice)
+        ? (rules) => this.scalarTypes({ ...context, rules }, choice.types)
         : undefined
     );
 
