@@ -165,6 +165,54 @@ async function checkMessage(
 }
 
 describe("nested multipart form alternatives", () => {
+  it("requires a part in each branch's nested message and allows an empty JSON sibling", async () => {
+    const bundles = { type: "array", items: list };
+
+    const choice = {
+      type: "object",
+      oneOf: [
+        { properties: { left: bundles }, required: ["left"] },
+        { properties: { right: bundles }, required: ["right"] },
+      ],
+    };
+
+    const encoding = {
+      left: { contentType: mixed },
+      right: { contentType: mixed },
+    };
+
+    const { exchange, fetch, result } = await generated({
+      schema: { type: "array", prefixItems: [choice, list], items: false },
+      prefixEncoding: [
+        { ...nested, encoding },
+        { contentType: "application/json" },
+      ],
+    });
+
+    await expect(exchange({ body: [{ left: [[]] }, []] })).rejects.toThrow(
+      "Expected at least one multipart item"
+    );
+    await expect(exchange({ body: [{ right: [] }, []] })).rejects.toThrow(
+      "Expected at least one multipart value for right"
+    );
+    expect(fetch).not.toHaveBeenCalled();
+    await exchange({ body: [{ left: [["a"], ["b"]] }, []] });
+    expect(fetch).toHaveBeenCalledOnce();
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+        const a: api.ExchangeInput = { body: [{ left: [["a"], ["b"]] }, []] };
+        const b: api.ExchangeInput = { body: [{ right: [["c"]] }, []] };
+        const missing: api.ExchangeInput = { body: [/*TS2322*/{}/*end*/, []] };
+        const empty: api.ExchangeInput = { body: [/*TS2322*/{ left: [[]] }/*end*/, []] };
+        const none: api.ExchangeInput = { body: [/*TS2322*/{ right: [] }/*end*/, []] };
+        `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
   it("uses each position's media type before awaiting credentials for concurrent requests", async () => {
     const types = ["text/markdown", "application/json"];
 
