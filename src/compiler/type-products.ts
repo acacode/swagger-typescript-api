@@ -12,12 +12,14 @@ const limit = 65_536;
 export function typeProducts() {
   const aliases = new Map<string, { type: ts.TypeNode; source: NodeRef }>();
   const widths = new Map<ts.TypeNode, number>();
+  const nativeEnums = new Map<string, Enumeration>();
   const reduced = new Map<ts.IntersectionTypeNode, ts.TypeNode[]>();
 
   function register(
     alias: ts.TypeAliasDeclaration,
     source: NodeRef,
-    enumeration?: Enumeration
+    enumeration?: Enumeration,
+    native = false
   ) {
     aliases.set(alias.name.text, { type: alias.type, source });
 
@@ -26,6 +28,10 @@ export function typeProducts() {
         alias.type,
         enumeration.members.length + Number(enumeration.nullable)
       );
+
+      if (native) {
+        nativeEnums.set(alias.name.text, enumeration);
+      }
     }
   }
 
@@ -154,18 +160,143 @@ export function typeProducts() {
     }
   }
 
+  function overlappingEnums(names: Iterable<string>) {
+    const previous = new Map<string | number, string>();
+    const overlapping = new Set<string>();
+
+    for (const name of names) {
+      for (const { value } of nativeEnums.get(name)?.members ?? []) {
+        const first = previous.get(value);
+
+        if (first !== undefined && first !== name) {
+          overlapping.add(first);
+          overlapping.add(name);
+        }
+
+        previous.set(value, name);
+      }
+    }
+
+    return overlapping;
+  }
+
+  // Walk each alias once. Join connected intersections by moving only the
+  // smaller group, so recursive and shared models do not restart the walk.
+  function intersectionGroups() {
+    const owners = new Map<ts.Node, Set<ts.Node>>();
+
+    function merge(a: Set<ts.Node>, b: Set<ts.Node>) {
+      if (a === b) {
+        return a;
+      }
+
+      const [small, large] = a.size < b.size ? [a, b] : [b, a];
+
+      for (const node of small) {
+        large.add(node);
+        owners.set(node, large);
+      }
+
+      return large;
+    }
+
+    for (const type of widths.keys()) {
+      if (
+        !ts.isIntersectionTypeNode(type) ||
+        owners.has(type) ||
+        type.types.filter((part) => part.kind !== ts.SyntaxKind.ObjectKeyword)
+          .length < 2
+      ) {
+        continue;
+      }
+
+      const pending = new Set<ts.Node>([type]);
+      let group = new Set<ts.Node>();
+
+      for (const node of pending) {
+        const previous = owners.get(node);
+
+        if (previous) {
+          group = merge(previous, group);
+          continue;
+        }
+
+        owners.set(node, group);
+        group.add(node);
+
+        if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+          const alias = aliases.get(node.typeName.text);
+
+          if (alias && !nativeEnums.has(node.typeName.text)) {
+            pending.add(alias.type);
+          }
+        }
+
+        node.forEachChild((child) => {
+          pending.add(child);
+        });
+      }
+    }
+
+    return new Set(owners.values());
+  }
+
+  // Distinct TS enums can intersect to never, even when their values overlap.
+  // Restrict structural aliases to references in the same connected group.
+  function structuralEnums(
+    names: Map<ts.Node, string>,
+    updates: Map<ts.Node, ts.Node>,
+    unique: (name: string) => string
+  ) {
+    if (nativeEnums.size < 2) {
+      return;
+    }
+
+    for (const group of intersectionGroups()) {
+      const refs = new Map<string, ts.TypeReferenceNode[]>();
+
+      for (const node of group) {
+        if (
+          ts.isTypeReferenceNode(node) &&
+          ts.isIdentifier(node.typeName) &&
+          nativeEnums.has(node.typeName.text)
+        ) {
+          const name = node.typeName.text;
+          const uses = refs.get(name) ?? [];
+          uses.push(node);
+          refs.set(name, uses);
+        }
+      }
+
+      for (const name of overlappingEnums(refs.keys())) {
+        const alias = aliases.get(name);
+
+        if (alias) {
+          const id = names.get(alias.type) ?? unique(`${name}Value`);
+          names.set(alias.type, id);
+
+          for (const ref of refs.get(name) ?? []) {
+            updates.set(ref, factory.createTypeReferenceNode(id));
+          }
+        }
+      }
+    }
+  }
+
   // TypeScript distributes before it can remove duplicates. Emit the same
   // factors we measured, naming extracted terms so recursive fields stay finite.
   function simplify(
     statements: ts.Statement[],
     unique: (name: string) => string
   ) {
-    if (!reduced.size) {
+    const names = new Map<ts.Node, string>();
+    const updates = new Map<ts.Node, ts.Node>();
+    structuralEnums(names, updates, unique);
+
+    if (reduced.size + updates.size === 0) {
       return statements;
     }
 
-    const names = new Map<ts.Node, string>();
-    const updates = new Map<ts.Node, ts.Node>();
     const { emitContext } = active();
 
     for (const [type, parts] of reduced) {

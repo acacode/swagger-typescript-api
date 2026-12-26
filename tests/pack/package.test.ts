@@ -45,6 +45,7 @@ const invalidConsumer = `
   defineConfig({ output: { /*TS2322*/clean/*end*/: "yes" } });
   await generate({ source, /*TS2353*/httpClientType/*end*/: "axios" });
   await generate({ source, /*TS2353*/target/*end*/: "js" });
+  await generate({ source, /*TS2322*/enumStyle/*end*/: "invalid" });
   await generate({ source, plugins: [{ name: "broken", /*TS2322*/mapScalar/*end*/: false }] });
   const plugin: Plugin = {
     name: "metadata",

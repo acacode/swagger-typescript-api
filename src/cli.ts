@@ -8,7 +8,12 @@ import { parseArgs } from "node:util";
 import { defineCommand, renderUsage } from "citty";
 import * as z from "zod";
 
-import { accessSchema, filePath, referenceModes } from "./api/options.ts";
+import {
+  accessSchema,
+  enumStyles,
+  filePath,
+  referenceModes,
+} from "./api/options.ts";
 import { packageVersion } from "./assets.ts" with { type: "macro" };
 import * as Sta from "./index.ts";
 import { errorMessage } from "./ir.ts";
@@ -27,6 +32,10 @@ const flags = {
     description: "Output directory (default ./generated)",
   },
   references: { type: "string", description: referenceModes.join(", ") },
+  "enum-style": {
+    type: "string",
+    description: `${enumStyles.join(", ")} (default const)`,
+  },
   config: { type: "string", description: "TypeScript or JSON configuration" },
   client: {
     type: "boolean",
@@ -164,6 +173,7 @@ async function generate(args: string[]) {
 
   const overrides = {
     client: values.client,
+    enumStyle: values["enum-style"],
     references: values.references,
   };
 

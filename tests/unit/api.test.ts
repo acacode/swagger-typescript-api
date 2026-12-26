@@ -349,7 +349,7 @@ describe("Public API", () => {
   it.each([
     [{ httpClientType: "fetch" }, "Remove the transport selector"],
     [{ axios: true }, "Fetch is built in"],
-    [{ enumStyle: "const" }, "Unknown generation option enumStyle"],
+    [{ enumStyle: "invalid" }, "Expected enumStyle to be one of"],
     [{ hooks: {} }, "Unknown generation option hooks"],
     [{ layout: "single" }, "Unknown generation option layout"],
     [{ name: "Api" }, "Unknown generation option name"],

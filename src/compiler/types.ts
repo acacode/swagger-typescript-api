@@ -130,7 +130,12 @@ export type TypeExpr =
   | { kind: "checked"; type: TypeExpr; constraint: Constraint }
   | { kind: "literal"; value: JsonValue; docs?: string; int64?: LiteralInt64 }
   | { kind: "ref"; id: string }
-  | { kind: "mapped"; id?: string; wire: Scalar }
+  | {
+      kind: "mapped";
+      id?: string;
+      wire: Scalar;
+      projection?: Scalar | "object";
+    }
   | Untyped
   | ArrayTypeExpr
   | {
@@ -160,6 +165,7 @@ export interface TypeUse {
 }
 
 export interface TypeDeclaration {
+  role: "model" | "base" | "enum";
   discriminator?: DiscriminatorHint;
   id: string;
   node: NodeRef;

@@ -48,7 +48,9 @@ Read standard error for the diagnostic code. In library code, check `result.diag
 | `SCHEMA_APPROXIMATION` | Check the named constraint and the warning text. The generated TypeScript type can be broader than the values the client accepts. Use the generated validator to check [object keys](/cli#validate-object-keys) and [array items](/cli#validate-array-items) at runtime. |
 | `SCHEMA_NEVER` | Check that `enum` or `const` matches the declared type. For an array of allowed strings, put the string enum under `items`. The generated type is `never`. |
 | `PLUGIN_NAME` | Choose a valid identifier for the proposed role. For example, `string` can name a method but cannot name a type alias. |
-| `PLUGIN_SCALAR` | Return a type compatible with the original wire value or a valid type import from `mapScalar`. |
+| `PLUGIN_SCHEMA` | Use a supported [standalone type](/plugins#override-contract-types) or a valid type import in `mapSchema`. |
+| `PLUGIN_SCALAR` | Check the [scalar mapping](/plugins#override-contract-types). With the Fetch client, use the default type, `unknown` or a compatible imported type. |
+| `PLUGIN_ENUM_STYLE` | Return a supported [enum style](/cli#use-enum-values) or `undefined` from `selectEnumStyle`. |
 | `PLUGIN_ERROR` | Check the named [plugin hook](/plugins#choose-a-hook) and its return value. Match each path placeholder to a required path parameter. |
 | `INVALID_FILE`, `FILE_COLLISION` | Choose unique relative paths for generated files. Avoid reserved device names and paths that differ only in case. |
 | `FORMAT_ERROR`, `GENERATION_ERROR` | Check the reported error. If generation still fails without plugins, include a minimal specification and the generator version in a bug report. |

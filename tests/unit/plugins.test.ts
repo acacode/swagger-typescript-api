@@ -190,6 +190,7 @@ describe("Plugin return values", () => {
   });
 
   it.each([
+    ["selectEnumStyle", "class", "PLUGIN_ENUM_STYLE"],
     ["proposeName", 42, "PLUGIN_NAME"],
     ["proposeName", "class", "PLUGIN_NAME"],
     ["proposeName", "implements", "PLUGIN_NAME"],

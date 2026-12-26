@@ -102,15 +102,55 @@ Give each plugin a name and implement the hooks it needs. The plugin API follows
 | Hook | Input | Return value |
 | --- | --- | --- |
 | `transformOperation` | `OperationView` includes the method, path, operation ID, tags, parameters, deprecation flag, extensions and source location. | An `OperationPatch` with the changed fields, `{}` to keep the operation unchanged, or `null` to remove it. |
-| `mapScalar` | Scalar type, optional format, input or output direction and source location. | A compatible primitive, `unknown`, an imported type such as `{ from: "@app/ids", name: "PetId" }`, or `undefined`. |
+| `mapSchema` | `SchemaView` includes the schema object, direction and source location. Only runs for standalone contracts. | A replacement type for the entire schema or `undefined`. |
+| `mapScalar` | `ScalarView` adds the scalar type, optional format, default TypeScript type and client flag. | A scalar type, an imported type or `undefined`. |
+| `selectEnumStyle` | `EnumView` includes the allocated name, source location, direction, inline flag and suggested style. | An [enum style](/cli#use-enum-values) or `undefined`. |
 | `proposeName` | Suggested name, role and source location for a model, group, method, input, result or enum member. | A valid identifier or `undefined`. The generator resolves collisions. |
 | `emitExtra` | Final operation contracts, named models, allocated names, tag definitions and generated files. | An array of relative paths and text contents. |
 
 Hooks are synchronous and receive read-only views. If a hook returns a promise or another thenable, generation stops with a `PLUGIN_ERROR` naming the plugin and hook. For `transformOperation`, the diagnostic also names the operation. Load any asynchronous data before you register the plugin.
 
 - `transformOperation` runs in registration order. Return only the fields you want to change. You can set `method`, `path`, `operationId`, `tags` and `parameters`. To clear an operation ID, return `{ operationId: null }`. Other fields are read-only, so spreading the entire view into the patch is an error. Keep the parameter count, order, and locations intact. Path parameters must stay required and match the placeholders in the path.
-- For `mapScalar` and `proposeName`, the first defined proposal wins. Use valid TypeScript identifiers for imported types and proposed names. A type mapping does not convert runtime values. The client still validates the original schema.
+- For `mapSchema`, `mapScalar`, `selectEnumStyle` and `proposeName`, the first defined proposal for each hook wins. Use valid TypeScript identifiers for imported types and proposed names.
 - Every `emitExtra` hook sees the same formatted built-in files. The writer saves extra files as supplied. Use well-formed Unicode for paths and content. Choose unique relative paths and follow the [ownership rules](/library#write-files-safely).
+
+## Override contract types
+
+With `client: false`, you can match the types your transport accepts and returns. This config keeps inline enums as constant objects, emits named enums as TypeScript enums, and uses an application type for decoded timestamps.
+
+```ts custom-contracts.ts
+import { defineConfig } from "swagger-typescript-api";
+
+export default defineConfig({
+  source: { kind: "file", path: "./pets.yaml" },
+  client: false,
+  enumStyle: "enum",
+  plugins: [
+    {
+      name: "app-contracts",
+      selectEnumStyle: ({ inline }) => (inline ? "const" : undefined),
+      mapSchema({ schema }) {
+        if (schema["type"] === "object" && Object.keys(schema).length === 1) {
+          return "object";
+        }
+        return undefined;
+      },
+      mapScalar({ format, direction }) {
+        if (format === "date-time" && direction === "output") {
+          return { from: "@app/time", name: "Timestamp" };
+        }
+        return undefined;
+      },
+    },
+  ],
+});
+```
+
+- `mapSchema` runs first for schema objects, including arrays, enums and `$ref` objects. A match replaces the entire type, including nullability, and skips scalar mapping for that schema. Inspect `source.pointer` to target a specific location. Return `undefined` to let the compiler continue.
+- `mapScalar` can use `type`, `format`, `defaultType`, `schema` and `direction` to select a type. Standalone contracts accept `string`, `number`, `bigint`, `boolean`, `Blob`, `unknown` or a named import such as `{ from: "@app/time", name: "Timestamp" }`. The same choices work for `mapSchema`, which also accepts `object`.
+- Mappings affect TypeScript declarations only. Your transport must handle conversions. For example, only map `int64` to `number` if all values fit in the [safe integer range](/types#why-int64-uses-bigint).
+- With the Fetch client, the compiler skips `mapSchema` and limits `mapScalar` to `defaultType`, `unknown` or an imported type. Choose an import compatible with the wire value. The client still validates the original schema.
+- `selectEnumStyle` works in both modes. It receives `suggested` from `enumStyle` and `inline: true` for enums extracted from properties, parameters and other inline schemas. In `emitExtra`, read `model.enumStyle` for the style the compiler actually emitted.
 
 ## Generate types for a custom transport
 

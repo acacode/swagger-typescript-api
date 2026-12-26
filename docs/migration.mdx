@@ -20,7 +20,7 @@ Both CLI names still work. The default output directory has changed from the wor
 | `--modular`, `--name`, `-n` | Import from `index.ts`. Clients use separate modules. Give each API its own directory. |
 | `--js`, `--import-file-extension`, `--type-only-imports` | The generator emits TypeScript with `.ts` imports and marks type imports automatically. To compile to JavaScript with `tsc`, enable `rewriteRelativeImportExtensions`. Enable `declaration` for `.d.ts` files. |
 | `--module-name-first-tag`, `--module-name-index` | The first tag now names the group. Without a tag, the first path segment wins. Use a [plugin](/plugins#group-operations-by-path) to choose a different segment. |
-| `--enum-style`, `--generate-union-enums` | [String and numeric enums](/cli#use-enum-values) export a constant object and a type. Replace numeric reverse lookups such as `Status[0]` with an explicit lookup. |
+| `--enum-style`, `--generate-union-enums` | The [enum style](/cli#use-enum-values) now defaults to `const`. Use `--enum-style enum` for the v13 default or `--enum-style union` to replace `--generate-union-enums`. |
 | `--responses`, `--route-types`, `--extract-*` | Use the generated operation types, such as `GetPetInput` and `GetPetResult`. Narrow the result by status and body kind. |
 | `--disable-throw-on-error`, `--unwrap-response-data`, `--default-as-success` | [Handle the response](/responses) explicitly. Read `reply.ok` for HTTP success and `reply.body.data` for a decoded body. |
 | `--axios`, `--http-client`, `--api-class-name` | Use the Fetch client factory or keep `--no-client` for standalone contracts. |

@@ -586,13 +586,23 @@ interface Entry {
 
 function enumValidator(
   model: Enumeration,
-  name: string,
+  name: string | null,
   int64: Int64Validator
 ) {
-  let validator = `z.pipe(z.transform(JsonNumber.number), z.enum(${name}))`;
+  // Type-only unions and inlined const enums have no runtime binding.
+  const values =
+    name === null
+      ? `z.literal([${model.members
+          .map((m) =>
+            m.int64 === true ? `${m.value}n` : JSON.stringify(m.value)
+          )
+          .join(",")}])`
+      : `z.literal(Object.values(${name}))`;
+
+  const choice = name === null ? values : `z.enum(${name})`;
+  let validator = `z.pipe(z.transform(JsonNumber.number), ${choice})`;
 
   if (model.members.some((member) => member.int64 === true)) {
-    const values = `z.literal(Object.values(${name}))`;
     const exact = int64(values);
 
     const ordinary = model.members.some(
@@ -683,6 +693,17 @@ export function emitValidators(
 
   const entries = new Map<TypeExpr | TypeBinding, Entry>();
   const enums: string[] = [];
+
+  function enumImport({ enumStyle, identifier }: TypeBinding) {
+    if (enumStyle === "union" || enumStyle === "const-enum") {
+      return null;
+    }
+
+    const alias = unique(`enum${enums.length}`);
+    enums.push(`${identifier} as ${alias}`);
+
+    return alias;
+  }
 
   // The same bound model shares a validator across input and output.
   function resolve(expr: TypeExpr, direction: Direction) {
@@ -803,13 +824,9 @@ export function emitValidators(
     if (!isString(target) && "declaration" in target) {
       const model = target.declaration[direction];
 
-      if (isEnumeration(model)) {
-        const alias = unique(`enum${enums.length}`);
-        enums.push(`${target.identifier} as ${alias}`);
-        code = enumValidator(model, alias, int64);
-      } else {
-        code = schema(model, context);
-      }
+      code = isEnumeration(model)
+        ? enumValidator(model, enumImport(target), int64)
+        : schema(model, context);
     } else {
       code = schema(target, context);
     }

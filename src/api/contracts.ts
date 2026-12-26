@@ -10,9 +10,12 @@ export interface SourceAccess {
   readonly roots?: readonly string[];
 }
 
+export type EnumStyle = "const" | "enum" | "const-enum" | "union";
+
 export interface GenerateOptions {
   readonly source: Source;
   readonly client?: boolean;
+  readonly enumStyle?: EnumStyle;
   readonly references?: "document" | "same-source" | "allow-list";
   readonly plugins?: readonly Plugin[];
 }
@@ -104,19 +107,41 @@ export type SymbolView = Readonly<{
   source: SourceLocation;
 }>;
 
-export type ScalarView = Readonly<{
-  type: string;
-  format?: string;
+export type EnumView = Readonly<{
+  name: string;
+  source: SourceLocation;
+  direction: "input" | "output" | "both";
+  /** True for an enum extracted from a property, parameter or other inline schema. */
+  inline: boolean;
+  suggested: EnumStyle;
+}>;
+
+export type SchemaView = Readonly<{
+  schema: Readonly<Record<string, ExtensionValue>>;
   direction: "input" | "output";
   source: SourceLocation;
 }>;
 
-type ScalarMapping =
+export type ScalarView = SchemaView &
+  Readonly<{
+    /** TypeScript type selected before applying plugins. */
+    defaultType: ScalarType;
+    /** Whether the generator also emits a Fetch client. */
+    client: boolean;
+    type: string;
+    format?: string;
+  }>;
+
+type ScalarType =
   | "string"
   | "number"
   | "bigint"
   | "boolean"
   | "unknown"
+  | "Blob";
+
+export type ScalarMapping =
+  | ScalarType
   | Readonly<{ from: string; name: string }>;
 
 type StyleView = Readonly<{
@@ -174,6 +199,8 @@ export interface OperationContract extends OperationView {
 }
 
 export type ModelView = Readonly<{
+  /** Actual style after applying plugin choices and TypeScript limitations. */
+  enumStyle?: EnumStyle;
   name: string;
   direction: "input" | "output" | "both";
   source: SourceLocation;
@@ -192,7 +219,10 @@ export type ProgramView = Readonly<{
 export interface Plugin {
   readonly name: string;
   transformOperation?(operation: OperationView): OperationPatch | null;
+  /** Replaces an entire schema in standalone contracts, including nullability. */
+  mapSchema?(view: SchemaView): ScalarMapping | "object" | undefined;
   mapScalar?(scalar: ScalarView): ScalarMapping | undefined;
+  selectEnumStyle?(view: EnumView): EnumStyle | undefined;
   proposeName?(symbol: SymbolView): string | undefined;
   emitExtra?(program: ProgramView): readonly GeneratedFile[];
 }

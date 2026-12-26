@@ -16,6 +16,13 @@ export const referenceModes = [
   "allow-list",
 ] as const satisfies readonly GenerateOptions["references"][];
 
+export const enumStyles = [
+  "const",
+  "enum",
+  "const-enum",
+  "union",
+] as const satisfies readonly GenerateOptions["enumStyle"][];
+
 const nonBlank = z.string().refine((text) => text.trim().length > 0);
 export const filePath = nonBlank.refine((path) => path.isWellFormed());
 
@@ -45,7 +52,9 @@ const sourceSchema = z
 const pluginMetadata = z.object({
   name: nonBlank,
   transformOperation: z.function().optional(),
+  mapSchema: z.function().optional(),
   mapScalar: z.function().optional(),
+  selectEnumStyle: z.function().optional(),
   proposeName: z.function().optional(),
   emitExtra: z.function().optional(),
 });
@@ -89,6 +98,12 @@ const generation = z.strictObject(
       return value;
     }, sourceSchema),
     client: z.boolean("Expected a boolean for client").default(true),
+    enumStyle: z
+      .enum(
+        enumStyles,
+        `Expected enumStyle to be one of ${enumStyles.join(", ")}`
+      )
+      .default("const"),
     references: z
       .enum(
         referenceModes,
