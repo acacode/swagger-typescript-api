@@ -534,6 +534,30 @@ describe("GitHub Pages guides", () => {
     expect(second.stdout.trim()).toBe("Tama");
   });
 
+  it("runs the request and error examples against the sample API", async () => {
+    const cwd = await temporaryClientDirectory();
+    await generateFromGuide(cwd, "index.md");
+
+    const requests = await readFile("pages/requests.md", "utf-8");
+    const list = await runExample(cwd, snippet(requests, "ts"));
+    expect(list.stdout.trim()).toBe(
+      "https://pets.example.com/pets?limit=5\nTama"
+    );
+
+    const create = await runExample(
+      cwd,
+      snippet(requests.slice(requests.indexOf("## Create a pet")), "ts")
+    );
+
+    expect(create.stdout.trim()).toBe("43 Milo");
+
+    const errors = await readFile("pages/errors.md", "utf-8");
+    const result = await runExample(cwd, snippet(errors, "ts"));
+    expect(result.stdout.trim()).toBe(
+      "Pet not found\nInvalid pet data\nOffline"
+    );
+  });
+
   it("type-checks the standalone example without Zod", async () => {
     const cwd = await temporaryDirectory();
     const example = await generateFromGuide(cwd, "types.md");

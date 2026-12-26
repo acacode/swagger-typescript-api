@@ -19,7 +19,11 @@ export default defineConfig({
   })),
   sidebar: [
     { text: "Quickstart", link: "/" },
+    { text: "Connect your API", link: "/connect" },
+    { text: "Requests and authentication", link: "/requests" },
+    { text: "Handle errors", link: "/errors" },
     { text: "Generate types only", link: "/types" },
     { text: "Regenerate files", link: "/config" },
+    { text: "Troubleshooting", link: "/troubleshooting" },
   ],
 });

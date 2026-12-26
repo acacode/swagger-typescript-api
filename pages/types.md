@@ -13,6 +13,8 @@ npx sta generate -p pets.yaml -o contracts --no-client
 
 The types live in `contracts/index.ts`. Your app can use them without Zod.
 
+The generator itself uses Zod during development. npm normally installs it automatically. You can ship the generated contracts without installing Zod in the consuming app.
+
 ## Use the types
 
 The sample API expects a numeric ID and returns a pet with a name.
