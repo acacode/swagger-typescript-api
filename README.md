@@ -1,14 +1,27 @@
-# <img src="pages/public/logo.png" width="40" height="40" align="center" alt=""> Swagger TypeScript API
+<h1 align="center">
+  <img src="pages/public/logo.png" width="104" height="104" alt="">
+  <br>
+  Swagger TypeScript API
+</h1>
 
-Generate a typed Fetch client or standalone TypeScript contracts from Swagger 2.0 or OpenAPI 3.0, 3.1 or 3.2. Supply JSON or YAML. The client uses Zod Mini to check requests and responses.
+<p align="center">
+  Generate a typed Fetch client or standalone TypeScript types from Swagger or OpenAPI.
+</p>
 
-Read the [documentation](https://acacode.github.io/swagger-typescript-api/) or follow the [quickstart](docs/index.mdx) to run a request without a server. If you're upgrading, see the [migration guide](docs/migration.mdx).
+<p align="center">
+  <a href="https://acacode.github.io/swagger-typescript-api/"><strong>Documentation</strong></a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="pages/types.md">Types only</a> ·
+  <a href="docs/migration.mdx">Migrate from v13</a> ·
+  <a href="https://www.npmjs.com/package/swagger-typescript-api">npm</a> ·
+  <a href="https://github.com/acacode/swagger-typescript-api/discussions">Discussions</a>
+</p>
 
-## Generate a client in your project
+## Quickstart
 
 Use Node.js 22.x (from 22.22.3), 24.x (from 24.8.0), or 26 and later.
 
-Install the generator and Zod, then generate a client from your OpenAPI file.
+Replace `openapi.yaml` with your JSON or YAML file. The generator supports Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2.
 
 ```sh
 npm install --save-dev swagger-typescript-api
@@ -16,25 +29,7 @@ npm install zod@^4.6.7
 npx sta generate -p ./openapi.yaml
 ```
 
-For [typed multipart responses](docs/responses.mdx#read-multipart-responses), also install `@remix-run/multipart-parser` in the client project.
-
-For [structured YAML responses](docs/responses.mdx#read-yaml), install `yaml@^2.9.1` in the client project.
-
-Import the client from `generated/index.ts`. Keep `.sta-manifest.json` with the generated files so the writer can detect manual edits.
-
-To reuse settings, export `defineConfig({ ... })` as the default in [`swagger-typescript-api.config.ts`](docs/cli.mdx#save-a-configuration) and run `npx sta generate`. Both `sta` and `swagger-typescript-api` accept the same options.
-
-| Option | Behaviour |
-| --- | --- |
-| `-p`, `--path` | Read a local file or an HTTP(S) URL. Omit if the config supplies a source. |
-| `-o`, `--output` | Write to this directory. Defaults to `./generated`. |
-| `--no-client` | Generate standalone contracts without a Fetch runtime or validators. |
-| `--enum-style` | Choose `const` (default), `enum`, `const-enum` or `union`. |
-| `--references` | Choose `same-source` (default), `document`, or `allow-list`. |
-| `--clean`, `--no-clean` | Remove obsolete, unchanged generated files or disable configured cleanup. |
-| `--config` | Load a trusted TypeScript or JSON configuration file. |
-
-For the [Pets specification](docs/index.mdx#describe-an-endpoint), call the `getPet` operation through the `pets` group. Replace the example URL with your server's address.
+Import the client from `generated/index.ts`. This example uses the [Pets API](docs/index.mdx#describe-an-endpoint). Replace the URL with your server’s address or [try it offline](docs/index.mdx).
 
 ```ts
 import { createClient } from "./generated/index.ts";
@@ -49,6 +44,26 @@ if (reply.match === "200" && reply.body.kind === "decoded") {
 
 HTTP errors also return a result. Check `reply.match` and `reply.body.kind` before reading the data.
 
+## CLI and configuration
+
+For [typed multipart responses](docs/responses.mdx#read-multipart-responses), also install `@remix-run/multipart-parser` in the client project.
+
+For [structured YAML responses](docs/responses.mdx#read-yaml), install `yaml@^2.9.1` in the client project.
+
+Keep `.sta-manifest.json` with the generated files so the writer can detect manual edits.
+
+To reuse settings, export `defineConfig({ ... })` as the default in [`swagger-typescript-api.config.ts`](docs/cli.mdx#save-a-configuration) and run `npx sta generate`. Both `sta` and `swagger-typescript-api` accept the same options.
+
+| Option | Behaviour |
+| --- | --- |
+| `-p`, `--path` | Read a local file or an HTTP(S) URL. Omit if the config supplies a source. |
+| `-o`, `--output` | Write to this directory. Defaults to `./generated`. |
+| `--no-client` | Generate standalone contracts without a Fetch runtime or validators. |
+| `--enum-style` | Choose `const` (default), `enum`, `const-enum` or `union`. |
+| `--references` | Choose `same-source` (default), `document`, or `allow-list`. |
+| `--clean`, `--no-clean` | Remove obsolete, unchanged generated files or disable configured cleanup. |
+| `--config` | Load a trusted TypeScript or JSON configuration file. |
+
 ## Guides
 
 - [CLI and configuration](docs/cli.mdx) covers flags, naming, enum values, and model validation.
@@ -59,8 +74,6 @@ HTTP errors also return a result. Check `reply.match` and `reply.body.kind` befo
 - [Requests](docs/requests.mdx) covers inputs, authentication, and uploads.
 - [Responses](docs/responses.mdx) explains status matching, validation errors, and event streams.
 - [Troubleshooting](docs/troubleshooting.mdx) helps diagnose generation and runtime failures.
-
-Ask questions in [Discussions](https://github.com/acacode/swagger-typescript-api/discussions).
 
 ## Development
 
