@@ -51,6 +51,8 @@ jobs:
       - run: bun run build
       - if: matrix.node-version == 26
         run: bun run knip
+      - if: matrix.node-version == 26
+        run: bun run docs:build
       - run: bun run test:pack
 
   minimum-node:

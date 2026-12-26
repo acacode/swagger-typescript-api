@@ -51,6 +51,7 @@
     "test:models": "spock fmt --check && spock check --exact --no-gpu --no-cache --ignore-expect && spock prove --no-cache --timeout 60 && spock test --mode drive",
     "test:pack": "vitest run tests/pack",
     "test:tear": "tear test --host 'node tests/conformance/publication.tear.ts' --runs 24 --seed 1879 && tear test --host 'node tests/conformance/projection.tear.ts' --runs 16 --seed 1879",
+    "docs:build": "docusite build",
     "docs": "docs7 dev ./docs"
   },
   "dependencies": {
@@ -69,6 +70,7 @@
     "@types/node": "26.6.12",
     "@upstash/docs7": "0.1.15",
     "ajv": "8.20.0",
+    "docusite": "0.2.0",
     "eslint-plugin-github": "6.1.2",
     "eslint-plugin-sonarjs": "4.2.3",
     "knip": "6.58.0",
