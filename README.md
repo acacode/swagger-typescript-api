@@ -88,7 +88,7 @@ Run `bun run fix` to apply Ultracite fixes. See the [test guide](tests/README.md
 
 Run `bun run docs` to preview the [Docs7 guides](docs/) locally. Edit [docs.json](docs/docs.json) to change the navigation.
 
-Run `bun run docs:build` to build the same guides with Docusite for GitHub Pages. Use `bunx docusite preview` to check the site under `/swagger-typescript-api/`. Keep the MDX compatible with Markdown so both renderers can read it.
+Run `bun run docs:build` to build the [short guides](pages/) for GitHub Pages. Use `bunx docusite preview` to check the site under `/swagger-typescript-api/`.
 
 ## License
 
