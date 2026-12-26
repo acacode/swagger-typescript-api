@@ -109,7 +109,7 @@ ${schema("### Validate object keys")}
 ${schema("### Validate array items")}
 `
     );
-    await runCli(cwd, "generate", "-p", "keys.yaml");
+    await runCli(cwd, "generate", "-p", "keys.yaml", "--validation", "zod");
 
     const { stdout } = await runExample(
       cwd,
@@ -389,6 +389,8 @@ ${snippet(guide, "yaml ordered")}
 
     expect(output.trim()).toBe(snippet(guide, "text"));
 
+    await runCli(cwd, ...args, "--validation", "zod");
+
     const validation = await runExample(
       cwd,
       snippet(await page("cli"), "ts validate.ts")
@@ -553,8 +555,35 @@ describe("GitHub Pages guides", () => {
 
     const errors = await readFile("pages/errors.md", "utf-8");
     const result = await runExample(cwd, snippet(errors, "ts"));
-    expect(result.stdout.trim()).toBe(
-      "Pet not found\nInvalid pet data\nOffline"
+    expect(result.stdout.trim()).toBe("Pet not found\nInvalid JSON\nOffline");
+  });
+
+  it("runs the same example with the plugin, CLI override and explicit Zod flag", async () => {
+    const cwd = await temporaryConfigDirectory();
+    const example = await generateFromGuide(cwd, "validation.md");
+
+    const result = async () => {
+      const { stdout } = await runExample(cwd, example);
+
+      return stdout.trim();
+    };
+
+    await expect(result()).resolves.toBe("invalid");
+
+    const guide = await readFile("pages/validation.md", "utf-8");
+    await writeFile(
+      join(cwd, "swagger-typescript-api.config.ts"),
+      snippet(guide.slice(guide.indexOf("## Save the plugin")), "ts")
+    );
+    await runCli(cwd, "generate", "--validation", "none");
+    await expect(result()).resolves.toBe("decoded");
+    await runCli(cwd, "generate");
+    await expect(result()).resolves.toBe("invalid");
+    await expect(
+      runCli(cwd, "generate", "--validation", "other")
+    ).rejects.toHaveProperty(
+      "stderr",
+      expect.stringContaining("[INVALID_OPTION] Expected validation")
     );
   });
 

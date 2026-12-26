@@ -498,7 +498,7 @@ class JsonNumber {
 
 // A decimal integer token may round even when String(value) spells the
 // same digits. Compare the integer stored by the engine with the wire.
-function wireNumber(value: number, source: string) {
+export function wireNumber(value: number, source: string) {
   if (
     !Number.isSafeInteger(value) &&
     !/[.Ee]/u.test(source) &&

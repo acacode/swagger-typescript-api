@@ -115,6 +115,27 @@ function allowedName(name: string, role: SymbolView["role"]) {
   );
 }
 
+export function selectValidation(plugins: readonly Plugin[]) {
+  for (const plugin of plugins) {
+    const choice = callPlugin(plugin, () =>
+      synchronous("selectValidation", plugin.selectValidation?.())
+    );
+
+    if (choice !== undefined) {
+      if (choice !== "zod" && choice !== "none") {
+        throw new GenerationError(
+          "PLUGIN_VALIDATION",
+          `Plugin ${plugin.name} must select none or zod.`
+        );
+      }
+
+      return choice;
+    }
+  }
+
+  return "none";
+}
+
 export function selectEnumStyle(
   plugins: readonly Plugin[],
   view: EnumView

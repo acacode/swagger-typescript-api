@@ -150,7 +150,7 @@ async function generate(
     );
   });
 
-  const result = success(await Sta.generate({ source }));
+  const result = success(await Sta.generate({ source, validation: "zod" }));
   const directory = await temporaryClientDirectory();
   await Sta.write(result, { directory });
 

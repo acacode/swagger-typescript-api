@@ -7,6 +7,7 @@ import { javascript } from "./javascript.ts";
 
 describe("Plugin return values", () => {
   it.each([
+    ["selectValidation", {}],
     ["mapScalar", { name: "Id", from: "ids" }],
     ["emitExtra", [{ path: "extra.txt", content: "extra" }]],
   ] as const)(
@@ -30,6 +31,16 @@ describe("Plugin return values", () => {
       expect(result).not.toHaveProperty("files");
     }
   );
+
+  it("rejects unsupported validators returned by a plugin", async () => {
+    const result = await javascript.generate({
+      source: doc(petApi),
+      plugins: [{ name: "custom", selectValidation: () => "unsupported" }],
+    });
+
+    expect(result.diagnostics[0]?.code).toBe("PLUGIN_VALIDATION");
+    expect(result).not.toHaveProperty("files");
+  });
 
   it("checks Fetch methods after plugins filter and transform operations", async () => {
     const operation = { responses: { 204: { description: "Done" } } };

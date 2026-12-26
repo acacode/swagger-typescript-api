@@ -1,7 +1,7 @@
 import * as ts from "typescript/ast";
 
 import type { GeneratedFile, OperationContract } from "../api/contracts.ts";
-import { proposeName } from "../api/plugins.ts";
+import { proposeName, selectValidation } from "../api/plugins.ts";
 import { scalarLiteral } from "../compiler/emit.ts";
 import { bindSchemas, collectSchemas, emitSchemas } from "../compiler/index.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
@@ -151,12 +151,16 @@ function usedContractTypes(declarations: ts.Node[]) {
 }
 
 export async function emit(model: ApiModel, options: Options, report: Report) {
-  const runtime = await loadRuntime();
+  const validation = options.client
+    ? (options.validation ?? selectValidation(options.plugins))
+    : "none";
+
+  const runtime = await loadRuntime(validation);
   const operations = model.operations.map(withReachableResponseMedia);
 
   const { operations: compiledGroups, schemas: collected } = collectSchemas(
     { ...model, operations },
-    options,
+    { ...options, validation },
     report,
     (collector) =>
       groupOperations(operations, options.plugins).map((group) => ({

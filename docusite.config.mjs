@@ -22,6 +22,7 @@ export default defineConfig({
     { text: "Connect your API", link: "/connect" },
     { text: "Requests and authentication", link: "/requests" },
     { text: "Handle errors", link: "/errors" },
+    { text: "Optional validation", link: "/validation" },
     { text: "Generate types only", link: "/types" },
     { text: "Regenerate files", link: "/config" },
     { text: "Troubleshooting", link: "/troubleshooting" },

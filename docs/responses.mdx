@@ -6,6 +6,8 @@ description: "Distinguish HTTP errors from failed requests and read a response w
 
 An HTTP status such as 404 or 500 does not reject the call. Missing credentials, network failures, cancellation, or a failure to read the body can reject it.
 
+The default client parses the body without checking it against a schema. All schema checks described below require [Zod validation](/cli#validate-a-model). Malformed JSON can produce an `invalid` body in either mode.
+
 ## Read the declared response
 
 The [quickstart](/) declares a JSON body for `200` and no body for `404`. The generated `GetPetResult` type reflects those two cases. Check `match` and then `body.kind` before reading data.
@@ -28,9 +30,9 @@ export function petName(reply: GetPetResult): string {
 }
 ```
 
-For declared responses, including HTTP errors, the client validates decoded JSON, text and form fields against the matching schema. It keeps additional JSON fields. Without a schema, the client only decodes the body.
+With [Zod validation](/cli#validate-a-model), for declared responses including HTTP errors, the client validates decoded JSON, text and form fields against the matching schema. It keeps additional JSON fields. Without a schema, the client only decodes the body.
 
-For example, `{"id":42}` lacks the required `name` in the quickstart. The client returns `body.kind === "invalid"` and preserves `status`, `match`, and `headers`.
+For example, `{"id":42}` lacks the required `name` in the quickstart. The default client returns `decoded`. With `--validation zod` the client returns `invalid`. Both preserve `status`, `match` and `headers`.
 
 ## Interpret the status
 
@@ -47,7 +49,7 @@ Use `ok` to distinguish success and failure when both use the `default` response
 | `untyped` | The server sent a body for an unmatched status, or the media type was missing or unmatched. | `body.data` has type `unknown`. Check `body.data instanceof Blob` before calling `body.data.text()`. |
 | `invalid` | Parsing or schema validation failed. A zero-byte body with a matching JSON media type fails parsing. | Inspect `body.cause` for the parse error or Zod issues. |
 
-In JSON, [`int64` integers](/types#why-int64-uses-bigint) become `bigint` values, even for small IDs such as `42n`. Quoted numbers fail integer validation. [Dates and timestamps](/types#dates-and-files) stay as strings. In OpenAPI 3.1 and 3.2, JSON strings with `format: binary` also stay as strings.
+In JSON, [`int64` integers](/types#why-int64-uses-bigint) become `bigint` values, even for small IDs such as `42n`. The Zod plugin rejects quoted numbers for integer fields. [Dates and timestamps](/types#dates-and-files) stay as strings. In OpenAPI 3.1 and 3.2, JSON strings with `format: binary` also stay as strings.
 
 For a raw binary response such as `application/octet-stream`, the client returns a `Blob`. An array or integer schema alone does not tell the client how to convert those bytes into JSON values. For raw files, `maxLength` counts bytes. The check happens after reading each file, so it does not limit the amount of memory used to download it.
 

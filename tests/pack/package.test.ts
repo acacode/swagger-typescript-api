@@ -251,7 +251,6 @@ describe("npm package", () => {
       await expect(read("from-api")).resolves.toBe(await read("sta"));
       await cp(join(cwd, "sta"), join(root, "sdk"), { recursive: true });
       await writeFile(join(root, "package.json"), '{"type":"module"}');
-      install(root, `zod@${metadata.peerDependencies.zod}`);
 
       function compileClient() {
         execFileSync(

@@ -654,6 +654,7 @@ function operationDescriptor(
   method: string,
   {
     validators: { lookup },
+    textScalars,
     forms: {
       multipartDescriptors,
       multipartHeaders,
@@ -789,7 +790,7 @@ function operationDescriptor(
       }
 
       case "value": {
-        return base;
+        return textScalars.has(media) ? { ...base, textScalar: true } : base;
       }
 
       default: {

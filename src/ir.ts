@@ -22,7 +22,8 @@ export type Raw = Record<string, JsonValue>;
 
 export type Direction = "input" | "output";
 
-export type Options = Required<GenerateOptions>;
+export type Options = Required<Omit<GenerateOptions, "validation">> &
+  Pick<GenerateOptions, "validation">;
 
 export interface NodeRef {
   readonly id: string;

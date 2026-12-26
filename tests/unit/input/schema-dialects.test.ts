@@ -166,6 +166,7 @@ describe("Schema dialects", () => {
     });
 
     const result = await Sta.generate({
+      validation: "zod",
       source: {
         kind: "document",
         baseUri: server.href,

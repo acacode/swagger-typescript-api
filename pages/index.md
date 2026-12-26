@@ -1,6 +1,6 @@
 # Generate your first API client
 
-Give swagger-typescript-api a Swagger or OpenAPI file and it writes TypeScript methods for your endpoints. You get autocomplete for inputs and a check that the response matches your API.
+Give swagger-typescript-api a Swagger or OpenAPI file and it writes TypeScript methods for your endpoints. Your editor can suggest parameters and show the response type as you write each call.
 
 Already have an HTTP client? [Generate types only](./types.md). Have a specification ready? [Connect your API](./connect.md).
 
@@ -15,14 +15,13 @@ npm init -y
 npm pkg set type=module
 ```
 
-## 2. Install the generator and client dependency
+## 2. Install the generator
 
 ```sh
 npm install -D swagger-typescript-api
-npm install zod@^4.6.7
 ```
 
-The generator runs during development. It uses Zod, which npm normally installs as a peer dependency. The generated client also imports `zod/mini` to check requests and responses, so keep Zod in your app's production dependencies.
+The generator runs during development. The example client uses native Fetch and needs no extra packages.
 
 ## 3. Generate the files
 
@@ -57,11 +56,11 @@ if (reply.match === "200" && reply.body.kind === "decoded") {
 node demo.ts
 ```
 
-You should see `Tama`. The client filled in `{id}` in `GET /pets/{id}`, matched the declared `200` response and checked that the pet has a numeric ID and a name.
+You should see `Tama`. The client filled in `{id}` in `GET /pets/{id}`, matched the declared `200` response and decoded the JSON.
 
 ## 5. Try a change
 
-Remove `name` from the sample response and log `reply.body.kind` before the `if`. You should see `invalid`. The server returned HTTP 200, but the data is incomplete.
+Change `42` to `"42"` in the call to `getPet`. Your editor should flag it because the ID must be a number. TypeScript checks your code as you write it. To check data from a server at runtime, [enable Zod](./validation.md).
 
 Next, [send a JSON body with a token](./requests.md), [handle a missing pet](./errors.md) or [switch to your own server](./connect.md).
 

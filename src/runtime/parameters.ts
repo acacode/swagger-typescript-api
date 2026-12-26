@@ -1,5 +1,3 @@
-import type * as z from "zod/mini";
-
 import { httpToken } from "./media.ts";
 import { parameterEncoding, styleEncoding } from "./representations.ts";
 import type {
@@ -13,6 +11,7 @@ import type {
   SecurityContext,
   SecurityScheme,
   WireField,
+  RuntimeValidator,
 } from "./types.ts";
 import {
   isBigInt,
@@ -350,7 +349,7 @@ const appendQuery = (url: URL, pairs: string[]) => {
 };
 
 export const validateInput = (
-  result: ReturnType<z.ZodMiniType["safeParse"]> | undefined,
+  result: ReturnType<RuntimeValidator["safeParse"]> | undefined,
   label: string
 ) => {
   if (result && !result.success) {
@@ -360,7 +359,7 @@ export const validateInput = (
 
 export function requestJson(
   value: RequestInput["body"],
-  validator: z.ZodMiniType | undefined,
+  validator: RuntimeValidator | undefined,
   label: string
 ) {
   const text = jsonText(value, label);

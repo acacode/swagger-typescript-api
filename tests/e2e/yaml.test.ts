@@ -41,7 +41,7 @@ async function generate(request: Raw, response: Raw) {
     },
   });
 
-  return success(await Sta.generate({ source }));
+  return success(await Sta.generate({ source, validation: "zod" }));
 }
 
 describe("YAML payloads", () => {

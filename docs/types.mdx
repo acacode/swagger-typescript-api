@@ -4,6 +4,8 @@ sidebarTitle: "Type mappings"
 description: "Choose values for generated models and see how the Fetch client preserves 64-bit integers, dates and binary data."
 ---
 
+The TypeScript types apply to both Fetch modes. Runtime schema checks and named validators in this guide require [Zod validation](/cli#validate-a-model).
+
 The Fetch client and [standalone contracts](/cli#choose-the-output) share the same schema types. A client method can narrow its input to values that the [request encoding](/requests#send-a-body) can represent. For JSON fields, read `type` and `format` together.
 
 | OpenAPI type | Format | TypeScript | Example value |
@@ -65,7 +67,9 @@ For an `int64` ID and an `int32` count, the Fetch client preserves both values.
 | JSON request or response        | `{"id":9007199254740993,"count":2}`   |
 | Decoded response in `body.data` | `{ id: 9007199254740993n, count: 2 }` |
 
-When several `anyOf` groups apply, the client chooses integer types that satisfy all the groups together. Suppose one group requires exactly one of `id` and `count` to use `int64` and the other to use `int32`. A second group requires an `int64` ID and allows either format for the count. The only compatible result for `{"id":42,"count":2}` is `{ id: 42n, count: 2 }`.
+The default client converts an integer to `bigint` if a matching field path declares `int64`. Use consistent formats across alternatives. To resolve ambiguous alternatives using their schema constraints, enable [Zod validation](/cli#validate-a-model).
+
+With Zod, when several `anyOf` groups apply, the client chooses integer types that satisfy all the groups together. Suppose one group requires exactly one of `id` and `count` to use `int64` and the other to use `int32`. A second group requires an `int64` ID and allows either format for the count. The only compatible result for `{"id":42,"count":2}` is `{ id: 42n, count: 2 }`.
 
 When decoding JSON, the client first tries to keep every integer outside the safe range in an available `bigint` field. If the schema requires a `number`, the client checks whether it can represent the integer exactly. This check applies to plain decimal integers, including values in additional properties. Fractional and exponent forms still use floating-point semantics for `number` fields.
 

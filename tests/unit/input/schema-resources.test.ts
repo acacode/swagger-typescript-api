@@ -41,6 +41,7 @@ describe("OpenAPI 3.1 schema resources", () => {
 
     const result = success(
       await Sta.generate({
+        validation: "zod",
         ...document({ openapi: "3.1.1", components: { schemas } }),
         references: "document",
       })
@@ -87,6 +88,7 @@ describe("OpenAPI 3.1 schema resources", () => {
 
     const result = success(
       await Sta.generate({
+        validation: "zod",
         ...document({ openapi: "3.1.1", components: { schemas } }),
         references: "document",
       })

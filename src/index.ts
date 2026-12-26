@@ -1,5 +1,6 @@
 import type {
   CliConfig,
+  Plugin,
   GenerateOptions,
   SourceAccess,
   Generation,
@@ -42,6 +43,11 @@ export type {
 
 /** @public */
 export { write, WriteError } from "./api/writer.ts";
+
+/** Generate Zod Mini schemas and validate Fetch requests and responses. @public */
+export function zodValidation(): Plugin {
+  return { name: "zod", selectValidation: () => "zod" };
+}
 
 /** Type-check a CLI configuration without applying defaults or running the generator. @public */
 export function defineConfig(config: CliConfig): CliConfig {
