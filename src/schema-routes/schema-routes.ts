@@ -11,6 +11,7 @@ import type {
   ParsedSchema,
   RequestResponseInfo,
   RouteLinkInfo,
+  RouteNameInfo,
   SchemaTypeEnumContent,
   SchemaTypeObjectContent,
   SchemaTypePrimitiveContent,
@@ -31,6 +32,7 @@ import type { TemplatesWorker } from "../templates-worker.js";
 import type { TypeNameFormatter } from "../type-name-formatter.js";
 import { escapeJsTemplateLiteralStatic } from "../util/escape-js-template-literal-with-path-params.js";
 import { generateId } from "../util/id.js";
+import { pascalCase } from "../util/pascal-case.js";
 import { SpecificArgNameResolver } from "./util/specific-arg-name-resolver.js";
 
 const CONTENT_KIND = {
@@ -120,6 +122,11 @@ export class SchemaRoutes {
   FORM_DATA_TYPES: string[] = [];
 
   routes: ParsedRoute[] = [];
+  // Counts per `${pascalCase(moduleName)}|${typeNamespaceBase}` so
+  // preserved operationIds that PascalCase-collide (e.g. `sample_getInfo`
+  // and `sampleGetInfo`) still get unique route-type namespaces.
+  routeTypeNamespaceDuplicatesMap = new Map<string, number>();
+  usedRouteTypeNamespaces = new Set<string>();
   hasSecurityRoutes = false;
   hasQueryRoutes = false;
   hasFormDataRoutes = false;
@@ -1151,11 +1158,28 @@ export class SchemaRoutes {
       },
     );
 
+    // Copied/custom route-name templates may predate this option, so preserve
+    // valid-identifier operationIds here as well. The onFormatRouteName hook
+    // below can still override the result.
+    const preserveRouteName =
+      this.config.disableFormatRouteNames ||
+      this.config.allowSpecialCharacter ||
+      this.config.allowSpecialCharacters;
+    const operationId = rawRouteInfo.operationId;
+    const routeNameTemplateResult =
+      preserveRouteName &&
+      typeof operationId === "string" &&
+      /^[$_\p{ID_Start}](?:[$_\p{ID_Continue}]|\u200C|\u200D)*$/u.test(
+        operationId,
+      )
+        ? operationId
+        : routeNameFromTemplate;
+
     const routeName =
       this.config.hooks.onFormatRouteName?.(
         rawRouteInfo,
-        routeNameFromTemplate,
-      ) || routeNameFromTemplate;
+        routeNameTemplateResult,
+      ) || routeNameTemplateResult;
 
     const duplicateIdentifier = `${moduleName}|${routeName}`;
 
@@ -1177,16 +1201,55 @@ export class SchemaRoutes {
 
     const duplicates = routeNameDuplicatesMap.get(duplicateIdentifier);
 
-    const routeNameInfo = {
+    const routeNameInfo: RouteNameInfo = {
       usage: routeName + (duplicates > 1 ? duplicates : ""),
       original: routeName,
       duplicate: duplicates > 1,
     };
 
-    return (
+    const createdRouteName =
       this.config.hooks.onCreateRouteName?.(routeNameInfo, rawRouteInfo) ||
-      routeNameInfo
+      routeNameInfo;
+
+    // The route-type namespace is PascalCase(createdRouteName.usage), but
+    // distinct usages can collapse to the same PascalCase name (preserved
+    // `sample_getInfo` vs `sampleGetInfo`). Dedupe the namespace itself,
+    // so colliding namespaces get a suffix (`SampleGetInfo2`) without
+    // renaming the distinct route methods. Compute/dedupe only here, after
+    // onCreateRouteName, because the hook may rename `usage` (by mutating
+    // routeNameInfo or returning a new object) and templates prefer
+    // typeNamespace over deriving it from usage. A hook that explicitly
+    // sets typeNamespace keeps that base; it is still deduplicated.
+    const typeNamespaceBase =
+      createdRouteName.typeNamespace ||
+      pascalCase(createdRouteName.usage || routeNameInfo.usage);
+    // Route-type namespaces sit inside the PascalCase module namespace,
+    // so uniqueness is scoped by that (not the raw module name).
+    const typeNamespaceScope = pascalCase(moduleName || "");
+    const typeNamespaceIdentifier = `${typeNamespaceScope}|${typeNamespaceBase}`;
+    const typeNamespaceDuplicates =
+      (this.routeTypeNamespaceDuplicatesMap.get(typeNamespaceIdentifier) ?? 0) +
+      1;
+    this.routeTypeNamespaceDuplicatesMap.set(
+      typeNamespaceIdentifier,
+      typeNamespaceDuplicates,
     );
+    let typeNamespaceSuffix = typeNamespaceDuplicates;
+    let typeNamespace =
+      typeNamespaceBase + (typeNamespaceSuffix > 1 ? typeNamespaceSuffix : "");
+    // A suffixed name can still collide with a route whose natural
+    // PascalCase name ends in that digit (e.g. `sample_getInfo2`).
+    while (
+      this.usedRouteTypeNamespaces.has(`${typeNamespaceScope}|${typeNamespace}`)
+    ) {
+      typeNamespaceSuffix += 1;
+      typeNamespace = `${typeNamespaceBase}${typeNamespaceSuffix}`;
+    }
+    this.usedRouteTypeNamespaces.add(`${typeNamespaceScope}|${typeNamespace}`);
+
+    // onCreateRouteName may return a frozen object, so return a copy
+    // instead of mutating the hook's result.
+    return { ...createdRouteName, typeNamespace };
   };
 
   parseRouteInfo = (
@@ -1461,6 +1524,8 @@ export class SchemaRoutes {
     >[],
   ) => {
     this.config.routeNameDuplicatesMap.clear();
+    this.routeTypeNamespaceDuplicatesMap.clear();
+    this.usedRouteTypeNamespaces.clear();
 
     const pathsEntries = Object.entries(
       resolvedSwaggerSchema.usageSchema.paths || {},
@@ -1546,9 +1611,18 @@ export class SchemaRoutes {
 
             // TODO: https://github.com/acacode/swagger-typescript-api/issues/152
             // TODO: refactor
+            // Only strip a duplicate-count suffix (`original` + digits, as
+            // appended for duplicate route names). An onCreateRouteName hook
+            // may rename `usage` to an unrelated name in a multi-route
+            // module; reverting any usage !== original would undo that rename.
+            const usageBase = usageName || "";
+            const originalBase = originalName || "";
+            const isDuplicateSuffixUsage =
+              usageBase.startsWith(originalBase) &&
+              /^\d+$/.test(usageBase.slice(originalBase.length));
             if (
               routesGroup.length > 1 &&
-              usageName !== originalName &&
+              isDuplicateSuffixUsage &&
               !routesGroup.some(
                 ({ routeName, id }) =>
                   id !== route.id && originalName === routeName.original,

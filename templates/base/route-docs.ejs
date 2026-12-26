@@ -6,9 +6,10 @@ const { raw, request, routeName } = route;
 const jsDocDescription = raw.description ?
     ` * @description ${formatDescription(raw.description, true)}` :
     fmtToJSDocLine('No description', { eol: false });
+const docName = it.useTypeNamespace && routeName.typeNamespace ? routeName.typeNamespace : pascalCase(routeName.usage);
 const jsDocLines = _.compact([
     _.size(raw.tags) && ` * @tags ${raw.tags.map((tag) => formatDescription(tag, true)).join(", ")}`,
-    ` * @name ${escapeJSDocContent(pascalCase(routeName.usage))}`,
+    ` * @name ${escapeJSDocContent(docName)}`,
     raw.summary && ` * @summary ${formatDescription(raw.summary, true)}`,
     ` * @request ${escapeJSDocContent(_.upperCase(request.method))}:${escapeJSDocContent(raw.route)}`,
     raw.deprecated && ` * @deprecated`,
