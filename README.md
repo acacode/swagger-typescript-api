@@ -1,4 +1,4 @@
-# Swagger TypeScript API
+# <img src="pages/public/logo.png" width="40" height="40" align="center" alt=""> Swagger TypeScript API
 
 Generate a typed Fetch client or standalone TypeScript contracts from Swagger 2.0 or OpenAPI 3.0, 3.1 or 3.2. Supply JSON or YAML. The client uses Zod Mini to check requests and responses.
 
