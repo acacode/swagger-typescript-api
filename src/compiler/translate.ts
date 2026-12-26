@@ -34,10 +34,12 @@ import type { Composition } from "./composition.ts";
 import {
   branchScope,
   composition,
+  conjuncts,
   containerHint,
   hasUntypedContainer,
   remainingItems,
   sharedScope,
+  singleReference,
 } from "./composition.ts";
 import { invalidPattern, withBinaryLimit, withChecks } from "./constraints.ts";
 import type { TranslationContext } from "./containers.ts";
@@ -54,7 +56,13 @@ import {
   sourceName,
 } from "./discriminator.ts";
 import { checkSchemaDepth, constraintTarget } from "./limits.ts";
-import { finite, inferredType, literals, projectLiteral } from "./literals.ts";
+import {
+  finite,
+  inferredType,
+  literals,
+  predicates,
+  projectLiteral,
+} from "./literals.ts";
 import type { Wire } from "./multipart.ts";
 import {
   childWire,
@@ -66,6 +74,7 @@ import {
 import { modelName } from "./names.ts";
 import { mapScalar, schemaMapper } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
+import { taggedAlternatives } from "./tagged-alternatives.ts";
 import type {
   TypeDeclaration,
   DiscriminatorHint,
@@ -265,22 +274,120 @@ const constraints = [
 
 const conditionalConstraints = [...constraints, "if", "then", "else"];
 
-const supportsFinite = (schema: Raw): boolean => {
+// A literal admitted by two branches must be removed from oneOf. Count
+// repeated references separately even if they resolve to the same literal.
+// Bound candidate × branch work for large generated lists of constants.
+function finiteChoice(graph: Graph, node: NodeRef, schema: Raw) {
+  const branches = list(schema["oneOf"]);
+  let count = 0;
+
+  for (const index of branches.keys()) {
+    const child = graph.child(node, "oneOf", index);
+    const { value } = constraintTarget(graph, child);
+
+    if (!isRecord(value)) {
+      return false;
+    }
+
+    if (Array.isArray(value["enum"])) {
+      count += value["enum"].length;
+    } else if (Object.hasOwn(value, "const")) {
+      count += 1;
+    } else {
+      return false;
+    }
+
+    if (count * branches.length > 65_536) {
+      return false;
+    }
+  }
+
+  return count > 0;
+}
+
+function supportsFinite(graph: Graph, node: NodeRef, schema: Raw) {
+  if (schema["enum"] !== undefined || Object.hasOwn(schema, "const")) {
+    return true;
+  }
+
   const finiteRef = isString(schema["$ref"]) && schema["type"] !== undefined;
 
+  // An alias adds no constraints. Its target will be translated once,
+  // without rescanning the remainder of every annotated reference chain.
   const exclusion =
     schema["not"] !== undefined ||
-    list(schema["allOf"]).some(
-      (part) => isRecord(part) && part["not"] !== undefined
-    );
+    (Array.isArray(schema["allOf"]) &&
+      !singleReference(graph, schema) &&
+      conjuncts(graph, node).some(
+        ({ schema: layer }) => layer["not"] !== undefined
+      ));
 
-  return (
-    schema["enum"] !== undefined ||
-    Object.hasOwn(schema, "const") ||
-    exclusion ||
-    finiteRef
-  );
-};
+  return exclusion || finiteRef || finiteChoice(graph, node, schema);
+}
+
+// Keep the original alternatives for validation. Dropping a branch from a
+// oneOf before checking it would change its exclusive match count.
+function excludePrimitives(graph: Graph, excluded: NodeRef, type: TypeExpr) {
+  const kinds = new Map<string, boolean | null>();
+  const predicate = predicates(graph);
+  let exact = true;
+
+  function keep(part: TypeExpr): TypeExpr {
+    if (!isString(part)) {
+      if (
+        part.kind === "union" ||
+        part.kind === "oneOf" ||
+        part.kind === "anyOf"
+      ) {
+        return union(part.members.map(keep));
+      }
+
+      if (part.kind === "intersection") {
+        return intersect(part.members.map(keep));
+      }
+
+      if (part.kind === "checked") {
+        return keep(part.projection ?? part.type);
+      }
+
+      if (
+        part.kind === "literal" &&
+        !(Array.isArray(part.value) || isRecord(part.value))
+      ) {
+        const result = predicate(excluded)(part.value);
+        exact &&= result !== null;
+
+        return result === true ? "never" : part;
+      }
+
+      exact = false;
+
+      return part;
+    }
+
+    if (part === "boolean") {
+      const yes = keep(literal(true));
+      const no = keep(literal(false));
+
+      return yes === "never" || no === "never" ? union([yes, no]) : part;
+    }
+
+    const kind = part === "int64" ? "integer" : part;
+
+    if (!kinds.has(kind)) {
+      kinds.set(kind, kindAnalysis(graph, kind).evaluate(excluded));
+    }
+
+    const verdict = kinds.get(kind);
+    exact &&= verdict !== null;
+
+    return verdict === true ? "never" : part;
+  }
+
+  const projection = keep(type);
+
+  return { exact, projection };
+}
 
 const uniqueBranches = (members: TypeExpr[]) => {
   const unique = new Map<string | number, TypeExpr>();
@@ -380,10 +487,12 @@ function textRestriction(graph: Graph, node: NodeRef, omitNull: boolean) {
 function compose(
   context: TranslationContext,
   base: boolean,
-  integer?: (scope: Composition | undefined) => TypeExpr
+  integer?: (scope: Composition | undefined) => TypeExpr,
+  finiteDomain = false
 ) {
   const { graph, node, schema, translate, warn } = context;
   const parts: TypeExpr[] = [];
+  const tagged = taggedAlternatives(context);
 
   for (const key of ["oneOf", "anyOf", "allOf"] as const) {
     if (!Array.isArray(schema[key]) || (base && key !== "allOf")) {
@@ -410,7 +519,9 @@ function compose(
         key === "allOf" ? key : scope
       );
 
-      return distribute ? intersect([type, integer(scope)]) : type;
+      const member = distribute ? intersect([type, integer(scope)]) : type;
+
+      return tagged && key !== "allOf" ? tagged(branch, member) : member;
     });
 
     // Repeated references change the match count only for exclusive unions.
@@ -421,7 +532,7 @@ function compose(
     } else if (members.length < 2) {
       parts.push(members[0] ?? "never");
     } else {
-      if (key === "oneOf") {
+      if (key === "oneOf" && !finiteDomain) {
         warn(
           "oneOf is represented by a union. TypeScript cannot enforce exclusive membership."
         );
@@ -774,7 +885,9 @@ export class TypeTranslator {
     const scope = rules?.integerLiterals === true ? rules : undefined;
 
     const members =
-      supportsFinite(schema) || scope ? finite(graph, node, scope) : undefined;
+      supportsFinite(graph, node, schema) || scope
+        ? finite(graph, node, scope)
+        : undefined;
 
     if (
       members?.length === 0 &&
@@ -858,7 +971,8 @@ export class TypeTranslator {
       base,
       choice && !members
         ? (rules) => this.scalarTypes({ ...context, rules }, choice.types)
-        : undefined
+        : undefined,
+      members !== undefined
     );
 
     if (!members) {
@@ -904,12 +1018,21 @@ export class TypeTranslator {
       return type;
     }
 
-    warn("This not constraint cannot be excluded from an unrestricted type.");
+    const { exact, projection } =
+      context.wire === "json"
+        ? excludePrimitives(graph, negated, type)
+        : { exact: false, projection: type };
+
+    if (!exact) {
+      warn("This not constraint cannot be excluded from an unrestricted type.");
+    }
+
     const excluded = context.translate(negated, "Excluded");
 
     return {
       kind: "checked",
       type,
+      ...(projection !== type && { projection }),
       constraint: { kind: "not", schema: excluded },
     };
   }
@@ -1035,10 +1158,10 @@ export class TypeTranslator {
     depth = 0
   ): TypeExpr {
     checkSchemaDepth(node, depth);
-    const replacement = this.override(node, direction);
+    const mapping = this.override(node, direction);
 
-    if (replacement) {
-      return replacement;
+    if (mapping.replacement) {
+      return mapping.replacement;
     }
 
     const schema = node.value;
@@ -1087,6 +1210,7 @@ export class TypeTranslator {
     }
 
     const context: WireContext = {
+      ...mapping,
       wire,
       node,
       schema,
@@ -1164,7 +1288,7 @@ export class TypeTranslator {
       const project = (direction: Direction) =>
         pending[direction] ??
         (enumeration
-          ? (this.override(node, direction) ?? enumeration)
+          ? (this.override(node, direction).replacement ?? enumeration)
           : this.translate(node, direction, suggested, wire, role));
 
       declarations.push({

@@ -301,6 +301,18 @@ function candidates(
     }
   }
 
+  // Only a bare inner negation guarantees this bound. For example,
+  // not: { type: "string", not: { enum: ["a"] } } also accepts numbers.
+  const negative = schema["not"];
+
+  if (
+    isRecord(negative) &&
+    Object.keys(negative).length === 1 &&
+    negative["not"] !== undefined
+  ) {
+    return visit(graph.child(node, "not", "not"));
+  }
+
   return undefined;
 }
 
@@ -340,7 +352,7 @@ function localPredicate(
   };
 }
 
-function predicates(graph: Graph) {
+export function predicates(graph: Graph) {
   return foldLiterals<Predicate<JsonValue>>((node, visit) => {
     const check = schemaPredicate(
       graph,

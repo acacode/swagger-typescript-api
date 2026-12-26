@@ -31,6 +31,7 @@ export type {
   ProgramView,
   ScalarMapping,
   ScalarView,
+  SchemaProjection,
   SchemaView,
   Source,
   SourceAccess,

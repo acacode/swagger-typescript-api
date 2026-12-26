@@ -369,7 +369,7 @@ function intersectionType(
 
   function collectTypeConstraints(part: TypeExpr) {
     if (!isString(part) && part.kind === "checked") {
-      collectTypeConstraints(part.type);
+      collectTypeConstraints(part.projection ?? part.type);
     } else if (!isString(part) && part.kind === "intersection") {
       for (const member of part.members) {
         collectTypeConstraints(member);
@@ -613,7 +613,7 @@ function expressionType(
     }
 
     case "checked": {
-      return emit(expr.type);
+      return emit(expr.projection ?? expr.type);
     }
 
     case "untyped": {

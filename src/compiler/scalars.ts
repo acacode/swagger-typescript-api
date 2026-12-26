@@ -3,6 +3,7 @@ import * as z from "zod";
 import type {
   ScalarMapping,
   ScalarView,
+  SchemaProjection,
   SchemaView,
 } from "../api/contracts.ts";
 import { callPlugin, identifier, synchronous } from "../api/plugins.ts";
@@ -73,7 +74,7 @@ function defaultType(original: Scalar): ScalarView["defaultType"] {
 type Mapped = Extract<TypeExpr, { kind: "mapped" }>;
 
 function projection(
-  mapped: ScalarMapping,
+  mapped: ScalarMapping | SchemaProjection,
   imports: Map<string, TypeImport>,
   wire: Scalar,
   client: boolean
@@ -109,18 +110,64 @@ function projection(
   return { kind: "mapped", id, wire };
 }
 
+const adjustment = z.strictObject({
+  discriminator: z.literal("tagged").optional(),
+  omitUndeclaredRequired: z.array(z.string()).optional(),
+});
+
+interface SchemaMapping {
+  replacement?: Mapped;
+  projection?: SchemaProjection;
+}
+
+function schemaMapping(
+  mapped: ScalarMapping | "object" | SchemaProjection,
+  imports: Map<string, TypeImport>
+): SchemaMapping | undefined {
+  if (mapped === "object") {
+    return {
+      replacement: { kind: "mapped", wire: "unknown", projection: "object" },
+    };
+  }
+
+  if (z.util.isObject(mapped) && !("from" in mapped)) {
+    const parsed = adjustment.safeParse(mapped);
+
+    if (!parsed.success) {
+      return undefined;
+    }
+
+    const { discriminator, omitUndeclaredRequired } = parsed.data;
+
+    if (discriminator || omitUndeclaredRequired) {
+      return {
+        projection: {
+          ...(discriminator && { discriminator }),
+          ...(omitUndeclaredRequired && { omitUndeclaredRequired }),
+        },
+      };
+    }
+
+    return undefined;
+  }
+
+  const replacement = projection(mapped, imports, "unknown", false);
+
+  return replacement && { replacement };
+}
+
 export function schemaMapper(
   { plugins, client }: Options,
   copy: ReturnType<typeof frozenCopy>,
   imports: Map<string, TypeImport>
 ) {
   if (client || !plugins.some((plugin) => plugin.mapSchema !== undefined)) {
-    return () => null;
+    return (): SchemaMapping => ({});
   }
 
-  return (node: NodeRef, direction: Direction): Mapped | undefined => {
+  return (node: NodeRef, direction: Direction): SchemaMapping => {
     if (!isRecord(node.value)) {
-      return undefined;
+      return {};
     }
 
     const view: SchemaView = Object.freeze({
@@ -140,11 +187,7 @@ export function schemaMapper(
         continue;
       }
 
-      if (mapped === "object") {
-        return { kind: "mapped", wire: "unknown", projection: "object" };
-      }
-
-      const result = projection(mapped, imports, "unknown", false);
+      const result = schemaMapping(mapped, imports);
 
       if (!result) {
         throw new GenerationError(
@@ -157,7 +200,7 @@ export function schemaMapper(
       return result;
     }
 
-    return undefined;
+    return {};
   };
 }
 

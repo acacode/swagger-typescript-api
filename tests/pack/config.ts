@@ -5,8 +5,13 @@ import type { Plugin } from "swagger-typescript-api";
 export const routes = {
   name: "routes",
   transformOperation: (op) => (op.deprecated ? null : {}),
-  mapSchema: ({ schema }) =>
-    schema["x-opaque"] === true ? "unknown" : undefined,
+  mapSchema({ schema }) {
+    if (schema["discriminator"] !== undefined) {
+      return { discriminator: "tagged" };
+    }
+
+    return schema["x-opaque"] === true ? "unknown" : undefined;
+  },
   mapScalar: (scalar) =>
     scalar.format === "uuid" ? scalar.defaultType : undefined,
   selectEnumStyle: (view) => (view.inline ? "union" : view.suggested),

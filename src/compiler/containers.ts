@@ -1,3 +1,4 @@
+import type { SchemaProjection } from "../api/contracts.ts";
 import {
   arrayBounds,
   arrayPositions,
@@ -32,6 +33,7 @@ import {
 } from "./types.ts";
 
 export interface TranslationContext {
+  projection?: SchemaProjection;
   node: NodeRef;
   graph: Graph;
   schema: Raw;
@@ -372,6 +374,24 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
   return parts;
 }
 
+// Never drop a field supplied by another allOf layer or constrained by
+// additionalProperties, propertyNames, or a matching pattern.
+function omittedKeys(context: TranslationContext) {
+  const { schema, projection } = context;
+  const names = projection?.omitUndeclaredRequired;
+
+  if (
+    !names ||
+    schema["propertyNames"] !== undefined ||
+    schema["additionalProperties"] !== undefined ||
+    schema["unevaluatedProperties"] !== undefined
+  ) {
+    return null;
+  }
+
+  return new Set(names).intersection(new Set(strings(schema["required"])));
+}
+
 const objectKeys = (context: TranslationContext) => {
   const { graph, node, schema, rules } = context;
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
@@ -392,8 +412,12 @@ const objectKeys = (context: TranslationContext) => {
     (name) => !Object.hasOwn(properties, name)
   );
 
+  const omitted = omittedKeys(context);
+
   const extraNames = missing.filter(
-    (name) => rules?.keys?.declared.has(name) !== true
+    (name) =>
+      rules?.keys?.declared.has(name) !== true &&
+      (omitted?.has(name) !== true || matches(name))
   );
 
   const closed = additional === false && !patterns.length;

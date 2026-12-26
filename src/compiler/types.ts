@@ -127,7 +127,12 @@ export function childInt64(
 export type TypeExpr =
   | Scalar
   | "never"
-  | { kind: "checked"; type: TypeExpr; constraint: Constraint }
+  | {
+      kind: "checked";
+      type: TypeExpr;
+      constraint: Constraint;
+      projection?: TypeExpr;
+    }
   | { kind: "literal"; value: JsonValue; docs?: string; int64?: LiteralInt64 }
   | { kind: "ref"; id: string }
   | {
@@ -347,7 +352,7 @@ export function typeKeys(mode: "binding" | "index") {
     const index = mode === "index" && !raw;
 
     if (index && !Array.isArray(value) && value["kind"] === "checked") {
-      return key({ value: value["type"], raw });
+      return key({ value: value["projection"] ?? value["type"], raw });
     }
 
     const parts: [string, number][] = [];
@@ -410,10 +415,6 @@ function checkedReferences(
   constraint: Constraint,
   traversal: Traversal
 ): TypeExpr[] {
-  if (traversal === "types") {
-    return [];
-  }
-
   if (constraint.kind === "if") {
     return [
       constraint.condition,
@@ -440,7 +441,9 @@ function dependencies(
 ): TypeExpr[] {
   switch (expr.kind) {
     case "checked": {
-      return [expr.type, ...checkedReferences(expr.constraint, traversal)];
+      return traversal === "types"
+        ? [expr.projection ?? expr.type]
+        : [expr.type, ...checkedReferences(expr.constraint, traversal)];
     }
 
     case "anyOf": {

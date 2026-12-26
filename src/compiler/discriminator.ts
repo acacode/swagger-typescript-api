@@ -7,6 +7,7 @@ import { evaluateSchema } from "../dialects/predicate.ts";
 import { isRecord, isString, list, strings } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { ApiModel, Graph, NodeRef, Raw, Report } from "../ir.ts";
+import { constraintTarget, schemaAliasCycle } from "./limits.ts";
 import type { DiscriminatorHint } from "./types.ts";
 import { getString } from "./types.ts";
 
@@ -61,8 +62,14 @@ const annotations = new Set([
 
 function* aliases(graph: Graph, entry: NodeRef) {
   let node = entry;
+  const seen = new Set<string>();
 
   for (;;) {
+    if (seen.has(node.id)) {
+      throw schemaAliasCycle(node);
+    }
+
+    seen.add(node.id);
     yield node;
     const schema = fields(node);
     const ref = schema["$ref"];
@@ -150,33 +157,81 @@ function checkDefault(
   });
 }
 
-function inherits(graph: Graph, child: NodeRef, parent: NodeRef) {
-  for (const entry of aliases(graph, child)) {
-    for (const index of list(fields(entry)["allOf"]).keys()) {
-      const branch = graph.child(entry, "allOf", index);
+function* parents(graph: Graph, entry: NodeRef) {
+  const branches = list(fields(entry)["allOf"]).map((_, index) =>
+    graph.child(entry, "allOf", index)
+  );
 
-      for (const { node } of schemaLayers(graph, branch, "allOf")) {
-        if (node.id === parent.id) {
-          return true;
-        }
+  for (const { node, schema } of schemaLayers(
+    graph,
+    branches,
+    "allOf",
+    constraintTarget
+  )) {
+    if (schema["discriminator"] !== undefined) {
+      yield node.id;
+    }
+  }
+}
+
+// Only the last alias can carry allOf. Share its parents with every alias,
+// including those with annotation siblings such as a description.
+function indexInheritance({ graph, schemas }: ApiModel) {
+  const ancestors = new Map<string, Set<string>>();
+  const children = new Map<string, NodeRef[]>();
+
+  function ancestorsOf(child: NodeRef) {
+    const chain: string[] = [];
+    let target = child;
+
+    for (const entry of aliases(graph, child)) {
+      target = entry;
+
+      if (ancestors.has(entry.id)) {
+        break;
       }
+
+      chain.push(entry.id);
+    }
+
+    const ids = ancestors.get(target.id) ?? new Set(parents(graph, target));
+
+    for (const id of chain) {
+      ancestors.set(id, ids);
+    }
+
+    return ids;
+  }
+
+  for (const child of schemas.values()) {
+    for (const id of ancestorsOf(child)) {
+      const group = children.get(id) ?? [];
+      group.push(child);
+      children.set(id, group);
     }
   }
 
-  return false;
+  return { ancestorsOf, children };
 }
+
+const inheritance = new WeakMap<
+  ApiModel,
+  ReturnType<typeof indexInheritance>
+>();
 
 const component = /^\/components\/schemas\/[^/]+$/u;
 
-function candidates({ graph, schemas }: ApiModel, owner: NodeRef) {
+function candidates(model: ApiModel, owner: NodeRef) {
+  const { graph } = model;
   const adjacent = [...alternatives(graph, owner)];
 
   if (!adjacent.length) {
-    const accepts = (node: NodeRef) => inherits(graph, node, owner);
+    const index = inheritance.get(model) ?? indexInheritance(model);
+    inheritance.set(model, index);
 
     return {
-      accepts,
-      implicit: [...schemas.values()].filter(accepts),
+      accepts: (node: NodeRef) => index.ancestorsOf(node).has(owner.id),
+      implicit: index.children.get(owner.id) ?? [],
       message:
         "The mapped schema must inherit the discriminator through allOf.",
     };
@@ -217,15 +272,9 @@ export function discriminatorHint(
 
   const resolve = (ref: string) => graph.resolve(node, ref, "discriminator");
 
-  if (!supportsDefaultMapping(graph, node)) {
-    if (isRecord(mapping)) {
-      for (const ref of Object.values(mapping)) {
-        if (isString(ref)) {
-          declare(resolve(ref));
-        }
-      }
-    }
+  const defaults = supportsDefaultMapping(graph, node);
 
+  if (!defaults && (graph.dialect.swagger || !isString(propertyName))) {
     return undefined;
   }
 
@@ -240,7 +289,7 @@ export function discriminatorHint(
     );
   }
 
-  if (mapping !== undefined && !isRecord(mapping)) {
+  if (defaults && mapping !== undefined && !isRecord(mapping)) {
     invalid(
       graph.child(source, "mapping"),
       "Expected a map of discriminator values."
@@ -256,7 +305,7 @@ export function discriminatorHint(
 
     const resolved = resolve(entry.value);
 
-    if (!accepts(resolved)) {
+    if (defaults && !accepts(resolved)) {
       invalid(entry, message);
     }
 
@@ -268,8 +317,16 @@ export function discriminatorHint(
     mapping: new Map(implicit.map((item) => [sourceName(item), declare(item)])),
   };
 
-  for (const key of Object.keys(mapping ?? {})) {
-    hint.mapping.set(key, target(graph.child(source, "mapping", key)));
+  if (isRecord(mapping)) {
+    for (const [key, value] of Object.entries(mapping)) {
+      if (defaults || isString(value)) {
+        hint.mapping.set(key, target(graph.child(source, "mapping", key)));
+      }
+    }
+  }
+
+  if (!defaults) {
+    return hint.mapping.size ? hint : undefined;
   }
 
   const fallback = graph.child(source, "defaultMapping");

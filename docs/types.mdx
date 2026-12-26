@@ -33,6 +33,16 @@ An open object model with only optional fields accepts an existing object even i
 
 Some object shapes also match arrays or strings in TypeScript. For example, a string array has a numeric `length` and could pass as `{ length: number }` even when an API accepts only objects or arrays of numbers. The generator adds `[Symbol.iterator]?: never` to distinguish these shapes, including open models with only optional fields. This also excludes custom iterables. Use `Extract<keyof Model, string>` to get only the JSON field names.
 
+## Combine schemas
+
+In OpenAPI 3.0 and 3.1, `allOf` requires every branch to match, `anyOf` requires at least one, and `oneOf` requires exactly one. `not` rejects values matching its subschema. These rules also apply inside arrays, object properties and referenced schemas.
+
+For example, if the two branches allow `["red", "amber"]` and `["amber", "green"]`, the generated `oneOf` type accepts `"red" | "green"`. The `anyOf` type also accepts `"amber"`. The compiler can remove finite exclusions such as `not: { enum: [amber] }` and exclude entire primitive types from typed alternatives.
+
+TypeScript cannot express every exclusion. For example, a `number` that must pass `not: { type: integer }` still has type `number`. Overlapping object shapes can also match more than one branch. Check `SCHEMA_APPROXIMATION` diagnostics and use [generated validators](/cli#validate-a-model) to enforce these constraints at runtime.
+
+For a discriminated union, require the tag in each branch and declare its value with a single-member `enum` in 3.0 or `const` in 3.1. The [discriminator lookup](/cli#look-up-a-discriminator) suggests a model and leaves validation to the schema. A standalone transport that guarantees tags can [project them onto its contracts](/plugins#adjust-individual-fields).
+
 ## Why int64 uses bigint
 
 The [signed 64-bit range](https://spec.openapis.org/registry/format/int64) extends from `-9223372036854775808` to `9223372036854775807`. JavaScript's [largest safe integer](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER) is `9007199254740991`. As a `number`, the ID `9007199254740993` rounds to `9007199254740992` and could identify a different record.
