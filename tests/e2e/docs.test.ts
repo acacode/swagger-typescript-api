@@ -1,5 +1,5 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { copyFile, readFile, readdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -7,8 +7,9 @@ import site from "../../docs/docs.json" with { type: "json" };
 import {
   temporaryClientDirectory,
   temporaryConfigDirectory,
+  temporaryDirectory,
 } from "../temporary.ts";
-import { runCli, runExample } from "./process.ts";
+import { execute, runCli, runExample } from "./process.ts";
 
 const page = async (name: string) =>
   await readFile(join("docs", `${name}.mdx`), "utf-8");
@@ -496,5 +497,59 @@ console.log(Object.keys(client.pets).join(","));`
     await saveConfig("cli");
     const { stdout } = await runCli(cwd, "generate", "--no-client");
     expect(stdout).toContain("- runtime.ts\n");
+  });
+});
+
+async function generateFromGuide(cwd: string, name: string) {
+  const guide = await readFile(join("pages", name), "utf-8");
+
+  const command = guide
+    .split("\n")
+    .find((line) => line.startsWith("npx sta generate "));
+
+  if (command === undefined) {
+    throw new Error(`Missing generation command in ${name}`);
+  }
+
+  await copyFile("pages/public/pets.yaml", join(cwd, "pets.yaml"));
+  await runCli(cwd, ...command.split(" ").slice(2));
+
+  return snippet(guide, "ts");
+}
+
+describe("GitHub Pages guides", () => {
+  it("runs the quickstart and regenerates the client from the saved config", async () => {
+    const cwd = await temporaryConfigDirectory();
+    const example = await generateFromGuide(cwd, "index.md");
+    const first = await runExample(cwd, example);
+    expect(first.stdout.trim()).toBe("Tama");
+
+    const config = await readFile("pages/config.md", "utf-8");
+    await writeFile(
+      join(cwd, "swagger-typescript-api.config.ts"),
+      snippet(config, "ts")
+    );
+    await runCli(cwd, ...snippet(config, "sh").split(" ").slice(2));
+    const second = await runExample(cwd, example);
+    expect(second.stdout.trim()).toBe("Tama");
+  });
+
+  it("type-checks the standalone example without Zod", async () => {
+    const cwd = await temporaryDirectory();
+    const example = await generateFromGuide(cwd, "types.md");
+    await writeFile(join(cwd, "demo.ts"), example);
+
+    const { stdout } = await execute(
+      process.execPath,
+      [
+        resolve("node_modules/typescript/bin/tsc"),
+        "--noEmit",
+        "--allowImportingTsExtensions",
+        "demo.ts",
+      ],
+      { cwd }
+    );
+
+    expect(stdout).toBe("");
   });
 });

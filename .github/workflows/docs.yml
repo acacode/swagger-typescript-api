@@ -30,7 +30,7 @@ jobs:
       - run: bun run docs:build
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: dist/pages/.vitepress/dist
+          path: pages/.vitepress/dist
 
   deploy:
     needs: build
