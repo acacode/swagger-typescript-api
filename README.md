@@ -2,7 +2,7 @@
 
 Generate a typed Fetch client or standalone TypeScript contracts from Swagger 2.0 or OpenAPI 3.0, 3.1 or 3.2. Supply JSON or YAML. The client uses Zod Mini to check requests and responses.
 
-Follow the [quickstart](docs/index.mdx) to run a request without a server. If you're upgrading, see the [migration guide](docs/migration.mdx).
+Read the [documentation](https://acacode.github.io/swagger-typescript-api/) or follow the [quickstart](docs/index.mdx) to run a request without a server. If you're upgrading, see the [migration guide](docs/migration.mdx).
 
 ## Generate a client in your project
 
@@ -87,6 +87,8 @@ bun run test:pack
 Run `bun run fix` to apply Ultracite fixes. See the [test guide](tests/README.md) for conformance, property tests and package checks. The [verification guide](verification/README.md) explains the proofs, their limits and the additional tools for checking mutations.
 
 Run `bun run docs` to preview the [Docs7 guides](docs/) locally. Edit [docs.json](docs/docs.json) to change the navigation.
+
+Run `bun run docs:build` to build the same guides with Docusite for GitHub Pages. Use `bunx docusite preview` to check the site under `/swagger-typescript-api/`. Keep the MDX compatible with Markdown so both renderers can read it.
 
 ## License
 
