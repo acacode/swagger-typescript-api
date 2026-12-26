@@ -1,6 +1,7 @@
 import * as ts from "typescript/ast";
 
-import { proposeName } from "../api/plugins.ts";
+import type { EnumStyle } from "../api/contracts.ts";
+import { proposeName, selectEnumStyle } from "../api/plugins.ts";
 import { isString } from "../input/values.ts";
 import type { Direction, Options, Raw } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
@@ -9,6 +10,7 @@ import { checkSchemaDepth, schemaAliasCycle } from "./limits.ts";
 import type {
   TypeDeclaration,
   EnumMember,
+  Enumeration,
   TypeImport,
   TypeExpr,
 } from "./types.ts";
@@ -277,6 +279,7 @@ function resolveAliases(declarations: TypeDeclaration[], direction: Direction) {
 }
 
 export interface TypeBinding {
+  enumStyle: EnumStyle | undefined;
   identifier: string;
   direction: Direction;
   declaration: TypeDeclaration;
@@ -342,6 +345,32 @@ function bindContainerTypes(
   }
 }
 
+function bindEnumStyle(
+  options: Options,
+  name: string,
+  declaration: TypeDeclaration,
+  direction: Direction | "both",
+  expr: Enumeration
+) {
+  const style = selectEnumStyle(options.plugins, {
+    name,
+    source: declaration.node.location,
+    direction,
+    inline: declaration.role === "enum",
+    suggested: options.enumStyle,
+  });
+
+  // Native enums cannot represent null or bigint members.
+  if (
+    (style === "enum" || style === "const-enum") &&
+    (expr.nullable || expr.members.some((member) => member.int64 === true))
+  ) {
+    return "const";
+  }
+
+  return style;
+}
+
 export const bindTypes = (
   declarations: TypeDeclaration[],
   external: Map<string, TypeImport>,
@@ -403,7 +432,25 @@ export const bindTypes = (
     const { id } = declaration;
     const identifier = keep ? proposal : unique(proposal);
 
-    env.models.push({ identifier, direction, declaration, containers: [] });
+    const expr = declaration[direction];
+
+    const enumStyle = isEnumeration(expr)
+      ? bindEnumStyle(
+          options,
+          identifier,
+          declaration,
+          separate.has(id) ? direction : "both",
+          expr
+        )
+      : undefined;
+
+    env.models.push({
+      identifier,
+      direction,
+      declaration,
+      enumStyle,
+      containers: [],
+    });
     env.identifiers[direction].set(id, identifier);
 
     if (!separate.has(id)) {

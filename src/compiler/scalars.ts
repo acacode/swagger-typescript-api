@@ -1,7 +1,14 @@
 import * as z from "zod";
 
-import type { Plugin, ScalarView } from "../api/contracts.ts";
+import type {
+  ScalarMapping,
+  ScalarView,
+  SchemaView,
+} from "../api/contracts.ts";
 import { callPlugin, identifier, synchronous } from "../api/plugins.ts";
+import type { frozenCopy } from "../input/values.ts";
+import { isRecord } from "../input/values.ts";
+import type { Options, Direction, NodeRef } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import type { TranslationContext } from "./containers.ts";
 import type { Wire } from "./multipart.ts";
@@ -53,25 +60,133 @@ const baseType = (
   }
 };
 
+const projections = z.enum(["string", "boolean", "bigint", "number", "Blob"]);
+
+function defaultType(original: Scalar): ScalarView["defaultType"] {
+  if (original === "integer") {
+    return "number";
+  }
+
+  return original === "int64" ? "bigint" : original;
+}
+
+type Mapped = Extract<TypeExpr, { kind: "mapped" }>;
+
+function projection(
+  mapped: ScalarMapping,
+  imports: Map<string, TypeImport>,
+  wire: Scalar,
+  client: boolean
+): Mapped | undefined {
+  if (mapped === "unknown") {
+    return { kind: "mapped", wire };
+  }
+
+  // Standalone consumers own conversion. Keep the original wire kind for
+  // schema constraints while projecting their chosen TypeScript type.
+  if (!client) {
+    const choice = projections.safeParse(mapped);
+
+    if (choice.success) {
+      return {
+        kind: "mapped",
+        wire,
+        projection: choice.data === "bigint" ? "int64" : choice.data,
+      };
+    }
+  }
+
+  const parsed = importedScalar.safeParse(mapped);
+
+  if (!parsed.success) {
+    return undefined;
+  }
+
+  const { from, name } = parsed.data;
+  const id = JSON.stringify([from, name]);
+  imports.set(id, parsed.data);
+
+  return { kind: "mapped", id, wire };
+}
+
+export function schemaMapper(
+  { plugins, client }: Options,
+  copy: ReturnType<typeof frozenCopy>,
+  imports: Map<string, TypeImport>
+) {
+  if (client || !plugins.some((plugin) => plugin.mapSchema !== undefined)) {
+    return () => null;
+  }
+
+  return (node: NodeRef, direction: Direction): Mapped | undefined => {
+    if (!isRecord(node.value)) {
+      return undefined;
+    }
+
+    const view: SchemaView = Object.freeze({
+      source: Object.freeze({ ...node.location }),
+      schema: copy(node.value),
+      direction,
+    });
+
+    for (const plugin of plugins) {
+      const mapped = callPlugin(
+        plugin,
+        () => synchronous("mapSchema", plugin.mapSchema?.(view)),
+        view.source
+      );
+
+      if (mapped === undefined) {
+        continue;
+      }
+
+      if (mapped === "object") {
+        return { kind: "mapped", wire: "unknown", projection: "object" };
+      }
+
+      const result = projection(mapped, imports, "unknown", false);
+
+      if (!result) {
+        throw new GenerationError(
+          "PLUGIN_SCHEMA",
+          `Plugin "${plugin.name}" returned an invalid schema mapping.`,
+          node.location
+        );
+      }
+
+      return result;
+    }
+
+    return undefined;
+  };
+}
+
 export const mapScalar = (
-  plugins: readonly Plugin[],
+  { plugins, client }: Options,
+  copy: ReturnType<typeof frozenCopy>,
   imports: Map<string, TypeImport>,
   context: WireContext,
   type: string,
   format: string
-): Scalar | Extract<TypeExpr, { kind: "mapped" }> => {
+): Scalar | Mapped => {
   const original = baseType(type, format, context);
 
-  if (!plugins.length) {
+  if (!plugins.some((plugin) => plugin.mapScalar !== undefined)) {
     return original;
   }
 
   const { node, direction } = context;
   const source = Object.freeze({ ...node.location });
 
-  const scalar: ScalarView = Object.freeze(
-    format ? { type, direction, source, format } : { type, direction, source }
-  );
+  const scalar: ScalarView = Object.freeze({
+    type,
+    direction,
+    source,
+    client,
+    defaultType: defaultType(original),
+    schema: copy(context.schema),
+    ...(format && { format }),
+  });
 
   for (const plugin of plugins) {
     const mapped = callPlugin(
@@ -84,27 +199,14 @@ export const mapScalar = (
       continue;
     }
 
-    if (mapped === "unknown") {
-      return { kind: "mapped", wire: original };
-    }
-
-    const primitive = original === "integer" ? "number" : original;
-
-    if (
-      (primitive === "int64" && mapped === "bigint") ||
-      (primitive !== "Blob" && mapped === primitive)
-    ) {
+    if (mapped === scalar.defaultType) {
       return original;
     }
 
-    const parsed = importedScalar.safeParse(mapped);
+    const mappedType = projection(mapped, imports, original, client);
 
-    if (parsed.success) {
-      const { from, name } = parsed.data;
-      const id = JSON.stringify([from, name]);
-      imports.set(id, parsed.data);
-
-      return { kind: "mapped", id, wire: original };
+    if (mappedType) {
+      return mappedType;
     }
 
     throw new GenerationError(

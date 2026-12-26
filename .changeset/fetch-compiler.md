@@ -15,5 +15,6 @@ Generate TypeScript Fetch clients and standalone contracts from Swagger 2.0 or O
 - Supply non-empty lists for required style-encoded array parameters. JSON parameters still accept empty arrays and nulls when declared.
 - For requests with wildcard media types, use a concrete type argument in annotations such as `UploadInput<"image/png">`. Direct calls infer it from a literal `contentType`. You can omit `contentType` if the wildcard is the only declaration and `Blob.type` matches it.
 - Use `bigint` for signed 64-bit integers. When several `anyOf` groups constrain the same fields, the client chooses compatible `number` and `bigint` representations together.
-- String and numeric enums now export a constant object and a type with the same name. Read server-sent events with `for await`.
+- String and numeric enums default to a constant object and a type with the same name. Choose `enumStyle` globally or `selectEnumStyle` per enum. Use `mapSchema` and `mapScalar` to adapt standalone contracts to a custom transport.
+- Read server-sent events with `for await`.
 - Keep `.ts` extensions in relative imports. Enable `rewriteRelativeImportExtensions` if you compile the client with TypeScript.

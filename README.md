@@ -28,7 +28,8 @@ To reuse settings, export `defineConfig({ ... })` as the default in [`swagger-ty
 | --- | --- |
 | `-p`, `--path` | Read a local file or an HTTP(S) URL. Omit if the config supplies a source. |
 | `-o`, `--output` | Write to this directory. Defaults to `./generated`. |
-| `--no-client` | Generate types and enum constants without a Fetch runtime or validators. |
+| `--no-client` | Generate standalone contracts without a Fetch runtime or validators. |
+| `--enum-style` | Choose `const` (default), `enum`, `const-enum` or `union`. |
 | `--references` | Choose `same-source` (default), `document`, or `allow-list`. |
 | `--clean`, `--no-clean` | Remove obsolete, unchanged generated files or disable configured cleanup. |
 | `--config` | Load a trusted TypeScript or JSON configuration file. |

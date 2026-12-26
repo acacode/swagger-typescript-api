@@ -13,7 +13,7 @@ export function modelViews(env: TypeEnvironment): readonly ModelView[] {
   const copy = frozenCopy();
 
   return Object.freeze(
-    env.models.map(({ identifier, direction, declaration }) => {
+    env.models.map(({ identifier, direction, declaration, enumStyle }) => {
       const { id, node } = declaration;
 
       const shared =
@@ -21,6 +21,7 @@ export function modelViews(env: TypeEnvironment): readonly ModelView[] {
 
       return Object.freeze({
         name: identifier,
+        ...(enumStyle && { enumStyle }),
         direction: shared ? "both" : direction,
         source: Object.freeze({ ...node.location }),
         ...(node.value !== undefined && { schema: copy(node.value) }),

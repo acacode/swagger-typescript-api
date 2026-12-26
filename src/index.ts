@@ -18,6 +18,8 @@ import { withCompiler } from "./typescript.ts";
 /** @public */
 export type {
   CliConfig,
+  EnumStyle,
+  EnumView,
   ExtensionValue,
   GenerateOptions,
   Generation,
@@ -27,6 +29,9 @@ export type {
   OperationView,
   Plugin,
   ProgramView,
+  ScalarMapping,
+  ScalarView,
+  SchemaView,
   Source,
   SourceAccess,
   Success,

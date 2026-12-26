@@ -11,6 +11,7 @@ import {
   valueMatches,
 } from "../dialects/predicate.ts";
 import {
+  frozenCopy,
   isBoolean,
   isNumber,
   isRecord,
@@ -63,7 +64,7 @@ import {
   wireKey,
 } from "./multipart.ts";
 import { modelName } from "./names.ts";
-import { mapScalar } from "./scalars.ts";
+import { mapScalar, schemaMapper } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
 import type {
   TypeDeclaration,
@@ -76,7 +77,7 @@ import type {
 } from "./types.ts";
 import { getString, intersect, literal, union } from "./types.ts";
 
-type DeclarationRole = "model" | "base" | "enum";
+type DeclarationRole = TypeDeclaration["role"];
 
 interface PendingDeclaration {
   node: NodeRef;
@@ -473,6 +474,13 @@ function conditional(context: WireContext): TypeExpr {
   };
 }
 
+function excludesAll({ schema, graph, node }: TranslationContext) {
+  return (
+    schema["not"] !== undefined &&
+    constantMatch(graph, graph.child(node, "not")) === true
+  );
+}
+
 function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
   const branches =
     !isString(context.wire) &&
@@ -514,6 +522,8 @@ function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
 
 export class TypeTranslator {
   readonly imports = new Map<string, TypeImport>();
+  private readonly copy = frozenCopy();
+  private readonly override: ReturnType<typeof schemaMapper>;
   readonly multipart: ReturnType<typeof translateMultipart>;
   private readonly hints = new Map<string, DiscriminatorHint | undefined>();
   private readonly branches = new Map<string, Set<string>>();
@@ -529,6 +539,7 @@ export class TypeTranslator {
     this.model = model;
     this.multipart = translateMultipart(model);
     this.options = options;
+    this.override = schemaMapper(options, this.copy, this.imports);
     this.report = report;
 
     for (const [name, node] of model.schemas) {
@@ -609,7 +620,8 @@ export class TypeTranslator {
         const format = int64 ? "int64" : getString(schema["format"]);
 
         const scalar = mapScalar(
-          this.options.plugins,
+          this.options,
+          this.copy,
           this.imports,
           context,
           int64 ? "integer" : type,
@@ -1023,6 +1035,12 @@ export class TypeTranslator {
     depth = 0
   ): TypeExpr {
     checkSchemaDepth(node, depth);
+    const replacement = this.override(node, direction);
+
+    if (replacement) {
+      return replacement;
+    }
+
     const schema = node.value;
 
     const fileWire = wire === "raw" ? "file" : filePart(wire, node);
@@ -1110,10 +1128,7 @@ export class TypeTranslator {
 
     this.discriminator(node);
 
-    if (
-      schema["not"] !== undefined &&
-      constantMatch(graph, graph.child(node, "not")) === true
-    ) {
+    if (excludesAll(context)) {
       return "never";
     }
 
@@ -1146,18 +1161,18 @@ export class TypeTranslator {
       const discriminator =
         role === "model" ? this.discriminator(node) : undefined;
 
+      const project = (direction: Direction) =>
+        pending[direction] ??
+        (enumeration
+          ? (this.override(node, direction) ?? enumeration)
+          : this.translate(node, direction, suggested, wire, role));
+
       declarations.push({
         ...pending,
         ...(discriminator && { discriminator }),
         id,
-        output:
-          pending.output ??
-          enumeration ??
-          this.translate(node, "output", suggested, wire, role),
-        input:
-          pending.input ??
-          enumeration ??
-          this.translate(node, "input", suggested, wire, role),
+        output: project("output"),
+        input: project("input"),
       });
     }
 

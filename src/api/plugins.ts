@@ -15,12 +15,15 @@ import type { ApiModel, Operation, Parameter } from "../ir.ts";
 import { parameterEncoding } from "../runtime/representations.ts";
 import type {
   Plugin,
+  EnumStyle,
+  EnumView,
   ProgramView,
   SymbolView,
   OperationView,
   OperationPatch,
   GeneratedFile,
 } from "./contracts.ts";
+import { enumStyles } from "./options.ts";
 import { checkFiles, generatedFiles } from "./paths.ts";
 
 type Hook = Exclude<keyof Plugin, "name">;
@@ -110,6 +113,40 @@ function allowedName(name: string, role: SymbolView["role"]) {
     !ts.isKeywordTypeKind(kind) ||
     kind === ts.SyntaxKind.IntrinsicKeyword
   );
+}
+
+export function selectEnumStyle(
+  plugins: readonly Plugin[],
+  view: EnumView
+): EnumStyle {
+  const frozen = Object.freeze({
+    ...view,
+    source: Object.freeze({ ...view.source }),
+  });
+
+  for (const plugin of plugins) {
+    const choice = callPlugin(
+      plugin,
+      () => synchronous("selectEnumStyle", plugin.selectEnumStyle?.(frozen)),
+      view.source
+    );
+
+    if (choice === undefined) {
+      continue;
+    }
+
+    if (!enumStyles.includes(choice)) {
+      throw new GenerationError(
+        "PLUGIN_ENUM_STYLE",
+        `Plugin ${plugin.name} must select one of ${enumStyles.join(", ")}.`,
+        view.source
+      );
+    }
+
+    return choice;
+  }
+
+  return view.suggested;
 }
 
 export function proposeName(

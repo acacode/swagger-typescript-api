@@ -594,9 +594,18 @@ function expressionType(
   }
 
   switch (expr.kind) {
-    case "ref":
-    case "mapped": {
+    case "ref": {
       return referenceType(expr.id, names);
+    }
+
+    case "mapped": {
+      if (expr.projection === "object") {
+        return f.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword);
+      }
+
+      return expr.projection === undefined
+        ? referenceType(expr.id, names)
+        : emit(expr.projection);
     }
 
     case "literal": {
@@ -698,12 +707,40 @@ const enumDeclarations = (
   binding: TypeBinding,
   expr: Enumeration,
   options: Options
-): [ts.VariableStatement, ts.TypeAliasDeclaration] => {
+) => {
   const { identifier, declaration } = binding;
   const { location } = declaration.node;
+  const docs = annotation(declaration.node.value);
+
+  const alias = (type: ts.TypeNode) =>
+    f.createTypeAliasDeclaration(
+      [exported()],
+      f.createIdentifier(identifier),
+      undefined,
+      expr.nullable ? f.createUnionTypeNode([type, literalType(null)]) : type
+    );
+
+  const values = () =>
+    alias(
+      f.createUnionTypeNode(
+        expr.members.map((member) =>
+          documented(
+            literalType(member.value, member.int64),
+            member.description
+          )
+        )
+      )
+    );
+
+  if (binding.enumStyle === "union") {
+    const type = documented(values(), docs);
+
+    return { nodes: [type], type };
+  }
+
   const unique = allocate(["__proto__", "prototype", "constructor"]);
 
-  const properties = expr.members.map((member) => {
+  const members = expr.members.map((member) => {
     const name = unique(
       proposeName(options.plugins, {
         role: "enum-key",
@@ -715,14 +752,34 @@ const enumDeclarations = (
       })
     );
 
-    return documented(
-      f.createPropertyAssignment(
-        f.createIdentifier(name),
-        scalarLiteral(member.value, member.int64)
-      ),
-      member.description
-    );
+    return {
+      name: f.createIdentifier(name),
+      value: scalarLiteral(member.value, member.int64),
+      description: member.description,
+    };
   });
+
+  if (binding.enumStyle === "enum" || binding.enumStyle === "const-enum") {
+    const modifiers: ts.Modifier[] = [exported()];
+
+    if (binding.enumStyle === "const-enum") {
+      modifiers.push(f.createModifier(ts.SyntaxKind.ConstKeyword));
+    }
+
+    const node = f.createEnumDeclaration(
+      modifiers,
+      f.createIdentifier(identifier),
+      members.map(({ name, value, description }) =>
+        documented(f.createEnumMember(name, value), description)
+      )
+    );
+
+    return { nodes: [documented(node, docs)], type: values(), native: true };
+  }
+
+  const properties = members.map(({ name, value, description }) =>
+    documented(f.createPropertyAssignment(name, value), description)
+  );
 
   const initializer = f.createAsExpression(
     f.createObjectLiteralExpression(properties, true),
@@ -738,26 +795,19 @@ const enumDeclarations = (
 
   const query = () => f.createTypeQueryNode(f.createIdentifier(identifier));
 
-  const type = f.createIndexedAccessTypeNode(
-    query(),
-    f.createTypeOperatorNode(ts.SyntaxKind.KeyOfKeyword, query())
+  const type = alias(
+    f.createIndexedAccessTypeNode(
+      query(),
+      f.createTypeOperatorNode(ts.SyntaxKind.KeyOfKeyword, query())
+    )
   );
 
-  return [
-    documented(
-      f.createVariableStatement(
-        [exported()],
-        f.createVariableDeclarationList([variable], ts.NodeFlags.Const)
-      ),
-      annotation(declaration.node.value)
-    ),
-    f.createTypeAliasDeclaration(
-      [exported()],
-      f.createIdentifier(identifier),
-      undefined,
-      expr.nullable ? f.createUnionTypeNode([type, literalType(null)]) : type
-    ),
-  ];
+  const node = f.createVariableStatement(
+    [exported()],
+    f.createVariableDeclarationList([variable], ts.NodeFlags.Const)
+  );
+
+  return { nodes: [documented(node, docs), type], type };
 };
 
 export function emitDeclarations(
@@ -790,15 +840,15 @@ export function emitDeclarations(
     return f.createTypeReferenceNode(name);
   }
 
-  const statements = env.models.flatMap((binding) => {
+  const statements = env.models.flatMap<ts.Statement>((binding) => {
     const { identifier, declaration, direction, containers } = binding;
     const expr = declaration[direction];
 
     if (isEnumeration(expr)) {
-      const pair = enumDeclarations(binding, expr, options);
-      products.register(pair[1], declaration.node, expr);
+      const { nodes, type, native } = enumDeclarations(binding, expr, options);
+      products.register(type, declaration.node, expr, native);
 
-      return pair;
+      return nodes;
     }
 
     const emit = typeEmitter(

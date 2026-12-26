@@ -141,6 +141,34 @@ describe("Command line", () => {
     );
   });
 
+  it("uses the configured enum style unless a flag overrides it", async () => {
+    const cwd = await temporaryDirectory();
+    const output = join(cwd, "generated/index.ts");
+    await writeFile(
+      join(cwd, "swagger-typescript-api.config.json"),
+      JSON.stringify({
+        source: { kind: "document", value: petApi },
+        client: false,
+        enumStyle: "enum",
+      })
+    );
+
+    await run(cwd);
+    await expect(readFile(output, "utf-8")).resolves.toContain(
+      "export enum Status"
+    );
+
+    await run(cwd, "--enum-style", "const");
+    const overridden = await readFile(output, "utf-8");
+    expect(overridden).toContain("export const Status =");
+
+    await expect(run(cwd, "--enum-style", "invalid")).rejects.toHaveProperty(
+      "stderr",
+      expect.stringContaining("[INVALID_OPTION] Expected enumStyle")
+    );
+    await expect(readFile(output, "utf-8")).resolves.toBe(overridden);
+  });
+
   it("validates source and output paths after applying flags", async () => {
     const cwd = await temporaryDirectory();
     await writeFile(join(cwd, "pets.json"), JSON.stringify(petApi));
@@ -232,7 +260,7 @@ export default defineConfig({
     }
   );
 
-  it.each(["mapScalar", "proposeName", "emitExtra"])(
+  it.each(["mapScalar", "selectEnumStyle", "proposeName", "emitExtra"])(
     "reports an asynchronous %s rejection without an unhandled error",
     async (hook) => {
       const cwd = await temporaryConfigDirectory();
@@ -349,7 +377,6 @@ export default defineConfig({
 
   const removedFlags = [
     "--target",
-    "--enum-style",
     "--name",
     "-n",
     "--layout",
@@ -364,6 +391,7 @@ export default defineConfig({
     const { stdout } = await run(process.cwd(), "--help");
 
     expect(stdout).toContain("--no-client");
+    expect(stdout).toContain("--enum-style");
 
     for (const flag of removedFlags) {
       expect(stdout.split(/[,=\s]+/u)).not.toContain(flag);
@@ -381,7 +409,6 @@ export default defineConfig({
 
   it.each([
     ["target", "js"],
-    ["enumStyle", "union"],
     ["name", "Old"],
     ["layout", "single"],
     ["groupBy", "tag"],

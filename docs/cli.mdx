@@ -15,7 +15,7 @@ npx sta generate -p ./pets.yaml -o ./generated
 | What you want | Flags | Output |
 | --- | --- | --- |
 | TypeScript client | Defaults | `index.ts`, `contracts.ts`, `runtime.ts` and one file per operation group |
-| Contracts without a client | `--no-client` | A standalone `index.ts` with types and enum constants |
+| Contracts without a client | `--no-client` | A standalone `index.ts` with types and any requested enum values |
 
 Both modes use Oxfmt's default settings to format the generated TypeScript. The generator ignores your project's Oxfmt configuration.
 
@@ -31,7 +31,18 @@ Hover over a method or its input type to see the route, such as `@request GET:/p
 
 ## Use enum values
 
-For a `Status` schema with `enum: [active, paused]`, the generator exports a constant and a type under the same name.
+Set `enumStyle` in your config or pass `--enum-style` to choose how the generator emits string and numeric enums. A [plugin](/plugins#override-contract-types) can adjust the style for individual enums.
+
+| Style | TypeScript output | Example usage |
+| --- | --- | --- |
+| `const` (default) | A constant object and a type with the same name | `Status.Active` or `"active"` |
+| `enum` | A TypeScript enum | `Status.Active` |
+| `const-enum` | A TypeScript const enum | `Status.Active` |
+| `union` | A type alias with no runtime value | `"active"` |
+
+Use a TypeScript compiler that supports enum declarations for `enum` and `const-enum`. Node's type stripping alone cannot run these declarations. If an enum includes `null` or `bigint`, both styles fall back to `const`.
+
+For a `Status` schema with `enum: [active, paused]`, the default output looks like this.
 
 ```ts
 export const Status = { Active: "active", Paused: "paused" } as const;
@@ -46,7 +57,7 @@ import { Status } from "./generated/index.ts";
 const current: Status = Status.Active;
 ```
 
-The client uses `z.enum(Status)` to check requests and responses. Numeric enums keep their numeric values. For [`int64` enums](/types#why-int64-uses-bigint), the object contains `bigint` values and the client checks those values with `z.literal`. If the schema allows `null`, the generated type includes `null` and the client accepts it without adding a key to the object.
+The client checks requests and responses with `z.enum(Status)` for this example. For `union` and `const-enum`, it checks the literal values directly. Numeric enums keep their numeric values. For [`int64` enums](/types#why-int64-uses-bigint), the client checks `bigint` values with `z.literal`. If the schema allows `null`, the generated type includes `null` and the client accepts it without adding a key to the object.
 
 Enums containing booleans, arrays, or objects use literal types.
 
@@ -139,6 +150,7 @@ Node.js executes TypeScript configs directly. Use a trusted ES module with [eras
 | `-p`, `--path` | `source` | File or HTTP(S) URL. Required unless configured. |
 | `-o`, `--output` | `output.directory` | Defaults to `./generated`. |
 | `--no-client` | `client: false` | Skip the Fetch runtime and client factory. |
+| `--enum-style` | `enumStyle` | Choose `const` (default), `enum`, `const-enum` or `union`. |
 | `--references` | `references` | `same-source` (default), `document` or `allow-list`. See [reference boundaries](/references). |
 | `--clean`, `--no-clean` | `output.clean` | Remove obsolete, unchanged files tracked by the manifest. Defaults to `false`. Use `--no-clean` to override `true`. |
 | `--config` | CLI only | Load a particular `.ts` or `.json` file. |

@@ -318,6 +318,8 @@ export const jsonDocument = documentAt(
 export function frozenCopy() {
   const copies = new WeakMap<object, ExtensionValue>();
 
+  function copy(value: Raw): Readonly<Record<string, ExtensionValue>>;
+  function copy(value: JsonValue): ExtensionValue;
   function copy(value: JsonValue): ExtensionValue {
     if (!Array.isArray(value) && !isRecord(value)) {
       return value;
