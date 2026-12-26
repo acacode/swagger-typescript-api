@@ -297,7 +297,7 @@ export function typeProjection(expr: TypeExpr): TypeExpr {
   let current = expr;
 
   while (!isString(current) && current.kind === "checked") {
-    current = current.type;
+    current = current.projection ?? current.type;
   }
 
   return current;

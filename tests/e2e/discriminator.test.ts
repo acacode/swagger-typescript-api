@@ -435,7 +435,7 @@ components:
     expect(BaseSchema.safeParse({ id: 42 }).success).toBeTruthy();
   });
 
-  it("warns once for undecided tag presence and keeps earlier dialects unchanged", async () => {
+  it("warns once for undecided tag presence only in the defaultMapping dialect", async () => {
     const schemas = {
       Cat: { ...object, minProperties: 1 },
       Pet: { anyOf: [ref("Cat")], discriminator: { propertyName } },
@@ -457,9 +457,9 @@ components:
       source: doc({ openapi: "3.1.2", components: { schemas } }),
     });
 
-    const { PetSchema } = await load<{ PetSchema: z.ZodMiniType }>(older);
+    const { PetSchema } = await load<{ PetSchema: Hint }>(older);
     expect(older.diagnostics).toMatchObject([{ code: "SCHEMA_APPROXIMATION" }]);
-    expect(PetSchema).not.toHaveProperty("discriminator");
+    expect(PetSchema.discriminator({ kind: "Cat" })).toBe("Cat");
 
     const contracts = success(
       await Sta.generate({ source: api(schemas), client: false })

@@ -122,6 +122,14 @@ export type SchemaView = Readonly<{
   source: SourceLocation;
 }>;
 
+/** Selective adjustments to standalone contracts. The original document stays intact. */
+export type SchemaProjection = Readonly<{
+  /** Require literal tags on discriminator alternatives of oneOf and anyOf. */
+  discriminator?: "tagged";
+  /** Omit only named required keys that have no field declaration or constraint. */
+  omitUndeclaredRequired?: readonly string[];
+}>;
+
 export type ScalarView = SchemaView &
   Readonly<{
     /** TypeScript type selected before applying plugins. */
@@ -219,8 +227,10 @@ export type ProgramView = Readonly<{
 export interface Plugin {
   readonly name: string;
   transformOperation?(operation: OperationView): OperationPatch | null;
-  /** Replaces an entire schema in standalone contracts, including nullability. */
-  mapSchema?(view: SchemaView): ScalarMapping | "object" | undefined;
+  /** Replace a standalone type including nullability, or adjust its projection. */
+  mapSchema?(
+    view: SchemaView
+  ): ScalarMapping | "object" | SchemaProjection | undefined;
   mapScalar?(scalar: ScalarView): ScalarMapping | undefined;
   selectEnumStyle?(view: EnumView): EnumStyle | undefined;
   proposeName?(symbol: SymbolView): string | undefined;

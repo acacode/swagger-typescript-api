@@ -102,7 +102,7 @@ Give each plugin a name and implement the hooks it needs. The plugin API follows
 | Hook | Input | Return value |
 | --- | --- | --- |
 | `transformOperation` | `OperationView` includes the method, path, operation ID, tags, parameters, deprecation flag, extensions and source location. | An `OperationPatch` with the changed fields, `{}` to keep the operation unchanged, or `null` to remove it. |
-| `mapSchema` | `SchemaView` includes the schema object, direction and source location. Only runs for standalone contracts. | A replacement type for the entire schema or `undefined`. |
+| `mapSchema` | `SchemaView` includes the schema object, direction and source location. Only runs for standalone contracts. | A replacement type, a `SchemaProjection` to adjust selected fields, or `undefined`. |
 | `mapScalar` | `ScalarView` adds the scalar type, optional format, default TypeScript type and client flag. | A scalar type, an imported type or `undefined`. |
 | `selectEnumStyle` | `EnumView` includes the allocated name, source location, direction, inline flag and suggested style. | An [enum style](/cli#use-enum-values) or `undefined`. |
 | `proposeName` | Suggested name, role and source location for a model, group, method, input, result or enum member. | A valid identifier or `undefined`. The generator resolves collisions. |
@@ -146,11 +146,37 @@ export default defineConfig({
 });
 ```
 
-- `mapSchema` runs first for schema objects, including arrays, enums and `$ref` objects. A match replaces the entire type, including nullability, and skips scalar mapping for that schema. Inspect `source.pointer` to target a specific location. Return `undefined` to let the compiler continue.
+- `mapSchema` runs first for schema objects, including arrays, enums and `$ref` objects. Returning a type replaces the entire type, including nullability, and skips scalar mapping for that schema. A [projection](/plugins#adjust-individual-fields) lets the compiler continue processing the schema. Inspect `source.pointer` to target a specific location.
 - `mapScalar` can use `type`, `format`, `defaultType`, `schema` and `direction` to select a type. Standalone contracts accept `string`, `number`, `bigint`, `boolean`, `Blob`, `unknown` or a named import such as `{ from: "@app/time", name: "Timestamp" }`. The same choices work for `mapSchema`, which also accepts `object`.
 - Mappings affect TypeScript declarations only. Your transport must handle conversions. For example, only map `int64` to `number` if all values fit in the [safe integer range](/types#why-int64-uses-bigint).
 - With the Fetch client, the compiler skips `mapSchema` and limits `mapScalar` to `defaultType`, `unknown` or an imported type. Choose an import compatible with the wire value. The client still validates the original schema.
 - `selectEnumStyle` works in both modes. It receives `suggested` from `enumStyle` and `inline: true` for enums extracted from properties, parameters and other inline schemas. In `emitExtra`, read `model.enumStyle` for the style the compiler actually emitted.
+
+### Adjust individual fields
+
+For `client: false`, return a `SchemaProjection` when you need to keep existing TypeScript contracts while migrating a specification. The following plugin assumes the transport always supplies the documented tags for `Pet` and the server accepts an absent `legacyId` on `Owner`.
+
+```ts
+import type { Plugin } from "swagger-typescript-api";
+
+export const previousContracts = {
+  name: "previous-contracts",
+  mapSchema({ source }) {
+    if (source.pointer === "/components/schemas/Pet") {
+      return { discriminator: "tagged" };
+    }
+    if (source.pointer === "/components/schemas/Owner") {
+      return { omitUndeclaredRequired: ["legacyId"] };
+    }
+    return undefined;
+  },
+} satisfies Plugin;
+```
+
+- `discriminator: "tagged"` adds a required literal field to each mapped `oneOf` or `anyOf` branch at this location. For example, `propertyName: kind` with `mapping: { kitten: Cat }` gives `Cat & { kind: "kitten" }`. Multiple explicit keys for the same branch form a union. A referenced component without an explicit mapping uses its component name. Shared declarations and unmapped inline branches stay unchanged.
+- `omitUndeclaredRequired` lists specific keys to skip if the schema requires them without declaring them. Declared properties, fields supplied by another `allOf` member, matching patterns and constraints on additional properties take precedence. By default a required key without a declared type has type `unknown`.
+
+Confirm the wire behaviour before using these options. A projection changes only TypeScript output. For validation, express the requirements in the [schema itself](/types#combine-schemas).
 
 ## Generate types for a custom transport
 

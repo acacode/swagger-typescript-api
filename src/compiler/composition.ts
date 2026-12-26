@@ -1225,7 +1225,7 @@ const aliasMetadata = new Set([
   "examples",
 ]);
 
-function singleReference(graph: Graph, schema: Raw) {
+export function singleReference(graph: Graph, schema: Raw) {
   const { jsonSchema2020 } = graph.dialect;
 
   const metadata = (key: string) =>

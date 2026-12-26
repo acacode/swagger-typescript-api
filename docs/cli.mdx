@@ -120,7 +120,7 @@ The validator accepts `[1, "a", 2]`. It rejects `[1, false]` because the unmatch
 
 ### Look up a discriminator
 
-For a named OpenAPI 3.2 schema with a [discriminator](https://spec.openapis.org/oas/v3.2.1.html#discriminator-object), call `PetSchema.discriminator(value)` to get a suggested model name. Explicit mappings take precedence over component names. The client reads only string tags on the value itself. A missing or unmapped tag uses `defaultMapping`, or returns `undefined` if there is no default.
+For a named OpenAPI 3.0, 3.1 or 3.2 schema with a [discriminator](https://spec.openapis.org/oas/v3.1.2.html#discriminator-object) and known targets, call `PetSchema.discriminator(value)` to get a suggested model name. The compiler looks up explicit mappings, component names in `oneOf` or `anyOf`, and models that inherit the parent through `allOf`. Explicit mappings take precedence over component names. The client reads only string tags on the value itself. A missing or unmapped tag returns `undefined` unless the OpenAPI 3.2 schema specifies `defaultMapping`.
 
 For example, `mapping: { kitten: Cat }` and `defaultMapping: OtherPet` give `"Cat"` for `{ kind: "kitten" }` and `"OtherPet"` for `{}` when `propertyName` is `kind`. On a separate input schema, the name is the corresponding input type. Always check the payload with `safeParse`. The hint cannot make a value pass `oneOf` if two alternatives match.
 

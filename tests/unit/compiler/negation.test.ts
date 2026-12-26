@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+
+import type { Raw } from "../../../src/ir.ts";
+import { consumerDiagnostics } from "../../consumer.ts";
+import { schemaDocument, validators } from "../../schema.ts";
+import { pets } from "../../support.ts";
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const text = { type: "string" };
+const flag = { type: "boolean" };
+const nil = { type: "null" };
+
+async function contracts(openapi: string, schemas: Raw) {
+  return await pets({
+    source: schemaDocument(openapi, schemas),
+    client: false,
+  });
+}
+
+describe.each(["3.0.4", "3.1.2"])("OpenAPI %s negation", (openapi) => {
+  it("finds finite exclusions through intersections, aliases and exclusive choices", async () => {
+    const schemas = {
+      Status: { enum: ["open", "closed", "hidden"] },
+      Visible: { not: { enum: ["hidden"] } },
+      Filtered: { allOf: [ref("Status"), ref("Visible")] },
+      Nested: { allOf: [{ allOf: [ref("Visible")] }, ref("Status")] },
+      Exclusive: {
+        oneOf: [{ enum: ["open", "both"] }, { enum: ["closed", "both"] }],
+      },
+      Open: {
+        allOf: [ref("Exclusive"), { allOf: [{ not: { enum: ["closed"] } }] }],
+      },
+      Double: { not: { not: ref("Exclusive") } },
+      Guarded: { not: { ...text, not: ref("Exclusive") } },
+    };
+
+    const issues = await consumerDiagnostics(
+      await contracts(openapi, schemas),
+      `
+      type Filtered = Assert<Equal<api.Filtered,"open" | "closed">>;
+      type Nested = Assert<Equal<api.Nested,api.Filtered>>;
+      type Open = Assert<Equal<api.Open,"open">>;
+      type Double = Assert<Equal<api.Double,api.Filtered>>;
+      const guarded: api.Guarded = false;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+    const accepts = await validators(openapi, schemas);
+
+    expect(accepts("Double", "both")).toBeFalsy();
+    expect(accepts("Double", "closed")).toBeTruthy();
+    expect(accepts("Guarded", false)).toBeTruthy();
+    expect(accepts("Nested", "hidden")).toBeFalsy();
+  });
+
+  it("subtracts only proven primitive matches and keeps partial numeric exclusions", async () => {
+    const schemas = {
+      NoText: { ...text, not: text },
+      NoIntersection: { allOf: [text, { ...text, nullable: true }], not: text },
+      JustText: { anyOf: [text, flag], not: flag },
+      NonInteger: { type: "number", not: { type: "integer" } },
+      NoInteger: { type: "integer", not: { type: "number" } },
+    };
+
+    const result = await contracts(openapi, schemas);
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Empty = Assert<Equal<api.NoText,never>>;
+      type NoIntersection = Assert<Equal<api.NoIntersection, never>>;
+      type Text = Assert<Equal<api.JustText,string>>;
+      type Fraction = Assert<Equal<api.NonInteger,number>>;
+      type EmptyNumber = Assert<Equal<api.NoInteger,never>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+    expect(result.diagnostics).toMatchObject([
+      { source: { pointer: "/components/schemas/NonInteger" } },
+    ]);
+    const accepts = await validators(openapi, schemas);
+    expect(accepts("NonInteger", 1.5)).toBeTruthy();
+    expect(accepts("NonInteger", 1)).toBeFalsy();
+  });
+});
+
+describe("Nullable negation", () => {
+  it("keeps OpenAPI 3.0 nullable local and ignores siblings on references", async () => {
+    const schemas = {
+      Maybe: { ...text, nullable: true },
+      OnlyNull: { ...text, nullable: true, not: text },
+      StillNullable: { ...ref("Maybe"), not: text },
+      Defined: { ...text, nullable: true, not: { enum: [null] } },
+    };
+
+    const issues = await consumerDiagnostics(
+      await contracts("3.0.4", schemas),
+      `
+      type OnlyNull = Assert<Equal<api.OnlyNull,null>>;
+      type Reference = Assert<Equal<api.StillNullable,string | null>>;
+      type Defined = Assert<Equal<api.Defined,string>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("filters boolean literals alongside unrestricted types in OpenAPI 3.1", async () => {
+    const schemas = {
+      Mixed: {
+        type: ["string", "boolean", "null"],
+        not: { anyOf: [nil, { const: false }] },
+      },
+      Empty: { type: ["boolean", "null"], not: { oneOf: [flag, nil] } },
+      Choice: { oneOf: [text, { const: "both" }, nil], not: nil },
+    };
+
+    const issues = await consumerDiagnostics(
+      await contracts("3.1.2", schemas),
+      `
+      type Mixed = Assert<Equal<api.Mixed,string | true>>;
+      type Empty = Assert<Equal<api.Empty,never>>;
+      type Choice = Assert<Equal<api.Choice,string>>;
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+    const accepts = await validators("3.1.2", schemas);
+    expect(accepts("Choice", "both")).toBeFalsy();
+    expect(accepts("Choice", "ok")).toBeTruthy();
+    expect(accepts("Choice", null)).toBeFalsy();
+  });
+});
