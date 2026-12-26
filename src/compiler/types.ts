@@ -1,0 +1,515 @@
+import * as z from "zod/mini";
+
+import {
+  integerDigits,
+  isNumber,
+  isRecord,
+  isString,
+  list,
+} from "../input/values.ts";
+import type { Direction, JsonValue, NodeRef, Raw } from "../ir.ts";
+
+export interface Field {
+  name: string;
+  required: boolean;
+  type: TypeExpr;
+  docs?: string;
+  evaluated?: false;
+}
+
+interface PropertyPattern {
+  source: string;
+  type: TypeExpr;
+}
+
+export interface Member {
+  value: JsonValue;
+  int64?: true;
+  index: number;
+  label: string;
+  description: string;
+}
+
+export interface EnumMember extends Member {
+  value: string | number;
+}
+
+export interface Enumeration {
+  kind: "enum";
+  members: EnumMember[];
+  nullable: boolean;
+}
+
+export type Scalar =
+  | "string"
+  | "number"
+  | "integer"
+  | "int64"
+  | "boolean"
+  | "unknown"
+  | "Blob";
+
+export type StringRule =
+  | { kind: "minLength" | "maxLength"; value: number }
+  | { kind: "regex"; value: string };
+
+export interface NumberRule {
+  kind: "gt" | "gte" | "lt" | "lte" | "multipleOf";
+  value: number;
+  exact?: string;
+}
+
+export type Constraint =
+  | { kind: "binary"; max: number }
+  | { kind: "string"; rules: StringRule[] }
+  | { kind: "number"; rules: NumberRule[] }
+  | { kind: "shareRequiredInt64" }
+  | { kind: "formBranch"; id: string }
+  | ArrayBounds
+  | { kind: "uniqueItems" }
+  | { kind: "contains"; schema: TypeExpr; min: number; max?: number }
+  | { kind: "unevaluatedItems"; schema: TypeExpr }
+  | { kind: "dependentRequired"; name: string; required: string[] }
+  | { kind: "not"; schema: TypeExpr }
+  | { kind: "propertyNames"; schema: ArrayTypeExpr }
+  | { kind: "dependent"; name: string; schema: TypeExpr }
+  | {
+      kind: "if";
+      condition: TypeExpr;
+      consequent?: TypeExpr;
+      alternative: TypeExpr;
+    }
+  | { kind: "unevaluatedProperties"; schema: TypeExpr; id?: string };
+
+interface ArrayBounds {
+  kind: "array";
+  min: number;
+  max?: number;
+}
+
+export interface ArrayTypeExpr extends ArrayBounds {
+  prefix: TypeExpr[];
+  item: TypeExpr;
+  itemsDeclared?: true;
+}
+
+interface Untyped {
+  kind: "untyped";
+  text: TypeExpr;
+  number: TypeExpr;
+  array: TypeExpr;
+  object: TypeExpr;
+}
+
+// Only the TypeScript projection limits how many repeated items to spell out.
+export function tupleLength({ prefix, min, max }: ArrayTypeExpr) {
+  const limit = Math.max(128, prefix.length);
+
+  return max !== undefined && max <= limit
+    ? max
+    : Math.min(limit, Math.max(min, prefix.length));
+}
+
+export type LiteralInt64 =
+  | true
+  | "conditional"
+  | { [key: string]: LiteralInt64 };
+
+export function childInt64(
+  projection: LiteralInt64 | undefined,
+  key: string | number
+) {
+  return z.util.isObject(projection) && Object.hasOwn(projection, key)
+    ? projection[key]
+    : undefined;
+}
+
+export type TypeExpr =
+  | Scalar
+  | "never"
+  | {
+      kind: "checked";
+      type: TypeExpr;
+      constraint: Constraint;
+      projection?: TypeExpr;
+    }
+  | { kind: "literal"; value: JsonValue; docs?: string; int64?: LiteralInt64 }
+  | { kind: "ref"; id: string }
+  | {
+      kind: "mapped";
+      id?: string;
+      wire: Scalar;
+      projection?: Scalar | "object";
+    }
+  | Untyped
+  | ArrayTypeExpr
+  | {
+      kind: "object";
+      fields: Field[];
+      conditionalNames?: string[] | "dynamic";
+      index?: TypeExpr;
+      additional?: TypeExpr;
+      patterns?: PropertyPattern[];
+    }
+  | { kind: "union" | "intersection" | "anyOf" | "oneOf"; members: TypeExpr[] };
+
+export const isEnumeration = (
+  expr: TypeExpr | Enumeration
+): expr is Enumeration => !isString(expr) && expr.kind === "enum";
+
+export interface DiscriminatorHint {
+  property: string;
+  mapping: Map<string, string>;
+  fallback?: string;
+}
+
+export interface TypeUse {
+  readonly expr: TypeExpr;
+  readonly direction: Direction;
+  readonly node: NodeRef;
+}
+
+export interface TypeDeclaration {
+  role: "model" | "base" | "enum";
+  discriminator?: DiscriminatorHint;
+  id: string;
+  node: NodeRef;
+  suggested: string;
+  exact: boolean;
+  output: TypeExpr | Enumeration;
+  input: TypeExpr | Enumeration;
+}
+
+export interface TypeImport {
+  from: string;
+  name: string;
+}
+
+export const getString = (value: JsonValue | undefined): string =>
+  isString(value) ? value : "";
+
+function annotationJson(item: JsonValue, digits: string | undefined) {
+  if (digits !== undefined) {
+    return digits;
+  }
+
+  return JSON.stringify(
+    item,
+    function preserveInteger(this: Raw | JsonValue[], key, child: JsonValue) {
+      const exact = isNumber(child) ? integerDigits(this, key) : undefined;
+
+      return exact === undefined ? child : JSON.rawJSON(exact);
+    }
+  )
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+}
+
+export const annotation = (value: JsonValue | undefined): string => {
+  if (!isRecord(value)) {
+    return "";
+  }
+
+  const { format, pattern } = value;
+  const examples = list(value["examples"]);
+
+  const jsonTag = (key: "default" | "example") => {
+    const item = value[key];
+
+    return item === undefined
+      ? ""
+      : `@${key} ${annotationJson(item, integerDigits(value, key))}`;
+  };
+
+  return [
+    getString(value["title"]),
+    getString(value["description"]),
+    value["deprecated"] === true ? "@deprecated" : "",
+    isString(format) && `@format ${format}`,
+    jsonTag("default"),
+    isString(pattern) && `@pattern ${pattern}`,
+    jsonTag("example"),
+    ...examples.map(
+      (item, index) =>
+        `@example ${annotationJson(item, integerDigits(examples, String(index)))}`
+    ),
+  ]
+    .filter(Boolean)
+    .join("\n");
+};
+
+export const literal = (value: JsonValue): TypeExpr => ({
+  kind: "literal",
+  value,
+});
+
+export const anyObject: TypeExpr = {
+  kind: "object",
+  fields: [],
+  index: "unknown",
+};
+
+const anyArray: TypeExpr = {
+  kind: "array",
+  min: 0,
+  prefix: [],
+  item: "unknown",
+};
+
+export function alternatives(type: Untyped): TypeExpr[] {
+  return [
+    literal(null),
+    "boolean",
+    type.text,
+    type.number,
+    type.array === "unknown" ? anyArray : type.array,
+    type.object === "unknown" ? anyObject : type.object,
+  ];
+}
+
+export const union = (expressions: TypeExpr[]): TypeExpr => {
+  const members = expressions.filter((value) => value !== "never");
+
+  if (members.includes("unknown")) {
+    return "unknown";
+  }
+
+  if (members.length < 2) {
+    return members[0] ?? "never";
+  }
+
+  return { kind: "union", members };
+};
+
+export const intersect = (expressions: TypeExpr[]): TypeExpr => {
+  const members = [...new Set(expressions)].filter(
+    (value) => value !== "unknown"
+  );
+
+  if (members.includes("never")) {
+    return "never";
+  }
+
+  if (members.length < 2) {
+    return members[0] ?? "unknown";
+  }
+
+  // Intersect matching JSON types once. Distributing a six-way union per
+  // untyped allOf member quickly exceeds TypeScript's union size limit.
+  const untyped = members.filter(
+    (part): part is Untyped => !isString(part) && part.kind === "untyped"
+  );
+
+  if (untyped.length > 1) {
+    const rest = members.filter(
+      (part) => isString(part) || part.kind !== "untyped"
+    );
+
+    return intersect([
+      ...rest,
+      {
+        kind: "untyped",
+        text: intersect(untyped.map((part) => part.text)),
+        number: intersect(untyped.map((part) => part.number)),
+        array: intersect(untyped.map((part) => part.array)),
+        object: intersect(untyped.map((part) => part.object)),
+      },
+    ]);
+  }
+
+  return { kind: "intersection", members };
+};
+
+type Traversal = "all" | "sameValueOccurrences" | "types";
+
+interface Part {
+  value: unknown;
+  raw: boolean;
+}
+
+export function typeKeys(mode: "binding" | "index") {
+  const seen = new Map<object, number>();
+  const ids = new Map<string, number>();
+
+  function intern(signature: string) {
+    const id = ids.get(signature) ?? ids.size;
+    ids.set(signature, id);
+
+    return id;
+  }
+
+  function key({ value, raw }: Part): number {
+    if (!Array.isArray(value) && !z.util.isObject(value)) {
+      return intern(JSON.stringify(value ?? null));
+    }
+
+    const cached = seen.get(value);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const index = mode === "index" && !raw;
+
+    if (index && !Array.isArray(value) && value["kind"] === "checked") {
+      return key({ value: value["projection"] ?? value["type"], raw });
+    }
+
+    const parts: [string, number][] = [];
+
+    for (const [name, item] of Object.entries(value)) {
+      const omitted = item === undefined && !Array.isArray(value);
+
+      if (
+        omitted ||
+        (index &&
+          ["docs", "additional", "patterns", "itemsDeclared"].includes(name))
+      ) {
+        continue;
+      }
+
+      parts.push([
+        name,
+        key({ value: item, raw: raw || name === "value" || name === "int64" }),
+      ]);
+    }
+
+    const id = intern(JSON.stringify([Array.isArray(value), parts]));
+    seen.set(value, id);
+
+    return id;
+  }
+
+  return (value: TypeExpr | Enumeration) => key({ value, raw: false });
+}
+
+function nestedTypes(
+  expr: Extract<TypeExpr, { kind: "array" | "object" }>,
+  traversal: Traversal
+) {
+  switch (expr.kind) {
+    case "object": {
+      const fields = expr.fields.map((field) => field.type);
+
+      return traversal === "types"
+        ? [...fields, expr.index ?? "never"]
+        : [
+            ...fields,
+            expr.additional ?? "never",
+            ...(expr.patterns ?? []).map((pattern) => pattern.type),
+          ];
+    }
+
+    case "array": {
+      return [...expr.prefix, expr.item];
+    }
+
+    default: {
+      expr satisfies never;
+      throw new Error("Unknown container");
+    }
+  }
+}
+
+function checkedReferences(
+  constraint: Constraint,
+  traversal: Traversal
+): TypeExpr[] {
+  if (constraint.kind === "if") {
+    return [
+      constraint.condition,
+      constraint.consequent ?? "unknown",
+      constraint.alternative,
+    ];
+  }
+
+  if (
+    traversal === "sameValueOccurrences" &&
+    ["unevaluatedProperties", "unevaluatedItems", "contains"].includes(
+      constraint.kind
+    )
+  ) {
+    return [];
+  }
+
+  return "schema" in constraint ? [constraint.schema] : [];
+}
+
+function dependencies(
+  expr: Exclude<TypeExpr | Enumeration, string | { kind: "ref" | "mapped" }>,
+  traversal: Traversal
+): TypeExpr[] {
+  switch (expr.kind) {
+    case "checked": {
+      return traversal === "types"
+        ? [expr.projection ?? expr.type]
+        : [expr.type, ...checkedReferences(expr.constraint, traversal)];
+    }
+
+    case "anyOf": {
+      return traversal === "types" ? [union(expr.members)] : expr.members;
+    }
+
+    case "oneOf":
+    case "intersection":
+    case "union": {
+      return expr.members;
+    }
+
+    case "untyped": {
+      return alternatives(expr);
+    }
+
+    case "object":
+    case "array": {
+      return traversal === "sameValueOccurrences"
+        ? []
+        : nestedTypes(expr, traversal);
+    }
+
+    case "enum":
+    case "literal": {
+      return [];
+    }
+
+    default: {
+      expr satisfies never;
+      throw new Error("Unknown schema expression");
+    }
+  }
+}
+
+export function references(
+  expr: TypeExpr | Enumeration,
+  traversal: Traversal = "all"
+): string[] {
+  const pending = [expr];
+  const seen = new Set<TypeExpr | Enumeration>();
+  const ids: string[] = [];
+
+  for (
+    let current = pending.pop();
+    current !== undefined;
+    current = pending.pop()
+  ) {
+    if (isString(current) || seen.has(current)) {
+      continue;
+    }
+
+    if (traversal !== "sameValueOccurrences") {
+      seen.add(current);
+    }
+
+    if (current.kind === "ref" || current.kind === "mapped") {
+      if (current.id !== undefined) {
+        ids.push(current.id);
+      }
+    } else {
+      for (const child of dependencies(current, traversal).toReversed()) {
+        pending.push(child);
+      }
+    }
+  }
+
+  return ids;
+}

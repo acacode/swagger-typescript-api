@@ -2,6 +2,10 @@
 "swagger-typescript-api": major
 ---
 
-Reject Fetch requests when a successful HTTP response cannot be decoded or its body stream fails. The rejection preserves the existing `HttpResponse` shape, with the parsing failure in `error`, without consuming the original response body. This also applies when `unwrapResponseData` is enabled. Generate with `disableThrowOnError` to retain the previous behaviour of resolving these responses.
+Check `reply.body.kind` even when `reply.ok` is true. If the status and media type match a declared complete JSON response, malformed JSON or a schema mismatch gives you `reply.body.kind === "invalid"`. Inspect `reply.body.cause` for the error. The result retains the HTTP status and headers.
 
-Skip response parsing for HTTP 204, HTTP 205 and HEAD requests. For other responses that declare a JSON body, an empty or whitespace-only body is a decoding failure. A valid JSON `null` still resolves successfully.
+The Fetch client returns `"untyped"` for a body with an unmatched status or a media type that matches none of the declared content types. If the matching response declares no content, the client discards the payload and returns `"empty"`.
+
+A failure to read a complete response can still reject the call. For streamed sequences with `itemSchema` alone, catch read, parse and validation errors around the `for await` loop.
+
+The client skips parsing for HEAD requests and HTTP 204, 205 and 304 responses. When the response matches a declared JSON media type, an empty or whitespace-only payload is invalid. JSON `null` is valid if the schema allows it.

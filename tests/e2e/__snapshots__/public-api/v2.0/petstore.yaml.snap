@@ -1,0 +1,148 @@
+// contracts.ts
+import type { HttpCase, Decoded, StyledParameter } from "./runtime.ts";
+
+export type Error1 = {
+  /** @format int32 */
+  code: number;
+  message: string;
+};
+
+export type Pet = {
+  /** @format int64 */
+  id: bigint;
+  name: string;
+  tag?: string;
+};
+
+export type Pets = Pet[];
+
+/** List all pets
+ * @request GET:/pets */
+export type ListPetsInput = {
+  query?: {
+    /** How many items to return at one time (max 100) */
+    limit?: StyledParameter<number, false, "style">;
+  };
+};
+
+export type ListPetsResult =
+  /** A paged array of pets */
+  | HttpCase<"200", 200, Decoded<"application/json", Pets>> /** unexpected error */
+  | HttpCase<
+      "default",
+      number,
+      | Decoded<"application/json", Error1>
+      | {
+          kind: "empty";
+        }
+    >;
+
+/** Create a pet
+ * @request POST:/pets */
+export type CreatePetsInput = Record<string, never>;
+
+export type CreatePetsResult =
+  /** Null response */
+  | HttpCase<
+      "201",
+      201,
+      {
+        kind: "empty";
+      }
+    > /** unexpected error */
+  | HttpCase<
+      "default",
+      number,
+      | Decoded<"application/json", Error1>
+      | {
+          kind: "empty";
+        }
+    >;
+
+/** Info for a specific pet
+ * @request GET:/pets/{petId} */
+export type ShowPetByIdInput = {
+  path: {
+    /** The id of the pet to retrieve */
+    petId: StyledParameter<string, true, "style">;
+  };
+};
+
+export type ShowPetByIdResult =
+  /** Expected response to a valid request */
+  | HttpCase<"200", 200, Decoded<"application/json", Pets>> /** unexpected error */
+  | HttpCase<
+      "default",
+      number,
+      | Decoded<"application/json", Error1>
+      | {
+          kind: "empty";
+        }
+    >;
+
+// index.ts
+export * from "./contracts.ts";
+
+export { Error1Schema, PetSchema, PetsSchema } from "./runtime.ts";
+
+import type { ClientOptions } from "./runtime.ts";
+export type {
+  SecurityRequirement,
+  SecurityScheme,
+  SecurityContext,
+  Credentials,
+  ClientOptions,
+  CallOptions,
+  HttpCase,
+  Decoded,
+  ParsedEvent,
+  ServerEvent,
+  SequenceItems,
+} from "./runtime.ts";
+import { createGroup0 } from "./pets.ts";
+export const createClient = (config: ClientOptions = {}) => ({
+  pets: createGroup0(config),
+});
+export type Client = ReturnType<typeof createClient>;
+
+// pets.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup0 = (config: runtime.ClientOptions) => ({
+  /** List all pets
+   * @request GET:/pets */
+  listPets: (
+    input: Contracts.ListPetsInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.ListPetsResult> => GET /pets
+    operationId: "listPets"
+    server: "http://petstore.swagger.io/v1"
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+  /** Create a pet
+   * @request POST:/pets */
+  createPets: (
+    input: Contracts.CreatePetsInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.CreatePetsResult> => POST /pets
+    operationId: "createPets"
+    server: "http://petstore.swagger.io/v1"
+    parameters: []
+    security: []
+    responses: { status: "201", media: [] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+  /** Info for a specific pet
+   * @request GET:/pets/{petId} */
+  showPetById: (
+    input: Contracts.ShowPetByIdInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.ShowPetByIdResult> => GET /pets/{petId}
+    operationId: "showPetById"
+    server: "http://petstore.swagger.io/v1"
+    parameters: { name: "petId", in: "path", required: true, style: "simple", explode: false, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+});

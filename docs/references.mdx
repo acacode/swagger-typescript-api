@@ -1,0 +1,84 @@
+---
+title: "Load specifications and references"
+sidebarTitle: "Sources and references"
+description: "Resolve local and remote $ref targets, authenticate downloads and limit which resources can be read."
+---
+
+By default, a `$ref` resolves relative to the document that contains it. In `spec/openapi.yaml`, `./models/pet.yaml#/Pet` selects the `Pet` key in `spec/models/pet.yaml`. After a redirect, the final URL is the retrieval URL.
+
+In OpenAPI 3.2, [`$self`](https://spec.openapis.org/oas/v3.2.1.html#establishing-the-base-uri) identifies a document and sets the base for its references. Omit the fragment and any trailing `#`. For example, a document retrieved at `https://api.example/download/openapi.yaml` can declare `$self: /public/api.yaml`. A reference to `types.yaml` then resolves to `https://api.example/public/types.yaml`. A relative [server URL](https://spec.openapis.org/oas/v3.2.1.html#relative-references-in-api-urls) such as `./v1` still resolves to `https://api.example/download/v1`.
+
+In OpenAPI 3.1 and 3.2, a schema's `$id` sets a new base for that schema and its children. With `$id: models/pet.json`, a reference to `owner.json` resolves beside `pet.json`. A fragment such as `#/$defs/Key` starts at the schema with that `$id`. Use `#pet` to refer to a schema with `$anchor: pet` in the same resource.
+
+For recursive schemas, `$dynamicRef` first resolves like `$ref`. If the fragment names a `$dynamicAnchor`, the outermost schema resource in the current reference chain with that dynamic anchor supplies the target. This lets a stricter tree schema apply its own rules to each child of a reusable tree.
+
+## Choose a schema dialect
+
+OpenAPI 3.1 and 3.2 use their respective [Schema Object dialects](https://spec.openapis.org/oas/v3.2.1.html#specifying-schema-dialects) by default. Set `jsonSchemaDialect` on the document to change the default, or `$schema` at the root of a schema resource to override it. A nested resource needs its own `$id` and inherits the enclosing dialect unless it declares one.
+
+For plain JSON Schema, use `$schema: https://json-schema.org/draft/2020-12/schema`. OpenAPI's `discriminator` has no effect there. The compiler recognises the bundled OpenAPI dialects and Draft 2020-12 locally. It reports unsupported dialects without downloading a meta-schema.
+
+Only the OpenAPI 3.2 schema dialect supports [`defaultMapping`](/cli#look-up-a-discriminator). A schema in a 3.2 document that selects the 3.1 dialect ignores that field. The document version still determines which operations and parameters you can declare.
+
+## Choose a boundary
+
+| Setting | Allowed reads |
+| --- | --- |
+| `document` | The entry document and references within it. |
+| `same-source` | The default. Local references must stay under the entry file's real directory. Remote references must stay on the entry URL's origin. |
+| `allow-list` | The default boundary plus the explicit file roots and HTTP(S) origins you provide. |
+
+Only `allow-list` uses `roots` and `origins`. Supply directory paths in `roots` and HTTP(S) origins without paths or queries in `origins`. A missing root grants no access and does not affect the other roots. Neither `$self` nor `$id` grants extra access. Remote documents cannot load local files.
+
+For an in-memory source with external references, set `baseUri` to an absolute URL. To use a local file as the base, import `pathToFileURL` from `node:url` and pass `pathToFileURL("./spec/openapi.yaml").href`.
+
+## Read a protected specification
+
+Use the raw document URL. Pass headers to the generator and keep tokens out of the specification and committed configuration.
+
+```ts
+import * as Sta from "swagger-typescript-api";
+
+const token = process.env["SPEC_TOKEN"];
+if (!token) throw new Error("Set SPEC_TOKEN before generating");
+
+const result = await Sta.generate(
+  {
+    source: { kind: "url", url: "https://api.example.com/openapi.yaml" },
+    references: "allow-list",
+  },
+  {
+    headers: { Authorization: `Bearer ${token}` },
+    origins: ["https://schemas.example.com"],
+    signal: AbortSignal.timeout(15_000),
+  }
+);
+
+if (!result.ok) console.error(result.diagnostics);
+```
+
+The generator sends the headers to the entry URL and other requests on that origin. The allowed host `schemas.example.com` receives no bearer token. Credentials for the generated client are [configured separately](/requests#authenticate-requests).
+
+## Share schemas between directories
+
+For a source under `spec/` that refers to `../shared/pet.yaml`, use a narrow extra root. In the CLI config, `access` holds the same settings as the second argument to `Sta.generate`.
+
+```json swagger-typescript-api.config.json
+{
+  "source": { "kind": "file", "path": "./spec/openapi.yaml" },
+  "references": "allow-list",
+  "access": { "roots": ["./shared"] }
+}
+```
+
+## Check source limits
+
+One generation can load up to 128 resources and read up to 32 MiB across files and downloads. Each download can follow up to five redirects, even when the last URL is already cached. The generator checks each destination against the reference policy. After a successful download, references to any URL in the redirect chain reuse the same document for the rest of that generation.
+
+Limit the input to 512 levels of nesting and a JSON Pointer to 512 segments after URI decoding. A chain of references between separate components does not add a level for every link. Cycles need a property or array item that lets validation advance to a child value.
+
+The compiler reuses dynamic scopes. If merging new scopes would visit more than one million anchors, generation stops with `SCHEMA_EXPANSION`. Check for chains of resources that each introduce a different dynamic anchor.
+
+If you receive `INPUT_EXPANSION`, check for a small shared object that occurs many times in a document. The input check allows up to one million repeated entries. When compiling schemas, the generator also limits the work needed to expand combinations of branches, tuple bounds and references. See [generation diagnostics](/troubleshooting#the-cli-reports-a-warning-or-error).
+
+For a failed read, check the diagnostic's URI and JSON Pointer. See [troubleshooting](/troubleshooting) for missing targets, denied reads, and HTTP errors.

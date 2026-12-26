@@ -1,0 +1,139 @@
+type Cell =
+    | Missing
+    | Integer
+    | Text
+
+type Id =
+    | Absent
+    | Below
+    | Within
+    | Above
+    | Word
+
+type Additional =
+    | Implicit
+    | Open
+    | Closed
+
+struct Input {
+    x: Cell,
+    xid: Id,
+    tag: Cell,
+    extra: Cell,
+    additional: Additional,
+}
+
+struct State {
+    input: Input,
+    patterns: Bool,
+    named: Bool,
+    both: Bool,
+    either: Bool,
+    one: Bool,
+    integers: Bool,
+}
+
+impl Input {
+    fn validate(self) -> State {
+        let other = self.tag != Missing || self.extra != Missing;
+        let patterns = self.x != Text
+        && self.xid != Word
+        && self.xid != Below
+        && self.xid != Above
+        && (!other || self.additional != Closed);
+        let named = self.tag == Text && self.x != Integer;
+
+        // Only a successful branch can account for a key. Omitting a
+        // catchall and explicitly accepting every value give different sets.
+        let catchall = patterns && self.additional == Open;
+        let x = self.x == Missing || patterns || named;
+        let xid = self.xid == Absent || patterns;
+        let tag = self.tag == Missing || named || catchall;
+        let extra = self.extra == Missing || catchall;
+        let covered = x && xid && tag && extra;
+        let numeric = (x || self.x == Integer)
+        && (xid || self.xid != Word)
+        && (tag || self.tag == Integer)
+        && (extra || self.extra == Integer);
+        State {
+            input: self,
+            patterns,
+            named,
+            both: patterns && named && covered,
+            either: (patterns || named) && covered,
+            one: (patterns != named) && covered,
+            integers: (patterns || named) && numeric,
+        }
+    }
+}
+
+impl State {
+    action init() -> Self {
+        let empty = Input {
+            x: Missing,
+            xid: Absent,
+            tag: Missing,
+            extra: Missing,
+            additional: Implicit,
+        };
+        empty.validate()
+    }
+
+    action parse(self, value: Input) -> Self {
+        value.validate()
+    }
+
+    action next(self) -> Self {
+        any x: Cell,
+        xid: Id,
+        tag: Cell,
+        extra: Cell,
+        additional: Additional {
+            self.parse(Input { x, xid, tag, extra, additional })
+        }
+    }
+
+    fn overlap(self) -> Bool {
+        let v = self.input;
+        let allowed = v.additional != Closed || (v.tag == Missing && v.extra == Missing);
+        self.patterns == (allowed && v.x != Text && (v.xid == Absent || v.xid == Within))
+    }
+
+    fn failed_branches_leave_no_keys(self) -> Bool {
+        let v = self.input;
+        let without_patterns = v.xid == Absent && v.extra == Missing;
+        let without_named = v.additional == Open || (v.tag == Missing && v.extra == Missing);
+        (self.either && !self.patterns ==> without_patterns)
+        && (self.either && !self.named ==> without_named)
+    }
+
+    fn integer_fallback(self) -> Bool {
+        let v = self.input;
+        let catches_text = self.patterns && v.additional == Open;
+        let no_stray_text = (v.x != Text || self.named)
+        && v.xid != Word
+        && (v.tag != Text || self.named || catches_text)
+        && (v.extra != Text || catches_text);
+        self.integers == ((self.patterns || self.named) && no_stray_text)
+    }
+
+    fn complete_union(self) -> Bool {
+        let v = self.input;
+        self.both == (self.patterns && self.named && (v.extra == Missing || v.additional == Open))
+        && self.either == (self.both || self.one)
+        && !(self.both && self.one)
+        && (self.either ==> self.integers)
+    }
+}
+
+model objects {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::overlap,
+        State::failed_branches_leave_no_keys,
+        State::integer_fallback,
+        State::complete_union,
+    ];
+    deadlock = false;
+}

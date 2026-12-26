@@ -1,0 +1,167 @@
+// JSON Schema Validation §§6.3.1 and 6.4.1 count code points and items.
+// OAS 3.1.2 §4.4.2 counts raw octets. All three limits are two.
+// A constraint applied through $ref must retain the local field type.
+type Kind =
+    | Raw
+    | Text
+    | List
+
+// JSON Schema Core §10.2.1.2. In Choice the file arm is bounded,
+// while the string arm accepts text of any length.
+type Target =
+    | Bounded(Kind)
+    | Choice
+
+type Size =
+    | One
+    | Two
+    | Three
+
+type Part =
+    | Byte
+    | Double
+    | Triple
+    | Face
+    | Pair
+    | Long
+    | First
+    | Second
+    | Third
+
+struct Input {
+    target: Target,
+    value: Option<(Kind, Size)>,
+}
+
+// Each part includes its name, disposition, media type and exact bytes.
+// Rejection before authorisation is client policy.
+struct Exchange {
+    auth: Bool,
+    sent: Bool,
+    parts: Seq<Part>,
+}
+
+impl Input {
+    fn exchange(self) -> Exchange {
+        let parts = match self.value {
+            None => [],
+            Some(v) => {
+                let (kind, size) = v;
+                let allowed = match self.target {
+                    Bounded(k) => kind == k && size != Three,
+                    Choice => kind == Text || (kind == Raw && size != Three),
+                };
+                if !allowed {
+                    []
+                } else {
+                    match kind {
+                        Raw => [if size == One { Byte } else { Double }],
+                        Text => [
+                            match size {
+                                One => Face,
+                                Two => Pair,
+                                Three => Long,
+                            },
+                        ],
+                        List => if size == One { [First] } else { [First, Second] },
+                    }
+                }
+            },
+        };
+        Exchange { auth: parts != [], sent: parts != [], parts }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    alone: Exchange,
+    together: Exchange,
+}
+
+impl State {
+    fn initial() -> State {
+        let idle = Exchange { auth: false, sent: false, parts: [] };
+        State { input: None, alone: idle, together: idle }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action compare(self, input: Input) -> State {
+        require self.input == None;
+        let expected = input.exchange();
+        State { input: Some(input), alone: expected, together: expected }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.compare(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn independent(self) -> Bool {
+        self.alone == self.together
+    }
+
+    fn credentials(self) -> Bool {
+        self.alone.auth == self.alone.sent
+        && match self.input {
+            None => !self.alone.auth,
+            Some(i) => self.alone.auth == match i.target {
+                Bounded(k) => i.value in {Some((k, One)), Some((k, Two))},
+                Choice => i.value in {
+                    Some((Raw, One)),
+                    Some((Raw, Two)),
+                    Some((Text, One)),
+                    Some((Text, Two)),
+                    Some((Text, Three)),
+                },
+            },
+        }
+    }
+
+    fn wire(self) -> Bool {
+        let parts = self.alone.parts;
+        if !self.alone.sent {
+            parts == []
+        } else {
+            match self.input {
+                None => false,
+                Some(i) => match i.value {
+                    None => false,
+                    Some(v) => {
+                        let (kind, size) = v;
+                        let pair = kind == List && size == Two;
+                        parts.len() == (if pair { 2 } else { 1 })
+                        && (pair ==> parts[1] == Second)
+                        && (parts[0] in {Byte, Double}) == (kind == Raw)
+                        && (parts[0] in {Face, Pair, Long}) == (kind == Text)
+                        && (parts[0] == First) == (kind == List)
+                        && (parts[0] == Long) == (size == Three)
+                        && (kind != List ==> (parts[0] in {Byte, Face}) == (size == One))
+                    },
+                },
+            }
+        }
+    }
+}
+
+model isolation {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::independent,
+        State::credentials,
+        State::wire,
+    ];
+    deadlock = false;
+}

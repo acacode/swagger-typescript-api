@@ -1,0 +1,320 @@
+// OAS 3.0.4 / 3.1.2 Media Type Object: encoding applies to requests only.
+// Reflect repeated names (RFC 7578 §§4.2–4.4, 5.2) as arrays in wire order.
+// Rejecting duplicate scalars, unsupported encodings and malformed messages
+// is client policy. Transfer encoding is deprecated, not forbidden (§4.7).
+type Value =
+    | Missing
+    | Plain
+    | Latin
+
+// RFC 2045 §5.1 defines MIME tokens and quoted parameters. This client
+// also requires a concrete type and rejects ambiguous repeated parameters.
+type Part =
+    | Text
+    | Json
+    | File
+
+type Syntax =
+    | Token
+    | Quoted
+    | DuplicateParameter
+    | DuplicateHeader
+    | Unclosed
+    | BareParameter
+    | EmptySubtype
+    | Wildcard
+    | Space
+
+type Variant =
+    | ContentType(Part, Syntax)
+    | Original
+    | UpperCase
+    | UpperFilename
+    | NoName
+    | WrongDisposition
+    | BrokenQuote
+    | DuplicateName
+    | EmptyBoundary
+    | DuplicateBoundary
+    | BadBoundary
+    | UnquotedBoundary
+    | MissingBoundary
+    | Truncated
+    | BadClosingDelimiter
+    | Transfer
+    | BadText
+    | UnknownCharset
+    | WrongMedia
+    | BrokenJson
+    | WrongSchema
+    | OtherMedia
+
+type FileType =
+    | NoFile
+    | Octets
+    | WithToken
+    | WithQuote
+
+type Branch =
+    | Idle
+    | Status200
+    | Status2XX
+    | Status422
+    | Statusdefault
+
+// A duplicate parameter names only the parameter. An empty or wildcard
+// subtype can also erase the distinction between JSON and file parts.
+// Classify these by syntax and check any reported type against the wire.
+type Reason =
+    | PartType(Syntax)
+    | PartHeaders
+    | DuplicateFieldName
+    | InvalidBoundary
+    | BoundarySyntax
+    | RepeatedBoundary
+    // Missing and malformed closing delimiters share the parser's error
+    // class. The parser's message text is outside the client contract.
+    | MultipartParseFailure
+    | InvalidBytes
+    | UnsupportedCharset
+    | UnsupportedMedia
+    | JsonSyntax
+    | InvalidId
+    | RepeatedScalar
+    | MissingText
+    | MissingList
+
+type Body =
+    | Pending
+    | Invalid(Reason)
+    | Untyped
+    | Omitted
+    | Scalar(Value)
+    | Array(Seq<Value>)
+
+struct Input {
+    status: Int,
+    first: Value,
+    last: Value,
+    variant: Variant,
+}
+
+impl Input {
+    fn fields(self, branch: Branch) -> Body {
+        let left = if self.first == Missing { [] } else { [self.first] };
+        let right = if self.last == Missing { [] } else { [self.last] };
+        let values = left ++ right;
+        if values == [] {
+            match branch {
+                Status200 => Invalid(MissingText),
+                Status422 => Invalid(MissingList),
+                _ => Omitted,
+            }
+        } else if branch in {Status422, Status2XX} {
+            Array(values)
+        } else if values.len() == 1 {
+            Scalar(values[0])
+        } else {
+            Invalid(RepeatedScalar)
+        }
+    }
+
+    fn body(self, branch: Branch) -> Body {
+        match self.variant {
+            Original | UpperCase | UpperFilename => self.fields(branch),
+            ContentType(_, Token) | ContentType(_, Quoted) => self.fields(branch),
+            ContentType(_, syntax) => Invalid(PartType(syntax)),
+            NoName | WrongDisposition | BrokenQuote | Transfer => Invalid(PartHeaders),
+            DuplicateName => Invalid(DuplicateFieldName),
+            EmptyBoundary | BadBoundary | MissingBoundary => Invalid(InvalidBoundary),
+            UnquotedBoundary => Invalid(BoundarySyntax),
+            DuplicateBoundary => Invalid(RepeatedBoundary),
+            Truncated | BadClosingDelimiter => Invalid(MultipartParseFailure),
+            BadText => Invalid(InvalidBytes),
+            UnknownCharset => Invalid(UnsupportedCharset),
+            WrongMedia => Invalid(UnsupportedMedia),
+            BrokenJson => Invalid(JsonSyntax),
+            WrongSchema => Invalid(InvalidId),
+            OtherMedia => Untyped,
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    status: Int,
+    ok: Bool,
+    branch: Branch,
+    body: Body,
+    file: FileType,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, status: 0, ok: false, branch: Idle, body: Pending, file: NoFile }
+    }
+
+    action receive(self, input: Input) -> State {
+        require self.input == None;
+        // Vary a text header only when v is present. Isolate malformed
+        // variants on a singleton so no cardinality error can mask them.
+        require match input.variant {
+            UpperCase | ContentType(Text, Token) | ContentType(Text, Quoted) => {
+                input.first != Missing || input.last != Missing
+            },
+            Original | UpperFilename | ContentType(_, Token) | ContentType(_, Quoted) => true,
+            _ => input.first == Missing && input.last == Latin,
+        };
+        let status = input.status;
+        let ok = status >= 200 && status < 300;
+        let branch = if status == 200 {
+            Status200
+        } else if status == 422 {
+            Status422
+        } else if ok {
+            Status2XX
+        } else {
+            Statusdefault
+        };
+        let body = input.body(branch);
+        let file = match body {
+            Invalid(_) | Untyped => NoFile,
+            _ => match input.variant {
+                ContentType(File, Token) => WithToken,
+                ContentType(File, Quoted) => WithQuote,
+                _ => Octets,
+            },
+        };
+        State { input: Some(input), status, ok, branch, body, file }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any status in {200, 201, 299, 300, 422, 503},
+            first: Value,
+            last: Value,
+            variant: Variant {
+                self.receive(Input { status, first, last, variant })
+            },
+            self.reset(),
+        }
+    }
+
+    fn http(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => self.status == i.status
+            && self.ok == (i.status / 100 == 2)
+            && (self.branch == Status200) == (i.status == 200)
+            && (self.branch == Status2XX) == (i.status in {201, 299})
+            && (self.branch == Status422) == (i.status == 422)
+            && (self.branch == Statusdefault) == (i.status in {300, 503}),
+        }
+    }
+
+    fn file_type(self) -> Bool {
+        match self.input {
+            None => self.file == NoFile,
+            Some(i) => match self.body {
+                Invalid(_) | Untyped => self.file == NoFile,
+                _ => self.file != NoFile
+                && (self.file == WithToken) == (i.variant == ContentType(File, Token))
+                && (self.file == WithQuote) == (i.variant == ContentType(File, Quoted)),
+            },
+        }
+    }
+
+    fn cause(self) -> Bool {
+        match self.body {
+            Invalid(reason) => match self.input {
+                None => false,
+                Some(i) => match reason {
+                    PartType(syntax) => i.variant in {
+                        ContentType(Text, syntax),
+                        ContentType(Json, syntax),
+                        ContentType(File, syntax),
+                    }
+                    && !(syntax in {Token, Quoted}),
+                    PartHeaders => i.variant in {NoName, WrongDisposition, BrokenQuote, Transfer},
+                    DuplicateFieldName => i.variant == DuplicateName,
+                    InvalidBoundary => i.variant in {EmptyBoundary, BadBoundary, MissingBoundary},
+                    BoundarySyntax => i.variant == UnquotedBoundary,
+                    RepeatedBoundary => i.variant == DuplicateBoundary,
+                    MultipartParseFailure => i.variant in {Truncated, BadClosingDelimiter},
+                    InvalidBytes => i.variant == BadText,
+                    UnsupportedCharset => i.variant == UnknownCharset,
+                    UnsupportedMedia => i.variant == WrongMedia,
+                    JsonSyntax => i.variant == BrokenJson,
+                    InvalidId => i.variant == WrongSchema,
+                    RepeatedScalar => i.first != Missing
+                    && i.last != Missing
+                    && i.status in {200, 300, 503},
+                    MissingText => i.first == Missing && i.last == Missing && i.status == 200,
+                    MissingList => i.first == Missing && i.last == Missing && i.status == 422,
+                },
+            },
+            _ => true,
+        }
+    }
+
+    fn cardinality(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let pair = i.first != Missing && i.last != Missing;
+                let absent = i.first == Missing && i.last == Missing;
+                let first = if i.first == Missing { i.last } else { i.first };
+                let repeated = i.status in {201, 299, 422};
+                let valid = match i.variant {
+                    ContentType(_, syntax) => !(
+                        syntax in {
+                            DuplicateParameter,
+                            DuplicateHeader,
+                            Unclosed,
+                            BareParameter,
+                            EmptySubtype,
+                            Wildcard,
+                            Space,
+                        }
+                    ),
+                    _ => i.variant in {Original, UpperCase, UpperFilename},
+                };
+                match self.body {
+                    Pending => false,
+                    Untyped => i.variant == OtherMedia,
+                    Invalid(_) => i.variant != OtherMedia
+                    && (!valid || (pair && !repeated) || (absent && i.status in {200, 422})),
+                    Omitted => valid && absent && !(i.status in {200, 422}),
+                    Scalar(v) => valid && !repeated && !pair && !absent && v == first,
+                    Array(v) => valid
+                    && repeated
+                    && !absent
+                    && v.len() == (if pair { 2 } else { 1 })
+                    && v[0] == first
+                    && (pair ==> v[1] == i.last),
+                }
+            },
+        }
+    }
+}
+
+model replies {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::http,
+        State::file_type,
+        State::cause,
+        State::cardinality,
+    ];
+    deadlock = false;
+}

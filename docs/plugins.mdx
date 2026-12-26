@@ -1,0 +1,232 @@
+---
+title: "Customise a client with plugins"
+sidebarTitle: "Plugins"
+description: "Filter operations, adjust generated names or add companion files using a trusted TypeScript config."
+---
+
+To exclude operations tagged `internal` and list the remaining routes, save this TypeScript config beside [`pets.yaml`](/#describe-an-endpoint). Run `npx sta generate`.
+
+```ts swagger-typescript-api.config.ts
+import { defineConfig } from "swagger-typescript-api";
+
+export default defineConfig({
+  source: { kind: "file", path: "./pets.yaml" },
+  plugins: [
+    {
+      name: "public-routes",
+      transformOperation: (op) => (op.tags.includes("internal") ? null : {}),
+      emitExtra({ operations }) {
+        const routes = operations.map(({ method, path }) => ({ method, path }));
+        return [
+          {
+            path: "routes.json",
+            content: JSON.stringify(routes, null, 2) + "\n",
+          },
+        ];
+      },
+    },
+  ],
+});
+```
+
+With the quickstart specification, `generated/routes.json` contains `[{"method":"get","path":"/pets/{id}"}]`. Filtering operations leaves named models available. Enforce access control on the server.
+
+`defineConfig` infers the hook parameters for inline plugins. For a reusable object, use `satisfies Plugin`. For a configurable plugin, write a function that returns a `Plugin`.
+
+## Enable Zod validation
+
+Install `zod@^4.6.7` in the client application. Add the built-in plugin to your TypeScript configuration or pass it to `generate`.
+
+```ts validation.config.ts
+import { defineConfig, zodValidation } from "swagger-typescript-api";
+
+export default defineConfig({
+  source: { kind: "file", path: "./pets.yaml" },
+  plugins: [zodValidation()],
+});
+```
+
+The first `selectValidation()` hook that returns `"zod"` or `"none"` selects the mode. An explicit `validation` option or [CLI flag](/cli#options) takes precedence. `--no-client` skips all runtime schemas.
+
+## Group operations by path
+
+To group `/v1/pets` under `pets`, use the second path segment as the first tag. Import `byPathSegment` from `./by-path-segment.ts` in your config and set `plugins: [byPathSegment(1)]`.
+
+```ts by-path-segment.ts
+import type { Plugin } from "swagger-typescript-api";
+
+export function byPathSegment(index: number): Plugin {
+  return {
+    name: "by-path-segment",
+    transformOperation(operation) {
+      const group =
+        operation.path.split("/").filter(Boolean)[index] ?? "common";
+      return { tags: [group] };
+    },
+  };
+}
+```
+
+## Read operation metadata
+
+Use `operation.deprecated` and `operation.extensions` in `transformOperation` or `emitExtra`. The deprecation flag defaults to `false`. Extensions contain the operation's `x-*` entries. For example, return `null` when `operation.deprecated || operation.extensions["x-internal"] === true` to omit those operations.
+
+`operation.method` is the fixed field name, such as `get` or `query`, or the exact key in [`additionalOperations`](/requests#use-additional-http-methods). Use `operation.wireMethod` to record the HTTP spelling, such as `GET`, `QUERY` or `Search`. To change the method, return a patch such as `{ method: "post" }`.
+
+In OpenAPI 3.2, `operation.serverName` identifies the selected server when it has a name. Both operation and program views expose the document's read-only `tagDefinitions`, keyed by tag name. Each entry can contain `summary`, `description`, `parent` and `kind`. Client groups still follow the first operation tag. To group an operation under its immediate parent, use this hook.
+
+```ts by-parent.ts
+import type { Plugin } from "swagger-typescript-api";
+
+const byParent = {
+  name: "by-parent",
+  transformOperation(operation) {
+    const [tag] = operation.tags;
+    const parent = tag && operation.tagDefinitions[tag]?.parent;
+    return parent ? { tags: [parent, ...operation.tags] } : {};
+  },
+} satisfies Plugin;
+```
+
+## Encode one query parameter as JSON
+
+If an external specification declares an ordinary array but the server expects a JSON array, set `encoding` on that parameter. This keeps the array type and validation while sending `?q=%5B1%2C2%5D` for `[1, 2]`. When you control the specification, declare `content` with `application/json` on the parameter instead.
+
+```ts
+import type { Plugin } from "swagger-typescript-api";
+
+const exportIds = {
+  name: "export-ids",
+  transformOperation(operation) {
+    if (operation.operationId !== "exportItems") return {};
+    return {
+      parameters: operation.parameters.map((parameter) =>
+        parameter.in === "query" && parameter.name === "q"
+          ? { ...parameter, encoding: "json" as const }
+          : parameter
+      ),
+    };
+  },
+} satisfies Plugin;
+```
+
+## Choose a hook
+
+Give each plugin a name and implement the hooks it needs. The plugin API follows the generator's major version. If you publish a plugin, declare the supported range of `swagger-typescript-api` in `peerDependencies`.
+
+| Hook | Input | Return value |
+| --- | --- | --- |
+| `transformOperation` | `OperationView` includes the method, path, operation ID, tags, parameters, deprecation flag, extensions and source location. | An `OperationPatch` with the changed fields, `{}` to keep the operation unchanged, or `null` to remove it. |
+| `mapSchema` | `SchemaView` includes the schema object, direction and source location. Only runs for standalone contracts. | A replacement type, a `SchemaProjection` to adjust selected fields, or `undefined`. |
+| `mapScalar` | `ScalarView` adds the scalar type, optional format, default TypeScript type and client flag. | A scalar type, an imported type or `undefined`. |
+| `selectEnumStyle` | `EnumView` includes the allocated name, source location, direction, inline flag and suggested style. | An [enum style](/cli#use-enum-values) or `undefined`. |
+| `proposeName` | Suggested name, role and source location for a model, group, method, input, result or enum member. | A valid identifier or `undefined`. The generator resolves collisions. |
+| `emitExtra` | Final operation contracts, named models, allocated names, tag definitions and generated files. | An array of relative paths and text contents. |
+
+Hooks are synchronous and receive read-only views. If a hook returns a promise or another thenable, generation stops with a `PLUGIN_ERROR` naming the plugin and hook. For `transformOperation`, the diagnostic also names the operation. Load any asynchronous data before you register the plugin.
+
+- `transformOperation` runs in registration order. Return only the fields you want to change. You can set `method`, `path`, `operationId`, `tags` and `parameters`. To clear an operation ID, return `{ operationId: null }`. Other fields are read-only, so spreading the entire view into the patch is an error. Keep the parameter count, order, and locations intact. Path parameters must stay required and match the placeholders in the path.
+- For `mapSchema`, `mapScalar`, `selectEnumStyle` and `proposeName`, the first defined proposal for each hook wins. Use valid TypeScript identifiers for imported types and proposed names.
+- Every `emitExtra` hook sees the same formatted built-in files. The writer saves extra files as supplied. Use well-formed Unicode for paths and content. Choose unique relative paths and follow the [ownership rules](/library#write-files-safely).
+
+## Override contract types
+
+With `client: false`, you can match the types your transport accepts and returns. This config keeps inline enums as constant objects, emits named enums as TypeScript enums, and uses an application type for decoded timestamps.
+
+```ts custom-contracts.ts
+import { defineConfig } from "swagger-typescript-api";
+
+export default defineConfig({
+  source: { kind: "file", path: "./pets.yaml" },
+  client: false,
+  enumStyle: "enum",
+  plugins: [
+    {
+      name: "app-contracts",
+      selectEnumStyle: ({ inline }) => (inline ? "const" : undefined),
+      mapSchema({ schema }) {
+        if (schema["type"] === "object" && Object.keys(schema).length === 1) {
+          return "object";
+        }
+        return undefined;
+      },
+      mapScalar({ format, direction }) {
+        if (format === "date-time" && direction === "output") {
+          return { from: "@app/time", name: "Timestamp" };
+        }
+        return undefined;
+      },
+    },
+  ],
+});
+```
+
+- `mapSchema` runs first for schema objects, including arrays, enums and `$ref` objects. Returning a type replaces the entire type, including nullability, and skips scalar mapping for that schema. A [projection](/plugins#adjust-individual-fields) lets the compiler continue processing the schema. Inspect `source.pointer` to target a specific location.
+- `mapScalar` can use `type`, `format`, `defaultType`, `schema` and `direction` to select a type. Standalone contracts accept `string`, `number`, `bigint`, `boolean`, `Blob`, `unknown` or a named import such as `{ from: "@app/time", name: "Timestamp" }`. The same choices work for `mapSchema`, which also accepts `object`.
+- Mappings affect TypeScript declarations only. Your transport must handle conversions. For example, only map `int64` to `number` if all values fit in the [safe integer range](/types#why-int64-uses-bigint).
+- With the Fetch client, the compiler skips `mapSchema` and limits `mapScalar` to `defaultType`, `unknown` or an imported type. Choose an import compatible with the wire value. With the Zod plugin, the client still validates the original schema.
+- `selectEnumStyle` works in both modes. It receives `suggested` from `enumStyle` and `inline: true` for enums extracted from properties, parameters and other inline schemas. In `emitExtra`, read `model.enumStyle` for the style the compiler actually emitted.
+
+### Adjust individual fields
+
+For `client: false`, return a `SchemaProjection` when you need to keep existing TypeScript contracts while migrating a specification. The following plugin assumes the transport always supplies the documented tags for `Pet` and the server accepts an absent `legacyId` on `Owner`.
+
+```ts
+import type { Plugin } from "swagger-typescript-api";
+
+export const previousContracts = {
+  name: "previous-contracts",
+  mapSchema({ source }) {
+    if (source.pointer === "/components/schemas/Pet") {
+      return { discriminator: "tagged" };
+    }
+    if (source.pointer === "/components/schemas/Owner") {
+      return { omitUndeclaredRequired: ["legacyId"] };
+    }
+    return undefined;
+  },
+} satisfies Plugin;
+```
+
+- `discriminator: "tagged"` adds a required literal field to each mapped `oneOf` or `anyOf` branch at this location. For example, `propertyName: kind` with `mapping: { kitten: Cat }` gives `Cat & { kind: "kitten" }`. Multiple explicit keys for the same branch form a union. A referenced component without an explicit mapping uses its component name. Shared declarations and unmapped inline branches stay unchanged.
+- `omitUndeclaredRequired` lists specific keys to skip if the schema requires them without declaring them. Declared properties, fields supplied by another `allOf` member, matching patterns and constraints on additional properties take precedence. By default a required key without a declared type has type `unknown`.
+
+Confirm the wire behaviour before using these options. A projection changes only TypeScript output. For validation, express the requirements in the [schema itself](/types#combine-schemas).
+
+## Generate types for a custom transport
+
+With `client: false`, the compiler still allocates the input and result aliases and passes them to `emitExtra`. This plugin adds a response map for the [quickstart](/#describe-an-endpoint). It uses the types exported by `index.ts`, including any suffixes added to resolve name collisions.
+
+```ts pet-replies.ts
+import type { Plugin } from "swagger-typescript-api";
+
+export const petReplies = {
+  name: "pet-replies",
+  emitExtra({ operations }) {
+    const pet = operations.find((op) => op.operationId === "getPet");
+    if (!pet) return [];
+
+    const entries = pet.responses.map(({ status, content }) => {
+      const data = content.map(({ type }) => type).join(" | ") || "void";
+      return `${JSON.stringify(status)}: ${data}`;
+    });
+
+    return [
+      {
+        path: "pet-replies.ts",
+        content: [
+          'import type * as Contracts from "./index.ts";',
+          `export type GetPetReplies = { ${entries.join("; ")} };`,
+        ].join("\n"),
+      },
+    ];
+  },
+} satisfies Plugin;
+```
+
+The quickstart gives `GetPetReplies[200]` the type `Contracts.Pet` and `GetPetReplies[404]` the type `void`. This example combines formats for each status. Keep the `contentType` of each entry when the transport needs to choose a decoder.
+
+- `ProgramView.operations` contains an `OperationContract` for each retained operation. Use `groupName`, `methodName`, `inputTypeName` and `resultTypeName` for the allocated identifiers. Method names are unique within a group. The view also includes the selected server, security requirements, summary and description when available.
+- Each parameter has a `serialization` descriptor and a TypeScript `type` expression. Each entry in `requestBody.content` and `responses[].content` has a `contentType` and a `type`. Import the generated index as `Contracts` in the file using these expressions. Use `required` to distinguish optional parameters and bodies. Responses keep the declared status keys, including ranges and `default`. HEAD and bodyless statuses have empty content lists.
+- When `ranged` is true, input expressions use `SelectedContentType`. Supply a concrete media type with a local alias such as `type SelectedContentType = "application/json"` or a generic parameter `<SelectedContentType extends string>`. The generated input selects the matching request body.
+- `ProgramView.models` lists each exported model by its final `name`, source location and direction (`input`, `output` or `both`). The optional `schema` is a frozen copy of the source schema and keeps references intact. Use the exported type for the compiler's projection.

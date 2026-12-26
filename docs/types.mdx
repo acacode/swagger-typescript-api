@@ -1,0 +1,86 @@
+---
+title: "How OpenAPI types map to TypeScript"
+sidebarTitle: "Type mappings"
+description: "Choose values for generated models and see how the Fetch client preserves 64-bit integers, dates and binary data."
+---
+
+The TypeScript types apply to both Fetch modes. Runtime schema checks and named validators in this guide require [Zod validation](/cli#validate-a-model).
+
+The Fetch client and [standalone contracts](/cli#choose-the-output) share the same schema types. A client method can narrow its input to values that the [request encoding](/requests#send-a-body) can represent. For JSON fields, read `type` and `format` together.
+
+| OpenAPI type | Format | TypeScript | Example value |
+| --- | --- | --- | --- |
+| `integer` | `int64` | `bigint` | `42n` |
+| `integer` | `int32` or omitted | `number` | `42` |
+| `number` | `float`, `double` or omitted | `number` | `2.5` |
+| `boolean` | omitted | `boolean` | `true` |
+| `string` | omitted | `string` | `"0042"` |
+| `string` | `date` or `date-time` | `string` | `"2026-12-15"` or `"2026-12-15T12:00:00Z"` |
+
+The same rules apply inside objects and arrays. An array of `int64` integers has type `bigint[]`. An optional property may be omitted. Pass `null` only when the schema allows it.
+
+In a [Swagger 2.0 Schema Object](https://spec.openapis.org/oas/v2.0.html#schema-object), a single schema in `items` applies to every element. [A list of schemas applies by position](https://datatracker.ietf.org/doc/html/draft-fge-json-schema-validation-00#section-8.2.3.2). For example, `items: [{ type: string }]` allows `[]`, `["a"]` and `["a", 42]` but rejects `[42]`. Use `minItems` and `maxItems` to set the length.
+
+If you omit `type`, `items` [constrains only arrays](https://datatracker.ietf.org/doc/html/draft-fge-json-schema-validation-00#section-4.1). Likewise, `properties` and `additionalProperties` constrain only objects. Other values still have to satisfy the remaining constraints. Set `type: array` or `type: object` to require that type.
+
+In Swagger 2.0, the generator honours the `x-nullable: true` extension alongside a schema `$ref`. Only that use of the reference accepts `null`. The referenced model keeps its original type. A required field still has to be present.
+
+In [OpenAPI 3.0](https://spec.openapis.org/oas/v3.0.3.html#schema-object), `nullable: true` adds `null` to the `type` declared in the same schema. For compatibility, the generator also treats an `enum` in that schema as including `null`, even if you omit `type`.
+
+The rules for `allOf`, `anyOf`, and `oneOf` still apply. For example, if an `allOf` branch references a schema that rejects `null`, the whole schema rejects `null`.
+
+For Swagger 2.0 parameters outside the request body, `items` takes a single [Items Object](https://spec.openapis.org/oas/v2.0.html#items-object). In OpenAPI 3.1 and 3.2 schemas, use `prefixItems` for positional constraints.
+
+An open object model with only optional fields accepts an existing object even if none of its keys match the declared fields. TypeScript still checks the spelling of keys in a fresh object literal.
+
+Some object shapes also match arrays or strings in TypeScript. For example, a string array has a numeric `length` and could pass as `{ length: number }` even when an API accepts only objects or arrays of numbers. The generator adds `[Symbol.iterator]?: never` to distinguish these shapes, including open models with only optional fields. This also excludes custom iterables. Use `Extract<keyof Model, string>` to get only the JSON field names.
+
+## Combine schemas
+
+In OpenAPI 3.0 and 3.1, `allOf` requires every branch to match, `anyOf` requires at least one, and `oneOf` requires exactly one. `not` rejects values matching its subschema. These rules also apply inside arrays, object properties and referenced schemas.
+
+For example, if the two branches allow `["red", "amber"]` and `["amber", "green"]`, the generated `oneOf` type accepts `"red" | "green"`. The `anyOf` type also accepts `"amber"`. The compiler can remove finite exclusions such as `not: { enum: [amber] }` and exclude entire primitive types from typed alternatives.
+
+TypeScript cannot express every exclusion. For example, a `number` that must pass `not: { type: integer }` still has type `number`. Overlapping object shapes can also match more than one branch. Check `SCHEMA_APPROXIMATION` diagnostics and use [generated validators](/cli#validate-a-model) to enforce these constraints at runtime.
+
+For a discriminated union, require the tag in each branch and declare its value with a single-member `enum` in 3.0 or `const` in 3.1. The [discriminator lookup](/cli#look-up-a-discriminator) suggests a model and leaves validation to the schema. A standalone transport that guarantees tags can [project them onto its contracts](/plugins#adjust-individual-fields).
+
+## Why int64 uses bigint
+
+The [signed 64-bit range](https://spec.openapis.org/registry/format/int64) extends from `-9223372036854775808` to `9223372036854775807`. JavaScript's [largest safe integer](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER) is `9007199254740991`. As a `number`, the ID `9007199254740993` rounds to `9007199254740992` and could identify a different record.
+
+The generator uses `bigint` for `type: integer` with `format: int64`, even for small values such as `42n`. This gives the field one type across its full range. Every `int32` value fits exactly in a `number`.
+
+An `anyOf` or `oneOf` branch can supply the format for an integer declared on the parent schema, or vice versa. The same rule applies with `const` and `enum`. An `if` without a `then` can select an `else` branch. A successful test alone leaves the value unchanged.
+
+For bounds and `multipleOf` values outside the safe integer range, supply a JSON or YAML file. The generator reads the original digits, so `9007199254740993`, `9007199254740993.0` and `9.007199254740993e15` give the same integer bound. A JavaScript object may already contain rounded values, so the generator rejects unsafe `int64` constraints in that input.
+
+If an integer in a file's `const` or `enum` would round to a different `number`, generation stops with [`INPUT_SCHEMA`](/troubleshooting). For `int64` constants and enum members, stay within the safe integer range.
+
+The [quickstart](/#describe-an-endpoint) uses `42` because its `id` is an integer with no format. A field declared as `type: number` also maps to `number`, even with `format: int64`.
+
+For an `int64` ID and an `int32` count, the Fetch client preserves both values.
+
+| Where                           | Value                                 |
+| ------------------------------- | ------------------------------------- |
+| TypeScript request body         | `{ id: 9007199254740993n, count: 2 }` |
+| JSON request or response        | `{"id":9007199254740993,"count":2}`   |
+| Decoded response in `body.data` | `{ id: 9007199254740993n, count: 2 }` |
+
+The default client converts an integer to `bigint` if a matching field path declares `int64`. Use consistent formats across alternatives. To resolve ambiguous alternatives using their schema constraints, enable [Zod validation](/cli#validate-a-model).
+
+With Zod, when several `anyOf` groups apply, the client chooses integer types that satisfy all the groups together. Suppose one group requires exactly one of `id` and `count` to use `int64` and the other to use `int32`. A second group requires an `int64` ID and allows either format for the count. The only compatible result for `{"id":42,"count":2}` is `{ id: 42n, count: 2 }`.
+
+When decoding JSON, the client first tries to keep every integer outside the safe range in an available `bigint` field. If the schema requires a `number`, the client checks whether it can represent the integer exactly. This check applies to plain decimal integers, including values in additional properties. Fractional and exponent forms still use floating-point semantics for `number` fields.
+
+For example, `9007199254740992` fits exactly in a `number`. If the server sends `9007199254740993` for the same field, the client returns an `invalid` body. Its `cause` is a `RangeError` whose own `cause` contains the original digits. To receive an exact signed 64-bit ID, declare it as an `int64` integer in every alternative.
+
+If you have the ID as text, use `BigInt("9007199254740993")` directly. Converting it to `number` first loses precision. If the API itself sends a quoted ID, declare it as `type: string`. A quoted value fails integer validation.
+
+The generated client handles [JSON serialisation and parsing](/requests#send-large-integers-and-dates). With `--no-client`, your own JSON code must preserve the digits. Plain `JSON.stringify` throws on `bigint`, and plain `JSON.parse` can round large integers.
+
+## Dates and files
+
+The client keeps [dates and timestamps](/requests#send-large-integers-and-dates) as strings to preserve calendar dates, time zone offsets and fractional seconds.
+
+For [raw file uploads](/requests#upload-files) and [binary responses](/responses#inspect-the-body), use `Blob`. In OpenAPI 3.1 and 3.2, a JSON string with `format: binary` stays a string.

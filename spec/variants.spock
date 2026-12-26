@@ -1,0 +1,152 @@
+// JSON Schema Core 2020-12 §§10.2.2 and 10.3.2. Both flag and x are
+// required. Exactly one branch supplies the representation of x, whether
+// it declares the name directly or matches it with an anchored pattern.
+type Guard =
+    | On
+    | Off
+    | Missing
+
+type Value =
+    | Text
+    | Bytes
+    | Omitted
+
+type Encoding =
+    | Default
+    | Plain
+    | Json
+
+type Header =
+    | Absent
+    | TextPlain
+    | ApplicationJson
+    | Octets
+
+// File and Blob identify the original octets and distinct filenames.
+// Fetch omits Content-Type for plain strings. The transport observer
+// checks hook order. The exchange model covers authorisation separately.
+type Payload =
+    | Enabled
+    | Disabled
+    | Hi
+    | Bye
+    | QuotedHi
+    | QuotedBye
+    | File
+    | Blob
+
+struct Input {
+    rawThen: Bool,
+    flag: Guard,
+    repeated: Bool,
+    encoding: Encoding,
+    value: Value,
+}
+
+impl Input {
+    // OAS 3.1.2 Encoding Object and Encoding multipart Media Types.
+    // An explicit media type applies to each part. JSON quotes a typed
+    // string, whereas an uploaded JSON file is already serialised.
+    fn parts(self) -> Seq<(Payload, Header)> {
+        let raw = self.rawThen == (self.flag == On);
+        let required = if raw { Bytes } else { Text };
+        if self.flag == Missing || self.value != required {
+            []
+        } else {
+            let flag = if self.flag == On { Enabled } else { Disabled };
+            let (first, last, header) = if raw {
+                let media = match self.encoding {
+                    Default => Octets,
+                    Plain => TextPlain,
+                    Json => ApplicationJson,
+                };
+                (File, Blob, media)
+            } else if self.encoding == Json {
+                (QuotedHi, QuotedBye, ApplicationJson)
+            } else {
+                (Hi, Bye, Absent)
+            };
+            let fields = [(flag, Absent), (first, header)];
+            if self.repeated { fields ++ [(last, header)] } else { fields }
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    sent: Bool,
+    parts: Seq<(Payload, Header)>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, sent: false, parts: [] }
+    }
+
+    action submit(self, input: Input) -> State {
+        require self.input == None;
+        let parts = input.parts();
+        State { input: Some(input), sent: parts != [], parts }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.submit(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn accepted_input(self) -> Bool {
+        match self.input {
+            None => !self.sent,
+            Some(i) => self.sent == match i.value {
+                Omitted => false,
+                Bytes => i.flag == (if i.rawThen { On } else { Off }),
+                Text => i.flag == (if i.rawThen { Off } else { On }),
+            },
+        }
+    }
+
+    fn order_and_media(self) -> Bool {
+        if !self.sent {
+            self.parts == []
+        } else {
+            match self.input {
+                None => false,
+                Some(i) => self.parts.len() == (if i.repeated { 3 } else { 2 })
+                && self.parts[0] == ((if i.flag == On { Enabled } else { Disabled }), Absent)
+                && all j in 1..self.parts.len() {
+                    let (payload, media) = self.parts[j];
+                    !(payload in {Enabled, Disabled})
+                    && (payload in {File, Blob}) == (i.value == Bytes)
+                    && (payload in {Hi, QuotedHi, File}) == (j == 1)
+                    && (payload in {QuotedHi, QuotedBye}) == (i.value == Text && i.encoding == Json)
+                    && (media == ApplicationJson) == (i.encoding == Json)
+                    && (media == Octets) == (i.value == Bytes && i.encoding == Default)
+                    && (media == TextPlain) == (i.value == Bytes && i.encoding == Plain)
+                },
+            }
+        }
+    }
+}
+
+model variants {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::accepted_input,
+        State::order_and_media,
+    ];
+    deadlock = false;
+}

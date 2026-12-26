@@ -1,0 +1,143 @@
+// JSON Schema Core 2020-12 §10.2.2. Match and Miss depend on the submitted value.
+// OpenAPI 3.1.2, Media Type Object and Encoding multipart Media Types.
+type Guard =
+    | Absent
+    | Always
+    | Never
+    | Match
+    | Miss
+
+type Branch =
+    | Then
+    | Else
+
+type Probe =
+    | UrlName
+    | PartName
+    | FormTransfer
+    | PartTransfer
+    | ItemTransfer
+    | Constraint
+
+type Outcome =
+    | Idle
+    | INPUT_BODY
+    | INPUT_MULTIPART
+    | Rejected
+    | EscapedJson
+    | JsonPart
+    | PlainPart
+    | PlainPair
+
+struct Input {
+    guard: Guard,
+    branch: Branch,
+    probe: Probe,
+}
+
+impl Input {
+    fn outcome(self) -> Outcome {
+        let active = self.guard != Absent
+        && (self.guard in {Always, Match}) == (self.branch == Then);
+        let possible = active || self.guard in {Match, Miss};
+        match self.probe {
+            UrlName => if possible { EscapedJson } else { INPUT_BODY },
+            PartName => if possible { JsonPart } else { INPUT_MULTIPART },
+            Constraint => if active { Rejected } else { PlainPart },
+            // Client policy: Fetch cannot set Content-Transfer-Encoding on a part.
+            _ => if possible {
+                INPUT_MULTIPART
+            } else if self.probe == ItemTransfer {
+                PlainPair
+            } else {
+                PlainPart
+            },
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    outcome: Outcome,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, outcome: Idle }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.outcome == Idle;
+        State { input: Some(input), outcome: input.outcome() }
+    }
+
+    action reset(self) -> State {
+        require self.outcome != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any guard: Guard,
+            branch: Branch,
+            probe: Probe {
+                self.run(Input { guard, branch, probe })
+            },
+            self.reset(),
+        }
+    }
+
+    fn declarations(self) -> Bool {
+        match self.input {
+            None => self.outcome == Idle,
+            Some(i) => {
+                let ignored = i.guard == Absent
+                || (i.guard == Never && i.branch == Then)
+                || (i.guard == Always && i.branch == Else);
+                let transfer = i.probe in {FormTransfer, PartTransfer, ItemTransfer};
+                (
+                    i.probe == UrlName
+                    ==> self.outcome == (if ignored { INPUT_BODY } else { EscapedJson })
+                )
+                && (
+                    i.probe == PartName
+                    ==> self.outcome == (if ignored { INPUT_MULTIPART } else { JsonPart })
+                )
+                && (transfer ==> (self.outcome == INPUT_MULTIPART) == !ignored)
+                && (
+                    transfer && ignored
+                    ==> (self.outcome == PlainPair) == (i.probe == ItemTransfer)
+                )
+                && (transfer && ignored ==> self.outcome in {PlainPart, PlainPair})
+            },
+        }
+    }
+
+    fn validation(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let invalid = match i.branch {
+                    Then => i.guard in {Always, Match},
+                    Else => i.guard in {Never, Miss},
+                };
+                (self.outcome == Rejected) == (i.probe == Constraint && invalid)
+                && (i.probe == Constraint && !invalid ==> self.outcome == PlainPart)
+            },
+        }
+    }
+}
+
+model conditions {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::declarations,
+        State::validation,
+    ];
+    deadlock = false;
+}

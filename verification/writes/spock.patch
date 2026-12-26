@@ -1,0 +1,63 @@
+--- a/crates/spock_engine/src/writes.rs
++++ b/crates/spock_engine/src/writes.rs
+@@ -38,4 +38,8 @@
+ use crate::report::{Coverage, Options, Outcome, Report, State};
+ use crate::requires::{ProbeTarget, bind_goal_probes, each_child, reachable_binds};
++
++#[path = "probes.rs"]
++mod probes;
++pub use probes::inspect;
+
+ /// A kind of wrong version of an expression.
+@@ -627,5 +631,5 @@
+                             cond,
+                             then: Box::new(inner),
+-                            otherwise: Box::new(Step::Stop),
++                            otherwise: Box::new(probes::blocked(then, locals[0].ty)),
+                         },
+                     }
+@@ -648,5 +652,5 @@
+             let differs = Step::If {
+                 cond: Expr {
+-                    kind: ExprKind::Binary(BinOp::Ne, Box::new(e.clone()), Box::new(other)),
++                    kind: probes::comparison(e.clone(), other),
+                     ty: bool_ty,
+                     span,
+@@ -658,5 +662,5 @@
+                 None => differs,
+                 Some(cond) => {
+-                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(Step::Stop) }
++                    Step::If { cond, then: Box::new(differs), otherwise: Box::new(probes::blocked(step, e.ty)) }
+                 }
+             }
+@@ -938,4 +942,5 @@
+         _ => {}
+     }
++    probes::mark(program, e, &mut out);
+     // Each part's wrong versions, in place.
+     let mut probe = e.clone();
+@@ -1141,4 +1146,7 @@
+     /// Where `e` is defined, or `None` where it always is.
+     fn defined(&mut self, e: &Expr) -> Option<Expr> {
++        if let Some(test) = self.probe_condition(e) {
++            return Some(test);
++        }
+         let span = e.span;
+         match &e.kind {
+--- a/crates/spock_smt/src/lib.rs
++++ b/crates/spock_smt/src/lib.rs
+@@ -18,4 +18,5 @@
+ mod evidence;
+ pub(crate) mod native;
++pub mod obligations;
+ mod progress;
+ mod prove;
+--- a/crates/spock_smt/src/symbolic.rs
++++ b/crates/spock_smt/src/symbolic.rs
+@@ -2647,5 +2647,5 @@
+ }
+
+-fn encode_value_smt(enc: &Encoded<'_>, ty: spock_ir::Ty, val: &spock_ir::Value) -> Option<String> {
++pub(crate) fn encode_value_smt(enc: &Encoded<'_>, ty: spock_ir::Ty, val: &spock_ir::Value) -> Option<String> {
+     use spock_ir::{Type, TypeDefKind, Value};
+     match (val, &enc.program.tys[ty.index()]) {

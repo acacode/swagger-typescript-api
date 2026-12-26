@@ -2,4 +2,4 @@
 "swagger-typescript-api": patch
 ---
 
-Initialise writable `data` and `error` fields on Fetch responses to support node-fetch responses with an inherited getter-only `data` property.
+The Fetch client returns a separate result object, so it can use responses with a read-only `data` property. Read decoded data from `reply.body.data` when `reply.body.kind === "decoded"`.

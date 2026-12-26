@@ -1,0 +1,96 @@
+---
+title: "Move from v13"
+sidebarTitle: "Migration"
+description: "Regenerate in a separate directory, update your imports, and migrate HTTP calls and plugins."
+---
+
+[Install the new generator](/#install-the-generator) and keep your v13 client while you migrate. The writer refuses to overwrite files it does not own. Generate into a fresh directory, as in this example with the [Pets specification](/#describe-an-endpoint).
+
+```sh
+npx sta generate -p ./pets.yaml -o ./generated-next
+```
+
+## Update generation settings
+
+Both CLI names still work. The default output directory has changed from the working directory to `./generated`. In [TypeScript configuration files](/cli#save-a-configuration), import `defineConfig` from `swagger-typescript-api` and export `defineConfig({ ... })` as the default. Explicit flags take precedence.
+
+| v13 option | What to do |
+| --- | --- |
+| `--custom-config`, `--clean-output` | Use `--config` and `--clean`. Cleanup only removes unchanged, obsolete files tracked by the manifest. |
+| `--modular`, `--name`, `-n` | Import from `index.ts`. Clients use separate modules. Give each API its own directory. |
+| `--js`, `--import-file-extension`, `--type-only-imports` | The generator emits TypeScript with `.ts` imports and marks type imports automatically. To compile to JavaScript with `tsc`, enable `rewriteRelativeImportExtensions`. Enable `declaration` for `.d.ts` files. |
+| `--module-name-first-tag`, `--module-name-index` | The first tag now names the group. Without a tag, the first path segment wins. Use a [plugin](/plugins#group-operations-by-path) to choose a different segment. |
+| `--enum-style`, `--generate-union-enums` | The [enum style](/cli#use-enum-values) now defaults to `const`. Use `--enum-style enum` for the v13 default or `--enum-style union` to replace `--generate-union-enums`. |
+| `--responses`, `--route-types`, `--extract-*` | Use the generated operation types, such as `GetPetInput` and `GetPetResult`. Narrow the result by status and body kind. |
+| `--disable-throw-on-error`, `--unwrap-response-data`, `--default-as-success` | [Handle the response](/responses) explicitly. Read `reply.ok` for HTTP success and `reply.body.data` for a decoded body. |
+| `--axios`, `--http-client`, `--api-class-name` | Use the Fetch client factory or keep `--no-client` for standalone contracts. |
+| `--disable-external-schemas` | Set `--references document`. |
+| `--disable-formatting`, `--sort-types`, `--sort-routes` | Remove these flags. The generator orders the output and formats it with Oxfmt. |
+| `--silent` | Redirect standard output to hide the file list. Diagnostics go to standard error. |
+| `--templates`, `generate-templates`, hooks | Use [typed plugins](/plugins) to filter operations, rename symbols, map scalars, and add files. |
+
+## Update generation scripts
+
+The package ships ES modules only. Replace `generateApi` with `generate` and use `write` to save the result. In CommonJS, load the package with `await import("swagger-typescript-api")` inside an async function.
+
+```ts
+import * as Sta from "swagger-typescript-api";
+
+const result = await Sta.generate({
+  source: { kind: "file", path: "./pets.yaml" },
+});
+
+if (!result.ok) {
+  throw new Error(result.diagnostics.map((d) => d.message).join("\n"));
+}
+await Sta.write(result, { directory: "./generated-next" });
+```
+
+- Replace `input`, `url`, or `spec` with one [source](/library#read-a-specification). Pass [download headers](/references#read-a-protected-specification) in the second argument.
+- Replace `generateClient: false` with `client: false`. Remove `httpClientType` and `fileName`.
+- Replace `output` and `cleanOutput` with `directory` and `clean` in [Sta.write](/library#write-files-safely). For in-memory output, read `file.path` and `file.content`.
+
+## Change how you call the API
+
+Replace `new Api(...)` with `createClient(...)`. Pass one input object with fields for each [parameter location](/requests#pass-parameters-by-location). Pass a cancellation signal in the second argument.
+
+```ts call.ts
+import { createClient } from "./generated-next/index.ts";
+
+const client = createClient({ baseUrl: "https://pets.example.com" });
+const reply = await client.pets.getPet({ path: { id: 42 } });
+
+if (reply.body.kind === "invalid") {
+  console.error(`Invalid response (HTTP ${reply.status})`, reply.body.cause);
+} else if (reply.body.kind === "untyped") {
+  console.error(`Untyped response (HTTP ${reply.status})`);
+} else if (reply.match === "200" && reply.body.kind === "decoded") {
+  console.log(reply.body.data);
+}
+```
+
+HTTP errors now resolve with a typed result. Check [`reply.body.kind`](/responses#inspect-the-body) even when `reply.ok` is true.
+
+The Pets specification declares a complete `application/json` response for HTTP 200. When both the status and media type match, malformed JSON or a schema mismatch sets `reply.body.kind` to `"invalid"`. Try the same payload with HTTP 200 and `text/plain`, or with HTTP 201 and `application/json`. Neither combination is declared, so the client returns an `"untyped"` body.
+
+The call can still reject if the input is invalid, the network fails, you cancel the request or the client cannot read a complete response. For a [streamed sequence](/responses#read-a-sequence) with `itemSchema` alone, the client parses and validates each item as you read it. Catch read, parse and validation errors around the `for await` loop.
+
+Move Axios interceptors for common headers, tracing, or retries into a [Fetch wrapper](/requests#authenticate-requests). Use `authorize` for security schemes. Check whether your application relies on Axios features such as upload progress.
+
+If your API uses [cookie parameters](/requests#authenticate-requests), provide `applyCookies`. Handle both a single string and an ordered array of strings for a repeated name.
+
+## Check the generated models
+
+- Check required properties across `allOf` branches. The type can come from one branch and the requirement from another.
+- Omit `readOnly` fields from requests and `writeOnly` fields from responses. The corresponding generated types mark these fields as optional `never`, so their names still appear in `keyof`.
+- Check `INPUT_XML` and `INPUT_TEXT` warnings. Use a non-nullable string for serialised text. To preserve `null`, declare JSON content with a schema that allows it.
+- Pass a non-empty array for a required style-encoded list. Choose JSON content if a parameter must preserve an empty array, `null` or nested objects.
+- If a request declares a [media range](/requests#send-a-body) such as `image/*`, direct calls infer the media type from a literal `contentType`. You can omit `contentType` if the range is the only declaration and `Blob.type` matches it. When annotating a stored request, supply the concrete type argument, for example `UploadInput<"image/png">`. A union such as `UploadInput<"image/png" | "image/jpeg">` checks each choice separately.
+- For [`int64` integers](/types#why-int64-uses-bigint), change values such as `42` to `42n`. Plain integers and `int32` still use `number`. Keep dates and timestamps as strings.
+- Pass [named multipart fields](/requests#upload-files) as an object and [ordered parts](/requests#send-ordered-parts) as an array. Move files out of nested JSON objects and declare a separate file field or file array. Omit optional text values with `undefined`. For an optional repeated part, omit the field when the list is empty.
+- Install the optional [multipart response parser](/responses#read-multipart-responses) if your API declares typed multipart responses.
+- Read [server-sent events](/responses#read-server-sent-events) with `for await` and handle errors during iteration.
+
+After your tests pass, switch imports to the new client. Keep `.sta-manifest.json` with the generated files.
+
+For examples of earlier workflows, see the [v13 README and community articles](https://github.com/acacode/swagger-typescript-api/blob/v13.15.0/README.md#mass-media).

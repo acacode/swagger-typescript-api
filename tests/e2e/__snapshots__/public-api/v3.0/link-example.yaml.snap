@@ -1,0 +1,255 @@
+// contracts.ts
+import type { HttpCase, Decoded, StyledParameter } from "./runtime.ts";
+
+export type Pullrequest = object & {
+  author?: User;
+  id?: number;
+  repository?: Repository;
+  title?: string;
+  [Symbol.iterator]?: never;
+};
+
+export type Repository = object & {
+  owner?: User;
+  slug?: string;
+  [Symbol.iterator]?: never;
+};
+
+export type User = object & {
+  username?: string;
+  uuid?: string;
+  [Symbol.iterator]?: never;
+};
+
+export const GetPullRequestsByRepositoryquerystateEnum = {
+  Open: "open",
+  Merged: "merged",
+  Declined: "declined",
+} as const;
+
+export type GetPullRequestsByRepositoryquerystateEnum =
+  (typeof GetPullRequestsByRepositoryquerystateEnum)[keyof typeof GetPullRequestsByRepositoryquerystateEnum];
+
+/** @request GET:/2.0/repositories/{username} */
+export type GetRepositoriesByOwnerInput = {
+  path: {
+    username: StyledParameter<string, true, "style">;
+  };
+};
+
+export type GetRepositoriesByOwnerResult =
+  /** repositories owned by the supplied user
+   * userRepository */
+  | HttpCase<"200", 200, Decoded<"application/json", Repository[]>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** @request GET:/2.0/repositories/{username}/{slug} */
+export type GetRepositoryInput = {
+  path: {
+    username: StyledParameter<string, true, "style">;
+    slug: StyledParameter<string, true, "style">;
+  };
+};
+
+export type GetRepositoryResult =
+  /** The repository
+   * repositoryPullRequests */
+  | HttpCase<"200", 200, Decoded<"application/json", Repository>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** @request GET:/2.0/repositories/{username}/{slug}/pullrequests */
+export type GetPullRequestsByRepositoryInput = {
+  path: {
+    username: StyledParameter<string, true, "style">;
+    slug: StyledParameter<string, true, "style">;
+  };
+  query?: {
+    state?: StyledParameter<GetPullRequestsByRepositoryquerystateEnum, false, "style">;
+  };
+};
+
+export type GetPullRequestsByRepositoryResult =
+  /** an array of pull request objects */
+  | HttpCase<"200", 200, Decoded<"application/json", Pullrequest[]>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** @request GET:/2.0/repositories/{username}/{slug}/pullrequests/{pid} */
+export type GetPullRequestsByIdInput = {
+  path: {
+    username: StyledParameter<string, true, "style">;
+    slug: StyledParameter<string, true, "style">;
+    pid: StyledParameter<string, true, "style">;
+  };
+};
+
+export type GetPullRequestsByIdResult =
+  /** a pull request object
+   * pullRequestMerge */
+  | HttpCase<"200", 200, Decoded<"application/json", Pullrequest>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** @request POST:/2.0/repositories/{username}/{slug}/pullrequests/{pid}/merge */
+export type MergePullRequestInput = {
+  path: {
+    username: StyledParameter<string, true, "style">;
+    slug: StyledParameter<string, true, "style">;
+    pid: StyledParameter<string, true, "style">;
+  };
+};
+
+export type MergePullRequestResult =
+  /** the PR was successfully merged */
+  | HttpCase<
+      "204",
+      204,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** @request GET:/2.0/users/{username} */
+export type GetUserByNameInput = {
+  path: {
+    username: StyledParameter<string, true, "style">;
+  };
+};
+
+export type GetUserByNameResult =
+  /** The User
+   * userRepositories */
+  | HttpCase<"200", 200, Decoded<"application/json", User>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+// group20.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup0 = (config: runtime.ClientOptions) => ({
+  /** @request GET:/2.0/repositories/{username} */
+  getRepositoriesByOwner: (
+    input: Contracts.GetRepositoriesByOwnerInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetRepositoriesByOwnerResult> => GET /2.0/repositories/{username}
+    operationId: "getRepositoriesByOwner"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
+  /** @request GET:/2.0/repositories/{username}/{slug} */
+  getRepository: (
+    input: Contracts.GetRepositoryInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetRepositoryResult> => GET /2.0/repositories/{username}/{slug}
+    operationId: "getRepository"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    parameters: { name: "slug", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
+  /** @request GET:/2.0/repositories/{username}/{slug}/pullrequests */
+  getPullRequestsByRepository: (
+    input: Contracts.GetPullRequestsByRepositoryInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetPullRequestsByRepositoryResult> => GET /2.0/repositories/{username}/{slug}/pullrequests
+    operationId: "getPullRequestsByRepository"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    parameters: { name: "slug", in: "path", required: true, validator: <validator> }
+    parameters: { name: "state", in: "query", required: false, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
+  /** @request GET:/2.0/repositories/{username}/{slug}/pullrequests/{pid} */
+  getPullRequestsById: (
+    input: Contracts.GetPullRequestsByIdInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetPullRequestsByIdResult> => GET /2.0/repositories/{username}/{slug}/pullrequests/{pid}
+    operationId: "getPullRequestsById"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    parameters: { name: "slug", in: "path", required: true, validator: <validator> }
+    parameters: { name: "pid", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
+  /** @request POST:/2.0/repositories/{username}/{slug}/pullrequests/{pid}/merge */
+  mergePullRequest: (
+    input: Contracts.MergePullRequestInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.MergePullRequestResult> => POST /2.0/repositories/{username}/{slug}/pullrequests/{pid}/merge
+    operationId: "mergePullRequest"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    parameters: { name: "slug", in: "path", required: true, validator: <validator> }
+    parameters: { name: "pid", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "204", media: [] },
+  /** @request GET:/2.0/users/{username} */
+  getUserByName: (
+    input: Contracts.GetUserByNameInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetUserByNameResult> => GET /2.0/users/{username}
+    operationId: "getUserByName"
+    parameters: { name: "username", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
+});
+
+// index.ts
+export * from "./contracts.ts";
+
+export {
+  PullrequestSchema,
+  RepositorySchema,
+  UserSchema,
+  GetPullRequestsByRepositoryquerystateEnumSchema,
+} from "./runtime.ts";
+
+import type { ClientOptions } from "./runtime.ts";
+export type {
+  SecurityRequirement,
+  SecurityScheme,
+  SecurityContext,
+  Credentials,
+  ClientOptions,
+  CallOptions,
+  HttpCase,
+  Decoded,
+  ParsedEvent,
+  ServerEvent,
+  SequenceItems,
+} from "./runtime.ts";
+import { createGroup0 } from "./group20.ts";
+export const createClient = (config: ClientOptions = {}) => ({
+  group20: createGroup0(config),
+});
+export type Client = ReturnType<typeof createClient>;

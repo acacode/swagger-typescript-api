@@ -1,0 +1,82 @@
+---
+title: "Generate files from a script"
+sidebarTitle: "Library"
+description: "Run generation in memory, inspect warnings, and decide which files to write."
+---
+
+Use the library to generate files in memory, inspect diagnostics, or integrate with a build. Run the examples in an ES module project with the [generator installed](/#install-the-generator).
+
+| Where to pass settings | Options | CLI config equivalent |
+| --- | --- | --- |
+| `Sta.generate(options, access)`, first argument | `source` (required), `client`, `enumStyle`, `references`, `plugins` | Top-level fields |
+| `Sta.generate(options, access)`, optional second argument | `headers`, `signal`, `roots`, `origins` | `access` |
+| `Sta.write(result, options)`, second argument | `directory` (required), `clean` | `output` |
+
+## Read a specification
+
+Pass one `source` to `Sta.generate`. This example uses the [quickstart file](/) and prints the output paths without writing anything.
+
+```ts
+import * as Sta from "swagger-typescript-api";
+
+const result = await Sta.generate({
+  source: { kind: "file", path: "./pets.yaml" },
+});
+
+for (const issue of result.diagnostics) {
+  console.error(issue.code, issue.message, issue.source?.pointer);
+}
+
+if (!result.ok) {
+  throw new Error("Could not generate the Pets client");
+}
+
+for (const file of result.files) {
+  console.log(file.path, file.content.length);
+}
+```
+
+Both outcomes include `diagnostics`. On success, `files` contains relative paths and file contents. On failure, `ok` is `false` and `files` is absent. Cancelling generation with `access.signal` returns an `ABORTED` diagnostic.
+
+TypeScript infers each item in the loops above. For a separate helper, use `Sta.Generation["diagnostics"][number]` for one diagnostic or `Sta.Success["files"][number]` for one file.
+
+Set `client: false` for [standalone contracts](/cli#choose-the-output). Choose one source.
+
+| Input | Source |
+| --- | --- |
+| JSON or YAML on disk | `{ kind: "file", path: "./pets.yaml" }` |
+| A remote document | `{ kind: "url", url: "https://api.example.com/openapi.json" }` |
+| A parsed object | `{ kind: "document", value: document }` |
+
+Use JSON-compatible values in an in-memory document. Represent recursive schemas with `$ref`. Cyclic JavaScript objects and `bigint` values produce an `INPUT_SHAPE` diagnostic. To generate a [`bigint` field](/types#why-int64-uses-bigint), describe it with `{ type: "integer", format: "int64" }`.
+
+`Sta.generate` takes a snapshot of the in-memory document, headers, roots and origins before the first asynchronous read. Changes to these values apply to the next call. The original `AbortSignal` stays active until generation finishes.
+
+For an in-memory document with external references, add a `baseUri` such as `"https://api.example.com/openapi.json"`. See [loading referenced schemas](/references).
+
+## Write files safely
+
+After the success check above, pass the result to `Sta.write`. Start in a fresh directory when migrating an existing client.
+
+```ts
+try {
+  const report = await Sta.write(result, {
+    directory: "./generated",
+    clean: true,
+  });
+  console.log(report.written, report.removed);
+} catch (error) {
+  if (error instanceof Sta.WriteError) {
+    console.error(error.message, error.report);
+  }
+  throw error;
+}
+```
+
+Keep `.sta-manifest.json` with the output, including when you commit generated files. Before writing, the generator checks the recorded hashes and refuses to overwrite edited or unowned files.
+
+Only one generator can write to a directory at a time. Before replacing or removing a file, the writer reads it again and checks its identity, modification time and SHA-256 digest. It also checks each parent directory before installing a nested file. Avoid editing the files during generation. Other programs can still change a file between the last check and the filesystem operation.
+
+By default, obsolete files stay in place. With `clean: true`, the writer removes unchanged obsolete files. It leaves edited obsolete files on disk and stops tracking them.
+
+The writer replaces files one at a time. If writing fails, inspect `WriteError.report.written` and `WriteError.report.removed`. Fix the cause and retry with the manifest in place. See how to [resolve a file conflict](/troubleshooting#the-writer-refuses-to-overwrite-a-file) or [recover an abandoned lock](/troubleshooting#the-output-directory-is-locked).

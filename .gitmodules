@@ -1,0 +1,6 @@
+[submodule "vendor/json-schema-test-suite"]
+	path = vendor/json-schema-test-suite
+	url = https://github.com/json-schema-org/JSON-Schema-Test-Suite.git
+[submodule "vendor/spock"]
+	path = vendor/spock
+	url = https://github.com/leostera/spock.git

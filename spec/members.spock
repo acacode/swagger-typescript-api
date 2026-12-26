@@ -1,0 +1,215 @@
+// OpenAPI 3.0.4 and 3.1.2 Parameter Object, RFC 6570 §3.2.1.
+// The two optional members have distinct keys and distinct non-empty values.
+type Target =
+    | Simple
+    | Label
+    | Matrix
+    | Header
+    | Query
+    | Cookie
+
+type Value =
+    | Missing
+    | NullValue
+    | Blank
+    | Text
+
+type Hooks =
+    | Idle
+    | Rejected
+    | Sent
+    | WithCookies
+
+type Token =
+    | PathValue
+    | HeaderValue
+    | QueryField
+    | CookieField
+    | Variable
+    | KeyA
+    | KeyB
+    | TextA
+    | TextB
+    | Equals
+    | Dot
+    | Semicolon
+    | Comma
+
+struct Input {
+    target: Target,
+    explode: Bool,
+    a: Value,
+    b: Value,
+}
+
+impl Input {
+    fn member(self, value: Value, key: Token, data: Token) -> Seq<Token> {
+        if value == Missing {
+            []
+        } else if !self.explode {
+            if value == Blank { [key, Comma] } else { [key, Comma, data] }
+        } else if value == Text {
+            [key, Equals, data]
+        } else if self.target in {Query, Cookie} {
+            [key, Equals]
+        } else {
+            [key]
+        }
+    }
+
+    fn render(self) -> Seq<Token> {
+        let start = match self.target {
+            Simple => [PathValue],
+            Label => [PathValue, Dot],
+            Matrix => [PathValue, Semicolon],
+            Header => [HeaderValue],
+            Query => [QueryField],
+            Cookie => [CookieField],
+        };
+        let named = !self.explode && self.target in {Matrix, Query, Cookie};
+        let prefix = if named { start ++ [Variable, Equals] } else { start };
+        let separator = if self.explode {
+            match self.target {
+                Matrix => Semicolon,
+                Label => Dot,
+                Query => QueryField,
+                Cookie => CookieField,
+                _ => Comma,
+            }
+        } else {
+            Comma
+        };
+        let left = self.member(self.a, KeyA, TextA);
+        let right = self.member(self.b, KeyB, TextB);
+        let between = if left != [] && right != [] { [separator] } else { [] };
+        prefix ++ left ++ between ++ right
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    hooks: Hooks,
+    wire: Seq<Token>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, hooks: Idle, wire: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.hooks == Idle;
+        let empty = input.a == Missing && input.b == Missing;
+        let path = input.target in {Simple, Label, Matrix};
+        // Client policy rejects null members and empty required path parameters.
+        let reject = input.a == NullValue || input.b == NullValue || (path && empty);
+        let hooks = if reject {
+            Rejected
+        } else if input.target == Cookie && !empty {
+            WithCookies
+        } else {
+            Sent
+        };
+        let wire = if reject || empty { [] } else { input.render() };
+        State { input: Some(input), hooks, wire }
+    }
+
+    action reset(self) -> State {
+        require self.hooks != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any target: Target,
+            a: Value,
+            b: Value {
+                self.run(Input { target, explode: false, a, b }),
+                self.run(Input { target, explode: true, a, b }),
+            },
+            self.reset(),
+        }
+    }
+
+    fn effects(self) -> Bool {
+        match self.input {
+            None => self.hooks == Idle && self.wire == [],
+            Some(i) => {
+                let optional = i.target in {Header, Query, Cookie};
+                let omitted = i.a == Missing && i.b == Missing;
+                self.hooks != Idle
+                && (self.hooks == Rejected) == (NullValue in {i.a, i.b} || (omitted && !optional))
+                && (self.hooks == WithCookies) == (i.target == Cookie && self.wire != [])
+                && (self.wire == []) == (omitted || self.hooks == Rejected)
+            },
+        }
+    }
+
+    // Compare the complete token sequence with the style table. A missing
+    // member contributes neither its tokens nor a separator.
+    fn members(self) -> Bool {
+        match self.input {
+            None => true,
+            Some(i) => {
+                let (prefix, separator) = match i.target {
+                    Simple => ([PathValue], Comma),
+                    Header => ([HeaderValue], Comma),
+                    Label => ([PathValue, Dot], if i.explode { Dot } else { Comma }),
+                    Matrix => if i.explode {
+                        ([PathValue, Semicolon], Semicolon)
+                    } else {
+                        ([PathValue, Semicolon, Variable, Equals], Comma)
+                    },
+                    Query => if i.explode {
+                        ([QueryField], QueryField)
+                    } else {
+                        ([QueryField, Variable, Equals], Comma)
+                    },
+                    Cookie => if i.explode {
+                        ([CookieField], CookieField)
+                    } else {
+                        ([CookieField, Variable, Equals], Comma)
+                    },
+                };
+                let delimiter = if i.explode { Equals } else { Comma };
+                let blank = if i.explode && !(i.target in {Query, Cookie}) {
+                    []
+                } else {
+                    [delimiter]
+                };
+                let a = match i.a {
+                    Text => [KeyA, delimiter, TextA],
+                    Blank => [KeyA] ++ blank,
+                    _ => [],
+                };
+                let b = match i.b {
+                    Text => [KeyB, delimiter, TextB],
+                    Blank => [KeyB] ++ blank,
+                    _ => [],
+                };
+                let body = if i.a == Missing {
+                    b
+                } else if i.b == Missing {
+                    a
+                } else {
+                    a ++ [separator] ++ b
+                };
+                self.wire != [] ==> self.wire == prefix ++ body
+            },
+        }
+    }
+}
+
+model members {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::effects,
+        State::members,
+    ];
+    deadlock = false;
+}

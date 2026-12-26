@@ -13,18 +13,91 @@ jobs:
       matrix:
         node-version: [26, 24, 22]
     runs-on: ubuntu-latest
+    env:
+      MISE_NODE_VERSION: ${{ matrix.node-version }}
     steps:
       - name: Checkout tree
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: git submodule update --init vendor/json-schema-test-suite
       - name: Set-up Mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: false
-          mise_toml: |
-            [tools]
-            bun = "latest"
-            node = "${{ matrix.node-version }}"
       - run: bun install --frozen-lockfile
-      - run: bun run format:check
-      - run: bun run build
+      - if: matrix.node-version == 26
+        run: bun run lint
+      - if: matrix.node-version == 26
+        run: bun run typecheck
+      - if: matrix.node-version == 26
+        run: mise run models
+      - if: matrix.node-version == 26
+        run: mise run induction
+      - if: matrix.node-version == 26
+        run: mise run differential
+        env:
+          STA_DOCUMENT_FAILURES: ${{ runner.temp }}/document-failures
+      - if: matrix.node-version == 26
+        run: mise run sensitivity
       - run: bun run test
+        env:
+          CI: "true"
+          STA_DOCUMENT_FAILURES: ${{ runner.temp }}/document-failures
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: document-failures-node-${{ matrix.node-version }}
+          path: ${{ runner.temp }}/document-failures
+          if-no-files-found: ignore
+      - run: bun run build
+      - if: matrix.node-version == 26
+        run: bun run knip
+      - if: matrix.node-version == 26
+        run: bun run docs:build
+      - run: bun run test:pack
+
+  minimum-node:
+    # Older Node.js releases fail to strip deep types on ARM64 even when x64 passes.
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22.22.3, 24.8.0, 26.0.0]
+    env:
+      MISE_NODE_VERSION: ${{ matrix.node-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+      - run: test "$(node -p process.versions.node)" = "$MISE_NODE_VERSION"
+      - run: bun install --frozen-lockfile
+      - run: >-
+          bun run test tests/e2e/schema-depth.test.ts tests/e2e/multipart.test.ts tests/e2e/projection-contract.test.ts tests/e2e/runtime-selection.test.ts tests/e2e/schema-work.test.ts
+
+  prove-writes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: git submodule update --init vendor/spock
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          cache: false
+      - run: bun install --frozen-lockfile
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ runner.temp }}/spock-target
+          key: spock-${{ runner.os }}-${{ runner.arch }}-1.100.1-${{ hashFiles('verification/writes/Cargo.*', 'verification/writes/*.rs', 'verification/writes/spock.patch', 'vendor/spock/Cargo.toml') }}
+      - run: mise run writes --out "$RUNNER_TEMP/write-proofs"
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/spock-target
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: write-proofs
+          path: ${{ runner.temp }}/write-proofs
+          if-no-files-found: error

@@ -1,0 +1,1305 @@
+import { binaryProjection } from "../dialects/content.ts";
+import { itemsKeyword, schemaLayers } from "../dialects/positions.ts";
+import type { VirtualNode } from "../dialects/positions.ts";
+import {
+  constantMatch,
+  evaluateSchema,
+  kindAnalysis,
+  legacyNullable,
+  possibleType,
+  typesOf,
+  valueMatches,
+} from "../dialects/predicate.ts";
+import {
+  frozenCopy,
+  isBoolean,
+  isNumber,
+  isRecord,
+  isString,
+  list,
+} from "../input/values.ts";
+import type {
+  ApiModel,
+  Direction,
+  Graph,
+  Media,
+  NodeRef,
+  Options,
+  Parameter,
+  Raw,
+  Report,
+} from "../ir.ts";
+import { mediaType } from "../runtime/media.ts";
+import type { Composition } from "./composition.ts";
+import {
+  branchScope,
+  composition,
+  conjuncts,
+  containerHint,
+  hasUntypedContainer,
+  remainingItems,
+  sharedScope,
+  singleReference,
+} from "./composition.ts";
+import { invalidPattern, withBinaryLimit, withChecks } from "./constraints.ts";
+import type { TranslationContext } from "./containers.ts";
+import {
+  arrayType,
+  containerChecks,
+  remainingProperties,
+  objectType,
+  untypedArrayBounds,
+} from "./containers.ts";
+import {
+  discriminatorBranches,
+  discriminatorHint,
+  sourceName,
+} from "./discriminator.ts";
+import { checkSchemaDepth, constraintTarget } from "./limits.ts";
+import {
+  finite,
+  inferredType,
+  literals,
+  predicates,
+  projectLiteral,
+} from "./literals.ts";
+import type { Wire } from "./multipart.ts";
+import {
+  childWire,
+  filePart,
+  mixedWire,
+  translateMultipart,
+  wireKey,
+} from "./multipart.ts";
+import { modelName } from "./names.ts";
+import { mapScalar, schemaMapper } from "./scalars.ts";
+import type { WireContext } from "./scalars.ts";
+import { taggedAlternatives } from "./tagged-alternatives.ts";
+import type {
+  TypeDeclaration,
+  DiscriminatorHint,
+  Enumeration,
+  EnumMember,
+  TypeExpr,
+  TypeImport,
+  Member,
+} from "./types.ts";
+import { getString, intersect, literal, union } from "./types.ts";
+
+type DeclarationRole = TypeDeclaration["role"];
+
+interface PendingDeclaration {
+  node: NodeRef;
+  input?: TypeExpr;
+  output?: TypeExpr;
+  suggested: string;
+  exact: boolean;
+  role: DeclarationRole;
+  wire: Wire;
+}
+
+const isEnumMember = (member: Member): member is EnumMember =>
+  isNumber(member.value) || isString(member.value);
+
+function enumerationOf(graph: Graph, node: NodeRef): Enumeration | undefined {
+  const schema = node.value;
+
+  if (!isRecord(schema) || !Array.isArray(schema["enum"])) {
+    return undefined;
+  }
+
+  if (schema["$ref"] !== undefined && !graph.dialect.jsonSchema2020) {
+    return undefined;
+  }
+
+  const members = finite(graph, node) ?? [];
+  const values = members.filter(({ value }) => value !== null);
+
+  if (!values.length || !values.every(isEnumMember)) {
+    return undefined;
+  }
+
+  return {
+    kind: "enum",
+    members: values,
+    nullable: values.length !== members.length,
+  };
+}
+
+const literalUnion = (
+  members: Member[],
+  context?: TranslationContext
+): TypeExpr =>
+  union(
+    members.map(({ value, int64, description, label }): TypeExpr => {
+      const projection = int64 ?? (context && projectLiteral(context, value));
+
+      return {
+        value,
+        ...(projection !== undefined && { int64: projection }),
+        kind: "literal",
+        docs: [label, description].filter(Boolean).join(" "),
+      };
+    })
+  );
+
+const binaryWire = (wire: Wire) =>
+  wire === "binary" || wire === "opaque" || wire === "file";
+
+export function allowsPlainText(graph: Graph, node: NodeRef) {
+  const strings = kindAnalysis(graph, "string");
+
+  return (
+    evaluateSchema(
+      graph,
+      node,
+      (schema) =>
+        schema["contentEncoding"] === "binary" ? false : strings.local(schema),
+      undefined,
+      { test: strings.evaluate }
+    ) !== false
+  );
+}
+
+function stringOnly(graph: Graph, root: NodeRef) {
+  return schemaLayers(graph, root, "allOf").some(({ schema }) => {
+    const types = typesOf(schema);
+
+    return types.length === 1 && types[0] === "string";
+  });
+}
+
+function stringCondition(
+  { wire, graph, node, schema }: WireContext,
+  scope: "schema" | "string"
+) {
+  if (wire !== "mixed" || schema["if"] === undefined) {
+    return null;
+  }
+
+  const strings =
+    scope === "string" ||
+    stringOnly(graph, node) ||
+    (stringOnly(graph, graph.child(node, "then")) &&
+      stringOnly(graph, graph.child(node, "else")));
+
+  return strings
+    ? kindAnalysis(graph, "string").evaluate(graph.child(node, "if"))
+    : null;
+}
+
+function wireString(context: WireContext, type: TypeExpr): TypeExpr {
+  const { graph, node, wire } = context;
+
+  if (
+    wire === "binary" ||
+    (wire === "mixed" && !allowsPlainText(graph, node))
+  ) {
+    return "Blob";
+  }
+
+  const text = withChecks(type, context, "string");
+  const condition = stringCondition(context, "string");
+
+  if (condition !== null) {
+    const branch = graph.child(node, condition ? "then" : "else");
+
+    if (
+      stringOnly(graph, branch) &&
+      childWire(graph, wire, node, branch) === "json"
+    ) {
+      return text;
+    }
+  }
+
+  return mixedWire(wire) ? union([text, "Blob"]) : text;
+}
+
+function binaryMaxLength({ wire, graph, schema }: WireContext) {
+  // A form predicate and a JSON string can share an untyped constraint.
+  // The octet check only runs when the actual value is a Blob.
+  const legacy = !graph.dialect.jsonSchema2020 && schema["format"] === "binary";
+
+  const applies =
+    schema["type"] === undefined ||
+    legacy ||
+    binaryWire(wire) ||
+    mixedWire(wire);
+
+  return !graph.dialect.swagger && applies ? schema["maxLength"] : undefined;
+}
+
+const shouldDeclareDictionary = ({ value }: NodeRef) =>
+  isRecord(value) &&
+  Object.values(value).some((item) => isRecord(item) || Array.isArray(item));
+
+function nullable(
+  { graph, schema }: TranslationContext,
+  result: TypeExpr,
+  scope: "schema" | "local" = "schema"
+): TypeExpr {
+  if (!legacyNullable(graph, schema)) {
+    return result;
+  }
+
+  const extension = graph.dialect.swagger || schema["x-nullable"] === true;
+
+  const applies = extension
+    ? scope === "schema"
+    : scope === "local" &&
+      (schema["type"] !== undefined || Array.isArray(schema["enum"]));
+
+  return applies ? union([result, literal(null)]) : result;
+}
+
+const constraints = [
+  "pattern",
+  "minimum",
+  "maximum",
+  "exclusiveMaximum",
+  "exclusiveMinimum",
+  "multipleOf",
+  "maxLength",
+  "minLength",
+  "maxProperties",
+  "minProperties",
+  "patternProperties",
+  "unevaluatedProperties",
+  "dependentRequired",
+  "dependentSchemas",
+  "uniqueItems",
+  "contains",
+  "unevaluatedItems",
+];
+
+const conditionalConstraints = [...constraints, "if", "then", "else"];
+
+// A literal admitted by two branches must be removed from oneOf. Count
+// repeated references separately even if they resolve to the same literal.
+// Bound candidate × branch work for large generated lists of constants.
+function finiteChoice(graph: Graph, node: NodeRef, schema: Raw) {
+  const branches = list(schema["oneOf"]);
+  let count = 0;
+
+  for (const index of branches.keys()) {
+    const child = graph.child(node, "oneOf", index);
+    const { value } = constraintTarget(graph, child);
+
+    if (!isRecord(value)) {
+      return false;
+    }
+
+    if (Array.isArray(value["enum"])) {
+      count += value["enum"].length;
+    } else if (Object.hasOwn(value, "const")) {
+      count += 1;
+    } else {
+      return false;
+    }
+
+    if (count * branches.length > 65_536) {
+      return false;
+    }
+  }
+
+  return count > 0;
+}
+
+function supportsFinite(graph: Graph, node: NodeRef, schema: Raw) {
+  if (schema["enum"] !== undefined || Object.hasOwn(schema, "const")) {
+    return true;
+  }
+
+  const finiteRef = isString(schema["$ref"]) && schema["type"] !== undefined;
+
+  // An alias adds no constraints. Its target will be translated once,
+  // without rescanning the remainder of every annotated reference chain.
+  const exclusion =
+    schema["not"] !== undefined ||
+    (Array.isArray(schema["allOf"]) &&
+      !singleReference(graph, schema) &&
+      conjuncts(graph, node).some(
+        ({ schema: layer }) => layer["not"] !== undefined
+      ));
+
+  return exclusion || finiteRef || finiteChoice(graph, node, schema);
+}
+
+// Keep the original alternatives for validation. Dropping a branch from a
+// oneOf before checking it would change its exclusive match count.
+function excludePrimitives(graph: Graph, excluded: NodeRef, type: TypeExpr) {
+  const kinds = new Map<string, boolean | null>();
+  const predicate = predicates(graph);
+  let exact = true;
+
+  function keep(part: TypeExpr): TypeExpr {
+    if (!isString(part)) {
+      if (
+        part.kind === "union" ||
+        part.kind === "oneOf" ||
+        part.kind === "anyOf"
+      ) {
+        return union(part.members.map(keep));
+      }
+
+      if (part.kind === "intersection") {
+        return intersect(part.members.map(keep));
+      }
+
+      if (part.kind === "checked") {
+        return keep(part.projection ?? part.type);
+      }
+
+      if (
+        part.kind === "literal" &&
+        !(Array.isArray(part.value) || isRecord(part.value))
+      ) {
+        const result = predicate(excluded)(part.value);
+        exact &&= result !== null;
+
+        return result === true ? "never" : part;
+      }
+
+      exact = false;
+
+      return part;
+    }
+
+    if (part === "boolean") {
+      const yes = keep(literal(true));
+      const no = keep(literal(false));
+
+      return yes === "never" || no === "never" ? union([yes, no]) : part;
+    }
+
+    const kind = part === "int64" ? "integer" : part;
+
+    if (!kinds.has(kind)) {
+      kinds.set(kind, kindAnalysis(graph, kind).evaluate(excluded));
+    }
+
+    const verdict = kinds.get(kind);
+    exact &&= verdict !== null;
+
+    return verdict === true ? "never" : part;
+  }
+
+  const projection = keep(type);
+
+  return { exact, projection };
+}
+
+const uniqueBranches = (members: TypeExpr[]) => {
+  const unique = new Map<string | number, TypeExpr>();
+
+  for (const [index, member] of members.entries()) {
+    const key = !isString(member) && member.kind === "ref" ? member.id : index;
+    unique.set(key, member);
+  }
+
+  return [...unique.values()];
+};
+
+function untypedContainer(context: WireContext): TypeExpr {
+  const { rules, schema } = context;
+
+  if (rules?.container === "object") {
+    return objectType(context);
+  }
+
+  if (rules?.container === "array") {
+    return arrayType(context);
+  }
+
+  const array = [
+    itemsKeyword(schema),
+    "prefixItems",
+    "minItems",
+    "maxItems",
+  ].some((key) => schema[key] !== undefined);
+
+  return {
+    kind: "untyped",
+    text: wireString(context, "string"),
+    number: withChecks(
+      rules?.int64 === true ? "int64" : "number",
+      context,
+      "number"
+    ),
+    array: array ? arrayType(context) : "unknown",
+    object:
+      containerHint(schema) === "object" ? objectType(context) : "unknown",
+  };
+}
+
+function untypedConstraints(context: WireContext): TypeExpr[] {
+  const { wire, schema } = context;
+
+  // OpenAPI 3.1.2 §4.4.2 measures unencoded binary data in octets.
+  if (wire === "binary" && schema["contentEncoding"] === "binary") {
+    return ["Blob"];
+  }
+
+  if (hasUntypedContainer(schema)) {
+    // Object and array keywords do not apply to raw bytes.
+    return [wire === "file" ? "Blob" : untypedContainer(context)];
+  }
+
+  return [
+    withChecks("unknown", context, "string"),
+    withChecks("unknown", context, "number"),
+    untypedArrayBounds(schema),
+  ];
+}
+
+function textRestriction(graph: Graph, node: NodeRef, omitNull: boolean) {
+  let declaresNull = false;
+  let structured = false;
+
+  // Inspect top-level alternatives only. Nested properties belong to the
+  // model and may still be used in full by a JSON representation.
+  for (const { schema } of schemaLayers(graph, node, "declarations")) {
+    const kinds = inferredType(schema);
+    const values = literals(schema) ?? [];
+
+    const declares = (type: string) =>
+      kinds.includes(type) ||
+      values.some(({ value }) => valueMatches(value, type));
+
+    structured ||= declares("object") || declares("array");
+    declaresNull ||=
+      !omitNull && (legacyNullable(graph, schema) || declares("null"));
+  }
+
+  if (
+    structured &&
+    (possibleType(graph, node, "object") || possibleType(graph, node, "array"))
+  ) {
+    return "structured";
+  }
+
+  return declaresNull &&
+    (graph.dialect.version === "3.0" || possibleType(graph, node, "null"))
+    ? "null"
+    : undefined;
+}
+
+function compose(
+  context: TranslationContext,
+  base: boolean,
+  integer?: (scope: Composition | undefined) => TypeExpr,
+  finiteDomain = false
+) {
+  const { graph, node, schema, translate, warn } = context;
+  const parts: TypeExpr[] = [];
+  const tagged = taggedAlternatives(context);
+
+  for (const key of ["oneOf", "anyOf", "allOf"] as const) {
+    if (!Array.isArray(schema[key]) || (base && key !== "allOf")) {
+      continue;
+    }
+
+    const scopes = list(schema[key]).map((_, index) => {
+      const branch = graph.child(node, key, index);
+
+      const scope =
+        key === "allOf" ? undefined : branchScope(context, branch, key);
+
+      return { branch, scope };
+    });
+
+    const distribute =
+      integer !== undefined &&
+      scopes.some(({ scope }) => scope?.int64 === true);
+
+    const branches = scopes.map(({ branch, scope }, index) => {
+      const type = translate(
+        branch,
+        `${modelName(key)}${index}`,
+        key === "allOf" ? key : scope
+      );
+
+      const member = distribute ? intersect([type, integer(scope)]) : type;
+
+      return tagged && key !== "allOf" ? tagged(branch, member) : member;
+    });
+
+    // Repeated references change the match count only for exclusive unions.
+    const members = key === "oneOf" ? branches : uniqueBranches(branches);
+
+    if (key === "allOf") {
+      parts.push(intersect(members));
+    } else if (members.length < 2) {
+      parts.push(members[0] ?? "never");
+    } else {
+      if (key === "oneOf" && !finiteDomain) {
+        warn(
+          "oneOf is represented by a union. TypeScript cannot enforce exclusive membership."
+        );
+      }
+
+      parts.push({ kind: key, members });
+    }
+  }
+
+  return parts;
+}
+
+function conditional(context: WireContext): TypeExpr {
+  const { schema, graph, node } = context;
+  const guard = schema["if"];
+
+  if (guard === undefined) {
+    return "unknown";
+  }
+
+  function branch(keyword: string) {
+    const child = graph.child(node, keyword);
+
+    return context.translate(
+      child,
+      modelName(keyword),
+      branchScope(context, child, keyword)
+    );
+  }
+
+  const condition = isBoolean(guard)
+    ? guard
+    : stringCondition(context, "schema");
+
+  if (condition !== null) {
+    const selected = condition ? "then" : "else";
+
+    return schema[selected] === undefined ? "unknown" : branch(selected);
+  }
+
+  return {
+    kind: "checked",
+    type: "unknown",
+    constraint: {
+      kind: "if",
+      condition: branch("if"),
+      ...(schema["then"] !== undefined && { consequent: branch("then") }),
+      alternative: branch("else"),
+    },
+  };
+}
+
+function excludesAll({ schema, graph, node }: TranslationContext) {
+  return (
+    schema["not"] !== undefined &&
+    constantMatch(graph, graph.child(node, "not")) === true
+  );
+}
+
+function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
+  const branches =
+    !isString(context.wire) &&
+    context.wire.kind === "form" &&
+    context.direction === "input"
+      ? context.wire.branches
+      : undefined;
+
+  const { schema, graph, node } = context;
+  let type = remainingProperties(base, context, branches);
+
+  if (
+    graph.dialect.jsonSchema2020 &&
+    schema["unevaluatedItems"] !== undefined &&
+    schema["items"] === undefined &&
+    itemsKeyword(schema) === "items"
+  ) {
+    type = {
+      kind: "checked",
+      type,
+      constraint: {
+        kind: "unevaluatedItems",
+        schema: context.translate(
+          graph.child(node, "unevaluatedItems"),
+          "RemainingItem"
+        ),
+      },
+    };
+  }
+
+  const id = branches?.get(context.node.id);
+
+  if (id !== undefined) {
+    return { kind: "checked", type, constraint: { kind: "formBranch", id } };
+  }
+
+  return withBinaryLimit(type, binaryMaxLength(context));
+}
+
+export class TypeTranslator {
+  readonly imports = new Map<string, TypeImport>();
+  private readonly copy = frozenCopy();
+  private readonly override: ReturnType<typeof schemaMapper>;
+  readonly multipart: ReturnType<typeof translateMultipart>;
+  private readonly hints = new Map<string, DiscriminatorHint | undefined>();
+  private readonly branches = new Map<string, Set<string>>();
+  private readonly pending = new Map<string, PendingDeclaration>();
+  private readonly activeProjections = new Set<string>();
+  private readonly warned = new Set<string>();
+  private readonly validPatterns = new Set<string>();
+  private readonly model: ApiModel;
+  private readonly options: Options;
+  private readonly report: Report;
+
+  constructor(model: ApiModel, options: Options, report: Report) {
+    this.model = model;
+    this.multipart = translateMultipart(model);
+    this.options = options;
+    this.override = schemaMapper(options, this.copy, this.imports);
+    this.report = report;
+
+    for (const [name, node] of model.schemas) {
+      this.declareType(node, name);
+    }
+  }
+
+  private declareType(
+    node: NodeRef,
+    name: string,
+    role: DeclarationRole = "model",
+    wire: Wire = "json",
+    projection?: string
+  ) {
+    const binary = binaryWire(wire) || mixedWire(wire);
+
+    const split = binary || (!isString(wire) && wire.projected.has(node.id));
+
+    const suffix = split ? `:${wireKey(wire)}` : "";
+    const id = projection ?? `${node.id}\0${role}${suffix}`;
+    const label = binary ? "Binary" : "Multipart";
+    const suggested = modelName(split ? `${name}${label}` : name);
+
+    if (!this.pending.has(id)) {
+      this.pending.set(id, {
+        node,
+        suggested,
+        role,
+        wire,
+        exact:
+          projection === undefined && role === "model" && suggested === name,
+      });
+    }
+
+    return { kind: "ref", id } as const;
+  }
+
+  private warn(
+    node: NodeRef,
+    message: string,
+    code = "SCHEMA_APPROXIMATION"
+  ): void {
+    const key = node.id + code + message;
+
+    if (!this.warned.has(key)) {
+      this.warned.add(key);
+      this.report({
+        message,
+        code,
+        severity: "warning",
+        source: node.location,
+      });
+    }
+  }
+
+  private scalar(context: WireContext, type: string, int64 = false): TypeExpr {
+    const { warn, schema } = context;
+
+    switch (type) {
+      case "object": {
+        return context.wire === "opaque" ? "Blob" : objectType(context);
+      }
+
+      case "array": {
+        return context.wire === "opaque" ? "Blob" : arrayType(context);
+      }
+
+      case "null": {
+        return literal(null);
+      }
+
+      case "string":
+      case "file":
+      case "integer":
+      case "number":
+      case "boolean": {
+        const numeric = type === "integer" || type === "number";
+        const format = int64 ? "int64" : getString(schema["format"]);
+
+        const scalar = mapScalar(
+          this.options,
+          this.copy,
+          this.imports,
+          context,
+          int64 ? "integer" : type,
+          format
+        );
+
+        const wire = isString(scalar) ? scalar : scalar.wire;
+
+        if (numeric && wire !== "Blob") {
+          return withChecks(scalar, context, "number");
+        }
+
+        return wire === "string" ? wireString(context, scalar) : scalar;
+      }
+
+      default: {
+        warn(`Unknown schema type "${type}" is represented by unknown.`);
+
+        return "unknown";
+      }
+    }
+  }
+
+  private discriminator(node: NodeRef) {
+    if (
+      isRecord(node.value) &&
+      node.value["discriminator"] !== undefined &&
+      !this.hints.has(node.id)
+    ) {
+      const hint = discriminatorHint(
+        this.model,
+        node,
+        (target) => this.declareType(target, sourceName(target)).id,
+        this.report
+      );
+
+      this.hints.set(node.id, hint);
+    }
+
+    return this.hints.get(node.id);
+  }
+
+  private inheritsDiscriminatorBase(parent: NodeRef, target: NodeRef) {
+    const branches =
+      this.branches.get(target.id) ??
+      discriminatorBranches(this.model.graph, target);
+
+    this.branches.set(target.id, branches);
+
+    return branches.has(parent.id);
+  }
+
+  private reference(
+    node: NodeRef,
+    ref: string,
+    parent: NodeRef | undefined,
+    wire: Wire,
+    direction: Direction,
+    rules: Composition | undefined,
+    depth: number
+  ): TypeExpr {
+    const target = this.model.graph.resolve(node, ref);
+    const name = sourceName(target);
+
+    if (parent && this.inheritsDiscriminatorBase(parent, target)) {
+      return this.declareType(target, `Base${name}`, "base", wire);
+    }
+
+    const model = this.declareType(target, name, "model", wire);
+
+    if (!rules) {
+      return model;
+    }
+
+    const { container } = rules;
+
+    const specificContainer = container === "object" || container === "array";
+
+    const onlyContainerNarrowing =
+      specificContainer &&
+      !rules.int64 &&
+      !rules.projectKeys &&
+      !rules.children.size;
+
+    if (onlyContainerNarrowing && !rules.literals) {
+      if (!isRecord(target.value) || target.value["type"] !== undefined) {
+        return model;
+      }
+
+      return this.declareType(
+        { ...target, value: { ...target.value, type: container } },
+        `${name}Projected`,
+        "model",
+        wire,
+        `${target.id}\0${wireKey(wire)}\0${container}`
+      );
+    }
+
+    // Keep the public alias above, but share projections of the same constraints.
+    const resolved = constraintTarget(this.model.graph, target);
+    const id = `${resolved.id}\0${wireKey(wire)}\0${rules.key}`;
+
+    if (this.pending.get(id)?.[direction] !== undefined) {
+      return { kind: "ref", id };
+    }
+
+    const projected = rules.projections.get(id);
+
+    if (projected !== undefined) {
+      return projected;
+    }
+
+    // An inline allOf can recreate the same scope with a fresh projection cache.
+    if (this.activeProjections.has(id)) {
+      return this.declareType(target, `${name}Projected`, "model", wire, id);
+    }
+
+    this.activeProjections.add(id);
+
+    const type = this.translate(
+      resolved,
+      direction,
+      modelName(name),
+      wire,
+      "model",
+      undefined,
+      rules,
+      depth + 1
+    );
+
+    this.activeProjections.delete(id);
+
+    if (rules.literals || rules.sharedTargets.has(resolved.id)) {
+      this.declareType(target, `${name}Projected`, "model", wire, id);
+    }
+
+    const declaration = this.pending.get(id);
+
+    if (declaration) {
+      declaration[direction] = type;
+    }
+
+    const result: TypeExpr = declaration ? { kind: "ref", id } : type;
+    rules.projections.set(id, result);
+
+    return result;
+  }
+
+  private finiteMembers({ node, schema, graph, rules }: TranslationContext) {
+    const scope = rules?.integerLiterals === true ? rules : undefined;
+
+    const members =
+      supportsFinite(graph, node, schema) || scope
+        ? finite(graph, node, scope)
+        : undefined;
+
+    if (
+      members?.length === 0 &&
+      (Array.isArray(schema["enum"]) || Object.hasOwn(schema, "const"))
+    ) {
+      const keyword = Array.isArray(schema["enum"]) ? "enum" : "const";
+
+      this.warn(
+        node,
+        `No ${keyword} value satisfies the schema constraints. The generated type is never.`,
+        "SCHEMA_NEVER"
+      );
+    }
+
+    return members;
+  }
+
+  private scalarTypes(context: WireContext, types: string[]): TypeExpr {
+    const { rules, schema } = context;
+    const alternatives: TypeExpr[] = [];
+    const integer = types.includes("integer");
+    const numeric = integer || types.includes("number");
+
+    const exact =
+      rules?.int64 === true || (integer && schema["format"] === "int64");
+
+    if (numeric && exact) {
+      alternatives.push(this.scalar(context, "integer", true));
+    }
+
+    for (const type of types) {
+      if (!exact || type !== "integer") {
+        alternatives.push(this.scalar(context, type));
+      }
+    }
+
+    if (numeric && rules?.integerChoice?.canEmitBigInt === true) {
+      alternatives.push(this.scalar(context, "integer", true));
+    }
+
+    return nullable(context, union(alternatives), "local");
+  }
+
+  private opaqueBody(context: WireContext, reference?: TypeExpr): TypeExpr {
+    const parts = compose(context, false);
+    const types = inferredType(context.schema);
+
+    if (reference !== undefined) {
+      parts.push(reference);
+    }
+
+    if (types.length) {
+      parts.push(this.scalarTypes(context, types));
+    }
+
+    return nullable(context, parts.length ? intersect(parts) : "Blob");
+  }
+
+  private body(
+    context: WireContext,
+    base: boolean,
+    reference?: TypeExpr
+  ): TypeExpr {
+    const { node, schema, graph, warn } = context;
+
+    const members = this.finiteMembers(context);
+    this.warnConstraints(node, schema, members !== undefined);
+
+    if (
+      members &&
+      Array.isArray(schema["allOf"]) &&
+      !Array.isArray(schema["enum"])
+    ) {
+      return literalUnion(members);
+    }
+
+    const choice = context.rules?.integerChoice;
+
+    const parts = compose(
+      context,
+      base,
+      choice && !members
+        ? (rules) => this.scalarTypes({ ...context, rules }, choice.types)
+        : undefined,
+      members !== undefined
+    );
+
+    if (!members) {
+      parts.unshift(reference ?? "unknown");
+      const values = literals(schema);
+
+      if (values) {
+        parts.push(nullable(context, literalUnion(values, context), "local"));
+      }
+
+      const types = typesOf(schema);
+
+      if (types.length) {
+        parts.push(this.scalarTypes(context, types));
+      } else {
+        parts.push(...untypedConstraints(context));
+      }
+    }
+
+    const checks = [...containerChecks(context), conditional(context)];
+
+    if (members) {
+      const resolved = literalUnion(members);
+
+      return members.some(({ value }) => isNumber(value))
+        ? resolved
+        : intersect([...parts, resolved, ...checks]);
+    }
+
+    const type = nullable(context, intersect([...parts, ...checks]));
+
+    if (schema["not"] === undefined || schema["not"] === false) {
+      return type;
+    }
+
+    const negated = graph.child(node, "not");
+
+    if (invalidPattern(graph, negated, this.validPatterns)) {
+      warn(
+        "Runtime validation skips a negated schema with an invalid pattern."
+      );
+
+      return type;
+    }
+
+    const { exact, projection } =
+      context.wire === "json"
+        ? excludePrimitives(graph, negated, type)
+        : { exact: false, projection: type };
+
+    if (!exact) {
+      warn("This not constraint cannot be excluded from an unrestricted type.");
+    }
+
+    const excluded = context.translate(negated, "Excluded");
+
+    return {
+      kind: "checked",
+      type,
+      ...(projection !== type && { projection }),
+      constraint: { kind: "not", schema: excluded },
+    };
+  }
+
+  private warnConstraints(
+    node: VirtualNode,
+    schema: Raw,
+    finiteValues: boolean
+  ) {
+    const declared = node.declaredSchema ?? schema;
+
+    const guarded =
+      !finiteValues &&
+      declared["if"] !== undefined &&
+      (declared["then"] !== undefined || declared["else"] !== undefined);
+
+    const unsupported = (guarded ? conditionalConstraints : constraints).filter(
+      (key) =>
+        declared[key] !== undefined &&
+        (declared[key] !== false ||
+          key === "contains" ||
+          key === "unevaluatedItems")
+    );
+
+    if (unsupported.length > 0) {
+      this.warn(node, `TypeScript cannot enforce ${unsupported.join(", ")}.`);
+    }
+  }
+
+  checkText(site: Media | Parameter, omitNull = false) {
+    const node = site.schema;
+
+    const restriction =
+      node && textRestriction(this.model.graph, node, omitNull);
+
+    if (!node || !restriction) {
+      return;
+    }
+
+    const parameter = "in" in site;
+    const label = parameter ? `${site.in} parameter ${site.name}` : site.type;
+
+    if (!parameter && site.kind === "binary") {
+      const wire = binaryProjection(this.model.graph, node, "input");
+
+      if (
+        wire === "raw" ||
+        (wire === "opaque" && restriction === "structured")
+      ) {
+        return;
+      }
+
+      const value = restriction === "null" ? "null" : "objects or arrays";
+
+      this.warn(
+        node,
+        `The Fetch client cannot send ${value} as ${label}. Use a raw binary schema for bytes or a JSON media type for structured values.`,
+        "INPUT_BINARY"
+      );
+
+      return;
+    }
+
+    const xml = !parameter && /[+/]xml$/u.test(mediaType(site.type));
+
+    this.warn(
+      node,
+      restriction === "null"
+        ? `The Fetch client cannot represent null as text for ${label}. Make the schema non-nullable or use JSON to preserve null.`
+        : `The Fetch client only supports scalar text for ${label}. Use a string schema for serialised ${xml ? "XML" : "text"}.`,
+      xml ? "INPUT_XML" : "INPUT_TEXT"
+    );
+  }
+
+  sequence(
+    node: NodeRef,
+    schema: NodeRef,
+    item: NodeRef,
+    direction: Direction,
+    hint: string,
+    wire: Wire
+  ): TypeExpr {
+    // itemSchema applies to every position, including prefixItems. Retain its
+    // original node for reference resolution and diagnostics.
+    const array: VirtualNode = {
+      id: `${item.id}\0sequence`,
+      location: item.location,
+      value: { type: "array", items: item.value ?? true },
+      children: new Map([["items", item]]),
+    };
+
+    const scope = sharedScope(
+      this.model.graph,
+      [schema, array],
+      direction,
+      "sequence"
+    );
+
+    const project = (root: NodeRef, rules?: Composition) =>
+      this.translate(root, direction, hint, wire, undefined, undefined, rules);
+
+    // A single item validator cannot express different conversions by index.
+    if (scope && scope.prefixLength && scope.children.size) {
+      return node === item
+        ? "unknown"
+        : intersect([project(schema, scope), project(array, scope)]);
+    }
+
+    return project(
+      node,
+      node === item ? scope?.children.get(remainingItems) : scope
+    );
+  }
+
+  translate(
+    node: NodeRef,
+    direction: Direction,
+    hint: string,
+    wire: Wire,
+    role?: DeclarationRole,
+    parent?: NodeRef,
+    inheritedRules?: Composition,
+    depth = 0
+  ): TypeExpr {
+    checkSchemaDepth(node, depth);
+    const mapping = this.override(node, direction);
+
+    if (mapping.replacement) {
+      return mapping.replacement;
+    }
+
+    const schema = node.value;
+
+    const fileWire = wire === "raw" ? "file" : filePart(wire, node);
+
+    if (fileWire) {
+      return intersect([
+        "Blob",
+        this.translate(
+          node,
+          direction,
+          hint,
+          fileWire,
+          role,
+          parent,
+          inheritedRules,
+          depth + 1
+        ),
+      ]);
+    }
+
+    const unconstrained = binaryWire(wire) ? "Blob" : "unknown";
+
+    if (!isRecord(schema)) {
+      return schema === false ? "never" : unconstrained;
+    }
+
+    const { graph } = this.model;
+
+    const ref = schema["$ref"];
+
+    const rules =
+      wire === "opaque"
+        ? undefined
+        : composition(graph, node, schema, direction, inheritedRules);
+
+    const reference = isString(ref)
+      ? this.reference(node, ref, parent, wire, direction, rules, depth)
+      : undefined;
+
+    if (reference !== undefined && !graph.dialect.jsonSchema2020) {
+      return legacyNullable(graph, schema)
+        ? union([reference, literal(null)])
+        : reference;
+    }
+
+    const context: WireContext = {
+      ...mapping,
+      wire,
+      node,
+      schema,
+      graph,
+      direction,
+      rules,
+      warn: (message) => {
+        this.warn(node, message);
+      },
+      translate: (child, suffix, scope) => {
+        const name = hint + suffix;
+        const childMode = childWire(graph, wire, node, child);
+
+        if (scope === "dictionary" && shouldDeclareDictionary(child)) {
+          return this.declareType(child, name, "model", childMode);
+        }
+
+        const projection = scope === "dictionary" ? undefined : scope;
+
+        return this.translate(
+          child,
+          direction,
+          name,
+          childMode,
+          undefined,
+          projection === "allOf" ? node : undefined,
+          projection === "allOf" ? rules : projection,
+          depth + 1
+        );
+      },
+    };
+
+    if (wire === "opaque") {
+      return withBinaryLimit(
+        this.opaqueBody(context, reference),
+        binaryMaxLength(context)
+      );
+    }
+
+    this.discriminator(node);
+
+    if (excludesAll(context)) {
+      return "never";
+    }
+
+    if (
+      role === undefined &&
+      rules?.integerLiterals !== true &&
+      enumerationOf(graph, node)
+    ) {
+      return this.declareType(node, `${hint}Enum`, "enum");
+    }
+
+    const result = this.body(context, role === "base", reference);
+
+    return wireConstraints(
+      result === "unknown" ? unconstrained : result,
+      context
+    );
+  }
+
+  declarations(): TypeDeclaration[] {
+    const declarations: TypeDeclaration[] = [];
+
+    // New external targets and extracted enums are interned while draining this queue.
+    for (const [id, pending] of this.pending) {
+      const { node, suggested, role, wire } = pending;
+
+      const enumeration =
+        wire === "opaque" ? undefined : enumerationOf(this.model.graph, node);
+
+      const discriminator =
+        role === "model" ? this.discriminator(node) : undefined;
+
+      const project = (direction: Direction) =>
+        pending[direction] ??
+        (enumeration
+          ? (this.override(node, direction).replacement ?? enumeration)
+          : this.translate(node, direction, suggested, wire, role));
+
+      declarations.push({
+        ...pending,
+        ...(discriminator && { discriminator }),
+        id,
+        output: project("output"),
+        input: project("input"),
+      });
+    }
+
+    return declarations;
+  }
+}

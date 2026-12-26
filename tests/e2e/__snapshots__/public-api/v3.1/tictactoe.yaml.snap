@@ -1,0 +1,202 @@
+// contracts.ts
+import type { HttpCase, Decoded, TextValue, StyledParameter } from "./runtime.ts";
+
+export type Board = [[Mark, Mark, Mark], [Mark, Mark, Mark], [Mark, Mark, Mark]];
+
+/** @example 1 */
+export type Coordinate = number;
+
+/** A text message describing an error */
+export type ErrorMessage = string;
+
+/** Possible values for a board square. `.` means empty square.
+ * @example "." */
+export const Mark = {
+  Value: ".",
+  X: "X",
+  O: "O",
+} as const;
+
+export type Mark = (typeof Mark)[keyof typeof Mark];
+
+export type Status = object & {
+  board?: Board;
+  winner?: Winner;
+  [Symbol.iterator]?: never;
+};
+
+/** Winner of the game. `.` means nobody has won yet.
+ * @example "." */
+export const Winner = {
+  Value: ".",
+  X: "X",
+  O: "O",
+} as const;
+
+export type Winner = (typeof Winner)[keyof typeof Winner];
+
+/** Get the whole board
+ * Retrieves the current state of the board and the winner.
+ * @request GET:/board */
+export type GetBoardInput = Record<string, never>;
+
+export type GetBoardResult =
+  /** OK */
+  | HttpCase<"200", 200, Decoded<"application/json", Status>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Get a single board square
+ * Retrieves the requested square.
+ * @request GET:/board/{row}/{column} */
+export type GetSquareInput = {
+  path: {
+    /** Board row (vertical coordinate) */
+    row: StyledParameter<Coordinate, true, "style">;
+    /** Board column (horizontal coordinate) */
+    column: StyledParameter<Coordinate, true, "style">;
+  };
+};
+
+export type GetSquareResult =
+  /** OK
+   * markSquare */
+  | HttpCase<
+      "200",
+      200,
+      Decoded<"application/json", Mark>
+    > /** The provided parameters are incorrect */
+  | HttpCase<"400", 400, Decoded<"text/html", TextValue<ErrorMessage>>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Set a single board square
+ * Places a mark on the board and retrieves the whole board and the winner (if any).
+ * @request PUT:/board/{row}/{column} */
+export type PutSquareInput = {
+  path: {
+    /** Board row (vertical coordinate) */
+    row: StyledParameter<Coordinate, true, "style">;
+    /** Board column (horizontal coordinate) */
+    column: StyledParameter<Coordinate, true, "style">;
+  };
+  headers?: {
+    /** Progress URL that should be called if asynchronous response is returned */
+    progressUrl?: StyledParameter<string, false, "style">;
+  };
+  body: Mark;
+};
+
+export type PutSquareResult =
+  /** OK */
+  | HttpCase<
+      "200",
+      200,
+      Decoded<"application/json", Status>
+    > /** Mark operation has not completed. Use callback to check for progress */
+  | HttpCase<
+      "202",
+      202,
+      {
+        kind: "empty";
+      }
+    > /** The provided parameters are incorrect */
+  | HttpCase<"400", 400, Decoded<"text/html", TextValue<ErrorMessage>>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+// gameplay.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup0 = (config: runtime.ClientOptions) => ({
+  /** Get the whole board
+   * Retrieves the current state of the board and the winner.
+   * @request GET:/board */
+  getBoard: (
+    input: Contracts.GetBoardInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetBoardResult> => GET /board
+    operationId: "get-board"
+    parameters: []
+    security: { defaultApiKey: [] }
+    security: { app2AppOauth: ["board:read"] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
+  /** Get a single board square
+   * Retrieves the requested square.
+   * @request GET:/board/{row}/{column} */
+  getSquare: (
+    input: Contracts.GetSquareInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetSquareResult> => GET /board/{row}/{column}
+    operationId: "get-square"
+    parameters: { name: "row", in: "path", required: true, validator: <validator> }
+    parameters: { name: "column", in: "path", required: true, validator: <validator> }
+    security: { bearerHttpAuthentication: [] }
+    security: { user2AppOauth: ["board:read"] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "400", media: [{ type: "text/html", validator: <validator> }] },
+  /** Set a single board square
+   * Places a mark on the board and retrieves the whole board and the winner (if any).
+   * @request PUT:/board/{row}/{column} */
+  putSquare: (
+    input: Contracts.PutSquareInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.PutSquareResult> => PUT /board/{row}/{column}
+    operationId: "put-square"
+    parameters: { name: "row", in: "path", required: true, validator: <validator> }
+    parameters: { name: "column", in: "path", required: true, validator: <validator> }
+    parameters: { name: "progressUrl", in: "header", required: false, validator: <validator> }
+    security: { bearerHttpAuthentication: [] }
+    security: { user2AppOauth: ["board:write"] }
+    body: { required: true, media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "202", media: [] }
+    responses: { status: "400", media: [{ type: "text/html", validator: <validator> }] },
+});
+
+// index.ts
+export * from "./contracts.ts";
+
+export {
+  BoardSchema,
+  CoordinateSchema,
+  ErrorMessageSchema,
+  MarkSchema,
+  StatusSchema,
+  WinnerSchema,
+} from "./runtime.ts";
+
+import type { ClientOptions } from "./runtime.ts";
+export type {
+  SecurityRequirement,
+  SecurityScheme,
+  SecurityContext,
+  Credentials,
+  ClientOptions,
+  CallOptions,
+  HttpCase,
+  Decoded,
+  ParsedEvent,
+  ServerEvent,
+  SequenceItems,
+} from "./runtime.ts";
+import { createGroup0 } from "./gameplay.ts";
+export const createClient = (config: ClientOptions = {}) => ({
+  gameplay: createGroup0(config),
+});
+export type Client = ReturnType<typeof createClient>;

@@ -1,0 +1,231 @@
+import { binaryProjection } from "../dialects/content.ts";
+import { fields } from "../dialects/positions.ts";
+import type {
+  ApiModel,
+  Direction,
+  Media,
+  NodeRef,
+  Options,
+  Parameter,
+  Report,
+} from "../ir.ts";
+import { bodyEncoding } from "../runtime/representations.ts";
+import type {
+  MultipartDescriptor,
+  MultipartSequence,
+} from "../runtime/types.ts";
+import { parameterObjects } from "./composition.ts";
+import { emitDecoders } from "./decoders.ts";
+import { emitDeclarations, emitImports } from "./emit.ts";
+import { urlFormReplies } from "./form-fields.ts";
+import { compilerGraph } from "./limits.ts";
+import type { Wire } from "./multipart.ts";
+import { allocate, bindTypes } from "./names.ts";
+import { allowsPlainText, TypeTranslator } from "./translate.ts";
+import { references } from "./types.ts";
+import type { Enumeration, TypeExpr, TypeUse } from "./types.ts";
+import { emitValidators } from "./validators.ts";
+import type { ValidationRoot } from "./validators.ts";
+
+interface Forms {
+  multipartDescriptors: ReadonlyMap<
+    Media,
+    MultipartDescriptor | MultipartSequence
+  >;
+  multipartHeaders: ReadonlyMap<Media, NodeRef[]>;
+  nestedForms: ReadonlyMap<Media, (Media & { schema: NodeRef })[]>;
+  urlFormReplies: ReadonlyMap<Media, MultipartDescriptor>;
+}
+
+export interface SchemaCollector {
+  readonly client: boolean;
+  readonly forms: Forms;
+  parameterObject: ReturnType<typeof parameterObjects>;
+  checkText: (site: Media | Parameter, omitNull?: boolean) => void;
+  type: (
+    node: NodeRef,
+    direction: Direction,
+    hint: string,
+    media?: Media
+  ) => TypeUse & { excludeString: boolean };
+}
+
+export function collectSchemas<T>(
+  model: ApiModel,
+  options: Options,
+  report: Report,
+  collect: (collector: SchemaCollector) => T
+) {
+  const graph = compilerGraph(model.graph);
+  const scoped = { ...model, graph };
+  const translator = new TypeTranslator(scoped, options, report);
+  const roots: ValidationRoot[] = [];
+  const textScalars = new Set<Media>();
+  const used = new Set<string>();
+
+  const forms: Forms = {
+    multipartDescriptors: translator.multipart.descriptors,
+    multipartHeaders: translator.multipart.headerSchemas,
+    nestedForms: translator.multipart.nestedForms,
+    urlFormReplies: urlFormReplies(scoped),
+  };
+
+  function collectImports(expr: TypeExpr | Enumeration) {
+    for (const id of references(expr, "types")) {
+      used.add(id);
+    }
+  }
+
+  function collectTextScalar(
+    media: Media | undefined,
+    direction: Direction,
+    node: NodeRef
+  ) {
+    if (options.validation === "zod" || direction !== "output") {
+      return;
+    }
+
+    if (
+      media?.kind === "value" &&
+      bodyEncoding(media.type) === "text" &&
+      !allowsPlainText(graph, node)
+    ) {
+      textScalars.add(media);
+    }
+  }
+
+  const operations = collect({
+    client: options.client,
+    forms,
+    parameterObject: parameterObjects(graph),
+    checkText: (site, omitNull) => {
+      translator.checkText(site, omitNull);
+    },
+    type(node, direction, hint, media) {
+      let wire: Wire = "json";
+
+      if (media?.kind === "binary") {
+        wire = binaryProjection(graph, node, direction);
+      } else if (media) {
+        const root = translator.multipart.wires.get(media);
+
+        const nested =
+          node === media.itemSchema ? root?.children.get(node.id) : undefined;
+
+        wire = nested ?? root ?? "json";
+      }
+
+      const expr =
+        media?.schema && media.itemSchema
+          ? translator.sequence(
+              node,
+              media.schema,
+              media.itemSchema,
+              direction,
+              hint,
+              wire
+            )
+          : translator.translate(node, direction, hint, wire);
+
+      if (options.client && expr !== "unknown") {
+        const site = node === media?.itemSchema ? node : (media ?? node);
+        roots.push({ site, direction, expr });
+
+        collectTextScalar(media, direction, node);
+      }
+
+      if (translator.imports.size > 0) {
+        collectImports(expr);
+      }
+
+      // An untyped alternative can widen the input back to unknown.
+      const excludeString =
+        options.client &&
+        wire === "mixed" &&
+        fields(node)["type"] === undefined &&
+        !allowsPlainText(graph, node);
+
+      return { expr, direction, node, excludeString };
+    },
+  });
+
+  const declarations = translator.declarations();
+
+  if (translator.imports.size > 0) {
+    for (const { input, output } of declarations) {
+      collectImports(input);
+      collectImports(output);
+    }
+  }
+
+  const imported = new Map(
+    translator.imports.entries().filter(([id]) => used.has(id))
+  );
+
+  return {
+    operations,
+    schemas: {
+      declarations,
+      imported,
+      options,
+      roots,
+      textScalars,
+      forms,
+      usesMultipartParser: translator.multipart.usesMultipartParser,
+    },
+  };
+}
+
+export function bindSchemas(
+  {
+    declarations,
+    imported,
+    ...context
+  }: ReturnType<typeof collectSchemas>["schemas"],
+  reserved: readonly string[]
+) {
+  const env = bindTypes(declarations, imported, reserved, context.options);
+  const names = env.models.map(({ identifier }) => identifier);
+
+  const unique = allocate([
+    ...reserved,
+    ...names,
+    ...env.imports.map(({ local }) => local),
+    ...env.models.flatMap(({ containers }) =>
+      containers.map(({ name }) => name)
+    ),
+  ]);
+
+  return {
+    ...context,
+    env,
+    reserved,
+    names,
+    unique,
+  };
+}
+
+export function emitSchemas({
+  env,
+  options,
+  roots,
+  textScalars,
+  reserved,
+  unique,
+  forms,
+  usesMultipartParser,
+}: ReturnType<typeof bindSchemas>) {
+  return {
+    ...emitDeclarations(env, options, unique),
+    textScalars,
+    validators:
+      options.validation === "zod"
+        ? emitValidators(roots, env, options.client, reserved)
+        : emitDecoders(roots, env, unique),
+    imports: emitImports(env),
+    forms,
+    usesMultipartParser,
+  };
+}
+
+export type EmittedSchemas = ReturnType<typeof emitSchemas>;

@@ -1,0 +1,210 @@
+// contracts.ts
+import type { HttpCase, Decoded, FormFields, StyledParameter } from "./runtime.ts";
+
+export type DataSetList = object & {
+  apis?: (object & {
+    /** A URL to the API console for each API
+     * @format uriref */
+    apiDocumentationUrl?: string;
+    /** To be used as a dataset parameter value */
+    apiKey?: string;
+    /** The URL describing the dataset's fields
+     * @format uriref */
+    apiUrl?: string;
+    /** To be used as a version parameter value */
+    apiVersionNumber?: string;
+    [Symbol.iterator]?: never;
+  })[];
+  total?: number;
+  [Symbol.iterator]?: never;
+};
+
+export const SomeEnum = {
+  Foo: "Foo",
+  Bar: "Bar",
+  FooBar: "Foo Bar",
+} as const;
+
+export type SomeEnum = (typeof SomeEnum)[keyof typeof SomeEnum];
+
+export const Status = {
+  Resolved: "resolved",
+  New: "new",
+  InProgress: "in progress",
+} as const;
+
+export type Status = (typeof Status)[keyof typeof Status];
+
+/** List available data sets
+ * @request GET:/ */
+export type ListDataSetsInput = Record<string, never>;
+
+export type ListDataSetsResult =
+  /** Returns a list of data sets */
+  | HttpCase<"200", 200, Decoded<"application/json", DataSetList>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Provides the general information about the API and the list of fields that can be used to query the dataset.
+ * This GET API returns the list of all the searchable field names that are in the oa_citations. Please see the 'fields' attribute which returns an array of field names. Each field or a combination of fields can be searched using the syntax options shown below.
+ * @request GET:/{dataset}/{version}/fields */
+export type ListSearchableFieldsInput = {
+  path: {
+    /** Name of the dataset. */
+    dataset: StyledParameter<string, true, "style">;
+    /** Version of the dataset. */
+    version: StyledParameter<string, true, "style">;
+  };
+};
+
+export type ListSearchableFieldsResult =
+  /** The dataset API for the given version is found and it is accessible to consume. */
+  | HttpCase<
+      "200",
+      200,
+      Decoded<"application/json", string>
+    > /** The combination of dataset name and version is not found in the system or it is not published yet to be consumed by public. */
+  | HttpCase<"404", 404, Decoded<"application/json", string>>
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+/** Provides search capability for the data set with the given search criteria.
+ * This API is based on Solr/Lucense Search. The data is indexed using SOLR. This GET API returns the list of all the searchable field names that are in the Solr Index. Please see the 'fields' attribute which returns an array of field names. Each field or a combination of fields can be searched using the Solr/Lucene Syntax. Please refer https://lucene.apache.org/core/3_6_2/queryparsersyntax.html#Overview for the query syntax. List of field names that are searchable can be determined using above GET api.
+ * @request POST:/{dataset}/{version}/records */
+export type PerformSearchInput = {
+  path: {
+    /** Version of the dataset. */
+    version: StyledParameter<string, true, "style">;
+    /** Name of the dataset. In this case, the default value is oa_citations */
+    dataset: StyledParameter<string, true, "style">;
+  };
+  body?: FormFields<{
+    /** Uses Lucene Query Syntax in the format of propertyName:value, propertyName:[num1 TO num2] and date range format: propertyName:[yyyyMMdd TO yyyyMMdd]. In the response please see the 'docs' element which has the list of record objects. Each record structure would consist of all the fields and their corresponding values.
+     * @default "*:*" */
+    criteria: string;
+    /** Specify number of rows to be returned. If you run the search with default values, in the response you will see 'numFound' attribute which will tell the number of records available in the dataset.
+     * @default 100 */
+    rows?: number;
+    /** Starting record number. Default value is 0.
+     * @default 0 */
+    start?: number;
+  }>;
+};
+
+export type PerformSearchResult =
+  /** successful operation */
+  | HttpCase<
+      "200",
+      200,
+      Decoded<
+        "application/json",
+        {
+          [key: string]: {
+            [key: string]: unknown;
+          };
+        }[]
+      >
+    > /** No matching record found for the given criteria. */
+  | HttpCase<
+      "404",
+      404,
+      {
+        kind: "empty";
+      }
+    >
+  | HttpCase<
+      null,
+      number,
+      {
+        kind: "empty";
+      }
+    >;
+
+// index.ts
+export * from "./contracts.ts";
+
+export { DataSetListSchema, SomeEnumSchema, StatusSchema } from "./runtime.ts";
+
+import type { ClientOptions } from "./runtime.ts";
+export type {
+  SecurityRequirement,
+  SecurityScheme,
+  SecurityContext,
+  Credentials,
+  ClientOptions,
+  CallOptions,
+  HttpCase,
+  Decoded,
+  ParsedEvent,
+  ServerEvent,
+  SequenceItems,
+} from "./runtime.ts";
+import { createGroup0 } from "./metadata.ts";
+import { createGroup1 } from "./search.ts";
+export const createClient = (config: ClientOptions = {}) => ({
+  metadata: createGroup0(config),
+  search: createGroup1(config),
+});
+export type Client = ReturnType<typeof createClient>;
+
+// metadata.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup0 = (config: runtime.ClientOptions) => ({
+  /** List available data sets
+   * @request GET:/ */
+  listDataSets: (
+    input: Contracts.ListDataSetsInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.ListDataSetsResult> => GET /
+    operationId: "list-data-sets"
+    server: "https://developer.uspto.gov/ds-api"
+    parameters: []
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
+  /** Provides the general information about the API and the list of fields that can be used to query the dataset.
+   * This GET API returns the list of all the searchable field names that are in the oa_citations. Please see the 'fields' attribute which returns an array of field names. Each field or a combination of fields can be searched using the syntax options shown below.
+   * @request GET:/{dataset}/{version}/fields */
+  listSearchableFields: (
+    input: Contracts.ListSearchableFieldsInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.ListSearchableFieldsResult> => GET /{dataset}/{version}/fields
+    operationId: "list-searchable-fields"
+    server: "https://developer.uspto.gov/ds-api"
+    parameters: { name: "dataset", in: "path", required: true, validator: <validator> }
+    parameters: { name: "version", in: "path", required: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "404", media: [{ type: "application/json", validator: <validator> }] },
+});
+
+// search.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup1 = (config: runtime.ClientOptions) => ({
+  /** Provides search capability for the data set with the given search criteria.
+   * This API is based on Solr/Lucense Search. The data is indexed using SOLR. This GET API returns the list of all the searchable field names that are in the Solr Index. Please see the 'fields' attribute which returns an array of field names. Each field or a combination of fields can be searched using the Solr/Lucene Syntax. Please refer https://lucene.apache.org/core/3_6_2/queryparsersyntax.html#Overview for the query syntax. List of field names that are searchable can be determined using above GET api.
+   * @request POST:/{dataset}/{version}/records */
+  performSearch: (
+    input: Contracts.PerformSearchInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.PerformSearchResult> => POST /{dataset}/{version}/records
+    operationId: "perform-search"
+    server: "https://developer.uspto.gov/ds-api"
+    parameters: { name: "version", in: "path", required: true, validator: <validator> }
+    parameters: { name: "dataset", in: "path", required: true, validator: <validator> }
+    security: []
+    body: { required: false, media: [{ type: "application/x-www-form-urlencoded", validator: <validator> }] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "404", media: [] },
+});

@@ -1,0 +1,242 @@
+type Path =
+    | Client
+    | Schema
+
+type Content =
+    | Absent
+    | Old
+    | New
+    | Mine
+
+type Fault =
+    | Prepare
+    | Install
+    | Prune
+    | Commit
+    | NoFault
+
+type Outcome =
+    | Published
+    | Interrupted
+    | Refused
+
+struct File {
+    bytes: Content,
+    manifestDigest: Content,
+    pendingDigest: Content,
+}
+
+struct Report {
+    outcome: Outcome,
+    written: Seq<Path>,
+    removed: Seq<Path>,
+}
+
+struct State {
+    files: Map<Path, File>,
+    pending: Bool,
+    report: Option<Report>,
+}
+
+impl State {
+    action init() -> State {
+        let old = File { bytes: Old, manifestDigest: Old, pendingDigest: Absent };
+        State {
+            files: {p -> old for p: Path},
+            pending: false,
+            report: Some(Report { outcome: Published, written: [Client, Schema], removed: [] }),
+        }
+    }
+
+    action replace(self, p: Path, bytes: Content) -> State {
+        require bytes != Absent;
+        let file = File {
+            ..self.files[p],
+            bytes,
+            pendingDigest: Absent,
+        };
+        Self {
+            ..self,
+            files: self.files.update(p, file),
+            report: None,
+        }
+    }
+
+    fn owned(self, p: Path) -> Bool {
+        let file = self.files[p];
+        let digest = if self.pending { file.pendingDigest } else { file.manifestDigest };
+        file.bytes != Absent && file.bytes == digest
+    }
+
+    action publish(self, target: Path, fault: Fault) -> State {
+        let other = if target == Client { Schema } else { Client };
+        let conflict = self.files[target].bytes != Absent && !self.owned(target);
+        let prune = self.owned(other);
+        if conflict || fault == Prepare {
+            let outcome = if conflict { Refused } else { Interrupted };
+            Self {
+                ..self,
+                report: Some(Report { outcome, written: [], removed: [] }),
+            }
+        } else {
+            let installed = fault != Install;
+            let removed = installed && prune && fault != Prune;
+            let pending = !installed || (prune && !removed) || fault == Commit;
+            let files = {
+                p -> {
+                    let before = self.files[p].bytes;
+                    let bytes = if p == target && installed {
+                        New
+                    } else if p == other && removed {
+                        Absent
+                    } else {
+                        before
+                    };
+                    let manifestDigest = if pending {
+                        if self.owned(p) { before } else { Absent }
+                    } else if p == target {
+                        New
+                    } else {
+                        Absent
+                    };
+                    let pendingDigest = if pending && (p == target || prune) {
+                        bytes
+                    } else {
+                        Absent
+                    };
+                    File { bytes, manifestDigest, pendingDigest }
+                } for p: Path
+            };
+            State {
+                files,
+                pending,
+                report:
+                    Some(Report {
+                        outcome: if pending { Interrupted } else { Published },
+                        written: if installed { [target] } else { [] },
+                        removed: if removed { [other] } else { [] },
+                    }),
+            }
+        }
+    }
+
+    action next(self) -> State {
+        any p: Path {
+            any fault: Fault {
+                self.publish(p, fault)
+            },
+            any bytes: Content {
+                self.replace(p, bytes)
+            },
+        }
+    }
+
+    fn published(self) -> Bool {
+        match self.report {
+            None => false,
+            Some(report) => report.outcome == Published,
+        }
+    }
+
+    fn manifest_safe(self) -> Bool {
+        (self.published() ==> !self.pending)
+        && all p: Path {
+            let file = self.files[p];
+            file.manifestDigest != Mine
+            && (
+                self.published() && file.manifestDigest != Absent
+                ==> file.manifestDigest == file.bytes
+            )
+            && (
+                file.pendingDigest != Absent
+                ==> self.pending && file.pendingDigest == file.bytes && file.bytes != Mine
+            )
+        }
+    }
+
+    fn user_file(self, p: Path) -> Bool {
+        let file = self.files[p];
+        let changed = if self.pending {
+            file.pendingDigest == Absent
+        } else {
+            file.bytes != file.manifestDigest
+        };
+        file.bytes != Absent && changed
+    }
+
+    fn report_matches_disk(self, next: State) -> Bool {
+        match next.report {
+            None => true,
+            Some(report) => all p: Path {
+                let before = self.files[p].bytes;
+                let after = next.files[p];
+                let written = report.written == [p];
+                let removed = report.removed == [p];
+                (before != after.bytes ==> written || removed)
+                && (written ==> after.bytes == New)
+                && (removed ==> before != Absent && after.bytes == Absent)
+                && (report.outcome == Published ==> (after.manifestDigest != Absent) == written)
+                && (next.pending && !self.user_file(p) ==> after.pendingDigest == after.bytes)
+            },
+        }
+    }
+
+    fn protects_user_files(self, next: State) -> Bool {
+        match next.report {
+            None => true,
+            Some(report) => all p: Path {
+                self.user_file(p)
+                ==> (
+                    next.files[p].bytes == self.files[p].bytes
+                    && next.files[p].pendingDigest == Absent
+                    && report.written != [p]
+                    && report.removed != [p]
+                    && (report.outcome == Published ==> next.files[p].manifestDigest == Absent)
+                )
+            },
+        }
+    }
+
+    fn retry_commits(self, next: State) -> Bool {
+        all p: Path {
+            let file = self.files[p];
+            let recoverable = file.bytes == Absent || file.pendingDigest != Absent;
+            (self.pending && recoverable && steps_to(self.publish(p, NoFault), next))
+            ==> (
+                next.published()
+                && next.files[p].bytes == New
+                && next.files[p].manifestDigest == New
+                && all q: Path {
+                    q != p
+                    ==> next.files[q].manifestDigest == Absent
+                    && (self.files[q].pendingDigest != Absent ==> next.files[q].bytes == Absent)
+                }
+            )
+        }
+    }
+}
+
+model publication {
+    init = State::init;
+    next = State::next;
+    invariants = [State::manifest_safe];
+    step_properties = [
+        State::report_matches_disk,
+        State::protects_user_files,
+        State::retry_commits,
+    ];
+    deadlock = false;
+}
+
+test publication_drive {
+    model = publication;
+    mode = drive;
+    runtime = node;
+    entry = "tests/conformance/publication.tear.ts";
+    args = ["--spock"];
+    strategy = coverage;
+    seeds = 24;
+    steps = 8;
+    coverage = strict;
+    expect = ok;
+}

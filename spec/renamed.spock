@@ -1,0 +1,204 @@
+// OAS 3.1.2 Encoding Object, RFC 7578 §§4.2–4 and HTML §4.10.22.8.
+// Only the source is supplied. If normalising its name selects another
+// declaration, client policy requires the original parts to satisfy both.
+// The observer checks the field name and authorisation before fetch.
+type Style =
+    | Default
+    | Exploded
+    | Joined
+    | Json
+    | Vendor
+
+type Upload =
+    | Untyped
+    | Typed
+    | Image
+    | BothOctets
+    | BothPng
+    | PngFirst
+    | PngLast
+
+type Header =
+    | Absent
+    | ApplicationJson
+    | VendorJson
+    | Octets
+    | Png
+
+type Payload =
+    | Hi
+    | Bye
+    | Combined
+    | QuotedHi
+    | QuotedBye
+    | First
+    | Second
+
+type Sample =
+    | Text(Bool, Style, Style)
+    | Files(Upload, Header)
+
+struct Input {
+    changed: Bool,
+    sample: Sample,
+}
+
+fn text(pair: Bool, style: Style) -> Seq<(Payload, Header)> {
+    if pair && style == Joined {
+        [(Combined, Absent)]
+    } else {
+        let (first, last, header) = match style {
+            Json => (QuotedHi, QuotedBye, ApplicationJson),
+            Vendor => (QuotedHi, QuotedBye, VendorJson),
+            _ => (Hi, Bye, Absent),
+        };
+        if pair { [(first, header), (last, header)] } else { [(first, header)] }
+    }
+}
+
+// An untyped File acquires application/octet-stream on the wire.
+fn files(upload: Upload) -> Seq<(Payload, Header)> {
+    let first = if upload in {Image, BothPng, PngFirst} { Png } else { Octets };
+    let last = if upload in {BothPng, PngLast} { Png } else { Octets };
+    if upload in {Untyped, Typed, Image} {
+        [(First, first)]
+    } else {
+        [(First, first), (Second, last)]
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    sent: Bool,
+    parts: Seq<(Payload, Header)>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, sent: false, parts: [] }
+    }
+
+    action submit(self, input: Input) -> State {
+        require self.input == None;
+        let (parts, compatible) = match input.sample {
+            Text(pair, source, target) => {
+                let actual = text(pair, source);
+                (actual, actual == text(pair, target))
+            },
+            Files(upload, target) => {
+                let actual = files(upload);
+                (
+                    actual,
+                    all j in 0..actual.len() {
+                        actual[j].1 == target
+                    },
+                )
+            },
+        };
+        let sent = !input.changed || compatible;
+        State { input: Some(input), sent, parts: if sent { parts } else { [] } }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any changed: Bool,
+            pair: Bool,
+            styles in {
+                (Default, Exploded),
+                (Exploded, Default),
+                (Default, Joined),
+                (Joined, Exploded),
+                (Json, Json),
+                (Json, Vendor),
+                (Vendor, Json),
+                (Vendor, Vendor),
+            } {
+                let (source, target) = styles;
+                self.submit(Input { changed, sample: Text(pair, source, target) })
+            },
+            any changed: Bool,
+            upload: Upload,
+            target in {Octets, Png} {
+                self.submit(Input { changed, sample: Files(upload, target) })
+            },
+            self.reset(),
+        }
+    }
+
+    fn acceptance(self) -> Bool {
+        match self.input {
+            None => !self.sent,
+            Some(i) => {
+                let allowed = match i.sample {
+                    Text(pair, source, target) => {
+                        let plain = if pair {
+                            {Default, Exploded}
+                        } else {
+                            {Default, Exploded, Joined}
+                        };
+                        source == target || (source in plain && target in plain)
+                    },
+                    Files(upload, target) => match target {
+                        Octets => upload in {Untyped, Typed, BothOctets},
+                        Png => upload in {Image, BothPng},
+                        _ => false,
+                    },
+                };
+                self.sent == (!i.changed || allowed)
+            },
+        }
+    }
+
+    fn payload_and_media(self) -> Bool {
+        if !self.sent {
+            self.parts == []
+        } else {
+            match self.input {
+                None => false,
+                Some(i) => self.parts == match i.sample {
+                    Text(pair, source, _) => match source {
+                        Joined if pair => [(Combined, Absent)],
+                        Json => if pair {
+                            [(QuotedHi, ApplicationJson), (QuotedBye, ApplicationJson)]
+                        } else {
+                            [(QuotedHi, ApplicationJson)]
+                        },
+                        Vendor => if pair {
+                            [(QuotedHi, VendorJson), (QuotedBye, VendorJson)]
+                        } else {
+                            [(QuotedHi, VendorJson)]
+                        },
+                        _ => if pair { [(Hi, Absent), (Bye, Absent)] } else { [(Hi, Absent)] },
+                    },
+                    Files(upload, _) => match upload {
+                        Untyped | Typed => [(First, Octets)],
+                        Image => [(First, Png)],
+                        BothOctets => [(First, Octets), (Second, Octets)],
+                        BothPng => [(First, Png), (Second, Png)],
+                        PngFirst => [(First, Png), (Second, Octets)],
+                        PngLast => [(First, Octets), (Second, Png)],
+                    },
+                },
+            }
+        }
+    }
+}
+
+model renamed {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::acceptance,
+        State::payload_and_media,
+    ];
+    deadlock = false;
+}

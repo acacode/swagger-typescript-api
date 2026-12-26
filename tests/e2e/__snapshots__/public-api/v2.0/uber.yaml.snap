@@ -1,0 +1,345 @@
+// contracts.ts
+import type { HttpCase, Decoded, StyledParameter } from "./runtime.ts";
+
+type ActivitiesObject = object & {
+  /** Total number of items available.
+   * @format int32 */
+  count?: number;
+  history?: Activity[];
+  /** Number of items to retrieve (100 max).
+   * @format int32 */
+  limit?: number;
+  /** Position in pagination.
+   * @format int32 */
+  offset?: number;
+  [Symbol.iterator]?: never;
+};
+
+export type Activities = null | boolean | string | number | unknown[] | ActivitiesObject;
+
+type ActivityObject = object & {
+  /** Unique identifier for the activity */
+  uuid?: string;
+  [Symbol.iterator]?: never;
+};
+
+export type Activity = null | boolean | string | number | unknown[] | ActivityObject;
+
+type Error1Object = object & {
+  /** @format int32 */
+  code?: number;
+  fields?: string;
+  message?: string;
+  [Symbol.iterator]?: never;
+};
+
+export type Error1 = null | boolean | string | number | unknown[] | Error1Object;
+
+type PriceEstimateObject = object & {
+  /** [ISO 4217](http://en.wikipedia.org/wiki/ISO_4217) currency code. */
+  currency_code?: string;
+  /** Display name of product. */
+  display_name?: string;
+  /** Formatted string of estimate in local currency of the start location. Estimate could be a range, a single number (flat rate) or "Metered" for TAXI. */
+  estimate?: string;
+  /** Upper bound of the estimated price. */
+  high_estimate?: number;
+  /** Lower bound of the estimated price. */
+  low_estimate?: number;
+  /** Unique identifier representing a specific product for a given latitude & longitude. For example, uberX in San Francisco will have a different product_id than uberX in Los Angeles */
+  product_id?: string;
+  /** Expected surge multiplier. Surge is active if surge_multiplier is greater than 1. Price estimate already factors in the surge multiplier. */
+  surge_multiplier?: number;
+  [Symbol.iterator]?: never;
+};
+
+export type PriceEstimate = null | boolean | string | number | unknown[] | PriceEstimateObject;
+
+type ProductObject = object & {
+  /** Capacity of product. For example, 4 people. */
+  capacity?: number;
+  /** Description of product. */
+  description?: string;
+  /** Display name of product. */
+  display_name?: string;
+  /** Image URL representing the product. */
+  image?: string;
+  /** Unique identifier representing a specific product for a given latitude & longitude. For example, uberX in San Francisco will have a different product_id than uberX in Los Angeles. */
+  product_id?: string;
+  [Symbol.iterator]?: never;
+};
+
+export type Product = null | boolean | string | number | unknown[] | ProductObject;
+
+type ProductListObject = object & {
+  /** Contains the list of products */
+  products?: Product[];
+  [Symbol.iterator]?: never;
+};
+
+export type ProductList = null | boolean | string | number | unknown[] | ProductListObject;
+
+type ProfileObject = object & {
+  /** Email address of the Uber user */
+  email?: string;
+  /** First name of the Uber user. */
+  first_name?: string;
+  /** Last name of the Uber user. */
+  last_name?: string;
+  /** Image URL of the Uber user. */
+  picture?: string;
+  /** Promo code of the Uber user. */
+  promo_code?: string;
+  [Symbol.iterator]?: never;
+};
+
+export type Profile = null | boolean | string | number | unknown[] | ProfileObject;
+
+/** Price Estimates
+ * The Price Estimates endpoint returns an estimated price range for each product offered at a given location. The price estimate is provided as a formatted string with the full price range and the localized currency symbol.<br><br>The response also includes low and high estimates, and the [ISO 4217](http://en.wikipedia.org/wiki/ISO_4217) currency code for situations requiring currency conversion. When surge is active for a particular product, its surge_multiplier will be greater than 1, but the price estimate already factors in this multiplier.
+ * @request GET:/estimates/price */
+export type GetEstimatesPriceInput = {
+  query: {
+    /** Latitude component of start location. */
+    start_latitude: StyledParameter<number, true, "style">;
+    /** Longitude component of start location. */
+    start_longitude: StyledParameter<number, true, "style">;
+    /** Latitude component of end location. */
+    end_latitude?: StyledParameter<number, false, "style">;
+    /** Longitude component of end location. */
+    end_longitude: StyledParameter<number, true, "style">;
+  };
+};
+
+export type GetEstimatesPriceResult =
+  /** An array of price estimates by product */
+  | HttpCase<"200", 200, Decoded<"application/json", PriceEstimate[]>> /** Unexpected error */
+  | HttpCase<
+      "default",
+      number,
+      | Decoded<"application/json", Error1>
+      | {
+          kind: "empty";
+        }
+    >;
+
+/** Time Estimates
+ * The Time Estimates endpoint returns ETAs for all products offered at a given location, with the responses expressed as integers in seconds. We recommend that this endpoint be called every minute to provide the most accurate, up-to-date ETAs.
+ * @request GET:/estimates/time */
+export type GetEstimatesTimeInput = {
+  query: {
+    /** Latitude component of start location. */
+    start_latitude: StyledParameter<number, true, "style">;
+    /** Longitude component of start location. */
+    start_longitude: StyledParameter<number, true, "style">;
+    /** Unique customer identifier to be used for experience customization. */
+    customer_uuid?: StyledParameter<string, false, "style">;
+    /** Unique identifier representing a specific product for a given latitude & longitude. */
+    product_id?: StyledParameter<string, false, "style">;
+  };
+};
+
+export type GetEstimatesTimeResult =
+  /** An array of products */
+  | HttpCase<"200", 200, Decoded<"application/json", Product[]>> /** Unexpected error */
+  | HttpCase<
+      "default",
+      number,
+      | Decoded<"application/json", Error1>
+      | {
+          kind: "empty";
+        }
+    >;
+
+/** Product Types
+ * The Products endpoint returns information about the Uber products offered at a given location. The response includes the display name and other details about each product, and lists the products in the proper display order.
+ * @request GET:/products */
+export type GetProductsInput = {
+  query: {
+    /** Latitude component of location. */
+    latitude: StyledParameter<number, true, "style">;
+    /** Longitude component of location. */
+    longitude: StyledParameter<number, true, "style">;
+  };
+};
+
+export type GetProductsResult =
+  /** An array of products */
+  | HttpCase<"200", 200, Decoded<"application/json", Product[]>> /** Unexpected error */
+  | HttpCase<
+      "default",
+      number,
+      | Decoded<"application/json", Error1>
+      | {
+          kind: "empty";
+        }
+    >;
+
+/** User Activity
+ * The User Activity endpoint returns data about a user's lifetime activity with Uber. The response will include pickup locations and times, dropoff locations and times, the distance of past requests, and information about which products were requested.<br><br>The history array in the response will have a maximum length based on the limit parameter. The response value count may exceed limit, therefore subsequent API requests may be necessary.
+ * @request GET:/history */
+export type GetHistoryInput = {
+  query?: {
+    /** Offset the list of returned results by this amount. Default is zero. */
+    offset?: StyledParameter<number, false, "style">;
+    /** Number of items to retrieve. Default is 5, maximum is 100. */
+    limit?: StyledParameter<number, false, "style">;
+  };
+};
+
+export type GetHistoryResult =
+  /** History information for the given user */
+  | HttpCase<"200", 200, Decoded<"application/json", Activities>> /** Unexpected error */
+  | HttpCase<
+      "default",
+      number,
+      | Decoded<"application/json", Error1>
+      | {
+          kind: "empty";
+        }
+    >;
+
+/** User Profile
+ * The User Profile endpoint returns information about the Uber user that has authorized with the application.
+ * @request GET:/me */
+export type GetMeInput = Record<string, never>;
+
+export type GetMeResult =
+  /** Profile information for a user */
+  | HttpCase<"200", 200, Decoded<"application/json", Profile>> /** Unexpected error */
+  | HttpCase<
+      "default",
+      number,
+      | Decoded<"application/json", Error1>
+      | {
+          kind: "empty";
+        }
+    >;
+
+// estimates.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup0 = (config: runtime.ClientOptions) => ({
+  /** Price Estimates
+   * The Price Estimates endpoint returns an estimated price range for each product offered at a given location. The price estimate is provided as a formatted string with the full price range and the localized currency symbol.<br><br>The response also includes low and high estimates, and the [ISO 4217](http://en.wikipedia.org/wiki/ISO_4217) currency code for situations requiring currency conversion. When surge is active for a particular product, its surge_multiplier will be greater than 1, but the price estimate already factors in this multiplier.
+   * @request GET:/estimates/price */
+  getEstimatesPrice: (
+    input: Contracts.GetEstimatesPriceInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetEstimatesPriceResult> => GET /estimates/price
+    operationId: "getEstimatesPrice"
+    server: "https://api.uber.com/v1"
+    parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "end_latitude", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "end_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+  /** Time Estimates
+   * The Time Estimates endpoint returns ETAs for all products offered at a given location, with the responses expressed as integers in seconds. We recommend that this endpoint be called every minute to provide the most accurate, up-to-date ETAs.
+   * @request GET:/estimates/time */
+  getEstimatesTime: (
+    input: Contracts.GetEstimatesTimeInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetEstimatesTimeResult> => GET /estimates/time
+    operationId: "getEstimatesTime"
+    server: "https://api.uber.com/v1"
+    parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "customer_uuid", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "product_id", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+});
+
+// index.ts
+export * from "./contracts.ts";
+
+export {
+  ActivitiesSchema,
+  ActivitySchema,
+  Error1Schema,
+  PriceEstimateSchema,
+  ProductSchema,
+  ProductListSchema,
+  ProfileSchema,
+} from "./runtime.ts";
+
+import type { ClientOptions } from "./runtime.ts";
+export type {
+  SecurityRequirement,
+  SecurityScheme,
+  SecurityContext,
+  Credentials,
+  ClientOptions,
+  CallOptions,
+  HttpCase,
+  Decoded,
+  ParsedEvent,
+  ServerEvent,
+  SequenceItems,
+} from "./runtime.ts";
+import { createGroup0 } from "./estimates.ts";
+import { createGroup1 } from "./products.ts";
+import { createGroup2 } from "./user.ts";
+export const createClient = (config: ClientOptions = {}) => ({
+  estimates: createGroup0(config),
+  products: createGroup1(config),
+  user: createGroup2(config),
+});
+export type Client = ReturnType<typeof createClient>;
+
+// products.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup1 = (config: runtime.ClientOptions) => ({
+  /** Product Types
+   * The Products endpoint returns information about the Uber products offered at a given location. The response includes the display name and other details about each product, and lists the products in the proper display order.
+   * @request GET:/products */
+  getProducts: (
+    input: Contracts.GetProductsInput,
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetProductsResult> => GET /products
+    operationId: "getProducts"
+    server: "https://api.uber.com/v1"
+    parameters: { name: "latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+    security: { apikey: [] }
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+});
+
+// user.ts
+import type * as Contracts from "./contracts.ts";
+import * as runtime from "./runtime.ts";
+export const createGroup2 = (config: runtime.ClientOptions) => ({
+  /** User Activity
+   * The User Activity endpoint returns data about a user's lifetime activity with Uber. The response will include pickup locations and times, dropoff locations and times, the distance of past requests, and information about which products were requested.<br><br>The history array in the response will have a maximum length based on the limit parameter. The response value count may exceed limit, therefore subsequent API requests may be necessary.
+   * @request GET:/history */
+  getHistory: (
+    input: Contracts.GetHistoryInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetHistoryResult> => GET /history
+    operationId: "getHistory"
+    server: "https://api.uber.com/v1"
+    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+  /** User Profile
+   * The User Profile endpoint returns information about the Uber user that has authorized with the application.
+   * @request GET:/me */
+  getMe: (
+    input: Contracts.GetMeInput = {},
+    call?: runtime.CallOptions,
+  ): Promise<Contracts.GetMeResult> => GET /me
+    operationId: "getMe"
+    server: "https://api.uber.com/v1"
+    parameters: []
+    security: []
+    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+});

@@ -1,6 +1,4 @@
+/.hegel/
 /dist/
-/docs/
+/docs/.docs7/
 /node_modules/
-/tmp-issue-463-run/
-/.idea/
-/.serena/

@@ -1,58 +1,110 @@
-# Swagger TypeScript API
+<h1 align="center">
+  <img src="pages/public/logo.png" width="104" height="104" alt="">
+  <br>
+  Swagger TypeScript API
+</h1>
 
-- Support for OpenAPI 3.0, 2.0, JSON and YAML
-- Generate the API Client for Fetch or Axios from an OpenAPI Specification
+<p align="center">
+  Generate a typed Fetch client or standalone TypeScript types from Swagger or OpenAPI.
+</p>
 
-Any questions you can ask here: <https://github.com/acacode/swagger-typescript-api/discussions>
+<p align="center">
+  <a href="https://acacode.github.io/swagger-typescript-api/"><strong>Documentation</strong></a> ·
+  <a href="#quickstart">Quickstart</a> ·
+  <a href="pages/types.md">Types only</a> ·
+  <a href="docs/migration.mdx">Migrate from v13</a> ·
+  <a href="https://www.npmjs.com/package/swagger-typescript-api">npm</a> ·
+  <a href="https://github.com/acacode/swagger-typescript-api/discussions">Discussions</a>
+</p>
 
-## Examples
+## Quickstart
 
-All examples you can find here: <https://github.com/acacode/swagger-typescript-api/tree/main/tests>
+Use Node.js 22.x (from 22.22.3), 24.x (from 24.8.0), or 26 and later.
 
-## Usage
+Replace `openapi.yaml` with your JSON or YAML file. The generator supports Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2.
 
-The generator requires Node.js 22.19 or later in the 22.x series, 24.x, or 26 and later.
-
-You can use this package in two ways:
-
-### CLI
-
-```bash
-npx swagger-typescript-api generate --path ./swagger.json
-```
-
-Or install locally in your project:
-
-```bash
+```sh
 npm install --save-dev swagger-typescript-api
-npx swagger-typescript-api generate --path ./swagger.json
+npx sta generate -p ./openapi.yaml
 ```
 
-### Library
+Import the client from `generated/index.ts`. This example uses the [Pets API](docs/index.mdx#describe-an-endpoint). Replace the URL with your server’s address or [try it offline](docs/index.mdx).
 
-```bash
-npm install --save-dev swagger-typescript-api
+```ts
+import { createClient } from "./generated/index.ts";
+
+const client = createClient({ baseUrl: "https://pets.example.com" });
+const reply = await client.pets.getPet({ path: { id: 42 } });
+
+if (reply.match === "200" && reply.body.kind === "decoded") {
+  console.log(reply.body.data.name);
+}
 ```
 
-```typescript
-import * as path from "node:path";
-import * as process from "node:process";
-import { generateApi } from "swagger-typescript-api";
+HTTP errors also return a result. Check `reply.match` and `reply.body.kind` before reading the data.
 
-await generateApi({ input: path.resolve(process.cwd(), "./swagger.json") });
+The default Fetch client decodes responses without checking them against the schema. It needs no Zod dependency. To enable [runtime validation](docs/cli.mdx#validate-a-model), install `zod@^4.6.7` in the app and regenerate with `--validation zod`.
+
+## CLI and configuration
+
+For [typed multipart responses](docs/responses.mdx#read-multipart-responses), also install `@remix-run/multipart-parser` in the client project.
+
+For [structured YAML responses](docs/responses.mdx#read-yaml), install `yaml@^2.9.1` in the client project.
+
+Keep `.sta-manifest.json` with the generated files so the writer can detect manual edits.
+
+To reuse settings, export `defineConfig({ ... })` as the default in [`swagger-typescript-api.config.ts`](docs/cli.mdx#save-a-configuration) and run `npx sta generate`. Both `sta` and `swagger-typescript-api` accept the same options.
+
+| Option | Behaviour |
+| --- | --- |
+| `-p`, `--path` | Read a local file or an HTTP(S) URL. Omit if the config supplies a source. |
+| `-o`, `--output` | Write to this directory. Defaults to `./generated`. |
+| `--validation` | Choose `none` (default) or `zod` for request and response validation. |
+| `--no-client` | Generate standalone contracts without a Fetch runtime or validators. |
+| `--enum-style` | Choose `const` (default), `enum`, `const-enum` or `union`. |
+| `--references` | Choose `same-source` (default), `document`, or `allow-list`. |
+| `--clean`, `--no-clean` | Remove obsolete, unchanged generated files or disable configured cleanup. |
+| `--config` | Load a trusted TypeScript or JSON configuration file. |
+
+## Guides
+
+- [CLI and configuration](docs/cli.mdx) covers flags, naming, enum values, and model validation.
+- [Library](docs/library.mdx) shows how to inspect diagnostics and write files with `generate` and `write`.
+- [Type mappings](docs/types.mdx) explains why `int64` integers use `bigint` and how the client handles dates and files.
+- [Sources and references](docs/references.mdx) covers protected specifications and external `$ref` targets.
+- [Plugins](docs/plugins.mdx) shows how to filter operations, change names, and add files.
+- [Requests](docs/requests.mdx) covers inputs, authentication, and uploads.
+- [Responses](docs/responses.mdx) explains status matching, validation errors, and event streams.
+- [Troubleshooting](docs/troubleshooting.mdx) helps diagnose generation and runtime failures.
+
+## Development
+
+The [architecture guide](docs/architecture.mdx) follows `getPet` through the [generator](src/index.ts), [schema compiler](src/compiler/index.ts), [emitter](src/emit/index.ts), and [Fetch runtime](src/runtime/fetch.ts).
+
+Use [mise](https://mise.jdx.dev/) to install the versions in [mise.toml](mise.toml).
+
+```sh
+git submodule update --init vendor/json-schema-test-suite
+mise install
+bun install --frozen-lockfile
+bun run lint
+bun run typecheck
+mise run models
+mise run induction
+mise run differential
+mise run sensitivity
+bun run test
+bun run build
+bun run knip
+bun run test:pack
 ```
 
-For more detailed configuration options, please consult the documentation.
+Run `bun run fix` to apply Ultracite fixes. See the [test guide](tests/README.md) for conformance, property tests and package checks. The [verification guide](verification/README.md) explains the proofs, their limits and the additional tools for checking mutations.
 
-## Mass media
+Run `bun run docs` to preview the [Docs7 guides](docs/) locally. Edit [docs.json](docs/docs.json) to change the navigation.
 
-- [5 Lessons learned about swagger-typescript-api](https://christo8989.medium.com/5-lessons-learned-about-swagger-typescript-api-511240b34c1)
-- [Why Swagger schemes are needed in frontend development ?](https://dev.to/js2me/why-swagger-schemes-are-needed-in-frontend-development-2cb4)
-- [Migration en douceur vers TypeScript (French)](https://www.premieroctet.com/blog/migration-typescript/)
-- [swagger-typescript-api usage (Japanese)](https://zenn.dev/watahaya/articles/2f4a716c47903b)
-- [Working with REST APIs using swagger-typescript-api (Russian)](https://habr.com/ru/articles/799853/)
-- [Using custom templates and configs for swagger-typescript-api (Russian)](https://habr.com/ru/articles/802097/)
+Run `bun run docs:build` to build the [short guides](pages/) for GitHub Pages. Use `bunx docusite preview` to check the site under `/swagger-typescript-api/`.
 
 ## License
 
-Licensed under the [MIT License](https://github.com/acacode/swagger-typescript-api/blob/main/LICENSE).
+[MIT](LICENSE)
