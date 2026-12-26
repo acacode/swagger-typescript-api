@@ -1,5 +1,3 @@
-import type * as z from "zod/mini";
-
 import {
   commonPart,
   eventParser,
@@ -44,6 +42,7 @@ import type {
   RequestInput,
   WholeQuery,
   WireField,
+  RuntimeValidator,
 } from "./types.ts";
 import type { EvaluatedBranches } from "./validation.ts";
 import {
@@ -785,7 +784,7 @@ export function encodedBody(
 }
 
 function validatedBranches(
-  result: ReturnType<z.ZodMiniType["safeParse"]> | undefined
+  result: ReturnType<RuntimeValidator["safeParse"]> | undefined
 ) {
   validateInput(result, requestBodyLabel);
 
@@ -1012,7 +1011,10 @@ function encodeEvent(value: RequestInput["body"]) {
   return `${fields}${retryField}data: ${data.replaceAll("\n", "\ndata: ")}\n\n`;
 }
 
-function sequenceInput(body: RequestInput["body"], validator?: z.ZodMiniType) {
+function sequenceInput(
+  body: RequestInput["body"],
+  validator?: RuntimeValidator
+) {
   if (!Array.isArray(body)) {
     throw new TypeError("Expected a sequence request body as an array");
   }
@@ -1135,7 +1137,7 @@ function checkedForm<T>(
     normalised?: WireField[] | undefined;
     selected?: readonly (Part | undefined)[];
   },
-  validator?: z.ZodMiniType,
+  validator?: RuntimeValidator,
   form?: MultipartDescriptor,
   validators?: FormValidators
 ) {

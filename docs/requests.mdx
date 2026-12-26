@@ -286,7 +286,7 @@ For parts outside form data, required `Content-*` headers need a fixed printable
 
 For an [`int64` integer](/types#why-int64-uses-bigint), pass a `bigint` such as `42n` in a parameter or request body. The client sends the decimal digits without the `n` suffix or quotes. Other integers use `number`. These rules also apply inside objects and arrays constrained by `const` or `enum`. If only some schema alternatives use `int64`, supply the representation that matches the chosen alternative.
 
-For a `number` that holds a large integer, the client validates and sends the integer stored in JavaScript. For example, `2 ** 60` prints as `1152921504606847000`, but the client sends its exact value of `1152921504606846976`. The client cannot recover digits lost before the call.
+For a `number` that holds a large integer, the client sends the integer stored in JavaScript. For example, `2 ** 60` prints as `1152921504606847000`, but the client sends its exact value of `1152921504606846976`. The client cannot recover digits lost before the call.
 
 For lossless JSON, the runtime must support the source text argument of the [`JSON.parse` reviver](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/parse) and [`JSON.rawJSON`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/JSON/rawJSON). If you supply a custom Fetch implementation, pass through the original response bytes. Calling `response.json()` first can round a large number before the client sees it.
 
@@ -294,11 +294,11 @@ Pass `date` and `date-time` as [RFC 3339 strings](https://www.rfc-editor.org/rfc
 
 ## Handle invalid input
 
-Before calling `authorize` or Fetch, the client checks the declared parameters and the body for the selected media type. Pass values in their declared types. For example, use `42` for an integer path parameter. The client rejects `"42"` even though both values would produce the same URL.
+With [Zod validation](/cli#validate-a-model), the client checks the declared parameters and the body for the selected media type. Pass values in their declared types. For example, use `42` for an integer path parameter. The client rejects `"42"` even though both values would produce the same URL.
 
-For JSON bodies, parameters and form fields, both the supplied value and its serialised form must satisfy the schema. Required object fields must be own, enumerable properties. A getter on a class prototype cannot supply a required field. If `toJSON()` removes that field, the client rejects the request. For URL-encoded and multipart forms, the client also checks that every required field produces a value.
+With the plugin enabled, for JSON bodies, parameters and form fields, both the supplied value and its serialised form must satisfy the schema. Required object fields must be own, enumerable properties. A getter on a class prototype cannot supply a required field. If `toJSON()` removes that field, the client rejects the request. For URL-encoded and multipart forms, the client also checks that every required field produces a value.
 
-Missing required values and schema mismatches reject the promise with a `TypeError`. For a schema mismatch, the error's `cause` contains the Zod issues and their field paths. Validation preserves extra properties in JSON bodies unless the schema restricts them. The client reads only declared parameters from your input.
+Schema mismatches reject the call before authorisation. The `TypeError` has a `cause` containing Zod issues and field paths. In either mode, the client can reject a request it cannot build, such as one missing a required path parameter.
 
 ## Authenticate requests
 

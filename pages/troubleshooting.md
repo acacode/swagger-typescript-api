@@ -6,7 +6,7 @@ Open the URL passed to `-p`. If you see a sign-in page or Swagger UI, download t
 
 ## The deployed app cannot find Zod
 
-If the error mentions `zod/mini`, check `npm ls zod` in the app that imports the generated client. Install `npm install zod@^4.6.7` there. A production install can omit development dependencies. If you only need interfaces, [generate standalone types](./types.md).
+If the error mentions `zod/mini`, regenerate with `--validation none`. The default Fetch client works without Zod. If you want [schema checks](./validation.md), install `zod@^4.6.7` in the app that imports the generated code.
 
 ## My method is missing
 

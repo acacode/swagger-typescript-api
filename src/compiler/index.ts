@@ -9,11 +9,13 @@ import type {
   Parameter,
   Report,
 } from "../ir.ts";
+import { bodyEncoding } from "../runtime/representations.ts";
 import type {
   MultipartDescriptor,
   MultipartSequence,
 } from "../runtime/types.ts";
 import { parameterObjects } from "./composition.ts";
+import { emitDecoders } from "./decoders.ts";
 import { emitDeclarations, emitImports } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
 import { compilerGraph } from "./limits.ts";
@@ -58,6 +60,7 @@ export function collectSchemas<T>(
   const scoped = { ...model, graph };
   const translator = new TypeTranslator(scoped, options, report);
   const roots: ValidationRoot[] = [];
+  const textScalars = new Set<Media>();
   const used = new Set<string>();
 
   const forms: Forms = {
@@ -70,6 +73,24 @@ export function collectSchemas<T>(
   function collectImports(expr: TypeExpr | Enumeration) {
     for (const id of references(expr, "types")) {
       used.add(id);
+    }
+  }
+
+  function collectTextScalar(
+    media: Media | undefined,
+    direction: Direction,
+    node: NodeRef
+  ) {
+    if (options.validation === "zod" || direction !== "output") {
+      return;
+    }
+
+    if (
+      media?.kind === "value" &&
+      bodyEncoding(media.type) === "text" &&
+      !allowsPlainText(graph, node)
+    ) {
+      textScalars.add(media);
     }
   }
 
@@ -109,6 +130,8 @@ export function collectSchemas<T>(
       if (options.client && expr !== "unknown") {
         const site = node === media?.itemSchema ? node : (media ?? node);
         roots.push({ site, direction, expr });
+
+        collectTextScalar(media, direction, node);
       }
 
       if (translator.imports.size > 0) {
@@ -146,6 +169,7 @@ export function collectSchemas<T>(
       imported,
       options,
       roots,
+      textScalars,
       forms,
       usesMultipartParser: translator.multipart.usesMultipartParser,
     },
@@ -185,6 +209,7 @@ export function emitSchemas({
   env,
   options,
   roots,
+  textScalars,
   reserved,
   unique,
   forms,
@@ -192,7 +217,11 @@ export function emitSchemas({
 }: ReturnType<typeof bindSchemas>) {
   return {
     ...emitDeclarations(env, options, unique),
-    validators: emitValidators(roots, env, options.client, reserved),
+    textScalars,
+    validators:
+      options.validation === "zod"
+        ? emitValidators(roots, env, options.client, reserved)
+        : emitDecoders(roots, env, unique),
     imports: emitImports(env),
     forms,
     usesMultipartParser,

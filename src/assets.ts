@@ -292,8 +292,8 @@ export function packageVersion(): string {
   return metadata.version;
 }
 
-export function fetchSource(): string {
-  return [
+export function fetchSource() {
+  const shared = [
     "types",
     "integer-choices",
     "validation",
@@ -308,4 +308,12 @@ export function fetchSource(): string {
       readFileSync(new URL(`runtime/${name}.ts`, import.meta.url), "utf-8")
     )
     .join("\n");
+
+  return {
+    shared,
+    decoding: readFileSync(
+      new URL("runtime/decoding.ts", import.meta.url),
+      "utf-8"
+    ),
+  };
 }

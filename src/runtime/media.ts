@@ -1,5 +1,3 @@
-import type * as z from "zod/mini";
-
 import type {
   DecodedBody,
   MultipartFields,
@@ -9,6 +7,7 @@ import type {
   ResponseMedia,
   ParsedEvent,
   ServerEvent,
+  RuntimeValidator,
 } from "./types.ts";
 import { decodedData, ownValue, parseJson } from "./validation.ts";
 
@@ -302,7 +301,7 @@ export function orderedMediaError(declared: string, actual: string) {
 }
 
 export function sequenceProjection(
-  validator: z.ZodMiniType | undefined,
+  validator: RuntimeValidator | undefined,
   value: DecodedBody["data"]
 ) {
   const result = validator?.safeParse(value);

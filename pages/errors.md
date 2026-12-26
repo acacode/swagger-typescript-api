@@ -1,6 +1,6 @@
 # Handle errors
 
-A missing pet, a broken response and a server you cannot reach need different fixes. An HTTP error such as 404 returns a reply. A network failure or timeout rejects the call.
+A missing pet, malformed JSON and a server you cannot reach need different fixes. An HTTP error such as 404 returns a reply. A network failure or timeout rejects the call.
 
 ## Try three responses offline
 
@@ -14,7 +14,10 @@ const client = createClient({
   fetch: async (input) => {
     const url = new Request(input).url;
     if (url.endsWith("/1")) return new Response(null, { status: 404 });
-    if (url.endsWith("/2")) return Response.json({ id: 2 });
+    if (url.endsWith("/2"))
+      return new Response("{", {
+        headers: { "Content-Type": "application/json" },
+      });
     throw new Error("Offline");
   },
 });
@@ -26,7 +29,7 @@ async function findPet(id: number) {
     if (reply.match === "200" && reply.body.kind === "decoded") {
       return reply.body.data.name;
     }
-    if (reply.body.kind === "invalid") return "Invalid pet data";
+    if (reply.body.kind === "invalid") return "Invalid JSON";
     return `Unexpected response (HTTP ${reply.status})`;
   } catch (error) {
     return error instanceof Error ? error.message : "Request failed";
@@ -39,8 +42,10 @@ for (const id of [1, 2, 3]) console.log(await findPet(id));
 | Output | What happened | What your app can do |
 | --- | --- | --- |
 | Pet not found | The API returned the declared 404. | Show an empty state or offer another search. |
-| Invalid pet data | The 200 response lacks `name`. | Inspect `reply.body.cause` and compare the JSON with the schema. |
+| Invalid JSON | The server returned HTTP 200 with incomplete JSON. | Inspect `reply.body.cause` and the raw response. |
 | Offline | The request failed before a reply arrived. | Offer to retry the lookup. |
+
+A valid JSON object can still be missing a field. By default the client returns that object as `decoded`. To reject missing fields, [enable schema validation](./validation.md).
 
 ## Check an unexpected reply
 

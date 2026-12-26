@@ -6,6 +6,8 @@ description: "Follow a single OpenAPI operation through the compiler, the genera
 
 The generator compiles a Swagger or OpenAPI document into TypeScript. Each generated method tells a shared Fetch runtime how to send its request and read its response. Your application can run the client without loading the specification or the compiler.
 
+The default client decodes responses without runtime schema checks. The compiler emits only the wire conversions needed for declared types, including `int64` to `bigint`. The following walkthrough covers the [Zod plugin](/plugins#enable-zod-validation), which adds validators for request and response schemas.
+
 In the [quickstart](/#describe-an-endpoint), `GET /pets/{id}` requires an integer and can return a `Pet`. The compiler generates a method called `getPet`. When you call it, the runtime validates the ID and checks the decoded response against the declared schema.
 
 ## The compiler pipeline

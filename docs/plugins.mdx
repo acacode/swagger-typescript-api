@@ -33,6 +33,21 @@ With the quickstart specification, `generated/routes.json` contains `[{"method":
 
 `defineConfig` infers the hook parameters for inline plugins. For a reusable object, use `satisfies Plugin`. For a configurable plugin, write a function that returns a `Plugin`.
 
+## Enable Zod validation
+
+Install `zod@^4.6.7` in the client application. Add the built-in plugin to your TypeScript configuration or pass it to `generate`.
+
+```ts validation.config.ts
+import { defineConfig, zodValidation } from "swagger-typescript-api";
+
+export default defineConfig({
+  source: { kind: "file", path: "./pets.yaml" },
+  plugins: [zodValidation()],
+});
+```
+
+The first `selectValidation()` hook that returns `"zod"` or `"none"` selects the mode. An explicit `validation` option or [CLI flag](/cli#options) takes precedence. `--no-client` skips all runtime schemas.
+
 ## Group operations by path
 
 To group `/v1/pets` under `pets`, use the second path segment as the first tag. Import `byPathSegment` from `./by-path-segment.ts` in your config and set `plugins: [byPathSegment(1)]`.
@@ -149,7 +164,7 @@ export default defineConfig({
 - `mapSchema` runs first for schema objects, including arrays, enums and `$ref` objects. Returning a type replaces the entire type, including nullability, and skips scalar mapping for that schema. A [projection](/plugins#adjust-individual-fields) lets the compiler continue processing the schema. Inspect `source.pointer` to target a specific location.
 - `mapScalar` can use `type`, `format`, `defaultType`, `schema` and `direction` to select a type. Standalone contracts accept `string`, `number`, `bigint`, `boolean`, `Blob`, `unknown` or a named import such as `{ from: "@app/time", name: "Timestamp" }`. The same choices work for `mapSchema`, which also accepts `object`.
 - Mappings affect TypeScript declarations only. Your transport must handle conversions. For example, only map `int64` to `number` if all values fit in the [safe integer range](/types#why-int64-uses-bigint).
-- With the Fetch client, the compiler skips `mapSchema` and limits `mapScalar` to `defaultType`, `unknown` or an imported type. Choose an import compatible with the wire value. The client still validates the original schema.
+- With the Fetch client, the compiler skips `mapSchema` and limits `mapScalar` to `defaultType`, `unknown` or an imported type. Choose an import compatible with the wire value. With the Zod plugin, the client still validates the original schema.
 - `selectEnumStyle` works in both modes. It receives `suggested` from `enumStyle` and `inline: true` for enums extracted from properties, parameters and other inline schemas. In `emitExtra`, read `model.enumStyle` for the style the compiler actually emitted.
 
 ### Adjust individual fields

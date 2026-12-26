@@ -818,6 +818,7 @@ export function validatedBody(
   }
 
   const structured =
+    media.textScalar === true ||
     isJsonMediaType(type) ||
     Boolean(media.yaml ?? media.form ?? media.urlEncoded);
 
@@ -848,7 +849,7 @@ export async function decodeTextResponse(
   try {
     text = new TextDecoder(charset, { fatal: true }).decode(bytes);
 
-    if (json) {
+    if (json || media.textScalar === true) {
       data = parseJson(text);
     } else if (yaml) {
       data = await yaml(text);
@@ -857,7 +858,7 @@ export async function decodeTextResponse(
     return { kind: "invalid", cause: error };
   }
 
-  return json || yaml
+  return json || yaml || media.textScalar === true
     ? validatedBody(media, type, data)
     : decodeText(text, media);
 }

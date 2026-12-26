@@ -127,6 +127,7 @@ async function compile(
   };
 
   const result = await Sta.generate({
+    validation: "zod",
     source: fixture.source,
     references: "document",
     client,

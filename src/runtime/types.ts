@@ -1,5 +1,7 @@
 import type * as z from "zod/mini";
 
+export type RuntimeValidator = z.ZodMiniType;
+
 export type SecurityRequirement = Readonly<Record<string, readonly string[]>>;
 
 export type OAuthFlow = Readonly<{
@@ -142,7 +144,7 @@ export type MultipartParser = (
 
 export type MultipartReader<
   Parser = MultipartParser,
-  Validator = z.ZodMiniType,
+  Validator = RuntimeValidator,
 > = Readonly<{
   parse: Parser;
   headerValidators?: readonly { validator?: Validator }[];
@@ -174,6 +176,7 @@ export type RequestMedia<Validator> = {
 >;
 
 export type ResponseContent<Validator, Parser> = {
+  textScalar?: true;
   type: string;
   formValidators?: never;
 } & ExclusiveFields<
@@ -195,7 +198,7 @@ export type ResponseContent<Validator, Parser> = {
 >;
 
 export interface OperationDescriptor<
-  Validator = z.ZodMiniType,
+  Validator = RuntimeValidator,
   Parser = MultipartParser,
 > {
   method: string;

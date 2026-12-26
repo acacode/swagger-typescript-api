@@ -13,7 +13,7 @@ npx sta generate -p pets.yaml -o contracts --no-client
 
 The types live in `contracts/index.ts`. Your app can use them without Zod.
 
-The generator itself uses Zod during development. npm normally installs it automatically. You can ship the generated contracts without installing Zod in the consuming app.
+The generator uses Zod internally. npm installs it with the generator.
 
 ## Use the types
 
@@ -30,4 +30,4 @@ console.log(pet.name);
 
 Try changing `42` to `"42"`. TypeScript will flag the mistake in your editor.
 
-Types help while you write code. To check data when it arrives, [generate a client](./index.md).
+To make requests with native Fetch, [generate a client](./index.md). You can also [enable runtime validation](./validation.md).

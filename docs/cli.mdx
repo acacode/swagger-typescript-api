@@ -15,9 +15,10 @@ npx sta generate -p ./pets.yaml -o ./generated
 | What you want | Flags | Output |
 | --- | --- | --- |
 | TypeScript client | Defaults | `index.ts`, `contracts.ts`, `runtime.ts` and one file per operation group |
+| Client with schema checks | `--validation zod` | Fetch client with Zod Mini schemas for named models |
 | Contracts without a client | `--no-client` | A standalone `index.ts` with types and any requested enum values |
 
-Both modes use Oxfmt's default settings to format the generated TypeScript. The generator ignores your project's Oxfmt configuration.
+All modes use Oxfmt's default settings to format the generated TypeScript. The generator ignores your project's Oxfmt configuration.
 
 Import from `./generated/index.ts`. Give each API its own directory and keep the [ownership manifest](/library#write-files-safely) with the files.
 
@@ -57,13 +58,20 @@ import { Status } from "./generated/index.ts";
 const current: Status = Status.Active;
 ```
 
-The client checks requests and responses with `z.enum(Status)` for this example. For `union` and `const-enum`, it checks the literal values directly. Numeric enums keep their numeric values. For [`int64` enums](/types#why-int64-uses-bigint), the client checks `bigint` values with `z.literal`. If the schema allows `null`, the generated type includes `null` and the client accepts it without adding a key to the object.
+The optional Zod plugin checks requests and responses with `z.enum(Status)` for this example. For `union` and `const-enum`, it checks the literal values directly. Numeric enums keep their numeric values. For [`int64` enums](/types#why-int64-uses-bigint), the client checks `bigint` values with `z.literal`. If the schema allows `null`, the generated type includes `null` and the client accepts it without adding a key to the object.
 
 Enums containing booleans, arrays, or objects use literal types.
 
 ## Validate a model
 
-The generated entry point exports a Zod Mini schema for each named model, including models that no operation uses. You can validate a value without creating a client. With the [quickstart](/) specification, save this as `validate.ts` and run `node validate.ts`.
+By default, the client only decodes the response. To check its shape, install Zod in the application that imports the client and regenerate with the [Zod validation plugin](/plugins#enable-zod-validation).
+
+```sh
+npm install zod@^4.6.7
+npx sta generate -p pets.yaml --validation zod
+```
+
+With this plugin the generated entry point exports a Zod Mini schema for each named model, including models that no operation uses. You can validate a value without creating a client. With the [quickstart](/) specification, save this as `validate.ts` and run `node validate.ts`.
 
 ```ts validate.ts
 import { PetSchema, type Pet } from "./generated/index.ts";
@@ -120,7 +128,7 @@ The validator accepts `[1, "a", 2]`. It rejects `[1, false]` because the unmatch
 
 ### Look up a discriminator
 
-For a named OpenAPI 3.0, 3.1 or 3.2 schema with a [discriminator](https://spec.openapis.org/oas/v3.1.2.html#discriminator-object) and known targets, call `PetSchema.discriminator(value)` to get a suggested model name. The compiler looks up explicit mappings, component names in `oneOf` or `anyOf`, and models that inherit the parent through `allOf`. Explicit mappings take precedence over component names. The client reads only string tags on the value itself. A missing or unmapped tag returns `undefined` unless the OpenAPI 3.2 schema specifies `defaultMapping`.
+With `--validation zod`, you can look up the discriminator of a named OpenAPI 3.0, 3.1 or 3.2 schema with a [discriminator](https://spec.openapis.org/oas/v3.1.2.html#discriminator-object) and known targets. Call `PetSchema.discriminator(value)` to get a suggested model name. The compiler looks up explicit mappings, component names in `oneOf` or `anyOf`, and models that inherit the parent through `allOf`. Explicit mappings take precedence over component names. The client reads only string tags on the value itself. A missing or unmapped tag returns `undefined` unless the OpenAPI 3.2 schema specifies `defaultMapping`.
 
 For example, `mapping: { kitten: Cat }` and `defaultMapping: OtherPet` give `"Cat"` for `{ kind: "kitten" }` and `"OtherPet"` for `{}` when `propertyName` is `kind`. On a separate input schema, the name is the corresponding input type. Always check the payload with `safeParse`. The hint cannot make a value pass `oneOf` if two alternatives match.
 
@@ -149,6 +157,7 @@ Node.js executes TypeScript configs directly. Use a trusted ES module with [eras
 | --- | --- | --- |
 | `-p`, `--path` | `source` | File or HTTP(S) URL. Required unless configured. |
 | `-o`, `--output` | `output.directory` | Defaults to `./generated`. |
+| `--validation` | `validation` | Choose `none` (default) or `zod`. An explicit mode overrides the plugin. |
 | `--no-client` | `client: false` | Skip the Fetch runtime and client factory. |
 | `--enum-style` | `enumStyle` | Choose `const` (default), `enum`, `const-enum` or `union`. |
 | `--references` | `references` | `same-source` (default), `document` or `allow-list`. See [reference boundaries](/references). |

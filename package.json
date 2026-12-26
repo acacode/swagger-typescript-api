@@ -58,7 +58,8 @@
     "citty": "^0.2.2",
     "oxfmt": "0.84.0",
     "typescript": "7.1.2",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@anomaly/tear": "0.4.0",
@@ -80,12 +81,10 @@
     "spock-cli": "0.20.0",
     "tear-spock": "0.20.0",
     "ultracite": "8.4.1",
-    "vitest": "5.1.2",
-    "zod": "4.6.7"
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
-    "@remix-run/multipart-parser": "^1.1.3",
-    "zod": "^4.6.7"
+    "@remix-run/multipart-parser": "^1.1.3"
   },
   "peerDependenciesMeta": {
     "@remix-run/multipart-parser": {

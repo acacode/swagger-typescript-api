@@ -95,6 +95,14 @@ export const petApi = {
   },
 };
 
+// Schema and conformance fixtures exercise the validation plugin. Use
+// Sta.generate directly when testing the default Fetch client.
 export async function pets(options: Partial<Sta.GenerateOptions> = {}) {
-  return success(await Sta.generate({ source: doc(petApi), ...options }));
+  return success(
+    await Sta.generate({
+      source: doc(petApi),
+      ...options,
+      plugins: [...(options.plugins ?? []), Sta.zodValidation()],
+    })
+  );
 }

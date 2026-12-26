@@ -148,7 +148,7 @@ describe("Generated runtime dependencies", () => {
     "ignores capture-free renames to $name and retains free uses",
     async ({ name, declaration }) => {
       await withCompiler(async () => {
-        const runtime = await loadRuntime();
+        const runtime = await loadRuntime("zod");
         const empty = await runtime.select([], "");
 
         const free =

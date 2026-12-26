@@ -16,10 +16,9 @@ Earlier Node.js releases can fail on ARM64 while stripping types from deeply nes
 
 ```sh
 npm install --save-dev swagger-typescript-api
-npm install zod@^4.6.7
 ```
 
-Zod is a peer dependency of the generator. The generated Fetch client also imports `zod/mini` at runtime. If you generate [standalone contracts](/cli#choose-the-output), the application that consumes them needs no Zod dependency.
+The generator installs Zod for its own use. The default Fetch client and [standalone contracts](/cli#choose-the-output) need no Zod dependency in your application.
 
 For [typed multipart responses](/responses#read-multipart-responses), also install `@remix-run/multipart-parser` in the client project.
 
@@ -73,7 +72,7 @@ npx sta generate --path ./pets.yaml --output ./generated
 
 The generator writes TypeScript source to `generated/`. The entry point is `index.ts`. Keep the modules together with `.sta-manifest.json` so future runs can recognise files they own.
 
-The named `Pet` model also gives you a [Zod Mini schema](/cli#validate-a-model) to validate data outside the client.
+By default the client decodes JSON and trusts its shape. [Enable the optional Zod plugin](/cli#validate-a-model) to check requests and responses and export `PetSchema`.
 
 ## Make a request
 

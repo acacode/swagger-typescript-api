@@ -37,6 +37,10 @@ const flags = {
     description: `${enumStyles.join(", ")} (default const)`,
   },
   config: { type: "string", description: "TypeScript or JSON configuration" },
+  validation: {
+    type: "string",
+    description: "Client schema validation: none (default) or zod",
+  },
   client: {
     type: "boolean",
     description: "Generate contracts only",
@@ -173,6 +177,7 @@ async function generate(args: string[]) {
 
   const overrides = {
     client: values.client,
+    validation: values.validation,
     enumStyle: values["enum-style"],
     references: values.references,
   };

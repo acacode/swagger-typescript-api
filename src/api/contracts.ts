@@ -15,6 +15,8 @@ export type EnumStyle = "const" | "enum" | "const-enum" | "union";
 export interface GenerateOptions {
   readonly source: Source;
   readonly client?: boolean;
+  /** Override the validation plugin. Defaults to no schema validation. */
+  readonly validation?: "none" | "zod";
   readonly enumStyle?: EnumStyle;
   readonly references?: "document" | "same-source" | "allow-list";
   readonly plugins?: readonly Plugin[];
@@ -226,6 +228,8 @@ export type ProgramView = Readonly<{
 
 export interface Plugin {
   readonly name: string;
+  /** Select the schema validator to emit with the Fetch client. */
+  selectValidation?(): "zod" | "none" | undefined;
   transformOperation?(operation: OperationView): OperationPatch | null;
   /** Replace a standalone type including nullability, or adjust its projection. */
   mapSchema?(

@@ -192,7 +192,13 @@ async function references(text: string, imports?: readonly string[]) {
   }
 }
 
-async function extract(file: ts.SourceFile) {
+function runtimeDeclarations(file: ts.SourceFile) {
+  return file.statements.filter(
+    (statement) => !ts.isImportDeclaration(statement)
+  );
+}
+
+async function extract(file: ts.SourceFile, decoding?: ts.SourceFile) {
   const publicTypes = [
     "SecurityRequirement",
     "SecurityScheme",
@@ -204,28 +210,37 @@ async function extract(file: ts.SourceFile) {
   ];
 
   // Local imports disappear when the runtime modules share one output file.
-  const statements = file.statements
-    .filter((statement) => !ts.isImportDeclaration(statement))
-    .map((statement) => {
-      const name = binding(statement).text;
+  // Bind just one implementation of each wire conversion before tracing
+  // dependencies. The plain client never reaches the schema implementation.
+  const overrides = decoding ? runtimeDeclarations(decoding) : [];
+  const replaced = new Set(overrides.map((node) => binding(node).text));
 
-      const text = statement.getFullText(file);
-      const offset = statement.getStart(file) - statement.pos;
+  const statements = [
+    ...runtimeDeclarations(file).filter(
+      (node) => !replaced.has(binding(node).text)
+    ),
+    ...overrides,
+  ].map((statement) => {
+    const name = binding(statement).text;
 
-      const internal =
-        name !== "request" &&
-        !publicTypes.includes(name) &&
-        !contractTypes.includes(name);
+    const owner = statement.getSourceFile();
+    const text = statement.getFullText(owner);
+    const offset = statement.getStart(owner) - statement.pos;
 
-      return {
-        name,
-        declaration: text.slice(offset),
-        text:
-          internal && text.startsWith("export ", offset)
-            ? text.slice(0, offset) + text.slice(offset + "export ".length)
-            : text,
-      };
-    });
+    const internal =
+      name !== "request" &&
+      !publicTypes.includes(name) &&
+      !contractTypes.includes(name);
+
+    return {
+      name,
+      declaration: text.slice(offset),
+      text:
+        internal && text.startsWith("export ", offset)
+          ? text.slice(0, offset) + text.slice(offset + "export ".length)
+          : text,
+    };
+  });
 
   const { edges: dependencies } = await references(
     statements.map(({ text }) => text).join("\n")
@@ -247,12 +262,14 @@ async function extract(file: ts.SourceFile) {
     includeDependencies(used);
 
     return statements
+      .values()
       .filter(({ name }) => used.has(name))
       .map(({ name, declaration }) =>
         caseTypes.includes(name)
           ? declaration
           : declaration.replace(/^export /u, "")
       )
+      .toArray()
       .join("\n");
   }
 
@@ -305,31 +322,45 @@ async function extract(file: ts.SourceFile) {
   };
 }
 
-async function readRuntime() {
-  const lease = await compilerApi
-    .active()
-    .api.createSourceFile("runtime.ts", source);
+type Validation = "none" | "zod";
+
+async function readRuntime(mode: Validation) {
+  const { api } = compilerApi.active();
+  const lease = await api.createSourceFile("runtime.ts", source.shared);
 
   try {
-    return await extract(lease.sourceFile);
+    if (mode === "zod") {
+      return await extract(lease.sourceFile);
+    }
+
+    const decoding = await api.createSourceFile("decoding.ts", source.decoding);
+
+    try {
+      return await extract(lease.sourceFile, decoding.sourceFile);
+    } finally {
+      await decoding.dispose();
+    }
   } finally {
     await lease.dispose();
   }
 }
 
-let cached: ReturnType<typeof readRuntime> | null = null;
+const cache = new Map<Validation, ReturnType<typeof readRuntime>>();
 
-export async function loadRuntime() {
+export async function loadRuntime(mode: Validation = "none") {
+  const cached = cache.get(mode);
+
   if (cached) {
     return await cached;
   }
 
-  cached = readRuntime();
+  const runtime = readRuntime(mode);
+  cache.set(mode, runtime);
 
   try {
-    return await cached;
+    return await runtime;
   } catch (error) {
-    cached = null;
+    cache.delete(mode);
     throw error;
   }
 }

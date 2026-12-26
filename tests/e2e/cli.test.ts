@@ -4,8 +4,9 @@ import { json } from "node:stream/consumers";
 
 import { describe, expect, it } from "vitest";
 
+import * as Sta from "../../src/index.ts";
 import { listen } from "../http.ts";
-import { petApi, pets } from "../support.ts";
+import { petApi, success } from "../support.ts";
 import {
   temporaryClientDirectory,
   temporaryConfigDirectory,
@@ -46,9 +47,11 @@ describe("Command line", () => {
       "sdk"
     );
 
-    const written = await pets({
-      source: { kind: "document", value: petApi, baseUri: server.href },
-    });
+    const written = success(
+      await Sta.generate({
+        source: { kind: "document", value: petApi, baseUri: server.href },
+      })
+    );
 
     expect(result).toStrictEqual({
       stdout: written.files.map(({ path }) => `+ ${path}\n`).join(""),

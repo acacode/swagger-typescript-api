@@ -25,7 +25,6 @@ Replace `openapi.yaml` with your JSON or YAML file. The generator supports Swagg
 
 ```sh
 npm install --save-dev swagger-typescript-api
-npm install zod@^4.6.7
 npx sta generate -p ./openapi.yaml
 ```
 
@@ -44,6 +43,8 @@ if (reply.match === "200" && reply.body.kind === "decoded") {
 
 HTTP errors also return a result. Check `reply.match` and `reply.body.kind` before reading the data.
 
+The default Fetch client decodes responses without checking them against the schema. It needs no Zod dependency. To enable [runtime validation](docs/cli.mdx#validate-a-model), install `zod@^4.6.7` in the app and regenerate with `--validation zod`.
+
 ## CLI and configuration
 
 For [typed multipart responses](docs/responses.mdx#read-multipart-responses), also install `@remix-run/multipart-parser` in the client project.
@@ -58,6 +59,7 @@ To reuse settings, export `defineConfig({ ... })` as the default in [`swagger-ty
 | --- | --- |
 | `-p`, `--path` | Read a local file or an HTTP(S) URL. Omit if the config supplies a source. |
 | `-o`, `--output` | Write to this directory. Defaults to `./generated`. |
+| `--validation` | Choose `none` (default) or `zod` for request and response validation. |
 | `--no-client` | Generate standalone contracts without a Fetch runtime or validators. |
 | `--enum-style` | Choose `const` (default), `enum`, `const-enum` or `union`. |
 | `--references` | Choose `same-source` (default), `document`, or `allow-list`. |

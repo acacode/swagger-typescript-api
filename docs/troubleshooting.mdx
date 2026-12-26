@@ -48,6 +48,7 @@ Read standard error for the diagnostic code. In library code, check `result.diag
 | `SCHEMA_APPROXIMATION` | Check the named constraint and the warning text. The generated TypeScript type can be broader than the values the client accepts. Use the generated validator to check [object keys](/cli#validate-object-keys) and [array items](/cli#validate-array-items) at runtime. |
 | `SCHEMA_NEVER` | Check that `enum` or `const` matches the declared type. For an array of allowed strings, put the string enum under `items`. The generated type is `never`. |
 | `PLUGIN_NAME` | Choose a valid identifier for the proposed role. For example, `string` can name a method but cannot name a type alias. |
+| `PLUGIN_VALIDATION` | Return `"zod"`, `"none"` or `undefined` from `selectValidation`. |
 | `PLUGIN_SCHEMA` | Use a supported [standalone type](/plugins#override-contract-types) or a valid type import in `mapSchema`. |
 | `PLUGIN_SCALAR` | Check the [scalar mapping](/plugins#override-contract-types). With the Fetch client, use the default type, `unknown` or a compatible imported type. |
 | `PLUGIN_ENUM_STYLE` | Return a supported [enum style](/cli#use-enum-values) or `undefined` from `selectEnumStyle`. |
@@ -87,7 +88,7 @@ The compiler follows named unions when estimating the number of combinations. If
 
 ## Validation reaches a limit
 
-Look for a Zod issue beginning with `Validation exceeds`. The client allows 512 weighted steps along a nested path and one million uses of a cached result in one validation. A separate budget counts up to one million calls to generated validators and steps in selected traversals. An inline Zod validator can check many array items in one call. A shallow document can reach a limit if many branches follow the same references.
+With [Zod validation](/cli#validate-a-model) enabled, look for a Zod issue beginning with `Validation exceeds`. The client allows 512 weighted steps along a nested path and one million uses of a cached result in one validation. A separate budget counts up to one million calls to generated validators and steps in selected traversals. An inline Zod validator can check many array items in one call. A shallow document can reach a limit if many branches follow the same references.
 
 Public schemas can inspect up to two million own enumerable fields per parse, including array elements. A shared object's fields count once within the same input. The nesting limit applies to every path to that object, including its descendants. A synchronous parse inside a getter shares the outer limits.
 

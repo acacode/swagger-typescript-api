@@ -109,7 +109,14 @@ async function generate(check?: Check) {
       "junction"
     );
     await writeFile(join(directory, "api.json"), JSON.stringify(api));
-    await runCli(directory, "generate", "-p", "api.json");
+    await runCli(
+      directory,
+      "generate",
+      "-p",
+      "api.json",
+      "--validation",
+      "zod"
+    );
     await check?.(join(directory, "generated"));
     const url = pathToFileURL(join(directory, "generated/index.ts")).href;
 

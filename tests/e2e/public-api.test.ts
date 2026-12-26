@@ -127,7 +127,7 @@ describe("generated public API", () => {
     const path = `tests/fixtures/schemas/${fixture}`;
 
     const result = success(
-      await Sta.generate({ source: { kind: "file", path } })
+      await Sta.generate({ validation: "zod", source: { kind: "file", path } })
     );
 
     const { client, runtime } = await withCompiler(

@@ -51,6 +51,7 @@ const sourceSchema = z
 
 const pluginMetadata = z.object({
   name: nonBlank,
+  selectValidation: z.function().optional(),
   transformOperation: z.function().optional(),
   mapSchema: z.function().optional(),
   mapScalar: z.function().optional(),
@@ -97,6 +98,9 @@ const generation = z.strictObject(
 
       return value;
     }, sourceSchema),
+    validation: z
+      .enum(["none", "zod"], "Expected validation to be none or zod")
+      .exactOptional(),
     client: z.boolean("Expected a boolean for client").default(true),
     enumStyle: z
       .enum(
