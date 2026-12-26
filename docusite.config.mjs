@@ -7,6 +7,7 @@ export default defineConfig({
   docsDir: "pages",
   base: "/swagger-typescript-api/",
   title: site.name,
+  logos: { main: "/public/logo.png", favicon: "/public/favicon.png" },
   description: site.description,
   search: "local",
   changelog:
