@@ -3,6 +3,8 @@ info:
   title: Pets
   version: "1"
 components:
+  securitySchemes:
+    bearerAuth: { type: http, scheme: bearer }
   schemas:
     Pet:
       type: object
@@ -29,3 +31,41 @@ paths:
                 $ref: "#/components/schemas/Pet"
         "404":
           description: Pet not found
+  /pets:
+    get:
+      tags: [pets]
+      operationId: listPets
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Pets
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Pet"
+    post:
+      tags: [pets]
+      operationId: createPet
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Pet"

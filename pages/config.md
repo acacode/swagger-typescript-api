@@ -23,6 +23,17 @@ npx sta generate
 
 With `clean: true`, the generator removes obsolete files it created if you haven't edited them. Keep `.sta-manifest.json` in the output folder so it can track those files.
 
+## Add a project command
+
+Run these commands once from the folder containing `package.json`. The first saves a script and the second runs it with the locally installed generator.
+
+```sh
+npm pkg set scripts.api="sta generate"
+npm run api
+```
+
+When the API changes, update `pets.yaml` and run `npm run api` again. Review the diff and run your project’s type check to find calls that need updating. For example, renaming `getPet` to `findPet` changes the method your app must call.
+
 ## Common changes
 
 | Goal | Setting |
