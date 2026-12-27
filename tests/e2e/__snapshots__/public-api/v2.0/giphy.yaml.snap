@@ -1,3 +1,4 @@
+// Fetch (default and zod)
 // contracts.ts
 import type { HttpCase, Decoded, StyledParameter } from "./runtime.ts";
 
@@ -831,9 +832,11 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.GetGifsByIdResult> => GET /gifs
     operationId: "getGifsById"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "ids", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "ids", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "ids", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }
@@ -847,10 +850,13 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.RandomGifResult> => GET /gifs/random
     operationId: "randomGif"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "tag", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "tag", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "tag", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }
@@ -864,13 +870,19 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.SearchGifsResult> => GET /gifs/search
     operationId: "searchGifs"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "q", in: "query", required: true, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "lang", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "q", in: "query", required: true, style: "form", explode: true }
+[default]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "lang", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "q", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "lang", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }
@@ -884,9 +896,11 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.TranslateGifResult> => GET /gifs/translate
     operationId: "translateGif"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "s", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "s", in: "query", required: true, style: "form", explode: true }
+[zod]     parameters: { name: "s", in: "query", required: true, style: "form", explode: true, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }
@@ -900,11 +914,15 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.TrendingGifsResult> => GET /gifs/trending
     operationId: "trendingGifs"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }
@@ -918,9 +936,11 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.GetGifByIdResult> => GET /gifs/{gifId}
     operationId: "getGifById"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "gifId", in: "path", required: true, style: "simple", explode: false, validator: <validator> }
+[default]     parameters: { name: "gifId", in: "path", required: true, style: "simple", explode: false }
+[zod]     parameters: { name: "gifId", in: "path", required: true, style: "simple", explode: false, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }
@@ -930,15 +950,15 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
 // index.ts
 export * from "./contracts.ts";
 
-export {
-  GifSchema,
-  ImageSchema,
-  MetaSchema,
-  PaginationSchema,
-  UserSchema,
-  GifTypeEnumSchema,
-} from "./runtime.ts";
-
+[zod] export {
+[zod]   GifSchema,
+[zod]   ImageSchema,
+[zod]   MetaSchema,
+[zod]   PaginationSchema,
+[zod]   UserSchema,
+[zod]   GifTypeEnumSchema,
+[zod] } from "./runtime.ts";
+[zod]
 import type { ClientOptions } from "./runtime.ts";
 export type {
   SecurityRequirement,
@@ -974,10 +994,13 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.RandomStickerResult> => GET /stickers/random
     operationId: "randomSticker"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "tag", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "tag", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "tag", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }
@@ -991,13 +1014,19 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.SearchStickersResult> => GET /stickers/search
     operationId: "searchStickers"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "q", in: "query", required: true, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "lang", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "q", in: "query", required: true, style: "form", explode: true }
+[default]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "lang", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "q", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "lang", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }
@@ -1011,9 +1040,11 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.TranslateStickerResult> => GET /stickers/translate
     operationId: "translateSticker"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "s", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "s", in: "query", required: true, style: "form", explode: true }
+[zod]     parameters: { name: "s", in: "query", required: true, style: "form", explode: true, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }
@@ -1027,11 +1058,15 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.TrendingStickersResult> => GET /stickers/trending
     operationId: "trendingStickers"
     server: "https://api.giphy.com/v1"
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "rating", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: { api_key: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "400", media: [] }
     responses: { status: "403", media: [] }
     responses: { status: "404", media: [] }

@@ -1,3 +1,4 @@
+// Fetch (default and zod)
 // contracts.ts
 import type { HttpCase, Decoded, StyledParameter } from "./runtime.ts";
 
@@ -83,8 +84,8 @@ export type ShowPetByIdResult =
 // index.ts
 export * from "./contracts.ts";
 
-export { Error1Schema, PetSchema, PetsSchema } from "./runtime.ts";
-
+[zod] export { Error1Schema, PetSchema, PetsSchema } from "./runtime.ts";
+[zod]
 import type { ClientOptions } from "./runtime.ts";
 export type {
   SecurityRequirement,
@@ -117,10 +118,13 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.ListPetsResult> => GET /pets
     operationId: "listPets"
     server: "http://petstore.swagger.io/v1"
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: []
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+[default]     responses: { status: "200", media: [{ type: "application/json", validator: <decoder> }] }
+[default]     responses: { status: "default", media: [{ type: "application/json" }] },
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** Create a pet
    * @request POST:/pets */
   createPets: (
@@ -132,7 +136,8 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     parameters: []
     security: []
     responses: { status: "201", media: [] }
-    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+[default]     responses: { status: "default", media: [{ type: "application/json" }] },
+[zod]     responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** Info for a specific pet
    * @request GET:/pets/{petId} */
   showPetById: (
@@ -141,8 +146,11 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.ShowPetByIdResult> => GET /pets/{petId}
     operationId: "showPetById"
     server: "http://petstore.swagger.io/v1"
-    parameters: { name: "petId", in: "path", required: true, style: "simple", explode: false, validator: <validator> }
+[default]     parameters: { name: "petId", in: "path", required: true, style: "simple", explode: false }
+[zod]     parameters: { name: "petId", in: "path", required: true, style: "simple", explode: false, validator: <validator> }
     security: []
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+[default]     responses: { status: "200", media: [{ type: "application/json", validator: <decoder> }] }
+[default]     responses: { status: "default", media: [{ type: "application/json" }] },
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
 });

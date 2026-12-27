@@ -1,3 +1,4 @@
+// Fetch (default and zod)
 // contracts.ts
 import type { HttpCase, Decoded, TextValue, StyledParameter } from "./runtime.ts";
 
@@ -135,7 +136,8 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     parameters: []
     security: { defaultApiKey: [] }
     security: { app2AppOauth: ["board:read"] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
+[default]     responses: { status: "200", media: [{ type: "application/json" }] },
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
   /** Get a single board square
    * Retrieves the requested square.
    * @request GET:/board/{row}/{column} */
@@ -144,12 +146,16 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     call?: runtime.CallOptions,
   ): Promise<Contracts.GetSquareResult> => GET /board/{row}/{column}
     operationId: "get-square"
-    parameters: { name: "row", in: "path", required: true, validator: <validator> }
-    parameters: { name: "column", in: "path", required: true, validator: <validator> }
+[default]     parameters: { name: "row", in: "path", required: true }
+[default]     parameters: { name: "column", in: "path", required: true }
+[zod]     parameters: { name: "row", in: "path", required: true, validator: <validator> }
+[zod]     parameters: { name: "column", in: "path", required: true, validator: <validator> }
     security: { bearerHttpAuthentication: [] }
     security: { user2AppOauth: ["board:read"] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "400", media: [{ type: "text/html", validator: <validator> }] },
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[default]     responses: { status: "400", media: [{ type: "text/html" }] },
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "400", media: [{ type: "text/html", validator: <validator> }] },
   /** Set a single board square
    * Places a mark on the board and retrieves the whole board and the winner (if any).
    * @request PUT:/board/{row}/{column} */
@@ -158,29 +164,35 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     call?: runtime.CallOptions,
   ): Promise<Contracts.PutSquareResult> => PUT /board/{row}/{column}
     operationId: "put-square"
-    parameters: { name: "row", in: "path", required: true, validator: <validator> }
-    parameters: { name: "column", in: "path", required: true, validator: <validator> }
-    parameters: { name: "progressUrl", in: "header", required: false, validator: <validator> }
+[default]     parameters: { name: "row", in: "path", required: true }
+[default]     parameters: { name: "column", in: "path", required: true }
+[default]     parameters: { name: "progressUrl", in: "header", required: false }
+[zod]     parameters: { name: "row", in: "path", required: true, validator: <validator> }
+[zod]     parameters: { name: "column", in: "path", required: true, validator: <validator> }
+[zod]     parameters: { name: "progressUrl", in: "header", required: false, validator: <validator> }
     security: { bearerHttpAuthentication: [] }
     security: { user2AppOauth: ["board:write"] }
-    body: { required: true, media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[default]     body: { required: true, media: [{ type: "application/json" }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[zod]     body: { required: true, media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
     responses: { status: "202", media: [] }
-    responses: { status: "400", media: [{ type: "text/html", validator: <validator> }] },
+[default]     responses: { status: "400", media: [{ type: "text/html" }] },
+[zod]     responses: { status: "400", media: [{ type: "text/html", validator: <validator> }] },
 });
 
 // index.ts
 export * from "./contracts.ts";
 
-export {
-  BoardSchema,
-  CoordinateSchema,
-  ErrorMessageSchema,
-  MarkSchema,
-  StatusSchema,
-  WinnerSchema,
-} from "./runtime.ts";
-
+[zod] export {
+[zod]   BoardSchema,
+[zod]   CoordinateSchema,
+[zod]   ErrorMessageSchema,
+[zod]   MarkSchema,
+[zod]   StatusSchema,
+[zod]   WinnerSchema,
+[zod] } from "./runtime.ts";
+[zod]
 import type { ClientOptions } from "./runtime.ts";
 export type {
   SecurityRequirement,

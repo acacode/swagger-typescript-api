@@ -1,3 +1,4 @@
+// Fetch (default and zod)
 // contracts.ts
 import type { HttpCase, Decoded, StyledParameter } from "./runtime.ts";
 
@@ -229,13 +230,19 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.GetEstimatesPriceResult> => GET /estimates/price
     operationId: "getEstimatesPrice"
     server: "https://api.uber.com/v1"
-    parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "end_latitude", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "end_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true }
+[default]     parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true }
+[default]     parameters: { name: "end_latitude", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "end_longitude", in: "query", required: true, style: "form", explode: true }
+[zod]     parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "end_latitude", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "end_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
     security: []
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[default]     responses: { status: "default", media: [{ type: "application/json" }] },
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** Time Estimates
    * The Time Estimates endpoint returns ETAs for all products offered at a given location, with the responses expressed as integers in seconds. We recommend that this endpoint be called every minute to provide the most accurate, up-to-date ETAs.
    * @request GET:/estimates/time */
@@ -245,28 +252,34 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.GetEstimatesTimeResult> => GET /estimates/time
     operationId: "getEstimatesTime"
     server: "https://api.uber.com/v1"
-    parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "customer_uuid", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "product_id", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true }
+[default]     parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true }
+[default]     parameters: { name: "customer_uuid", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "product_id", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "start_latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "start_longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "customer_uuid", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "product_id", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: []
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[default]     responses: { status: "default", media: [{ type: "application/json" }] },
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
 });
 
 // index.ts
 export * from "./contracts.ts";
 
-export {
-  ActivitiesSchema,
-  ActivitySchema,
-  Error1Schema,
-  PriceEstimateSchema,
-  ProductSchema,
-  ProductListSchema,
-  ProfileSchema,
-} from "./runtime.ts";
-
+[zod] export {
+[zod]   ActivitiesSchema,
+[zod]   ActivitySchema,
+[zod]   Error1Schema,
+[zod]   PriceEstimateSchema,
+[zod]   ProductSchema,
+[zod]   ProductListSchema,
+[zod]   ProfileSchema,
+[zod] } from "./runtime.ts";
+[zod]
 import type { ClientOptions } from "./runtime.ts";
 export type {
   SecurityRequirement,
@@ -304,11 +317,15 @@ export const createGroup1 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.GetProductsResult> => GET /products
     operationId: "getProducts"
     server: "https://api.uber.com/v1"
-    parameters: { name: "latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "latitude", in: "query", required: true, style: "form", explode: true }
+[default]     parameters: { name: "longitude", in: "query", required: true, style: "form", explode: true }
+[zod]     parameters: { name: "latitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "longitude", in: "query", required: true, style: "form", explode: true, validator: <validator> }
     security: { apikey: [] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[default]     responses: { status: "default", media: [{ type: "application/json" }] },
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
 });
 
 // user.ts
@@ -324,11 +341,15 @@ export const createGroup2 = (config: runtime.ClientOptions) => ({
   ): Promise<Contracts.GetHistoryResult> => GET /history
     operationId: "getHistory"
     server: "https://api.uber.com/v1"
-    parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
-    parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[default]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true }
+[default]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true }
+[zod]     parameters: { name: "offset", in: "query", required: false, style: "form", explode: true, validator: <validator> }
+[zod]     parameters: { name: "limit", in: "query", required: false, style: "form", explode: true, validator: <validator> }
     security: []
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[default]     responses: { status: "default", media: [{ type: "application/json" }] },
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** User Profile
    * The User Profile endpoint returns information about the Uber user that has authorized with the application.
    * @request GET:/me */
@@ -340,6 +361,8 @@ export const createGroup2 = (config: runtime.ClientOptions) => ({
     server: "https://api.uber.com/v1"
     parameters: []
     security: []
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
+[default]     responses: { status: "200", media: [{ type: "application/json" }] }
+[default]     responses: { status: "default", media: [{ type: "application/json" }] },
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
 });

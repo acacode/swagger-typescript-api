@@ -1,3 +1,5 @@
+import { diff } from "node:util";
+
 import * as ts from "typescript/ast";
 import { assert, describe, expect, it } from "vitest";
 
@@ -40,6 +42,10 @@ function compact(value: ts.Expression): string {
   }
 
   const text = value.getText();
+
+  if (/^runtime\.decode\d+$/u.test(text)) {
+    return "<decoder>";
+  }
 
   return /^runtime\.v\d+$/u.test(text) ? "<validator>" : text;
 }
@@ -122,6 +128,33 @@ async function publicApi({ files }: Sta.Success) {
   };
 }
 
+// Only flag lines that are specific to one mode. A shared type or signature
+// stays visible once, next to any differences in its operation descriptor.
+function fetchSnapshot(standard: string, checked: string) {
+  const header = "// Fetch (default and zod)\n";
+
+  if (standard === checked) {
+    return header + standard;
+  }
+
+  const lines = diff(standard.split("\n"), checked.split("\n"));
+
+  return (
+    header +
+    lines
+      .map(([change, line]) => {
+        if (change === 0) {
+          return line;
+        }
+
+        const mode = change === 1 ? "default" : "zod";
+
+        return `[${mode}] ${line}`.trimEnd();
+      })
+      .join("\n")
+  );
+}
+
 describe("generated public API", () => {
   it.each(fixtures)("%s", async (fixture) => {
     const path = `tests/fixtures/schemas/${fixture}`;
@@ -142,7 +175,10 @@ describe("generated public API", () => {
       const standard = await publicApi(plain);
       expect(standard.runtime).toBe(checked.runtime);
 
-      return checked;
+      return {
+        client: fetchSnapshot(standard.client, checked.client),
+        runtime: checked.runtime,
+      };
     });
 
     const directory = "./__snapshots__/public-api";

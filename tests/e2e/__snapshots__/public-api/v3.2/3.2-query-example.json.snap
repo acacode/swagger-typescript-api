@@ -1,3 +1,4 @@
+// Fetch (default and zod)
 // contracts.ts
 import type { HttpCase, Decoded } from "./runtime.ts";
 
@@ -88,15 +89,17 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
     operationId: "searchFlights"
     parameters: []
     security: []
-    body: { required: true, media: [{ type: "application/json", validator: <validator> }] }
-    responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
+[default]     body: { required: true, media: [{ type: "application/json" }] }
+[default]     responses: { status: "200", media: [{ type: "application/json" }] },
+[zod]     body: { required: true, media: [{ type: "application/json", validator: <validator> }] }
+[zod]     responses: { status: "200", media: [{ type: "application/json", validator: <validator> }] },
 });
 
 // index.ts
 export * from "./contracts.ts";
 
-export { SearchFlightsBodyCabinClassEnumSchema } from "./runtime.ts";
-
+[zod] export { SearchFlightsBodyCabinClassEnumSchema } from "./runtime.ts";
+[zod]
 import type { ClientOptions } from "./runtime.ts";
 export type {
   SecurityRequirement,
