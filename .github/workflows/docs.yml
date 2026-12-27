@@ -1,10 +1,7 @@
 name: Deploy docs to Pages
 
 on:
-  workflow_run:
-    workflows: ["Version or Publish"]
-    branches: [main]
-    types: [completed]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -16,12 +13,11 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:

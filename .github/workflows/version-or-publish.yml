@@ -34,3 +34,11 @@ jobs:
           push-with-git-cli: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
+
+  docs:
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/docs.yml
