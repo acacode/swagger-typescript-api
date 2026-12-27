@@ -130,6 +130,7 @@ function rangeSource(openapi: string) {
       "application/*": { schema: { type: "integer", format: "int64" } },
       "application/json": { schema: { type: "boolean" } },
     }),
+    207: rangeReply({ "*/*": { schema: binary } }),
   };
 
   return doc({
@@ -155,6 +156,7 @@ describe.each(fetchModes)("response media ranges (%s)", (mode) => {
       type Documents = Assert<Equal<Data<"201">, string | Blob>>;
       type Any = Assert<Equal<Data<"202">, string | Blob | FormData>>;
       type Text = Assert<Equal<Data<"203">, string>>;
+      type BinaryOnly = Assert<Equal<Data<"207">, Blob>>;
       export async function read(response: Response) {
         const {reports} = api.createClient({baseUrl: "https://example.test", fetch: async () => response});
         return (await reports.download()).body;
@@ -227,6 +229,10 @@ describe.each(fetchModes)("response media ranges (%s)", (mode) => {
       expect(reply).toMatchObject({ kind: "decoded", contentType: "*/*" });
       const data = reply.kind === "decoded" && reply.data;
       expect(data instanceof FormData && data.get("name")).toBe("Ada");
+
+      const file = await read(new Response(form, { status: 207 }));
+      const blob = file.kind === "decoded" ? file.data : undefined;
+      expect(blob).toBeInstanceOf(Blob);
     }
   );
 });

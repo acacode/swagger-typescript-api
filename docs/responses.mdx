@@ -59,7 +59,7 @@ When the client reads a response as text, it preserves the original string if th
 
 When multiple media types are declared, the client checks the exact media type first, then a subtype wildcard such as `image/*`, then `*/*`. The matched key is available as `body.contentType` on a decoded body. Use `reply.headers.get("content-type")` to see the original header.
 
-For a string schema on `image/*`, narrow `body.data` with `instanceof Blob`. A PNG produces a `Blob` and ordinary SVG produces a string. A range such as `application/*` can also match JSON. Zod checks the representation selected by the actual media type. If `*/*` matches `multipart/form-data`, Fetch returns native `FormData`. Declare `multipart/form-data` explicitly to decode named fields.
+For a string schema on `image/*`, narrow `body.data` with `instanceof Blob`. A PNG produces a `Blob` and ordinary SVG produces a string. A range such as `application/*` can also match JSON. Zod checks the representation selected by the actual media type. For a string schema on `*/*`, a `multipart/form-data` response gives native `FormData`. An explicit `format: binary` on that wildcard selects `Blob` for the entire body. Declare `multipart/form-data` explicitly to decode named fields.
 
 Within each match, the client prefers the declaration with the most matching parameters. For example, a response with `application/json; v=2; charset=utf-8` matches `application/json;v=2` before `application/json`. It cannot match `application/json;v=1`. JSON responses can omit a declared `charset=utf-8`.
 
