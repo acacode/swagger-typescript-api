@@ -149,6 +149,29 @@ describe("Enum style", () => {
           schemas: {
             A: { enum: ["left", "both"] },
             B: { enum: ["right", "both"] },
+            Pair: {
+              allOf: [
+                { $ref: "#/components/schemas/Left" },
+                { $ref: "#/components/schemas/Right" },
+              ],
+            },
+            Choice: {
+              allOf: [
+                {
+                  type: "object",
+                  required: ["value"],
+                  properties: {
+                    value: {
+                      anyOf: [
+                        { $ref: "#/components/schemas/A" },
+                        { $ref: "#/components/schemas/B" },
+                      ],
+                    },
+                  },
+                },
+                { type: "object", properties: { extra: { type: "number" } } },
+              ],
+            },
             Left: {
               allOf: [
                 {
@@ -186,6 +209,11 @@ describe("Enum style", () => {
     await compileConsumer(
       result,
       `
+      type Different = Assert<Equal<Equal<api.A, api.B>, false>>;
+      type Shared = Assert<Equal<Equal<api.A.Both, api.B.Both>, false>>;
+      type PairA = Assert<Equal<api.Pair["a"], api.A>>;
+      type PairB = Assert<Equal<api.Pair["b"], api.B>>;
+      type Choice = Assert<Equal<api.Choice["value"], api.A | api.B>>;
       type Left = Assert<Equal<api.Left["a"], api.A>>;
       type Right = Assert<Equal<api.Right["b"], api.B>>;
     `

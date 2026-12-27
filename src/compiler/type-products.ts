@@ -7,6 +7,45 @@ import type { Enumeration } from "./types.ts";
 
 const limit = 65_536;
 
+interface EnumUse {
+  name: string;
+  ref: ts.TypeReferenceNode;
+}
+
+// Index equal property names or enum values by their intersection factor.
+// Choices within one union belong to the same factor and never meet.
+function matchFactors<T>(match: (left: T, right: T) => void) {
+  const groups = new Map<string | number, Map<ts.TypeNode, Set<T>>>();
+
+  return (key: string | number, factor: ts.TypeNode, value: T) => {
+    const group = groups.get(key) ?? new Map<ts.TypeNode, Set<T>>();
+
+    for (const [other, entries] of group) {
+      if (other !== factor) {
+        for (const entry of entries) {
+          match(entry, value);
+        }
+      }
+    }
+
+    const entries = group.get(factor) ?? new Set<T>();
+    group.set(factor, entries.add(value));
+    groups.set(key, group);
+  };
+}
+
+function* properties(node: ts.TypeLiteralNode) {
+  for (const field of node.members) {
+    if (
+      ts.isPropertySignatureDeclaration(field) &&
+      field.type &&
+      (ts.isIdentifier(field.name) || ts.isStringLiteral(field.name))
+    ) {
+      yield { name: field.name.text, type: field.type };
+    }
+  }
+}
+
 // Measure the emitted projection, after container narrowing. Named unions
 // distribute too, so register every declaration before following references.
 export function typeProducts() {
@@ -160,89 +199,38 @@ export function typeProducts() {
     }
   }
 
-  function overlappingEnums(names: Iterable<string>) {
-    const previous = new Map<string | number, string>();
-    const overlapping = new Set<string>();
+  // Follow aliases at this level. A property starts a new intersection
+  // only if it also occurs in another factor.
+  function* alternatives(factor: ts.TypeNode) {
+    const pending = new Set([factor]);
 
-    for (const name of names) {
-      for (const { value } of nativeEnums.get(name)?.members ?? []) {
-        const first = previous.get(value);
-
-        if (first !== undefined && first !== name) {
-          overlapping.add(first);
-          overlapping.add(name);
+    for (const node of pending) {
+      if (ts.isParenthesizedTypeNode(node)) {
+        pending.add(node.type);
+      } else if (ts.isIntersectionTypeNode(node) || ts.isUnionTypeNode(node)) {
+        for (const part of node.types) {
+          pending.add(part);
         }
-
-        previous.set(value, name);
-      }
-    }
-
-    return overlapping;
-  }
-
-  // Walk each alias once. Join connected intersections by moving only the
-  // smaller group, so recursive and shared models do not restart the walk.
-  function intersectionGroups() {
-    const owners = new Map<ts.Node, Set<ts.Node>>();
-
-    function merge(a: Set<ts.Node>, b: Set<ts.Node>) {
-      if (a === b) {
-        return a;
-      }
-
-      const [small, large] = a.size < b.size ? [a, b] : [b, a];
-
-      for (const node of small) {
-        large.add(node);
-        owners.set(node, large);
-      }
-
-      return large;
-    }
-
-    for (const type of widths.keys()) {
-      if (
-        !ts.isIntersectionTypeNode(type) ||
-        owners.has(type) ||
-        type.types.filter((part) => part.kind !== ts.SyntaxKind.ObjectKeyword)
-          .length < 2
+      } else if (
+        ts.isTypeReferenceNode(node) &&
+        ts.isIdentifier(node.typeName)
       ) {
-        continue;
-      }
+        const name = node.typeName.text;
+        const alias = aliases.get(name);
 
-      const pending = new Set<ts.Node>([type]);
-      let group = new Set<ts.Node>();
-
-      for (const node of pending) {
-        const previous = owners.get(node);
-
-        if (previous) {
-          group = merge(previous, group);
-          continue;
+        if (nativeEnums.has(name)) {
+          yield { name, ref: node };
+        } else if (alias) {
+          pending.add(alias.type);
         }
-
-        owners.set(node, group);
-        group.add(node);
-
-        if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
-          const alias = aliases.get(node.typeName.text);
-
-          if (alias && !nativeEnums.has(node.typeName.text)) {
-            pending.add(alias.type);
-          }
-        }
-
-        node.forEachChild((child) => {
-          pending.add(child);
-        });
+      } else if (ts.isTypeLiteralNode(node)) {
+        yield* properties(node);
       }
     }
-
-    return new Set(owners.values());
   }
 
   // Distinct TS enums can intersect to never, even when their values overlap.
-  // Restrict structural aliases to references in the same connected group.
+  // Only compare references at the same position in different factors.
   function structuralEnums(
     names: Map<ts.Node, string>,
     updates: Map<ts.Node, ts.Node>,
@@ -252,31 +240,53 @@ export function typeProducts() {
       return;
     }
 
-    for (const group of intersectionGroups()) {
-      const refs = new Map<string, ts.TypeReferenceNode[]>();
+    const pending: (readonly ts.TypeNode[])[] = [];
+    const seen = new Map<ts.TypeNode, Set<ts.TypeNode>>();
 
-      for (const node of group) {
-        if (
-          ts.isTypeReferenceNode(node) &&
-          ts.isIdentifier(node.typeName) &&
-          nativeEnums.has(node.typeName.text)
-        ) {
-          const name = node.typeName.text;
-          const uses = refs.get(name) ?? [];
-          uses.push(node);
-          refs.set(name, uses);
-        }
+    for (const type of widths.keys()) {
+      if (ts.isIntersectionTypeNode(type)) {
+        pending.push(type.types);
       }
+    }
 
-      for (const name of overlappingEnums(refs.keys())) {
-        const alias = aliases.get(name);
+    function compare(left: ts.TypeNode, right: ts.TypeNode) {
+      const previous = seen.get(left) ?? new Set<ts.TypeNode>();
 
-        if (alias) {
-          const id = names.get(alias.type) ?? unique(`${name}Value`);
-          names.set(alias.type, id);
+      if (left !== right && !previous.has(right)) {
+        seen.set(left, previous.add(right));
+        pending.push([left, right]);
+      }
+    }
 
-          for (const ref of refs.get(name) ?? []) {
-            updates.set(ref, factory.createTypeReferenceNode(id));
+    function replace({ name, ref }: EnumUse) {
+      const alias = aliases.get(name);
+
+      if (alias && !updates.has(ref)) {
+        const id = names.get(alias.type) ?? unique(`${name}Value`);
+        names.set(alias.type, id);
+        updates.set(ref, factory.createTypeReferenceNode(id));
+      }
+    }
+
+    for (const parts of pending) {
+      const field = matchFactors<ts.TypeNode>(compare);
+
+      const member = matchFactors<EnumUse>((left, right) => {
+        if (left.name !== right.name) {
+          replace(left);
+          replace(right);
+        }
+      });
+
+      for (const part of parts) {
+        for (const entry of alternatives(part)) {
+          if ("type" in entry) {
+            field(entry.name, part, entry.type);
+          } else {
+            for (const { value } of nativeEnums.get(entry.name)?.members ??
+              []) {
+              member(value, part, entry);
+            }
           }
         }
       }
