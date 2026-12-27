@@ -8,7 +8,7 @@ import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { compileConsumer, writeClient } from "../consumer.ts";
 import { schemaDocument } from "../schema.ts";
-import { pets } from "../support.ts";
+import { doc, pets } from "../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const propertyName = "kind";
@@ -129,6 +129,32 @@ describe.each(["3.0.4", "3.1.2"])(
       );
     });
 
+    it("rejects malformed mappings at the offending source", async () => {
+      const cases = [
+        { mapping: [], suffix: "" },
+        { mapping: { "a/b": 1 }, suffix: "/a~1b" },
+      ];
+
+      for (const { mapping, suffix } of cases) {
+        const source = schemaDocument(openapi, {
+          Pet: { discriminator: { propertyName, mapping } },
+        });
+
+        await expect(Sta.generate({ source })).resolves.toMatchObject({
+          ok: false,
+          diagnostics: [
+            {
+              code: "INPUT_DISCRIMINATOR",
+              severity: "error",
+              source: {
+                pointer: `/components/schemas/Pet/discriminator/mapping${suffix}`,
+              },
+            },
+          ],
+        });
+      }
+    });
+
     it("reports a cyclic discriminator target without following aliases forever", async () => {
       const source = schemaDocument(openapi, {
         Pet: { discriminator: { propertyName, mapping: { cat: "Cat" } } },
@@ -143,6 +169,47 @@ describe.each(["3.0.4", "3.1.2"])(
     });
   }
 );
+
+describe("Swagger 2.0 discriminator mappings", () => {
+  it("declares targets reached only by a mapping without emitting an OpenAPI hint", async () => {
+    const source = doc({
+      swagger: "2.0",
+      info: { title: "Pets", version: "1" },
+      paths: {},
+      definitions: {
+        Pet: {
+          type: "object",
+          discriminator: {
+            propertyName,
+            mapping: {
+              kitten: "#/definitions/Container/properties/cat",
+              inline: { type: "string" },
+            },
+          },
+        },
+        Container: { type: "object", properties: { cat: branch("meow") } },
+        Animal: {
+          type: "object",
+          discriminator: "kind",
+          required: ["kind"],
+          properties: { kind },
+        },
+      },
+    });
+
+    const result = await pets({ source });
+    await expect(petSchema(result)).resolves.not.toHaveProperty(
+      "discriminator"
+    );
+    await compileConsumer(
+      result,
+      `
+      const cat: api.Cat = {meow: true};
+      const animal: api.Animal = {kind: "Cat"};
+    `
+    );
+  });
+});
 
 describe("Discriminator inheritance index", () => {
   it("shares inherited targets along a long chain of annotated aliases", async () => {

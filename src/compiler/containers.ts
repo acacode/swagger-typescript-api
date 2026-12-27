@@ -379,11 +379,13 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
 function omittedKeys(context: TranslationContext) {
   const { schema, projection } = context;
   const names = projection?.omitUndeclaredRequired;
+  const additional = schema["additionalProperties"];
+  const constrained = additional !== undefined && additional !== true;
 
   if (
     !names ||
     schema["propertyNames"] !== undefined ||
-    schema["additionalProperties"] !== undefined ||
+    constrained ||
     schema["unevaluatedProperties"] !== undefined
   ) {
     return null;

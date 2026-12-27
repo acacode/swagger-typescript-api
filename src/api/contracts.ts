@@ -125,12 +125,18 @@ export type SchemaView = Readonly<{
 }>;
 
 /** Selective adjustments to standalone contracts. The original document stays intact. */
-export type SchemaProjection = Readonly<{
-  /** Require literal tags on discriminator alternatives of oneOf and anyOf. */
-  discriminator?: "tagged";
-  /** Omit only named required keys that have no field declaration or constraint. */
-  omitUndeclaredRequired?: readonly string[];
-}>;
+export type SchemaProjection = Readonly<
+  | {
+      /** Require literal tags on discriminator alternatives of oneOf and anyOf. */
+      discriminator: "tagged";
+      omitUndeclaredRequired?: readonly string[];
+    }
+  | {
+      discriminator?: "tagged";
+      /** Omit only named required keys that have no field declaration or constraint. */
+      omitUndeclaredRequired: readonly string[];
+    }
+>;
 
 export type ScalarView = SchemaView &
   Readonly<{

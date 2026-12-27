@@ -2,8 +2,7 @@ import { fields } from "../dialects/positions.ts";
 import { isRecord, isString } from "../input/values.ts";
 import type { Graph, NodeRef, Raw } from "../ir.ts";
 import type { TranslationContext } from "./containers.ts";
-import { sourceName } from "./discriminator.ts";
-import { constraintTarget } from "./limits.ts";
+import { discriminatorTarget, sourceName } from "./discriminator.ts";
 import type { TypeExpr } from "./types.ts";
 import { intersect, literal, union } from "./types.ts";
 
@@ -15,7 +14,11 @@ function tagLookup(graph: Graph, node: NodeRef, mapping: Raw) {
       continue;
     }
 
-    const target = graph.resolve(node, ref, "discriminator");
+    const target = discriminatorTarget(
+      graph,
+      graph.resolve(node, ref, "discriminator")
+    );
+
     const values = explicit.get(target.id) ?? [];
     values.push(literal(tag));
     explicit.set(target.id, values);
@@ -25,10 +28,7 @@ function tagLookup(graph: Graph, node: NodeRef, mapping: Raw) {
     const ref = fields(branch)["$ref"];
     const target = isString(ref) ? graph.resolve(branch, ref) : branch;
 
-    const values =
-      explicit.get(branch.id) ??
-      explicit.get(target.id) ??
-      explicit.get(constraintTarget(graph, target).id);
+    const values = explicit.get(discriminatorTarget(graph, branch).id);
 
     if (values) {
       return union(values);

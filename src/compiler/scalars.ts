@@ -139,16 +139,18 @@ function schemaMapping(
 
     const { discriminator, omitUndeclaredRequired } = parsed.data;
 
-    if (discriminator || omitUndeclaredRequired) {
+    if (discriminator) {
       return {
         projection: {
-          ...(discriminator && { discriminator }),
+          discriminator,
           ...(omitUndeclaredRequired && { omitUndeclaredRequired }),
         },
       };
     }
 
-    return undefined;
+    return omitUndeclaredRequired
+      ? { projection: { omitUndeclaredRequired } }
+      : undefined;
   }
 
   const replacement = projection(mapped, imports, "unknown", false);

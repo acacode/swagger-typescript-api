@@ -87,6 +87,16 @@ function* aliases(graph: Graph, entry: NodeRef) {
   }
 }
 
+export function discriminatorTarget(graph: Graph, entry: NodeRef) {
+  let target = entry;
+
+  for (const alias of aliases(graph, entry)) {
+    target = alias;
+  }
+
+  return target;
+}
+
 export function discriminatorBranches(graph: Graph, node: NodeRef) {
   const branches = new Set<string>();
 
@@ -270,11 +280,32 @@ export function discriminatorHint(
   const source = graph.child(node, "discriminator");
   const { propertyName, mapping, defaultMapping } = fields(source);
 
-  const resolve = (ref: string) => graph.resolve(node, ref, "discriminator");
-
   const defaults = supportsDefaultMapping(graph, node);
 
+  if (mapping !== undefined && !isRecord(mapping)) {
+    invalid(
+      graph.child(source, "mapping"),
+      "Expected a map of discriminator values."
+    );
+  }
+
+  function resolve(entry: NodeRef) {
+    if (!isString(entry.value)) {
+      invalid(entry, "Expected a schema name or URI reference.");
+    }
+
+    return graph.resolve(node, entry.value, "discriminator");
+  }
+
   if (!defaults && (graph.dialect.swagger || !isString(propertyName))) {
+    // Swagger's non-standard object form can mix references with inline
+    // schemas. Only the references introduce named models.
+    for (const [key, value] of Object.entries(mapping ?? {})) {
+      if (!graph.dialect.swagger || isString(value)) {
+        declare(resolve(graph.child(source, "mapping", key)));
+      }
+    }
+
     return undefined;
   }
 
@@ -289,21 +320,10 @@ export function discriminatorHint(
     );
   }
 
-  if (defaults && mapping !== undefined && !isRecord(mapping)) {
-    invalid(
-      graph.child(source, "mapping"),
-      "Expected a map of discriminator values."
-    );
-  }
-
   const { implicit, accepts, message } = candidates(model, node);
 
   function target(entry: NodeRef) {
-    if (!isString(entry.value)) {
-      invalid(entry, "Expected a schema name or URI reference.");
-    }
-
-    const resolved = resolve(entry.value);
+    const resolved = resolve(entry);
 
     if (defaults && !accepts(resolved)) {
       invalid(entry, message);
@@ -317,12 +337,8 @@ export function discriminatorHint(
     mapping: new Map(implicit.map((item) => [sourceName(item), declare(item)])),
   };
 
-  if (isRecord(mapping)) {
-    for (const [key, value] of Object.entries(mapping)) {
-      if (defaults || isString(value)) {
-        hint.mapping.set(key, target(graph.child(source, "mapping", key)));
-      }
-    }
+  for (const key of Object.keys(mapping ?? {})) {
+    hint.mapping.set(key, target(graph.child(source, "mapping", key)));
   }
 
   if (!defaults) {

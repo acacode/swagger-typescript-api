@@ -27,6 +27,19 @@ async function check(program: string) {
 }
 
 describe("Internal compiler contracts", () => {
+  it("requires at least one standalone schema projection option", async () => {
+    const issues = await check(`
+      import type { SchemaProjection } from "./project/src/api/contracts.ts";
+
+      const tag: SchemaProjection = {discriminator: "tagged"};
+      const omit: SchemaProjection = {omitUndeclaredRequired: ["old"]};
+      const both: SchemaProjection = {discriminator: "tagged", omitUndeclaredRequired: []};
+      const /*TS2322*/empty/*end*/: SchemaProjection = {};
+    `);
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("rejects contradictory descriptors even through intermediate types", async () => {
     const issues = await check(`
       import type { ParameterDescriptor, Part, RequestMedia, ResponseContent }

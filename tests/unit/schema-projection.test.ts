@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+
+import { describe, expect, it, vi } from "vitest";
 
 import type { Plugin } from "../../src/index.ts";
-import { consumerDiagnostics } from "../consumer.ts";
+import type { Raw } from "../../src/ir.ts";
+import type { DecodedBody, HttpCase } from "../../src/runtime/types.ts";
+import { compileConsumer, consumerDiagnostics } from "../consumer.ts";
 import { doc, pets } from "../support.ts";
 import { javascript } from "./javascript.ts";
 
@@ -33,9 +37,19 @@ function source(openapi: string) {
     },
   };
 
+  const content = { "application/json": { schema: ref("Text") } };
+
   return doc({
     openapi,
-    paths: {},
+    paths: {
+      "/texts": {
+        post: {
+          operationId: "submit",
+          requestBody: { required: true, content },
+          responses: { 200: { description: "Submitted", content } },
+        },
+      },
+    },
     components: {
       schemas: {
         Text: {
@@ -60,6 +74,12 @@ function source(openapi: string) {
               properties: { version: { type: "integer" } },
             },
           ],
+        },
+        Open: {
+          type: "object",
+          required: ["extra", "id"],
+          properties: { id: { type: "number" } },
+          additionalProperties: true,
         },
         Indexed: {
           type: "object",
@@ -88,6 +108,8 @@ describe.each(["3.0.3", "3.1.0"])(
       type CheckOne = Assert<Equal<api.Entry, Expected>>;
       type CheckAny = Assert<Equal<api.Alternative, Expected>>;
       type CheckImplicit = Assert<Equal<api.Implicit["kind"], "Text" | "Sequence">>;
+      const open: api.Open = {id: 1};
+      type Declared = Assert<Equal<api.Open["id"], number>>;
       type Kept = Assert<Equal<api.Indexed["extra"], boolean>>;
       type Untagged = Assert<Equal<api.Text, {id: number}>>;
       const nested: api.Envelope = { version: 2, type: "list", items: [{type: "label", id: 1}] };
@@ -101,33 +123,106 @@ describe.each(["3.0.3", "3.1.0"])(
     });
 
     it("leaves validation and standard standalone contracts unchanged by default", async () => {
-      for (const client of [true, false]) {
-        const result = await pets({
-          source: source(openapi),
-          client,
-          plugins: client
-            ? [
-                {
-                  name: plugin.name,
-                  mapSchema: (view) => plugin.mapSchema(view),
-                },
-              ]
-            : [],
-        });
+      const example = `
+          type NoTag = Assert<Equal<api.Entry, api.Text | api.Sequence>>;
+          type Required = Assert<Equal<api.Text, {id: string; removed: unknown}>>;
+        `;
 
-        const issues = await consumerDiagnostics(
-          result,
+      const standalone = await pets({ source: source(openapi), client: false });
+      await compileConsumer(standalone, example);
+
+      const result = await pets({
+        source: source(openapi),
+        plugins: [
+          { name: plugin.name, mapSchema: (view) => plugin.mapSchema(view) },
+        ],
+      });
+
+      const file = await compileConsumer(
+        result,
+        `
+            ${example}
+            export function submit(body: api.Text, fetch: typeof globalThis.fetch) {
+              return api.createClient({baseUrl: "https://example.test", fetch}).texts.submit({ body });
+            }
           `
-        type NoTag = Assert<Equal<api.Entry, api.Text | api.Sequence>>;
-        type Required = Assert<Equal<api.Text, {id: string; removed: unknown}>>;
-      `
-        );
+      );
 
-        expect(issues).toStrictEqual([]);
-      }
+      const { submit } = await vi.importActual<{
+        submit: (
+          body: Raw,
+          fetch: typeof globalThis.fetch
+        ) => Promise<HttpCase<string, number, DecodedBody>>;
+      }>(pathToFileURL(file).href);
+
+      const fetch = vi.fn<typeof globalThis.fetch>();
+      const incomplete = { id: "75fc4cab-70c9-42ec-9c1e-8d21e48823d0" };
+      const complete = { ...incomplete, removed: true };
+      await expect(submit(incomplete, fetch)).rejects.toThrow(
+        "Invalid request body"
+      );
+      expect(fetch).not.toHaveBeenCalled();
+
+      fetch.mockResolvedValueOnce(Response.json(incomplete));
+      await expect(submit(complete, fetch)).resolves.toMatchObject({
+        body: { kind: "invalid" },
+      });
+      fetch.mockResolvedValueOnce(Response.json(complete));
+      await expect(submit(complete, fetch)).resolves.toMatchObject({
+        body: { kind: "decoded", data: complete },
+      });
     });
   }
 );
+
+describe("Discriminator projections", () => {
+  it("matches annotated aliases on either side without discarding sibling constraints", async () => {
+    const schemas = {
+      Photo: {
+        type: "object",
+        required: ["url"],
+        properties: { url: { type: "string" } },
+      },
+      Note: {
+        type: "object",
+        required: ["text"],
+        properties: { text: { type: "string" } },
+      },
+      Image: { ...ref("Photo"), description: "An image" },
+      Caption: { ...ref("Note"), title: "Caption" },
+      Special: { ...ref("Photo"), required: ["extra"] },
+      Item: {
+        oneOf: [ref("Image"), ref("Note"), ref("Special")],
+        discriminator: {
+          propertyName: "kind",
+          mapping: {
+            picture: ref("Photo").$ref,
+            image: ref("Image").$ref,
+            label: ref("Caption").$ref,
+          },
+        },
+      },
+    };
+
+    const result = await pets({
+      source: doc({ openapi: "3.1.2", paths: {}, components: { schemas } }),
+      client: false,
+      plugins: [plugin],
+    });
+
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+      type Tags = Assert<Equal<api.Item["kind"], "picture" | "image" | "label" | "Special">>;
+      function read(item: api.Item) {
+        return item.kind === "label" ? item.text : item.url;
+      }
+    `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+});
 
 describe("Projection errors", () => {
   it("rejects malformed standalone schema projection settings", async () => {
