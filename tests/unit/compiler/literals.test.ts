@@ -11,6 +11,8 @@ const ref = (name: string) => ({
   $ref: `#/components/schemas/Root/$defs/${name}`,
 });
 
+const modelRef = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+
 async function values(Root: Raw) {
   const { graph } = await read({ source: schemaDocument("3.2.1", { Root }) });
   const node = graph.child(graph.root, "components", "schemas", "Root");
@@ -97,6 +99,43 @@ describe("Shared literal constraints", () => {
         ],
       });
     }
+  });
+
+  it("leaves unbounded oneOfs to normal translation across long aliases and discriminator inheritance", async () => {
+    const object = { type: "object" };
+
+    const schemas: Raw = {
+      Base: {
+        oneOf: [modelRef("Cat"), modelRef("Dog")],
+        discriminator: { propertyName: "kind" },
+      },
+      Cat: { allOf: [modelRef("Base"), object] },
+      Dog: { allOf: [modelRef("Base"), object] },
+      Wrapper: { oneOf: [modelRef("Base"), { type: "string" }] },
+      Alias0: object,
+    };
+
+    for (let index = 1; index <= 520; index += 1) {
+      schemas[`Alias${index}`] = {
+        ...modelRef(`Alias${index - 1}`),
+        description: "Alias",
+      };
+    }
+
+    schemas["Choice"] = {
+      oneOf: [{ allOf: [modelRef("Alias520")] }, { type: "number" }],
+    };
+
+    const source = schemaDocument("3.1.2", schemas);
+    const result = await generate({ source, client: false });
+    expect(result.ok).toBeTruthy();
+    expect(
+      result.diagnostics.map((diagnostic) => diagnostic.code)
+    ).toStrictEqual([
+      "SCHEMA_APPROXIMATION",
+      "SCHEMA_APPROXIMATION",
+      "SCHEMA_APPROXIMATION",
+    ]);
   });
 
   it("does not follow a cycle in an unselected conditional branch", async () => {

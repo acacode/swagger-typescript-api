@@ -437,17 +437,12 @@ function literalInt64(
   );
 }
 
-export const finite = (
+function filterMembers(
   graph: Graph,
   node: NodeRef,
+  members: Member[] | undefined,
   scope?: TranslationContext["rules"]
-): Member[] | undefined => {
-  const candidatesFor = foldLiterals<Member[] | undefined>((current, visit) =>
-    candidates(graph, current, visit)
-  );
-
-  const members = candidatesFor(node);
-
+): Member[] | undefined {
   // Composite literals need the full object or array validator, including nested constraints.
   if (!members || members.some(composite)) {
     return undefined;
@@ -492,7 +487,67 @@ export const finite = (
   }
 
   return allowed;
-};
+}
+
+function literalBounds(graph: Graph) {
+  return foldLiterals<Member[] | undefined>((node, visit) =>
+    candidates(graph, node, visit)
+  );
+}
+
+// Count repeated references separately for oneOf, while sharing each
+// branch's candidate analysis with the final evaluation of the choice.
+export function finiteChoice(
+  graph: Graph,
+  node: NodeRef,
+  schema: Raw
+): Member[] | undefined {
+  const branches = list(schema["oneOf"]);
+
+  if (!branches.length) {
+    return undefined;
+  }
+
+  const lookup = literalBounds(graph);
+  let count = 0;
+
+  try {
+    for (const index of branches.keys()) {
+      const members = lookup(graph.child(node, "oneOf", index));
+
+      if (!members || members.some(composite)) {
+        return undefined;
+      }
+
+      count += members.length;
+
+      if (count * branches.length > 65_536) {
+        return undefined;
+      }
+    }
+
+    return filterMembers(graph, node, lookup(node));
+  } catch (error) {
+    // This proof is optional. Normal translation handles inherited
+    // discriminator bases and long aliases, and rejects invalid cycles.
+    if (
+      error instanceof GenerationError &&
+      (error.code === "SCHEMA_ALIAS_CYCLE" || error.code === "SCHEMA_DEPTH")
+    ) {
+      return undefined;
+    }
+
+    throw error;
+  }
+}
+
+export function finite(
+  graph: Graph,
+  node: NodeRef,
+  scope?: TranslationContext["rules"]
+) {
+  return filterMembers(graph, node, literalBounds(graph)(node), scope);
+}
 
 export function projectLiteral(
   { graph, node, rules }: TranslationContext,

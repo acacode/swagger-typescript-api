@@ -58,6 +58,7 @@ import {
 import { checkSchemaDepth, constraintTarget } from "./limits.ts";
 import {
   finite,
+  finiteChoice,
   inferredType,
   literals,
   predicates,
@@ -274,37 +275,6 @@ const constraints = [
 
 const conditionalConstraints = [...constraints, "if", "then", "else"];
 
-// A literal admitted by two branches must be removed from oneOf. Count
-// repeated references separately even if they resolve to the same literal.
-// Bound candidate × branch work for large generated lists of constants.
-function finiteChoice(graph: Graph, node: NodeRef, schema: Raw) {
-  const branches = list(schema["oneOf"]);
-  let count = 0;
-
-  for (const index of branches.keys()) {
-    const child = graph.child(node, "oneOf", index);
-    const { value } = constraintTarget(graph, child);
-
-    if (!isRecord(value)) {
-      return false;
-    }
-
-    if (Array.isArray(value["enum"])) {
-      count += value["enum"].length;
-    } else if (Object.hasOwn(value, "const")) {
-      count += 1;
-    } else {
-      return false;
-    }
-
-    if (count * branches.length > 65_536) {
-      return false;
-    }
-  }
-
-  return count > 0;
-}
-
 function supportsFinite(graph: Graph, node: NodeRef, schema: Raw) {
   if (schema["enum"] !== undefined || Object.hasOwn(schema, "const")) {
     return true;
@@ -322,7 +292,7 @@ function supportsFinite(graph: Graph, node: NodeRef, schema: Raw) {
         ({ schema: layer }) => layer["not"] !== undefined
       ));
 
-  return exclusion || finiteRef || finiteChoice(graph, node, schema);
+  return exclusion || finiteRef;
 }
 
 // Keep the original alternatives for validation. Dropping a branch from a
@@ -887,7 +857,7 @@ export class TypeTranslator {
     const members =
       supportsFinite(graph, node, schema) || scope
         ? finite(graph, node, scope)
-        : undefined;
+        : finiteChoice(graph, node, schema);
 
     if (
       members?.length === 0 &&
