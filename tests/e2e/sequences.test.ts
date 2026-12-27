@@ -12,7 +12,8 @@ import type {
   HttpCase,
 } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
+import type { FetchMode } from "../support.ts";
+import { doc, fetchModes, generateForMode, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -103,10 +104,17 @@ type Exchange = (
   HttpCase<"2XX", number, Decoded<string, AsyncIterable<unknown> | unknown[]>>
 >;
 
-async function client(type: string, media: JsonValue, response: BodyInit) {
+async function client(
+  type: string,
+  media: JsonValue,
+  response: BodyInit,
+  mode: FetchMode = "zod"
+) {
   const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>(() => ({}));
   const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source: source(type, media) }), { directory });
+  await Sta.write(await generateForMode(source(type, media), mode), {
+    directory,
+  });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => { feed: { exchange: Exchange } };
@@ -162,35 +170,39 @@ function iterator(reply: Awaited<ReturnType<Exchange>>) {
 }
 
 describe("OpenAPI 3.2 sequential media", () => {
-  it("uses the referenced item schema in each direction and preserves int64", async () => {
-    const { exchange, fetch } = await client(
-      lines,
-      { itemSchema: item },
-      '{"name":"猫","id":9223372036854775807,"other":true}\r\n'
-    );
+  it.each(fetchModes)(
+    "uses the referenced item schema in each direction and preserves int64 (%s)",
+    async (mode) => {
+      const { exchange, fetch } = await client(
+        lines,
+        { itemSchema: item },
+        '{"name":"猫","id":9223372036854775807,"other":true}\r\n',
+        mode
+      );
 
-    const reply = await exchange({ body: [{ name: "猫", token: "key" }] });
-    const [request] = fetch.mock.calls[0] ?? [];
-    await expect(new Request(request ?? "").text()).resolves.toBe(
-      '{"name":"猫","token":"key"}\n'
-    );
+      const reply = await exchange({ body: [{ name: "猫", token: "key" }] });
+      const [request] = fetch.mock.calls[0] ?? [];
+      await expect(new Request(request ?? "").text()).resolves.toBe(
+        '{"name":"猫","token":"key"}\n'
+      );
 
-    if (reply.body.kind !== "decoded") {
-      throw new Error("Expected decoded items");
+      if (reply.body.kind !== "decoded") {
+        throw new Error("Expected decoded items");
+      }
+
+      await expect(collect(reply.body.data)).resolves.toStrictEqual([
+        { name: "猫", id: 9_223_372_036_854_775_807n, other: true },
+      ]);
     }
+  );
 
-    await expect(collect(reply.body.data)).resolves.toStrictEqual([
-      { name: "猫", id: 9_223_372_036_854_775_807n, other: true },
-    ]);
-  });
-
-  it.each([true, false])(
-    "types the item and complete array independently (client=%s)",
-    async (enabled) => {
-      const result = await pets({
-        client: enabled,
-        source: source(lines, { itemSchema: item }),
-      });
+  it.each([...fetchModes, "standalone"] as const)(
+    "types the item and complete array independently (%s)",
+    async (mode) => {
+      const result = await generateForMode(
+        source(lines, { itemSchema: item }),
+        mode
+      );
 
       await expect(
         consumerDiagnostics(
@@ -211,10 +223,10 @@ describe("OpenAPI 3.2 sequential media", () => {
         )
       ).resolves.toStrictEqual([]);
 
-      const complete = await pets({
-        client: enabled,
-        source: source(seq, { schema: batch, itemSchema: integer }),
-      });
+      const complete = await generateForMode(
+        source(seq, { schema: batch, itemSchema: integer }),
+        mode
+      );
 
       await expect(
         consumerDiagnostics(
@@ -233,6 +245,42 @@ describe("OpenAPI 3.2 sequential media", () => {
       ).resolves.toStrictEqual([]);
     }
   );
+
+  it("skips schema checks by default but still rejects malformed NDJSON and releases the reader", async () => {
+    const { stream, cancel } = open('{"id":3}\n{"id":\n');
+
+    const { exchange } = await client(
+      lines,
+      { itemSchema: item },
+      stream,
+      "default"
+    );
+
+    const reader = iterator(
+      await exchange({ body: [{ name: "missing token" }] })
+    );
+
+    await expect(reader.next()).resolves.toStrictEqual({
+      done: false,
+      value: { id: 3n },
+    });
+    await expect(reader.next()).rejects.toBeInstanceOf(SyntaxError);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBeFalsy();
+  });
+
+  it("keeps complete sequence decoding and framing checks in the default client", async () => {
+    const media = { schema: batch, itemSchema: int64 };
+    const short = await client(lines, media, "9007199254740993\n", "default");
+    await expect(short.exchange({})).resolves.toMatchObject({
+      body: { kind: "decoded", data: [9_007_199_254_740_993n] },
+    });
+
+    const broken = await client(lines, media, "1\n2", "default");
+    await expect(broken.exchange({})).resolves.toMatchObject({
+      body: { kind: "invalid", cause: { name: "SyntaxError" } },
+    });
+  });
 
   it("rejects itemSchema on non-sequential media at the referenced source", async () => {
     const result = await Sta.generate({
@@ -987,22 +1035,32 @@ describe("OpenAPI 3.2 sequential media", () => {
     );
   });
 
-  it("streams SSE records before EOF and releases the reader on return", async () => {
-    const { stream, cancel } = open("data: 猫\r\ndata: 🐾\r\n\r\n");
-    const { exchange } = await client(sse, {}, stream);
-    const reader = iterator(await exchange({}));
-    await expect(reader.next()).resolves.toStrictEqual({
-      done: false,
-      value: { data: "猫\n🐾" },
-    });
-    await reader.return?.();
-    expect(cancel).toHaveBeenCalledOnce();
-    expect(stream.locked).toBeFalsy();
-  });
+  it.each(fetchModes)(
+    "streams SSE records before EOF and releases the reader on return (%s)",
+    async (mode) => {
+      const { stream, cancel } = open("data: 猫\r\ndata: 🐾\r\n\r\n");
+      const { exchange } = await client(sse, {}, stream, mode);
+      const reader = iterator(await exchange({}));
+      await expect(reader.next()).resolves.toStrictEqual({
+        done: false,
+        value: { data: "猫\n🐾" },
+      });
+      await reader.return?.();
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(stream.locked).toBeFalsy();
+    }
+  );
 
-  it("aborts a pending stream read", async () => {
+  it.each(fetchModes)("aborts a pending stream read (%s)", async (mode) => {
     const { stream, cancel } = open("");
-    const { exchange } = await client(lines, { itemSchema: integer }, stream);
+
+    const { exchange } = await client(
+      lines,
+      { itemSchema: integer },
+      stream,
+      mode
+    );
+
     const controller = new AbortController();
     const reader = iterator(await exchange({}, { signal: controller.signal }));
     const pending = reader.next();

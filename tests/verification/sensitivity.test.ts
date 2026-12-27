@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import * as z from "zod/mini";
 
 import { execute } from "../e2e/process.ts";
+import { fetchModes } from "../support.ts";
 import { temporaryDirectory } from "../temporary.ts";
 
 const request = "src/runtime/request.ts";
@@ -16,8 +17,19 @@ const selection = "e2e/runtime-selection";
 const projections = "e2e/projection-contract";
 const documents = "Generated documents > replays nested.json";
 
-const rename =
-  "Generated runtime dependencies > ignores capture-free renames to octets and retains free uses";
+function bindingFault(source: string, replacement: string, diagnostic: string) {
+  return fetchModes.map(
+    (mode) =>
+      [
+        selection,
+        resource,
+        source,
+        replacement,
+        `Generated runtime dependencies > ignores capture-free renames to octets and retains free uses (${mode})`,
+        diagnostic,
+      ] as const
+  );
+}
 
 const contract = (media: string) =>
   `Equivalent integer schemas > agrees across types, validators and HTTP in 3.2.1 ${media}`;
@@ -299,30 +311,21 @@ const faults = [
     "recursive validation work > compares alternatives without reading unrelated accessors or following cycles",
     "Error: unexpected read in a numeric probe",
   ],
-  [
-    selection,
-    resource,
+  ...bindingFault(
     "top.has(symbol) ||",
     "top.has(symbol) || symbol.declarations[0]?.kind === ts.SyntaxKind.Parameter ||",
-    rename,
-    "spurious dependency on octets in parameter",
-  ],
-  [
-    selection,
-    resource,
+    "spurious dependency on octets in parameter"
+  ),
+  ...bindingFault(
     "await checker.getShorthandAssignmentValueSymbol(node.parent)",
     "symbols[declarations.length + index]",
-    rename,
-    "dropped a free use of octets",
-  ],
-  [
-    selection,
-    resource,
+    "dropped a free use of octets"
+  ),
+  ...bindingFault(
     "uses.get(node)?.add(node.text);",
     'uses.get(node)?.add(node.text === "octets" ? "mediaType" : node.text);',
-    rename,
-    "dropped a free use of octets",
-  ],
+    "dropped a free use of octets"
+  ),
   [
     projections,
     validation,

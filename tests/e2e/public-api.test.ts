@@ -3,7 +3,7 @@ import { assert, describe, expect, it } from "vitest";
 
 import * as Sta from "../../src/index.ts";
 import { active, walk, withCompiler } from "../../src/typescript.ts";
-import { success } from "../support.ts";
+import { contents, success } from "../support.ts";
 
 const fixtures = [
   "v2.0/petstore.yaml",
@@ -126,13 +126,24 @@ describe("generated public API", () => {
   it.each(fixtures)("%s", async (fixture) => {
     const path = `tests/fixtures/schemas/${fixture}`;
 
-    const result = success(
-      await Sta.generate({ validation: "zod", source: { kind: "file", path } })
-    );
+    const source = { kind: "file", path } as const;
+    const plain = success(await Sta.generate({ source }));
+    const result = success(await Sta.generate({ source, validation: "zod" }));
 
-    const { client, runtime } = await withCompiler(
-      async () => await publicApi(result)
+    // Share the snapshot of the contracts across the two Fetch modes.
+    expect(contents(plain, "contracts.ts")).toBe(
+      contents(result, "contracts.ts")
     );
+    expect(contents(plain, "runtime.ts")).not.toContain("zod/mini");
+    expect(plain.diagnostics).toStrictEqual(result.diagnostics);
+
+    const { client, runtime } = await withCompiler(async () => {
+      const checked = await publicApi(result);
+      const standard = await publicApi(plain);
+      expect(standard.runtime).toBe(checked.runtime);
+
+      return checked;
+    });
 
     const directory = "./__snapshots__/public-api";
 

@@ -128,7 +128,7 @@ describe("Generated runtime dependencies", () => {
     expect(new Set(runtimes).size).toBe(1);
   });
 
-  it.each([
+  const shared = [
     {
       name: "octets",
       declaration: /^const octets = "application\/octet-stream";$/mu,
@@ -143,12 +143,28 @@ describe("Generated runtime dependencies", () => {
       name: "MultipartDescriptor",
       declaration: /^type MultipartDescriptor = /mu,
     },
-    { name: "z", declaration: /^import \* as z from "zod\/mini";$/mu },
+  ];
+
+  it.each([
+    ...shared.map((binding) => ({ ...binding, mode: "default" })),
+    ...shared.map((binding) => ({ ...binding, mode: "zod" })),
+    {
+      mode: "zod",
+      name: "z",
+      declaration: /^import \* as z from "zod\/mini";$/mu,
+    },
+    {
+      mode: "default",
+      name: "integerDecoder",
+      declaration: /^function integerDecoder\(/mu,
+    },
   ])(
-    "ignores capture-free renames to $name and retains free uses",
-    async ({ name, declaration }) => {
+    "ignores capture-free renames to $name and retains free uses ($mode)",
+    async ({ mode, name, declaration }) => {
       await withCompiler(async () => {
-        const runtime = await loadRuntime("zod");
+        const runtime =
+          mode === "zod" ? await loadRuntime("zod") : await loadRuntime();
+
         const empty = await runtime.select([], "");
 
         const free =

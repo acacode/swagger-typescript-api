@@ -11,7 +11,13 @@ import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
-import { contents, doc, pets } from "../support.ts";
+import {
+  contents,
+  doc,
+  fetchModes,
+  generateForMode,
+  pets,
+} from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -845,9 +851,13 @@ describe("Signed int64 wire values (#687)", () => {
     }
   });
 
-  it.each([false, true])(
-    "reports an inexact integer instead of returning another value (int64 fields: %s)",
-    async (exact) => {
+  it.each(
+    fetchModes.flatMap((mode) =>
+      [false, true].map((exact) => ({ mode, exact }))
+    )
+  )(
+    "reports an inexact integer instead of returning another value ($mode, int64 fields: $exact)",
+    async ({ mode, exact }) => {
       const schema = {
         type: "object",
         properties: {
@@ -856,27 +866,27 @@ describe("Signed int64 wire values (#687)", () => {
         },
       };
 
-      const result = await pets({
-        source: doc({
-          openapi: "3.1.0",
-          paths: {
-            "/stats": {
-              get: {
-                operationId: "read",
-                responses: {
-                  200: {
-                    description: "OK",
-                    content: {
-                      "application/json": { schema },
-                      "text/plain": { schema: { type: "integer" } },
-                    },
+      const input = doc({
+        openapi: "3.1.0",
+        paths: {
+          "/stats": {
+            get: {
+              operationId: "read",
+              responses: {
+                200: {
+                  description: "OK",
+                  content: {
+                    "application/json": { schema },
+                    "text/plain": { schema: { type: "integer" } },
                   },
                 },
               },
             },
           },
-        }),
+        },
       });
+
+      const result = await generateForMode(input, mode);
 
       const directory = await temporaryClientDirectory();
       await Sta.write(result, { directory });

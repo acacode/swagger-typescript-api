@@ -8,7 +8,13 @@ import {
   writeClient,
 } from "../consumer.ts";
 import { listen } from "../http.ts";
-import { doc, pets, schemaVersions } from "../support.ts";
+import {
+  doc,
+  fetchModes,
+  generateForMode,
+  pets,
+  schemaVersions,
+} from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -83,9 +89,13 @@ describe("Mutual TLS", () => {
     }
   );
 
-  it.each(schemaVersions)(
-    "accepts explicit transport credentials in OpenAPI %s",
-    async (version) => {
+  it.each(
+    schemaVersions.flatMap((version) =>
+      fetchModes.map((mode) => ({ version, mode }))
+    )
+  )(
+    "accepts explicit transport credentials in OpenAPI $version ($mode)",
+    async ({ version, mode }) => {
       const ref = "#/components/securitySchemes/clientCertificate";
       const alias = version === "3.2.1" ? ref : "Alias";
 
@@ -112,7 +122,7 @@ describe("Mutual TLS", () => {
         },
       });
 
-      const directory = await writeClient(await pets({ source }));
+      const directory = await writeClient(await generateForMode(source, mode));
 
       await compileExample(
         directory,
