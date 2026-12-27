@@ -72,36 +72,39 @@ describe("repository file references", () => {
     }
   );
 
-  it("preserves relative paths without double encoding and respects explicit identifiers", async () => {
-    const seen: string[] = [];
+  it.each(["src%2Fmain", "src/main"])(
+    "resolves %s without double encoding and respects explicit identifiers",
+    async (prefix) => {
+      const seen: string[] = [];
 
-    const server = await listen((url) => {
-      seen.push(url.pathname + url.search);
+      const server = await listen((url) => {
+        seen.push(url.pathname + url.search);
 
-      return Response.json({ type: "integer" });
-    });
+        return Response.json({ type: "integer" });
+      });
 
-    const schemas = {
-      First: { $ref: "../other%20files/value.yaml" },
-      Second: { $ref: "./common/responses.yaml?ref=stable" },
-      Third: { $id: "/definitions/root", $ref: "./a.yaml" },
-      Fourth: { $ref: "/absolute.yaml" },
-    };
+      const schemas = {
+        First: { $ref: "../other%20files/value.yaml" },
+        Second: { $ref: "./common/responses.yaml?ref=stable" },
+        Third: { $id: "/definitions/root", $ref: "./a.yaml" },
+        Fourth: { $ref: "/absolute.yaml" },
+      };
 
-    await read({
-      source: {
-        kind: "document",
-        baseUri: new URL(entry, server).href,
-        value: { openapi: "3.1.2", components: { schemas } },
-      },
-    });
-    expect(seen).toStrictEqual([
-      `${gitlab}src%2Fmain%2Fresources%2Fother%20files%2Fvalue.yaml/raw?ref=feature%2Ftest`,
-      models.replace("feature%2Ftest", "stable"),
-      "/definitions/a.yaml",
-      "/absolute.yaml",
-    ]);
-  });
+      await read({
+        source: {
+          kind: "document",
+          baseUri: new URL(entry.replace("src%2Fmain", prefix), server).href,
+          value: { openapi: "3.1.2", components: { schemas } },
+        },
+      });
+      expect(seen).toStrictEqual([
+        `${gitlab}src%2Fmain%2Fresources%2Fother%20files%2Fvalue.yaml/raw?ref=feature%2Ftest`,
+        models.replace("feature%2Ftest", "stable"),
+        "/definitions/a.yaml",
+        "/absolute.yaml",
+      ]);
+    }
+  );
 
   it.each([
     [
@@ -125,11 +128,8 @@ describe("repository file references", () => {
       const raw = `https://raw.githubusercontent.com/example/platform-api/${branch}/src/main/resources/openapi`;
 
       const files = new Map([
-        [`${raw}/schema.yaml${query}`, await fixture("github", "schema.yaml")],
-        [
-          `${raw}/common/responses.yaml${query}`,
-          await fixture("github", "common/responses.yaml"),
-        ],
+        [`${raw}/schema.yaml${query}`, "schema.yaml"],
+        [`${raw}/common/responses.yaml${query}`, "common/responses.yaml"],
       ]);
 
       const seen: [string, string | null][] = [];
@@ -141,12 +141,9 @@ describe("repository file references", () => {
           seen.push([request.url, request.headers.get("authorization")]);
           const file = files.get(request.url);
 
-          const response =
-            file === undefined
-              ? new Response(null, { status: 404 })
-              : new Response(file);
-
-          return Promise.resolve(response);
+          return file === undefined
+            ? new Response(null, { status: 404 })
+            : new Response(await fixture("github", file));
         });
 
       const root = `${url}/src/main/resources/openapi/schema.yaml${query || "?raw=true"}`;
@@ -169,6 +166,34 @@ describe("repository file references", () => {
       ).resolves.toStrictEqual([]);
     }
   );
+
+  it("keeps GitHub headers and query parameters off an allowed remote origin", async () => {
+    const raw =
+      "https://raw.githubusercontent.com/example/api/main/openapi.yaml?token=secret";
+
+    const schema = "https://schemas.example.com/entry.yaml";
+
+    const spy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(withReference(schema)))
+      .mockResolvedValueOnce(Response.json({ type: "string" }));
+
+    await read(
+      { source: source(raw), references: "allow-list" },
+      { ...access, origins: [new URL(schema).origin] }
+    );
+
+    const requests = spy.mock.calls.map(([input, init]) => {
+      const request = new Request(input, init);
+
+      return [request.url, request.headers.get("authorization")];
+    });
+
+    expect(requests).toStrictEqual([
+      [raw, "private"],
+      [schema, null],
+    ]);
+  });
 
   it.each([
     ["document", "./models.json"],

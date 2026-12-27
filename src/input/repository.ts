@@ -5,7 +5,7 @@ const github = /^\/(?<repo>[^/]+\/[^/]+)\/(?:blob|raw)\/(?<file>[^/]+\/.+)$/u;
 const rawRepository = /^\/[^/]+\/[^/]+\/(?:refs\/(?:heads|tags)\/)?[^/]+\//u;
 
 const gitlab =
-  /^(?<prefix>.*\/api\/v\d+\/projects\/[^/]+\/repository\/files\/)(?<path>[^/]+)\/raw$/u;
+  /^(?<prefix>.*\/api\/v\d+\/projects\/[^/]+\/repository\/files\/)(?<path>.+)\/raw$/u;
 
 // Only an explicit entry URL selects the raw host. Never extend the set of
 // allowed origins on behalf of a reference or an HTTP redirect.
