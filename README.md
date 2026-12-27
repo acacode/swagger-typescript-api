@@ -45,7 +45,7 @@ if (reply.match === "200" && reply.body.kind === "decoded") {
 
 HTTP errors also return a result. Check `reply.match` and `reply.body.kind` before reading the data.
 
-The default Fetch client decodes responses without checking them against the schema. It needs no Zod dependency. To enable [runtime validation](docs/cli.mdx#validate-a-model), install `zod@^4.6.7` in the app and regenerate with `--validation zod`.
+The default Fetch client decodes responses without checking them against the schema. It needs no Zod dependency. Malformed JSON in a declared JSON response gives an `invalid` body in either mode. A missing required property in valid JSON only causes a schema error with Zod enabled. To enable [runtime validation](docs/cli.mdx#validate-a-model), install `zod@^4.6.7` in the app and regenerate with `--validation zod`.
 
 ## CLI and configuration
 

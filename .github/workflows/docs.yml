@@ -12,8 +12,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  published:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.release.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the stable npm release
+        id: release
+        shell: bash
+        run: |
+          version=$(node --print 'require("./package.json").version')
+          ready=false
+          if [[ $version =~ ^([1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] && (( BASH_REMATCH[1] >= 14 )); then
+            latest=$(npm view swagger-typescript-api@latest version --prefer-online --registry=https://registry.npmjs.org)
+            if [[ "$version" == "$latest" ]]; then
+              ready=true
+            fi
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [[ "$ready" != true ]]; then
+            echo "Keeping the current Pages site. Version $version needs a stable v14 or later release on npm latest." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  build:
+    needs: published
+    if: needs.published.outputs.ready == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -51,7 +51,7 @@ Use `ok` to distinguish success and failure when both use the `default` response
 
 In JSON, [`int64` integers](/types#why-int64-uses-bigint) become `bigint` values, even for small IDs such as `42n`. The Zod plugin rejects quoted numbers for integer fields. [Dates and timestamps](/types#dates-and-files) stay as strings. In OpenAPI 3.1 and 3.2, JSON strings with `format: binary` also stay as strings.
 
-For a raw binary response such as `application/octet-stream`, the client returns a `Blob`. An array or integer schema alone does not tell the client how to convert those bytes into JSON values. For raw files, `maxLength` counts bytes. The check happens after reading each file, so it does not limit the amount of memory used to download it.
+For a raw binary response such as `application/octet-stream`, the client returns a `Blob`. An array or integer schema alone does not tell the client how to convert those bytes into JSON values. For raw files, `maxLength` counts bytes. Zod checks the size after reading each file, so this does not limit the amount of memory used to download it.
 
 For text responses, the client reads `charset` from the `Content-Type` header, even for a wildcard such as `text/*`. The [MIME parsing rules](https://mimesniff.spec.whatwg.org/#parse-a-mime-type) keep the first valid parameter of each name. If `charset` is absent, the client uses UTF-8. If [`TextDecoder`](https://encoding.spec.whatwg.org/#interface-textdecoder) cannot recognise the encoding or encounters malformed bytes, the client returns an `invalid` body. [JSON uses UTF-8](https://www.rfc-editor.org/rfc/rfc8259.html#section-8.1) even if the header specifies a different `charset`.
 
@@ -59,19 +59,21 @@ When the client reads a response as text, it preserves the original string if th
 
 When multiple media types are declared, the client checks the exact media type first, then a subtype wildcard such as `image/*`, then `*/*`. The matched key is available as `body.contentType` on a decoded body. Use `reply.headers.get("content-type")` to see the original header.
 
+For a string schema on `image/*`, narrow `body.data` with `instanceof Blob`. A PNG produces a `Blob` and ordinary SVG produces a string. A range such as `application/*` can also match JSON. Zod checks the representation selected by the actual media type. If `*/*` matches `multipart/form-data`, Fetch returns native `FormData`. Declare `multipart/form-data` explicitly to decode named fields.
+
 Within each match, the client prefers the declaration with the most matching parameters. For example, a response with `application/json; v=2; charset=utf-8` matches `application/json;v=2` before `application/json`. It cannot match `application/json;v=1`. JSON responses can omit a declared `charset=utf-8`.
 
 ## Read YAML
 
 If the response declares [YAML](/requests#send-yaml) with a structured schema, run `npm install yaml@^2.9.1` in the application that imports the client. The client loads the parser when it reads a matching response. With a string schema or no schema, the client returns the original text.
 
-The client reads one YAML document and validates the decoded value. For example, `items: []` becomes `{ items: [] }` for an object schema. Duplicate keys, aliases, unknown tags and non-finite numbers produce an `invalid` body. The same [integer rules](/types#why-int64-uses-bigint) apply to JSON and YAML.
+The client reads one YAML document. With Zod enabled, it validates the decoded value. For example, `items: []` becomes `{ items: [] }` for an object schema. Duplicate keys, aliases, unknown tags and non-finite numbers produce an `invalid` body. The same [integer rules](/types#why-int64-uses-bigint) apply to JSON and YAML.
 
 ## Read URL-encoded responses
 
-In OpenAPI 3.2, declare an object schema for `application/x-www-form-urlencoded` to read fields from `body.data`. For example, with `tags` declared as an array of strings and `flag` as a boolean, `tags=red+fox&flag=true&tags=blue` gives `{ tags: ["red fox", "blue"], flag: true }`. An array with one value stays an array. Untyped values stay as strings. Without a schema, the client returns the original text.
+In OpenAPI 3.0, 3.1 and 3.2, declare an object schema for `application/x-www-form-urlencoded` to read fields from `body.data`. For example, with `tags` declared as an array of strings and `flag` as a boolean, `tags=red+fox&flag=true&tags=blue` gives `{ tags: ["red fox", "blue"], flag: true }`. An array with one value stays an array. Untyped values stay as strings. Without a schema, the client returns the original text.
 
-Declare fields on the object or use a [required tag](#distinguish-form-alternatives). For a field that accepts both strings and numbers, set its `encoding` entry to `{ contentType: "application/json" }`. The client decodes each value and then validates the complete object. A repeated scalar or a value that fails validation gives an `invalid` body.
+Declare fields on the object or use a [required tag](#distinguish-form-alternatives). Only OpenAPI 3.2 supports response `encoding`. In 3.2, set `{ contentType: "application/json" }` on a field that accepts both strings and numbers. A repeated scalar or malformed percent escape gives an `invalid` body in either mode. With Zod enabled, the client also validates the complete object.
 
 ## Distinguish form alternatives
 
@@ -113,7 +115,7 @@ Without a schema or item schema for `multipart/form-data`, the client uses [Fetc
 
 ### Read ordered parts
 
-In OpenAPI 3.2, `schema` on `multipart/mixed` describes the entire array. With `itemSchema` alone, the client returns an async iterable. For example, use `itemSchema: {}` and `itemEncoding: { contentType: image/png }` to read images as individual `Blob` values. If both schemas are present, the client checks every part and then the array. Use the response's own encoding fields to check part media types and required headers such as `Content-Range`. Declare ordered `multipart/form-data` explicitly so the client can check field names.
+In OpenAPI 3.2, `schema` on `multipart/mixed` describes the entire array. With `itemSchema` alone, the client returns an async iterable. For example, use `itemSchema: {}` and `itemEncoding: { contentType: image/png }` to read images as individual `Blob` values. If both schemas are present, Zod checks every part and then the array. Use the response's own encoding fields to check part media types and required headers such as `Content-Range`. Declare ordered `multipart/form-data` explicitly so the client can check field names.
 
 Ordered responses allow 16 MiB per part. Complete ordered messages are limited to 16 MiB including framing and 100,000 parts. With a streamed response, header, part and validation failures can occur after earlier items have been read. Catch them around the loop.
 
@@ -121,8 +123,8 @@ Ordered responses allow 16 MiB per part. Complete ordered messages are limited t
 
 OpenAPI 3.2 distinguishes [complete and streaming content](https://spec.openapis.org/oas/v3.2.1.html#complete-vs-streaming-content). Declare the exact media type. The client recognises `text/event-stream`, `application/jsonl`, `application/x-ndjson`, `application/ndjson`, `application/json-seq` and subtypes ending in `+json-seq`.
 
-- With `itemSchema` alone, the client returns an async iterable. It validates each item as you read it. Catch parse and validation errors around the `for await` loop. Omitting both schemas also gives you an async iterable.
-- With `schema`, the client reads the complete sequence into an array and validates the array against `schema`. If you also supply `itemSchema`, the client validates every item against it. For example, an [integer field](/types#why-int64-uses-bigint) must use a representation that satisfies both schemas. A validation failure gives you an `invalid` body. Omit `schema` for streams that never end.
+- With `itemSchema` alone, the client returns an async iterable. With Zod enabled, it validates each item as you read it. Catch parse and validation errors around the `for await` loop. Omitting both schemas also gives you an async iterable.
+- With `schema`, the client reads the complete sequence into an array. Zod checks the array against `schema` and each item against `itemSchema` if present. For example, an [integer field](/types#why-int64-uses-bigint) must use a representation that satisfies both schemas. A validation failure gives you an `invalid` body. Omit `schema` for streams that never end.
 
 If the connection fails, the original read error rejects the call for a complete response or the pending read for an iterator. To stop reading, break out of the loop or call the iterator’s `return()`. This also cancels a pending read. Use an abort signal to reject the operation with your own reason.
 

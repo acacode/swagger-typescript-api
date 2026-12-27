@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import site from "../../docs/docs.json" with { type: "json" };
+import type { FetchMode } from "../support.ts";
+import { fetchModes } from "../support.ts";
 import {
   temporaryClientDirectory,
   temporaryConfigDirectory,
@@ -26,7 +28,73 @@ function snippet(source: string, fence: string) {
   return source.slice(index + start.length, end);
 }
 
+const validationArgs = (mode: FetchMode) =>
+  mode === "zod" ? ["--validation", mode] : [];
+
 describe("Docs7 examples", () => {
+  it.each(fetchModes)(
+    "compiles and runs the README quickstart (%s)",
+    { timeout: 30_000 },
+    async (mode) => {
+      const readme = await readFile("README.md", "utf-8");
+
+      const cwd = await (mode === "zod"
+        ? temporaryClientDirectory()
+        : temporaryDirectory());
+
+      const command = snippet(readme, "sh")
+        .split("\n")
+        .find((line) => line.startsWith("npx sta generate "));
+
+      if (command === undefined) {
+        throw new Error("Missing README generation command");
+      }
+
+      await writeFile(
+        join(cwd, "openapi.yaml"),
+        snippet(await page("index"), "yaml pets.yaml")
+      );
+      await runCli(
+        cwd,
+        ...command.split(" ").slice(2),
+        ...validationArgs(mode)
+      );
+      const example = snippet(readme, "ts");
+
+      const { stdout } = await runExample(
+        cwd,
+        `
+      globalThis.fetch = async () => Response.json({id:42,name:"Tama"});
+      ${example}
+    `
+      );
+
+      expect(stdout.trim()).toBe("Tama");
+
+      await writeFile(
+        join(cwd, "responses.ts"),
+        snippet(await page("responses"), "ts")
+      );
+      await writeFile(
+        join(cwd, "quickstart.ts"),
+        snippet(await page("index"), "ts demo.ts")
+      );
+      await execute(
+        process.execPath,
+        [
+          resolve("node_modules/typescript/bin/tsc"),
+          "--strict",
+          "--noEmit",
+          "--allowImportingTsExtensions",
+          "demo.ts",
+          "responses.ts",
+          "quickstart.ts",
+        ],
+        { cwd }
+      );
+    }
+  );
+
   it("documents every CLI option in the README and the linked guide (#1638)", async () => {
     const readme = await readFile("README.md", "utf-8");
     expect(readme).toContain("](docs/cli.mdx)");
@@ -391,6 +459,9 @@ ${snippet(guide, "yaml ordered")}
 
     await runCli(cwd, ...args, "--validation", "zod");
 
+    const checked = await runExample(cwd, snippet(guide, "ts demo.ts"));
+    expect(checked.stdout.trim()).toBe(snippet(guide, "text"));
+
     const validation = await runExample(
       cwd,
       snippet(await page("cli"), "ts validate.ts")
@@ -407,40 +478,57 @@ ${snippet(guide, "yaml ordered")}
     expect(contracts).toContain("GetPetResult");
   });
 
-  it("the migration example parses JSON only for a matching response", async () => {
-    const guide = await page("migration");
-    const cwd = await temporaryClientDirectory();
+  it.each(fetchModes)(
+    "the migration example distinguishes parsing and validation (%s)",
+    { timeout: 30_000 },
+    async (mode) => {
+      const guide = await page("migration");
+      const cwd = await temporaryClientDirectory();
 
-    await writeFile(
-      join(cwd, "pets.yaml"),
-      snippet(await page("index"), "yaml pets.yaml")
-    );
-    await runCli(cwd, ...snippet(guide, "sh").split(" ").slice(2));
-
-    const request = async (status: number, contentType: string) => {
-      const { stderr } = await runExample(
+      await writeFile(
+        join(cwd, "pets.yaml"),
+        snippet(await page("index"), "yaml pets.yaml")
+      );
+      await runCli(
         cwd,
-        `
-        globalThis.fetch = async () => new Response("{", {
+        ...snippet(guide, "sh").split(" ").slice(2),
+        ...validationArgs(mode)
+      );
+
+      const request = async (
+        status: number,
+        contentType: string,
+        payload = "{"
+      ) => {
+        const { stderr } = await runExample(
+          cwd,
+          `
+        globalThis.fetch = async () => new Response(${JSON.stringify(payload)}, {
           status: ${status}, headers: { "Content-Type": "${contentType}" }
         });
         ${snippet(guide, "ts call.ts")}
         `
+        );
+
+        return stderr;
+      };
+
+      const mismatch = await request(200, "application/json", '{"id":42}');
+      expect(mismatch.includes("Invalid response (HTTP 200)")).toBe(
+        mode === "zod"
       );
 
-      return stderr;
-    };
-
-    const invalid = await request(200, "application/json");
-    expect(invalid).toContain("Invalid response (HTTP 200)");
-    expect(invalid).toContain("SyntaxError");
-    await expect(request(200, "text/plain")).resolves.toContain(
-      "Untyped response (HTTP 200)"
-    );
-    await expect(request(201, "application/json")).resolves.toContain(
-      "Untyped response (HTTP 201)"
-    );
-  });
+      const invalid = await request(200, "application/json");
+      expect(invalid).toContain("Invalid response (HTTP 200)");
+      expect(invalid).toContain("SyntaxError");
+      await expect(request(200, "text/plain")).resolves.toContain(
+        "Untyped response (HTTP 200)"
+      );
+      await expect(request(201, "application/json")).resolves.toContain(
+        "Untyped response (HTTP 201)"
+      );
+    }
+  );
 
   it("groups operations with a configurable plugin imported from a TypeScript module", async () => {
     const cwd = await temporaryConfigDirectory();
@@ -519,7 +607,11 @@ console.log(Object.keys(client.pets).join(","));`
   });
 });
 
-async function generateFromGuide(cwd: string, name: string) {
+async function generateFromGuide(
+  cwd: string,
+  name: string,
+  mode: FetchMode = "default"
+) {
   const guide = await readFile(join("pages", name), "utf-8");
 
   const command = guide
@@ -531,7 +623,7 @@ async function generateFromGuide(cwd: string, name: string) {
   }
 
   await copyFile("pages/public/pets.yaml", join(cwd, "pets.yaml"));
-  await runCli(cwd, ...command.split(" ").slice(2));
+  await runCli(cwd, ...command.split(" ").slice(2), ...validationArgs(mode));
 
   return snippet(guide, "ts");
 }
@@ -553,27 +645,32 @@ describe("GitHub Pages guides", () => {
     expect(second.stdout.trim()).toBe("Tama");
   });
 
-  it("runs the request and error examples against the sample API", async () => {
-    const cwd = await temporaryClientDirectory();
-    await generateFromGuide(cwd, "index.md");
+  it.each(fetchModes)(
+    "runs the request and error examples against the sample API (%s)",
+    async (mode) => {
+      const cwd = await temporaryClientDirectory();
+      const quickstart = await generateFromGuide(cwd, "index.md", mode);
+      const demo = await runExample(cwd, quickstart);
+      expect(demo.stdout.trim()).toBe("Tama");
 
-    const requests = await readFile("pages/requests.md", "utf-8");
-    const list = await runExample(cwd, snippet(requests, "ts"));
-    expect(list.stdout.trim()).toBe(
-      "https://pets.example.com/pets?limit=5\nTama"
-    );
+      const requests = await readFile("pages/requests.md", "utf-8");
+      const list = await runExample(cwd, snippet(requests, "ts"));
+      expect(list.stdout.trim()).toBe(
+        "https://pets.example.com/pets?limit=5\nTama"
+      );
 
-    const create = await runExample(
-      cwd,
-      snippet(requests.slice(requests.indexOf("## Create a pet")), "ts")
-    );
+      const create = await runExample(
+        cwd,
+        snippet(requests.slice(requests.indexOf("## Create a pet")), "ts")
+      );
 
-    expect(create.stdout.trim()).toBe("43 Milo");
+      expect(create.stdout.trim()).toBe("43 Milo");
 
-    const errors = await readFile("pages/errors.md", "utf-8");
-    const result = await runExample(cwd, snippet(errors, "ts"));
-    expect(result.stdout.trim()).toBe("Pet not found\nInvalid JSON\nOffline");
-  });
+      const errors = await readFile("pages/errors.md", "utf-8");
+      const result = await runExample(cwd, snippet(errors, "ts"));
+      expect(result.stdout.trim()).toBe("Pet not found\nInvalid JSON\nOffline");
+    }
+  );
 
   it("runs the same example with the plugin, CLI override and explicit Zod flag", async () => {
     const cwd = await temporaryConfigDirectory();

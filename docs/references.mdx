@@ -32,6 +32,12 @@ Only `allow-list` uses `roots` and `origins`. Supply directory paths in `roots` 
 
 For an in-memory source with external references, set `baseUri` to an absolute URL. To use a local file as the base, import `pathToFileURL` from `node:url` and pass `pathToFileURL("./spec/openapi.yaml").href`.
 
+## Read files from a Git repository
+
+For a GitLab file URL such as `https://gitlab.example/api/v4/projects/42/repository/files/spec%2Fapi.yaml/raw?ref=main`, a reference to `./types/pet.yaml` selects `spec%2Ftypes%2Fpet.yaml/raw?ref=main` in the same project. The generator resolves the path inside the repository before encoding it again.
+
+An HTTPS GitHub entry URL containing `/blob/` or `/raw/` loads from `raw.githubusercontent.com`. Relative references resolve on that raw origin. Headers and query parameters supplied for `github.com` stay off the raw host. For authenticated access, supply the raw URL directly and use download headers. The same reference and redirect policies apply.
+
 ## Read a protected specification
 
 Use the raw document URL. Pass headers to the generator and keep tokens out of the specification and committed configuration.

@@ -67,7 +67,7 @@ For an `int64` ID and an `int32` count, the Fetch client preserves both values.
 | JSON request or response        | `{"id":9007199254740993,"count":2}`   |
 | Decoded response in `body.data` | `{ id: 9007199254740993n, count: 2 }` |
 
-The default client uses the container type, required field names, literal tags and enum values to identify `int64` fields. If several alternatives still match the same field path and one declares `int64`, it converts the integer to `bigint`. Use consistent formats across alternatives. To resolve ambiguous alternatives using their schema constraints, enable [Zod validation](/cli#validate-a-model).
+The default client uses the container type, required field names, literal tags and enum values to identify `int64` fields. Required string, number and boolean tags work inline and through `$ref`. If several alternatives still match the same field path and one declares `int64`, it converts the integer to `bigint`. Use consistent formats across alternatives. To resolve ambiguous alternatives using their schema constraints, enable [Zod validation](/cli#validate-a-model).
 
 With Zod, when several `anyOf` groups apply, the client chooses integer types that satisfy all the groups together. Suppose one group requires exactly one of `id` and `count` to use `int64` and the other to use `int32`. A second group requires an `int64` ID and allows either format for the count. The only compatible result for `{"id":42,"count":2}` is `{ id: 42n, count: 2 }`.
 
