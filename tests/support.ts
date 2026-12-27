@@ -95,8 +95,26 @@ export const petApi = {
   },
 };
 
+export const fetchModes = ["default", "zod"] as const;
+
+export type FetchMode = (typeof fetchModes)[number];
+
+// Leave validation unset to exercise the default a caller actually gets.
+export async function generateForMode(
+  source: Sta.Source,
+  mode: FetchMode | "standalone"
+) {
+  return success(
+    await Sta.generate({
+      source,
+      ...(mode === "zod" && { validation: mode }),
+      ...(mode === "standalone" && { client: false }),
+    })
+  );
+}
+
 // Schema and conformance fixtures exercise the validation plugin. Use
-// Sta.generate directly when testing the default Fetch client.
+// generateForMode or Sta.generate directly to exercise the default Fetch client.
 export async function pets(options: Partial<Sta.GenerateOptions> = {}) {
   return success(
     await Sta.generate({

@@ -790,7 +790,9 @@ function operationDescriptor(
       }
 
       case "value": {
-        return textScalars.has(media) ? { ...base, textScalar: true } : base;
+        const scalars = textScalars.get(media);
+
+        return scalars ? { ...base, textScalars: scalars } : base;
       }
 
       default: {

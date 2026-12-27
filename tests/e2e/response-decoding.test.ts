@@ -1,0 +1,241 @@
+import { pathToFileURL } from "node:url";
+
+import { describe, expect, it, vi } from "vitest";
+
+import type { Raw } from "../../src/ir.ts";
+import type { DecodedBody, HttpCase } from "../../src/runtime/types.ts";
+import { compileConsumer } from "../consumer.ts";
+import type { FetchMode } from "../support.ts";
+import { doc, fetchModes, generateForMode } from "../support.ts";
+
+const response = (schema: Raw, type = "text/plain") => ({
+  description: "Result",
+  content: { [type]: { schema } },
+});
+
+const flag = { type: "boolean" };
+const count = { type: "integer" };
+const wide = { ...count, format: "int64" };
+const list = { type: "array", items: count };
+
+const collection = (item: Raw, value: Raw) => ({
+  oneOf: [
+    { type: "array", items: item },
+    { type: "object", additionalProperties: value },
+  ],
+});
+
+const record = { type: "object", properties: { id: count } };
+const code = { $ref: "#/components/schemas/Code" };
+
+const source = doc({
+  openapi: "3.1.2",
+  info: { title: "Decoding", version: "1" },
+  components: {
+    schemas: {
+      User: {
+        type: "object",
+        required: ["id", "login"],
+        properties: { id: wide, login: { type: "string" } },
+      },
+      Team: {
+        type: "object",
+        required: ["id", "slug"],
+        properties: { id: count, slug: { type: "string" } },
+      },
+      LongCode: { ...wide, enum: [3, 4] },
+      ShortCode: { ...count, enum: [5, 6] },
+      Code: {
+        type: "integer",
+        enum: [1, 2],
+        anyOf: [{ format: "int64" }, { const: 2 }],
+      },
+    },
+  },
+  paths: {
+    "/items": {
+      get: {
+        operationId: "read",
+        responses: {
+          200: response(flag),
+          201: response(count),
+          202: response(wide),
+          203: response(record),
+          206: response(list),
+          207: response({ anyOf: [flag, count, record] }),
+          208: response({ type: ["integer", "string"] }),
+          209: response(code, "application/json"),
+          210: response({ type: "array", items: code }, "application/json"),
+          211: response(code),
+          212: response({ type: "null" }),
+          213: response(
+            {
+              anyOf: [
+                { $ref: "#/components/schemas/LongCode" },
+                { $ref: "#/components/schemas/ShortCode" },
+              ],
+            },
+            "application/json"
+          ),
+          214: response({ type: "number" }),
+          215: response({ type: ["integer", "null"] }),
+          216: response({ type: "object" }, "application/json"),
+          217: response(
+            {
+              type: "array",
+              items: {
+                anyOf: [
+                  { $ref: "#/components/schemas/User" },
+                  { $ref: "#/components/schemas/Team" },
+                ],
+              },
+            },
+            "application/json"
+          ),
+          218: response(collection(wide, count), "application/json"),
+          219: response(collection(count, wide), "application/json"),
+          220: response(
+            { $ref: "#/components/schemas/User" },
+            "application/json"
+          ),
+        },
+      },
+    },
+  },
+});
+
+type Read = (
+  status: number,
+  value: string
+) => Promise<HttpCase<string, number, DecodedBody>["body"]>;
+
+async function consumer(mode: FetchMode) {
+  const result = await generateForMode(source, mode);
+
+  const path = await compileConsumer(
+    result,
+    `
+      type Data<K> = Extract<Extract<api.ReadResult, { match: K }>["body"], { kind: "decoded" }>["data"];
+      type Flag = Assert<Equal<Data<"200">, boolean>>;
+      type Count = Assert<Equal<Data<"201">, number>>;
+      type Wide = Assert<Equal<Data<"202">, bigint>>;
+      type Structured = Assert<Equal<Data<"203" | "206" | "212">, never>>;
+      type Mixed = Assert<Equal<Data<"207">, number | boolean>>;
+      type Literal = Assert<Equal<Data<"209" | "211">, 1n | 2>>;
+      type Nested = Assert<Equal<Data<"210">, (1n | 2)[]>>;
+      type Choices = Assert<Equal<Data<"213">, 3n | 4n | 5 | 6>>;
+      type Users = Assert<Equal<Data<"217">, (api.User | api.Team)[]>>;
+      type Nullable = Assert<Equal<Data<"215">, number>>;
+
+      export async function read(status: number, value: string) {
+        const { items } = api.createClient({
+          baseUrl: "https://example.test",
+          fetch: async () => new Response(value, {
+            status,
+            headers: { "content-type": status >= 216 || [209, 210, 213].includes(status) ? "application/json" : "text/plain" }
+          }),
+        });
+        const {body} = await items.read();
+        return body;
+      }
+    `
+  );
+
+  return await vi.importActual<{ read: Read }>(pathToFileURL(path).href);
+}
+
+describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
+  it("decodes only scalar text and preserves strings when allowed", async () => {
+    const { read } = await consumer(mode);
+
+    for (const [status, value, data] of [
+      [200, "false", false],
+      [201, "42", 42],
+      [202, "9007199254740993", 9_007_199_254_740_993n],
+      [207, "true", true],
+      [207, "7", 7],
+      [208, "42", "42"],
+      [214, "-2.5e1", -25],
+      [215, "7", 7],
+    ] as const) {
+      await expect(read(status, value)).resolves.toMatchObject({
+        kind: "decoded",
+        data,
+      });
+    }
+
+    for (const [status, value] of [
+      [203, '{"id":1}'],
+      [206, "[1]"],
+      [207, "{}"],
+      [212, "null"],
+      [200, '"false"'],
+      [200, "true!"],
+      [201, "false"],
+      [201, "42oops"],
+      [203, "1"],
+      [215, "null"],
+      [216, '{"id":'],
+    ] as const) {
+      const body = await read(status, value);
+      expect(body.kind).toBe("invalid");
+      expect(body).toHaveProperty("cause");
+    }
+  });
+
+  it("distinguishes arrays, dictionaries and object alternatives by their required fields", async () => {
+    const { read } = await consumer(mode);
+
+    for (const [status, value, data] of [
+      [218, "[1]", [1n]],
+      [218, '{"id":1}', { id: 1 }],
+      [219, "[2]", [2]],
+      [219, '{"id":2}', { id: 2n }],
+    ] as const) {
+      await expect(read(status, value)).resolves.toMatchObject({
+        kind: "decoded",
+        data,
+      });
+    }
+
+    const body = await read(
+      217,
+      '[{"id":2,"slug":"docs"},{"id":9007199254740993,"login":"ada"}]'
+    );
+
+    expect(body).toMatchObject({
+      kind: "decoded",
+      data: [
+        { id: 2, slug: "docs" },
+        { id: 9_007_199_254_740_993n, login: "ada" },
+      ],
+    });
+
+    const incomplete = await read(220, '{"id":7}');
+
+    expect(incomplete).toMatchObject(
+      mode === "default"
+        ? { kind: "decoded", data: { id: 7n } }
+        : { kind: "invalid" }
+    );
+  });
+
+  it("converts only int64 enum members across references and alternatives", async () => {
+    const { read } = await consumer(mode);
+
+    for (const [status, value, data] of [
+      [209, "1", 1n],
+      [209, "2", 2],
+      [210, "[2, 1, 2.0, 1e0]", [2, 1n, 2, 1n]],
+      [211, "2", 2],
+      [211, "1", 1n],
+      [213, "3", 3n],
+      [213, "5", 5],
+    ] as const) {
+      await expect(read(status, value)).resolves.toMatchObject({
+        kind: "decoded",
+        data,
+      });
+    }
+  });
+});

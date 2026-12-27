@@ -176,7 +176,7 @@ export type RequestMedia<Validator> = {
 >;
 
 export type ResponseContent<Validator, Parser> = {
-  textScalar?: true;
+  textScalars?: readonly ("number" | "boolean")[];
   type: string;
   formValidators?: never;
 } & ExclusiveFields<

@@ -27,9 +27,10 @@ export class JsonNumber {
 }
 
 export interface IntegerPlan {
-  integer?: true;
+  kind?: "choice" | "array" | "object";
+  integer?: true | readonly number[];
   tags?: readonly (readonly [string, string])[];
-  fields?: readonly (readonly [string, number])[];
+  fields?: readonly (readonly [string, number, true?])[];
   patterns?: readonly (readonly [string, number])[];
   item?: number;
   alternatives?: readonly number[];
@@ -57,7 +58,15 @@ function integerValue(value: DecodedBody["data"]) {
   return isNumber(value) && Number.isSafeInteger(value) ? BigInt(value) : value;
 }
 
-function matchesTags(plan: IntegerPlan, value: DecodedBody["data"]) {
+function matchesPlan(plan: IntegerPlan, value: DecodedBody["data"]) {
+  if (plan.kind === "array") {
+    return Array.isArray(value);
+  }
+
+  if (plan.kind === "object" && Array.isArray(value)) {
+    return false;
+  }
+
   return (
     !plan.tags ||
     (isContainer(value) &&
@@ -78,13 +87,25 @@ function integerPlans(
   for (const index of seen) {
     const plan = plans[index];
 
-    if (plan && matchesTags(plan, value)) {
+    if (plan && matchesPlan(plan, value)) {
       result.push(plan);
 
       for (const next of plan.alternatives ?? []) {
         seen.add(next);
       }
     }
+  }
+
+  // Only narrow alternatives. A missing key on a plain object must not
+  // prevent decoding its other fields when validation is disabled.
+  if (isContainer(value) && result.some((plan) => plan.kind === "choice")) {
+    return result.filter(
+      (plan) =>
+        !plan.fields ||
+        plan.fields.every(
+          ([key, , required]) => !required || Object.hasOwn(value, key)
+        )
+    );
   }
 
   return result;
@@ -123,18 +144,17 @@ function projectIntegers(
 ): DecodedBody["data"] {
   const selected = integerPlans(value, plans, roots);
 
-  if (
-    (isNumber(value) || value instanceof JsonNumber) &&
-    selected.some((plan) => plan.integer)
-  ) {
-    return integerValue(value);
+  if (isNumber(value) || value instanceof JsonNumber) {
+    const number = isNumber(value) ? value : value.value;
+
+    const wide = selected.some(
+      ({ integer }) => integer === true || integer?.includes(number) === true
+    );
+
+    return wide ? integerValue(value) : value;
   }
 
-  if (
-    !isContainer(value) ||
-    value instanceof Blob ||
-    value instanceof JsonNumber
-  ) {
+  if (!isContainer(value) || value instanceof Blob) {
     return value;
   }
 

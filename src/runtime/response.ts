@@ -774,27 +774,40 @@ async function* multipartStream(
   }
 }
 
-function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
-  const { validator, type: contentType } = media;
-  const parsed = validator?.safeParse(text);
+function textScalarKind(text: string) {
+  if (/^\s*-?\d/u.test(text)) {
+    return "number";
+  }
 
-  if (!validator || !parsed || parsed.success) {
+  return /^\s*(?:true|false)/u.test(text) ? "boolean" : null;
+}
+
+function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
+  const { validator, type: contentType, textScalars } = media;
+  const parsed = textScalars ? undefined : validator?.safeParse(text);
+
+  if (parsed?.success === true || (!parsed && !textScalars)) {
     return { kind: "decoded", contentType, data: text };
   }
 
-  if (!/^\s*(?:true|false|-?\d)/u.test(text)) {
-    return { kind: "invalid", cause: parsed.error };
+  const kind = textScalarKind(text);
+
+  if (!kind || (textScalars && !textScalars.includes(kind))) {
+    return {
+      kind: "invalid",
+      cause: parsed?.error ?? new TypeError("Expected a text scalar"),
+    };
   }
 
   try {
     const scalar = parseJson(text);
-    const result = validator.safeParse(scalar);
+    const result = validator?.safeParse(scalar);
 
-    return result.success
+    return !result || result.success
       ? {
           kind: "decoded",
           contentType,
-          data: decodedData(scalar, [result.data]),
+          data: decodedData(scalar, [result?.data]),
         }
       : { kind: "invalid", cause: result.error };
   } catch (error) {
@@ -818,7 +831,6 @@ export function validatedBody(
   }
 
   const structured =
-    media.textScalar === true ||
     isJsonMediaType(type) ||
     Boolean(media.yaml ?? media.form ?? media.urlEncoded);
 
@@ -849,7 +861,7 @@ export async function decodeTextResponse(
   try {
     text = new TextDecoder(charset, { fatal: true }).decode(bytes);
 
-    if (json || media.textScalar === true) {
+    if (json) {
       data = parseJson(text);
     } else if (yaml) {
       data = await yaml(text);
@@ -858,7 +870,7 @@ export async function decodeTextResponse(
     return { kind: "invalid", cause: error };
   }
 
-  return json || yaml || media.textScalar === true
+  return json || yaml
     ? validatedBody(media, type, data)
     : decodeText(text, media);
 }

@@ -1,5 +1,6 @@
 import { binaryProjection } from "../dialects/content.ts";
 import { fields } from "../dialects/positions.ts";
+import { possibleType } from "../dialects/predicate.ts";
 import type {
   ApiModel,
   Direction,
@@ -60,7 +61,7 @@ export function collectSchemas<T>(
   const scoped = { ...model, graph };
   const translator = new TypeTranslator(scoped, options, report);
   const roots: ValidationRoot[] = [];
-  const textScalars = new Set<Media>();
+  const textScalars = new Map<Media, ("number" | "boolean")[]>();
   const used = new Set<string>();
 
   const forms: Forms = {
@@ -90,7 +91,13 @@ export function collectSchemas<T>(
       bodyEncoding(media.type) === "text" &&
       !allowsPlainText(graph, node)
     ) {
-      textScalars.add(media);
+      const kinds = ["number", "boolean"] as const;
+
+      // An empty list means there is no decodable text representation.
+      textScalars.set(
+        media,
+        kinds.filter((kind) => possibleType(graph, node, kind))
+      );
     }
   }
 

@@ -1,20 +1,24 @@
-import { isString } from "../input/values.ts";
+import { isNumber, isString } from "../input/values.ts";
 import type { Direction } from "../ir.ts";
 import type { IntegerPlan } from "../runtime/decoding.ts";
 import { typeProjection } from "./names.ts";
 import type { TypeEnvironment } from "./names.ts";
-import type { Enumeration, LiteralInt64, TypeExpr } from "./types.ts";
+import type { Enumeration, TypeExpr } from "./types.ts";
 import { RuntimeRef } from "./validators.ts";
 import type { ValidationRoot, ValidationSite } from "./validators.ts";
 
 type Expression = TypeExpr | Enumeration;
 
 function literalPlan(
-  int64: LiteralInt64 | undefined,
+  { int64, value }: Extract<TypeExpr, { kind: "literal" }>,
   child: (expr: Expression) => number
 ): IntegerPlan {
-  if (int64 === undefined || int64 === true || int64 === "conditional") {
-    return int64 === true ? { integer: true } : {};
+  if (int64 === true) {
+    return { integer: isNumber(value) ? [value] : true };
+  }
+
+  if (int64 === undefined || int64 === "conditional") {
+    return {};
   }
 
   return {
@@ -25,7 +29,11 @@ function literalPlan(
   };
 }
 
-function objectTags(expr: Extract<TypeExpr, { kind: "object" }>) {
+function objectPlan(
+  expr: Extract<TypeExpr, { kind: "object" }>,
+  child: (expr: Expression) => number
+): IntegerPlan {
+  const extra = expr.additional ?? expr.index;
   const tags: [string, string][] = [];
 
   for (const field of expr.fields) {
@@ -41,7 +49,17 @@ function objectTags(expr: Extract<TypeExpr, { kind: "object" }>) {
     }
   }
 
-  return tags.length ? { tags } : {};
+  return {
+    kind: "object",
+    ...(tags.length && { tags }),
+    fields: expr.fields.map(({ name, type, required }) =>
+      required ? [name, child(type), true] : [name, child(type)]
+    ),
+    ...(extra !== undefined && { item: child(extra) }),
+    ...(expr.patterns && {
+      patterns: expr.patterns.map(({ source, type }) => [source, child(type)]),
+    }),
+  };
 }
 
 function integerPlan(
@@ -76,19 +94,28 @@ function integerPlan(
     case "intersection":
     case "anyOf":
     case "oneOf": {
-      return { alternatives: expr.members.map(child) };
+      return {
+        alternatives: expr.members.map(child),
+        ...(expr.kind !== "intersection" && { kind: "choice" }),
+      };
     }
 
     case "enum": {
-      return expr.members.some((entry) => entry.int64) ? { integer: true } : {};
+      const wide = expr.members.flatMap(({ int64, value }) =>
+        int64 && isNumber(value) ? [value] : []
+      );
+
+      // A sibling alternative may admit other numbers without an int64 conversion.
+      return wide.length ? { integer: wide } : {};
     }
 
     case "literal": {
-      return literalPlan(expr.int64, child);
+      return literalPlan(expr, child);
     }
 
     case "array": {
       return {
+        kind: "array",
         fields: expr.prefix.map((entry, index) => [
           String(index),
           child(entry),
@@ -98,19 +125,7 @@ function integerPlan(
     }
 
     case "object": {
-      const extra = expr.additional ?? expr.index;
-
-      return {
-        ...objectTags(expr),
-        fields: expr.fields.map(({ name, type }) => [name, child(type)]),
-        ...(extra !== undefined && { item: child(extra) }),
-        ...(expr.patterns && {
-          patterns: expr.patterns.map(({ source, type }) => [
-            source,
-            child(type),
-          ]),
-        }),
-      };
+      return objectPlan(expr, child);
     }
 
     default: {
@@ -127,7 +142,7 @@ function integerPaths(plans: IntegerPlan[]) {
   const needed = new Set<number>();
 
   for (const [index, plan] of plans.entries()) {
-    if (plan.integer) {
+    if (plan.integer !== undefined) {
       needed.add(index);
     }
 
