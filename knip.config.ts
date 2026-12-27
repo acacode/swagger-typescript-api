@@ -6,6 +6,7 @@ export default {
   entry: [
     "docusite.config.mjs",
     "tests/pack/consumer.ts",
+    "tests/compatibility/compare.ts",
     "tests/conformance/*.tear.ts",
   ],
   vitest: { entry: ["tests/**/*.test.ts"] },

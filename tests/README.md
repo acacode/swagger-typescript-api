@@ -26,7 +26,17 @@ Run `bun run typecheck` to check the generator, tests and tool configuration wit
 
 Run `bun run test tests/e2e/public-api.test.ts` to compare ten specifications in both Fetch modes with the [committed snapshots](e2e/__snapshots__/public-api). Shared lines appear once. The `[default]` and `[zod]` prefixes mark differences between the generated clients. Each snapshot records the files, exports, models, enums, JSDoc, method signatures and result types. The operation summaries include the server, HTTP method, path, serialisation settings, security requirements, response statuses and media types. The snapshots replace private binding numbers with `<decoder>` or `<validator>`. The clients share [one snapshot of the public runtime types](e2e/__snapshots__/public-api/runtime.snap).
 
-For an intentional change, run `bun run test tests/e2e/public-api.test.ts -u`. Review the diff and commit it with the change. Keep consumer tests for the values TypeScript accepts and HTTP tests for the requests the client sends.
+The [corpus snapshot](compatibility/__snapshots__/corpus.snap) adds one line per original regression document. It records generation errors or counts and a SHA-256 digest of the declarations, method signatures and serialisation settings. The second digest appears only when enabling Zod changes the output.
+
+For an intentional API change, run `bun run test tests/e2e/public-api.test.ts tests/compatibility/corpus.test.ts -u`. Review the diff and commit it with the change. CI requires an explicit snapshot update. Keep consumer tests for the values TypeScript accepts and HTTP tests for the requests the client sends.
+
+### Compare the PR with its base and v13.15.0
+
+[The comparison job](../.github/workflows/api-comparison.yml) builds the PR base, PR head and v13.15.0 with their own lockfiles. It passes the same unmodified files from the head checkout to all three default Fetch generators, using only specifications present in all three revisions. Local fixtures stand in for the two GitHub references in `spec/paths`. The default v14 source policy still rejects those references.
+
+For a local run on Linux, build the three checkouts with `bun install --frozen-lockfile --ignore-scripts` and `bun run build` in each. From the head checkout, run `node tests/compatibility/compare.ts ../base ../v13 ../api-comparison`. The script uses `/usr/bin/git` to produce the same files as the CI artifact.
+
+Read `summary.md` or the GitHub job summary for diagnostics, added and removed operations, type changes, signatures and serialisation changes. Each pair compares only successful generations. The `api-comparison` artifact includes all three diffs of the extracted declarations and operations. It omits private runtime implementations and normalises generated validator and decoder numbers. Differences from v13 are informational. Unexpected generation failures and changes to the [known diagnostic codes](corpus.ts) fail the job.
 
 The [fixtures](fixtures/schemas) cover Swagger 2.0 and OpenAPI 3.0, 3.1 and 3.2. The OpenAPI Initiative provides the [3.1 examples](https://github.com/OAI/learn.openapis.org/tree/e2a7747e4483544babff9210c1ac98e8ff667fae/examples/v3.1) and [3.2 examples](https://github.com/OAI/learn.openapis.org/tree/e2a7747e4483544babff9210c1ac98e8ff667fae/examples/v3.2) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The four files in those two fixture directories are unchanged copies.
 
