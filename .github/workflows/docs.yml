@@ -28,10 +28,21 @@ jobs:
           version=$(node --print 'require("./package.json").version')
           ready=false
           if [[ $version =~ ^([1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] && (( BASH_REMATCH[1] >= 14 )); then
-            latest=$(npm view swagger-typescript-api@latest version --prefer-online --registry=https://registry.npmjs.org)
-            if [[ "$version" == "$latest" ]]; then
-              ready=true
-            fi
+            # The registry can still serve the old dist-tag just after publish.
+            for attempt in {1..6}; do
+              if (( attempt > 1 )); then
+                sleep 10
+              fi
+              if latest=$(npm view swagger-typescript-api@latest version --prefer-online --fetch-retries=0 --fetch-timeout=10000 --registry=https://registry.npmjs.org); then
+                if [[ "$version" == "$latest" ]]; then
+                  ready=true
+                  break
+                fi
+              elif (( attempt == 6 )); then
+                echo "::error::Could not verify the npm latest dist-tag."
+                exit 1
+              fi
+            done
           fi
           echo "ready=$ready" >> "$GITHUB_OUTPUT"
           if [[ "$ready" != true ]]; then
