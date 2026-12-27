@@ -472,6 +472,23 @@ console.log(Object.keys(client.pets).join(","));`
     expect(stdout.trim()).toBe("getPet");
   });
 
+  it("enables Zod with the documented validation config and command", async () => {
+    const cwd = await temporaryConfigDirectory();
+    const guide = await page("plugins");
+    const section = guide.slice(guide.indexOf("## Enable Zod validation"));
+    const file = "validation.config.ts";
+
+    await writeFile(
+      join(cwd, "pets.yaml"),
+      snippet(await page("index"), "yaml pets.yaml")
+    );
+    await writeFile(join(cwd, file), snippet(section, `ts ${file}`));
+    await runCli(cwd, ...snippet(section, "sh").split(" ").slice(2));
+
+    const output = await readFile(join(cwd, "generated/index.ts"), "utf-8");
+    expect(output).toContain("PetSchema");
+  });
+
   it("loads the documented TypeScript configs for plugins and cleanup", async () => {
     const cwd = await temporaryConfigDirectory();
     const file = "swagger-typescript-api.config.ts";

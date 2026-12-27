@@ -42,7 +42,7 @@ for (const id of [1, 2, 3]) console.log(await findPet(id));
 | Output | What happened | What your app can do |
 | --- | --- | --- |
 | Pet not found | The API returned the declared 404. | Show an empty state or offer another search. |
-| Invalid JSON | The server returned HTTP 200 with incomplete JSON. | Inspect `reply.body.cause` and the raw response. |
+| Invalid JSON | The server returned HTTP 200 with incomplete JSON. | Inspect `reply.body.cause`. |
 | Offline | The request failed before a reply arrived. | Offer to retry the lookup. |
 
 A valid JSON object can still be missing a field. By default the client returns that object as `decoded`. To reject missing fields, [enable schema validation](./validation.md).

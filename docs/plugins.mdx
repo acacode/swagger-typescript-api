@@ -46,6 +46,12 @@ export default defineConfig({
 });
 ```
 
+Save the file beside `pets.yaml` and specify its name when you run the CLI.
+
+```sh
+npx sta generate --config validation.config.ts
+```
+
 The first `selectValidation()` hook that returns `"zod"` or `"none"` selects the mode. An explicit `validation` option or [CLI flag](/cli#options) takes precedence. `--no-client` skips all runtime schemas.
 
 ## Group operations by path
