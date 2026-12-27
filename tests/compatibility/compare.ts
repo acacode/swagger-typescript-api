@@ -118,7 +118,7 @@ async function compare(
 
   if (failures.length) {
     throw new Error(
-      `Unexpected generation errors in ${failures.length} specifications. See the API comparison artifact.`
+      `Unexpected generation errors affected ${failures.length} of ${samples.length} specifications. See the API comparison artifact.`
     );
   }
 }

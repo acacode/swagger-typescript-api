@@ -65,8 +65,13 @@ describe("API comparison", () => {
 
     expect(failures).toStrictEqual([]);
     expect(summary).toContain("REF_DENIED Outside the source policy.");
-    expect(summary).toContain("| base → head | 0 | 0 | 0 | 0 | 0 | 0 |");
-    expect(summary).toContain("| v13 → base | 1 | 0 | 0 | 0 | 0 | 0 |");
+    expect(summary).toContain(
+      [
+        "| base → head | 0 | 0 | 0 | 0 | 0 | 0 |",
+        "| v13 → head | 0 | 0 | 0 | 0 | 0 | 0 |",
+        "| v13 → base | 1 | 0 | 0 | 0 | 0 | 0 |",
+      ].join("\n")
+    );
     expect(render(head)).toBe("ERROR REF_DENIED\nOutside the source policy.\n");
   });
 

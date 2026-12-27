@@ -49,6 +49,7 @@ jobs:
             )
           done
       - name: Compare the same specifications across all revisions
+        id: comparison
         run: |
           printf 'Base `%s` · Head `%s` · v13.15.0 `%s`\n\n' \
             "$(git -C ../base rev-parse HEAD)" "$(git rev-parse HEAD)" \
@@ -64,4 +65,4 @@ jobs:
         with:
           name: api-comparison
           path: ${{ runner.temp }}/api-comparison
-          if-no-files-found: error
+          if-no-files-found: ${{ steps.comparison.outcome == 'success' && 'error' || 'ignore' }}
