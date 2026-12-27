@@ -20,7 +20,8 @@
     "dist/src/index.d.ts",
     "dist/src/cli.d.ts",
     "dist/src/api/contracts.d.ts",
-    "dist/src/api/writer.d.ts"
+    "dist/src/api/writer.d.ts",
+    "pages/public/logo.png"
   ],
   "type": "module",
   "types": "./dist/src/index.d.ts",

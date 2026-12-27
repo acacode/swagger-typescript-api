@@ -5,6 +5,7 @@ import { join, dirname, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import metadata from "../../package.json" with { type: "json" };
+import { compileExample } from "../consumer.ts";
 import { checkProject } from "../diagnostics.ts";
 import { temporaryDirectory } from "../temporary.ts";
 
@@ -88,6 +89,26 @@ const spec = {
   },
 };
 
+const contracts = {
+  ...spec,
+  paths: {},
+  components: {
+    schemas: {
+      Level: { type: "string", enum: ["high", "low"] },
+      OpaqueData: { type: "object", "x-opaque": true },
+      DocumentInfo: {
+        type: "object",
+        required: ["id", "mode", "level"],
+        properties: {
+          id: { type: "string", format: "uuid" },
+          mode: { type: "string", enum: ["read", "write"] },
+          level: { $ref: "#/components/schemas/Level" },
+        },
+      },
+    },
+  },
+};
+
 const smoke = [
   'import assert from "node:assert/strict";',
   'import {createRequire} from "node:module";',
@@ -119,6 +140,30 @@ const multipart = [
   'const reply=await api.files.upload({body:{files:[new Blob(["first"],{type:"text/plain"}),new File(["second"],"test.txt",{type:"text/plain"})]}});',
   'assert.ok(sent);assert.equal(reply.match,"204");assert.equal(reply.body.kind,"empty");',
 ].join("\n");
+
+async function checkStandalone(cwd: string, cli: string) {
+  await writeFile(join(cwd, "schema.json"), JSON.stringify(contracts));
+  execFileSync(cli, ["generate", "--no-client", "-o", "models"], { cwd });
+  const models = await readFile(join(cwd, "models/index.ts"), "utf-8");
+  expect(models).toContain("export enum Level");
+  await compileExample(
+    join(cwd, "models"),
+    `
+        type Opaque = Assert<Equal<api.OpaqueData, unknown>>;
+        type Identifier = Assert<Equal<api.DocumentInfo["id"], number>>;
+        type Inline = Assert<Equal<api.DocumentInfo["mode"], "read" | "write">>;
+        const model: api.DocumentInfo = {id: 1, mode: "read", level: api.Level.High};
+      `
+  );
+}
+
+async function checkLogo(cwd: string) {
+  const logo = "pages/public/logo.png";
+  const published = join(cwd, "node_modules", metadata.name);
+  await expect(readFile(join(published, logo))).resolves.toStrictEqual(
+    await readFile(logo)
+  );
+}
 
 describe("npm package", () => {
   it(
@@ -161,6 +206,7 @@ describe("npm package", () => {
       await save("package.json", '{"private":true,"type":"module"}');
       await save("schema.json", JSON.stringify(spec));
       install(cwd, archive);
+      await checkLogo(cwd);
 
       const dist = join(cwd, "node_modules", metadata.name, "dist");
       const files = await readdir(dist, { recursive: true });
@@ -332,6 +378,8 @@ describe("npm package", () => {
         ],
         { cwd: root }
       );
+
+      await checkStandalone(cwd, cli);
     }
   );
 });

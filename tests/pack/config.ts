@@ -13,7 +13,7 @@ export const routes = {
     return schema["x-opaque"] === true ? "unknown" : undefined;
   },
   mapScalar: (scalar) =>
-    scalar.format === "uuid" ? scalar.defaultType : undefined,
+    !scalar.client && scalar.format === "uuid" ? "number" : undefined,
   selectEnumStyle: (view) => (view.inline ? "union" : view.suggested),
   proposeName: (symbol) => symbol.suggested,
   emitExtra({ operations }) {
