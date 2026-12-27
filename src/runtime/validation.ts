@@ -290,6 +290,18 @@ export function decimalInteger(source: string, maxDigits: number) {
   return negative ? -magnitude : magnitude;
 }
 
+// A rounded JavaScript number can equal a different enum member or const.
+// Use the exact digits even for decimal and exponent forms of an integer.
+export function exactIntegerToken(value: number, source: string) {
+  if (!Number.isInteger(value)) {
+    return false;
+  }
+
+  const integer = BigInt(value);
+
+  return decimalInteger(source, String(integer).length) === integer;
+}
+
 // Keep the token until validation determines whether this field is an int64.
 class JsonNumber {
   // Exclusions and exclusive unions compare candidates against the same JSON token.
@@ -431,6 +443,14 @@ class JsonNumber {
 
   static readonly number = <T>(value: T) =>
     value instanceof JsonNumber ? value.value : value;
+
+  static literal(value: DecodedBody["data"]) {
+    // Keep an inexact token opaque so it cannot match a numeric literal.
+    return value instanceof JsonNumber &&
+      exactIntegerToken(value.value, value.source)
+      ? value.value
+      : value;
+  }
 
   static numeric(ordinary: z.ZodMiniType, exact?: z.ZodMiniType) {
     if (!validation.int64 || !(validation.sharedInt64 || exact)) {
@@ -1302,7 +1322,7 @@ export function integerLiteral(value: number) {
   const literal = z.literal([value, BigInt(value)]);
 
   return z.transform((input, context) => {
-    const parsed = parseValue(literal, JsonNumber.number(input), context);
+    const parsed = parseValue(literal, JsonNumber.literal(input), context);
 
     return projectionProbe(input)?.mode === "plan" ? input : parsed;
   });

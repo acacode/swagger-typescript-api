@@ -28,77 +28,148 @@ function literalPlan(
   };
 }
 
-function addEnumTags(values: Set<TagValue>, expr: Enumeration) {
-  for (const member of expr.members) {
-    values.add(member.value);
+type Tags = Set<TagValue> | null;
+
+// A single finite constraint bounds an intersection. A choice needs a
+// finite bound for every alternative before it can act as a discriminator.
+function memberTags(
+  expr: Extract<TypeExpr, { members: TypeExpr[] }>,
+  visit: (expr: Expression) => Tags
+): Tags {
+  if (expr.kind === "intersection") {
+    let common: Tags = null;
+
+    for (const member of expr.members) {
+      const tags = visit(member);
+
+      if (tags) {
+        common = common === null ? tags : common.intersection(tags);
+      }
+    }
+
+    return common;
   }
 
-  if (expr.nullable) {
-    values.add(null);
+  const values = new Set<TagValue>();
+
+  for (const member of expr.members) {
+    const tags = visit(member);
+
+    if (!tags) {
+      return null;
+    }
+
+    for (const tag of tags) {
+      values.add(tag);
+    }
   }
+
+  return values;
 }
 
-// Inline enums are usually references by the time the decoder is emitted.
-// Only narrow on a complete set of wire values. An open union is not a tag.
-function tagValues(root: TypeExpr, resolve: (id: string) => Expression) {
+function tagLookup(resolve: (id: string) => Expression) {
+  const cache = new Map<Expression, Tags>();
+
+  function collect(expr: Expression, read: (child: Expression) => Tags): Tags {
+    if (isString(expr)) {
+      return expr === "never" ? new Set() : null;
+    }
+
+    if (expr.kind === "ref") {
+      return read(resolve(expr.id));
+    }
+
+    if (expr.kind === "checked") {
+      return read(expr.projection ?? expr.type);
+    }
+
+    if (expr.kind === "enum") {
+      const values = new Set<TagValue>(expr.members.map(({ value }) => value));
+
+      if (expr.nullable) {
+        values.add(null);
+      }
+
+      return values;
+    }
+
+    if (expr.kind === "literal") {
+      return isRecord(expr.value) || Array.isArray(expr.value)
+        ? null
+        : new Set([expr.value]);
+    }
+
+    return "members" in expr ? memberTags(expr, read) : null;
+  }
+
+  function visit(expr: Expression): Tags {
+    const known = cache.get(expr);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    // A back edge supplies no additional bound.
+    cache.set(expr, null);
+    const tags = collect(expr, visit);
+    cache.set(expr, tags);
+
+    return tags;
+  }
+
+  return visit;
+}
+
+// A tag and the int64 it selects can live in separate allOf members.
+// Inspect the whole branch before discarding paths without conversions.
+function branchFields(
+  root: Expression,
+  resolve: (id: string) => Expression,
+  tags: (expr: Expression) => Tags
+) {
   const pending = new Set<Expression>([root]);
-  const values = new Set<TagValue>();
+  const fields: [string, boolean, TagValue[]?][] = [];
 
   for (const expr of pending) {
     if (isString(expr)) {
-      return null;
+      continue;
     }
 
     if (expr.kind === "ref") {
       pending.add(resolve(expr.id));
     } else if (expr.kind === "checked") {
       pending.add(expr.projection ?? expr.type);
-    } else if (expr.kind === "enum") {
-      addEnumTags(values, expr);
-    } else if (expr.kind === "literal") {
-      if (isRecord(expr.value) || Array.isArray(expr.value)) {
-        return null;
-      }
-
-      values.add(expr.value);
-    } else if (
-      expr.kind === "union" ||
-      expr.kind === "oneOf" ||
-      expr.kind === "anyOf"
-    ) {
+    } else if (expr.kind === "untyped") {
+      pending.add(expr.object);
+    } else if (expr.kind === "intersection") {
       for (const member of expr.members) {
         pending.add(member);
       }
-    } else {
-      return null;
+    } else if (expr.kind === "object") {
+      for (const { name, required, type } of expr.fields) {
+        const values = tags(type);
+
+        if (values) {
+          fields.push([name, required, [...values]]);
+        } else if (required) {
+          fields.push([name, true]);
+        }
+      }
     }
   }
 
-  return values.size ? [...values] : null;
+  return fields;
 }
 
 function objectPlan(
   expr: Extract<TypeExpr, { kind: "object" }>,
-  child: (expr: Expression) => number,
-  resolve: (id: string) => Expression
+  child: (expr: Expression) => number
 ): IntegerPlan {
   const extra = expr.additional ?? expr.index;
-  const tags: [string, TagValue[]][] = [];
-
-  for (const field of expr.fields) {
-    const values = field.required ? tagValues(field.type, resolve) : null;
-
-    if (values) {
-      tags.push([field.name, values]);
-    }
-  }
 
   return {
     kind: "object",
-    ...(tags.length && { tags }),
-    fields: expr.fields.map(({ name, type, required }) =>
-      required ? [name, child(type), true] : [name, child(type)]
-    ),
+    fields: expr.fields.map(({ name, type }) => [name, child(type)]),
     ...(extra !== undefined && { item: child(extra) }),
     ...(expr.patterns && {
       patterns: expr.patterns.map(({ source, type }) => [source, child(type)]),
@@ -169,7 +240,7 @@ function integerPlan(
     }
 
     case "object": {
-      return objectPlan(expr, child, resolve);
+      return objectPlan(expr, child);
     }
 
     default: {
@@ -210,6 +281,35 @@ function integerPaths(plans: IntegerPlan[]) {
   }
 
   return needed;
+}
+
+function decoderTable(
+  plans: IntegerPlan[],
+  entries: Map<Expression, number>,
+  resolve: (id: string) => Expression
+) {
+  const needed = integerPaths(plans);
+  const table = new Map<number, IntegerPlan>();
+  const tags = tagLookup(resolve);
+
+  const branches = new Set(
+    plans.flatMap((plan) =>
+      plan.kind === "choice" ? (plan.alternatives ?? []) : []
+    )
+  );
+
+  for (const [expr, index] of entries) {
+    const plan = plans[index];
+
+    if (!plan || !needed.has(index)) {
+      continue;
+    }
+
+    const guards = branches.has(index) ? branchFields(expr, resolve, tags) : [];
+    table.set(index, guards.length ? { ...plan, guards } : plan);
+  }
+
+  return table;
 }
 
 export function emitDecoders(
@@ -258,16 +358,14 @@ export function emitDecoders(
     plans.push(integerPlan(expr, register, resolve));
   }
 
-  const needed = integerPaths(plans);
+  const needed = decoderTable(plans, entries, resolve);
   const refs = new Map<ValidationSite, RuntimeRef>();
   const declarations: string[] = [];
 
   if (needed.size) {
     const table = unique("integerFields");
 
-    const data = Object.fromEntries(
-      Array.from(needed, (index) => [index, plans[index]])
-    );
+    const data = Object.fromEntries(needed);
 
     declarations.push(
       "validation.int64 = true;",

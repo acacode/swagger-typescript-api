@@ -1,6 +1,7 @@
 import type { DecodedBody } from "./types.ts";
 import {
   decimalInteger,
+  exactIntegerToken,
   isContainer,
   isNumber,
   ownValue,
@@ -31,8 +32,12 @@ export type TagValue = string | number | boolean | null;
 export interface IntegerPlan {
   kind?: "choice" | "array" | "object";
   integer?: true | readonly number[];
-  tags?: readonly (readonly [string, readonly TagValue[]])[];
-  fields?: readonly (readonly [string, number, true?])[];
+  guards?: readonly (readonly [
+    name: string,
+    required: boolean,
+    allowed?: readonly TagValue[],
+  ])[];
+  fields?: readonly (readonly [string, number])[];
   patterns?: readonly (readonly [string, number])[];
   item?: number;
   alternatives?: readonly number[];
@@ -68,27 +73,39 @@ function matchesPlan(plan: IntegerPlan, value: DecodedBody["data"]) {
   return plan.kind !== "object" || !Array.isArray(value);
 }
 
-function matchesAlternative(plan: IntegerPlan, value: DecodedBody["data"]) {
-  if (!isContainer(value)) {
+function matchesAlternative(
+  plan: IntegerPlan | undefined,
+  value: DecodedBody["data"]
+) {
+  if (
+    !plan?.guards ||
+    !isContainer(value) ||
+    Array.isArray(value) ||
+    value instanceof JsonNumber
+  ) {
     return true;
   }
 
-  if (
-    plan.fields?.some(
-      ([key, , required]) => required === true && !Object.hasOwn(value, key)
-    ) === true
-  ) {
-    return false;
-  }
+  return plan.guards.every(([name, required, allowed]) => {
+    if (!Object.hasOwn(value, name)) {
+      return !required;
+    }
 
-  return (
-    plan.tags?.every(([name, tags]) => {
-      const field = ownValue(value, name);
-      const tag = field instanceof JsonNumber ? field.value : field;
+    if (!allowed) {
+      return true;
+    }
 
-      return tags.some((candidate) => candidate === tag);
-    }) ?? true
-  );
+    const field = ownValue(value, name);
+
+    if (field instanceof JsonNumber) {
+      return (
+        allowed.includes(field.value) &&
+        exactIntegerToken(field.value, field.source)
+      );
+    }
+
+    return allowed.some((candidate) => candidate === field);
+  });
 }
 
 // Flatten references at the same location before descending to a child.
@@ -108,15 +125,13 @@ function integerPlans(
       result.push(plan);
 
       for (const next of plan.alternatives ?? []) {
-        seen.add(next);
+        // Narrow before following refs and intersections. The same model
+        // can also occur outside a choice, where missing keys are allowed.
+        if (plan.kind !== "choice" || matchesAlternative(plans[next], value)) {
+          seen.add(next);
+        }
       }
     }
-  }
-
-  // Only narrow alternatives. A missing key on a plain object must not
-  // prevent decoding its other fields when validation is disabled.
-  if (result.some((plan) => plan.kind === "choice")) {
-    return result.filter((plan) => matchesAlternative(plan, value));
   }
 
   return result;

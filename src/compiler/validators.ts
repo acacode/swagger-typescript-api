@@ -88,7 +88,7 @@ function constant(
   }
 
   return isNumber(value)
-    ? `z.pipe(z.transform(JsonNumber.number), z.literal(${scalarText(value)}))`
+    ? `z.pipe(z.transform(JsonNumber.literal), z.literal(${scalarText(value)}))`
     : `z.literal(${JSON.stringify(value)})`;
 }
 
@@ -600,7 +600,7 @@ function enumValidator(
       : `z.literal(Object.values(${name}))`;
 
   const choice = name === null ? values : `z.enum(${name})`;
-  let validator = `z.pipe(z.transform(JsonNumber.number), ${choice})`;
+  let validator = `z.pipe(z.transform(JsonNumber.literal), ${choice})`;
 
   if (model.members.some((member) => member.int64 === true)) {
     const exact = int64(values);
@@ -610,7 +610,7 @@ function enumValidator(
     );
 
     validator = ordinary
-      ? `z.union([${exact}, z.pipe(z.transform(JsonNumber.number), ${values})])`
+      ? `z.union([${exact}, z.pipe(z.transform(JsonNumber.literal), ${values})])`
       : exact;
   }
 

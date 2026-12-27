@@ -36,12 +36,25 @@ const variant = (kind: Raw, id: Raw) => ({
   properties: { kind, id },
 });
 
+const splitVariant = (kind: Raw, id: Raw) => ({
+  allOf: [
+    { type: "object", required: ["kind"], properties: { kind } },
+    { type: "object", required: ["id"], properties: { id } },
+  ],
+});
+
 function taggedIds(small: Raw, large: Raw) {
   return response(
     { oneOf: [variant(small, count), variant(large, wide)] },
     "application/json"
   );
 }
+
+const exactTag = (kind: Raw) =>
+  response(
+    { oneOf: [variant(kind, wide), variant(wide, count)] },
+    "application/json"
+  );
 
 const source = doc({
   openapi: "3.1.2",
@@ -113,6 +126,8 @@ const source = doc({
             { $ref: "#/components/schemas/User" },
             "application/json"
           ),
+          221: exactTag({ type: "integer", enum: [2 ** 53] }),
+          222: exactTag({ const: 2 ** 53 }),
         },
       },
     },
@@ -257,7 +272,7 @@ describe.each(fetchModes)("URL-encoded responses (%s)", (mode) => {
 
 describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
   it.each(["3.0.3", "3.1.2"])(
-    "selects the integer representation by the required tag in %s",
+    "selects the integer representation by enum and literal tags in %s",
     async (openapi) => {
       const choices =
         openapi === "3.0.3"
@@ -272,6 +287,9 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
         info: { title: "Tags", version: "1" },
         components: {
           schemas: {
+            Both: { type: "string", enum: ["tiny", "small", "large"] },
+            Narrow: splitVariant(tag("Small"), count),
+            Wide: splitVariant(tag("Large"), wide),
             Small: { type: "string", enum: ["small", "tiny"] },
             Large:
               openapi === "3.0.3"
@@ -294,6 +312,23 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
                   { type: "integer", enum: [3] }
                 ),
                 203: choices,
+                206: response(
+                  { oneOf: [tag("Wide"), tag("Narrow")] },
+                  "application/json"
+                ),
+                207: response(
+                  {
+                    oneOf: [
+                      { ...variant(tag("Small"), count), required: ["id"] },
+                      { ...variant(tag("Large"), wide), required: ["id"] },
+                    ],
+                  },
+                  "application/json"
+                ),
+                208: taggedIds(
+                  { allOf: [tag("Small"), tag("Both")] },
+                  { allOf: [tag("Both"), tag("Large")] }
+                ),
               },
             },
           },
@@ -312,7 +347,10 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
         if (body.kind !== "decoded") throw new Error(body.kind);
         const item = body.data;
         if (item.kind === "large" || item.kind === 3 || item.kind === true) return item.id + 1n;
-        return item.id + 1;
+        if (item.kind === "small" || item.kind === "tiny" || item.kind === 1 || item.kind === 2 || item.kind === false) {
+          return item.id + 1;
+        }
+        throw new Error("Missing tag");
       }
     `
       );
@@ -326,6 +364,9 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
         [201, '"tiny"', '"large"'],
         [202, "2.0", "3e0"],
         [203, "false", "true"],
+        [206, '"small"', '"large"'],
+        [207, '"tiny"', '"large"'],
+        [208, '"small"', '"large"'],
       ] as const) {
         await expect(
           increment(status, `{"kind":${small},"id":42}`)
@@ -336,6 +377,25 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
       }
     }
   );
+
+  it("compares numeric tags before rounding to the nearest enum or constant", async () => {
+    const { read } = await consumer(mode);
+
+    for (const status of [221, 222]) {
+      for (const number of [
+        "9007199254740993",
+        "9007199254740993.0",
+        "9.007199254740993e15",
+      ]) {
+        await expect(
+          read(status, `{"kind":${number},"id":1}`)
+        ).resolves.toMatchObject({
+          kind: "decoded",
+          data: { kind: 9_007_199_254_740_993n, id: 1 },
+        });
+      }
+    }
+  });
 
   it("decodes only scalar text and preserves strings when allowed", async () => {
     const { read } = await consumer(mode);
