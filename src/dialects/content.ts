@@ -13,6 +13,7 @@ import type {
   ResponseInfo,
 } from "../ir.ts";
 import {
+  binaryRange,
   isBinaryMediaType,
   isJsonMediaType,
   mediaType,
@@ -365,6 +366,13 @@ export const media = (
 };
 
 const responseMedia = (graph: Graph, item: OutputMedia): OutputMedia => {
+  if (item.kind === "value" && item.schema && binaryRange(item.type)) {
+    return {
+      ...item,
+      binaryVariant: { kind: "binary", type: item.type, schema: item.schema },
+    };
+  }
+
   if (
     item.kind === "sequence" ||
     mediaType(item.type) !== "text/event-stream"

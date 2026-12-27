@@ -16,6 +16,7 @@ import type {
   Parameter,
 } from "../ir.ts";
 import {
+  acceptsMedia,
   mediaType,
   compareMedia,
   mediaPreference,
@@ -607,6 +608,35 @@ export function withReachableResponseMedia(op: Operation): Operation {
   };
 }
 
+function responsePayload(
+  compiler: SchemaCollector,
+  media: OutputMedia,
+  hint: string
+): Deferred {
+  const value = payload(compiler, media, "output", hint);
+
+  if (!compiler.client || media.kind !== "value" || !media.schema) {
+    return value;
+  }
+
+  const binary =
+    media.binaryVariant &&
+    payload(compiler, media.binaryVariant, "output", `${hint}Binary`);
+
+  const nativeForm = acceptsMedia(media.type, "multipart/form-data");
+
+  if (!binary && !nativeForm) {
+    return value;
+  }
+
+  return (inline) =>
+    f.createUnionTypeNode([
+      value(inline),
+      ...(binary ? [binary(inline)] : []),
+      ...(nativeForm ? [f.createTypeReferenceNode("FormData")] : []),
+    ]);
+}
+
 function responseType(
   compiler: SchemaCollector,
   info: ResponseInfo,
@@ -623,7 +653,7 @@ function responseType(
 
   const media = info.content.map((m) => ({
     type: m.type,
-    build: payload(compiler, m, "output", `${hint}Response${status}`),
+    build: responsePayload(compiler, m, `${hint}Response${status}`),
   }));
 
   return (inline) => {
@@ -772,7 +802,14 @@ function operationDescriptor(
 
         const scalars = textScalars.get(media);
 
-        return scalars ? { ...base, textScalars: scalars } : base;
+        const binaryValidator =
+          media.binaryVariant && lookup(media.binaryVariant, "output");
+
+        return {
+          ...base,
+          ...(scalars && { textScalars: scalars }),
+          ...(binaryValidator && { binaryValidator }),
+        };
       }
 
       case "multipart": {

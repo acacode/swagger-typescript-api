@@ -181,7 +181,7 @@ export type ResponseContent<Validator, Parser> = {
   formValidators?: never;
 } & ExclusiveFields<
   | ({ validator?: Validator } & (
-      | { binary?: true }
+      | { binary?: true; binaryValidator?: Validator }
       | { yaml: true }
       | { events: "text" | "json" }
       | { urlEncoded: MultipartDescriptor }

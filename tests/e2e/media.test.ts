@@ -10,8 +10,8 @@ import type {
   Decoded,
   HttpCase,
 } from "../../src/runtime/types.ts";
-import { consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
+import { compileConsumer, consumerDiagnostics } from "../consumer.ts";
+import { doc, fetchModes, generateForMode, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -115,7 +115,136 @@ const textField = (name: string) => ({
   },
 });
 
+const rangeReply = (content: Raw) => ({ description: "Report", content });
+
+function rangeSource(openapi: string) {
+  const body = { schema: { $ref: "#/components/schemas/Label" } };
+
+  const responses = {
+    200: rangeReply({ "image/*": body }),
+    201: rangeReply({ "application/*": body }),
+    202: rangeReply({ "*/*": body }),
+    203: rangeReply({ "text/*": body }),
+    206: rangeReply({
+      "*/*": body,
+      "application/*": { schema: { type: "integer", format: "int64" } },
+      "application/json": { schema: { type: "boolean" } },
+    }),
+  };
+
+  return doc({
+    openapi,
+    components: {
+      schemas: { Label: { type: "string", maxLength: 4, pattern: "^ok" } },
+    },
+    paths: { "/reports": { get: { operationId: "download", responses } } },
+  });
+}
+
+describe.each(fetchModes)("response media ranges (%s)", (mode) => {
+  it.each(["3.0.4", "3.1.2", "3.2.1"])(
+    "selects the response type and validator by concrete media in %s",
+    async (openapi) => {
+      const result = await generateForMode(rangeSource(openapi), mode);
+
+      const path = await compileConsumer(
+        result,
+        `
+      type Data<K> = Extract<Extract<api.DownloadResult, { match: K }>["body"], { kind: "decoded" }>["data"];
+      type Images = Assert<Equal<Data<"200">, string | Blob>>;
+      type Documents = Assert<Equal<Data<"201">, string | Blob>>;
+      type Any = Assert<Equal<Data<"202">, string | Blob | FormData>>;
+      type Text = Assert<Equal<Data<"203">, string>>;
+      export async function read(response: Response) {
+        const {reports} = api.createClient({baseUrl: "https://example.test", fetch: async () => response});
+        return (await reports.download()).body;
+      }
+    `
+      );
+
+      const { read } = await vi.importActual<{
+        read: (response: Response) => Promise<Reply["body"]>;
+      }>(pathToFileURL(path).href);
+
+      const get = async (status: number, type: string, data: BodyInit) =>
+        await read(
+          new Response(data, { status, headers: { "content-type": type } })
+        );
+
+      const bytes = Uint8Array.of(255, 0, 8);
+
+      for (const [status, range, type] of [
+        [200, "image/*", "image/png"],
+        [201, "application/*", "application/pdf"],
+        [202, "*/*", "audio/mpeg"],
+      ] as const) {
+        const body = await get(status, type, bytes);
+        expect(body).toMatchObject({ kind: "decoded", contentType: range });
+
+        if (body.kind !== "decoded" || !(body.data instanceof Blob)) {
+          throw new Error("Expected binary data");
+        }
+
+        await expect(body.data.arrayBuffer()).resolves.toStrictEqual(
+          bytes.buffer
+        );
+      }
+
+      const expected = mode === "zod" ? "invalid" : "decoded";
+
+      for (const [status, type, text, expectedBody] of [
+        [200, "image/svg+xml", "ok", { kind: "decoded", data: "ok" }],
+        [201, "application/foo+json", '"ok"', { kind: "decoded", data: "ok" }],
+        [203, "text/plain", "ok", { kind: "decoded", data: "ok" }],
+        [
+          206,
+          "application/json",
+          "true",
+          { kind: "decoded", contentType: "application/json", data: true },
+        ],
+        [
+          206,
+          "application/foo+json",
+          "9007199254740993",
+          {
+            kind: "decoded",
+            contentType: "application/*",
+            data: 9_007_199_254_740_993n,
+          },
+        ],
+        [200, "image/png", "12345", { kind: expected }],
+        [201, "application/json", '"bad"', { kind: expected }],
+        [202, "text/plain", "bad", { kind: expected }],
+      ] as const) {
+        await expect(get(status, type, text)).resolves.toMatchObject(
+          expectedBody
+        );
+      }
+
+      const form = new FormData();
+      form.append("name", "Ada");
+      const reply = await read(new Response(form, { status: 202 }));
+      expect(reply).toMatchObject({ kind: "decoded", contentType: "*/*" });
+      const data = reply.kind === "decoded" && reply.data;
+      expect(data instanceof FormData && data.get("name")).toBe("Ada");
+    }
+  );
+});
+
 describe("Response representations", () => {
+  it("keeps standalone range contracts independent of Fetch representations", async () => {
+    const result = await generateForMode(rangeSource("3.1.2"), "standalone");
+    await expect(
+      consumerDiagnostics(
+        result,
+        `
+    type Body = Extract<api.DownloadResult,{match:"200"}>["body"];
+    type Image = Assert<Equal<Extract<Body,{kind:"decoded"}>["data"],string>>;
+  `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
   it.each([
     [false, false],
     [false, true],

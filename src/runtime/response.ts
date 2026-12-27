@@ -1,4 +1,5 @@
 import {
+  binaryRange,
   contentTypeHeader,
   eventParser,
   headerParameters,
@@ -816,15 +817,19 @@ function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
 }
 
 export const binaryResponse = (media: ResponseMedia, type: string) =>
-  media.binary === true ||
-  (media.type.includes("*") && isBinaryMediaType(type));
+  media.binary === true || (binaryRange(media.type) && isBinaryMediaType(type));
 
 export function validatedBody(
   media: ResponseMedia,
   type: string,
   data: WireField[1]
 ): WireResult["body"] {
-  const parsed = media.validator?.safeParse(data);
+  const validator =
+    media.binaryValidator && isBinaryMediaType(type)
+      ? media.binaryValidator
+      : media.validator;
+
+  const parsed = validator?.safeParse(data);
 
   if (parsed && !parsed.success) {
     return { kind: "invalid", cause: parsed.error };
@@ -882,12 +887,19 @@ export async function readMultipart(
   let data: unknown;
 
   try {
-    data = media.form
-      ? await collectMultipart(
-          decodedParts(response, media.form, media.form),
-          media.form.repeatUnknown === true
-        )
-      : await response.formData();
+    if (!media.form) {
+      // A wildcard has no named part schema. Fetch parses the native form.
+      return {
+        kind: "decoded",
+        contentType: media.type,
+        data: await response.formData(),
+      };
+    }
+
+    data = await collectMultipart(
+      decodedParts(response, media.form, media.form),
+      media.form.repeatUnknown === true
+    );
   } catch (error) {
     return { kind: "invalid", cause: error };
   }

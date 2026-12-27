@@ -70,11 +70,17 @@ export type Parameter = ParameterDescriptor & {
   description?: string;
 };
 
+type BinaryMedia = Readonly<{ kind: "binary"; schema: NodeRef }>;
+
 export type Media = Readonly<
   { type: string } & ExclusiveFields<
-    | { kind: "value"; schema?: NodeRef }
+    | {
+        kind: "value";
+        schema?: NodeRef;
+        binaryVariant?: BinaryMedia & { type: string };
+      }
     | { kind: "yaml"; schema: NodeRef }
-    | { kind: "binary"; schema: NodeRef }
+    | BinaryMedia
     | { kind: "events"; events: "text"; schema?: NodeRef }
     | { kind: "events"; events: "json"; schema: NodeRef }
     | {

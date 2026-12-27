@@ -32,6 +32,12 @@ const textualApplication =
 
 const binaryGroup = /^(?:application|image|audio|video|font|model)\//u;
 
+export function binaryRange(type: string) {
+  const mime = mediaType(type);
+
+  return mime === "*/*" || (mime.endsWith("/*") && binaryGroup.test(mime));
+}
+
 export const isBinaryMediaType = (type: string) => {
   const mime = mediaType(type);
 
