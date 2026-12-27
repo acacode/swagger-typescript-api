@@ -9,6 +9,7 @@ import * as z from "zod";
 import type { Source, SourceAccess, SourceLocation } from "../api/contracts.ts";
 import { GenerationError } from "../ir.ts";
 import type { JsonValue, NodeRef, Options } from "../ir.ts";
+import { repositoryEntry } from "./repository.ts";
 import {
   documentAt,
   isNumber,
@@ -265,7 +266,8 @@ export const openResources = async (
   const { signal } = access;
   checkSignal(signal);
 
-  const { url: entry, value: input } = await entryResource(source);
+  const { url: sourceUrl, value: input } = await entryResource(source);
+  const entry = repositoryEntry(sourceUrl);
 
   const documents = new Map<string, NodeRef>();
   const origins = new Set<string>([entry.origin]);
@@ -439,7 +441,7 @@ export const openResources = async (
       const response = await fetch(url, {
         redirect: "manual",
         ...(signal && { signal }),
-        ...(url.origin === entry.origin &&
+        ...(url.origin === sourceUrl.origin &&
           access.headers && { headers: access.headers }),
       });
 

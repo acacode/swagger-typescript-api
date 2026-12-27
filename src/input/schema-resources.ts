@@ -9,6 +9,7 @@ import type { Edge, Position, VirtualNode } from "../dialects/positions.ts";
 import { GenerationError } from "../ir.ts";
 import type { Graph, JsonValue, NodeRef } from "../ir.ts";
 import { dynamicGraph } from "./dynamic-graph.ts";
+import { repositoryReference } from "./repository.ts";
 import { resourceUri } from "./resources.ts";
 import { inheritIntegerDigits, isString, isUriReference } from "./values.ts";
 
@@ -307,7 +308,7 @@ export function schemaResources(
     return graph.dialect.jsonSchema2020 ? scopeFor(node) : undefined;
   }
 
-  function destination(node: NodeRef, address: string, edge: Edge) {
+  function destination(node: NodeRef, reference: string, edge: Edge) {
     const { source, section, mapping } = edge;
 
     // Only a Schema Object's own references inherit an embedded $id.
@@ -319,6 +320,11 @@ export function schemaResources(
       section === "schemas" && !mapping
         ? scopes.get(`schemas:${node.id}`)
         : document;
+
+    const address = repositoryReference(
+      reference,
+      scope?.uri ?? resourceUri(node)
+    );
 
     if (!scope) {
       return { address };
