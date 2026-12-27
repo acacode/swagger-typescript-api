@@ -28,6 +28,21 @@ const collection = (item: Raw, value: Raw) => ({
 const record = { type: "object", properties: { id: count } };
 const code = { $ref: "#/components/schemas/Code" };
 
+const tag = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+
+const variant = (kind: Raw, id: Raw) => ({
+  type: "object",
+  required: ["kind", "id"],
+  properties: { kind, id },
+});
+
+function taggedIds(small: Raw, large: Raw) {
+  return response(
+    { oneOf: [variant(small, count), variant(large, wide)] },
+    "application/json"
+  );
+}
+
 const source = doc({
   openapi: "3.1.2",
   info: { title: "Decoding", version: "1" },
@@ -145,6 +160,87 @@ async function consumer(mode: FetchMode) {
 }
 
 describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
+  it.each(["3.0.3", "3.1.2"])(
+    "selects the integer representation by the required tag in %s",
+    async (openapi) => {
+      const choices =
+        openapi === "3.0.3"
+          ? taggedIds(
+              { type: "boolean", enum: [false] },
+              { type: "boolean", enum: [true] }
+            )
+          : taggedIds({ const: false }, { const: true });
+
+      const sourceWithTags = doc({
+        openapi,
+        info: { title: "Tags", version: "1" },
+        components: {
+          schemas: {
+            Small: { type: "string", enum: ["small", "tiny"] },
+            Large:
+              openapi === "3.0.3"
+                ? { type: "string", enum: ["large"] }
+                : { const: "large" },
+          },
+        },
+        paths: {
+          "/items": {
+            get: {
+              operationId: "read",
+              responses: {
+                200: taggedIds(
+                  { type: "string", enum: ["small"] },
+                  { type: "string", enum: ["large"] }
+                ),
+                201: taggedIds(tag("Small"), tag("Large")),
+                202: taggedIds(
+                  { type: "integer", enum: [1, 2] },
+                  { type: "integer", enum: [3] }
+                ),
+                203: choices,
+              },
+            },
+          },
+        },
+      });
+
+      const path = await compileConsumer(
+        await generateForMode(sourceWithTags, mode),
+        `
+      export async function increment(status: number, text: string) {
+        const client = api.createClient({
+          baseUrl: "https://example.test",
+          fetch: async () => new Response(text, {status, headers: {"content-type":"application/json"}}),
+        });
+        const { body } = await client.items.read();
+        if (body.kind !== "decoded") throw new Error(body.kind);
+        const item = body.data;
+        if (item.kind === "large" || item.kind === 3 || item.kind === true) return item.id + 1n;
+        return item.id + 1;
+      }
+    `
+      );
+
+      const { increment } = await vi.importActual<{
+        increment: (status: number, text: string) => Promise<bigint | number>;
+      }>(pathToFileURL(path).href);
+
+      for (const [status, small, large] of [
+        [200, '"small"', '"large"'],
+        [201, '"tiny"', '"large"'],
+        [202, "2.0", "3e0"],
+        [203, "false", "true"],
+      ] as const) {
+        await expect(
+          increment(status, `{"kind":${small},"id":42}`)
+        ).resolves.toBe(43);
+        await expect(
+          increment(status, `{"id":9007199254740993,"kind":${large}}`)
+        ).resolves.toBe(9_007_199_254_740_994n);
+      }
+    }
+  );
+
   it("decodes only scalar text and preserves strings when allowed", async () => {
     const { read } = await consumer(mode);
 

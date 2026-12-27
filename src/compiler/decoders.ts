@@ -1,7 +1,6 @@
-import { isNumber, isString } from "../input/values.ts";
+import { isNumber, isRecord, isString } from "../input/values.ts";
 import type { Direction } from "../ir.ts";
-import type { IntegerPlan } from "../runtime/decoding.ts";
-import { typeProjection } from "./names.ts";
+import type { IntegerPlan, TagValue } from "../runtime/decoding.ts";
 import type { TypeEnvironment } from "./names.ts";
 import type { Enumeration, TypeExpr } from "./types.ts";
 import { RuntimeRef } from "./validators.ts";
@@ -29,23 +28,68 @@ function literalPlan(
   };
 }
 
+function addEnumTags(values: Set<TagValue>, expr: Enumeration) {
+  for (const member of expr.members) {
+    values.add(member.value);
+  }
+
+  if (expr.nullable) {
+    values.add(null);
+  }
+}
+
+// Inline enums are usually references by the time the decoder is emitted.
+// Only narrow on a complete set of wire values. An open union is not a tag.
+function tagValues(root: TypeExpr, resolve: (id: string) => Expression) {
+  const pending = new Set<Expression>([root]);
+  const values = new Set<TagValue>();
+
+  for (const expr of pending) {
+    if (isString(expr)) {
+      return null;
+    }
+
+    if (expr.kind === "ref") {
+      pending.add(resolve(expr.id));
+    } else if (expr.kind === "checked") {
+      pending.add(expr.projection ?? expr.type);
+    } else if (expr.kind === "enum") {
+      addEnumTags(values, expr);
+    } else if (expr.kind === "literal") {
+      if (isRecord(expr.value) || Array.isArray(expr.value)) {
+        return null;
+      }
+
+      values.add(expr.value);
+    } else if (
+      expr.kind === "union" ||
+      expr.kind === "oneOf" ||
+      expr.kind === "anyOf"
+    ) {
+      for (const member of expr.members) {
+        pending.add(member);
+      }
+    } else {
+      return null;
+    }
+  }
+
+  return values.size ? [...values] : null;
+}
+
 function objectPlan(
   expr: Extract<TypeExpr, { kind: "object" }>,
-  child: (expr: Expression) => number
+  child: (expr: Expression) => number,
+  resolve: (id: string) => Expression
 ): IntegerPlan {
   const extra = expr.additional ?? expr.index;
-  const tags: [string, string][] = [];
+  const tags: [string, TagValue[]][] = [];
 
   for (const field of expr.fields) {
-    const type = typeProjection(field.type);
+    const values = field.required ? tagValues(field.type, resolve) : null;
 
-    if (
-      field.required &&
-      !isString(type) &&
-      type.kind === "literal" &&
-      isString(type.value)
-    ) {
-      tags.push([field.name, type.value]);
+    if (values) {
+      tags.push([field.name, values]);
     }
   }
 
@@ -125,7 +169,7 @@ function integerPlan(
     }
 
     case "object": {
-      return objectPlan(expr, child);
+      return objectPlan(expr, child, resolve);
     }
 
     default: {

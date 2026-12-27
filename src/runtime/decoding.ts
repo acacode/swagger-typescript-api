@@ -26,10 +26,12 @@ export class JsonNumber {
   }
 }
 
+export type TagValue = string | number | boolean | null;
+
 export interface IntegerPlan {
   kind?: "choice" | "array" | "object";
   integer?: true | readonly number[];
-  tags?: readonly (readonly [string, string])[];
+  tags?: readonly (readonly [string, readonly TagValue[]])[];
   fields?: readonly (readonly [string, number, true?])[];
   patterns?: readonly (readonly [string, number])[];
   item?: number;
@@ -63,14 +65,29 @@ function matchesPlan(plan: IntegerPlan, value: DecodedBody["data"]) {
     return Array.isArray(value);
   }
 
-  if (plan.kind === "object" && Array.isArray(value)) {
+  return plan.kind !== "object" || !Array.isArray(value);
+}
+
+function matchesAlternative(plan: IntegerPlan, value: DecodedBody["data"]) {
+  if (!isContainer(value)) {
+    return true;
+  }
+
+  if (
+    plan.fields?.some(
+      ([key, , required]) => required === true && !Object.hasOwn(value, key)
+    ) === true
+  ) {
     return false;
   }
 
   return (
-    !plan.tags ||
-    (isContainer(value) &&
-      plan.tags.every(([name, tag]) => ownValue(value, name) === tag))
+    plan.tags?.every(([name, tags]) => {
+      const field = ownValue(value, name);
+      const tag = field instanceof JsonNumber ? field.value : field;
+
+      return tags.some((candidate) => candidate === tag);
+    }) ?? true
   );
 }
 
@@ -98,14 +115,8 @@ function integerPlans(
 
   // Only narrow alternatives. A missing key on a plain object must not
   // prevent decoding its other fields when validation is disabled.
-  if (isContainer(value) && result.some((plan) => plan.kind === "choice")) {
-    return result.filter(
-      (plan) =>
-        !plan.fields ||
-        plan.fields.every(
-          ([key, , required]) => !required || Object.hasOwn(value, key)
-        )
-    );
+  if (result.some((plan) => plan.kind === "choice")) {
+    return result.filter((plan) => matchesAlternative(plan, value));
   }
 
   return result;
