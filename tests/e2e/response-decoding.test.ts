@@ -159,6 +159,102 @@ async function consumer(mode: FetchMode) {
   return await vi.importActual<{ read: Read }>(pathToFileURL(path).href);
 }
 
+const formType = "application/x-www-form-urlencoded";
+
+function formSource(openapi: string) {
+  const schema = { $ref: "#/components/schemas/Entry" };
+
+  const encoding =
+    openapi === "3.2.1" ? {} : { name: { contentType: "application/json" } };
+
+  const post = {
+    operationId: "exchange",
+    requestBody: { required: true, content: { [formType]: { schema } } },
+    responses: {
+      200: {
+        description: "Object",
+        content: { [formType]: { schema, encoding } },
+      },
+      201: response(count, formType),
+      202: { description: "Raw", content: { [formType]: {} } },
+    },
+  };
+
+  const Entry = {
+    type: "object",
+    required: ["id", "name", "active", "tags"],
+    properties: {
+      id: wide,
+      name: { type: "string" },
+      active: flag,
+      tags: { type: "array", items: { type: "string" } },
+    },
+  };
+
+  return doc({
+    openapi,
+    components: { schemas: { Entry } },
+    paths: { "/forms": { post } },
+  });
+}
+
+describe.each(fetchModes)("URL-encoded responses (%s)", (mode) => {
+  it.each(["3.0.4", "3.1.2", "3.2.1"])(
+    "round-trips typed fields and preserves raw text in %s",
+    async (openapi) => {
+      const result = await generateForMode(formSource(openapi), mode);
+
+      const path = await compileConsumer(
+        result,
+        `
+      type Data<K> = Extract<Extract<api.ExchangeResult, { match: K }>["body"], { kind: "decoded" }>["data"];
+      type ObjectReply = Assert<Equal<Data<"200">, api.Entry>>;
+      type Scalar = Assert<Equal<Data<"201">, number>>;
+      type Raw = Assert<Equal<Data<"202">, string>>;
+      export async function read(status: number, value?: string) {
+        const {forms} = api.createClient({
+          baseUrl: "https://wire.test",
+          fetch: async (request, init) => new Response(value ?? await new Request(request, init).text(), {
+            status, headers: {"content-type": "application/x-www-form-urlencoded; charset=utf-8"},
+          }),
+        });
+        const {body} = await forms.exchange({body:{
+          id: 9007199254740993n, name: "Alice + Bob", active: true, tags: ["a", "b"]
+        }});
+        return body;
+      }
+    `
+      );
+
+      const { read } = await vi.importActual<{
+        read: (status: number, value?: string) => ReturnType<Read>;
+      }>(pathToFileURL(path).href);
+
+      await expect(read(200)).resolves.toStrictEqual({
+        kind: "decoded",
+        contentType: formType,
+        data: {
+          id: 9_007_199_254_740_993n,
+          name: "Alice + Bob",
+          active: true,
+          tags: ["a", "b"],
+        },
+      });
+      await expect(read(200, "id=%ZZ")).resolves.toMatchObject({
+        kind: "invalid",
+      });
+      await expect(read(201, "42")).resolves.toMatchObject({
+        kind: "decoded",
+        data: 42,
+      });
+      await expect(read(202, "id=42+1")).resolves.toMatchObject({
+        kind: "decoded",
+        data: "id=42+1",
+      });
+    }
+  );
+});
+
 describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
   it.each(["3.0.3", "3.1.2"])(
     "selects the integer representation by the required tag in %s",

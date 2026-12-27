@@ -42,6 +42,7 @@ export interface SchemaCollector {
   readonly client: boolean;
   readonly forms: Forms;
   parameterObject: ReturnType<typeof parameterObjects>;
+  usesText: (media: Media, direction: Direction) => boolean;
   checkText: (site: Media | Parameter, omitNull?: boolean) => void;
   type: (
     node: NodeRef,
@@ -77,6 +78,18 @@ export function collectSchemas<T>(
     }
   }
 
+  function usesText(media: Media, direction: Direction) {
+    if (media.kind === "urlEncodedResponse") {
+      return !forms.urlFormReplies.has(media);
+    }
+
+    const scalar =
+      media.kind === "value" ||
+      (media.kind === "binary" && direction === "input");
+
+    return scalar && bodyEncoding(media.type) === "text";
+  }
+
   function collectTextScalar(
     media: Media | undefined,
     direction: Direction,
@@ -86,11 +99,7 @@ export function collectSchemas<T>(
       return;
     }
 
-    if (
-      media?.kind === "value" &&
-      bodyEncoding(media.type) === "text" &&
-      !allowsPlainText(graph, node)
-    ) {
+    if (media && usesText(media, direction) && !allowsPlainText(graph, node)) {
       const kinds = ["number", "boolean"] as const;
 
       // An empty list means there is no decodable text representation.
@@ -105,6 +114,7 @@ export function collectSchemas<T>(
     client: options.client,
     forms,
     parameterObject: parameterObjects(graph),
+    usesText,
     checkText: (site, omitNull) => {
       translator.checkText(site, omitNull);
     },

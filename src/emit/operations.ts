@@ -240,15 +240,10 @@ function encodedPayload(
     return formInput(build, media.urlEncoded, multipart);
   }
 
-  const scalar =
-    media.kind === "value" ||
-    (media.kind === "binary" && direction === "input");
-
   if (
     compiler.client &&
-    scalar &&
-    !mediaType(media.type).includes("*") &&
-    bodyEncoding(media.type) === "text"
+    compiler.usesText(media, direction) &&
+    !mediaType(media.type).includes("*")
   ) {
     compiler.checkText(media);
 
@@ -261,6 +256,14 @@ function encodedPayload(
 
   if (build) {
     return build;
+  }
+
+  if (
+    compiler.client &&
+    direction === "output" &&
+    bodyEncoding(media.type) === "form"
+  ) {
+    return () => f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
   }
 
   if (mediaType(media.type) === "multipart/form-data") {
@@ -759,10 +762,17 @@ function operationDescriptor(
         };
       }
 
+      case "value":
       case "urlEncodedResponse": {
         const urlEncoded = urlFormReplies.get(media);
 
-        return urlEncoded ? { ...base, urlEncoded } : base;
+        if (urlEncoded) {
+          return { ...base, urlEncoded };
+        }
+
+        const scalars = textScalars.get(media);
+
+        return scalars ? { ...base, textScalars: scalars } : base;
       }
 
       case "multipart": {
@@ -787,12 +797,6 @@ function operationDescriptor(
               ordered: { ...form, ...reader },
             }
           : { ...base, form: { ...form, ...reader } };
-      }
-
-      case "value": {
-        const scalars = textScalars.get(media);
-
-        return scalars ? { ...base, textScalars: scalars } : base;
       }
 
       default: {

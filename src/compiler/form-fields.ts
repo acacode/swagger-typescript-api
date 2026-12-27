@@ -502,7 +502,10 @@ function replyFields(
 
   const codecs = new Map<string, FormEncodings[string]>(
     Object.entries(
-      encoding.value === undefined ? {} : formEncodings(graph, encoding, root)
+      // Before 3.2, Encoding Objects only apply to requests.
+      graph.dialect.form.responses && encoding.value !== undefined
+        ? formEncodings(graph, encoding, root)
+        : {}
     )
   );
 

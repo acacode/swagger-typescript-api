@@ -630,7 +630,8 @@ const responseContent = (
     const item = bodyMedia(graph, entry, type, "output");
 
     if (
-      graph.dialect.form.responses &&
+      !graph.dialect.swagger &&
+      item.kind === "value" &&
       item.schema &&
       mediaType(type) === "application/x-www-form-urlencoded"
     ) {
