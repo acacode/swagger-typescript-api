@@ -247,13 +247,13 @@ function numericValidator(integer: boolean, rules: NumberRule[] = []) {
     : "z.number()";
 
   if (!rules.length) {
-    return `JsonNumber.numeric(${base})`;
+    return `JsonNumber.numeric(${integer},${base})`;
   }
 
   const ordinary = rules.map((rule) => check(rule, false)).join(",");
   const exact = rules.map((rule) => check(rule, true)).join(",");
 
-  return `JsonNumber.numeric(${base}.check(${ordinary}),z.bigint().check(${exact}))`;
+  return `JsonNumber.numeric(${integer},${base}.check(${ordinary}),z.bigint().check(${exact}))`;
 }
 
 function scalarChecks(

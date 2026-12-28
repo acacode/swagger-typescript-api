@@ -130,8 +130,8 @@ const faults = [
   [
     "conformance/schema-integers",
     validation,
-    "return new JsonNumber(value, source);",
-    "return new JsonNumber(value, String(value));",
+    "new JsonNumber(value, source)",
+    "new JsonNumber(value, String(value))",
     "OpenAPI 3.2.1 signed integers > decodes exact decimal tokens and sends the same integers as JSON numbers",
     'AssertionError: {"full":-9223372036854775808}',
   ],

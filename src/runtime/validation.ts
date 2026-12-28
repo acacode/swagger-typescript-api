@@ -75,6 +75,7 @@ function parseValue<T>(
 
 const validation = {
   int64: false,
+  decimals: true,
   collectItems: false,
   collectProperties: false,
   sharedInt64: false,
@@ -290,6 +291,9 @@ export function decimalInteger(source: string, maxDigits: number) {
   return negative ? -magnitude : magnitude;
 }
 
+export const isIntegerToken = (source: string) =>
+  decimalInteger(source, 309) !== null;
+
 // A rounded JavaScript number can equal a different enum member or const.
 // Use the exact digits even for decimal and exponent forms of an integer.
 export function exactIntegerToken(value: number, source: string) {
@@ -452,9 +456,32 @@ class JsonNumber {
       : value;
   }
 
-  static numeric(ordinary: z.ZodMiniType, exact?: z.ZodMiniType) {
+  private static readonly checkedInteger = (
+    value: RequestInput["body"],
+    context: z.core.ParsePayload
+  ) => {
+    if (value instanceof JsonNumber && !isIntegerToken(value.source)) {
+      context.issues.push({
+        code: "custom",
+        input: value.value,
+        message: "Expected an integer.",
+      });
+    }
+
+    return JsonNumber.number(value);
+  };
+
+  static numeric(
+    requireInteger: boolean,
+    ordinary: z.ZodMiniType,
+    exact?: z.ZodMiniType
+  ) {
+    const unwrap = requireInteger
+      ? JsonNumber.checkedInteger
+      : JsonNumber.number;
+
     if (!validation.int64 || !(validation.sharedInt64 || exact)) {
-      return z.pipe(z.transform(JsonNumber.number), ordinary);
+      return z.pipe(z.transform(unwrap), ordinary);
     }
 
     return z.transform((value, context) => {
@@ -462,7 +489,7 @@ class JsonNumber {
         return exact ? parseValue(exact, value.shared, context) : value.shared;
       }
 
-      const number = JsonNumber.number(value);
+      const number = unwrap(value, context);
 
       if (isInt64Probe(value) && isNumber(number)) {
         return number;
@@ -546,15 +573,14 @@ function reviveNumber(
     return value;
   }
 
-  if (!validation.int64 || !Number.isInteger(value)) {
-    return wireNumber(value, source);
-  }
+  const unsafe = validation.int64 && !Number.isSafeInteger(value);
 
-  if (!Number.isSafeInteger(value) || /[.Ee]/u.test(source)) {
-    return new JsonNumber(value, source);
-  }
+  const decimal =
+    (validation.int64 || validation.decimals) && /[.Ee]/u.test(source);
 
-  return value;
+  return Number.isInteger(value) && (unsafe || decimal)
+    ? new JsonNumber(value, source)
+    : wireNumber(value, source);
 }
 
 // JSON.parse visits children recursively when given a reviver. Count only
@@ -594,8 +620,22 @@ function readJson(text: string, revive: boolean) {
 export const parseRequestJson = (text: string) =>
   readJson(text, validation.int64);
 
-export const parseJson = (text: string) =>
-  readJson(text, validation.int64 || /\d{16}/u.test(text));
+const unrevivedJson = new WeakSet<object>();
+
+export function parseJson(text: string) {
+  const revive =
+    validation.int64 ||
+    /\d{16}/u.test(text) ||
+    (validation.decimals && /\d[.Ee]/u.test(text));
+
+  const data = readJson(text, revive);
+
+  if (!revive && validation.decimals && isContainer(data)) {
+    unrevivedJson.add(data);
+  }
+
+  return data;
+}
 
 export async function parseYaml(text: string): Promise<DecodedBody["data"]> {
   const { isScalar, parseDocument, visit } = await import("yaml");
@@ -1229,7 +1269,7 @@ function mergeData(
   mode?: ProjectionMode,
   depth = 0
 ): DecodedBody["data"] {
-  if (!validation.int64 || data instanceof Blob) {
+  if ((!validation.int64 && mode !== "wire") || data instanceof Blob) {
     return data;
   }
 
@@ -1289,7 +1329,9 @@ export function decodedData(
   data: DecodedBody["data"],
   projections: DecodedBody["data"][]
 ) {
-  return mergeData(data, projections, "wire");
+  return isContainer(data) && unrevivedJson.has(data)
+    ? data
+    : mergeData(data, projections, "wire");
 }
 
 function shareRequiredInt64(schema: z.ZodMiniType) {

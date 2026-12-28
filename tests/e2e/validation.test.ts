@@ -387,6 +387,15 @@ describe("client validation", () => {
       });
     }
 
+    fetch.mockResolvedValueOnce(
+      new Response('{"status":"ok","rank":1.0000000000000001}', {
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    await expect(client.pets.updatePet({ path, body })).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+
     for (const invalid of [
       { ...body, status: "other" },
       { ...body, rank: 2 },

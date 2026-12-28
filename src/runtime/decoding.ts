@@ -4,6 +4,7 @@ import {
   exactIntegerToken,
   isBigInt,
   isContainer,
+  isIntegerToken,
   isNumber,
   isRecord,
   isString,
@@ -17,7 +18,7 @@ import {
 export const jsonErrors = null;
 
 /** @public */
-export const validation = { int64: false };
+export const validation = { int64: false, decimals: false };
 
 /** @public */
 export class JsonNumber {
@@ -113,7 +114,9 @@ function matchesPlan(plan: IntegerPlan, value: DecodedBody["data"]) {
       return plan.kind === "number" || Number.isInteger(value);
     }
 
-    return value instanceof JsonNumber || isBigInt(value);
+    return value instanceof JsonNumber
+      ? plan.kind === "number" || isIntegerToken(value.source)
+      : isBigInt(value);
   }
 
   if (plan.kind === "boolean") {
