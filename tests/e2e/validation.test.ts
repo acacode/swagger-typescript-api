@@ -79,6 +79,32 @@ const enumSource = doc({
 });
 
 describe("client validation", () => {
+  it("checks the original digits of integer responses without an int64 schema", async () => {
+    const createClient = await generate();
+    const fetch = vi.fn<typeof globalThis.fetch>();
+    const client = createClient({ ...options, fetch });
+
+    const read = async (id: string) => {
+      fetch.mockResolvedValueOnce(
+        new Response(`[{"id":${id},"name":"A","extra":1e-400}]`, {
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+
+      return await client.pets.listPets();
+    };
+
+    for (const id of ["1.0000000000000001", "1e-400"]) {
+      await expect(read(id)).resolves.toMatchObject({
+        body: { kind: "invalid" },
+      });
+    }
+
+    await expect(read("10e-1")).resolves.toMatchObject({
+      body: { kind: "decoded", data: [{ id: 1, name: "A", extra: 0 }] },
+    });
+  });
+
   it("decodes the original JSON response without cloning it (#1827)", async () => {
     const createClient = await generate();
     const data = [{ id: 1, name: "A" }];

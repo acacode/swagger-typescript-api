@@ -120,6 +120,7 @@ const source = doc({
       },
       LongCode: { ...wide, enum: [3, 4] },
       ShortCode: { ...count, enum: [5, 6] },
+      ShortList: { type: "array", items: wide, maxItems: 1 },
       Code: {
         type: "integer",
         enum: [1, 2],
@@ -182,6 +183,15 @@ const source = doc({
             { const: { flags: ["long"] } }
           ),
           226: taggedIds({ const: 0.5 }, count),
+          227: taggedIds({ type: "number" }, count),
+          228: response(
+            {
+              oneOf: [tag("ShortList"), { ...list, minItems: 2 }],
+            },
+            "application/json"
+          ),
+          229: taggedIds({ maxItems: 1 }, { minItems: 2 }),
+          230: response(tag("ShortList"), "application/json"),
         },
       },
     },
@@ -590,6 +600,54 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
       kind: "decoded",
       data: { kind: 1, id: 3n },
     });
+  });
+
+  it("uses the wire digits when a fractional tag rounds to an integer", async () => {
+    const { read } = await consumer(mode);
+
+    for (const token of [
+      "1.0000000000000001",
+      "10000000000000001e-16",
+      "1e-400",
+    ]) {
+      await expect(
+        read(227, `{"kind":${token},"id":3}`)
+      ).resolves.toMatchObject({
+        kind: "decoded",
+        data: { kind: Number(token), id: 3 },
+      });
+    }
+  });
+
+  it("checks array bounds before converting the items", async () => {
+    const { read } = await consumer(mode);
+
+    await expect(read(228, "[1,2]")).resolves.toMatchObject({
+      kind: "decoded",
+      data: [1, 2],
+    });
+    await expect(read(228, "[9007199254740993]")).resolves.toMatchObject({
+      kind: "decoded",
+      data: [9_007_199_254_740_993n],
+    });
+    await expect(read(230, "[1,2]")).resolves.toMatchObject(
+      mode === "default"
+        ? { kind: "decoded", data: [1n, 2n] }
+        : { kind: "invalid" }
+    );
+  });
+
+  it("checks the length of a nested array before converting a sibling", async () => {
+    const { read } = await consumer(mode);
+
+    for (const [kind, id] of [
+      [[1], 3],
+      [[1, 2], 3n],
+    ] as const) {
+      await expect(
+        read(229, JSON.stringify({ kind, id: 3 }))
+      ).resolves.toMatchObject({ kind: "decoded", data: { kind, id } });
+    }
   });
 
   it("converts only int64 enum members across references and alternatives", async () => {
