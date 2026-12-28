@@ -282,6 +282,44 @@ describe("OpenAPI 3.2 sequential media", () => {
     });
   });
 
+  it.each(fetchModes)(
+    "selects the batch by an integer tag already decoded by itemSchema (%s)",
+    async (mode) => {
+      const variant = (kind: number, id: Raw) => ({
+        type: "array",
+        items: row({ kind: { const: kind }, id }),
+      });
+
+      const media = {
+        itemSchema: row({ kind: int64 }),
+        schema: { oneOf: [variant(1, int64), variant(2, integer)] },
+      };
+
+      const wide = await client(
+        lines,
+        media,
+        '{"kind":1,"id":3}\n{"kind":1,"id":9007199254740993}\n',
+        mode
+      );
+
+      await expect(wide.exchange({})).resolves.toMatchObject({
+        body: {
+          kind: "decoded",
+          data: [
+            { kind: 1n, id: 3n },
+            { kind: 1n, id: 9_007_199_254_740_993n },
+          ],
+        },
+      });
+
+      const narrow = await client(lines, media, '{"kind":2,"id":3}\n', mode);
+
+      await expect(narrow.exchange({})).resolves.toMatchObject({
+        body: { kind: "decoded", data: [{ kind: 2n, id: 3 }] },
+      });
+    }
+  );
+
   it("rejects itemSchema on non-sequential media at the referenced source", async () => {
     const result = await Sta.generate({
       source: source("application/json", { itemSchema: integer }),

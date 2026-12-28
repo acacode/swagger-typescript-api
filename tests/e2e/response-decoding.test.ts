@@ -30,6 +30,52 @@ const code = { $ref: "#/components/schemas/Code" };
 
 const tag = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
+const repository = {
+  type: "object",
+  required: ["id", "url"],
+  properties: { id: wide, url: { type: "string" } },
+};
+
+const projectItem = {
+  oneOf: [
+    {
+      type: "object",
+      required: ["id", "base"],
+      properties: {
+        id: wide,
+        base: {
+          type: "object",
+          required: ["repo"],
+          properties: { repo: tag("Repository") },
+        },
+      },
+    },
+    {
+      type: "object",
+      required: ["id", "title"],
+      properties: { id: count, title: { type: "string" } },
+    },
+  ],
+};
+
+const reviewRule = {
+  anyOf: [
+    { type: "object", required: ["id"], properties: { id: count } },
+    {
+      type: "object",
+      properties: {
+        reviewers: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { reviewer: { anyOf: [tag("User"), tag("Team")] } },
+          },
+        },
+      },
+    },
+  ],
+};
+
 const variant = (kind: Raw, id: Raw) => ({
   type: "object",
   required: ["kind", "id"],
@@ -61,6 +107,7 @@ const source = doc({
   info: { title: "Decoding", version: "1" },
   components: {
     schemas: {
+      Repository: repository,
       User: {
         type: "object",
         required: ["id", "login"],
@@ -128,6 +175,13 @@ const source = doc({
           ),
           221: exactTag({ type: "integer", enum: [2 ** 53] }),
           222: exactTag({ const: 2 ** 53 }),
+          223: response(projectItem, "application/json"),
+          224: response(reviewRule, "application/json"),
+          225: taggedIds(
+            { const: { flags: ["short"] } },
+            { const: { flags: ["long"] } }
+          ),
+          226: taggedIds({ const: 0.5 }, count),
         },
       },
     },
@@ -470,6 +524,72 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
         ? { kind: "decoded", data: { id: 7n } }
         : { kind: "invalid" }
     );
+  });
+
+  it("checks nested required keys before converting any fields of a oneOf branch", async () => {
+    const { read } = await consumer(mode);
+    const partial = { id: 1, title: "Draft", base: { repo: { id: 2 } } };
+
+    await expect(read(223, JSON.stringify(partial))).resolves.toMatchObject({
+      kind: "decoded",
+      data: partial,
+    });
+    await expect(
+      read(223, '{"id":1,"base":{"repo":{"id":2,"url":"example"}}}')
+    ).resolves.toMatchObject({
+      kind: "decoded",
+      data: { id: 1n, base: { repo: { id: 2n, url: "example" } } },
+    });
+  });
+
+  it("checks every item before merging an anyOf branch with nested alternatives", async () => {
+    const { read } = await consumer(mode);
+    const user = { reviewer: { id: 7, login: "ada" } };
+    const incomplete = { id: 1, reviewers: [user, { reviewer: { id: 2 } }] };
+
+    await expect(read(224, JSON.stringify(incomplete))).resolves.toMatchObject({
+      kind: "decoded",
+      data: incomplete,
+    });
+
+    const team = { reviewer: { id: 2, slug: "docs" } };
+    const complete = { id: 1, reviewers: [user, team] };
+
+    await expect(read(224, JSON.stringify(complete))).resolves.toMatchObject({
+      kind: "decoded",
+      data: {
+        id: 1,
+        reviewers: [{ reviewer: { id: 7n, login: "ada" } }, team],
+      },
+    });
+  });
+
+  it("selects the integer representation by a nested constant", async () => {
+    const { read } = await consumer(mode);
+
+    for (const [size, id] of [
+      ["short", 3],
+      ["long", 3n],
+    ] as const) {
+      const kind = { flags: [size] };
+
+      await expect(
+        read(225, JSON.stringify({ kind, id: 3 }))
+      ).resolves.toMatchObject({ kind: "decoded", data: { kind, id } });
+    }
+  });
+
+  it("excludes an integer alternative for a fractional tag", async () => {
+    const { read } = await consumer(mode);
+
+    await expect(read(226, '{"kind":0.5,"id":3}')).resolves.toMatchObject({
+      kind: "decoded",
+      data: { kind: 0.5, id: 3 },
+    });
+    await expect(read(226, '{"kind":1e0,"id":3}')).resolves.toMatchObject({
+      kind: "decoded",
+      data: { kind: 1, id: 3n },
+    });
   });
 
   it("converts only int64 enum members across references and alternatives", async () => {

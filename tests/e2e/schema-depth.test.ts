@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { compileExample, consumerDiagnostics } from "../consumer.ts";
-import { doc, pets, schemaVersions } from "../support.ts";
+import { doc, generateForMode, pets, schemaVersions } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -725,6 +725,73 @@ describe("schema depth", () => {
         let matrix = 1;
         for (let index = 0; index < 508; index += 1) matrix = [matrix];
         assert.equal(MatrixSchema.safeParse(matrix).success, true);
+      `
+    );
+
+    expect(stdout).toBe("");
+  });
+
+  it("decodes deeply nested alternatives in the default client", async () => {
+    const tree = ref("Tree");
+    const id = { type: "integer" };
+
+    const schemas = {
+      Tree: {
+        anyOf: [
+          { allOf: [ref("Label"), ref("Branch")] },
+          { type: "object", required: ["id"], properties: { id } },
+        ],
+      },
+      Label: {
+        type: "object",
+        required: ["label"],
+        properties: { label: { type: "string" } },
+      },
+      Branch: {
+        type: "object",
+        required: ["id"],
+        properties: { id: { ...id, format: "int64" }, next: tree },
+      },
+    };
+
+    const content = { "application/json": { schema: tree } };
+
+    const get = {
+      operationId: "read",
+      responses: { 200: { description: "Tree", content } },
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: { schemas },
+      paths: { "/trees": { get } },
+    });
+
+    const directory = await temporaryClientDirectory();
+
+    await Sta.write(await generateForMode(source, "default"), { directory });
+
+    const { stdout } = await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+        import { createClient } from "./index.ts";
+
+        let tree = { id: 0 };
+        for (let id = 1; id < 510; id++) tree = { id, label: "branch", next: tree };
+        const client = createClient({
+          baseUrl: "https://example.test",
+          fetch: async () => Response.json(tree),
+        });
+        const { body } = await client.trees.read();
+        if (body.kind === "invalid") throw body.cause;
+        assert.equal(body.kind, "decoded");
+        let node = body.data;
+        for (let id = 509n; id > 0n; id--) {
+          assert.equal(node.id, id);
+          node = node.next;
+        }
+        assert.deepEqual(node, { id: 0 });
       `
     );
 
