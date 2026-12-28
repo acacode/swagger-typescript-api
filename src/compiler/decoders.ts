@@ -3,7 +3,7 @@ import type { Direction } from "../ir.ts";
 import type { IntegerPlan } from "../runtime/decoding.ts";
 import type { TypeEnvironment } from "./names.ts";
 import { childInt64 } from "./types.ts";
-import type { Enumeration, TypeExpr } from "./types.ts";
+import type { ArrayTypeExpr, Enumeration, TypeExpr } from "./types.ts";
 import { RuntimeRef } from "./validators.ts";
 import type { ValidationRoot, ValidationSite } from "./validators.ts";
 
@@ -34,6 +34,13 @@ function literalPlan(
   return {
     allowed: [value],
     ...(int64 === true && isNumber(value) && { integer: [value] }),
+  };
+}
+
+function arrayBounds({ min, max }: Pick<ArrayTypeExpr, "min" | "max">) {
+  return {
+    ...(min > 0 && { min }),
+    ...(max !== undefined && { max }),
   };
 }
 
@@ -77,6 +84,10 @@ function integerPlan(
 
   switch (expr.kind) {
     case "checked": {
+      if (expr.constraint.kind === "array") {
+        return arrayBounds(expr.constraint);
+      }
+
       return { alternatives: [child(expr.projection ?? expr.type)] };
     }
 
@@ -126,6 +137,7 @@ function integerPlan(
     case "array": {
       return {
         kind: "array",
+        ...arrayBounds(expr),
         fields: expr.prefix.map((entry, index) => [
           String(index),
           child(entry),
@@ -204,12 +216,12 @@ function conversionPlan(plan: IntegerPlan, needed: Set<number>): IntegerPlan {
     };
   }
 
-  const { fields = [], patterns, item, ...container } = plan;
+  const { kind, fields = [], patterns, item } = plan;
   const fallback = item !== undefined && needed.has(item);
   const keep = (child: number) => fallback || needed.has(child);
 
   return {
-    ...container,
+    ...(kind && { kind }),
     fields: fields
       .filter(([, child]) => keep(child))
       .map(([key, child]) => [key, child]),

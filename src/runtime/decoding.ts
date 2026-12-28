@@ -47,6 +47,8 @@ export interface IntegerPlan {
   guardOnly?: true;
   fields?: readonly (readonly [name: string, child: number, required?: true])[];
   patterns?: readonly (readonly [string, number])[];
+  min?: number;
+  max?: number;
   item?: number;
   alternatives?: readonly number[];
 }
@@ -229,6 +231,14 @@ function branchMatcher(plans: Plans): Match {
 
     if (!plan) {
       return true;
+    }
+
+    if (Array.isArray(value)) {
+      const { min = 0, max = Infinity } = plan;
+
+      if (value.length < min || value.length > max) {
+        return false;
+      }
     }
 
     if (!plan.alternatives && !plan.fields) {
