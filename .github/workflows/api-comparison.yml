@@ -40,7 +40,7 @@ jobs:
         run: |
           bun_bin=$(mise which bun)
           node_bin=$(mise which node)
-          export PATH="$(dirname "$bun_bin"):$(dirname "$node_bin"):$PATH"
+          export PATH="${bun_bin%/*}:${node_bin%/*}:$PATH"
           for tree in ../base ../v13 .; do
             (
               cd "$tree"
@@ -51,9 +51,11 @@ jobs:
       - name: Compare the same specifications across all revisions
         id: comparison
         run: |
-          printf 'Base `%s` · Head `%s` · v13.15.0 `%s`\n\n' \
-            "$(git -C ../base rev-parse HEAD)" "$(git rev-parse HEAD)" \
-            "$(git -C ../v13 rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          base=$(git -C ../base rev-parse HEAD)
+          head=$(git rev-parse HEAD)
+          v13=$(git -C ../v13 rev-parse HEAD)
+          printf "Base \`%s\` · Head \`%s\` · v13.15.0 \`%s\`\n\n" \
+            "$base" "$head" "$v13" >> "$GITHUB_STEP_SUMMARY"
           node tests/compatibility/compare.ts ../base ../v13 "$RUNNER_TEMP/api-comparison"
       - name: Check committed snapshots for both Fetch modes
         run: bun run test tests/e2e/public-api.test.ts tests/compatibility
