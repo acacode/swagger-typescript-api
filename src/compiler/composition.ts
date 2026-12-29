@@ -1194,10 +1194,11 @@ function siblingVisibility(
   const siblings = new Map<string, HiddenFields>();
 
   for (const [arm, child] of local) {
-    const shared: HiddenFields = new Map();
+    let shared: HiddenFields | undefined;
 
     for (const name of child.required) {
       if (excluded.has(name)) {
+        shared ??= new Map();
         shared.set(name, alwaysHidden());
         continue;
       }
@@ -1207,16 +1208,20 @@ function siblingVisibility(
         ?.filter(
           (other) =>
             other.branch !== arm.branch &&
-            (!arm.group || other.group !== arm.group) &&
-            overlap(arm, other)
+            (!arm.group || other.group !== arm.group)
         );
 
       if (others && others.length) {
-        shared.set(name, others);
+        shared ??= new Map();
+        const compatible = others.filter((other) => overlap(arm, other));
+
+        if (compatible.length) {
+          shared.set(name, compatible);
+        }
       }
     }
 
-    if (shared.size) {
+    if (shared) {
       siblings.set(arm.branch.id, shared);
     }
   }
