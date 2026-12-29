@@ -158,7 +158,7 @@ type Samples = Record<
   }
 >;
 
-async function checkModels(source: Source, samples: Samples) {
+async function checkModels(source: Source, samples: Samples, extra = "") {
   const directory = await writeClient(await generateForMode(source, "zod"));
   const generated = await importSchemas(directory);
   const consumer: string[] = [];
@@ -187,7 +187,7 @@ async function checkModels(source: Source, samples: Samples) {
     }
   }
 
-  const example = consumer.join("\n");
+  const example = [...consumer, extra].join("\n");
   await compileExample(directory, example);
 
   return await consumerDiagnostics(
@@ -198,6 +198,11 @@ async function checkModels(source: Source, samples: Samples) {
 
 const kind = (name: string) => ({ type: "string", enum: [name] });
 const select = (key: "then" | "else", value: JsonValue) => ({ [key]: value });
+
+const directionalFields = (hidden: boolean) => ({
+  id: { type: "integer", readOnly: hidden },
+  secret: { type: "integer", writeOnly: hidden },
+});
 
 describe("Shared requirements in composed models", () => {
   it.each(["3.0.4", ...schemaVersions])(
@@ -331,22 +336,21 @@ describe("Shared requirements in composed models", () => {
 
   it("keeps inherited requirements on the visible side of one-sided guards", async () => {
     const tags = ["a", "b", "c"];
-    const fields = (hidden: boolean) => ({
-      id: { type: "integer", readOnly: hidden },
-      secret: { type: "integer", writeOnly: hidden },
-    });
     const layers = [ref("Keys"), ref("Fields"), ref("Row")];
     const guard = { properties: { kind: { const: "a" } } };
-    const hidden = { properties: fields(true) };
+    const hidden = { properties: directionalFields(true) };
+
     const nested = {
       anyOf: tags.map((tag) => ({
-        properties: { kind: { const: tag }, ...fields(tag === "a") },
+        properties: { kind: { const: tag }, ...directionalFields(tag === "a") },
       })),
     };
 
     const source = schemaDocument("3.1.2", {
       Keys: { required: ["kind", "id", "secret"] },
-      Fields: { properties: { kind: { enum: tags }, ...fields(false) } },
+      Fields: {
+        properties: { kind: { enum: tags }, ...directionalFields(false) },
+      },
       Row: { type: "object" },
       Positive: {
         allOf: [...layers, { if: guard, ...select("then", hidden) }],
@@ -357,10 +361,12 @@ describe("Shared requirements in composed models", () => {
 
     const a = { kind: "a", secret: 1 };
     const b = { kind: "b", secret: 1 };
+
     const input = {
       accept: [a, { ...b, id: 1 }],
       reject: [b, { ...a, id: 1 }],
     };
+
     const output = {
       accept: [
         { kind: "a", id: 1 },
@@ -380,6 +386,249 @@ describe("Shared requirements in composed models", () => {
         Negative: { accept: output.reject, reject: output.accept },
         NestedInput: input,
         Nested: output,
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("applies sibling visibility to requirements local to a selected branch", async () => {
+    const keys = { required: ["id", "secret"] };
+
+    const base = {
+      type: "object",
+      required: ["kind"],
+      properties: {
+        kind: { enum: ["a", "b", "c"] },
+        id: { type: "integer" },
+        secret: { type: "integer" },
+      },
+    };
+
+    const hidden = {
+      properties: { id: { readOnly: true }, secret: { writeOnly: true } },
+    };
+
+    const rule = {
+      if: { properties: { kind: kind("a") } },
+      ...select("then", hidden),
+    };
+
+    const arm = (tag: string) => ({ properties: { kind: kind(tag) } });
+
+    const choice = {
+      anyOf: [{ ...arm("a"), ...keys }, { ...arm("b"), ...keys }, arm("c")],
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Keys: keys,
+      Selected: { ...base, allOf: [choice, rule] },
+      Untyped: {
+        properties: base.properties,
+        required: base.required,
+        allOf: [choice, rule],
+      },
+      Nullable: { ...base, type: ["object", "null"], allOf: [choice, rule] },
+      Triggered: {
+        ...base,
+        allOf: [rule, { dependentSchemas: { kind: ref("Keys") } }],
+      },
+      Guarded: {
+        ...base,
+        allOf: [{ if: { required: ["kind"] }, ...select("then", keys) }, rule],
+      },
+      Optional: {
+        ...base,
+        allOf: [rule, { dependentSchemas: { flag: ref("Keys") } }],
+      },
+      Nested: {
+        ...base,
+        allOf: [
+          {
+            dependentSchemas: {
+              flag: { if: arm("a"), ...select("then", keys) },
+            },
+          },
+          rule,
+        ],
+      },
+    });
+
+    const a = { kind: "a" };
+    const b = { kind: "b" };
+    const c = { kind: "c" };
+    const visible = { ...b, id: 1, secret: 1 };
+    const full = { ...c, id: 1, secret: 1 };
+
+    const reject = [
+      a,
+      { ...a, id: 1, secret: 1 },
+      { ...b, id: 1 },
+      { ...b, secret: 1 },
+    ];
+
+    const input = [{ ...a, secret: 1 }, visible, full];
+    const output = [{ ...a, id: 1 }, visible, full];
+
+    await expect(
+      checkModels(source, {
+        SelectedInput: { accept: [...input, c], reject },
+        Selected: { accept: [...output, c], reject },
+        UntypedInput: { accept: [...input, c, 1, [], null, "s"], reject },
+        NullableInput: {
+          accept: [...input, c, null],
+          reject: [...reject, 1, []],
+        },
+        TriggeredInput: { accept: input, reject: [...reject, c] },
+        Triggered: { accept: output, reject: [...reject, c] },
+        GuardedInput: { accept: input, reject: [...reject, c] },
+        Guarded: { accept: output, reject: [...reject, c] },
+        OptionalInput: {
+          accept: [
+            a,
+            b,
+            { ...a, flag: true, secret: 1 },
+            { ...visible, flag: true },
+          ],
+          reject: [
+            { ...a, id: 1 },
+            { ...a, flag: true },
+            { ...b, flag: true },
+          ],
+        },
+        NestedInput: {
+          accept: [a, { ...a, flag: true, secret: 1 }, { ...b, flag: true }],
+          reject: [
+            { ...a, id: 1 },
+            { ...a, flag: true },
+          ],
+        },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("lets two selected arms hide each other's required field", async () => {
+    const hideId = {
+      properties: { kind: kind("a"), id: { readOnly: true } },
+      required: ["token"],
+    };
+
+    const hideToken = {
+      properties: { token: { readOnly: true } },
+      required: ["id"],
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Pair: {
+        type: "object",
+        required: ["kind"],
+        allOf: [
+          { anyOf: [hideId, { properties: { kind: kind("b") } }] },
+          { if: { required: ["flag"] }, ...select("then", hideToken) },
+        ],
+      },
+    });
+
+    const a = { kind: "a" };
+    const b = { kind: "b", flag: false };
+    const both = { ...a, flag: false };
+    const full = { ...both, id: 1, token: "x" };
+
+    await expect(
+      checkModels(source, {
+        PairInput: {
+          accept: [both, { ...a, token: "x" }, { ...b, id: 1 }],
+          reject: [a, b, full],
+        },
+        Pair: { accept: [full], reject: [a, b, both] },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("keeps opposite guards separate when they reuse a requirement", async () => {
+    const row = {
+      type: "object",
+      required: ["kind"],
+      properties: { kind: { enum: ["a", "b"] }, id: { type: "integer" } },
+      allOf: [ref("Triggered")],
+      if: { properties: { kind: kind("a") } },
+    };
+
+    const hidden = { properties: { id: { readOnly: true } } };
+
+    const source = schemaDocument("3.1.2", {
+      Keys: { required: ["id"] },
+      Repeated: { allOf: [ref("Keys"), ref("Keys")] },
+      Triggered: { dependentSchemas: { kind: ref("Repeated") } },
+      First: { ...row, ...select("then", hidden) },
+      Second: { ...row, else: hidden },
+    });
+
+    const a = { kind: "a" };
+    const b = { kind: "b" };
+    const first = [a, { ...b, id: 1 }];
+    const second = [b, { ...a, id: 1 }];
+
+    await expect(
+      checkModels(
+        source,
+        {
+          FirstInput: { accept: first, reject: second },
+          SecondInput: { accept: second, reject: first },
+        },
+        `
+        interface Data { kind: "a" }
+        declare const data: Data;
+        const input: api.FirstInput = data;
+        `
+      )
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("checks many independent and repeated triggers without expanding every combination", async () => {
+    const names = Array.from({ length: 17 }, (_, index) => `id${index}`);
+
+    const source = schemaDocument("3.1.2", {
+      Repeated: {
+        type: "object",
+        allOf: names.map((name) => ({
+          if: { required: ["flag"] },
+          ...select("then", { required: [name] }),
+        })),
+      },
+      Wide: {
+        type: "object",
+        properties: Object.fromEntries(
+          names.map((name) => [name, { type: "integer" }])
+        ),
+        dependentSchemas: Object.fromEntries(
+          names.map((name) => [`flag_${name}`, { required: [name] }])
+        ),
+        allOf: names.map((name) => ({
+          if: { required: [`flag_${name}`] },
+          ...select("then", { properties: { [name]: { readOnly: true } } }),
+        })),
+      },
+    });
+
+    const supplied = { flag_id0: true, id0: 1 };
+    const omitted = { flag_id0: true };
+
+    await expect(
+      checkModels(source, {
+        Repeated: {
+          accept: [{}],
+          reject: [1],
+          rejectAtRuntime: [{ flag: false }],
+        },
+        WideInput: {
+          accept: [{}, omitted],
+          reject: [{ id0: "x" }],
+          rejectAtRuntime: [supplied],
+        },
+        Wide: {
+          accept: [{}, supplied],
+          reject: [{ id0: "x" }],
+          rejectAtRuntime: [omitted],
+        },
       })
     ).resolves.toStrictEqual([]);
   });
