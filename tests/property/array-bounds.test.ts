@@ -61,6 +61,9 @@ describe("Generated array bounds (#652)", () => {
         Numbers: array,
         Named: { allOf: [ref("Numbers"), bounds] },
         Bounded: { allOf: [limits, ref("Numbers")] },
+        Alias: ref("Numbers"),
+        Chained: { allOf: [ref("Alias"), bounds] },
+        Reused: { allOf: [ref("Fixed"), bounds] },
         Split: {
           allOf: [
             { type: "array", prefixItems: [true] },
@@ -112,6 +115,9 @@ describe("Generated array bounds (#652)", () => {
         const limits: api.Limits[] = [1, "ok", {}, null, [1]];
         type Named = Assert<Equal<api.Named, api.Fixed>>;
         type Bounded = Assert<Equal<api.Bounded, api.Fixed>>;
+        const chained: api.Chained = [2], reused: api.Reused = [2];
+        chained.push(/*TS2345*/"x"/*end*/);
+        reused.push(/*TS2345*/"x"/*end*/);
         type Split = Assert<Equal<api.Split, api.Fixed>>;
         type Open = Assert<Equal<api.Open, [2, ...number[]]>>;
         type Empty = Assert<Equal<api.Empty, []>>;
