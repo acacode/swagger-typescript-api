@@ -923,15 +923,22 @@ export type RequestContent<
   ? ConcreteContent<Name, Choices, Implicit>
   : never;
 
-// A third entry marks a ranged value. The fourth excludes multipart
-// bytes for validated values. Only pre-encoded bytes can use a non-UTF-8
-// charset (see encodedBody).
 type FetchChoice<
   Name extends string,
   Choice extends MediaChoice,
-  Body = Choice extends [string, unknown, unknown, MediaEssence<Name>]
+  Body = Choice extends [
+    type: string,
+    body: unknown,
+    binary: unknown,
+    excluded: MediaEssence<Name>,
+  ]
     ? never
-    : Choice extends [string, infer Value, infer Binary, ...unknown[]]
+    : Choice extends [
+          type: string,
+          body: infer Value,
+          binary: infer Binary,
+          ...rest: unknown[],
+        ]
       ? RangeBody<MediaEssence<Name>, Value, Binary>
       : Choice[1],
 > = [

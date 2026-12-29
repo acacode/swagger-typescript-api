@@ -560,14 +560,13 @@ function implicitBlob(type: ts.TypeNode, checked: boolean) {
     return type;
   }
 
-  // A Blob can structurally match an object even when its validator
-  // rejects files. TextValue keeps open schemas and explicit Blob arms.
-  return checked
-    ? f.createTypeReferenceNode("Extract", [
-        f.createTypeReferenceNode("TextValue", [type, blob]),
-        blob,
-      ])
-    : f.createIntersectionTypeNode([type, blob]);
+  if (!checked) {
+    return f.createIntersectionTypeNode([type, blob]);
+  }
+
+  const encodable = f.createTypeReferenceNode("TextValue", [type, blob]);
+
+  return f.createTypeReferenceNode("Extract", [encodable, blob]);
 }
 
 type FormArguments = Map<

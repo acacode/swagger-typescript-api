@@ -339,12 +339,11 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
     const choices =
       !isString(member) && member.kind === "union" ? member.members : [member];
 
-    // A compound arm may still contain an object. Consuming the constraints
-    // here would leave that arm unchecked.
-    if (
-      !choices.some(isContainer) ||
-      choices.some((choice) => !isContainer(choice) && !isScalarArm(choice))
-    ) {
+    const canProjectContainers =
+      choices.some(isContainer) &&
+      choices.every((choice) => isContainer(choice) || isScalarArm(choice));
+
+    if (!canProjectContainers) {
       continue;
     }
 
