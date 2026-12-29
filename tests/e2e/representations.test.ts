@@ -890,6 +890,59 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("checks the JSON representation of parameter members with generic properties", async () => {
+    const values = { type: "array", items: {} };
+    const projected = '{name:"Sue",photo:new Blob(),toJSON:()=>({name:"ok"})}';
+
+    const source = document({
+      "/array": read("array", { schema: values }),
+      "/header": read("header", { in: "header", schema: values }),
+      "/optional": read("optional", { schema: values, required: false }),
+      "/dictionary": read("dictionary", {
+        schema: { type: "object", additionalProperties: {} },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const project = async <T extends string>(name:T) => {
+        await items.array({query:{q:[{name,photo:new Blob(),toJSON:()=>({name:"ok"})}]}});
+        await items.dictionary({query:{q:{
+          k:{name,photo:new Blob(),toJSON:()=>({name:"ok"})},
+          other:{v:null}
+        }}});
+        await items.header({headers:{q:[{photo:new Blob(),toJSON:()=>({user:{name:"ok"}})}]}});
+      };
+      if (false) {
+        const array: api.ArrayInput = {query:{q:[/*TS2322*/{photo:new Blob()}/*end*/]}};
+        const dictionary: api.DictionaryInput = {query:{q:{/*TS2322*/k/*end*/:{photo:new Blob()}}}};
+        const binary = <T extends {name:string;photo:Blob}>(owner:T) =>
+          items.array(/*TS2345*/{query:{q:[owner]}}/*end*/);
+        items.array(/*TS2345*/{query:{q:[{toJSON:()=>({photo:new Blob()})}]}}/*end*/);
+        items.dictionary({query:{/*TS2322*/q/*end*/:{k:{name:"x",extra:()=>1}}}});
+        items.optional(/*TS2345*/{query:{q:[${projected},{photo:new Blob()}]}}/*end*/);
+        items.optional(/*TS2345*/{query:{q:[{photo:new Blob()},${projected}]}}/*end*/);
+        items.optional({query:{q:[/*TS2322*/undefined/*end*/]}});
+        items.optional({query:{/*TS2322*/q/*end*/:[,]}});
+      }
+      await project("original");
+      await items.optional({query:{q:[${projected},{v:null}]}});
+      await items.optional({query:{q:[{v:null},${projected}]}});
+    `,
+      mode
+    );
+
+    expect(sent.map((request) => new URL(request.url).search)).toStrictEqual([
+      "?q=%7B%22name%22%3A%22ok%22%7D",
+      "?k=%7B%22name%22%3A%22ok%22%7D&other=%7B%22v%22%3Anull%7D",
+      "",
+      "?q=%7B%22name%22%3A%22ok%22%7D&q=%7B%22v%22%3Anull%7D",
+      "?q=%7B%22v%22%3Anull%7D&q=%7B%22name%22%3A%22ok%22%7D",
+    ]);
+    expect(sent[2]?.headers.get("q")).toBe('{"user":{"name":"ok"}}');
+  });
+
   it("excludes null only at the expansion boundary of unconstrained members", async () => {
     const values = { type: "array", items: {} };
     const dictionary = { type: "object", additionalProperties: {} };
