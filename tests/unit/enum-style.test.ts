@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
-import { compileConsumer } from "../consumer.ts";
+import { compileConsumer, consumerDiagnostics } from "../consumer.ts";
 import { contents, doc, pets } from "../support.ts";
 
 const source = doc({
@@ -32,6 +32,8 @@ const source = doc({
     },
   },
 });
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
 const styles = ["const", "enum", "const-enum", "union"] as const;
 
@@ -137,6 +139,82 @@ describe("Enum style", () => {
     `
     );
   });
+
+  it.each(["enum", "const-enum"] as const)(
+    "uses shared %s values only at intersecting positions",
+    async (enumStyle) => {
+      const color = ref("Color");
+      const theme = ref("Theme");
+      const colors = { type: "array", items: color };
+      const themes = { type: "array", items: theme };
+
+      const result = await pets({
+        enumStyle,
+        source: doc({
+          openapi: "3.1.0",
+          paths: {},
+          components: {
+            schemas: {
+              Color: { enum: ["red", "blue"] },
+              Theme: { enum: ["red", "green"] },
+              OrderColor: color,
+              Allowed: { allOf: [ref("OrderColor"), theme] },
+              Colors: colors,
+              Themes: themes,
+              AllowedList: { allOf: [ref("Colors"), ref("Themes")] },
+              Pair: {
+                allOf: [
+                  { type: "array", prefixItems: [color, color], items: false },
+                  { type: "array", prefixItems: [theme, color], items: false },
+                ],
+              },
+              Groups: {
+                allOf: [
+                  { type: "object", additionalProperties: colors },
+                  { type: "object", additionalProperties: themes },
+                ],
+              },
+              Rest: {
+                allOf: [
+                  { type: "array", prefixItems: [color], items: theme },
+                  colors,
+                ],
+              },
+              ColorTree: {
+                type: "array",
+                items: { anyOf: [color, ref("ColorTree")] },
+              },
+              ThemeTree: {
+                type: "array",
+                items: { anyOf: [theme, ref("ThemeTree")] },
+              },
+              Tree: { allOf: [ref("ColorTree"), ref("ThemeTree")] },
+            },
+          },
+        }),
+      });
+
+      const issues = await consumerDiagnostics(
+        result,
+        `
+          const color: api.Color = api.OrderColorSchema.parse("red");
+          const colors: api.Color[] = api.ColorsSchema.parse(["blue"]);
+          type Original = Assert<Equal<api.Themes[number], api.Theme>>;
+          type Common = Assert<Equal<api.Allowed, "red">>;
+          const list: api.AllowedList = [api.Color.Red];
+          type Item = Assert<Equal<api.AllowedList[number], "red">>;
+          const pair: api.Pair = [api.Theme.Red, api.Color.Blue];
+          type Second = Assert<Equal<api.Pair[1], api.Color | undefined>>;
+          const groups: api.Groups = { main: [api.Color.Red] };
+          type Nested = Assert<Equal<api.Groups[string][number], "red">>;
+          const rest: api.Rest = [api.Color.Blue, api.Theme.Red];
+          const tree: api.Tree = [[api.Color.Red]];
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
 
   it("keeps unrelated intersections nominal despite shared enum values", async () => {
     const result = await pets({

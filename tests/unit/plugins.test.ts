@@ -168,8 +168,59 @@ describe("Plugin return values", () => {
     expect(contents(result, "extra.txt")).toBe("stateful");
   });
 
+  it("reserves Extract for standalone event types when naming operations", async () => {
+    const result = await pets({
+      client: false,
+      plugins: [
+        {
+          name: "short",
+          proposeName: ({ role }) =>
+            role === "input" || role === "result" ? "Extract" : undefined,
+        },
+      ],
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `type Retry = Assert<Equal<api.ParsedEvent<{retry: bigint}>["retry"], bigint>>;`
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it.each(["as", "intrinsic", "infer", "keyof", "readonly", "unique"])(
+    "rejects the type name %j before formatting",
+    async (name) => {
+      const result = await Sta.generate({
+        source: doc(petApi),
+        plugins: [
+          {
+            name: "rename",
+            proposeName: ({ role }) => (role === "model" ? name : undefined),
+          },
+        ],
+      });
+
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: [{ code: "PLUGIN_NAME" }],
+      });
+      expect(result).not.toHaveProperty("files");
+    }
+  );
+
   it("accepts contextual keywords as client method names", async () => {
-    const names = ["get", "set", "type", "from", "string", "async"];
+    const names = [
+      "get",
+      "set",
+      "type",
+      "from",
+      "string",
+      "async",
+      "as",
+      "intrinsic",
+      "keyof",
+    ];
 
     const paths = Object.fromEntries(
       names.map((name) => [

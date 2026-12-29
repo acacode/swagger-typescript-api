@@ -167,6 +167,45 @@ describe("Public API", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("shortens only the filenames of groups that exceed the byte limit", async () => {
+    const prefix = "a".repeat(252);
+    const slug = encodeURIComponent("水".repeat(43));
+
+    const source = doc({
+      openapi: "3.1.0",
+      paths: {
+        "/first": { get: { operationId: "first", tags: [`${prefix}a`] } },
+        "/second": { get: { operationId: "second", tags: [`${prefix}b`] } },
+        "/boundary": { get: { operationId: "boundary", tags: [prefix] } },
+        "/tag": { get: { operationId: "unicode", tags: ["水".repeat(85)] } },
+        "/group": { get: { operationId: "short" } },
+        [`/${slug}`]: { get: { operationId: "encoded" } },
+      },
+    });
+
+    const result = success(await Sta.generate({ source }));
+    const paths = result.files.map(({ path }) => path);
+
+    expect(paths).toContain(`${prefix}.ts`);
+    expect(paths).toContain("group.ts");
+    expect(paths.every((path) => Buffer.byteLength(path) <= 255)).toBeTruthy();
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+        const client = api.createClient();
+        client.${prefix}a.first();
+        client.${prefix}b.second();
+        client.${prefix}.boundary();
+        client.group.short();
+        client.${"水".repeat(85)}.unicode();
+        client.e6B0B4${"E6B0B4".repeat(42)}.encoded();
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("reserves generated suffixes when Unicode operation names collide", async () => {
     const names = ["get__水", "get-水", "get水1", "get水11", "get.水"];
 
