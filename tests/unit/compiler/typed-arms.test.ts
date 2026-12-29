@@ -37,6 +37,72 @@ const invalid = { which: "b", tags: ["b"] };
 
 describe("Disjunctions in typed containers", () => {
   it.each(fetchModes)(
+    "narrows array choices by required positions and compatible lengths (%s)",
+    async (mode) => {
+      const integer = { type: "integer" };
+      const items = { items: integer };
+      const anyOf = [items, { items: text }];
+
+      const tuple = {
+        type: ["array", "string"],
+        minLength: 1,
+        prefixItems: [true, integer],
+        minItems: 2,
+        maxItems: 3,
+      };
+
+      const source = schemaDocument("3.1.2", {
+        NumberRef: integer,
+        Numbers: { type: "array", ...items },
+        Words: list,
+        Second: { ...tuple, anyOf },
+        Named: { ...tuple, oneOf: [ref("Words"), ref("Numbers"), text] },
+        ItemRef: { ...tuple, prefixItems: [ref("NumberRef")], anyOf },
+        Bound: { ...tuple, minItems: 1, allOf: [{ minItems: 2 }], anyOf },
+        Length: {
+          ...tuple,
+          prefixItems: [true],
+          anyOf: [items, { ...list, minItems: 4 }],
+        },
+        Tail: {
+          type: "array",
+          prefixItems: [true, true],
+          items: integer,
+          minItems: 1_000_000_000,
+          anyOf,
+        },
+        Optional: { ...tuple, minItems: 1, anyOf },
+        Mixed: {
+          ...tuple,
+          anyOf: [items, { prefixItems: [text, integer], items: text }],
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        type Row = [number, number, number?] | string;
+        type Second = Assert<Equal<api.Second, Row>>;
+        type Named = Assert<Equal<api.Named, Row>>;
+        type ItemRef = Assert<Equal<api.ItemRef, Row>>;
+        type Bound = Assert<Equal<api.Bound, Row>>;
+        type Length = Assert<Equal<api.Length, Row>>;
+        const row: api.Second = [1, 2];
+        row.push(3);
+        row.push(/*TS2345*/"x"/*end*/);
+        declare const tail: api.Tail;
+        tail.at(2) satisfies number | undefined;
+        tail.push(/*TS2345*/"x"/*end*/);
+        const optional: api.Optional[] = [["a"], [1], [1, 2]];
+        const mixed: api.Mixed[] = [["a", 2, "b"], [1, 2, 3]];
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "keeps tuple reads and writes within a matching array choice (%s)",
     async (mode) => {
       const integer = { type: "integer" };
