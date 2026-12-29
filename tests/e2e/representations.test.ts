@@ -1176,6 +1176,45 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
 });
 
 describe("Fetch representation types", () => {
+  it("rejects implicit Blobs when a range requires a JSON object", async () => {
+    const schema = {
+      type: "object",
+      required: ["type"],
+      properties: { type: text },
+    };
+
+    const binary = { ...text, contentEncoding: "binary" };
+
+    const source = document({
+      "/upload": send("upload", { "*/*": { schema } }),
+      "/mixed": send("mixed", {
+        "*/*": { schema: { anyOf: [schema, binary] } },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const body = new Blob(["abc"], {type:"application/octet-stream"});
+      type Input = api.UploadInput<"application/octet-stream">;
+      type Implicit = Assert<Equal<{body: Blob} extends Input ? true : false, false>>;
+      try {
+        await items.upload({/*TS2322*/body/*end*/});
+        throw new Error("Unexpected Blob reached Fetch");
+      } catch (error) {
+        if (!(error instanceof TypeError && error.message === "Invalid request body")) throw error;
+      }
+      await items.upload({contentType:"application/json",body:{type:"ok"}});
+      const mixed: api.MixedInput<"application/octet-stream"> = {body};
+      await items.mixed(mixed);
+    `
+    );
+
+    expect(sent).toHaveLength(2);
+    await expect(sent[0]?.text()).resolves.toBe('{"type":"ok"}');
+    await expect(sent[1]?.text()).resolves.toBe("abc");
+  });
+
   it("emits a single Blob for implicit binary uploads", async () => {
     const source = document({
       "/upload": send("upload", {
