@@ -88,6 +88,47 @@ describe.each(["3.0.4", "3.1.2"])("OpenAPI %s negation", (openapi) => {
 
 describe("Container negation", () => {
   it.each(fetchModes)(
+    "excludes named containers and retains independent array bounds in %s clients",
+    async (mode) => {
+      const array = { type: "array" };
+      const object = { type: "object" };
+      const integer = { type: "integer" };
+
+      const source = schemaDocument("3.1.2", {
+        Numbers: { ...array, items: integer },
+        Alias: ref("Numbers"),
+        Row: { ...object, properties: { id: integer } },
+        Mixed: { type: ["array", "number"] },
+        NoNumbers: { anyOf: [ref("Numbers"), text], not: array },
+        NoAlias: { oneOf: [ref("Alias"), text], not: array },
+        NoRow: { anyOf: [ref("Row"), text], not: object },
+        KeepNumber: { anyOf: [ref("Mixed"), text], not: array },
+        Bounded: {
+          type: ["array", "string"],
+          minLength: 1,
+          allOf: [{ items: integer }, { minItems: 1, maxItems: 2 }],
+          not: { ...array, minItems: 2 },
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        type Direct = Assert<Equal<api.NoNumbers, string>>;
+        type Alias = Assert<Equal<api.NoAlias, string>>;
+        type Row = Assert<Equal<api.NoRow, string>>;
+        const number: api.KeepNumber = 1;
+        const valid: api.Bounded[] = [[1], "ok"];
+        type TooShort = Assert<[] extends api.Bounded ? false : true>;
+        type TooLong = Assert<[1, 2, 3] extends api.Bounded ? false : true>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "excludes only whole container kinds from typed unions in %s clients",
     async (mode) => {
       const array = { type: "array" };
