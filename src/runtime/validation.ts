@@ -1075,7 +1075,9 @@ function itemKeys() {
     checkValidation(depth);
 
     if (value instanceof JsonNumber) {
-      return intern(scalarText(value.integer() ?? value.value));
+      return intern(
+        scalarText(decimalInteger(value.source, 19) ?? value.value)
+      );
     }
 
     if (isNumber(value)) {
@@ -1143,25 +1145,34 @@ function itemKeys() {
   return visit;
 }
 
+export function duplicateItem(items: readonly unknown[]) {
+  if (items.length < 2) {
+    return null;
+  }
+
+  const seen = new Set<number>();
+  const keyOf = itemKeys();
+
+  for (let index = 0; index < items.length; index += 1) {
+    const key = keyOf(items[index]);
+
+    if (!key || seen.has(key.id)) {
+      return { index, key };
+    }
+
+    seen.add(key.id);
+  }
+
+  return null;
+}
+
 /** @public */
 export function uniqueItems() {
   return z.transform((value, context) => {
-    if (!Array.isArray(value) || value.length < 2) {
-      return value;
-    }
+    const duplicate = Array.isArray(value) ? duplicateItem(value) : null;
 
-    const items: unknown[] = value;
-    const seen = new Set<number>();
-    const keyOf = itemKeys();
-
-    for (let index = 0; index < items.length; index += 1) {
-      const key = keyOf(items[index]);
-
-      if (key && !seen.has(key.id)) {
-        seen.add(key.id);
-        continue;
-      }
-
+    if (duplicate) {
+      const { index, key } = duplicate;
       let message = "Duplicate array item";
 
       if (!key) {
@@ -1176,11 +1187,9 @@ export function uniqueItems() {
         input: value,
         message,
       });
-
-      return items;
     }
 
-    return items;
+    return value;
   });
 }
 
