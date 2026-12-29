@@ -281,28 +281,24 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
   return intersect(parts);
 }
 
-type ItemKind = "string" | "number" | "boolean";
+function projectedTarget(member: TypeExpr, lookup: Lookup) {
+  const target =
+    !isString(member) && member.kind === "ref" ? lookup(member.id) : member;
 
-function firstItemKind(arm: TypeExpr, lookup: Lookup): ItemKind | undefined {
-  const target = !isString(arm) && arm.kind === "ref" ? lookup(arm.id) : arm;
+  return target === undefined ? "unknown" : projectedIntersection(target);
+}
 
-  const array =
-    target === undefined ? "unknown" : projectedIntersection(target);
+function itemKind(array: ArrayTypeExpr, index: number, lookup: Lookup) {
+  const item = projectedTarget(array.prefix[index] ?? array.item, lookup);
 
-  if (isString(array) || array.kind !== "array") {
-    return undefined;
-  }
-
-  const first = typeProjection(array.prefix[0] ?? array.item);
-
-  if (first === "number" || first === "integer" || first === "int64") {
+  if (item === "number" || item === "integer" || item === "int64") {
     return "number";
   }
 
-  return first === "string" || first === "boolean" ? first : undefined;
+  return item === "string" || item === "boolean" ? item : undefined;
 }
 
-function requiredFirstItemKind(member: TypeExpr, lookup: Lookup) {
+function arrayArm(member: TypeExpr) {
   const choices =
     !isString(member) && member.kind === "union"
       ? member.members.map(typeProjection)
@@ -311,16 +307,76 @@ function requiredFirstItemKind(member: TypeExpr, lookup: Lookup) {
   const tuple = choices.find(isContainer);
 
   return tuple?.kind === "array" &&
-    tuple.min > 0 &&
     choices.every((choice) => choice === tuple || isScalarArm(choice))
-    ? firstItemKind(tuple, lookup)
+    ? tuple
     : undefined;
+}
+
+interface ArrayRequirements {
+  arrays: ArrayTypeExpr[];
+  min: number;
+  max: number;
+}
+
+function arrayRequirements(members: TypeExpr[]): ArrayRequirements | undefined {
+  const arrays: ArrayTypeExpr[] = [];
+  let min = 0;
+  let max = Infinity;
+
+  for (const member of members) {
+    const array = arrayArm(member);
+    const bounds = array ?? checkedArrayBounds(member);
+
+    if (bounds) {
+      min = Math.max(min, bounds.min);
+      max = Math.min(max, bounds.max ?? Infinity);
+    }
+
+    if (array) {
+      arrays.push(array);
+    }
+  }
+
+  return arrays.length ? { arrays, min, max } : undefined;
+}
+
+function compatibleArray(
+  arm: TypeExpr,
+  requirements: ArrayRequirements,
+  lookup: Lookup
+) {
+  const array = projectedTarget(arm, lookup);
+
+  if (isString(array) || array.kind !== "array") {
+    return true;
+  }
+
+  const min = Math.max(requirements.min, array.min);
+
+  if (min > Math.min(requirements.max, array.max ?? Infinity)) {
+    return false;
+  }
+
+  for (const other of requirements.arrays) {
+    const tail = Math.max(array.prefix.length, other.prefix.length);
+
+    for (let index = 0; index < min && index <= tail; index += 1) {
+      const left = itemKind(array, index, lookup);
+      const right = itemKind(other, index, lookup);
+
+      if (left !== undefined && right !== undefined && left !== right) {
+        return false;
+      }
+    }
+  }
+
+  return true;
 }
 
 function choiceConstraints(
   branches: TypeExpr[],
   lookup: Lookup,
-  first: ItemKind | undefined
+  requirements: ArrayRequirements | undefined
 ): Constraints | undefined {
   const array: TypeExpr[] = [];
   const object: TypeExpr[] = [];
@@ -355,17 +411,15 @@ function choiceConstraints(
     }
   }
 
-  if (first === undefined || !array.length) {
+  if (!requirements || !array.length) {
     return implicit
       ? { array: union(array), object: union(object) }
       : undefined;
   }
 
-  const matching = array.filter((arm) => {
-    const kind = firstItemKind(arm, lookup);
-
-    return kind === undefined || first === kind;
-  });
+  const matching = array.filter((arm) =>
+    compatibleArray(arm, requirements, lookup)
+  );
 
   return {
     array: union(matching),
@@ -377,7 +431,7 @@ function choiceConstraints(
 function constraintArms(
   member: TypeExpr,
   lookup: Lookup,
-  first: ItemKind | undefined
+  requirements: ArrayRequirements | undefined
 ): Constraints | undefined {
   if (isString(member)) {
     return undefined;
@@ -400,7 +454,7 @@ function constraintArms(
   }
 
   return member.kind === "anyOf" || member.kind === "oneOf"
-    ? choiceConstraints(member.members, lookup, first)
+    ? choiceConstraints(member.members, lookup, requirements)
     : undefined;
 }
 
@@ -475,16 +529,10 @@ function arrayReference(member: TypeExpr, lookup: Lookup) {
 function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   const rest: TypeExpr[] = [];
   const groups: Constraints[] = [];
-
-  const first =
-    members.length === 2
-      ? members
-          .map((member) => requiredFirstItemKind(member, lookup))
-          .find(Boolean)
-      : undefined;
+  const requirements = arrayRequirements(members);
 
   for (const member of members) {
-    const group = constraintArms(member, lookup, first);
+    const group = constraintArms(member, lookup, requirements);
 
     if (group) {
       groups.push(group);
