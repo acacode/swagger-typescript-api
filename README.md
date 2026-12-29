@@ -5,6 +5,8 @@
 
 Any questions you can ask here: <https://github.com/acacode/swagger-typescript-api/discussions>
 
+If Swagger TypeScript API saves you time, you can support Sergey Volkov (@js2me) on Boosty with a [one-time donation](https://boosty.to/js2me/donate) or a [Supporter subscription for 200 RUB per month](https://boosty.to/js2me/purchase/4229066?ssource=DIRECT&share=subscription_link).
+
 ## Examples
 
 All examples you can find here: <https://github.com/acacode/swagger-typescript-api/tree/main/tests>

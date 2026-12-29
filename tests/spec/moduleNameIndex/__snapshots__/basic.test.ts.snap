@@ -150,6 +150,8 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
   type?: ContentType;
   /** query params */
   query?: QueryParamsType;
+  /** query parameters whose array values use comma-separated form serialisation */
+  commaSeparatedQueryParams?: string[];
   /** format of response (i.e. response.json() -> format: "json") */
   format?: ResponseFormat;
   /** request body */
@@ -162,7 +164,7 @@ export interface FullRequestParams extends Omit<RequestInit, "body"> {
 
 export type RequestParams = Omit<
   FullRequestParams,
-  "body" | "method" | "query" | "path"
+  "body" | "method" | "query" | "path" | "commaSeparatedQueryParams"
 >;
 
 export interface ApiConfig<SecurityDataType = unknown> {
@@ -222,12 +224,22 @@ export class HttpClient<SecurityDataType = unknown> {
     return this.encodeQueryParam(key, query[key]);
   }
 
-  protected addArrayQueryParam(query: QueryParamsType, key: string) {
+  protected addArrayQueryParam(
+    query: QueryParamsType,
+    key: string,
+    commaSeparated = false,
+  ) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v: any) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v: any) => this.encodeQueryParam(key, v)).join("&");
   }
 
-  protected toQueryString(rawQuery?: QueryParamsType): string {
+  protected toQueryString(
+    rawQuery?: QueryParamsType,
+    commaSeparatedQueryParams: string[] = [],
+  ): string {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -235,7 +247,11 @@ export class HttpClient<SecurityDataType = unknown> {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -289,15 +305,18 @@ export class HttpClient<SecurityDataType = unknown> {
     params1: RequestParams,
     params2?: RequestParams,
   ): RequestParams {
+    const headers = new Headers(this.baseApiParams.headers);
+    for (const params of [params1, params2]) {
+      new Headers(params?.headers).forEach((value, key) => {
+        headers.set(key, value);
+      });
+    }
+
     return {
       ...this.baseApiParams,
       ...params1,
       ...(params2 || {}),
-      headers: {
-        ...(this.baseApiParams.headers || {}),
-        ...(params1.headers || {}),
-        ...((params2 && params2.headers) || {}),
-      },
+      headers,
     };
   }
 
@@ -332,6 +351,7 @@ export class HttpClient<SecurityDataType = unknown> {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -343,19 +363,19 @@ export class HttpClient<SecurityDataType = unknown> {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
+    const headers = new Headers(requestParams.headers);
+    if (type && type !== ContentType.FormData) {
+      headers.set("Content-Type", type);
+    }
 
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
       {
         ...requestParams,
-        headers: {
-          ...(requestParams.headers || {}),
-          ...(type && type !== ContentType.FormData
-            ? { "Content-Type": type }
-            : {}),
-        },
+        headers,
         signal:
           (cancelToken
             ? this.createAbortSignal(cancelToken)
@@ -367,8 +387,18 @@ export class HttpClient<SecurityDataType = unknown> {
       },
     ).then(async (response) => {
       const r = response as HttpResponse<T, E>;
-      r.data = null as unknown as T;
-      r.error = null as unknown as E;
+      (["data", "error"] as const).forEach((field) => {
+        if (Object.prototype.hasOwnProperty.call(r, field)) {
+          Object.assign(r, { [field]: null });
+        } else {
+          Object.defineProperty(r, field, {
+            value: null,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        }
+      });
 
       const requestedFormat = format || requestParams.format;
       const responseFormat =
@@ -377,29 +407,33 @@ export class HttpClient<SecurityDataType = unknown> {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method }: RequestInit = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error as E;
+          parsingFailed = true;
+        }
+      }
 
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
 
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }
@@ -477,6 +511,7 @@ export class Api<
         path: \`api/v1/pet/findByStatus\`,
         method: "GET",
         query: query,
+        commaSeparatedQueryParams: ["status"],
         secure: true,
         format: "json",
         ...params,
@@ -503,6 +538,7 @@ export class Api<
         path: \`api/v1/pet/findByTags\`,
         method: "GET",
         query: query,
+        commaSeparatedQueryParams: ["tags"],
         secure: true,
         format: "json",
         ...params,

@@ -46,11 +46,14 @@ export class HttpClient {
   addQueryParam(query, key) {
     return this.encodeQueryParam(key, query[key]);
   }
-  addArrayQueryParam(query, key) {
+  addArrayQueryParam(query, key, commaSeparated = false) {
     const value = query[key];
+    if (commaSeparated && value.length) {
+      return \`\${encodeURIComponent(key)}=\${value.map((v) => encodeURIComponent(\`\${v}\`)).join(",")}\`;
+    }
     return value.map((v) => this.encodeQueryParam(key, v)).join("&");
   }
-  toQueryString(rawQuery) {
+  toQueryString(rawQuery, commaSeparatedQueryParams = []) {
     const query = rawQuery || {};
     const keys = Object.keys(query).filter(
       (key) => "undefined" !== typeof query[key],
@@ -58,7 +61,11 @@ export class HttpClient {
     return keys
       .map((key) =>
         Array.isArray(query[key])
-          ? this.addArrayQueryParam(query, key)
+          ? this.addArrayQueryParam(
+              query,
+              key,
+              commaSeparatedQueryParams.includes(key),
+            )
           : this.addQueryParam(query, key),
       )
       .filter(Boolean)
@@ -104,15 +111,17 @@ export class HttpClient {
     [ContentType.UrlEncoded]: (input) => this.toQueryString(input),
   };
   mergeRequestParams(params1, params2) {
+    const headers = new Headers(this.baseApiParams.headers);
+    for (const params of [params1, params2]) {
+      new Headers(params?.headers).forEach((value, key) => {
+        headers.set(key, value);
+      });
+    }
     return {
       ...this.baseApiParams,
       ...params1,
       ...(params2 || {}),
-      headers: {
-        ...(this.baseApiParams.headers || {}),
-        ...(params1.headers || {}),
-        ...((params2 && params2.headers) || {}),
-      },
+      headers,
     };
   }
   createAbortSignal = (cancelToken) => {
@@ -140,6 +149,7 @@ export class HttpClient {
     path,
     type,
     query,
+    commaSeparatedQueryParams,
     format,
     baseUrl,
     cancelToken,
@@ -151,18 +161,18 @@ export class HttpClient {
         (await this.securityWorker(this.securityData))) ||
       {};
     const requestParams = this.mergeRequestParams(params, secureParams);
-    const queryString = query && this.toQueryString(query);
+    const queryString =
+      query && this.toQueryString(query, commaSeparatedQueryParams);
     const payloadFormatter = this.contentFormatters[type || ContentType.Json];
+    const headers = new Headers(requestParams.headers);
+    if (type && type !== ContentType.FormData) {
+      headers.set("Content-Type", type);
+    }
     return this.customFetch(
       \`\${baseUrl || this.baseUrl || ""}\${path}\${queryString ? \`?\${queryString}\` : ""}\`,
       {
         ...requestParams,
-        headers: {
-          ...(requestParams.headers || {}),
-          ...(type && type !== ContentType.FormData
-            ? { "Content-Type": type }
-            : {}),
-        },
+        headers,
         signal:
           (cancelToken
             ? this.createAbortSignal(cancelToken)
@@ -174,8 +184,18 @@ export class HttpClient {
       },
     ).then(async (response) => {
       const r = response;
-      r.data = null;
-      r.error = null;
+      ["data", "error"].forEach((field) => {
+        if (Object.prototype.hasOwnProperty.call(r, field)) {
+          Object.assign(r, { [field]: null });
+        } else {
+          Object.defineProperty(r, field, {
+            value: null,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          });
+        }
+      });
       const requestedFormat = format || requestParams.format;
       const responseFormat =
         !response.ok &&
@@ -183,27 +203,30 @@ export class HttpClient {
         /[\\/+]json\\s*(?:;|$)/i.test(response.headers.get("content-type") || "")
           ? "json"
           : requestedFormat;
-      const responseToParse = responseFormat ? response.clone() : response;
-      const data = !responseFormat
-        ? r
-        : await responseToParse[responseFormat]()
-            .then((data) => {
-              if (r.ok) {
-                r.data = data;
-              } else {
-                r.error = data;
-              }
-              return r;
-            })
-            .catch((e) => {
-              r.error = e;
-              return r;
-            });
+      const { method } = requestParams;
+      const hasNoBody =
+        response.status === 204 ||
+        response.status === 205 ||
+        method?.toUpperCase() === "HEAD";
+      let parsingFailed = false;
+      if (responseFormat && !hasNoBody) {
+        try {
+          const data = await response.clone()[responseFormat]();
+          if (r.ok) {
+            r.data = data;
+          } else {
+            r.error = data;
+          }
+        } catch (error) {
+          r.error = error;
+          parsingFailed = true;
+        }
+      }
       if (cancelToken) {
         this.abortControllers.delete(cancelToken);
       }
-      if (!response.ok) throw data;
-      return data;
+      if (!response.ok || parsingFailed) throw r;
+      return r;
     });
   };
 }

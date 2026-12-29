@@ -42,7 +42,7 @@ const dataContractTemplates = {
 %>
 
 <% if (config.internalTemplateOptions.addUtilRequiredKeysType) { %>
-type <%~ config.Ts.CodeGenKeyword.UtilRequiredKeys %><T, K extends keyof T> = Omit<T, K> & Required<Pick<T, K>>
+type <%~ config.Ts.CodeGenKeyword.UtilRequiredKeys %><T, K extends keyof NonNullable<T>> = (Omit<NonNullable<T>, K> & Required<Pick<NonNullable<T>, K>>) | Extract<T, null>
 <% } %>
 
 <% for (const contract of modelTypes) { %>

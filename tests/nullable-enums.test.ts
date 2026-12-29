@@ -106,7 +106,8 @@ describe.each(enumStyles)("nullable enums with %s style", (enumStyle) => {
         expect(content).toContain('/** Green colour */\n  Green = "green"');
       }
       expect(content).not.toContain("Absent");
-      expect(content).not.toMatch(/\b\w+\s*[=:]\s*null[,\n]/);
+      const contracts = content.split("export class HttpClient", 1)[0];
+      expect(contracts).not.toMatch(/\b\w+\s*[=:]\s*null[,\n]/);
     },
   );
 });

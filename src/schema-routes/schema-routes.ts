@@ -9,6 +9,7 @@ import type {
   GenerateApiConfiguration,
   ParsedRoute,
   ParsedSchema,
+  RequestResponseInfo,
   RouteLinkInfo,
   RouteNameInfo,
   SchemaTypeEnumContent,
@@ -43,6 +44,33 @@ const CONTENT_KIND = {
   OTHER: "OTHER",
   TEXT: "TEXT",
 };
+
+function resolveBodyArgumentName(
+  resolver: SpecificArgNameResolver,
+  name: string,
+) {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    name,
+  );
+  const token = scanner.scan();
+  const identifier = scanner.getTokenValue();
+  if (
+    scanner.getTextPos() === name.length &&
+    (token === ts.SyntaxKind.Identifier ||
+      (token > ts.SyntaxKind.LastFutureReservedWord &&
+        token <= ts.SyntaxKind.LastKeyword)) &&
+    token !== ts.SyntaxKind.AwaitKeyword &&
+    identifier !== "eval" &&
+    identifier !== "arguments"
+  ) {
+    const resolved = resolver.resolve([identifier, ...RESERVED_BODY_ARG_NAMES]);
+    return resolved === identifier ? name : resolved;
+  }
+  return resolver.resolve(RESERVED_BODY_ARG_NAMES);
+}
 
 function hasFileField(content: string, fileTypes: string[]) {
   if (!fileTypes.some((type) => content.includes(type))) return false;
@@ -182,12 +210,24 @@ export class SchemaRoutes {
         continue;
       }
 
+      const mergedParameters = new Map<string | AnyObject, AnyObject>();
+      for (const parameter of compact([
+        ...(parameters || []),
+        ...((requestInfo as any).parameters || []),
+      ])) {
+        const resolved = this.resolveRouteObject(parameter, (ref) =>
+          resolvedSwaggerSchema.getRef(ref),
+        );
+        const key =
+          resolved.in && typeof resolved.name === "string"
+            ? JSON.stringify([resolved.in, resolved.name])
+            : parameter;
+        mergedParameters.set(key, parameter);
+      }
+
       result[method] = {
         ...(requestInfo as object),
-        parameters: compact([
-          ...(parameters || []),
-          ...((requestInfo as any).parameters || []),
-        ]),
+        parameters: [...mergedParameters.values()],
       };
     }
 
@@ -1065,9 +1105,14 @@ export class SchemaRoutes {
         },
       );
 
-      const errorSchemas = compact(
-        responseBodyInfo.error.schemas.map(this.getSchemaFromRequestType),
-      );
+      const errorResponses: RequestResponseInfo[] = [];
+      const errorSchemas = [];
+      for (const response of responseBodyInfo.error.schemas) {
+        const errorSchema = this.getSchemaFromRequestType(response);
+        if (!errorSchema) continue;
+        errorResponses.push(response);
+        errorSchemas.push(errorSchema);
+      }
 
       if (!errorSchemas.length) return;
 
@@ -1086,13 +1131,18 @@ export class SchemaRoutes {
         this.schemaComponentsMap.createRef(["components", "schemas", typeName]),
         schema,
       );
-      responseBodyInfo.error.schemas = [component];
       if (component.typeData) {
         component.typeData.isExtractedResponseError = true;
       }
       responseBodyInfo.error.type = this.typeNameFormatter.format(
         component.typeName,
       );
+      if (new Set(errorResponses.map((response) => response.type)).size === 1) {
+        for (const response of errorResponses) {
+          response.type = responseBodyInfo.error.type;
+        }
+      }
+      responseBodyInfo.error.schemas = [component];
     }
   };
 
@@ -1375,10 +1425,10 @@ export class SchemaRoutes {
       body: requestBodyInfo.type
         ? {
             ...requestBodyInfo,
-            name: nameResolver.resolve([
+            name: resolveBodyArgumentName(
+              nameResolver,
               requestBodyInfo.paramName,
-              ...RESERVED_BODY_ARG_NAMES,
-            ]),
+            ),
             optional: !requestBodyInfo.required,
             type: requestBodyInfo.type,
           }
@@ -1443,6 +1493,15 @@ export class SchemaRoutes {
 
         payload: specificArgs.body,
         query: specificArgs.query,
+        commaSeparatedQueryParams: Object.keys(
+          queryObjectSchema.properties,
+        ).filter((name) => {
+          const parameter = queryObjectSchema.properties[name];
+          return (
+            parameter.explode === false &&
+            (parameter.style ?? "form") === "form"
+          );
+        }),
         pathParams: specificArgs.pathParams,
         headers: specificArgs.headers,
       },
