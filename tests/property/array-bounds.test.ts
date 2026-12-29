@@ -97,6 +97,11 @@ describe("Generated array bounds (#652)", () => {
           type: "array",
           items: { allOf: [ref("Recursive"), { type: "array", maxItems: 1 }] },
         },
+        PairLimit: { type: "array", maxItems: 2 },
+        Linked: {
+          type: "array",
+          items: { allOf: [ref("PairLimit"), ref("Linked")] },
+        },
       };
 
       const source = doc({ openapi: "3.1.2", components: { schemas } });
@@ -132,7 +137,12 @@ describe("Generated array bounds (#652)", () => {
         type Short = Assert<Equal<api.Short, [number]>>;
         type Nested = Assert<Equal<api.Nested, api.Fixed[]>>;
         const recursive: api.Recursive = [[], []];
+        const nested: api.Recursive = [[[[]]]];
+        nested[0]?.[0]?.push(/*TS2345*/1/*end*/);
+        const linked: api.Linked = [[[[[], []]]]];
         type TooMany = Assert<[[[], []]] extends api.Recursive ? false : true>;
+        type TooDeep = Assert<[[[[[], []]]]] extends api.Recursive ? false : true>;
+        type TooWide = Assert<[[[[[], [], []]]]] extends api.Linked ? false : true>;
       `
       );
 
