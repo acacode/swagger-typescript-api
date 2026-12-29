@@ -3,7 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { Raw } from "../../../src/ir.ts";
 import { consumerDiagnostics } from "../../consumer.ts";
 import { schemaDocument, validators } from "../../schema.ts";
-import { doc, pets, schemaVersions } from "../../support.ts";
+import {
+  doc,
+  fetchModes,
+  generateForMode,
+  pets,
+  schemaVersions,
+} from "../../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const text = { type: "string" };
@@ -29,6 +35,51 @@ const single = { which: "b", tags: "b" };
 const invalid = { which: "b", tags: ["b"] };
 
 describe("Disjunctions in typed containers", () => {
+  it.each(fetchModes)(
+    "preserves container constraints beside checked scalars in %s clients",
+    async (mode) => {
+      const integer = { type: "integer" };
+      const source = schemaDocument("3.1.2", {
+        ListOrText: {
+          type: ["array", "string"],
+          minLength: 1,
+          allOf: [{ items: integer }],
+        },
+        RowOrNumber: {
+          type: ["object", "number"],
+          minimum: 0,
+          allOf: [{ required: ["id"], properties: { id: integer } }],
+        },
+        Row: { type: "object" },
+        ListOrRow: {
+          required: ["id"],
+          if: { type: "array" },
+          then: { type: "array" },
+          else: ref("Row"),
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const values: api.ListOrText[] = ["a", [1]];
+        for (const value of values) {
+          if (typeof value !== "string") {
+            value.at(0) satisfies number | undefined;
+            value.push(2);
+            value.push(/*TS2345*/"x"/*end*/);
+          }
+        }
+        declare const row: api.RowOrNumber;
+        if (typeof row !== "number") row.id satisfies number;
+        const /*TS2322*/missing/*end*/: api.ListOrRow = {};
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("keeps a shared child bound across a graph of named alternatives", async () => {
     const models: Raw = { Level0: text };
 
