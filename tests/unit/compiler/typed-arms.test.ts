@@ -41,6 +41,8 @@ describe("Disjunctions in typed containers", () => {
     async (mode) => {
       const integer = { type: "integer" };
       const items = { items: integer };
+      const strings = { ...list, minItems: 1, contains: { const: "yes" } };
+      const choice = { type: ["array", "string"], minLength: 1 };
       const id = { required: ["id"], properties: { id: integer } };
       const row = { type: ["object", "number"], minimum: 0, allOf: [id] };
       const mixed = { type: ["object", "array", "string"], pattern: "^go" };
@@ -54,6 +56,9 @@ describe("Disjunctions in typed containers", () => {
 
       const source = schemaDocument("3.1.2", {
         ListOrText: { ...checked, type: ["array", "string"] },
+        CheckedChoice: { ...choice, anyOf: [items, strings] },
+        Strings: strings,
+        NamedChoice: { ...choice, oneOf: [items, ref("Strings")] },
         RowOrNumber: row,
         Dictionary: { ...row, additionalProperties: true },
         Identified: { ...mixed, allOf: [{ ...items, ...id }] },
@@ -94,6 +99,13 @@ describe("Disjunctions in typed containers", () => {
             value.push(/*TS2345*/"x"/*end*/);
           }
         }
+        declare const choice: api.CheckedChoice | api.NamedChoice;
+        if (typeof choice !== "string") choice satisfies number[] | [string, ...string[]];
+        const numbers: api.CheckedChoice = [1];
+        numbers.push(2);
+        numbers.push(/*TS2345*/"x"/*end*/);
+        const strings: api.NamedChoice = ["yes"];
+        strings.push(/*TS2345*/1/*end*/);
         declare const row: api.RowOrNumber;
         if (typeof row !== "number") row.id satisfies number;
         interface Entry { id: number; tag: string; length: number; map: boolean }
