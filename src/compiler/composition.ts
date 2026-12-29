@@ -166,6 +166,9 @@ interface ObjectKeys {
     object: boolean;
     branches: Map<string, string[]>;
     alternatives: Map<string, HiddenArm[]>;
+    siblings: Map<string, HiddenFields>;
+    parent: Composition | undefined;
+    project: boolean;
     active: Set<string>;
   } | null;
 }
@@ -1004,112 +1007,259 @@ function* selectors(graph: Graph, layers: Layer[]): Generator<HiddenArm> {
   }
 }
 
-function branchRequirements(
-  graph: Graph,
-  layers: Layer[],
-  direction: Direction,
-  required: Set<string>
-): ObjectKeys["directional"] {
-  if (!required.size || !layers.some(({ schema }) => hasChoice(schema))) {
-    return null;
-  }
+type HiddenFields = Map<string, HiddenArm[]>;
 
-  const dependencies = new Set<string>();
-  const object = layers.some(({ schema }) => schema["type"] === "object");
-  const cache = new Map<string, Map<string, HiddenArm[]>>();
-  const alwaysHidden: HiddenArm[] = [];
+interface BranchVisibility {
+  parent: Composition;
+  fields: HiddenFields;
+}
 
-  function direct(parts: Layer[]) {
-    const excluded = new Map<string, HiddenArm[]>();
+interface ArmFields {
+  required: Set<string>;
+  excluded: HiddenFields;
+  nested: boolean;
+}
 
-    for (const { node } of parts) {
+function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
+  const cache = new Map<string, ArmFields>();
+  const local = new Map<HiddenArm, ArmFields>();
+
+  function direct(parts: Layer[]): ArmFields {
+    const excluded: HiddenFields = new Map();
+    const required = new Set<string>();
+
+    for (const { node, schema } of parts) {
+      for (const name of strings(schema["required"])) {
+        required.add(name);
+      }
+
       const properties = graph.child(node, "properties");
 
       for (const name of Object.keys(fields(properties))) {
-        if (
-          required.has(name) &&
-          hidden(graph.child(properties, name), graph, direction)
-        ) {
-          excluded.set(name, alwaysHidden);
+        if (hidden(graph.child(properties, name), graph, direction)) {
+          // An empty path hides the field throughout this arm.
+          excluded.set(name, []);
         }
       }
     }
 
-    return excluded;
+    const nested = parts.some(({ schema }) => hasChoice(schema));
+
+    return { excluded, required, nested };
   }
 
   function collectArms(
     parts: Layer[],
-    result: Map<string, HiddenArm[]>,
-    depth: number
+    result: HiddenFields,
+    depth: number,
+    parent?: Set<string>
   ) {
     for (const arm of selectors(graph, parts)) {
       const target = constraintTarget(graph, arm.branch);
-      let excluded = cache.get(target.id);
+      let child = cache.get(target.id);
 
-      if (!excluded) {
+      if (!child) {
         checkSchemaDepth(target, depth);
         const children = [...conjuncts(graph, target)];
-        excluded = direct(children);
-        cache.set(target.id, new Map());
-        collectArms(children, excluded, depth + 1);
-        cache.set(target.id, excluded);
+        child = direct(children);
+        cache.set(target.id, direct([]));
+        collectArms(children, child.excluded, depth + 1, child.required);
+        cache.set(target.id, child);
       }
 
-      if (!depth && arm.trigger !== undefined) {
-        dependencies.add(arm.trigger);
+      if (parent) {
+        for (const name of child.required) {
+          parent.add(name);
+        }
+      } else {
+        local.set(arm, child);
       }
 
-      for (const [name, nested] of excluded) {
+      for (const [name, path] of child.excluded) {
         const arms = result.get(name);
 
-        if (arms === alwaysHidden) {
+        if (arms?.length === 0) {
           continue;
         }
 
         const choices = arms ?? [];
-        choices.push(nested === alwaysHidden ? arm : { ...arm, nested });
+        choices.push(path.length ? { ...arm, nested: path } : arm);
         result.set(name, choices);
       }
     }
   }
 
-  const alternatives = new Map<string, HiddenArm[]>();
+  const alternatives: HiddenFields = new Map();
   collectArms(layers, alternatives, 0);
-  const initial = required.size;
+
+  return { alternatives, local };
+}
+
+// A requirement in one choice may be hidden by another choice on the
+// same value. Alternative arms in the same group never constrain each other.
+function siblingVisibility(
+  local: Map<HiddenArm, ArmFields>,
+  alternatives: HiddenFields,
+  excluded: Set<string>,
+  project: boolean
+) {
+  const siblings = new Map<string, HiddenFields>();
+
+  for (const [arm, child] of local) {
+    const shared: HiddenFields = new Map();
+
+    for (const name of child.required) {
+      if (excluded.has(name)) {
+        shared.set(name, []);
+        continue;
+      }
+
+      const others = alternatives
+        .get(name)
+        ?.filter(
+          (other) =>
+            other.branch !== arm.branch &&
+            (!arm.group || other.group !== arm.group)
+        );
+
+      if (others && others.length) {
+        shared.set(name, others);
+      }
+    }
+
+    // Nested guards also need the enclosing tag domain.
+    const nested =
+      project &&
+      child.nested &&
+      (child.required.size > 0 || child.excluded.size > 0);
+
+    if (shared.size || nested) {
+      siblings.set(arm.branch.id, shared);
+    }
+  }
+
+  return siblings;
+}
+
+function distributeRequirements(
+  graph: Graph,
+  required: Set<string>,
+  alternatives: HiddenFields,
+  inherited?: BranchVisibility
+) {
   const branches = new Map<string, string[]>();
   const objects = kindAnalysis(graph, "object");
 
   for (const [name, arms] of alternatives) {
-    required.delete(name);
     const group = arms[0]?.group;
 
-    if (
-      !group ||
-      arms.some((arm) => arm.nested !== undefined || arm.group !== group)
+    if (!required.delete(name)) {
+      alternatives.delete(name);
+    } else if (
+      group &&
+      inherited?.fields.has(name) !== true &&
+      arms.every((arm) => arm.nested === undefined && arm.group === group)
     ) {
-      continue;
-    }
+      // Only a local group can enforce the requirement on its visible arms.
+      alternatives.delete(name);
+      const excluded = new Set(arms.map((arm) => arm.branch));
 
-    alternatives.delete(name);
-    const excluded = new Set(arms.map((arm) => arm.branch));
-
-    for (const branch of group) {
-      if (!excluded.has(branch) && objects.evaluate(branch) !== false) {
-        const names = branches.get(branch.id) ?? [];
-        names.push(name);
-        branches.set(branch.id, names);
+      for (const branch of group) {
+        if (!excluded.has(branch) && objects.evaluate(branch) !== false) {
+          const names = branches.get(branch.id) ?? [];
+          names.push(name);
+          branches.set(branch.id, names);
+        }
       }
     }
   }
 
-  const active = object
-    ? dependencies.intersection(required)
-    : new Set<string>();
+  return branches;
+}
 
-  return initial === required.size && !active.size
+// Each selector can add two binary choices, one for activation and one
+// for visibility. Eight such pairs reach the 65,536 intersection limit.
+// Keep larger products in the validator, including repeated predicates.
+function projectSelectors(
+  local: Map<HiddenArm, ArmFields>,
+  inherited?: BranchVisibility
+) {
+  if (!inherited && !local.values().some((child) => child.required.size > 0)) {
+    return false;
+  }
+
+  let count = 0;
+
+  for (const { trigger, condition, negative } of local.keys()) {
+    if (trigger !== undefined || (condition && !negative)) {
+      count += 1;
+    }
+  }
+
+  return count > 0 && count <= 8;
+}
+
+function branchRequirements(
+  graph: Graph,
+  layers: Layer[],
+  direction: Direction,
+  required: Set<string>,
+  hiddenKeys: Set<string>,
+  inherited?: BranchVisibility
+): ObjectKeys["directional"] {
+  if (!inherited && !layers.some(({ schema }) => hasChoice(schema))) {
+    return null;
+  }
+
+  const { alternatives, local } = selectorFields(graph, layers, direction);
+
+  for (const [name, arms] of inherited?.fields ?? []) {
+    if (arms.length) {
+      alternatives.set(name, [...arms, ...(alternatives.get(name) ?? [])]);
+    } else {
+      hiddenKeys.add(name);
+      required.delete(name);
+    }
+  }
+
+  const object =
+    inherited?.parent.keys?.directional?.object === true ||
+    layers.some(({ schema }) => schema["type"] === "object");
+
+  const project = projectSelectors(local, inherited);
+  const siblings = siblingVisibility(local, alternatives, hiddenKeys, project);
+  const initial = required.size;
+
+  const branches = distributeRequirements(
+    graph,
+    required,
+    alternatives,
+    inherited
+  );
+
+  const active = new Set(
+    local
+      .keys()
+      .flatMap(({ trigger }) =>
+        object && trigger !== undefined && required.has(trigger)
+          ? [trigger]
+          : []
+      )
+  );
+
+  const shared = inherited !== undefined || project || siblings.size > 0;
+
+  return !shared && initial === required.size && !active.size
     ? null
-    : { object, branches, alternatives, active };
+    : {
+        object,
+        branches,
+        alternatives,
+        active,
+        siblings,
+        parent: inherited?.parent,
+        project,
+      };
 }
 
 function conditionalChildren(
@@ -1222,7 +1372,8 @@ function collect(
   layers: Layer[],
   direction: Direction,
   roots: NodeRef[],
-  conditional: NodeRef[]
+  conditional: NodeRef[],
+  visibility?: BranchVisibility
 ) {
   const properties = new Map<string, NodeRef[]>();
   let length = 0;
@@ -1281,7 +1432,16 @@ function collect(
     !shared.isDisjointFrom(excluded);
 
   const visible = required.difference(excluded);
-  const directional = branchRequirements(graph, layers, direction, visible);
+
+  const directional = branchRequirements(
+    graph,
+    layers,
+    direction,
+    visible,
+    excluded,
+    visibility
+  );
+
   const declared = new Set(properties.keys());
 
   for (const name of visible) {
@@ -1333,7 +1493,8 @@ export function sharedScope(
   graph: Graph,
   roots: NodeRef[],
   direction: Direction,
-  mode: "composition" | "sequence" | "branch" = "composition"
+  mode: "composition" | "sequence" | "branch" = "composition",
+  visibility?: BranchVisibility
 ) {
   const scopes = new Map<string, Composition>();
 
@@ -1445,7 +1606,8 @@ export function sharedScope(
       parts,
       direction,
       nodes,
-      conditional
+      conditional,
+      nodes === roots ? visibility : undefined
     );
 
     const result: Composition = {
@@ -1522,22 +1684,11 @@ export function sharedScope(
   return selected.has(initial) ? initial : undefined;
 }
 
-export function branchScope(
+function branchConstraints(
   { graph, node, schema, rules, direction }: TranslationContext,
   branch: NodeRef,
   keyword: string
 ): Composition | undefined {
-  if (!isRecord(branch.value)) {
-    return undefined;
-  }
-
-  if (
-    rules?.projectKeys === true &&
-    rules.keys?.forcedBranches?.has(branch.id) === true
-  ) {
-    return rules;
-  }
-
   const excluded = new Set([keyword]);
 
   if (keyword === "then" || keyword === "else") {
@@ -1575,6 +1726,82 @@ export function branchScope(
     direction,
     "branch"
   );
+}
+
+function visibleBranch(
+  { graph, direction, rules }: TranslationContext,
+  branch: NodeRef,
+  visibility?: HiddenFields,
+  scope?: Composition
+): Composition | undefined {
+  if (!rules || !visibility) {
+    return scope;
+  }
+
+  const local = sharedScope(graph, [branch], direction, "composition", {
+    parent: rules,
+    fields: visibility,
+  });
+
+  if (!local) {
+    return scope;
+  }
+
+  // A repeated reference can be projected under opposite guards.
+  const selected = scope ?? local;
+
+  return {
+    ...selected,
+    key: `${rules.key}\0${branch.id}\0${selected.key}`,
+    projectKeys: true,
+    branch: false,
+    keys: local.keys,
+  };
+}
+
+// While testing a sibling's applicability, the current arm is already
+// selected. Its hidden fields must not be required again by that test.
+export function matchingScope(
+  context: TranslationContext,
+  branch: NodeRef
+): Composition | undefined {
+  const keys = context.rules?.keys;
+
+  if (!keys?.directional?.parent || !keys.hidden.size) {
+    return undefined;
+  }
+
+  const missing: HiddenFields = new Map();
+
+  for (const name of keys.hidden) {
+    missing.set(name, []);
+  }
+
+  return visibleBranch(context, branch, missing);
+}
+
+export function branchScope(
+  context: TranslationContext,
+  branch: NodeRef,
+  keyword: string
+): Composition | undefined {
+  const { rules } = context;
+
+  if (!isRecord(branch.value)) {
+    return undefined;
+  }
+
+  if (
+    rules?.projectKeys === true &&
+    rules.keys?.forcedBranches?.has(branch.id) === true
+  ) {
+    return rules;
+  }
+
+  const scope = branchConstraints(context, branch, keyword);
+  const visibility = rules?.keys?.directional?.siblings.get(branch.id);
+
+  return visibleBranch(context, branch, visibility, scope);
 }
 
 const aliasMetadata = new Set([

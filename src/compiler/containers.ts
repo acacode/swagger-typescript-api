@@ -7,14 +7,15 @@ import {
   fallbackKeyword,
   fields as schemaFields,
 } from "../dialects/positions.ts";
-import { isRecord, isString, strings } from "../input/values.ts";
-import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
+import { isBoolean, isRecord, isString, strings } from "../input/values.ts";
+import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { Composition, HiddenArm } from "./composition.ts";
 import {
   branchScope,
   conditionRoots,
   hidden,
   matchingProperties,
+  matchingScope,
   otherProperties,
   propertyPatterns,
   remainingItems,
@@ -344,11 +345,14 @@ const absent = (names: string[]): TypeExpr => ({
   fields: names.map((name) => ({ name, required: false, type: "never" })),
 });
 
-// A lone required key partitions objects by presence, regardless of its value.
-export function presenceGuard(
-  rules: Composition | undefined,
-  guard: JsonValue | undefined
+// Non-objects satisfy both properties and required. Only the positive arm
+// admits them, even if the object cases are fully partitioned by a tag.
+export function guardProjection(
+  context: TranslationContext,
+  predicate: NodeRef
 ) {
+  const { rules } = context;
+  const guard = predicate.value;
   const directional = rules?.keys?.directional;
 
   if (!directional || !isRecord(guard) || Object.keys(guard).length !== 1) {
@@ -356,17 +360,23 @@ export function presenceGuard(
   }
 
   const names = strings(guard["required"]);
+  const present = requireBranchFields(names, rules);
+  const presence = names.length === 1;
 
-  if (names.length !== 1) {
+  const tags = presence
+    ? { positive: present.object, negative: absent(names) }
+    : conditionTags(context, predicate);
+
+  if (!tags) {
     return null;
   }
 
-  // Non-objects always satisfy required, so only the positive arm admits them.
-  const present = requireBranchFields(names, rules);
-
   return {
-    positive: directional.object ? present.object : present,
-    negative: absent(names),
+    presence,
+    positive: directional.object
+      ? tags.positive
+      : { ...present, object: tags.positive },
+    negative: tags.negative,
   };
 }
 
@@ -406,26 +416,34 @@ function conditionalRequirements(context: TranslationContext) {
     return [];
   }
 
+  const match = (branch: NodeRef, suffix: string) =>
+    translate(branch, suffix, matchingScope(context, branch));
+
   function selection(arm: HiddenArm): [TypeExpr, TypeExpr] {
     if (arm.trigger !== undefined) {
       return [requireBranchFields([arm.trigger], rules), absent([arm.trigger])];
     }
 
     if (!arm.condition) {
-      return [translate(arm.branch, "Alternative"), "unknown"];
+      return [match(arm.branch, "Alternative"), "unknown"];
+    }
+
+    if (isBoolean(arm.condition.value)) {
+      return arm.condition.value === !arm.negative
+        ? [match(arm.branch, arm.negative ? "Else" : "Then"), "never"]
+        : ["never", "unknown"];
     }
 
     const condition = translate(arm.condition, "If");
-    const presence = presenceGuard(rules, arm.condition.value);
-    const tags = presence ?? conditionTags(context, arm.condition);
+    const tags = guardProjection(context, arm.condition);
 
     const [yes, no] = arm.negative
       ? [tags?.negative, tags?.positive]
       : [tags?.positive, tags?.negative];
 
     const branch =
-      presence || yes === undefined
-        ? translate(arm.branch, arm.negative ? "Else" : "Then")
+      tags?.presence === true || yes === undefined
+        ? match(arm.branch, arm.negative ? "Else" : "Then")
         : "unknown";
 
     const test: TypeExpr = {
@@ -485,7 +503,7 @@ function conditionalRequirements(context: TranslationContext) {
         if (group) {
           choices.set(arm.branch, intersect([selected, nested.visible]));
         } else {
-          const branch = translate(arm.branch, "Alternative");
+          const branch = match(arm.branch, "Alternative");
           requirements.push(
             union([other, intersect([branch, nested.visible])])
           );
@@ -496,8 +514,7 @@ function conditionalRequirements(context: TranslationContext) {
         requirements.push(
           union(
             group.map(
-              (branch) =>
-                choices.get(branch) ?? translate(branch, "Alternative")
+              (branch) => choices.get(branch) ?? match(branch, "Alternative")
             )
           )
         );
@@ -549,6 +566,31 @@ function conditionalRequirements(context: TranslationContext) {
       },
     ];
   });
+}
+
+function dependencyProjection(
+  rules: Composition | undefined,
+  name: string,
+  dependency: TypeExpr
+): TypeExpr | undefined {
+  const directional = rules?.keys?.directional;
+
+  if (directional?.active.has(name) === true) {
+    return dependency;
+  }
+
+  if (directional?.project !== true) {
+    return undefined;
+  }
+
+  const present = requireBranchFields([name], rules);
+
+  const object = union([
+    absent([name]),
+    intersect([present.object, dependency]),
+  ]);
+
+  return directional.object ? object : { ...present, object };
 }
 
 export function containerChecks(context: TranslationContext): TypeExpr[] {
@@ -627,13 +669,12 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
         branchScope(context, child, "dependentSchemas")
       );
 
-      const active =
-        context.rules?.keys?.directional?.active.has(name) === true;
+      const projection = dependencyProjection(context.rules, name, dependency);
 
       parts.push({
         kind: "checked",
         type: "unknown",
-        ...(active && { projection: dependency }),
+        ...(projection !== undefined && { projection }),
         constraint: { kind: "dependent", name, schema: dependency },
       });
     }
@@ -868,7 +909,17 @@ function conditionalKeys(
 }
 
 // A sibling can declare all the fields and still accept non-objects.
-function objectConstraint(context: TranslationContext): TypeExpr {
+function objectConstraint(context: TranslationContext): TypeExpr | undefined {
+  const { rules } = context;
+
+  if ((rules?.keys?.directional?.parent?.declared.size ?? 0) > 0) {
+    return sharedObject;
+  }
+
+  if (rules?.container !== "object" || !rules.declared.size) {
+    return undefined;
+  }
+
   if (context.schema["type"] === undefined) {
     return "unknown";
   }
@@ -915,8 +966,10 @@ export const objectType = (context: TranslationContext): TypeExpr => {
       return { kind: "object", fields, ...conditionalKeys(context, fields) };
     }
 
-    if (rules?.container === "object" && rules.declared.size) {
-      return objectConstraint(context);
+    const constraint = objectConstraint(context);
+
+    if (constraint !== undefined) {
+      return constraint;
     }
   }
 

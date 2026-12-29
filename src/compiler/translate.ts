@@ -47,7 +47,7 @@ import {
   arrayType,
   containerChecks,
   matchOnly,
-  presenceGuard,
+  guardProjection,
   remainingProperties,
   requireBranchFields,
   objectType,
@@ -79,7 +79,7 @@ import {
 import { modelName } from "./names.ts";
 import { mapScalar, schemaMapper } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
-import { conditionTags, taggedAlternatives } from "./tagged-alternatives.ts";
+import { taggedAlternatives } from "./tagged-alternatives.ts";
 import type {
   TypeDeclaration,
   DiscriminatorHint,
@@ -562,6 +562,18 @@ function compose(
   return parts;
 }
 
+function projectCondition(context: WireContext, predicate: NodeRef) {
+  const directional = context.rules?.keys?.directional;
+
+  return (
+    directional?.project === true ||
+    (directional?.object === false &&
+      directional.alternatives
+        .values()
+        .some((arms) => arms.some((arm) => arm.condition?.id === predicate.id)))
+  );
+}
+
 function conditional(context: WireContext): TypeExpr {
   const { schema, graph, node } = context;
   const guard = schema["if"];
@@ -607,18 +619,11 @@ function conditional(context: WireContext): TypeExpr {
   const alternative = branch("else");
   const predicate = graph.child(node, "if");
 
-  const nested =
-    directional?.object === false &&
-    directional.alternatives
-      .values()
-      .some((arms) => arms.some((arm) => arm.condition?.id === predicate.id));
-
   const direct = requiresFields("then") || requiresFields("else");
 
   const selection =
-    direct || nested
-      ? (presenceGuard(context.rules, guard) ??
-        conditionTags(context, predicate))
+    direct || projectCondition(context, predicate)
+      ? guardProjection(context, predicate)
       : null;
 
   const positive = consequent ?? "unknown";

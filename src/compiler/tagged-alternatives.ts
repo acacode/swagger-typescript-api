@@ -91,10 +91,6 @@ export function taggedAlternatives({
 function tagDomain(graph: Graph, roots: NodeRef[], name: string) {
   const layers = [...schemaLayers(graph, roots, "allOf")];
 
-  if (!layers.some(({ schema }) => schema["type"] === "object")) {
-    return null;
-  }
-
   function values(node: NodeRef) {
     const field = graph.child(node, "properties", name);
     const tags = finite(graph, field)?.map(({ value }) => value);
@@ -144,16 +140,26 @@ export function conditionTags(
 
   const [name, other] = Object.keys(guard["properties"]);
 
-  if (
-    name === undefined ||
-    other !== undefined ||
-    !rules.keys.required.has(name)
-  ) {
+  if (name === undefined || other !== undefined) {
     return null;
   }
 
   const field = graph.child(condition, "properties", name);
-  const tags = tagDomain(graph, rules.roots, name);
+  let tags: string[] | null = null;
+
+  for (
+    let scope: TranslationContext["rules"] = rules;
+    scope;
+    scope = scope.keys?.directional?.parent
+  ) {
+    if (scope.keys?.required.has(name) === true) {
+      tags = tagDomain(graph, scope.roots, name);
+
+      if (tags) {
+        break;
+      }
+    }
+  }
 
   if (!tags || hidden(field, graph, direction)) {
     return null;
