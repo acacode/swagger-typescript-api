@@ -49,11 +49,14 @@ describe("Generated array bounds (#652)", () => {
       const prefixItems = [{ ...integer, minimum: 2 }];
       const limits = { minItems: 1, maxItems: 2 };
       const bounds = { prefixItems, ...limits };
+      const either = { type: ["array", "string"], minLength: 1 };
       const allOf = [{ items: integer }];
 
       const schemas = {
         Fixed: { type: "array", ...bounds, allOf },
-        Prefix: { type: ["array", "string"], minLength: 1, ...bounds, allOf },
+        Prefix: { ...either, ...bounds, allOf },
+        Mixed: { ...either, allOf: [limits] },
+        Limits: limits,
         Numbers: array,
         Named: { allOf: [ref("Numbers"), bounds] },
         Bounded: { allOf: [limits, ref("Numbers")] },
@@ -96,6 +99,8 @@ describe("Generated array bounds (#652)", () => {
         named.push(/*TS2345*/"x"/*end*/);
         type Fixed = Assert<Equal<api.Fixed, [number, number?]>>;
         type Prefix = Assert<Equal<api.Prefix, api.Fixed | string>>;
+        type Mixed = Assert<Equal<api.Mixed, [unknown, unknown?] | string>>;
+        const limits: api.Limits[] = [1, "ok", {}, null, [1]];
         type Named = Assert<Equal<api.Named, api.Fixed>>;
         type Bounded = Assert<Equal<api.Bounded, api.Fixed>>;
         type Open = Assert<Equal<api.Open, [2, ...number[]]>>;
