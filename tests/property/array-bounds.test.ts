@@ -44,6 +44,64 @@ async function generate(schema: Raw) {
 
 describe("Generated array bounds (#652)", () => {
   it.each(fetchModes)(
+    "keeps distinct array bounds in dictionary indexes (%s)",
+    async (mode) => {
+      const long = { minItems: 2 };
+      const short = { maxItems: 1 };
+      const dictionary = { type: "object", properties: { b: long } };
+      const extra = { type: "object", additionalProperties: { minItems: 3 } };
+
+      const schemas = {
+        Mixed: { ...dictionary, additionalProperties: { pattern: "^x" } },
+        Both: { ...extra, properties: { b: long, c: short } },
+        Reverse: { ...extra, properties: { c: short, b: long } },
+        Same: { ...dictionary, additionalProperties: { minItems: 2 } },
+      };
+
+      const content = { "application/json": { schema: ref("Mixed") } };
+
+      const post = {
+        operationId: "submit",
+        requestBody: { required: true, content },
+        responses: { 200: { description: "Echo", content } },
+      };
+
+      const source = doc({
+        openapi: "3.1.2",
+        components: { schemas },
+        paths: { "/items": { post } },
+      });
+
+      const result = await generateForMode(source, mode);
+
+      const issues = await consumerDiagnostics(
+        result,
+        `
+        const { submit } = api.createClient().items;
+        submit({ body: { a: [] } });
+        submit({ body: { a: [], b: [1, 2] } });
+        submit({ body: { /*TS2322*/b/*end*/: [1] } });
+        const both: api.Both = { a: [1, 2, 3], b: [1, 2], c: [] };
+        const reverse: api.Reverse = { c: [], b: [1, 2] };
+        const same: api.Same = { /*TS2322*/a/*end*/: [] };
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+
+      const widened = result.diagnostics
+        .filter((issue) => issue.message.includes("dictionary index"))
+        .map((issue) => issue.source?.pointer ?? "");
+
+      expect(widened.toSorted()).toStrictEqual([
+        "/components/schemas/Both",
+        "/components/schemas/Mixed",
+        "/components/schemas/Reverse",
+      ]);
+    }
+  );
+
+  it.each(fetchModes)(
     "keeps bounds and item types through array and limit aliases (%s)",
     async (mode) => {
       const limits = { minItems: 1, maxItems: 2 };
