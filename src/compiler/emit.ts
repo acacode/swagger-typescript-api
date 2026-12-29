@@ -509,10 +509,25 @@ function arrayIntersection(
   let max = Infinity;
   let slots = 0;
 
-  for (const member of members) {
-    const type = arrayReference(member, lookup) ?? member;
+  const pending = new Set(members);
 
-    if (isString(type) || type.kind !== "array" || expanding.has(type)) {
+  for (const member of pending) {
+    const type =
+      !isString(member) && member.kind === "ref" ? lookup(member.id) : member;
+
+    if (type === undefined || isString(type)) {
+      return undefined;
+    }
+
+    if (type.kind === "intersection") {
+      for (const term of type.members) {
+        pending.add(term);
+      }
+
+      continue;
+    }
+
+    if (type.kind !== "array" || expanding.has(type)) {
       return undefined;
     }
 
