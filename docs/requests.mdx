@@ -133,11 +133,11 @@ If the entire input is optional, use `const input = sendData ? request : undefin
 
 For an explicit `application/json` declaration, pass the value to serialise. The generated method rejects a top-level `Blob`, `FormData` or `URLSearchParams` even if its properties fit the JSON model. This check uses the type at the call site. If you store the body as `unknown` or a wider input type first, TypeScript can lose that information. The client still checks the representation before sending the request.
 
-For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. You can omit `contentType` if the range is the only declaration and `Blob.type` matches it. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects a wildcard `contentType` such as `"image/*"` or a repeated media type parameter such as two `charset` values before authorisation.
+For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. For a single range that accepts raw bytes, you can omit `contentType` and set `Blob.type` instead. TypeScript sees `Blob.type` as a string, so the client checks the media type and the body at runtime. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects a wildcard `contentType` such as `"image/*"` or a repeated media type parameter such as two `charset` values before authorisation.
 
 Include the parameters declared on the range. For example, `image/*;v=1` accepts `"image/png;v=1"` and rejects `"image/png"` even when the request declares only one range.
 
-When a request declares multiple media types including a wildcard, the method infers the matching body type from a literal `contentType`. An exact declaration takes precedence over a group range such as `application/*`, then `*/*`. For example, if `importPets` declares `application/json` as an integer and `application/*` as a string, pass a number for JSON. The concrete media type also determines how to encode the body. A wildcard that matches `application/xml` still requires serialised XML text.
+When a request declares multiple media types including a wildcard, the method infers the matching body type from a literal `contentType`. An exact declaration takes precedence over a group range such as `application/*`, then `*/*`. For example, if `importPets` declares `application/json` as an integer and `application/*` as a string, pass a number for JSON. The concrete media type also determines how to encode the body. For `application/xml` with a plain string schema, pass serialised XML text.
 
 When you annotate a request that declares a wildcard, give the generated input type a concrete media type or a union of literal types. This applies to both Fetch clients and standalone contracts, even when the client reads the media type from `Blob.type`.
 
@@ -195,6 +195,8 @@ For `text/event-stream`, supply an array of events with string `data` and option
 
 For a raw upload such as `image/png`, pass a `Blob` as the body. A media range without a schema accepts a `Blob` of already encoded bytes. Use `new Blob()` for an empty file. Raw bytes have no representation for `null`, even when the schema allows it.
 
+If `*/*` or `application/*` declares `type: string` with `format: binary`, supply the complete payload as a `Blob`. For example, pass `new Blob([JSON.stringify(value)], { type: "application/json" })` to send the JSON bytes unchanged. If the operation also declares `application/json` explicitly, choose that `contentType` and pass the value itself. The client serialises it using the more specific declaration.
+
 In [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.2.html#working-with-binary-data) and 3.2, the client expects a `Blob` for `image/png` even if you omit the schema or use `schema: {}`. In OpenAPI 3.0, use `type: string` with `format: binary`. For raw binary data, `maxLength` limits the number of bytes per file. The client checks each file before authorisation.
 
 For `application/octet-stream` in OpenAPI 3.1 and 3.2, a plain `type: string` accepts UTF-8 text. Add `contentEncoding: binary` to send a `Blob` byte for byte. A JSON request that reuses the same string schema still takes a string.
@@ -251,7 +253,7 @@ In OpenAPI 3.1 and 3.2, supply a `Blob` or `File` for a multipart string with `c
 
 `Blob` lowercases the entire media type, including parameter values. Given `image/png;note=Hi, image/gif`, choose `image/gif`. The client rejects `image/png;note=hi` before authorisation because `note` is case-sensitive.
 
-Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. For a repeated part, supply at least one value. For example, the input type for repeated files is `[Blob, ...Blob[]]`. Omit an optional upload when there are no files. Give distinct fields names that stay distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart/form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
+Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. For a repeated part, supply at least one value. For example, the input type for repeated files is `[Blob, ...Blob[]]`. Omit an optional upload when there are no files. Choose field names that remain distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart/form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
 
 Fetch converts lone CR and LF characters in field names and text parts to CRLF. With `maxLength: 3`, the client rejects `"a\nb"` before authorisation because `"a\r\nb"` has four characters. File contents and strings inside JSON parts keep their line breaks.
 
