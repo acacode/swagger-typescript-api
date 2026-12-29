@@ -853,6 +853,57 @@ describe("Shared requirements in composed models", () => {
     }
   );
 
+  it.each(["anyOf", "oneOf", "if"])(
+    "keeps referenced requirements in the enclosing object under disjoint %s tags",
+    async (keyword) => {
+      const kinds = ["card", "bank", "cash", "check", "wire", "voucher"];
+
+      const allOf = kinds.map((name) => {
+        const others = kinds.filter((key) => key !== name);
+        const tag = { kind: { const: name } };
+        const hidden = others.map((key) => [key, { readOnly: true }] as const);
+
+        const arm = {
+          allOf: [ref(name)],
+          properties: { ...tag, ...Object.fromEntries(hidden) },
+        };
+
+        return keyword === "if"
+          ? { if: { properties: tag }, ...select("then", arm) }
+          : { [keyword]: [arm, { properties: { kind: { enum: others } } }] };
+      });
+
+      const source = schemaDocument("3.1.2", {
+        ...Object.fromEntries(
+          kinds.map((name) => [name, { required: [name] }])
+        ),
+        Payment: {
+          type: "object",
+          required: ["kind"],
+          properties: { kind: { enum: kinds }, card: { writeOnly: true } },
+          allOf,
+        },
+      });
+
+      await expect(
+        checkModels(
+          source,
+          {
+            PaymentInput: {
+              accept: [{ kind: "card", card: 1 }],
+              reject: [{ kind: "card" }, { kind: "bank", bank: 1, card: 1 }],
+            },
+          },
+          `
+          interface Card { kind: "card"; card: 1 }
+          declare const card: Card;
+          const request: api.PaymentInput = card;
+          `
+        )
+      ).resolves.toStrictEqual([]);
+    }
+  );
+
   it("preserves coexisting guards if a tag overlaps or can be absent", async () => {
     const needs = { required: ["id"] };
     const hides = { properties: { id: { readOnly: true } } };
