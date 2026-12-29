@@ -360,7 +360,11 @@ export function typeKeys(mode: "binding" | "index") {
     const index = mode === "index" && !raw;
 
     if (index && !Array.isArray(value) && value["kind"] === "checked") {
-      return key({ value: value["projection"] ?? value["type"], raw });
+      const { constraint } = value;
+
+      if (!z.util.isObject(constraint) || constraint["kind"] !== "array") {
+        return key({ value: value["projection"] ?? value["type"], raw });
+      }
     }
 
     const parts: [string, number][] = [];
