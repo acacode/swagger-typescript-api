@@ -149,17 +149,41 @@ const literalUnion = (
 const binaryWire = (wire: Wire) =>
   wire === "binary" || wire === "opaque" || wire === "file";
 
-export function allowsPlainText(graph: Graph, node: NodeRef) {
+export function allowsPlainText(
+  graph: Graph,
+  node: NodeRef,
+  except?: Set<string>
+) {
   const strings = kindAnalysis(graph, "string");
 
   return (
     evaluateSchema(
       graph,
       node,
-      (schema) =>
-        schema["contentEncoding"] === "binary" ? false : strings.local(schema),
+      (schema) => {
+        // Binary annotations select a wire representation only for mixed
+        // media. Scalar candidates already have a text representation.
+        if (!except && schema["contentEncoding"] === "binary") {
+          return false;
+        }
+
+        const members = except && literals(schema);
+
+        if (members) {
+          for (const { value } of members) {
+            if (isString(value)) {
+              except.add(value);
+            }
+          }
+
+          return false;
+        }
+
+        return strings.local(schema);
+      },
       undefined,
-      { test: strings.evaluate }
+      // Test not and if against the same strings left after collecting literals.
+      except ? undefined : { test: strings.evaluate }
     ) !== false
   );
 }
@@ -965,7 +989,12 @@ export class TypeTranslator {
       parts.push(reference);
     }
 
-    if (types.length) {
+    const onlyNull =
+      context.direction === "output" &&
+      types.length === 1 &&
+      types[0] === "null";
+
+    if (types.length && !onlyNull) {
       parts.push(this.scalarTypes(context, types));
     }
 

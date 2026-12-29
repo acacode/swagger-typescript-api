@@ -11,6 +11,7 @@ import { typeProducts } from "./type-products.ts";
 import type {
   ArrayTypeExpr,
   Enumeration,
+  Field,
   LiteralInt64,
   TypeExpr,
   TypeUse,
@@ -422,6 +423,60 @@ const objectTypeNode = (fields: ts.TypeElement[]) =>
     ? f.createTypeLiteralNode(fields)
     : f.createKeywordTypeNode(ts.SyntaxKind.ObjectKeyword);
 
+const objectMethods = new Set<string>([
+  "constructor",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toLocaleString",
+  "toString",
+  "valueOf",
+] satisfies (keyof typeof Object.prototype)[]);
+
+// Object.prototype has the Object constructor. An explicit JSON value cannot
+// supply that function, even when the schema forbids an own __proto__ field.
+function prototypeType() {
+  return f.createTypeLiteralNode([
+    f.createPropertySignature(
+      [f.createModifier(ts.SyntaxKind.ReadonlyKeyword)],
+      key("constructor"),
+      undefined,
+      f.createTypeQueryNode(f.createIdentifier("Object"))
+    ),
+  ]);
+}
+
+// A missing property can still read through Object.prototype. TypeScript
+// includes its methods when checking assignments from ordinary objects.
+function fieldType(
+  { name, required, type }: Field,
+  emit: (expr: TypeExpr) => ts.TypeNode
+) {
+  const declared = emit(type);
+
+  // The legacy accessor and getter/setter helpers are absent from keyof Object.
+  const proto = name === "__proto__";
+
+  const method = /^__(?:define|lookup)(?:Getter|Setter)__$/u.test(name)
+    ? "constructor"
+    : name;
+
+  if (required || !(proto || objectMethods.has(method))) {
+    return declared;
+  }
+
+  const inherited = proto
+    ? prototypeType()
+    : f.createIndexedAccessTypeNode(
+        f.createTypeReferenceNode("Object"),
+        literalType(method)
+      );
+
+  return type === "never"
+    ? inherited
+    : f.createUnionTypeNode([declared, inherited]);
+}
+
 function objectType(expr: ObjectExpr, emit: (expr: TypeExpr) => ts.TypeNode) {
   const fields: ts.TypeElement[] = expr.fields.map((field) =>
     documented(
@@ -429,7 +484,7 @@ function objectType(expr: ObjectExpr, emit: (expr: TypeExpr) => ts.TypeNode) {
         undefined,
         key(field.name),
         field.required ? undefined : optional(),
-        emit(field.type)
+        fieldType(field, emit)
       ),
       field.docs
     )

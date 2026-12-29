@@ -800,14 +800,12 @@ function operationDescriptor(
           return { ...base, urlEncoded };
         }
 
-        const scalars = textScalars.get(media);
-
         const binaryValidator =
           media.binaryVariant && lookup(media.binaryVariant, "output");
 
         return {
           ...base,
-          ...(scalars && { textScalars: scalars }),
+          ...textScalars.get(media),
           ...(binaryValidator && { binaryValidator }),
         };
       }

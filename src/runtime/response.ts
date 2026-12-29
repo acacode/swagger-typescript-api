@@ -75,10 +75,12 @@ function multipartParameters(type: string, syntax: RegExp) {
   return headerParameters(type, "content type");
 }
 
+function isJsonFormValue(kind?: Part["kind"]) {
+  return kind === "json" || kind === "number" || kind === "boolean";
+}
+
 function decodeFormText(text: string, kind?: Part["kind"]) {
-  return kind === "json" || kind === "number" || kind === "boolean"
-    ? parseJson(text)
-    : text;
+  return isJsonFormValue(kind) ? parseJson(text) : text;
 }
 
 function decodePart(
@@ -86,7 +88,8 @@ function decodePart(
   filename: string | undefined,
   field: Part | undefined,
   type: string,
-  parameters: ReadonlyMap<string, string>
+  parameters: ReadonlyMap<string, string>,
+  formField: boolean
 ) {
   if (field?.kind === "binary" || (!field && filename !== undefined)) {
     if (
@@ -109,10 +112,20 @@ function decodePart(
     throw new TypeError(`Unexpected multipart content type ${type}`);
   }
 
-  const charset = json ? "utf-8" : parameters.get("charset");
-  const text = new TextDecoder(charset, { fatal: true }).decode(arrayBuffer);
+  const kind = json ? "json" : field?.kind;
+  const charset = json ? "utf-8" : (parameters.get("charset") ?? "utf-8");
 
-  return decodeFormText(text, json ? "json" : field?.kind);
+  // Fetch decodes UTF-8 form field values without stripping a leading U+FEFF.
+  const ignoreBOM =
+    formField &&
+    !isJsonFormValue(kind) &&
+    (charset === "utf-8" || new TextDecoder(charset).encoding === "utf-8");
+
+  const text = new TextDecoder(charset, { fatal: true, ignoreBOM }).decode(
+    arrayBuffer
+  );
+
+  return decodeFormText(text, kind);
 }
 
 function multipartParts(
@@ -667,7 +680,9 @@ async function taggedParts(stream: AsyncIterable<ParsedPart>, tag: FormTag) {
   for await (const part of stream) {
     parts.push(part);
 
-    if (descriptor || namedField(part, { fields: {} }).name !== tag.name) {
+    const field = descriptor ? undefined : namedField(part, { fields: {} });
+
+    if (field?.name !== tag.name) {
       continue;
     }
 
@@ -678,7 +693,8 @@ async function taggedParts(stream: AsyncIterable<ParsedPart>, tag: FormTag) {
       undefined,
       undefined,
       type,
-      multipartParameters(type, partMedia)
+      multipartParameters(type, partMedia),
+      field.filename === undefined
     );
 
     descriptor = selectForm(tag, value, "multipart");
@@ -744,7 +760,8 @@ async function* decodedParts(
         true
       );
     } else {
-      value = decodePart(part, filename, field, type, parameters);
+      const formField = !ordered && filename === undefined;
+      value = decodePart(part, filename, field, type, parameters, formField);
     }
 
     if (ordered && field?.name !== undefined) {
@@ -787,7 +804,11 @@ function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
   const { validator, type: contentType, textScalars } = media;
   const parsed = textScalars ? undefined : validator?.safeParse(text);
 
-  if (parsed?.success === true || (!parsed && !textScalars)) {
+  if (
+    parsed?.success === true ||
+    (!parsed && !textScalars) ||
+    media.textLiterals?.includes(text) === true
+  ) {
     return { kind: "decoded", contentType, data: text };
   }
 

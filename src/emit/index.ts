@@ -182,6 +182,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     "createClient",
     "ReturnType",
     "SelectedContentType",
+    "Object",
     "Record",
     "AsyncIterable",
     "Promise",

@@ -14,12 +14,14 @@ import { bodyEncoding } from "../runtime/representations.ts";
 import type {
   MultipartDescriptor,
   MultipartSequence,
+  TextDecoding,
 } from "../runtime/types.ts";
 import { parameterObjects } from "./composition.ts";
 import { emitDecoders } from "./decoders.ts";
 import { emitDeclarations, emitImports } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
 import { compilerGraph } from "./limits.ts";
+import { predicates } from "./literals.ts";
 import type { Wire } from "./multipart.ts";
 import { allocate, bindTypes } from "./names.ts";
 import { allowsPlainText, TypeTranslator } from "./translate.ts";
@@ -62,7 +64,7 @@ export function collectSchemas<T>(
   const scoped = { ...model, graph };
   const translator = new TypeTranslator(scoped, options, report);
   const roots: ValidationRoot[] = [];
-  const textScalars = new Map<Media, ("number" | "boolean")[]>();
+  const textScalars = new Map<Media, TextDecoding>();
   const used = new Set<string>();
 
   const forms: Forms = {
@@ -95,18 +97,36 @@ export function collectSchemas<T>(
     direction: Direction,
     node: NodeRef
   ) {
-    if (options.validation === "zod" || direction !== "output") {
+    if (
+      options.validation === "zod" ||
+      direction !== "output" ||
+      !media ||
+      !usesText(media, direction)
+    ) {
       return;
     }
 
-    if (media && usesText(media, direction) && !allowsPlainText(graph, node)) {
-      const kinds = ["number", "boolean"] as const;
+    const candidates = new Set<string>();
 
-      // An empty list means there is no decodable text representation.
-      textScalars.set(
-        media,
-        kinds.filter((kind) => possibleType(graph, node, kind))
-      );
+    if (allowsPlainText(graph, node, candidates)) {
+      return;
+    }
+
+    const kinds = (["number", "boolean"] as const).filter((kind) =>
+      possibleType(graph, node, kind)
+    );
+
+    if (!candidates.size) {
+      textScalars.set(media, { textScalars: kinds });
+
+      return;
+    }
+
+    const accepts = predicates(graph)(node);
+    const strings = [...candidates].filter((value) => accepts(value) !== false);
+
+    if (kinds.length || !strings.length) {
+      textScalars.set(media, { textScalars: kinds, textLiterals: strings });
     }
   }
 

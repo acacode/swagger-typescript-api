@@ -175,27 +175,31 @@ export type RequestMedia<Validator> = {
     })
 >;
 
-export type ResponseContent<Validator, Parser> = {
-  textScalars?: readonly ("number" | "boolean")[];
+export type TextDecoding = Readonly<{
+  textScalars: readonly ("number" | "boolean")[];
+  textLiterals?: readonly string[];
+}>;
+
+export type ResponseContent<Validator, Parser> = Partial<TextDecoding> & {
   type: string;
   formValidators?: never;
 } & ExclusiveFields<
-  | ({ validator?: Validator } & (
-      | { binary?: true; binaryValidator?: Validator }
-      | { yaml: true }
-      | { events: "text" | "json" }
-      | { urlEncoded: MultipartDescriptor }
-      | { form: MultipartDescriptor & MultipartReader<Parser, Validator> }
-    ))
-  | ({ itemValidator?: Validator } & (
-      | { complete: true; validator?: Validator }
-      | { complete?: never }
-    ) &
-      (
-        | { sequence: SequenceFormat }
-        | { ordered: MultipartSequence & MultipartReader<Parser, Validator> }
+    | ({ validator?: Validator } & (
+        | { binary?: true; binaryValidator?: Validator }
+        | { yaml: true }
+        | { events: "text" | "json" }
+        | { urlEncoded: MultipartDescriptor }
+        | { form: MultipartDescriptor & MultipartReader<Parser, Validator> }
       ))
->;
+    | ({ itemValidator?: Validator } & (
+        | { complete: true; validator?: Validator }
+        | { complete?: never }
+      ) &
+        (
+          | { sequence: SequenceFormat }
+          | { ordered: MultipartSequence & MultipartReader<Parser, Validator> }
+        ))
+  >;
 
 export interface OperationDescriptor<
   Validator = RuntimeValidator,
