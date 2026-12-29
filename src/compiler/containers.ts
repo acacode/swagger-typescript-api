@@ -372,7 +372,6 @@ export function guardProjection(
   }
 
   return {
-    presence,
     positive: directional.object
       ? tags.positive
       : { ...present, object: tags.positive },
@@ -410,14 +409,18 @@ interface Visibility {
 
 function conditionalRequirements(context: TranslationContext) {
   const { schema, rules, translate } = context;
-  const alternatives = rules?.keys?.directional?.alternatives;
+  const directional = rules?.keys?.directional;
+  const alternatives = directional?.alternatives;
 
   if (!alternatives || !alternatives.size) {
     return [];
   }
 
-  const match = (branch: NodeRef, suffix: string) =>
-    translate(branch, suffix, matchingScope(context, branch));
+  function match(branch: NodeRef, suffix: string) {
+    const scope = matchingScope(context, branch);
+
+    return scope === "selected" ? "unknown" : translate(branch, suffix, scope);
+  }
 
   function selection(arm: HiddenArm): [TypeExpr, TypeExpr] {
     if (arm.trigger !== undefined) {
@@ -441,15 +444,12 @@ function conditionalRequirements(context: TranslationContext) {
       ? [tags?.negative, tags?.positive]
       : [tags?.positive, tags?.negative];
 
-    const branch =
-      tags?.presence === true || yes === undefined
-        ? match(arm.branch, arm.negative ? "Else" : "Then")
-        : "unknown";
-
+    // A presence or tag test already selects its branch. Repeating that
+    // branch here multiplies the checks of each later selector in a chain.
     const test: TypeExpr = {
       kind: "checked",
       type: "unknown",
-      projection: intersect([yes ?? "unknown", branch]),
+      projection: yes ?? match(arm.branch, arm.negative ? "Else" : "Then"),
       constraint: arm.negative
         ? { kind: "if", condition, consequent: "never", alternative: "unknown" }
         : { kind: "if", condition, alternative: "never" },
@@ -551,13 +551,16 @@ function conditionalRequirements(context: TranslationContext) {
       {
         kind: "checked",
         type: "unknown",
-        projection: {
-          ...field,
-          object: union([
-            intersect([field.object, visible]),
-            intersect([absent(names), excluded]),
-          ]),
-        },
+        projection:
+          directional?.parent?.keys?.directional?.project === false
+            ? "unknown"
+            : {
+                ...field,
+                object: union([
+                  intersect([field.object, visible]),
+                  intersect([absent(names), excluded]),
+                ]),
+              },
         constraint: {
           kind: "if",
           condition: union([field, excluded]),
