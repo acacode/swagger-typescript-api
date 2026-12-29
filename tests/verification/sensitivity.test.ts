@@ -569,8 +569,8 @@ const faults = [
   [
     "property/collection-types",
     "src/compiler/containers.ts",
-    "index: objectIndex(fields, keys.index(extra, keys.fallback), warn),",
-    'index: Array.isArray(context.schema["type"]) && context.schema["type"][0] !== "object" ? "unknown" : objectIndex(fields, keys.index(extra, keys.fallback), warn),',
+    "objectIndex(fields, keys.index(extra, keys.fallback), warn)",
+    'Array.isArray(context.schema["type"]) && context.schema["type"][0] !== "object" ? "unknown" : objectIndex(fields, keys.index(extra, keys.fallback), warn)',
     "OpenAPI collection types > preserves dictionary values in either nullable type order",
     "Missing TS2322 in const number: api.Labels = { title: 1 };",
   ],
