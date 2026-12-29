@@ -164,6 +164,7 @@ export type RequestMedia<Validator> = {
   binary?: never;
 } & ExclusiveFields<
   | { urlEncoded?: FormEncodings }
+  | { binaryValidator: Validator }
   | { yaml: true }
   | { sequence: SequenceFormat; itemValidator?: Validator }
   | (MultipartValidation<Validator> & {

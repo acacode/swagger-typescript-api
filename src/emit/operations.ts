@@ -83,24 +83,51 @@ function describe<T extends ts.Node>(node: T, description?: string): T {
   );
 }
 
-function itemEncoding({ style, itemStyles }: ParameterStyle) {
-  return object(prop("item", true, literal(styleEncoding(style, itemStyles))));
+function suppliedType(inferred: string[]) {
+  const name = `Supplied${inferred.length}`;
+  inferred.push(name);
+
+  return f.createTypeReferenceNode(name);
 }
 
-function urlFieldEncoding(encoding: FormEncodings[string]) {
+function formStyle(
+  encoding: ParameterStyle | Part,
+  supplied: () => ts.TypeNode,
+  byItem = false
+) {
+  const { style = "form", itemStyles, explode = style === "form" } = encoding;
+  const kind = styleEncoding(style, itemStyles);
+
+  // Styled multipart objects have no JSON fallback for nested members.
+  const styled = kind === "style" && (itemStyles?.length ?? 0) === 0;
+  const flat = styled && "kind" in encoding && encoding.kind === "json";
+
+  return object(
+    prop("style", true, literal(flat ? "flat" : kind)),
+    prop("supplied", true, supplied()),
+    ...(byItem
+      ? [prop("item", true, literal(explode ? "expanded" : "compact"))]
+      : [])
+  );
+}
+
+function urlFieldEncoding(
+  encoding: FormEncodings[string],
+  supplied: () => ts.TypeNode
+) {
   if (isString(encoding)) {
-    return encoding === "json" ? "json" : null;
+    return encoding;
   }
 
   if ("item" in encoding) {
     if (isString(encoding.item)) {
-      return encoding.item === "json" ? "jsonItems" : null;
+      return encoding.item === "json" ? "jsonItems" : "text";
     }
 
-    return itemEncoding(encoding.item);
+    return formStyle(encoding.item, supplied, true);
   }
 
-  return styleEncoding(encoding.style, encoding.itemStyles);
+  return formStyle(encoding, supplied);
 }
 
 function nestedParts(
@@ -169,17 +196,17 @@ function nestedParts(
   return f.createTupleTypeNode(items);
 }
 
-function partEncoding(part: Part) {
+function partEncoding(part: Part, supplied: () => ts.TypeNode) {
   if (part.deferred === true || part.unrestricted === true) {
     return null;
   }
 
   if (part.style !== undefined) {
-    return styleEncoding(part.style, part.itemStyles);
+    return formStyle(part, supplied);
   }
 
   if (part.itemStyle) {
-    return itemEncoding(part.itemStyle);
+    return formStyle(part.itemStyle, supplied, true);
   }
 
   if (part.repeated === true || part.repeated === "optional") {
@@ -197,15 +224,22 @@ function formField(name: string, rule: string | ts.TypeNode | null) {
 
 function formInput(
   build: Deferred,
+  supplied: (name: string) => ts.TypeNode,
   encodings?: FormEncodings,
   multipart?: MultipartDescriptor
 ): Deferred {
   const fields = multipart
     ? Object.entries(multipart.fields).flatMap(([name, part]) =>
-        formField(name, partEncoding(part))
+        formField(
+          name,
+          partEncoding(part, () => supplied(name))
+        )
       )
     : Object.entries(encodings ?? {}).flatMap(([name, encoding]) =>
-        formField(name, urlFieldEncoding(encoding))
+        formField(
+          name,
+          urlFieldEncoding(encoding, () => supplied(name))
+        )
       );
 
   return (inline) => {
@@ -233,12 +267,13 @@ function encodedPayload(
   media: Media,
   direction: Direction,
   build: Deferred | undefined,
+  supplied: (name: string) => ts.TypeNode,
   multipart?: MultipartDescriptor
 ): Deferred {
   const form = multipart !== undefined || bodyEncoding(media.type) === "form";
 
   if (compiler.client && direction === "input" && build && form) {
-    return formInput(build, media.urlEncoded, multipart);
+    return formInput(build, supplied, media.urlEncoded, multipart);
   }
 
   if (
@@ -278,7 +313,8 @@ function payload(
   compiler: SchemaCollector,
   media: Media,
   direction: "input" | "output",
-  hint: string
+  hint: string,
+  supplied: (name: string) => ts.TypeNode = unknownType
 ): Deferred {
   const body =
     media.schema && compiler.type(media.schema, direction, hint, media);
@@ -351,7 +387,14 @@ function payload(
       ]);
   }
 
-  const value = encodedPayload(compiler, media, direction, build, multipart);
+  const value = encodedPayload(
+    compiler,
+    media,
+    direction,
+    build,
+    supplied,
+    multipart
+  );
 
   return body?.excludeString === true
     ? (inline) =>
@@ -378,6 +421,7 @@ function parameterType(
   if (parameter.in === "querystring" && !isString(parameter.content)) {
     return formInput(
       (inline) => f.createTypeReferenceNode("FormQuery", [build(inline)]),
+      () => suppliedType(inferred),
       parameter.content.urlEncoded
     );
   }
@@ -400,9 +444,7 @@ function parameterType(
     : null;
 
   if (objectMode !== null) {
-    const name = `Supplied${inferred.length}`;
-    inferred.push(name);
-    supplied.push(f.createTypeReferenceNode(name));
+    supplied.push(suppliedType(inferred));
 
     if (objectMode === "closed") {
       supplied.push(f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword));
@@ -428,52 +470,94 @@ function parameterType(
 
 // The tuple follows the same precedence as matchMedia. A stable sort keeps
 // document order when two declarations have the same specificity.
+function orderedMedia<T extends { type: string }>(variants: readonly T[]) {
+  const choices = variants
+    .map((media) => ({ ...mediaPreference(media.type, false), media }))
+    .toSorted(compareMedia);
+
+  const implicit = choices.some(
+    ({ required }) => required.get("charset") === "utf-8"
+  )
+    ? choices
+        .map(({ media }, index) => ({
+          ...mediaPreference(media.type, true),
+          index,
+        }))
+        .toSorted(compareMedia)
+        .map(({ index }) => index)
+    : [];
+
+  return { choices: choices.map(({ media }) => media), implicit };
+}
+
 function requestChoices(
   inline: Inline,
-  variants: { type: string; build: Deferred }[],
+  variants: { type: string; build: Deferred; binary?: Deferred }[],
+  client: boolean,
   description?: string
 ) {
-  const choices = variants
-    .map(({ type, build }) => ({
-      ...mediaPreference(type, false),
-      type,
-      entry: f.createTupleTypeNode([literal(type), build(inline)]),
-    }))
-    .toSorted(compareMedia);
+  const { choices, implicit } = orderedMedia(variants);
 
   const args: ts.TypeNode[] = [
     f.createTypeReferenceNode("SelectedContentType"),
-    f.createTupleTypeNode(choices.map(({ entry }) => entry)),
+    f.createTupleTypeNode(
+      choices.map(({ type, build, binary }) =>
+        f.createTupleTypeNode([
+          literal(type),
+          build(inline),
+          ...(binary ? [binary(inline)] : []),
+        ])
+      )
+    ),
   ];
 
-  // Omitted JSON charset changes the order only when UTF-8 is declared.
   // Emit indices so even large inline body types appear just once.
-  if (choices.some(({ required }) => required.get("charset") === "utf-8")) {
-    const implicit = choices
-      .map(({ type }, index) => ({ ...mediaPreference(type, true), index }))
-      .toSorted(compareMedia);
-
+  if (implicit.length) {
     args.push(
       f.createTupleTypeNode(
-        implicit.map(({ index }) =>
+        implicit.map((index) =>
           f.createLiteralTypeNode(f.createNumericLiteral(index))
         )
       )
     );
   }
 
-  return describe(
-    f.createTypeReferenceNode("RequestContent", args),
-    description
-  );
+  const name = client ? "FetchContent" : "RequestContent";
+
+  return describe(f.createTypeReferenceNode(name, args), description);
 }
+
+function implicitBlob(type: ts.TypeNode) {
+  const blob = f.createTypeReferenceNode("Blob");
+
+  if (type.kind === ts.SyntaxKind.UnknownKeyword) {
+    return blob;
+  }
+
+  const parts = ts.isIntersectionTypeNode(type) ? type.types : [type];
+
+  return parts.some(
+    (part) =>
+      ts.isTypeReferenceNode(part) &&
+      ts.isIdentifier(part.typeName) &&
+      part.typeName.text === "Blob"
+  )
+    ? type
+    : f.createIntersectionTypeNode([type, blob]);
+}
+
+type FormArguments = Map<
+  number,
+  { name: string; type: string; matches?: [string, boolean][] }
+>;
 
 function requestType(
   compiler: SchemaCollector,
   op: Operation,
   hint: string,
   ranged: boolean,
-  inferred: string[]
+  inferred: string[],
+  formFields: FormArguments
 ): Deferred {
   const fields: Deferred<ts.PropertySignatureDeclaration>[] = [];
 
@@ -517,10 +601,29 @@ function requestType(
   const { body } = op;
 
   if (body) {
-    const variants = body.content.map((m) => ({
-      type: m.type,
-      build: payload(compiler, m, "input", `${hint}Body`),
-    }));
+    const variants = body.content.map((media) => {
+      const { type, binaryVariant } = media;
+
+      const build = payload(compiler, media, "input", `${hint}Body`, (name) => {
+        formFields.set(inferred.length, { name, type });
+
+        return suppliedType(inferred);
+      });
+
+      if (
+        !compiler.client ||
+        media.kind !== "value" ||
+        mediaSpecificity(type) === 2
+      ) {
+        return { type, build };
+      }
+
+      const binary = binaryVariant
+        ? payload(compiler, binaryVariant, "input", `${hint}Binary`)
+        : build;
+
+      return { type, build, binary };
+    });
 
     const [single] = variants;
 
@@ -529,7 +632,14 @@ function requestType(
     if (variants.length > 1 || infer) {
       return (inline) => {
         const branches: ts.TypeNode[] = ranged
-          ? [requestChoices(inline, variants, body.description)]
+          ? [
+              requestChoices(
+                inline,
+                variants,
+                compiler.client,
+                body.description
+              ),
+            ]
           : variants.map((v) =>
               object(
                 prop("contentType", true, literal(v.type)),
@@ -544,10 +654,7 @@ function requestType(
               prop(
                 "body",
                 true,
-                f.createIntersectionTypeNode([
-                  single.build(inline),
-                  f.createTypeReferenceNode("Blob"),
-                ])
+                implicitBlob((single.binary ?? single.build)(inline))
               )
             )
           );
@@ -713,7 +820,15 @@ function operationDescriptor(
     const base = { type: media.type, ...validation(media, "input") };
 
     switch (media.kind) {
-      case "value":
+      case "value": {
+        const binaryValidator =
+          media.binaryVariant && lookup(media.binaryVariant, "input");
+
+        return binaryValidator && binaryValidator !== base.validator
+          ? { ...base, binaryValidator }
+          : base;
+      }
+
       case "binary": {
         return base;
       }
@@ -903,6 +1018,67 @@ const alias = (
     type
   );
 
+export interface RequestGuard {
+  name: string;
+  args: string[];
+  fields?: FormArguments;
+}
+
+function requestRule(media: RequestMedia<RuntimeRef>) {
+  if (media.validator || media.form || media.urlEncoded) {
+    return "checked";
+  }
+
+  return mediaSpecificity(media.type) < 2 ? "range" : "open";
+}
+
+function requestGuard(
+  media: readonly RequestMedia<RuntimeRef>[],
+  ranged: boolean,
+  fields: FormArguments
+): RequestGuard {
+  const [single] = media;
+
+  if (!ranged && media.length === 1 && single) {
+    const mode = requestRule(single) === "open" ? "form" : "fields";
+
+    const args =
+      bodyEncoding(single.type) === "form" ? [JSON.stringify(mode)] : [];
+
+    return { name: "CheckedRequest", args };
+  }
+
+  if (!ranged) {
+    const forms = media.flatMap((choice) =>
+      bodyEncoding(choice.type) === "form" && requestRule(choice) === "open"
+        ? JSON.stringify(choice.type)
+        : []
+    );
+
+    return {
+      name: "CheckedMediaRequest",
+      args: forms.length ? [forms.join(" | ")] : [],
+      fields,
+    };
+  }
+
+  const { choices, implicit } = orderedMedia(media);
+  const rules = choices.map((choice) => [choice.type, requestRule(choice)]);
+  const args = [JSON.stringify(rules)];
+
+  if (implicit.length) {
+    args.push(JSON.stringify(implicit));
+  }
+
+  for (const field of fields.values()) {
+    field.matches = choices
+      .filter(({ type }) => mediaType(type) === mediaType(field.type))
+      .map(({ type }) => [type, type === field.type]);
+  }
+
+  return { name: "CheckedRangeRequest", args, fields };
+}
+
 export function compileOperation(
   compiler: SchemaCollector,
   op: Operation,
@@ -913,8 +1089,10 @@ export function compileOperation(
 
   const ranged = choices.some(({ type }) => mediaSpecificity(type) < 2);
 
+  const checked = compiler.client && choices.some(compiler.inferBody);
   const inferred: string[] = [];
-  const input = requestType(compiler, op, hint, ranged, inferred);
+  const fields: FormArguments = new Map();
+  const input = requestType(compiler, op, hint, ranged, inferred, fields);
 
   const docs = [
     op.summary,
@@ -945,9 +1123,15 @@ export function compileOperation(
         );
       }
 
+      const descriptor = operationDescriptor(op, method, schemas);
+
       return {
         method,
         ranged,
+        guard:
+          checked && descriptor.body
+            ? requestGuard(descriptor.body.media, ranged, fields)
+            : undefined,
         inferred,
         input: inputName,
         result: resultName,
@@ -958,7 +1142,7 @@ export function compileOperation(
           describe(alias(inputName, input(inline), ranged, inferred), docs),
           alias(resultName, f.createUnionTypeNode(cases)),
         ],
-        descriptor: operationDescriptor(op, method, schemas),
+        descriptor,
       };
     },
   };

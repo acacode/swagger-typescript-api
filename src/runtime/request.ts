@@ -1,6 +1,7 @@
 import {
   commonPart,
   eventParser,
+  isBinaryMediaType,
   isJsonMediaType,
   isTextPart,
   jsonMedia,
@@ -740,7 +741,17 @@ export const selectMedia = (
     const selected = matchMedia(descriptor.media, type, parameters);
 
     if (selected) {
-      return { media: selected.media, type, parameters };
+      const { media } = selected;
+      const { binaryValidator } = media;
+
+      return {
+        media:
+          binaryValidator && isBinaryMediaType(type)
+            ? { ...media, validator: binaryValidator }
+            : media,
+        type,
+        parameters,
+      };
     }
   }
 

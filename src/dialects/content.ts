@@ -362,17 +362,19 @@ export const media = (
     return { type, schema, kind: "yaml" };
   }
 
+  if (binaryRange(type)) {
+    return {
+      type,
+      schema,
+      kind: "value",
+      binaryVariant: { kind: "binary", type, schema },
+    };
+  }
+
   return { type, schema, kind: "value" };
 };
 
 const responseMedia = (graph: Graph, item: OutputMedia): OutputMedia => {
-  if (item.kind === "value" && item.schema && binaryRange(item.type)) {
-    return {
-      ...item,
-      binaryVariant: { kind: "binary", type: item.type, schema: item.schema },
-    };
-  }
-
   if (
     item.kind === "sequence" ||
     mediaType(item.type) !== "text/event-stream"

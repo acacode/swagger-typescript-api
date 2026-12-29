@@ -27,10 +27,45 @@ export function isTextPart(type: string) {
   return mime.startsWith("text/") || mime === "application/sdp";
 }
 
-const textualApplication =
-  /[+/](?:json|xml|yaml|javascript|ecmascript|jwt|graphql|x-www-form-urlencoded|x-ndjson|x-yaml|csv|text)$/u;
+const binaryGroups = [
+  "application",
+  "image",
+  "audio",
+  "video",
+  "font",
+  "model",
+] as const;
 
-const binaryGroup = /^(?:application|image|audio|video|font|model)\//u;
+const textSubtypes = [
+  "json",
+  "xml",
+  "yaml",
+  "javascript",
+  "ecmascript",
+  "jwt",
+  "graphql",
+  "x-www-form-urlencoded",
+  "x-ndjson",
+  "x-yaml",
+  "csv",
+  "text",
+] as const;
+
+const textualApplication = new RegExp(
+  `[+/](?:${textSubtypes.join("|")})$`,
+  "u"
+);
+
+const binaryGroup = new RegExp(`^(?:${binaryGroups.join("|")})/`, "u");
+
+export type BinaryMime<Mime extends string> =
+  Mime extends `${(typeof binaryGroups)[number]}/${string}`
+    ? Mime extends
+        | "application/sdp"
+        | `${string}${"/" | "+"}${(typeof textSubtypes)[number]}`
+      ? false
+      : true
+    : false;
 
 export function binaryRange(type: string) {
   const mime = mediaType(type);

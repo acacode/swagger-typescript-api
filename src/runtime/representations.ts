@@ -1,4 +1,5 @@
 import { isJsonMediaType, mediaType, multipart } from "./media.ts";
+import type { BinaryMime } from "./media.ts";
 import type { ParameterDescriptor } from "./types.ts";
 
 export function forbidsRequestBody(method: string) {
@@ -77,10 +78,12 @@ type OpenFields<T> = typeof Symbol.iterator extends keyof T
 
 type ObjectBase<T> = OpenFields<T> extends true ? object : unknown;
 
-type ParameterMembers<T, Style extends ParameterStyleKind> = {
+type ParameterMembers<T, Style extends ParameterStyleKind, Omitted = never> = {
   [Key in keyof T]: Style extends "style"
-    ? Exclude<T[Key], null>
-    : TextValue<T[Key]>;
+    ? unknown extends T[Key]
+      ? ParameterMember | (T extends readonly unknown[] ? never : undefined)
+      : Exclude<T[Key], null>
+    : TextValue<T[Key], Omitted>;
 };
 
 // A plain array needs a head. Keep positional types and existing bounds
@@ -146,7 +149,7 @@ type NonEmptyFields<
   : Partial<T> extends T
     ? OpenFields<T> extends true
       ? T &
-          ParameterMembers<Supplied, Style> &
+          ParameterMembers<Supplied, Style, undefined> &
           (NamedField<T> | ExtraField<T, Supplied>)
       : ClosedFields<T, Supplied>
     : T;
@@ -185,7 +188,21 @@ type StyleValue<T, Style extends ParameterStyleKind> = T extends null
 type ParameterMember =
   | TextScalar
   | (ParameterMember | null)[]
-  | { [name: string]: ParameterMember | null | undefined };
+  | ParameterObject;
+
+type ParameterProperty = ParameterMember | null | undefined;
+
+// Interfaces need not have a string index signature. Keep the dictionary for
+// literal keys, and exclude iterables, functions and Blob methods from the
+// structural alternative. A toJSON method can supply the actual JSON value.
+type ParameterObject =
+  | { [name: string]: ParameterProperty }
+  | (object & {
+      [Symbol.iterator]?: never;
+      [Symbol.hasInstance]?: never;
+      arrayBuffer?: ParameterProperty;
+      toJSON?: ParameterProperty | ((key: string) => ParameterMember | null);
+    });
 
 type OpenParameter<Style extends ParameterStyleKind> =
   Style extends "deepObject"
@@ -270,84 +287,153 @@ type NamedPartValue<T, Encoding> = Encoding extends "part"
       >
     : T;
 
+type TextField<T> = unknown extends T
+  ? TextScalar | TextScalar[] | null
+  : T extends readonly unknown[]
+    ? ParameterMembers<T, "flat">
+    : TextValue<T, null>;
+
 // A JSON field can carry [] and null. Per-item JSON still expands [].
 type UrlFieldValue<
   T,
   Encoding,
   Mandatory extends boolean,
+  Value = Encoding extends "text"
+    ? TextField<T>
+    : unknown extends T
+      ? TextScalar | ParameterMember[] | ParameterObject | null
+      : FieldItems<T>,
 > = Encoding extends "json"
   ? T
   : Mandatory extends true
     ? ExpandedField<
-        Encoding extends "jsonItems" ? T : Exclude<FieldItems<T>, null>
+        Encoding extends "jsonItems"
+          ? unknown extends T
+            ? ParameterMember | null
+            : T
+          : Exclude<Value, null>
       >
     : Encoding extends "jsonItems"
       ? T
-      : FieldItems<T>;
+      : Value;
 
-// Encoding by name repeats the outer field. Each item must itself produce
-// one named value, so even optional fields cannot contain an empty row.
+type ExplodedKeys<T> = OpenFields<T> extends true ? PropertyKey : keyof T;
+
+// Exploding a row emits one pair per member and uses object keys as names.
+// Only a singleton with the original field name can survive namedItem.
+type ExplodedItem<T, Name extends PropertyKey, Supplied> = T extends TextScalar
+  ? T
+  : T extends readonly unknown[]
+    ? T & [TextValue<T[0]>]
+    : T extends object
+      ? Name extends ExplodedKeys<T>
+        ? T &
+            ClosedFields<Record<Name, TextScalar>, Supplied> &
+            (string extends keyof T
+              ? unknown
+              : Partial<Record<Exclude<keyof T, Name>, never>>)
+        : never
+      : never;
+
 type StyledItems<
   T extends readonly unknown[],
   Style extends ParameterStyleKind,
+  Name extends PropertyKey,
+  Supplied,
 > = Style extends "deepObject"
   ? never
   : {
-      [K in keyof T]:
-        | StyledParameter<T[K], true, "flat">
-        | (Style extends "style" ? TextValue<T[K]> : never);
+      [K in keyof T]: [Name] extends [never]
+        ? | StyledParameter<
+              T[K],
+              true,
+              "flat",
+              K extends keyof Supplied ? Supplied[K] : unknown
+            >
+          | (Style extends "style" ? TextValue<T[K]> : never)
+        : ExplodedItem<
+            unknown extends T[K] ? OpenParameter<"style"> : T[K],
+            Name,
+            K extends keyof Supplied ? Supplied[K] : unknown
+          >;
     };
+
+type FormParameter<
+  T,
+  Mandatory extends boolean,
+  Style extends ParameterStyleKind,
+  Kind,
+  Supplied,
+> = StyledParameter<
+  Kind extends "multipart" ? Exclude<T, null> : T,
+  Mandatory,
+  Style,
+  Supplied
+> &
+  (T extends TextScalar | readonly unknown[]
+    ? unknown
+    : T extends object
+      ? ParameterMembers<Supplied, Style, undefined>
+      : unknown);
 
 type StyledField<
   T,
   Style extends ParameterStyleKind,
   Mandatory extends boolean,
   Kind,
+  Name extends PropertyKey,
+  Supplied,
 > = T extends readonly unknown[]
-  ? Kind extends "multipart"
-    ? NonEmptyItems<StyledItems<T, Style>>
-    : Mandatory extends true
-      ? NonEmptyItems<StyledItems<T, Style>>
-      : StyledItems<T, Style>
-  : StyledParameter<
-      Kind extends "multipart" ? Exclude<T, null> : T,
-      Mandatory,
-      Style
-    >;
+  ? Supplied &
+      (Kind extends "multipart"
+        ? NonEmptyItems<StyledItems<T, Style, Name, Supplied>>
+        : Mandatory extends true
+          ? NonEmptyItems<StyledItems<T, Style, Name, Supplied>>
+          : StyledItems<T, Style, Name, Supplied>)
+  : FormParameter<T, Mandatory, Style, Kind, Supplied>;
 
 type FormValue<
   T,
   Encoding,
   Mandatory extends boolean,
   Kind,
-> = Encoding extends { item: infer Style extends ParameterStyleKind }
-  ? StyledField<
-      unknown extends T
-        ? Exclude<OpenParameter<Style>, readonly unknown[]> | unknown[] | null
-        : T,
-      Style,
-      Mandatory,
-      Kind
-    >
-  : Encoding extends ParameterStyleKind
-    ? StyledParameter<
-        Kind extends "multipart" ? Exclude<T, null> : T,
+  Key extends PropertyKey,
+> = Encoding extends {
+  style: infer Style extends ParameterStyleKind;
+  supplied: infer Supplied;
+}
+  ? Encoding extends { item: infer Mode }
+    ? StyledField<
+        unknown extends T
+          ? Exclude<OpenParameter<Style>, readonly unknown[]> | unknown[] | null
+          : T,
+        Style,
         Mandatory,
-        Encoding
+        Kind,
+        Mode extends "expanded" ? Key : never,
+        Supplied
       >
-    : Kind extends "multipart"
-      ? NamedPartValue<T, Encoding>
-      : UrlFieldValue<T, Encoding, Mandatory>;
+    : FormParameter<T, Mandatory, Style, Kind, Supplied>
+  : Kind extends "multipart"
+    ? NamedPartValue<T, Encoding>
+    : UrlFieldValue<T, Encoding, Mandatory>;
 
-/** @public */
-export type FormFields<T, Encodings = unknown, Kind = "url"> = ObjectBase<T> & {
+type FormEntries<T, Encodings, Kind> = ObjectBase<T> & {
   [K in keyof T]: FormValue<
     T[K],
     K extends keyof Encodings ? Encodings[K] : unknown,
     Partial<Pick<T, K>> extends Pick<T, K> ? false : true,
-    Kind
+    Kind,
+    K
   >;
 };
+
+/** @public */
+export type FormFields<T, Encodings = unknown, Kind = "url"> = FormEntries<
+  Kind extends "url" ? Exclude<T, null | readonly unknown[]> : T,
+  Encodings,
+  Kind
+>;
 
 /** @public */
 export type FormQuery<T> = unknown extends T
@@ -357,7 +443,7 @@ export type FormQuery<T> = unknown extends T
     : Extract<T, object>;
 
 // Declarations are sorted by specificity before emission.
-type MediaChoice = [type: string, body: unknown];
+type MediaChoice = [type: string, body: unknown, binary?: unknown];
 
 type TrimMediaEnd<S extends string> = S extends `${infer T}${" " | "\t"}`
   ? TrimMediaEnd<T>
@@ -463,6 +549,138 @@ type MediaAttributes<
     : never
   : Seen;
 
+type JsonMedia = `${string}/json` | `${string}+json`;
+
+type InvalidBody<Input> =
+  | FormData
+  | symbol
+  | ((...args: never[]) => void)
+  | (Input extends { body: unknown } ? undefined : never);
+
+type Transport = Blob | File | FormData | URLSearchParams;
+
+// Infer the supplied value only when a native transport fits the model.
+// An unconditional intersection would suppress excess-property checks.
+type CheckedBody<Model, Supplied, Invalid> = [
+  Extract<Transport, Model>,
+] extends [never]
+  ? Model
+  : unknown extends Supplied
+    ? Supplied & Model
+    : [Extract<Supplied, Invalid & Model>] extends [never]
+      ? Model
+      : never;
+
+/** @public */
+export type CheckedRequest<Input, Supplied, Mode = "json"> = {
+  [K in keyof Input]: K extends "body"
+    ? CheckedBody<
+        Input[K],
+        Supplied,
+        | InvalidBody<Input>
+        | (Mode extends "range" ? never : Blob)
+        | (Mode extends "form" | "range" ? never : URLSearchParams)
+        | (Mode extends "json" ? never : null | readonly unknown[])
+      >
+    : Input[K];
+};
+
+type SelectedRequest<Input, Supplied, Name extends string, Rule> =
+  MediaEssence<Name> extends JsonMedia
+    ? Rule extends "range"
+      ? Input & {
+          body: Exclude<Supplied, InvalidBody<Input> | URLSearchParams>;
+        }
+      : CheckedRequest<Input, Supplied>
+    : MediaEssence<Name> extends "application/x-www-form-urlencoded"
+      ? Rule extends "range"
+        ? CheckedRequest<Input, Supplied, "range">
+        : CheckedRequest<
+            Input,
+            Supplied,
+            Rule extends "open" ? "form" : "fields"
+          >
+      : Input;
+
+// Capture the whole request before selecting each media alternative.
+// Inferring a shared body loses which branch supplied an encoded value.
+type SubmittedBody<Submitted, Name> = Submitted extends {
+  contentType: infer Type;
+  body: infer Body;
+}
+  ? Name extends Type
+    ? Body
+    : never
+  : never;
+
+type MatchesForm<Type extends string, Rule> = Rule extends MediaChoice[]
+  ? RequestContent<Type, Rule>["body"]
+  : Type extends Rule
+    ? true
+    : false;
+
+/** @public */
+export type SubmittedField<
+  Submitted,
+  Rule extends string | MediaChoice[],
+  Key extends string,
+  Fallback,
+> = unknown extends Submitted
+  ? Fallback
+  : Submitted extends {
+        contentType: infer Type extends string;
+        body: infer Body;
+      }
+    ? true extends MatchesForm<Type, Rule>
+      ? Body extends { [K in Key]?: infer Value }
+        ? Value
+        : never
+      : never
+    : never;
+
+/** @public */
+export type CheckedMediaRequest<
+  Input,
+  Supplied,
+  OpenForms = never,
+> = unknown extends Supplied
+  ? Supplied & Input
+  : Input extends { contentType: infer Name extends string }
+    ? SelectedRequest<
+        Input,
+        SubmittedBody<Supplied, Name>,
+        Name,
+        Name extends OpenForms ? "open" : "checked"
+      >
+    : Input;
+
+/** @public */
+export type CheckedRangeRequest<
+  Input,
+  Supplied,
+  Rules extends MediaChoice[],
+  Implicit extends number[] = [],
+> = unknown extends Supplied
+  ? Supplied & Input
+  : Input extends { contentType: infer Name extends string }
+    ? SelectedRequest<
+        Input,
+        SubmittedBody<Supplied, Name>,
+        Name,
+        RequestContent<Name, Rules, Implicit>["body"]
+      >
+    : Input;
+
+type RangeBody<Mime extends string, Body, Binary> = Mime extends JsonMedia
+  ? Body
+  : Mime extends "application/x-www-form-urlencoded"
+    ? TextValue<Body, Blob | URLSearchParams> | FormFields<FormQuery<Body>>
+    : Mime extends "multipart/form-data"
+      ? unknown extends Body
+        ? Blob
+        : never
+      : TextValue<BinaryMime<Mime> extends true ? Binary : Body, Blob>;
+
 type MatchedContent<
   Name extends string,
   Choices extends MediaChoice[],
@@ -492,7 +710,7 @@ type ConcreteContent<
   ? never
   : ConcreteMedia<Name> extends false
     ? never
-    : MediaEssence<Name> extends `${string}/json` | `${string}+json`
+    : MediaEssence<Name> extends JsonMedia
       ? "charset" extends keyof Attributes
         ? MatchedContent<Name, Choices, Attributes>
         : MatchedContent<
@@ -509,4 +727,40 @@ export type RequestContent<
   Implicit extends number[] = [],
 > = Name extends `${string}/${string}`
   ? ConcreteContent<Name, Choices, Implicit>
+  : never;
+
+// A third tuple entry marks a ranged Fetch value. Only pre-encoded bytes
+// can carry a charset other than UTF-8 (see encodedBody).
+type FetchChoice<
+  Name extends string,
+  Choice extends MediaChoice,
+  Body = Choice extends [string, infer Value, infer Binary]
+    ? RangeBody<MediaEssence<Name>, Value, Binary>
+    : Choice[1],
+> = [
+  Choice[0],
+  MediaAttributes<Name> extends { charset: infer Charset }
+    ? Charset extends "utf-8"
+      ? Body
+      : unknown extends Body
+        ? Choice extends [string, unknown, unknown]
+          ? Blob
+          : never
+        : Extract<Body, Blob>
+    : Body,
+];
+
+// Distribute over the concrete name first, so stored unions keep each
+// body with its media type.
+/** @public */
+export type FetchContent<
+  Name extends string,
+  Choices extends MediaChoice[],
+  Implicit extends number[] = [],
+> = Name extends `${string}/${string}`
+  ? ConcreteContent<
+      Name,
+      { [K in keyof Choices]: FetchChoice<Name, Choices[K]> },
+      Implicit
+    >
   : never;

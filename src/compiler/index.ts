@@ -1,6 +1,10 @@
 import { binaryProjection } from "../dialects/content.ts";
 import { fields } from "../dialects/positions.ts";
-import { possibleType } from "../dialects/predicate.ts";
+import {
+  constantMatch,
+  kindAnalysis,
+  possibleType,
+} from "../dialects/predicate.ts";
 import type {
   ApiModel,
   Direction,
@@ -10,6 +14,7 @@ import type {
   Parameter,
   Report,
 } from "../ir.ts";
+import { mediaSpecificity } from "../runtime/media.ts";
 import { bodyEncoding } from "../runtime/representations.ts";
 import type {
   MultipartDescriptor,
@@ -44,6 +49,7 @@ export interface SchemaCollector {
   readonly client: boolean;
   readonly forms: Forms;
   parameterObject: ReturnType<typeof parameterObjects>;
+  inferBody: (media: Media) => boolean;
   usesText: (media: Media, direction: Direction) => boolean;
   checkText: (site: Media | Parameter, omitNull?: boolean) => void;
   type: (
@@ -130,10 +136,54 @@ export function collectSchemas<T>(
     }
   }
 
+  const matches = new Map<string, boolean | null>();
+  const objects = kindAnalysis(graph, "object");
+
+  function needsValidator(
+    expr: TypeExpr,
+    media: Media | undefined,
+    direction: Direction
+  ) {
+    if (!options.client || expr === "unknown") {
+      return false;
+    }
+
+    if (direction === "output" || media?.kind !== "value") {
+      return true;
+    }
+
+    const raw =
+      bodyEncoding(media.type) === "form" || mediaSpecificity(media.type) < 2;
+
+    return (
+      !raw ||
+      (media.schema !== undefined &&
+        constantMatch(graph, media.schema, matches) !== true)
+    );
+  }
+
+  function inferBody(media: Media) {
+    if (media.kind !== "value" && media.kind !== "urlEncodedRequest") {
+      return false;
+    }
+
+    const encoding = bodyEncoding(media.type);
+
+    const checked =
+      encoding === "form" ||
+      encoding === "json" ||
+      mediaSpecificity(media.type) < 2;
+
+    return (
+      checked && (!media.schema || objects.evaluate(media.schema) !== false)
+    );
+  }
+
   const operations = collect({
     client: options.client,
     forms,
     parameterObject: parameterObjects(graph),
+    inferBody,
     usesText,
     checkText: (site, omitNull) => {
       translator.checkText(site, omitNull);
@@ -164,7 +214,7 @@ export function collectSchemas<T>(
             )
           : translator.translate(node, direction, hint, wire);
 
-      if (options.client && expr !== "unknown") {
+      if (needsValidator(expr, media, direction)) {
         const site = node === media?.itemSchema ? node : (media ?? node);
         roots.push({ site, direction, expr });
 

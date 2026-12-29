@@ -160,8 +160,8 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
 [zod]     responses: { status: "default", media: [{ type: "application/json", validator: <validator> }] },
   /** Creates a new pet in the store. Duplicates are allowed
    * @request POST:/pets */
-  addPet: (
-    input: Contracts.AddPetInput,
+  addPet: <Submitted = unknown>(
+    input: runtime.CheckedRequest<Contracts.AddPetInput, Submitted>,
     call?: runtime.CallOptions,
   ): Promise<Contracts.AddPetResult> => POST /pets
     operationId: "addPet"

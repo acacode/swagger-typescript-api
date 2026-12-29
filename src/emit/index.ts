@@ -10,6 +10,7 @@ import type { ApiModel, Operation, Options, Report } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import { groupOperations } from "./names.ts";
 import { compileOperation, withReachableResponseMedia } from "./operations.ts";
+import type { RequestGuard } from "./operations.ts";
 import { modelViews, operationContract } from "./plugin-views.ts";
 import { contractTypes, loadRuntime } from "./resource.ts";
 
@@ -71,6 +72,7 @@ interface Method {
   result: string;
   required: boolean;
   ranged: boolean;
+  guard: RequestGuard | undefined;
   inferred: string[];
   comment: string;
   descriptor: Metadata;
@@ -83,21 +85,54 @@ interface Group {
   methods: Method[];
 }
 
-function methodSignature({ ranged, required, input, inferred }: Method) {
-  if (ranged) {
-    const parameters = [
-      "const M extends string",
-      ...inferred.map((name) => `${name} = unknown`),
-    ];
+function optionalChoice({ guard, required }: Method) {
+  return (
+    !required &&
+    (guard?.name === "CheckedMediaRequest" ||
+      guard?.name === "CheckedRangeRequest")
+  );
+}
 
-    const types = ["NoInfer<M>", ...inferred];
+function methodSignature(method: Method) {
+  const { ranged, required, input, inferred, guard } = method;
 
-    return `<${parameters.join(", ")}>(input${required ? "" : "?"}: {contentType?: M} & Contracts.${input}<${types.join(", ")}>, call?: runtime.CallOptions)`;
+  const parameters = ranged
+    ? ["const M extends string", ...inferred.map((name) => `${name} = unknown`)]
+    : [...inferred];
+
+  const supplied = inferred.map((name, index) => {
+    const field = guard?.fields?.get(index);
+
+    return field
+      ? `runtime.SubmittedField<Submitted, ${JSON.stringify(field.matches ?? field.type)}, ${JSON.stringify(field.name)}, ${name}>`
+      : name;
+  });
+
+  const types = ranged ? ["NoInfer<M>", ...supplied] : supplied;
+  const args = types.length ? `<${types.join(", ")}>` : "";
+  let request = `Contracts.${input}${args}`;
+
+  if (guard) {
+    parameters.push("Submitted = unknown");
+    const values = [request, "Submitted", ...guard.args];
+    request = `runtime.${guard.name}<${values.join(", ")}>`;
   }
 
-  const generics = inferred.length ? `<${inferred.join(", ")}>` : "";
+  const generics = parameters.length ? `<${parameters.join(", ")}>` : "";
 
-  return `${generics}(input: Contracts.${input}${generics}${required ? "" : " = {}"}, call?: runtime.CallOptions)`;
+  if (ranged) {
+    request = `{contentType?: M} & ${request}`;
+  }
+
+  if (optionalChoice(method)) {
+    return `${generics}(...[input, call]: RequestArguments<${request}>)`;
+  }
+
+  if (ranged) {
+    return `${generics}(input${required ? "" : "?"}: ${request}, call?: runtime.CallOptions)`;
+  }
+
+  return `${generics}(input: ${request}${required ? "" : " = {}"}, call?: runtime.CallOptions)`;
 }
 
 async function groupFactory(group: Group) {
@@ -105,7 +140,12 @@ async function groupFactory(group: Group) {
     group.methods.map(async (entry) => {
       const { method, result, required, descriptor, comment } = entry;
       const signature = methodSignature(entry);
-      const value = entry.ranged && !required ? "input ?? {}" : "input";
+
+      const value =
+        (entry.ranged && !required) || optionalChoice(entry)
+          ? "input ?? {}"
+          : "input";
+
       const response = `Contracts.${result}`;
       const argument = await print(literal(descriptor));
 
@@ -113,9 +153,20 @@ async function groupFactory(group: Group) {
     })
   );
 
+  // Infer the whole request from the required tuple. Inferring an
+  // optional parameter instead can select just the first union member.
+  const args = group.methods.some(optionalChoice)
+    ? [
+        `type RequestArguments<Input> =
+          | [input: Input, call?: runtime.CallOptions | undefined]
+          | [input?: Input | undefined, call?: runtime.CallOptions | undefined];`,
+      ]
+    : [];
+
   return [
     'import type * as Contracts from "./contracts.ts";',
     'import * as runtime from "./runtime.ts";',
+    ...args,
     `export const ${group.factory} = (config: runtime.ClientOptions) => ({\n${members.join(",\n")}\n});`,
   ].join("\n");
 }
@@ -333,7 +384,16 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
         group.methods.map(({ descriptor }) => descriptor)
       ),
       validators,
-      used
+      [
+        ...used,
+        ...groups.flatMap((group) =>
+          group.methods.flatMap(({ guard }) =>
+            guard?.fields && guard.fields.size > 0
+              ? [guard.name, "SubmittedField"]
+              : (guard?.name ?? [])
+          )
+        ),
+      ]
     ),
     validators,
   ]);

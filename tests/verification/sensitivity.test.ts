@@ -481,7 +481,7 @@ const faults = [
   [
     "e2e/named-encodings",
     "src/emit/operations.ts",
-    "return itemEncoding(encoding.item);",
+    "return formStyle(encoding.item, supplied, true);",
     "return null;",
     "OpenAPI 3.2 encoding by name > encodes rows and objects as one styled value per item",
     "Missing TS2322 in client.wire.op0({body: {rows: [[]]}});",

@@ -22,11 +22,16 @@ const caseTypes = [
 export const contractTypes = [
   ...caseTypes,
   "TextValue",
+  "CheckedRequest",
+  "CheckedMediaRequest",
+  "CheckedRangeRequest",
+  "SubmittedField",
   "FormQuery",
   "FormFields",
   "MultipartItems",
   "StyledParameter",
   "RequestContent",
+  "FetchContent",
 ];
 
 type Operation = OperationDescriptor<unknown, unknown>;
