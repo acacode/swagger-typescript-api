@@ -606,6 +606,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       components: { schemas: { Limited: { maxLength: 3 } } },
       paths: {
         "/upload": send("upload", { "application/*": limited, "*/*": {} }),
+        "/parts": send("parts", { "*/*": limited }),
         "/form": send("form", { [form]: limited }),
         "/list": send("list", { [form]: { schema: list } }),
       },
@@ -616,18 +617,25 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       `
       const raw = new Blob(["{}"], {type:"application/json"});
       const encoded = new URLSearchParams({v:"a b"});
+      const contentType = "multipart/form-data; boundary=b";
+      type Parts = { contentType: typeof contentType; body: Blob };
+      type Allowed = Parts extends api.PartsInput<typeof contentType> ? true : false;
+      type Multipart = Assert<Equal<Allowed, ${mode !== "zod"}>>;
       if(false) {
+        items.upload({contentType,body:raw});
         items.list({/*TS2322*/body/*end*/:[1,2]});
         ${
           mode === "zod"
             ? `
         items.upload({contentType:"application/json",/*TS2322*/body/*end*/:raw});
         items.upload({contentType:"application/x-www-form-urlencoded",/*TS2322*/body/*end*/:encoded});
+        items.parts(/*TS2345*/{contentType,body:raw}/*end*/);
         items.form({/*TS2322*/body/*end*/:encoded});
         `
             : `
         items.upload({contentType:"application/json",body:raw});
         items.upload({contentType:"application/x-www-form-urlencoded",body:encoded});
+        items.parts({contentType,body:raw});
         items.form({body:encoded});
         `
         }
