@@ -110,6 +110,12 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
         anyOf: [wrap(["unevaluatedProperties"], integer), nil],
       },
       Tail: { ...array, anyOf: [wrap(["unevaluatedItems"], integer), nil] },
+      OptionalObject: {
+        allOf: [
+          wrap(["unevaluatedProperties"], exact),
+          { anyOf: [guard, { maxProperties: 0 }] },
+        ],
+      },
       SeparateObject: {
         allOf: [
           wrap(["unevaluatedProperties"], exact),
@@ -155,6 +161,7 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
       Dependent: row,
       Fallback: row,
       Tail: [id],
+      OptionalObject: row,
       SeparateObject: row,
       SeparateArray: [id],
       LocalObject: { n: 7, extra: id },
@@ -186,6 +193,9 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
     assert.isFalse(models["LocalArraySchema"]?.safeParse([id]).success);
     assert.isFalse(models["MatchedSchema"]?.safeParse([id]).success);
     assert.isFalse(models["OptionalPatternSchema"]?.safeParse(row).success);
+    assert.isFalse(
+      models["OptionalObjectSchema"]?.safeParse({ n: 2 ** 63 }).success
+    );
     assert.deepStrictEqual(
       models["SeparateObjectSchema"]?.safeParse({ other: id }).data,
       { other: id }

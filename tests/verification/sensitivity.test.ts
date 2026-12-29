@@ -163,9 +163,9 @@ const faults = [
     "property/literal-projections",
     "src/dialects/positions.ts",
     "for (const key of [fallbackKeyword(schema), itemsKeyword(schema)])",
-    'for (const key of ["additionalProperties", "items"])',
+    'for (const key of [fallbackKeyword(schema), "items"])',
     "OpenAPI 3.2.1 literal projection > shares conversions only at the positions covered by both constraints",
-    "AssertionError: SeparateObject",
+    "AssertionError: SeparateArray: expected undefined to deeply equal [ 9007199254740993n ]",
   ],
   [
     projections,
@@ -476,7 +476,7 @@ const faults = [
     "return sharedConditions(conjuncts(graph, node));",
     "return [];",
     "Schema types > projects conditional names across references and allOf in each direction",
-    'TS2353 in const inner: api.InnerInput = {flag: true, token: "ok"};',
+    'TS2353 in const dependent: api.Dependent = {flag: false, reason: "ok"};',
   ],
   [
     "e2e/named-encodings",
@@ -653,6 +653,22 @@ const faults = [
     "match: branch ? String(status) : null",
     documents,
     "AssertionError: send0 response at HTTP 409",
+  ],
+  [
+    "property/literal-projections",
+    "src/dialects/positions.ts",
+    "for (const key of [fallbackKeyword(schema), itemsKeyword(schema)])",
+    'for (const key of ["additionalProperties", itemsKeyword(schema)])',
+    "OpenAPI 3.2.1 literal projection > shares conversions only at the positions covered by both constraints",
+    "AssertionError: OptionalObject: expected undefined to deeply equal { n: 9007199254740993n }",
+  ],
+  [
+    "unit/compiler/schemas",
+    "src/compiler/composition.ts",
+    "return rules.keys.conditions;",
+    "return [];",
+    "Schema types > projects conditional names across references and allOf in each direction",
+    'TS2353 in const split: api.SplitInput = {flag: true, token: "ok"};',
   ],
 ] as const;
 
