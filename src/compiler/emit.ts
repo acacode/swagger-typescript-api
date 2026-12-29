@@ -249,6 +249,32 @@ function isScalarArm(type: TypeExpr) {
   );
 }
 
+function projectedIntersection(expr: TypeExpr): TypeExpr {
+  const type = typeProjection(expr);
+
+  if (isString(type) || type.kind !== "intersection") {
+    return type;
+  }
+
+  const parts: TypeExpr[] = [];
+
+  function collect(members: TypeExpr[]) {
+    for (const member of members) {
+      const part = typeProjection(member);
+
+      if (!isString(part) && part.kind === "intersection") {
+        collect(part.members);
+      } else {
+        parts.push(part);
+      }
+    }
+  }
+
+  collect(type.members);
+
+  return intersect(parts);
+}
+
 function constraintArms(
   member: TypeExpr,
   lookup: Lookup
@@ -271,24 +297,26 @@ function constraintArms(
   let implicit = false;
 
   for (const branch of member.members) {
-    const arm = typeProjection(branch);
-    const type = !isString(arm) && arm.kind === "ref" ? lookup(arm.id) : arm;
+    const arm = projectedIntersection(branch);
+    const named = !isString(arm) && arm.kind === "ref";
+    const type = named ? lookup(arm.id) : arm;
 
-    if (type !== undefined && isScalarArm(type)) {
-      continue;
-    }
-
-    if (type === undefined || isString(type)) {
+    if (type === undefined) {
       return undefined;
     }
 
-    if (type.kind === "untyped") {
+    if (!isString(type) && type.kind === "untyped") {
       array.push(type.array);
       object.push(type.object);
       implicit = true;
-    } else if (isContainer(type)) {
-      arms[type.kind].push(arm);
-    } else {
+      continue;
+    }
+
+    const explicit = named ? projectedIntersection(type) : type;
+
+    if (isContainer(explicit)) {
+      arms[explicit.kind].push(arm);
+    } else if (!isScalarArm(explicit)) {
       return undefined;
     }
   }
@@ -438,22 +466,7 @@ function intersectionType(
   emit: (member: TypeExpr) => ts.TypeNode,
   lookup: Lookup
 ) {
-  const parts: TypeExpr[] = [];
-
-  function collectTypeConstraints(part: TypeExpr) {
-    if (!isString(part) && part.kind === "checked") {
-      collectTypeConstraints(part.projection ?? part.type);
-    } else if (!isString(part) && part.kind === "intersection") {
-      for (const member of part.members) {
-        collectTypeConstraints(member);
-      }
-    } else {
-      parts.push(part);
-    }
-  }
-
-  collectTypeConstraints(expr);
-  const type = intersect(parts);
+  const type = projectedIntersection(expr);
 
   return !isString(type) && type.kind === "intersection"
     ? f.createIntersectionTypeNode(
