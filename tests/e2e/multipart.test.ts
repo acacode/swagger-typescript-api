@@ -5,7 +5,7 @@ import type { Raw } from "../../src/ir.ts";
 import { validationIssues, invalidType } from "../conformance/issues.ts";
 import { parts, transport } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
+import { doc, fetchModes, generateForMode, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -69,6 +69,40 @@ const tooShort = (minimum: number, ...path: (string | number)[]) => ({
 });
 
 describe("Form request validation", () => {
+  it.each(fetchModes)(
+    "accepts iterable files when a multipart field has array bounds (%s)",
+    async (mode) => {
+      const properties = {
+        file: { $anchor: "Limit", maxLength: 2, maxItems: 2 },
+        copy: { $ref: "#Limit" },
+      };
+
+      const schema = {
+        type: "object",
+        required: ["file", "copy"],
+        allOf: [{ properties }],
+      };
+
+      const source = operation({ schema }, undefined, "3.1.2");
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        class IterableFile extends File {
+          *[Symbol.iterator]() { yield 1; }
+        }
+        const client = api.createClient();
+        const file = new IterableFile(["a"], "a.txt");
+        client.files.submit({ body: { file, copy: file } });
+        client.files.submit({ body: { /*TS2740*/file/*end*/: [1, 2], copy: new Blob() } });
+        client.files.submit({ body: { file: new Blob(), /*TS2740*/copy/*end*/: [1, 2] } });
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("checks repeated messages without narrowing a single form under the same name", async () => {
     const title = {
       type: "object",
