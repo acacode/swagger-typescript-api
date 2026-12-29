@@ -890,6 +890,51 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("allows shorter tuple parameters without allowing holes", async () => {
+    const bounds = { type: "array", minItems: 1, maxItems: 3 };
+
+    const source = document({
+      "/numbers": read("numbers", { schema: { ...bounds, items: number } }),
+      "/prefix": read("prefix", {
+        schema: {
+          type: "array",
+          prefixItems: [number, number, number],
+          items: number,
+        },
+      }),
+      "/values": read("values", {
+        required: false,
+        schema: { ...bounds, items: {} },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      if (false) {
+        const input: api.NumbersInput = {query:{/*TS2375*/q/*end*/:[1,,2]}};
+        items.numbers({query:{/*TS2375*/q/*end*/:[1,,]}});
+        items.prefix({query:{/*TS2375*/q/*end*/:[1,,3]}});
+        const values: api.ValuesInput = {query:{/*TS2375*/q/*end*/:[1,,2]}};
+        items.values({query:{/*TS2322*/q/*end*/:[{photo:new Blob(),toJSON:()=>1},,2]}});
+      }
+      const short: api.NumbersInput = {query:{q:[1]}};
+      await items.numbers(short);
+      await items.numbers({query:{q:[1,2,3]}});
+      await items.prefix({query:{q:[1,2,3,4]}});
+      await items.values({query:{q:[{photo:new Blob(),toJSON:()=>1},2]}});
+    `,
+      mode
+    );
+
+    expect(sent.map((request) => new URL(request.url).search)).toStrictEqual([
+      "?q=1",
+      "?q=1&q=2&q=3",
+      "?q=1&q=2&q=3&q=4",
+      "?q=1&q=2",
+    ]);
+  });
+
   it("checks the JSON representation of parameter members with generic properties", async () => {
     const values = { type: "array", items: {} };
     const projected = '{name:"Sue",photo:new Blob(),toJSON:()=>({name:"ok"})}';
