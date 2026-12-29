@@ -169,6 +169,60 @@ describe.each(fetchModes)("decoded response values (%s)", (mode) => {
     }
   });
 
+  it("uses string constraints to choose between text and other scalars", async () => {
+    const text = "text/plain";
+    const integer = { type: "integer" };
+    const flag = { type: "boolean" };
+    const code = { $ref: "#/components/schemas/Code" };
+
+    const get = await consumer(
+      mode,
+      {
+        200: reply(text, {
+          anyOf: [{ type: "string", pattern: "^a" }, integer],
+        }),
+        201: reply("text/*", {
+          oneOf: [code, { ...integer, format: "int64" }],
+        }),
+        202: reply(text, { type: ["boolean", "string"], minLength: 5 }),
+        203: reply(text, {
+          anyOf: [{ type: "string", not: { const: "false" } }, flag],
+        }),
+        206: reply("*/*", {
+          if: { type: "string", maxLength: 1 },
+          else: integer,
+        }),
+      },
+      `
+        type Count = Assert<Equal<Data<"200">, number | string>>;
+        type Id = Assert<Equal<Data<"201">, bigint | string>>;
+        type Flag = Assert<Equal<Data<"202">, boolean | string>>;
+        return result.body.data;
+      `,
+      { Code: { type: "string", pattern: "^0" } }
+    );
+
+    for (const [status, wire, expected] of [
+      [200, "42", 42],
+      [200, "abc", "abc"],
+      [201, "9007199254740993", 9_007_199_254_740_993n],
+      [201, "0", "0"],
+      [202, "true", true],
+      [202, "false", "false"],
+      [203, "false", false],
+      [203, "true", "true"],
+      [206, "42", 42],
+      [206, "1", "1"],
+    ] as const) {
+      await expect(get(status, text, wire)).resolves.toBe(expected);
+    }
+
+    await expect(get(206, "application/json", "1")).resolves.toBe(1);
+    await expect(get(206, "application/json", '"42"')).resolves.toBe(
+      mode === "zod" ? "invalid" : "42"
+    );
+  });
+
   it("decodes opaque bytes as Blob even when the JSON value can only be null", async () => {
     const bytes = "application/octet-stream";
     const nil = { type: "null" };
