@@ -19,7 +19,7 @@ The Fetch client and [standalone contracts](/cli#choose-the-output) share the sa
 
 The same rules apply inside objects and arrays. An array of `int64` integers has type `bigint[]`. An optional property may be omitted. Pass `null` only when the schema allows it.
 
-If a response omits a property such as `constructor` or `toString`, reading it can return a method inherited from `Object.prototype`. For an optional string field, check `typeof order.constructor === "string"` before using it as a string.
+If a response omits a property such as `constructor` or `toString`, reading it can return a method inherited from `Object.prototype`. For an optional string field, check `typeof order.constructor === "string"` before using it as a string. If the schema requires `toString` but allows any value, the inherited method can satisfy TypeScript. Use [Zod validation](/cli#validate-a-model) to check that the field is present in the JSON.
 
 In a [Swagger 2.0 Schema Object](https://spec.openapis.org/oas/v2.0.html#schema-object), a single schema in `items` applies to every element. [A list of schemas applies by position](https://datatracker.ietf.org/doc/html/draft-fge-json-schema-validation-00#section-8.2.3.2). For example, `items: [{ type: string }]` allows `[]`, `["a"]` and `["a", 42]` but rejects `[42]`. Use `minItems` and `maxItems` to set the length.
 
