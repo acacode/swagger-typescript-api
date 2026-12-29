@@ -40,37 +40,39 @@ describe("Disjunctions in typed containers", () => {
     "preserves container constraints beside checked scalars in %s clients",
     async (mode) => {
       const integer = { type: "integer" };
+      const items = { items: integer };
+      const id = { required: ["id"], properties: { id: integer } };
+      const row = { type: ["object", "number"], minimum: 0, allOf: [id] };
+      const mixed = { type: ["object", "array", "string"], pattern: "^go" };
+      const closed = { properties: { tag: text }, additionalProperties: false };
+
+      const checked = {
+        type: ["object", "string"],
+        minLength: 1,
+        allOf: [items],
+      };
 
       const source = schemaDocument("3.1.2", {
-        ListOrText: {
-          type: ["array", "string"],
-          minLength: 1,
-          allOf: [{ items: integer }],
-        },
-        RowOrNumber: {
-          type: ["object", "number"],
-          minimum: 0,
-          allOf: [{ required: ["id"], properties: { id: integer } }],
-        },
+        ListOrText: { ...checked, type: ["array", "string"] },
+        RowOrNumber: row,
+        Dictionary: { ...row, additionalProperties: true },
+        Identified: { ...mixed, allOf: [{ ...items, ...id }] },
         Tagged: {
-          type: ["object", "array", "string"],
-          pattern: "^go",
+          ...mixed,
           properties: { tag: text },
           required: ["tag"],
           allOf: [
-            {
-              items: integer,
-              properties: { length: integer },
-              required: ["length"],
-            },
+            { ...items, properties: { length: integer }, required: ["length"] },
           ],
         },
-        Mapped: {
-          type: ["object", "string"],
-          minLength: 1,
-          properties: { map: true },
-          required: ["map"],
-          allOf: [{ items: integer }],
+        Mapped: { ...checked, properties: { map: true }, required: ["map"] },
+        Closed: { ...checked, ...closed },
+        ClosedInner: { ...mixed, allOf: [{ ...items, ...closed }] },
+        OptionalMethod: {
+          type: mixed.type,
+          properties: { valueOf: text },
+          additionalProperties: false,
+          allOf: [items],
         },
         Row: { type: "object" },
         ListOrRow: {
@@ -94,11 +96,28 @@ describe("Disjunctions in typed containers", () => {
         }
         declare const row: api.RowOrNumber;
         if (typeof row !== "number") row.id satisfies number;
-        interface Entry { tag: string; length: number }
+        interface Entry { id: number; tag: string; length: number; map: boolean }
         declare const entry: Entry;
+        const identified: api.Identified = entry;
+        const numberOrRow: api.RowOrNumber = entry;
         const tagged: api.Tagged[] = [entry, [1], "go"];
+        const mapped: api.Mapped = entry;
+        type Alias = { id: number };
+        declare const alias: Alias;
+        const dictionary: api.Dictionary = alias;
+        type HasIndex = Assert<Entry extends api.Dictionary ? false : true>;
         type NoBypass = Assert<string[] extends api.Tagged ? false : true>;
         type NoArray = Assert<string[] extends api.Mapped ? false : true>;
+        type NoList = Assert<number[] extends api.Mapped ? false : true>;
+        interface Other { unrelated: boolean }
+        interface Tag { tag: string }
+        declare const tag: Tag;
+        const closed: api.ClosedInner[] = [tag, {}, [1], "go"];
+        type NoExtra = Assert<Other extends api.Closed ? false : true>;
+        type NoInnerExtra = Assert<Other extends api.ClosedInner ? false : true>;
+        const accepted: api.OptionalMethod[] = [{}, { valueOf: "own" }, [1], "ok"];
+        const /*TS2322*/numeric/*end*/: api.OptionalMethod = 1;
+        const /*TS2322*/booleanValue/*end*/: api.OptionalMethod = true;
         const /*TS2322*/missing/*end*/: api.ListOrRow = {};
       `
       );
