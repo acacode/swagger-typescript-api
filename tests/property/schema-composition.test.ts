@@ -543,6 +543,108 @@ describe("Shared requirements in composed models", () => {
     ).resolves.toStrictEqual([]);
   });
 
+  it("can recheck a selected arm that hides a field conditionally", async () => {
+    const other = { properties: { kind: kind("b") } };
+
+    const branch = (name: string, key: string, flag: string) => ({
+      anyOf: [
+        {
+          properties: { kind: kind("a") },
+          required: [name],
+          if: { required: [flag] },
+          ...select("then", { properties: { [key]: { readOnly: true } } }),
+        },
+        other,
+      ],
+    });
+
+    const source = schemaDocument("3.1.2", {
+      Pair: {
+        type: "object",
+        required: ["kind"],
+        allOf: [branch("id", "token", "x"), branch("token", "id", "y")],
+      },
+    });
+
+    const a = { kind: "a" };
+    const x = { ...a, x: false };
+    const y = { ...a, y: false };
+    const both = { ...x, ...y };
+
+    await expect(
+      checkModels(source, {
+        PairInput: {
+          accept: [
+            { ...a, id: 1, token: 1 },
+            { ...x, id: 1 },
+            { ...y, token: 1 },
+            both,
+            { kind: "b" },
+          ],
+          reject: [a, x, y, { ...both, id: 1 }, { ...both, token: 1 }],
+        },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("checks the visibility of fields required by a third selector", async () => {
+    const guard = { required: ["flag"] };
+    const first = { if: guard, ...select("then", { required: ["id"] }) };
+
+    const middle = {
+      properties: { id: { readOnly: true } },
+      required: ["token"],
+    };
+
+    const last = { properties: { token: { readOnly: true } } };
+
+    const source = schemaDocument("3.1.2", {
+      Chain: {
+        type: "object",
+        allOf: [
+          first,
+          { if: guard, ...select("then", middle) },
+          { if: guard, ...select("then", last) },
+        ],
+      },
+      Independent: {
+        type: "object",
+        required: ["kind"],
+        allOf: [
+          first,
+          {
+            anyOf: [
+              { properties: { kind: kind("a") }, allOf: [middle] },
+              { properties: { kind: kind("b") } },
+            ],
+          },
+          { dependentSchemas: { other: last } },
+        ],
+      },
+    });
+
+    const flag = { flag: true };
+    const a = { ...flag, kind: "a" };
+    const b = { ...flag, kind: "b" };
+    const all = { ...a, other: false };
+
+    await expect(
+      checkModels(source, {
+        ChainInput: {
+          accept: [{}, flag, { id: 1, token: 1 }],
+          reject: [
+            { ...flag, id: 1 },
+            { ...flag, token: 1 },
+          ],
+        },
+        IndependentInput: {
+          accept: [all, { ...a, token: 1 }, { ...b, id: 1 }],
+          reject: [a, b, { ...all, id: 1 }, { ...all, token: 1 }],
+        },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
   it("keeps opposite guards separate when they reuse a requirement", async () => {
     const row = {
       type: "object",
@@ -580,6 +682,68 @@ describe("Shared requirements in composed models", () => {
         const input: api.FirstInput = data;
         `
       )
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("projects repeated references inside nested choices in the enclosing object", async () => {
+    const other = { properties: { kind: kind("b") } };
+
+    const branch = (value: JsonValue) => ({
+      anyOf: [{ properties: { kind: kind("a") }, allOf: [value] }, other],
+    });
+
+    const source = schemaDocument("3.1.2", {
+      Keys: { required: ["id"] },
+      Hide: { properties: { id: { readOnly: true } } },
+      RepeatedKeys: { allOf: [ref("Keys"), ref("Keys")] },
+      RepeatedHide: { allOf: [ref("Hide"), ref("Hide")] },
+      Nested: {
+        type: "object",
+        required: ["kind"],
+        properties: { kind: { enum: ["a", "b"] }, id: { type: "integer" } },
+        allOf: [
+          branch(branch(ref("RepeatedHide"))),
+          branch(ref("RepeatedKeys")),
+        ],
+      },
+    });
+
+    const a = { kind: "a" };
+    const b = { kind: "b" };
+
+    await expect(
+      checkModels(source, {
+        NestedInput: {
+          accept: [a, b, { ...b, id: 1 }],
+          reject: [{ ...a, id: 1 }],
+        },
+        Nested: { accept: [{ ...a, id: 1 }, b], reject: [a] },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("does not multiply activation checks down a chain of selectors", async () => {
+    const guard = { required: ["flag"] };
+
+    const allOf = Array.from({ length: 8 }, (_, index) => ({
+      if: guard,
+      ...select("then", {
+        ...(index > 0 && { required: [`id${index}`] }),
+        properties: { [`id${index + 1}`]: { readOnly: true } },
+      }),
+    }));
+
+    const source = schemaDocument("3.1.2", {
+      Chain: { type: "object", allOf },
+    });
+
+    await expect(
+      checkModels(source, {
+        ChainInput: {
+          accept: [{ flag: false }, { id2: 1 }],
+          reject: [{ flag: true, id2: 1 }],
+        },
+      })
     ).resolves.toStrictEqual([]);
   });
 
