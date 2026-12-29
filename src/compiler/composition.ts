@@ -1029,6 +1029,7 @@ interface ArmFields {
 function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
   const cache = new Map<string, ArmFields>();
   const local = new Map<HiddenArm, ArmFields>();
+  let conditional = false;
 
   function direct(parts: Layer[]): ArmFields {
     const excluded: HiddenFields = new Map();
@@ -1063,6 +1064,7 @@ function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
     parent?: ArmFields
   ) {
     for (const arm of selectors(graph, parts)) {
+      conditional ||= arm.condition !== undefined || arm.trigger !== undefined;
       const target = constraintTarget(graph, arm.branch);
       let child = cache.get(target.id);
 
@@ -1102,7 +1104,7 @@ function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
   const alternatives: HiddenFields = new Map();
   collectArms(layers, alternatives, 0);
 
-  return { alternatives, local };
+  return { alternatives, local, conditional };
 }
 
 // A requirement in one choice may be hidden by another choice on the
@@ -1253,11 +1255,14 @@ function projectSelectors(
 }
 
 function selectorScope(
-  local: Map<HiddenArm, ArmFields>,
-  alternatives: HiddenFields,
+  { local, alternatives, conditional }: ReturnType<typeof selectorFields>,
   hiddenKeys: Set<string>,
   inherited?: BranchVisibility
 ) {
+  if (!conditional && !alternatives.size && !hiddenKeys.size && !inherited) {
+    return { siblings: new Map<string, HiddenFields>(), project: false };
+  }
+
   const siblings = siblingVisibility(local, alternatives, hiddenKeys);
   const project = projectSelectors(local, siblings, inherited);
 
@@ -1288,7 +1293,8 @@ function branchRequirements(
     return null;
   }
 
-  const { alternatives, local } = selectorFields(graph, layers, direction);
+  const selection = selectorFields(graph, layers, direction);
+  const { alternatives, local } = selection;
 
   for (const [name, arms] of inherited?.fields ?? []) {
     if (arms.length) {
@@ -1303,12 +1309,7 @@ function branchRequirements(
     inherited?.parent.keys?.directional?.object === true ||
     layers.some(({ schema }) => schema["type"] === "object");
 
-  const { siblings, project } = selectorScope(
-    local,
-    alternatives,
-    hiddenKeys,
-    inherited
-  );
+  const { siblings, project } = selectorScope(selection, hiddenKeys, inherited);
 
   const initial = required.size;
 
