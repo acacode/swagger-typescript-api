@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Raw } from "../../../src/ir.ts";
 import { consumerDiagnostics } from "../../consumer.ts";
 import { schemaDocument, validators } from "../../schema.ts";
-import { pets } from "../../support.ts";
+import { fetchModes, generateForMode, pets } from "../../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const text = { type: "string" };
@@ -84,6 +84,43 @@ describe.each(["3.0.4", "3.1.2"])("OpenAPI %s negation", (openapi) => {
     expect(accepts("NonInteger", 1.5)).toBeTruthy();
     expect(accepts("NonInteger", 1)).toBeFalsy();
   });
+});
+
+describe("Container negation", () => {
+  it.each(fetchModes)(
+    "excludes only whole container kinds from typed unions in %s clients",
+    async (mode) => {
+      const array = { type: "array" };
+      const object = { type: "object" };
+      const list = { type: ["array", "string"], minLength: 1 };
+      const integer = { type: "integer" };
+      const items = { items: integer };
+      const row = { type: ["object", "string"], properties: { id: integer } };
+
+      const source = schemaDocument("3.1.2", {
+        NoArray: { ...list, not: array },
+        NoList: { ...list, allOf: [items], not: array },
+        NoObject: { ...row, not: object },
+        LongList: { ...list, allOf: [items], not: { ...array, maxItems: 1 } },
+        NoId: { ...row, not: { ...object, required: ["id"] } },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const numbers = [1];
+        const /*TS2322*/array/*end*/: api.NoArray = numbers;
+        const /*TS2322*/list/*end*/: api.NoList = numbers;
+        const /*TS2322*/object/*end*/: api.NoObject = { id: 1 };
+        const text: api.NoArray & api.NoList & api.NoObject = "ok";
+        const long: api.LongList = [1, 2];
+        const empty: api.NoId = {};
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
 });
 
 describe("Nullable negation", () => {
