@@ -523,6 +523,55 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("sends pre-encoded files through a binary media range", async () => {
+    const file = { schema: { ...text, format: "binary", maxLength: 4 } };
+
+    const source = document({
+      "/upload": send("upload", { "*/*": file }),
+      "/pick": send("pick", { "application/*": file, [json]: {} }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const body = new Blob(['"é"'], {type:"application/json"});
+      await items.upload({body});
+      await items.pick({contentType:"application/problem+json",body});
+      await items.pick({contentType:"application/x-www-form-urlencoded",body:new Blob(["v=1"])});
+
+      async function reject(call: Promise<unknown>) {
+        try {
+          await call;
+          throw new Error("Invalid body reached Fetch");
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+        }
+      }
+      await reject(items.pick({contentType:"application/json",/*TS2322*/body/*end*/:body}));
+      ${
+        mode === "zod"
+          ? `await reject(items.upload({contentType:"application/json",body:new Blob(['"abc"'])}));`
+          : ""
+      }
+    `,
+      mode
+    );
+
+    const bytes = new TextEncoder().encode('"é"');
+    await expect(
+      Promise.all(
+        sent.map(async (request) => [
+          request.headers.get("content-type"),
+          await request.bytes(),
+        ])
+      )
+    ).resolves.toStrictEqual([
+      [json, bytes],
+      ["application/problem+json", bytes],
+      [form, new TextEncoder().encode("v=1")],
+    ]);
+  });
+
   it("accepts raw wildcard and URL form inputs through a reference to an open schema", async () => {
     const media = { schema: ref("Free") };
 
