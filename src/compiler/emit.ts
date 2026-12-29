@@ -313,26 +313,68 @@ interface ArrayRequirements {
   max: number;
 }
 
-function arrayRequirements(members: TypeExpr[]): ArrayRequirements | undefined {
-  const arrays: ArrayTypeExpr[] = [];
+function resolveReference(member: TypeExpr, lookup: Lookup) {
+  if (isString(member) || member.kind !== "ref") {
+    return member;
+  }
+
+  const seen = new Set<string>();
+  let type: TypeExpr = member;
+
+  while (!isString(type) && type.kind === "ref" && !seen.has(type.id)) {
+    seen.add(type.id);
+    type = lookup(type.id) ?? type;
+  }
+
+  return type;
+}
+
+function arrayLimit(min: number, max = Infinity): TypeExpr {
+  return min > max
+    ? "never"
+    : {
+        kind: "array",
+        min,
+        ...(max !== Infinity && { max }),
+        prefix: [],
+        item: "unknown",
+      };
+}
+
+function arrayRequirements(members: TypeExpr[], lookup: Lookup) {
+  const parts: TypeExpr[] = [];
   let min = 0;
   let max = Infinity;
 
   for (const member of members) {
-    const array = arrayArm(member);
-    const bounds = array ?? checkedArrayBounds(member);
+    const bounds = checkedArrayBounds(resolveReference(member, lookup));
 
     if (bounds) {
       min = Math.max(min, bounds.min);
       max = Math.min(max, bounds.max ?? Infinity);
-    }
-
-    if (array) {
-      arrays.push(array);
+    } else {
+      parts.push(member);
     }
   }
 
-  return arrays.length ? { arrays, min, max } : undefined;
+  const limit =
+    parts.length < members.length ? arrayLimit(min, max) : "unknown";
+
+  const arrays: ArrayTypeExpr[] = [];
+
+  for (const part of parts) {
+    const array = arrayArm(part);
+
+    if (array) {
+      arrays.push(array);
+      min = Math.max(min, array.min);
+      max = Math.min(max, array.max ?? Infinity);
+    }
+  }
+
+  const requirements = arrays.length ? { arrays, min, max } : undefined;
+
+  return { parts, limit, requirements };
 }
 
 function compatibleArray(
@@ -436,18 +478,6 @@ function constraintArms(
     return member;
   }
 
-  const bounds = checkedArrayBounds(member);
-
-  if (bounds) {
-    return {
-      array:
-        bounds.min > (bounds.max ?? Infinity)
-          ? "never"
-          : { ...bounds, prefix: [], item: "unknown" },
-      object: "unknown",
-    };
-  }
-
   return member.kind === "anyOf" || member.kind === "oneOf"
     ? choiceConstraints(member.members, lookup, requirements)
     : undefined;
@@ -512,21 +542,48 @@ function projectedObject(choice: ObjectExpr, constraint: TypeExpr): ObjectExpr {
   return choice;
 }
 
-function arrayReference(member: TypeExpr, lookup: Lookup) {
-  const type =
-    !isString(member) && member.kind === "ref" ? lookup(member.id) : undefined;
+function applyArrayLimit(member: TypeExpr, limit: TypeExpr, lookup: Lookup) {
+  if (limit === "unknown") {
+    return member;
+  }
 
-  return type !== undefined && !isString(type) && type.kind === "array"
-    ? type
-    : undefined;
+  function apply(arm: TypeExpr): TypeExpr {
+    const type = resolveReference(projectedIntersection(arm), lookup);
+
+    if (!isString(type) && type.kind === "untyped") {
+      return { ...type, array: intersect([type.array, limit]) };
+    }
+
+    if (isScalarArm(type) || (!isString(type) && type.kind === "object")) {
+      return arm;
+    }
+
+    return intersect([arm, limit]);
+  }
+
+  return !isString(member) &&
+    "members" in member &&
+    member.kind !== "intersection"
+    ? union(member.members.map(apply))
+    : apply(member);
 }
 
-function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
+function arrayOrOther(array: TypeExpr): TypeExpr {
+  return {
+    kind: "untyped",
+    text: "string",
+    number: union(["number", "int64"]),
+    array,
+    object: { kind: "object", fields: [], conditionalNames: "dynamic" },
+  };
+}
+
+function containerConstraints(members: TypeExpr[], lookup: Lookup) {
+  const { parts, limit, requirements } = arrayRequirements(members, lookup);
   const rest: TypeExpr[] = [];
   const groups: Constraints[] = [];
-  const requirements = arrayRequirements(members);
 
-  for (const member of members) {
+  for (const member of parts) {
     const group = constraintArms(member, lookup, requirements);
 
     if (group) {
@@ -536,12 +593,28 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
     }
   }
 
-  if (!groups.length) {
+  return { parts, limit, rest, groups };
+}
+
+function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
+  const { parts, limit, rest, groups } = containerConstraints(members, lookup);
+
+  if (!groups.length && limit === "unknown") {
     return members;
   }
 
+  if (!rest.length && limit !== "unknown") {
+    return parts.length
+      ? parts.map((part) => applyArrayLimit(part, limit, lookup))
+      : [arrayOrOther(limit)];
+  }
+
   const constraints = {
-    array: intersect(groups.map((group) => group.array)),
+    array: applyArrayLimit(
+      intersect(groups.map((group) => group.array)),
+      limit,
+      lookup
+    ),
     object: intersect(groups.map((group) => group.object)),
     scalar: intersect(groups.map((group) => group.scalar ?? "unknown")),
   };
@@ -549,7 +622,9 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   // Intersect only matching JSON types. TypeScript keeps spurious intersections
   // such as an open dictionary with an array when it distributes both unions.
   for (const member of rest) {
-    if (arrayReference(member, lookup)) {
+    const type = resolveReference(member, lookup);
+
+    if (type !== member && !isString(type) && type.kind === "array") {
       return [intersect([...rest, constraints.array])];
     }
 
@@ -609,10 +684,9 @@ function* intersectionMembers(members: TypeExpr[], lookup: Lookup) {
   const pending = new Set(members);
 
   for (const member of pending) {
-    const type =
-      !isString(member) && member.kind === "ref" ? lookup(member.id) : member;
+    const type = resolveReference(member, lookup);
 
-    if (type !== undefined && !isString(type) && type.kind === "intersection") {
+    if (!isString(type) && type.kind === "intersection") {
       for (const term of type.members) {
         pending.add(term);
       }
@@ -633,7 +707,7 @@ function arrayIntersection(
   let slots = 0;
 
   for (const type of intersectionMembers(members, lookup)) {
-    if (type === undefined || isString(type)) {
+    if (isString(type)) {
       return undefined;
     }
 
@@ -983,7 +1057,13 @@ function expressionType(
     }
 
     case "checked": {
-      return emit(expr.projection ?? expr.type);
+      const bounds = checkedArrayBounds(expr);
+
+      return emit(
+        bounds === undefined
+          ? (expr.projection ?? expr.type)
+          : arrayOrOther(arrayLimit(bounds.min, bounds.max))
+      );
     }
 
     case "untyped": {
