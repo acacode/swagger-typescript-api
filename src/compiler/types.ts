@@ -101,6 +101,14 @@ interface Untyped {
   object: TypeExpr;
 }
 
+export function checkedArrayBounds(member: TypeExpr) {
+  return !isString(member) &&
+    member.kind === "checked" &&
+    member.constraint.kind === "array"
+    ? member.constraint
+    : undefined;
+}
+
 // Only the TypeScript projection limits how many repeated items to spell out.
 export function tupleLength({ prefix, min, max }: ArrayTypeExpr) {
   const limit = Math.max(128, prefix.length);

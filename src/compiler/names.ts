@@ -14,7 +14,12 @@ import type {
   TypeImport,
   TypeExpr,
 } from "./types.ts";
-import { isEnumeration, references, typeKeys } from "./types.ts";
+import {
+  checkedArrayBounds,
+  isEnumeration,
+  references,
+  typeKeys,
+} from "./types.ts";
 
 const words = /[\p{ID_Continue}--_]+/gv;
 const startsWithNumber = /^\d/u;
@@ -291,14 +296,6 @@ export interface TypeEnvironment {
   models: TypeBinding[];
   identifiers: Record<Direction, Map<string, string>>;
   imports: (TypeImport & { local: string })[];
-}
-
-export function checkedArrayBounds(member: TypeExpr) {
-  return !isString(member) &&
-    member.kind === "checked" &&
-    member.constraint.kind === "array"
-    ? member.constraint
-    : undefined;
 }
 
 export function typeProjection(expr: TypeExpr): TypeExpr {

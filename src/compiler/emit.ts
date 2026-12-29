@@ -6,13 +6,7 @@ import type { Direction, JsonValue, NodeRef, Options } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
-import {
-  allocate,
-  checkedArrayBounds,
-  enumKey,
-  sortedEntries,
-  typeProjection,
-} from "./names.ts";
+import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import { typeProducts } from "./type-products.ts";
 import type {
   ArrayTypeExpr,
@@ -26,6 +20,7 @@ import {
   alternatives,
   annotation,
   anyObject,
+  checkedArrayBounds,
   childInt64,
   intersect,
   isEnumeration,
