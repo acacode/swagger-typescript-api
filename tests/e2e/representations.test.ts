@@ -4,7 +4,14 @@ import { assert, describe, expect, it, vi } from "vitest";
 
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import { compileConsumer, consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
+import {
+  contents,
+  doc,
+  fetchModes,
+  generateForMode,
+  pets,
+} from "../support.ts";
+import type { FetchMode } from "../support.ts";
 
 const text = { type: "string" };
 const number = { type: "integer" };
@@ -70,8 +77,12 @@ const client = `
   });
 `;
 
-async function exercise(source: ReturnType<typeof doc>, cases: string) {
-  const result = await pets({ source });
+async function exercise(
+  source: ReturnType<typeof doc>,
+  cases: string,
+  mode: FetchMode = "zod"
+) {
+  const result = await generateForMode(source, mode);
 
   const path = await compileConsumer(
     result,
@@ -85,7 +96,846 @@ async function exercise(source: ReturnType<typeof doc>, cases: string) {
   return sent;
 }
 
+describe.each(fetchModes)("Request representations (%s)", (mode) => {
+  it("selects the text or binary projection only after matching the requested media type", async () => {
+    const file = { type: "string", contentEncoding: "binary", maxLength: 3 };
+    const schema = ref("Data");
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: { schemas: { Data: file } },
+      paths: {
+        "/pick": send("pick", {
+          "application/*": { schema: { anyOf: [text, record] } },
+        }),
+        "/upload": send("upload", { "application/*": { schema } }, false),
+        "/text": send("text", { "text/*": { schema } }),
+        "/exact": send("exact", {
+          "*/*": { schema },
+          "application/octet-stream": { schema: number },
+        }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const body = new Blob([Uint8Array.of(0,255,1)], { type:"application/octet-stream" });
+      type Choice = api.PickInput<"application/json" | "application/xml">;
+      type Xml = Extract<Choice, {contentType:"application/xml"}>;
+      type XmlText = Assert<Equal<Xml["body"],string>>;
+      declare const stored: Choice;
+      const invalid = {contentType:"Application/Report+XML;v=1", body:{name:"x"}} as const;
+      if(false) {
+        items.pick(stored);
+        items.pick(/*TS2345*/invalid/*end*/);
+        items.text({/*TS2322*/body/*end*/:body});
+        items.text({contentType:"text/xml", /*TS2322*/body/*end*/:body});
+        items.exact({contentType:"application/sdp", body:"ok"});
+        items.pick({contentType:'application/json;CHARSET="UtF-8"',body:{name:"x"}});
+        items.upload({contentType:"application/octet-stream;charset=ascii",body});
+        items.pick({contentType:"application/json;charset=ascii",/*TS2322*/body/*end*/:"bad"});
+        items.exact({contentType:"application/octet-stream;charset=ascii",/*TS2322*/body/*end*/:7});
+        items.text({contentType:"text/plain;charset=latin1",/*TS2322*/body/*end*/:"bad"});
+        items.exact({contentType:"image/png", body});
+        items.exact({contentType:"application/report+xml", body:"ok"});
+        items.upload({contentType:"application/octet-stream", /*TS2322*/body/*end*/:"ok"});
+        items.upload({contentType:"application/json", /*TS2322*/body/*end*/:body});
+        items.exact({contentType:"application/octet-stream", /*TS2322*/body/*end*/:body});
+      }
+      await items.pick({contentType:"application/xml",body:"<x/>"});
+      await items.pick({contentType:"application/report+json",body:{name:"x"}});
+      await items.upload({contentType:"Application/Octet-Stream; v=1",body});
+      await items.upload({body});
+      await items.upload({contentType:"application/json",body:"ok"});
+      await items.upload({contentType:"application/xml",body:"ok"});
+      await items.upload();
+      await items.exact({contentType:"application/octet-stream",body:7});
+      ${
+        mode === "zod"
+          ? `
+      try {
+        await items.upload({contentType:"application/octet-stream",body:new Blob(["long"])});
+        throw new Error("Oversized binary body reached Fetch");
+      } catch (error) {
+        if (!(error instanceof TypeError && error.message === "Invalid request body")) throw error;
+      }`
+          : ""
+      }
+    `,
+      mode
+    );
+
+    const [xml, data, explicit, implicit, jsonBody, textBody, empty, exact] =
+      sent;
+
+    for (const upload of [explicit, implicit]) {
+      await expect(upload?.bytes()).resolves.toStrictEqual(
+        Uint8Array.of(0, 255, 1)
+      );
+    }
+
+    expect(empty?.body).toBeNull();
+
+    const texts = await Promise.all(
+      [xml, data, jsonBody, textBody, exact].map(
+        async (request) => await request?.text()
+      )
+    );
+
+    expect(texts).toStrictEqual(["<x/>", '{"name":"x"}', '"ok"', "ok", "7"]);
+  });
+
+  it("checks each body against its own content type in either union order", async () => {
+    const data = { schema: { type: "object", properties: { name: text } } };
+    const file = { schema: { type: "string", contentEncoding: "binary" } };
+
+    const source = document({
+      "/pick": send("pick", { [json]: data, "application/octet-stream": file }),
+      "/range": send("range", { [json]: data, "application/*": file }, false),
+      "/raw": send("raw", { [json]: {}, "application/*": {} }, false),
+      "/form": send("form", { [json]: {}, [form]: {} }, false),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const bytes = {contentType:"application/octet-stream",body:new Blob(["raw"])} as const;
+      const note = {contentType:"application/json",body:{name:"Sue"}} as const;
+      const fields = {contentType:"application/x-www-form-urlencoded",body:new URLSearchParams("name=Sue")} as const;
+      const call = {signal:new AbortController().signal};
+      declare const stored: api.PickInput;
+      declare const optional: api.FormInput | undefined;
+      declare const yes: boolean;
+      if (false) {
+        items.pick(stored);
+        items.pick(/*TS2345*/{}/*end*/);
+        items.range(yes ? {} : note);
+        items.range(yes ? note : undefined, call);
+        items.form(optional, call);
+        items.form();
+        items.form({}, undefined);
+        const args: Parameters<typeof items.form> = [fields, call];
+        items.form(...args);
+        const forward: (input?: api.FormInput, options?: typeof call) => Promise<api.FormResult> = items.form;
+        forward(optional);
+        type Media = "application/json" | "application/octet-stream";
+        type Callback<Input, Result> = (input?: Input, options?: api.CallOptions) => Promise<Result>;
+        const range: Callback<api.RangeInput<Media>, api.RangeResult> = items.range;
+        const raw: Callback<api.RawInput<Media>, api.RawResult> = items.raw;
+        const /*TS2322*/narrowRange/*end*/: typeof items.range = range;
+        const /*TS2322*/narrowRaw/*end*/: typeof items.raw = raw;
+        type Invalid = {contentType:"application/json",body:Blob};
+        const /*TS2322*/badRange/*end*/: Callback<Invalid, api.RangeResult> = items.range;
+        const /*TS2322*/badRaw/*end*/: Callback<Invalid, api.RawResult> = items.raw;
+        const /*TS2322*/badForm/*end*/: Callback<Invalid, api.FormResult> = items.form;
+        const invalidForm = yes ? note : {...fields, body:bytes.body};
+        const invalidJson = yes ? {...note, body:bytes.body} : fields;
+        items.form(/*TS2345*/invalidForm/*end*/);
+        items.form(/*TS2345*/invalidJson/*end*/);
+        items.pick({contentType:note.contentType,body:{name:"Sue",/*TS2353*/extra/*end*/:1}});
+        items.range({contentType:note.contentType,body:{name:"Sue",/*TS2345*/extra/*end*/:1}});
+      }
+      const upload = (binary: boolean) => binary ? bytes : note;
+      const reverse = (json: boolean) => json ? note : bytes;
+      const update = (encoded: boolean) => encoded ? fields : note;
+      await items.pick(upload(true));
+      await items.pick(reverse(true));
+      await items.range(upload(false));
+      await items.range(reverse(false));
+      await items.form(update(true));
+      await items.form(update(false));
+      await items.range(undefined, call);
+      await items.form(undefined, call);
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      "raw",
+      '{"name":"Sue"}',
+      '{"name":"Sue"}',
+      "raw",
+      "name=Sue",
+      '{"name":"Sue"}',
+      "",
+      "",
+    ]);
+  });
+
+  it("checks supplied form fields separately from same-name JSON members", async () => {
+    const filter = { type: "object", properties: { known: text } };
+    const style = { style: "deepObject" };
+
+    const content = {
+      [json]: {},
+      [form]: {
+        schema: {
+          type: "object",
+          required: ["filter"],
+          properties: { filter, optional: filter },
+        },
+        encoding: { filter: style, optional: style },
+      },
+    };
+
+    const source = document({
+      "/send": send("send", content),
+      "/numeric": send("numeric", {
+        [json]: {},
+        [form]: {
+          schema: {
+            type: "object",
+            required: ["0"],
+            properties: { "0": filter },
+          },
+          encoding: { "0": style },
+        },
+      }),
+      "/range": send("range", { ...content, "application/*": {} }),
+      "/optional": send("optional", { ...content, "application/*": {} }, false),
+      "/variants": send("variants", {
+        [`${form};v=1`]: content[form],
+        [`${form};v=2`]: {
+          ...content[form],
+          encoding: { filter: { style: "form", explode: false } },
+        },
+        "application/*": {},
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const contentType = "application/x-www-form-urlencoded";
+      const fields = {contentType,body:{filter:{other:"ok"}}} as const;
+      const nested = {known:"x",other:{bad:1}};
+      const invalid = {contentType,body:{filter:nested}} as const;
+      const note = {contentType:"application/json",body:{filter:nested}} as const;
+      const simple = {contentType:note.contentType,body:{filter:{known:"x"}}} as const;
+      const select = (form: boolean) => form ? fields : note;
+      const reverse = (form: boolean) => form ? simple : fields;
+      const charset = "application/x-www-form-urlencoded; charset=UTF-8";
+      declare const yes: boolean;
+      type Input = api.RangeInput<typeof contentType, {other:string}>;
+      const stored: Input = fields;
+      const forward: (input: Input) => Promise<api.RangeResult> = items.range;
+      interface Basic {filter:{x:string}}
+      interface Extended extends Basic {optional:{y:string}}
+      const formBody = (more:boolean): Basic | Extended =>
+        more ? {filter:{x:"hi"},optional:{y:"world"}} : {filter:{x:"hi"}};
+      if (false) {
+        const bad: Basic | (Basic & {optional: typeof nested}) =
+          yes ? {filter:{x:"hi"}} : {filter:{x:"hi"},optional:nested};
+        items.send(/*TS2345*/{contentType,body:bad}/*end*/);
+        const numeric = {contentType,body:{0:nested}} as const;
+        items.numeric(/*TS2345*/numeric/*end*/);
+        items.range(/*TS2345*/invalid/*end*/);
+        items.range(/*TS2345*/yes ? simple : invalid/*end*/);
+        items.send(/*TS2345*/yes ? invalid : simple/*end*/);
+        const extra = {contentType,body:{filter:{known:"x"},optional:nested}} as const;
+        items.range(/*TS2345*/extra/*end*/);
+        items.send(reverse(true));
+        items.range(select(true));
+        items.optional(yes ? fields : undefined);
+        items.variants(yes
+          ? {contentType:"application/x-www-form-urlencoded;v=1",body:{filter:{known:"a"}}} as const
+          : {contentType:"application/x-www-form-urlencoded;v=2",body:{filter:{other:"z"}}} as const);
+      }
+      await items.range({contentType:charset,body:{filter:{other:"ok"}}});
+      await forward(stored);
+      await items.range(reverse(false));
+      await items.send(select(true));
+      await items.optional(select(false));
+      await items.send({contentType,body:formBody(false)});
+      await items.range({contentType,body:formBody(true)});
+      await items.numeric({contentType,body:{0:{known:"abc"}}});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      "filter%5Bother%5D=ok",
+      "filter%5Bother%5D=ok",
+      "filter%5Bother%5D=ok",
+      "filter%5Bother%5D=ok",
+      '{"filter":{"known":"x","other":{"bad":1}}}',
+      "filter%5Bx%5D=hi",
+      "filter%5Bx%5D=hi&optional%5By%5D=world",
+      "0%5Bknown%5D=abc",
+    ]);
+  });
+
+  it("keeps encoded transports out of open JSON and URL form requests", async () => {
+    const source = doc({
+      openapi: "3.2.1",
+      components: { schemas: { Free: {} } },
+      paths: {
+        "/json": send("json", { [json]: {} }),
+        "/open": send("open", { [json]: { schema: {} } }, false),
+        "/vendor": send("vendor", {
+          "application/note+json": { schema: ref("Free") },
+        }),
+        "/pick": send("pick", { [json]: {}, "application/*": {} }),
+        "/range": send("range", { "application/*": { schema: {} } }),
+        "/version": send("version", {
+          "application/*": {},
+          "application/json;v=1": {},
+        }),
+        "/form": send("form", { [form]: {} }),
+        "/fields": send("fields", { [form]: { schema: {} } }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const contentType = "application/json";
+      const raw = new Blob(["{}"], {type:contentType});
+      const encoded = new URLSearchParams({v:"a b"});
+      const multipart = new FormData();
+      const stored = {body:raw};
+      interface Value { name: string }
+      const value: Value = {name:"ok"};
+      declare const dynamic: unknown;
+      if (false) {
+        items.json({/*TS2322*/body/*end*/:raw});
+        items.open(/*TS2345*/stored/*end*/);
+        items.vendor({/*TS2322*/body/*end*/:encoded});
+        items.json({/*TS2322*/body/*end*/:multipart});
+        items.json({/*TS2322*/body/*end*/:undefined});
+        items.json({/*TS2322*/body/*end*/:Symbol()});
+        items.json({/*TS2322*/body/*end*/:()=>1});
+        items.json({body:dynamic});
+        items.open({body:undefined});
+        items.pick({contentType,/*TS2322*/body/*end*/:raw});
+        items.version({contentType:"application/json;v=1",/*TS2322*/body/*end*/:raw});
+        items.version({contentType:"application/json;v=2",body:raw});
+        items.range({contentType:"application/json;charset=ascii",body:raw});
+        items.range({contentType,/*TS2740*/body/*end*/:encoded});
+        items.range({contentType,/*TS2740*/body/*end*/:multipart});
+        items.form({/*TS2322*/body/*end*/:raw});
+        items.form({/*TS2322*/body/*end*/:null});
+        items.fields({/*TS2322*/body/*end*/:multipart});
+        items.fields({/*TS2322*/body/*end*/:[]});
+      }
+      await items.json({body:value});
+      await items.open();
+      await items.open({body:null});
+      await items.vendor({body:{toJSON(){return [1,false]}}});
+      await items.pick({contentType:"application/note+json",body:raw});
+      await items.range({body:raw});
+      await items.range({contentType,body:{name:"ok"}});
+      await items.form({body:{q:"one"}});
+      await items.form({body:encoded});
+      await items.fields({body:value});
+      await items.fields({body:"x=1"});
+      await items.range({contentType:"application/x-www-form-urlencoded",body:encoded});
+    `,
+      mode
+    );
+
+    expect(sent[1]?.body).toBeNull();
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"name":"ok"}',
+      "",
+      "null",
+      "[1,false]",
+      "{}",
+      "{}",
+      '{"name":"ok"}',
+      "q=one",
+      "v=a+b",
+      "name=ok",
+      "x=1",
+      "v=a+b",
+    ]);
+  });
+
+  it("rejects transport objects that structurally match a declared body", async () => {
+    const named = ref("RecordItem");
+
+    const source = document({
+      "/describe": send("describe", {
+        [json]: {
+          schema: { ...record, properties: { type: text }, required: ["type"] },
+        },
+      }),
+      "/named": send("named", { [json]: { schema: named } }),
+      "/patch": send("patch", {
+        [json]: { schema: { type: "object", properties: { name: text } } },
+      }),
+      "/form": send("form", {
+        [form]: { schema: { type: "object", properties: { name: text } } },
+      }),
+      "/save": send("save", {
+        [json]: {
+          schema: {
+            type: "object",
+            properties: { id: number },
+            required: ["id"],
+          },
+        },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const file = new File(["hello"],"doc.txt");
+      declare const possible: Blob | {type:string};
+      declare const stored: api.NamedInput;
+      function save<T extends {id:number}>(body:T) { return items.save({body}) }
+      if(false) {
+        items.describe({/*TS2322*/body/*end*/:new Blob()});
+        items.describe({/*TS2322*/body/*end*/:possible});
+        items.named({/*TS2322*/body/*end*/:file});
+        items.patch({/*TS2322*/body/*end*/:new Blob()});
+        items.form({/*TS2322*/body/*end*/:new Blob()});
+        items.form({/*TS2322*/body/*end*/:()=>1});
+        items.describe({body:{/*TS2322*/type/*end*/:7}});
+        items.named({body:{name:"ok",/*TS2353*/extra/*end*/:false}});
+        items.named(stored);
+      }
+      await items.describe({body:{type:"text/plain"}});
+      await items.named({body:{name:"ok"}});
+      await items.patch({body:{}});
+      await items.form({body:{name:"ok"}});
+      await save({id:1});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"type":"text/plain"}',
+      '{"name":"ok"}',
+      "{}",
+      "name=ok",
+      '{"id":1}',
+    ]);
+  });
+
+  it("accepts raw wildcard and URL form inputs through a reference to an open schema", async () => {
+    const media = { schema: ref("Free") };
+
+    const source = doc({
+      openapi: "3.2.1",
+      components: { schemas: { Free: {} } },
+      paths: {
+        "/upload": send("upload", { "application/*": media }),
+        "/form": send("form", { [form]: media }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const body = new Blob(["{}"], {type:"application/json"});
+      await items.upload({body});
+      await items.form({body:new URLSearchParams({q:"a b"})});
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe("{}");
+    await expect(sent[1]?.text()).resolves.toBe("q=a+b");
+  });
+
+  it("uses raw bodies only when the selected request has no validator", async () => {
+    const limited = { schema: ref("Limited") };
+
+    const source = doc({
+      openapi: "3.2.1",
+      components: { schemas: { Limited: { maxLength: 3 } } },
+      paths: {
+        "/upload": send("upload", { "application/*": limited, "*/*": {} }),
+        "/form": send("form", { [form]: limited }),
+        "/list": send("list", { [form]: { schema: list } }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const raw = new Blob(["{}"], {type:"application/json"});
+      const encoded = new URLSearchParams({v:"a b"});
+      if(false) {
+        items.list({/*TS2322*/body/*end*/:[1,2]});
+        ${
+          mode === "zod"
+            ? `
+        items.upload({contentType:"application/json",/*TS2322*/body/*end*/:raw});
+        items.upload({contentType:"application/x-www-form-urlencoded",/*TS2322*/body/*end*/:encoded});
+        items.form({/*TS2322*/body/*end*/:encoded});
+        `
+            : `
+        items.upload({contentType:"application/json",body:raw});
+        items.upload({contentType:"application/x-www-form-urlencoded",body:encoded});
+        items.form({body:encoded});
+        `
+        }
+      }
+      await items.upload({contentType:"text/json",body:raw});
+      await items.form({body:"v=1"});
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe("{}");
+    await expect(sent[1]?.text()).resolves.toBe("v=1");
+  });
+
+  it("distinguishes raw, URL-encoded and styled multipart fields", async () => {
+    const multipart = "multipart/form-data";
+
+    const schema = {
+      type: "object",
+      required: ["field"],
+      properties: {
+        field: { type: "object", properties: { x: { anyOf: [text, record] } } },
+      },
+    };
+
+    const packed = {
+      schema,
+      encoding: { field: { style: "form", explode: false } },
+    };
+
+    const source = document({
+      "/raw": send("raw", { "*/*": {} }),
+      "/upload": send("upload", { [multipart]: packed }),
+      "/form": send("form", { [form]: packed }),
+      "/encoded": send("encoded", {
+        [form]: {
+          schema: { ...schema, properties: { field: {} } },
+          encoding: { field: { contentType: json } },
+        },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const mime = "multipart/form-data";
+      const url = "application/x-www-form-urlencoded";
+      const field = {x:{name:"ok"}};
+      if (false) {
+        items.raw({contentType:"application/json;charset=ascii",body:new Blob()});
+        items.raw({contentType:mime,/*TS2322*/body/*end*/:"bad"});
+        items.raw({contentType:url,/*TS2322*/body/*end*/:null});
+        items.raw({contentType:url,/*TS2322*/body/*end*/:[1]});
+        items.upload({body:{/*TS2322*/field/*end*/:field}});
+        items.encoded({body:{/*TS2322*/field/*end*/:[]}});
+      }
+      await items.raw({contentType:mime,body:new Blob(["raw"])});
+      await items.raw({contentType:url,body:{key:["a","b"]}});
+      await items.upload({body:{field:{x:"ok"}}});
+      await items.form({body:{field}});
+      await items.encoded({body:{field:[null]}});
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe("raw");
+    await expect(sent[1]?.text()).resolves.toBe("key=a&key=b");
+    const parts = await sent[2]?.formData();
+
+    expect(parts?.get("field")).toBe("x,ok");
+    await expect(sent[3]?.text()).resolves.toBe(
+      "field=x,%7B%22name%22%3A%22ok%22%7D"
+    );
+    await expect(sent[4]?.text()).resolves.toBe("field=null");
+  });
+
+  it.each(["3.1.2", "3.2.1"])(
+    "checks explicit text fields and repeated items in %s",
+    async (openapi) => {
+      const value = { anyOf: [text, record] };
+
+      const schema = {
+        type: "object",
+        required: ["field", "rows"],
+        properties: {
+          field: value,
+          rows: { type: "array", items: value },
+          note: nullable,
+        },
+      };
+
+      const encoded = { contentType: plain };
+
+      const media = {
+        schema,
+        encoding: { field: encoded, rows: encoded, note: encoded },
+      };
+
+      const source = doc({
+        openapi,
+        paths: {
+          "/submit": send("submit", { [form]: media }),
+          "/json": send("json", {
+            [form]: { schema, encoding: { field: { contentType: json } } },
+          }),
+        },
+      });
+
+      const sent = await exercise(
+        source,
+        `
+      const entry = {name:"x"};
+      if (false) {
+        items.submit({body:{/*TS2322*/field/*end*/:entry,rows:["ok"]}});
+        items.submit({body:{field:"ok",rows:[/*TS2322*/entry/*end*/]}});
+        items.submit({body:{field:"ok",/*TS2322*/rows/*end*/:[]}});
+      }
+      await items.submit({body:{field:"ok",rows:["a","b"],note:null}});
+      await items.json({body:{field:entry,rows:["a"]}});
+    `,
+        mode
+      );
+
+      await expect(sent[0]?.text()).resolves.toBe("field=ok&rows=a&rows=b");
+      await expect(sent[1]?.text()).resolves.toBe(
+        "field=%7B%22name%22%3A%22x%22%7D&rows=a"
+      );
+    }
+  );
+
+  it("requires one same-name pair from each exploded row and checks supplied form keys", async () => {
+    const open = { type: "object", properties: { known: text } };
+
+    const schema = {
+      type: "object",
+      required: ["filter"],
+      properties: {
+        filter: open,
+        optional: open,
+        allowed: { type: "array", items: open },
+        closed: { type: "array", items: closedObject(open.properties) },
+        field: { anyOf: [record, text] },
+        records: { type: "array", items: record },
+        rows: { type: "array", items: { type: "array", items: text } },
+        named: { type: "array", items: { type: "object" } },
+      },
+    };
+
+    const expanded = { style: "form", explode: true };
+
+    const encoding = {
+      filter: { style: "deepObject" },
+      optional: { style: "deepObject" },
+      allowed: expanded,
+      closed: expanded,
+      field: { contentType: plain },
+      records: expanded,
+      rows: { style: "form" },
+      named: expanded,
+    };
+
+    const content = { [form]: { schema, encoding } };
+
+    const source = document({
+      "/whole": read("whole", { in: "querystring", content }),
+      "/submit": send("submit", content),
+      "/primary": send("primary", {
+        [form]: {
+          schema: {
+            ...schema,
+            properties: { filter: { ...open, required: ["known"] } },
+          },
+          encoding: { filter: encoding.filter },
+        },
+      }),
+      "/compact": send("compact", {
+        [form]: {
+          schema,
+          encoding: { records: { ...expanded, explode: false } },
+        },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const filter = {other:"ok"};
+      const record = {name:"x"};
+      const extra = {named:"a", other:"b"};
+      const nested = {known:"x", other:{a:1}};
+      const closed = [{closed:"x"}];
+      type Rows = NonNullable<api.SubmitInput["body"]["records"]>;
+      type Wrong = Assert<Equal<{name:string; records:string} extends Rows[number] ? true : false,false>>;
+      if (false) {
+        items.whole({query:{filter,optional:{}}});
+        items.whole({query:{filter,optional:filter}});
+        items.whole({query:{filter,/*TS2322*/optional/*end*/:nested}});
+        items.whole({query:{/*TS2322*/filter/*end*/:{}}});
+        items.whole({query:{/*TS2322*/filter/*end*/:nested}});
+        items.submit({body:{/*TS2322*/filter/*end*/:{other:undefined}}});
+        items.whole({query:{filter,/*TS2322*/field/*end*/:record}});
+        items.submit({body:{filter,records:[/*TS2322*/record/*end*/]}});
+        items.whole({query:{filter,rows:[[/*TS2322*/"a"/*end*/,/*TS2322*/"b"/*end*/]]}});
+        items.submit({body:{filter,named:[/*TS2322*/extra/*end*/]}});
+        items.submit({body:{filter,closed:[/*TS2322*/{closed:"x"}/*end*/]}});
+        items.submit({body:{filter,/*TS2322*/closed/*end*/}});
+      }
+      await items.whole({query:{filter,field:"hi"}});
+      await items.submit({body:{filter,rows:[["a"]],named:[{named:"v"}]}});
+      await items.submit({body:{filter:{known:"x"},records:[]}});
+      await items.compact({body:{filter,records:[record]}});
+      const allowed = [{allowed:"x"}];
+      await items.submit({body:{filter,allowed}});
+      for (const other of [undefined, "more"]) {
+        const primary = {known:"x", other};
+        if (false) {
+          items.submit({body:{/*TS2322*/filter/*end*/:{other}}});
+        }
+        await items.primary({body:{filter:primary}});
+        await items.submit({body:{filter:primary}});
+      }
+    `,
+      mode
+    );
+
+    expect(new URL(sent[0]?.url ?? "").search).toBe(
+      "?filter%5Bother%5D=ok&field=hi"
+    );
+    await expect(sent[1]?.text()).resolves.toBe(
+      "filter%5Bother%5D=ok&rows=a&named=v"
+    );
+    await expect(sent[2]?.text()).resolves.toBe("filter%5Bknown%5D=x");
+    await expect(sent[3]?.text()).resolves.toBe(
+      "filter=%7B%22other%22%3A%22ok%22%7D&records=name,x"
+    );
+    const base = "filter%5Bknown%5D=x";
+    const more = `${base}&filter%5Bother%5D=more`;
+    await expect(
+      Promise.all(sent.slice(4).map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      "filter%5Bother%5D=ok&allowed=x",
+      base,
+      base,
+      more,
+      more,
+    ]);
+  });
+
+  it("excludes null only at the expansion boundary of unconstrained members", async () => {
+    const values = { type: "array", items: {} };
+
+    const source = document({
+      "/required": read("required", { schema: values }),
+      "/optional": read("optional", { schema: values, required: false }),
+      "/dictionary": read("dictionary", {
+        schema: { type: "object", additionalProperties: {} },
+      }),
+      "/form": send("form", {
+        [form]: {
+          schema: { type: "object", properties: { values, field: {} } },
+        },
+      }),
+      "/encoded": send("encoded", {
+        [form]: {
+          schema: {
+            type: "object",
+            properties: { field: {} },
+            required: ["field"],
+          },
+          encoding: { field: { contentType: json } },
+        },
+      }),
+      "/json": read("json", { content: { [json]: { schema: values } } }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      interface User { name: string }
+      const user: User = {name:"sue"};
+      const omitted = {toJSON:()=>undefined};
+      if (false) {
+        items.required({query:{q:[/*TS2322*/null/*end*/]}});
+        items.required({query:{q:[/*TS2322*/new Blob()/*end*/]}});
+        items.required({query:{q:[/*TS2322*/() => true/*end*/]}});
+        items.required({query:{q:[/*TS2322*/omitted/*end*/]}});
+        items.optional({query:{q:[/*TS2322*/null/*end*/]}});
+        items.dictionary({query:{/*TS2322*/q/*end*/:{v:null}}});
+        items.form({body:{values:[/*TS2322*/null/*end*/]}});
+        items.form({body:{/*TS2322*/field/*end*/:[null]}});
+        items.form({body:{field:{key:null}}});
+      }
+      await items.required({query:{q:[{v:null},"ok"]}});
+      await items.optional({query:{q:[]}});
+      await items.dictionary({query:{q:{v:1}}});
+      await items.form({body:{values:[1,"ok"]}});
+      await items.json({query:{q:[null]}});
+      await items.required({query:{q:[user]}});
+      await items.dictionary({query:{q:{k:user}}});
+      await items.form({body:{values:[user],field:[user]}});
+      await items.encoded({body:{field:[user]}});
+      await items.required({query:{q:[{toJSON:()=>user}]}});
+    `,
+      mode
+    );
+
+    const encoded = "%7B%22name%22%3A%22sue%22%7D";
+    expect(sent.map((request) => new URL(request.url).search)).toStrictEqual([
+      "?q=%7B%22v%22%3Anull%7D&q=ok",
+      "",
+      "?v=1",
+      "",
+      "?q=%5Bnull%5D",
+      `?q=${encoded}`,
+      `?k=${encoded}`,
+      "",
+      "",
+      `?q=${encoded}`,
+    ]);
+    await expect(sent[3]?.text()).resolves.toBe("values=1&values=ok");
+    await expect(sent[7]?.text()).resolves.toBe(
+      `values=${encoded}&field=${encoded}`
+    );
+    await expect(sent[8]?.text()).resolves.toBe(`field=${encoded}`);
+  });
+});
+
 describe("Fetch representation types", () => {
+  it("emits a single Blob for implicit binary uploads", async () => {
+    const source = document({
+      "/upload": send("upload", {
+        "*/*": { schema: { type: "string", contentEncoding: "binary" } },
+      }),
+    });
+
+    const result = await generateForMode(source, "default");
+    expect(contents(result, "contracts.ts")).toContain("body: Blob;");
+  });
+
+  it("keeps wildcard standalone bodies independent of Fetch charset and codec limits", async () => {
+    const source = document({
+      "/pick": send("pick", { "application/*": { schema: record } }),
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const contentType = "application/xml;charset=ascii";
+      const request: api.PickInput<typeof contentType> = {contentType,body:{name:"x"}};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("ignores annotations on excluded alternatives in text and query inputs", async () => {
     const schema = {
       type: ["string", "object", "null"],

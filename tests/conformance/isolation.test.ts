@@ -149,6 +149,15 @@ const cases = [
 
 const expectedTypes = { Raw: "Blob", Text: "string", List: "array" };
 
+function missingFieldCode(target: Target, context: Context, guarded: boolean) {
+  const composed =
+    target === "Choice"
+      ? !guarded
+      : guarded || (context === "dependentSchemas" && target !== "Raw");
+
+  return composed ? 2322 : 2741;
+}
+
 function consumer(order: readonly Target[], context: Context) {
   const calls = [];
   const values = { Raw: "new Blob()", Text: '"hi"', List: "[1, 2]" };
@@ -158,7 +167,9 @@ function consumer(order: readonly Target[], context: Context) {
 
   for (const [index, target] of order.entries()) {
     const method = `wire.op${index}`;
-    calls.push(call(method, "{body: {}}", [2741, "body"]));
+    const missing = missingFieldCode(target, context, guarded);
+
+    calls.push(call(method, "{body: {}}", [missing, "body"]));
 
     for (const [kind, value] of Object.entries(values)) {
       const valid = target === "Choice" ? kind !== "List" : target === kind;

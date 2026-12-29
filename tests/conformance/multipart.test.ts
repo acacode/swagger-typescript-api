@@ -172,12 +172,28 @@ function operation(
   };
 }
 
-function consumer(inputs: ReturnType<typeof samples>) {
+function nonEmptyPart(
+  { sample, content, style }: (typeof rules)[number],
+  legacy: boolean
+) {
+  if (sample === "EmptyArray") {
+    return '["ok"]';
+  }
+
+  if (sample === "EmptyObject" && !legacy && style !== "Absent") {
+    return '{x: "ok"}';
+  }
+
+  return sample === "NullValue" && content !== "Json" ? '"ok"' : undefined;
+}
+
+function consumer(inputs: ReturnType<typeof samples>, legacy: boolean) {
   const calls = [
     `const changed = { ...${JSON.stringify(other)}, toJSON: () => ({}) };`,
   ];
 
-  for (const [index, { sample, content }] of rules.entries()) {
+  for (const [index, row] of rules.entries()) {
+    const { sample } = row;
     const method = `wire.op${index}`;
 
     if (sample === "Missing" || sample === "Optional") {
@@ -191,29 +207,25 @@ function consumer(inputs: ReturnType<typeof samples>) {
       continue;
     }
 
-    // Blob.type, toJSON and the contents of an open dictionary are dynamic.
+    // Blob.type and toJSON are only known at run time.
     const value =
       sample === "ChangedItem"
         ? `[${JSON.stringify(pair)}, changed]`
         : partLiteral(inputs[sample][1]);
 
-    const missing =
-      sample === "EmptyArray" || (sample === "NullValue" && content !== "Json");
-
+    const replacement = nonEmptyPart(row, legacy);
     const args = (part: string) => `{body: {"${field}": ${part}}}`;
 
     calls.push(
       call(
         method,
         args(value),
-        missing ? [2322, JSON.stringify(field)] : undefined
+        replacement === undefined ? undefined : [2322, JSON.stringify(field)]
       )
     );
 
-    if (missing) {
-      calls.push(
-        call(method, args(sample === "EmptyArray" ? '["ok"]' : '"ok"'))
-      );
+    if (replacement !== undefined) {
+      calls.push(call(method, args(replacement)));
     }
 
     if (sample === "Binaries" || sample === "Binary") {
@@ -368,7 +380,7 @@ describe("Multipart Encoding Objects", () => {
         const send = await transport(
           version,
           rules.map((row) => operation(row, inputs[row.sample][0])),
-          consumer(inputs)
+          consumer(inputs, dialect === "Oas30")
         );
 
         for (const [index, row] of rules.entries()) {

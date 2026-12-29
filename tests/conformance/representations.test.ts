@@ -199,8 +199,8 @@ describe.each(schemaVersions)("JSON multipart parts in %s", (openapi) => {
         return [
           call(method, `{body:{meta:{flag:false}, x:${x}}}`),
           call(method, "{body:{meta:{flag:true}, x:{id:2}}}"),
-          call(method, `{body:{x:${x}}}`, [2741, "body"]),
-          call(method, "{body:{meta:{flag:true}}}", [2741, "body"]),
+          call(method, `{body:{x:${x}}}`, [2322, "body"]),
+          call(method, "{body:{meta:{flag:true}}}", [2322, "body"]),
         ];
       });
 
