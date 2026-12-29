@@ -241,7 +241,7 @@ function objectAlternative(member: TypeExpr, lookup: Lookup) {
 type Constraints = Pick<
   Extract<TypeExpr, { kind: "untyped" }>,
   "array" | "object"
->;
+> & { scalar?: TypeExpr };
 
 function isScalarArm(type: TypeExpr) {
   if (isString(type)) {
@@ -281,12 +281,50 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
   return intersect(parts);
 }
 
+type ItemKind = "string" | "number" | "boolean";
+
+function firstItemKind(arm: TypeExpr, lookup: Lookup): ItemKind | undefined {
+  const target = !isString(arm) && arm.kind === "ref" ? lookup(arm.id) : arm;
+
+  const array =
+    target === undefined ? "unknown" : projectedIntersection(target);
+
+  if (isString(array) || array.kind !== "array") {
+    return undefined;
+  }
+
+  const first = typeProjection(array.prefix[0] ?? array.item);
+
+  if (first === "number" || first === "integer" || first === "int64") {
+    return "number";
+  }
+
+  return first === "string" || first === "boolean" ? first : undefined;
+}
+
+function requiredFirstItemKind(member: TypeExpr, lookup: Lookup) {
+  const choices =
+    !isString(member) && member.kind === "union"
+      ? member.members.map(typeProjection)
+      : [member];
+
+  const tuple = choices.find(isContainer);
+
+  return tuple?.kind === "array" &&
+    tuple.min > 0 &&
+    choices.every((choice) => choice === tuple || isScalarArm(choice))
+    ? firstItemKind(tuple, lookup)
+    : undefined;
+}
+
 function choiceConstraints(
   branches: TypeExpr[],
-  lookup: Lookup
+  lookup: Lookup,
+  first: ItemKind | undefined
 ): Constraints | undefined {
   const array: TypeExpr[] = [];
   const object: TypeExpr[] = [];
+  const scalar: TypeExpr[] = [];
   const arms = { array, object };
   let implicit = false;
 
@@ -310,17 +348,36 @@ function choiceConstraints(
 
     if (isContainer(explicit)) {
       arms[explicit.kind].push(arm);
-    } else if (!isScalarArm(explicit)) {
+    } else if (isScalarArm(explicit)) {
+      scalar.push(arm);
+    } else {
       return undefined;
     }
   }
 
-  return implicit ? { array: union(array), object: union(object) } : undefined;
+  if (first === undefined || !array.length) {
+    return implicit
+      ? { array: union(array), object: union(object) }
+      : undefined;
+  }
+
+  const matching = array.filter((arm) => {
+    const kind = firstItemKind(arm, lookup);
+
+    return kind === undefined || first === kind;
+  });
+
+  return {
+    array: union(matching),
+    object: union(object),
+    scalar: implicit ? "unknown" : union(scalar),
+  };
 }
 
 function constraintArms(
   member: TypeExpr,
-  lookup: Lookup
+  lookup: Lookup,
+  first: ItemKind | undefined
 ): Constraints | undefined {
   if (isString(member)) {
     return undefined;
@@ -343,7 +400,7 @@ function constraintArms(
   }
 
   return member.kind === "anyOf" || member.kind === "oneOf"
-    ? choiceConstraints(member.members, lookup)
+    ? choiceConstraints(member.members, lookup, first)
     : undefined;
 }
 
@@ -419,8 +476,15 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   const rest: TypeExpr[] = [];
   const groups: Constraints[] = [];
 
+  const first =
+    members.length === 2
+      ? members
+          .map((member) => requiredFirstItemKind(member, lookup))
+          .find(Boolean)
+      : undefined;
+
   for (const member of members) {
-    const group = constraintArms(member, lookup);
+    const group = constraintArms(member, lookup, first);
 
     if (group) {
       groups.push(group);
@@ -436,6 +500,7 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   const constraints = {
     array: intersect(groups.map((group) => group.array)),
     object: intersect(groups.map((group) => group.object)),
+    scalar: intersect(groups.map((group) => group.scalar ?? "unknown")),
   };
 
   // Intersect only matching JSON types. TypeScript keeps spurious intersections
@@ -460,7 +525,7 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
 
     const projected = choices.map((choice) => {
       if (!isContainer(choice)) {
-        return choice;
+        return intersect([choice, constraints.scalar]);
       }
 
       const constraint = constraints[choice.kind];
