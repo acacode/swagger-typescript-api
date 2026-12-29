@@ -1407,19 +1407,21 @@ export function conditionalSchema(
 
     const consequent = parseValue(then, value, context);
 
-    if (isContainer(value) && projectionProbe(value)?.mode === "plan") {
-      const conditionResult = projectionGroup(
-        value,
-        [value, match.data],
-        "anyOf"
-      );
-
-      return projectionGroup(value, [conditionResult, consequent], "allOf");
-    }
-
     const projections = [match.data, consequent];
 
-    return mergeEvaluations(mergeData(value, projections), projections);
+    if (projectionProbe(value)?.mode === "plan") {
+      return mergeEvaluations(
+        projectedFields(consequent) ?? consequent,
+        projections
+      );
+    }
+
+    const data = mergeData(
+      value,
+      isInt64Probe(value) ? projections : [consequent]
+    );
+
+    return mergeEvaluations(data, projections);
   });
 }
 

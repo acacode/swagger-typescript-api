@@ -7,6 +7,7 @@ import {
   schemaLayers,
 } from "../dialects/positions.ts";
 import {
+  conditionalBranches,
   constantMatch,
   evaluateSchema,
   kindAnalysis,
@@ -176,7 +177,14 @@ export interface Composition {
   literals: boolean;
   integerLiterals: boolean;
   int64: boolean;
-  integerChoice: { types: string[]; canEmitBigInt: boolean } | undefined;
+  integerChoice:
+    | {
+        types: string[] | undefined;
+        canEmitBigInt: boolean;
+        conditional: boolean;
+      }
+    | undefined;
+  selectedInteger: string[] | undefined;
   sharedInt64Root?: string;
   projectKeys: boolean;
   container: "array" | "object" | "mixed" | undefined;
@@ -594,10 +602,10 @@ function* childGroups(
   yield [remainingItems, items];
 }
 
-function* predicateGroups(graph: Graph, layers: Layer[]) {
+function declaredPositions(graph: Graph, layers: Layer[], minimum = 0) {
   const properties = new Map<string, NodeRef[]>();
   const contains: NodeRef[] = [];
-  let length = 0;
+  let length = minimum;
 
   for (const { node, schema } of layers) {
     for (const name of Object.keys(fields(graph.child(node, "properties")))) {
@@ -615,6 +623,12 @@ function* predicateGroups(graph: Graph, layers: Layer[]) {
   }
 
   const prefix = Array.from({ length }, (): NodeRef[] => []);
+
+  return { properties, prefix, contains };
+}
+
+function* predicateGroups(graph: Graph, layers: Layer[]) {
+  const { properties, prefix, contains } = declaredPositions(graph, layers);
 
   for (const [position, group] of childGroups(
     graph,
@@ -891,17 +905,28 @@ function branchContext(graph: Graph, layers: Layer[]) {
   return exact && layers.length > 1 ? "container" : "local";
 }
 
+// The integer declarations refine number siblings, regardless of allOf order.
+function numericTypes(layers: Layer[]) {
+  const declarations = layers.map(({ schema }) => typesOf(schema));
+  const integers = declarations.filter((types) => types.includes("integer"));
+
+  const [first, ...others] = integers.length
+    ? integers
+    : declarations.filter((types) => types.includes("number"));
+
+  return first?.filter((type) => others.every((types) => types.includes(type)));
+}
+
 function integerChoice(
   graph: Graph,
-  layers: Layer[]
+  layers: Layer[],
+  conditional: NodeRef[]
 ): Composition["integerChoice"] {
-  const [first, ...others] = layers.flatMap(({ schema }) => {
-    const types = typesOf(schema);
+  const types = numericTypes(layers);
 
-    return types.includes("integer") ? [types] : [];
-  });
-
-  if (!first) {
+  // An untyped container also accepts scalars, but has no numeric
+  // declaration to distribute into the selected alternatives.
+  if (!types && !layers.some(({ schema }) => hasUntypedContainer(schema))) {
     return undefined;
   }
 
@@ -909,26 +934,33 @@ function integerChoice(
     hasChoice(schema) ? [node] : []
   );
 
+  roots.push(...conditional);
+
   if (!roots.length) {
     return undefined;
   }
 
-  const hasFormat = (include?: Predicate<NodeRef>) =>
-    schemaLayers(graph, roots, "alternatives", constraintTarget, include).some(
-      ({ schema }) => schema["format"] === "int64"
-    );
+  const alternatives = (include?: Predicate<NodeRef>) =>
+    schemaLayers(graph, roots, "alternatives", constraintTarget, include);
 
-  const canEmitBigInt = hasFormat(kindAnalysis(graph, "integer").evaluate);
+  const compatible = alternatives(kindAnalysis(graph, "integer").evaluate);
+  const hasFormat = ({ schema }: Layer) => schema["format"] === "int64";
+  const integer = types?.includes("integer") === true;
 
-  if (!canEmitBigInt && !hasFormat()) {
+  const canEmitBigInt = integer
+    ? compatible.some(hasFormat)
+    : int64Type(compatible);
+
+  if (!canEmitBigInt && (!integer || !alternatives().some(hasFormat))) {
     return undefined;
   }
 
   return {
-    types: first.filter((type) =>
-      others.every((types) => types.includes(type))
-    ),
+    types,
     canEmitBigInt,
+    conditional:
+      conditional.length > 0 ||
+      layers.some(({ schema }) => schema["if"] !== undefined),
   };
 }
 
@@ -1080,14 +1112,120 @@ function branchRequirements(
     : { object, branches, alternatives, active };
 }
 
+function conditionalChildren(
+  graph: Graph,
+  layers: Layer[],
+  inherited: NodeRef[],
+  minimum: number
+) {
+  const selected = new Map<Position, NodeRef[]>();
+  const roots = [...inherited];
+  const conditions = new Map<string, boolean | null>();
+  const guards = new Map<NodeRef, NodeRef>();
+
+  for (const { node, schema } of layers) {
+    for (const child of conditionalBranches(graph, node, schema, conditions)) {
+      roots.push(child);
+
+      if (isRecord(schema["if"]) && child.id === graph.child(node, "then").id) {
+        guards.set(child, graph.child(node, "if"));
+      }
+    }
+  }
+
+  if (
+    !roots.length ||
+    !schemaLayers(
+      graph,
+      [...roots, ...guards.values()],
+      "validation",
+      constraintTarget
+    ).some(({ schema }) => schema["format"] === "int64")
+  ) {
+    return { selected, prefixLength: minimum };
+  }
+
+  function positions(nodes: NodeRef[], length = 0) {
+    const branches = [
+      ...schemaLayers(graph, nodes, "declarations", constraintTarget),
+    ];
+
+    const { properties, prefix } = declaredPositions(graph, branches, length);
+    const items = groupItems(graph, branches, prefix);
+
+    return { properties, prefix, items };
+  }
+
+  const { properties, prefix, items } = positions(roots, minimum);
+
+  const projects = (child: NodeRef) =>
+    schemaLayers(graph, child, "declarations", constraintTarget).some(
+      ({ schema }) =>
+        schema["type"] !== undefined ||
+        schema["format"] === "int64" ||
+        hasUntypedContainer(schema) ||
+        hasProjectableLiteral(schema)
+    );
+
+  function includeGuard(arm: NodeRef, test: NodeRef) {
+    const matching = positions([arm]);
+    const predicates = positions([test]);
+
+    for (const name of matching.properties.keys()) {
+      properties.get(name)?.push(...(predicates.properties.get(name) ?? []));
+    }
+
+    if (!predicates.prefix.length && !predicates.items.length) {
+      return;
+    }
+
+    const tail = matching.items.some(projects);
+
+    if (tail) {
+      while (prefix.length < predicates.prefix.length) {
+        prefix.push([...items]);
+      }
+    }
+
+    for (const [index, group] of prefix.entries()) {
+      const source = predicates.prefix[index] ?? predicates.items;
+
+      if (source.length && (matching.prefix[index]?.some(projects) ?? tail)) {
+        group.push(...source);
+      }
+    }
+
+    if (tail) {
+      items.push(...predicates.items);
+    }
+  }
+
+  for (const [arm, test] of guards) {
+    includeGuard(arm, test);
+  }
+
+  for (const [name, group] of properties) {
+    selected.set(name, group);
+  }
+
+  selected.set(remainingItems, items);
+
+  for (const [index, group] of prefix.entries()) {
+    selected.set(index, group);
+  }
+
+  return { selected, prefixLength: prefix.length };
+}
+
 function collect(
   graph: Graph,
   layers: Layer[],
   direction: Direction,
-  roots: NodeRef[]
+  roots: NodeRef[],
+  conditional: NodeRef[]
 ) {
   const properties = new Map<string, NodeRef[]>();
-  let prefixLength = 0;
+  let length = 0;
   const required = new Set<string>();
   const excluded = new Set<string>();
   const shared = new Set<string>();
@@ -1120,7 +1258,7 @@ function collect(
       }
     }
 
-    prefixLength = Math.max(prefixLength, arrayPrefix(graph, part).count);
+    length = Math.max(length, arrayPrefix(graph, part).count);
   }
 
   const conditions = sharedConditions(layers);
@@ -1154,12 +1292,22 @@ function collect(
 
   const int64 = int64Type(layers);
 
+  const { selected, prefixLength } = conditionalChildren(
+    graph,
+    layers,
+    conditional,
+    length
+  );
+
   return {
     deferred: branchContext(graph, layers),
+    selected,
     rules: {
       sharedTargets: sharedTargets(graph, layers),
       int64,
-      integerChoice: int64 ? undefined : integerChoice(graph, layers),
+      integerChoice: int64
+        ? undefined
+        : integerChoice(graph, layers, conditional),
       projectKeys: projectKeys || directional !== null,
       container: containerScope(graph, layers, roots),
       declared,
@@ -1218,22 +1366,60 @@ export function sharedScope(
     return layers;
   }
 
-  function scopeKey(nodes: NodeRef[], layers: Map<string, Layer>) {
+  function scopeKey(
+    nodes: NodeRef[],
+    layers: Map<string, Layer>,
+    conditional: NodeRef[]
+  ) {
     const ids = graph.dialect.jsonSchema2020
       ? layers.keys()
       : new Set(nodes.map((node) => constraintTarget(graph, node).id));
 
-    return JSON.stringify([...ids].toSorted());
+    const shared = [...ids].toSorted();
+
+    return JSON.stringify(
+      conditional.length
+        ? [shared, ...conditional.map((node) => node.id).toSorted()]
+        : shared
+    );
   }
 
-  function project(nodes: NodeRef[], depth = 0, at?: Position): Composition {
+  function retain(
+    result: Composition,
+    deferred: ReturnType<typeof collect>["deferred"]
+  ) {
+    const integer = result.int64 || result.integerChoice !== undefined;
+
+    if (integer) {
+      numeric.add(result);
+    }
+
+    if (deferred !== "local" || result.literals) {
+      contextual = true;
+      dynamic ||= deferred === "dictionary";
+      needed.add(result);
+    } else if (
+      integer ||
+      result.projectKeys ||
+      result.container !== undefined
+    ) {
+      needed.add(result);
+    }
+  }
+
+  function project(
+    nodes: NodeRef[],
+    conditional: NodeRef[],
+    depth = 0,
+    at?: Position
+  ): Composition {
     if (nodes[0]) {
       checkSchemaDepth(nodes[0], depth);
     }
 
     const layers = sharedLayers(nodes);
     const forcedBranches = includeRequiredBranches(graph, layers);
-    const key = scopeKey(nodes, layers);
+    const key = scopeKey(nodes, layers, conditional);
     const known = scopes.get(key);
 
     if (known) {
@@ -1254,7 +1440,13 @@ export function sharedScope(
       }
     }
 
-    const { rules, groups, deferred } = collect(graph, parts, direction, nodes);
+    const { rules, groups, deferred, selected } = collect(
+      graph,
+      parts,
+      direction,
+      nodes,
+      conditional
+    );
 
     const result: Composition = {
       ...rules,
@@ -1266,6 +1458,8 @@ export function sharedScope(
       ),
       keys: { ...rules.keys, forcedBranches },
       branch: mode === "branch",
+      selectedInteger:
+        mode === "branch" && rules.int64 ? numericTypes(parts) : undefined,
       roots: nodes,
       key,
       children: new Map(),
@@ -1273,30 +1467,16 @@ export function sharedScope(
     };
 
     scopes.set(key, result);
-
-    if (rules.int64 || rules.integerChoice) {
-      numeric.add(result);
-    }
-
-    if (deferred !== "local" || result.literals) {
-      contextual = true;
-      dynamic ||= deferred === "dictionary";
-      needed.add(result);
-    } else if (
-      rules.int64 ||
-      rules.integerChoice ||
-      rules.projectKeys ||
-      rules.container !== undefined
-    ) {
-      needed.add(result);
-    }
+    retain(result, deferred);
 
     for (const [position, siblings] of groups) {
-      if (siblings.length < 2) {
+      const alternatives = selected.get(position) ?? [];
+
+      if (!siblings.length || siblings.length + alternatives.length < 2) {
         continue;
       }
 
-      const child = project(siblings, depth + 1, position);
+      const child = project(siblings, alternatives, depth + 1, position);
       const links = parents.get(child) ?? [];
       links.push({ parent: result, position });
       parents.set(child, links);
@@ -1305,7 +1485,7 @@ export function sharedScope(
     return result;
   }
 
-  const initial = project(roots);
+  const initial = project(roots, []);
 
   // A pattern in a branch can overlap only some keys of a sibling.
   // Probe the unconditional part at the enclosing value before choosing.

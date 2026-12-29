@@ -46,11 +46,13 @@ import type { TranslationContext } from "./containers.ts";
 import {
   arrayType,
   containerChecks,
+  matchOnly,
   presenceGuard,
   remainingProperties,
   requireBranchFields,
   objectType,
   untypedArrayBounds,
+  untypedNumber,
 } from "./containers.ts";
 import {
   discriminatorBranches,
@@ -152,27 +154,26 @@ const binaryWire = (wire: Wire) =>
 export function allowsPlainText(
   graph: Graph,
   node: NodeRef,
-  except?: Set<string>
+  literalCandidates?: Set<string>
 ) {
   const strings = kindAnalysis(graph, "string");
+  const mixedMedia = literalCandidates === undefined;
 
   return (
     evaluateSchema(
       graph,
       node,
       (schema) => {
-        // Binary annotations select a wire representation only for mixed
-        // media. Scalar candidates already have a text representation.
-        if (!except && schema["contentEncoding"] === "binary") {
+        if (mixedMedia && schema["contentEncoding"] === "binary") {
           return false;
         }
 
-        const members = except && literals(schema);
+        const members = literalCandidates && literals(schema);
 
         if (members) {
           for (const { value } of members) {
             if (isString(value)) {
-              except.add(value);
+              literalCandidates.add(value);
             }
           }
 
@@ -182,8 +183,7 @@ export function allowsPlainText(
         return strings.local(schema);
       },
       undefined,
-      // Test not and if against the same strings left after collecting literals.
-      except ? undefined : { test: strings.evaluate }
+      mixedMedia ? { test: strings.evaluate } : undefined
     ) !== false
   );
 }
@@ -417,15 +417,36 @@ function untypedContainer(context: WireContext): TypeExpr {
   return {
     kind: "untyped",
     text: wireString(context, "string"),
-    number: withChecks(
-      rules?.int64 === true ? "int64" : "number",
-      context,
-      "number"
-    ),
+    number: untypedNumber(rules, (type) => withChecks(type, context, "number")),
     array: array ? arrayType(context) : "unknown",
     object:
       containerHint(schema) === "object" ? objectType(context) : "unknown",
   };
+}
+
+function declaredTypes({ schema, rules }: TranslationContext) {
+  const types = typesOf(schema);
+
+  return !types.length && schema["format"] === "int64"
+    ? (rules?.selectedInteger ?? types)
+    : types;
+}
+
+function numericProjection(
+  { schema, rules }: TranslationContext,
+  types: string[]
+) {
+  const integer = types.includes("integer");
+  const numeric = integer || types.includes("number");
+
+  const exact =
+    numeric &&
+    (rules?.int64 === true || (integer && schema["format"] === "int64"));
+
+  const choice = rules?.integerChoice;
+  const widen = numeric && choice?.canEmitBigInt === true;
+
+  return { exact, widen, conditionalNumbers: widen && choice.conditional };
 }
 
 function untypedConstraints(context: WireContext): TypeExpr[] {
@@ -541,14 +562,6 @@ function compose(
   return parts;
 }
 
-function matchOnly(condition: TypeExpr): TypeExpr {
-  return {
-    kind: "checked",
-    type: "unknown",
-    constraint: { kind: "if", condition, alternative: "never" },
-  };
-}
-
 function conditional(context: WireContext): TypeExpr {
   const { schema, graph, node } = context;
   const guard = schema["if"];
@@ -594,8 +607,6 @@ function conditional(context: WireContext): TypeExpr {
   const alternative = branch("else");
   const predicate = graph.child(node, "if");
 
-  // Nested exemptions project only object fields. Keep the selected branch's
-  // scalar constraints as well when the parent admits non-objects.
   const nested =
     directional?.object === false &&
     directional.alternatives
@@ -947,17 +958,18 @@ export class TypeTranslator {
     types: string[],
     parent = context
   ): TypeExpr {
-    const { rules, schema } = context;
+    const { exact, widen, conditionalNumbers } = numericProjection(
+      context,
+      types
+    );
+
     const alternatives: TypeExpr[] = [];
-    const integer = types.includes("integer");
-    const numeric = integer || types.includes("number");
 
-    const exact =
-      rules?.int64 === true || (integer && schema["format"] === "int64");
-
-    if (numeric && exact) {
+    if (exact) {
       alternatives.push(this.scalar(context, "integer", true));
     }
+
+    const numbers: TypeExpr[] = conditionalNumbers ? [] : alternatives;
 
     // A scalar frame per container exceeds the Node 22 stack at the supported depth.
     for (const type of types) {
@@ -970,12 +982,21 @@ export class TypeTranslator {
           context.wire === "opaque" ? "Blob" : arrayType(context)
         );
       } else if (!exact || type !== "integer") {
-        alternatives.push(this.scalar(context, type));
+        const members = ["integer", "number"].includes(type)
+          ? numbers
+          : alternatives;
+
+        members.push(this.scalar(context, type));
       }
     }
 
-    if (numeric && rules?.integerChoice?.canEmitBigInt === true) {
-      alternatives.push(this.scalar(context, "integer", true));
+    if (widen) {
+      numbers.push(this.scalar(context, "integer", true));
+    }
+
+    if (conditionalNumbers) {
+      const allowed = union(numbers);
+      alternatives.push(matchOnly(allowed, allowed));
     }
 
     return nullable(context, union(alternatives), "local");
@@ -1019,14 +1040,13 @@ export class TypeTranslator {
       return literalUnion(members);
     }
 
-    const choice = context.rules?.integerChoice;
+    const choice = context.rules?.integerChoice?.types;
 
     const parts = compose(
       context,
       base,
       choice && !members
-        ? (rules) =>
-            this.scalarTypes({ ...context, rules }, choice.types, context)
+        ? (rules) => this.scalarTypes({ ...context, rules }, choice, context)
         : undefined,
       members !== undefined
     );
@@ -1039,7 +1059,7 @@ export class TypeTranslator {
         parts.push(nullable(context, literalUnion(values, context), "local"));
       }
 
-      const types = typesOf(schema);
+      const types = declaredTypes(context);
 
       if (types.length) {
         parts.push(this.scalarTypes(context, types));
@@ -1303,12 +1323,12 @@ export class TypeTranslator {
           return type;
         }
 
-        const exact =
+        const selected =
           projection !== undefined && projection !== "allOf"
-            ? projection.int64
-            : rules?.int64;
+            ? projection
+            : rules;
 
-        return intersect([type, requireBranchFields(required, exact)]);
+        return intersect([type, requireBranchFields(required, selected)]);
       },
     };
 

@@ -750,6 +750,12 @@ export function chooseIntegers(
   collect(value, selected, root, branch);
   const projection = branch.solve(root, charge, (result) => result);
 
+  if (projection === null) {
+    throw new TypeError(
+      "No compatible integer representation for this response."
+    );
+  }
+
   return applyIntegers(value, projection);
 }
 
