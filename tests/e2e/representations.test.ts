@@ -827,6 +827,69 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("checks each supplied property of compact form rows", async () => {
+    const compact = { style: "form", explode: false };
+
+    const media = {
+      schema: {
+        type: "object",
+        required: ["rows"],
+        properties: {
+          rows: { type: "array", items: {} },
+          records: { type: "array", items: record },
+          fields: {
+            type: "array",
+            items: { type: "object", additionalProperties: {} },
+          },
+        },
+      },
+      encoding: { rows: compact, records: compact, fields: compact },
+    };
+
+    const source = document({
+      "/submit": send("submit", { [form]: media }),
+      "/mixed": send("mixed", { [form]: media, [json]: {} }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      interface User { name: string }
+      const user: User = {name:"Sue"};
+      const omitted = {name:"Joe",extra:undefined};
+      const file = {name:"Joe",extra:new Blob()};
+      const missing = {name:"Joe",extra:null};
+      const nested = {name:"Joe",extra:{id:1}};
+      const contentType = "${form}";
+      const rows: [string] = ["ok"];
+      const body = {rows,records:[nested]};
+      const forward = <T extends User>(row:T) => items.submit({body:{rows:[row],records:[row]}});
+      if (false) {
+        const invalid = <T extends typeof file>(row:T) =>
+          items.mixed(/*TS2345*/{contentType,body:{rows:[row]}}/*end*/);
+        items.submit({body:{rows:[/*TS2322*/{extra:undefined}/*end*/]}});
+        items.submit({body:{rows,/*TS2322*/records/*end*/:[user,file]}});
+        items.submit({body:{rows,records:[/*TS2322*/missing/*end*/]}});
+        items.mixed(/*TS2345*/{contentType,body}/*end*/);
+      }
+      await items.submit({body:{rows:[user],fields:[omitted]}});
+      await items.mixed({contentType,body:{rows:[omitted],fields:[user]}});
+      await forward(user);
+      await items.mixed({contentType:"${json}",body});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      "rows=name,Sue&fields=name,Joe",
+      "rows=name,Joe&fields=name,Sue",
+      "rows=name,Sue&records=name,Sue",
+      '{"rows":["ok"],"records":[{"name":"Joe","extra":{"id":1}}]}',
+    ]);
+  });
+
   it("excludes null only at the expansion boundary of unconstrained members", async () => {
     const values = { type: "array", items: {} };
     const dictionary = { type: "object", additionalProperties: {} };
