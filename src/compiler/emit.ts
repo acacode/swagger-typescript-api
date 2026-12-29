@@ -943,7 +943,9 @@ function typeEmitter(
 
       if (
         isString(type) ||
-        !["object", "oneOf", "anyOf", "union"].includes(type.kind)
+        !["object", "oneOf", "anyOf", "union", "intersection"].includes(
+          type.kind
+        )
       ) {
         return emit(item);
       }
