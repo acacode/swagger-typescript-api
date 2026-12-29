@@ -632,7 +632,12 @@ export type FormQuery<T> = unknown extends T
     : Extract<T, object>;
 
 // Declarations are sorted by specificity before emission.
-type MediaChoice = [type: string, body: unknown, binary?: unknown];
+type MediaChoice = [
+  type: string,
+  body: unknown,
+  binary?: unknown,
+  excluded?: string,
+];
 
 type TrimMediaEnd<S extends string> = S extends `${infer T}${" " | "\t"}`
   ? TrimMediaEnd<T>
@@ -918,21 +923,24 @@ export type RequestContent<
   ? ConcreteContent<Name, Choices, Implicit>
   : never;
 
-// A third tuple entry marks a ranged Fetch value. Only pre-encoded bytes
-// can carry a charset other than UTF-8 (see encodedBody).
+// A third entry marks a ranged value. The fourth excludes multipart
+// bytes for validated values. Only pre-encoded bytes can use a non-UTF-8
+// charset (see encodedBody).
 type FetchChoice<
   Name extends string,
   Choice extends MediaChoice,
-  Body = Choice extends [string, infer Value, infer Binary]
-    ? RangeBody<MediaEssence<Name>, Value, Binary>
-    : Choice[1],
+  Body = Choice extends [string, unknown, unknown, MediaEssence<Name>]
+    ? never
+    : Choice extends [string, infer Value, infer Binary, ...unknown[]]
+      ? RangeBody<MediaEssence<Name>, Value, Binary>
+      : Choice[1],
 > = [
   Choice[0],
   MediaAttributes<Name> extends { charset: infer Charset }
     ? Charset extends "utf-8"
       ? Body
       : unknown extends Body
-        ? Choice extends [string, unknown, unknown]
+        ? Choice extends [string, unknown, unknown, ...unknown[]]
           ? Blob
           : never
         : Extract<Body, Blob>

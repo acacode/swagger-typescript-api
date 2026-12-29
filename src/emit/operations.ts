@@ -23,6 +23,7 @@ import {
   compareMedia,
   mediaPreference,
   mediaSpecificity,
+  multipart as multipartType,
 } from "../runtime/media.ts";
 import {
   bodyEncoding,
@@ -495,10 +496,19 @@ function orderedMedia<T extends { type: string }>(variants: readonly T[]) {
 function requestChoices(
   inline: Inline,
   variants: { type: string; build: Deferred; binary?: Deferred }[],
-  client: boolean,
+  media: readonly RequestMedia<RuntimeRef>[] | undefined,
   description?: string
 ) {
   const { choices, implicit } = orderedMedia(variants);
+
+  const checkedForms = new Set(
+    media
+      ?.filter(
+        ({ type, validator }) =>
+          validator !== undefined && acceptsMedia(type, multipartType)
+      )
+      .map((item) => item.type)
+  );
 
   const args: ts.TypeNode[] = [
     f.createTypeReferenceNode("SelectedContentType"),
@@ -508,6 +518,7 @@ function requestChoices(
           literal(type),
           build(inline),
           ...(binary ? [binary(inline)] : []),
+          ...(binary && checkedForms.has(type) ? [literal(multipartType)] : []),
         ])
       )
     ),
@@ -524,7 +535,7 @@ function requestChoices(
     );
   }
 
-  const name = client ? "FetchContent" : "RequestContent";
+  const name = media ? "FetchContent" : "RequestContent";
 
   return describe(f.createTypeReferenceNode(name, args), description);
 }
@@ -669,7 +680,10 @@ function requestType(
   ranged: boolean,
   inferred: string[],
   formFields: FormArguments
-): Deferred {
+): (
+  inline: Inline,
+  media: readonly RequestMedia<RuntimeRef>[] | undefined
+) => ts.TypeNode {
   const fields: Deferred<ts.PropertySignatureDeclaration>[] = [];
 
   for (const [location, key] of Object.entries(parameterGroups)) {
@@ -736,16 +750,9 @@ function requestType(
     const infer = variants.length === 1 && single !== undefined && ranged;
 
     if (variants.length > 1 || infer) {
-      return (inline) => {
+      return (inline, media) => {
         const branches: ts.TypeNode[] = ranged
-          ? [
-              requestChoices(
-                inline,
-                variants,
-                compiler.client,
-                body.description
-              ),
-            ]
+          ? [requestChoices(inline, variants, media, body.description)]
           : variants.map((v) =>
               object(
                 prop("contentType", true, literal(v.type)),
@@ -1240,11 +1247,14 @@ export function compileOperation(
       const descriptor = operationDescriptor(op, method, schemas);
       const inputs = new Map<NodeRef, TypeExpr>();
 
-      const model = input((use) => {
-        inputs.set(use.node, use.expr);
+      const model = input(
+        (use) => {
+          inputs.set(use.node, use.expr);
 
-        return inline(use);
-      });
+          return inline(use);
+        },
+        compiler.client ? descriptor.body?.media : undefined
+      );
 
       return {
         method,
