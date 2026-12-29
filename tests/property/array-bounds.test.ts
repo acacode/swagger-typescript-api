@@ -44,6 +44,78 @@ async function generate(schema: Raw) {
 
 describe("Generated array bounds (#652)", () => {
   it.each(fetchModes)(
+    "keeps bounds and item types through array and limit aliases (%s)",
+    async (mode) => {
+      const limits = { minItems: 1, maxItems: 2 };
+      const either = { type: ["array", "string"], minLength: 1 };
+
+      const choice = {
+        anyOf: [
+          { items: integer },
+          { type: "array", items: text, contains: { const: "yes" } },
+        ],
+      };
+
+      const schemas = {
+        Numbers: array,
+        First: ref("Numbers"),
+        Next: ref("First"),
+        Limits: limits,
+        Size: ref("Limits"),
+        Lower: { minItems: 1 },
+        Upper: { maxItems: 2 },
+        Local: { allOf: [ref("First"), limits] },
+        Named: { allOf: [ref("Next"), ref("Size")] },
+        Reverse: { allOf: [ref("Size"), ref("Numbers")] },
+        Typed: { allOf: [ref("Next"), { type: "array", ...limits }] },
+        Prefix: { allOf: [ref("Next"), { prefixItems: [true], ...limits }] },
+        Split: {
+          ...either,
+          items: integer,
+          allOf: [ref("Lower"), ref("Upper")],
+        },
+        Mixed: { ...either, allOf: [ref("Size")] },
+        Checked: { ...either, ...choice, allOf: [ref("Limits")] },
+        Untyped: { ...choice, allOf: [limits] },
+        Id: { ...integer, format: "int64", allOf: [ref("Size")] },
+      };
+
+      const source = doc({ openapi: "3.1.2", components: { schemas } });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        type Row = [number, number?];
+        type Local = Assert<Equal<api.Local, Row>>;
+        type Named = Assert<Equal<api.Named, Row>>;
+        type Reverse = Assert<Equal<api.Reverse, Row>>;
+        type Split = Assert<Equal<api.Split, Row | string>>;
+        type Mixed = Assert<Equal<api.Mixed, [unknown, unknown?] | string>>;
+        declare const typed: api.Typed, prefix: api.Prefix;
+        typed[0] satisfies number;
+        prefix.length satisfies 1 | 2;
+        typed.push(2);
+        typed.push(/*TS2345*/"x"/*end*/);
+        prefix.push(/*TS2345*/"x"/*end*/);
+        type Bounded = api.Checked | api.Untyped | api.Size;
+        type Empty = Assert<[] extends Bounded ? false : true>;
+        type Long = Assert<[1, 2, 3] extends Bounded ? false : true>;
+        const checked: (api.Checked & api.Untyped)[] = [[1], ["yes", "ok"], "ok"];
+        const numbers: api.Checked = [1], untyped: api.Untyped = [1];
+        numbers.push(/*TS2345*/"x"/*end*/);
+        untyped.push(/*TS2345*/"x"/*end*/);
+        interface Entry { id: number }
+        declare const entry: Entry;
+        const limits: api.Size[] = [1, true, "ok", null, { id: 1 }, entry, [1]];
+        const id: api.Id = 1n;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "checks tuple mutations against every allOf item constraint (%s)",
     async (mode) => {
       const prefixItems = [{ ...integer, minimum: 2 }];
