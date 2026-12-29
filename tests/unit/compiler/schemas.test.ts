@@ -9,7 +9,14 @@ import type { Raw } from "../../../src/ir.ts";
 import { compileConsumer, consumerDiagnostics } from "../../consumer.ts";
 import { annotate } from "../../diagnostics.ts";
 import { listen } from "../../http.ts";
-import { contents, doc, success } from "../../support.ts";
+import { schemaDocument } from "../../schema.ts";
+import {
+  contents,
+  doc,
+  fetchModes,
+  generateForMode,
+  success,
+} from "../../support.ts";
 import { temporaryDirectory } from "../../temporary.ts";
 
 async function contracts(
@@ -1291,6 +1298,55 @@ components:
 
     expect(issues).toStrictEqual([]);
   });
+
+  it.each(fetchModes)(
+    "limits maxProperties zero to the empty object in %s clients",
+    async (mode) => {
+      const text = { type: "string" };
+      const limit = { maxProperties: 0 };
+      const empty = { type: "object", ...limit };
+      const properties = { content: text, filename: text };
+
+      const file = {
+        type: ["object", "null"],
+        properties,
+        anyOf: [{ required: ["content"] }, { required: ["filename"] }, empty],
+      };
+
+      const source = schemaDocument("3.1.2", {
+        Files: { type: "object", additionalProperties: file },
+        Empty: empty,
+        Optional: { ...empty, properties },
+        Dictionary: { ...empty, additionalProperties: text },
+        Implicit: limit,
+        Alias: ref("Implicit"),
+        Composed: { type: "object", properties, allOf: [ref("Alias")] },
+        Mixed: { type: ["array", "object", "string"], ...limit },
+        Identifier: { type: "integer", format: "int64", ...limit },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const files: api.Files = {
+          "one.md": {}, "two.md": null, "three.md": { content: "ok" },
+          "four.md": { filename: "new.md", other: 3 },
+        };
+        type InvalidFile = Assert<{ "sample.md": { other: 3 } } extends api.Files ? false : true>;
+        type Empty = api.Empty | api.Optional | api.Dictionary | api.Composed;
+        type NoKnownKey = Assert<{ content: "ok" } extends Empty ? false : true>;
+        type NoOtherKey = Assert<{ other: "ok" } extends Empty ? false : true>;
+        const empty: api.Empty & api.Optional & api.Dictionary & api.Composed = {};
+        const scalar: api.Identifier = 1n;
+        const values: api.Implicit[] = [null, true, 1, "ok", [], {}];
+        const mixed: api.Mixed[] = [[], {}, "ok"];
+        type NoObject = Assert<{ extra: 1 } extends api.Implicit | api.Mixed ? false : true>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
 
   it("allows disjoint object variables for open models with only optional fields", async () => {
     const properties = { x: { type: "string" } };
