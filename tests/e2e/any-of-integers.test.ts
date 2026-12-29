@@ -68,7 +68,7 @@ async function rowClient(
 }
 
 describe.each(fetchModes)("%s integer projections", (mode) => {
-  type Value = bigint | number | string | { [key: string]: Value };
+  type Value = bigint | number | string | Value[] | { [key: string]: Value };
 
   type Save = (
     body: Value,
@@ -156,6 +156,80 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
         tested: 1,
         conditional: 42n,
         excluded: 2,
+      },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  const wideRow = (tag: Value) => ({ tag, id: 9_007_199_254_740_993n });
+  const plainRow = (tag: Value) => ({ tag, id: 42 });
+
+  it("tests the whole condition before converting a sibling integer", async () => {
+    const guarded = (tag: Raw) => ({
+      ...record({ tag: true, id: true }),
+      if: { properties: { tag } },
+      ...branch("then", { properties: { id: exact } }),
+      else: { properties: { id: integer } },
+    });
+
+    const { save } = await client(
+      record({
+        pattern: guarded({ pattern: "^\\p{L}+$" }),
+        length: guarded({ minLength: 2, maxLength: 2 }),
+        exclusive: guarded({ oneOf: [integer, { type: "number" }] }),
+        unique: guarded({ uniqueItems: true }),
+        count: guarded({ contains: integer, minContains: 2, maxContains: 2 }),
+        names: guarded({ propertyNames: { pattern: "^x" }, minProperties: 1 }),
+        required: guarded({ dependentRequired: { x: ["y"] } }),
+        dependency: guarded({ dependentSchemas: { x: { required: ["y"] } } }),
+        fields: guarded({
+          allOf: [{ properties: { x: true } }],
+          unevaluatedProperties: false,
+        }),
+        items: guarded({
+          allOf: [{ prefixItems: [true] }],
+          unevaluatedItems: false,
+        }),
+        choice: {
+          anyOf: [
+            record({ tag: { not: { const: "plain" } }, id: exact }),
+            record({ tag: { const: "plain" }, id: integer }),
+          ],
+        },
+      })
+    );
+
+    for (const body of [
+      {
+        pattern: plainRow("123"),
+        length: plainRow("𐐀"),
+        exclusive: plainRow(1),
+        unique: plainRow([
+          { x: 1, y: 2 },
+          { y: 2, x: 1 },
+        ]),
+        count: plainRow([1, "x"]),
+        names: plainRow({ y: 1 }),
+        required: plainRow({ x: 1 }),
+        dependency: plainRow({ x: 1 }),
+        fields: plainRow({ y: 1 }),
+        items: plainRow([1, 2]),
+        choice: plainRow("plain"),
+      },
+      {
+        pattern: wideRow("日本語"),
+        length: wideRow("𐐀a"),
+        exclusive: wideRow(1.5),
+        unique: wideRow([{ x: 1 }, { x: 2 }]),
+        count: wideRow([1, "x", 2]),
+        names: wideRow({ x: 1 }),
+        required: wideRow({ x: 1, y: 2 }),
+        dependency: wideRow({ x: 1, y: 2 }),
+        fields: wideRow({ x: 1 }),
+        items: wideRow([1]),
+        choice: wideRow("exact"),
       },
     ]) {
       const { data } = await save(body);
