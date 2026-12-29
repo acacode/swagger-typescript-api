@@ -339,9 +339,11 @@ function projectNegation(
     }
 
     const target = declarations.get(part.id)?.node;
-    const schema = target && constraintTarget(graph, target).value;
+    const node = target && constraintTarget(graph, target);
+    const schema = node?.value;
 
     if (
+      !node ||
       !isRecord(schema) ||
       schema["$ref"] !== undefined ||
       legacyNullable(graph, schema)
@@ -351,7 +353,17 @@ function projectNegation(
 
     const types = typesOf(schema);
 
-    return types.length === 1 ? types[0] : null;
+    if (types.length || !Array.isArray(schema["allOf"])) {
+      return types.length === 1 ? types[0] : null;
+    }
+
+    if (!graph.dialect.jsonSchema2020 && predicate(node)(null) !== false) {
+      return null;
+    }
+
+    return conjuncts(graph, node)
+      .map(({ schema: layer }) => typesOf(layer))
+      .find((declared) => declared.length === 1)?.[0];
   }
 
   function keepKind(part: TypeExpr, kind: string): TypeExpr {
