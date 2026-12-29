@@ -437,6 +437,26 @@ type ExplodedItem<T, Name extends PropertyKey, Supplied> = T extends TextScalar
         : never
       : never;
 
+// A compact row emits all its visible entries, including undeclared ones.
+// Each row can supply a different subset of the keys in the array.
+type RowValues<Supplied, Value> = Partial<
+  Record<ExtraKeys<unknown, Supplied>, Value>
+>;
+
+// Keep named constraints, but check the index value against supplied keys
+// so an interface does not need to declare a string index signature.
+type CompactItem<T, Supplied> = T extends readonly unknown[]
+  ? NonEmptyItems<ParameterMembers<T, "flat">>
+  : T extends object
+    ? string extends keyof T
+      ? object & { [Symbol.iterator]?: never } & {
+          [K in keyof T as string extends K ? never : K]: TextValue<T[K]>;
+        } & RowValues<Supplied, TextValue<T[string], undefined>> &
+          SuppliedFields<{ [K in keyof Supplied]: Supplied[K] }>
+      : NonEmptyFields<StyleValue<T, "flat">, Supplied, "flat"> &
+          RowValues<Supplied, TextScalar | undefined>
+    : never;
+
 type StyledItems<
   T extends readonly unknown[],
   Style extends ParameterStyleKind,
@@ -446,12 +466,12 @@ type StyledItems<
   ? never
   : {
       [K in keyof T]: [Name] extends [never]
-        ? | StyledParameter<
-              T[K],
-              true,
-              "flat",
-              K extends keyof Supplied ? Supplied[K] : unknown
-            >
+        ? | (K extends keyof Supplied
+              ? CompactItem<
+                  unknown extends T[K] ? T[K][] | Record<string, T[K]> : T[K],
+                  Supplied[K]
+                >
+              : StyledParameter<T[K], true, "flat">)
           | (Style extends "style" ? TextValue<T[K]> : never)
         : ExplodedItem<
             unknown extends T[K] ? OpenParameter<"style"> : T[K],
@@ -478,6 +498,10 @@ type FormParameter<
       ? ParameterMembers<Supplied, Style, undefined>
       : unknown);
 
+// Infer each row before an array literal widens to a common type.
+type CompactRows<T extends readonly unknown[]> = T &
+  [T[number]?, ...T[number][]];
+
 type StyledField<
   T,
   Style extends ParameterStyleKind,
@@ -491,7 +515,9 @@ type StyledField<
         ? NonEmptyItems<StyledItems<T, Style, Name, Supplied>>
         : Mandatory extends true
           ? NonEmptyItems<StyledItems<T, Style, Name, Supplied>>
-          : StyledItems<T, Style, Name, Supplied>)
+          : [Name] extends [never]
+            ? CompactRows<StyledItems<T, Style, Name, Supplied>>
+            : StyledItems<T, Style, Name, Supplied>)
   : FormParameter<T, Mandatory, Style, Kind, Supplied>;
 
 type FormValue<
