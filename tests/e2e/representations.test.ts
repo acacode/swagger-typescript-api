@@ -829,12 +829,18 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
 
   it("excludes null only at the expansion boundary of unconstrained members", async () => {
     const values = { type: "array", items: {} };
+    const dictionary = { type: "object", additionalProperties: {} };
+    const fields = { schema: { type: "object", properties: { dictionary } } };
 
     const source = document({
       "/required": read("required", { schema: values }),
       "/optional": read("optional", { schema: values, required: false }),
-      "/dictionary": read("dictionary", {
-        schema: { type: "object", additionalProperties: {} },
+      "/dictionary": read("dictionary", { schema: dictionary }),
+      "/mixed": send("mixed", { [json]: fields, [form]: fields }),
+      "/ranged": send("ranged", {
+        [json]: fields,
+        [form]: fields,
+        "application/*": {},
       }),
       "/form": send("form", {
         [form]: {
@@ -859,8 +865,41 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       `
       interface User { name: string }
       const user: User = {name:"sue"};
+      const stored = {name:"sue",extra:new Blob()};
+      const projected = {...stored,toJSON:()=>user};
+      const forward = <T extends User>(value:T) => items.required({query:{q:[value]}});
+      const submit = <T extends User>(owner:T) => items.mixed({
+        contentType:"${form}",body:{dictionary:{owner}}
+      });
       const omitted = {toJSON:()=>undefined};
+      declare const choice: boolean;
       if (false) {
+        const data = {contentType:"${json}",body:{dictionary:{owner:user}}} as const;
+        const bad = {contentType:"${form}",body:{dictionary:{owner:stored}}} as const;
+        const mixed = <T extends User>(owner:T) => {
+          const input = {contentType:"${form}",body:{dictionary:{owner}}} as const;
+          items.mixed(choice ? data : input);
+          items.mixed(choice ? input : data);
+        };
+        const named = <T extends string>(name:T) => items.mixed({
+          contentType:"${form}",body:{dictionary:{owner:{name}}}
+        });
+        const binary = <T extends User & {photo:Blob}>(owner:T) => {
+          const input = {contentType:"${form}",body:{dictionary:{owner}}} as const;
+          items.mixed(/*TS2345*/choice ? data : input/*end*/);
+          items.ranged(/*TS2345*/choice ? input : data/*end*/);
+        };
+        const empty = {contentType:"${json}",body:{}} as const;
+        items.ranged(/*TS2345*/choice ? empty : bad/*end*/);
+        items.ranged(/*TS2345*/choice ? bad : empty/*end*/);
+        items.mixed(/*TS2345*/bad/*end*/);
+        items.mixed(/*TS2345*/choice ? data : bad/*end*/);
+        items.mixed(/*TS2345*/choice ? bad : data/*end*/);
+        items.required(/*TS2345*/{query:{q:[stored]}}/*end*/);
+        items.dictionary(/*TS2345*/{query:{q:{k:stored}}}/*end*/);
+        items.form(/*TS2345*/{body:{values:[stored]}}/*end*/);
+        items.encoded(/*TS2345*/{body:{field:[stored]}}/*end*/);
+        items.optional(/*TS2345*/{query:{q:[stored]}}/*end*/);
         items.required({query:{q:[/*TS2322*/null/*end*/]}});
         items.required({query:{q:[/*TS2322*/new Blob()/*end*/]}});
         items.required({query:{q:[/*TS2322*/() => true/*end*/]}});
@@ -881,6 +920,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       await items.form({body:{values:[user],field:[user]}});
       await items.encoded({body:{field:[user]}});
       await items.required({query:{q:[{toJSON:()=>user}]}});
+      await forward(user);
+      await items.encoded({body:{field:[projected]}});
+      await submit(projected);
     `,
       mode
     );
@@ -897,12 +939,21 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       "",
       "",
       `?q=${encoded}`,
+      `?q=${encoded}`,
+      "",
+      "",
     ]);
     await expect(sent[3]?.text()).resolves.toBe("values=1&values=ok");
     await expect(sent[7]?.text()).resolves.toBe(
       `values=${encoded}&field=${encoded}`
     );
     await expect(sent[8]?.text()).resolves.toBe(`field=${encoded}`);
+    await expect(
+      Promise.all(sent.slice(11).map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      `field=${encoded}`,
+      `dictionary=%7B%22owner%22%3A${encoded}%7D`,
+    ]);
   });
 });
 
