@@ -12,6 +12,7 @@ import {
 } from "../../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const select = (key: "then" | "else", arm: Raw) => ({ [key]: arm });
 const text = { type: "string" };
 const list = { type: "array", items: text };
 
@@ -39,6 +40,7 @@ describe("Disjunctions in typed containers", () => {
     "preserves container constraints beside checked scalars in %s clients",
     async (mode) => {
       const integer = { type: "integer" };
+
       const source = schemaDocument("3.1.2", {
         ListOrText: {
           type: ["array", "string"],
@@ -50,12 +52,32 @@ describe("Disjunctions in typed containers", () => {
           minimum: 0,
           allOf: [{ required: ["id"], properties: { id: integer } }],
         },
+        Tagged: {
+          type: ["object", "array", "string"],
+          pattern: "^go",
+          properties: { tag: text },
+          required: ["tag"],
+          allOf: [
+            {
+              items: integer,
+              properties: { length: integer },
+              required: ["length"],
+            },
+          ],
+        },
+        Mapped: {
+          type: ["object", "string"],
+          minLength: 1,
+          properties: { map: true },
+          required: ["map"],
+          allOf: [{ items: integer }],
+        },
         Row: { type: "object" },
         ListOrRow: {
           required: ["id"],
           if: { type: "array" },
-          then: { type: "array" },
-          else: ref("Row"),
+          ...select("then", { type: "array" }),
+          ...select("else", ref("Row")),
         },
       });
 
@@ -72,6 +94,11 @@ describe("Disjunctions in typed containers", () => {
         }
         declare const row: api.RowOrNumber;
         if (typeof row !== "number") row.id satisfies number;
+        interface Entry { tag: string; length: number }
+        declare const entry: Entry;
+        const tagged: api.Tagged[] = [entry, [1], "go"];
+        type NoBypass = Assert<string[] extends api.Tagged ? false : true>;
+        type NoArray = Assert<string[] extends api.Mapped ? false : true>;
         const /*TS2322*/missing/*end*/: api.ListOrRow = {};
       `
       );
