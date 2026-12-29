@@ -135,8 +135,9 @@ function namedItem(
 
   const { pairs, value } = formField(field, target, encoding, true);
   const [pair] = pairs;
+  const expectedName = target === "query" ? encodeValue(name) : name;
 
-  if (pairs.length !== 1 || !pair || pair[0] !== name) {
+  if (pairs.length !== 1 || !pair || pair[0] !== expectedName) {
     throw new TypeError(`Expected one field named ${name} per item`);
   }
 
@@ -201,7 +202,7 @@ function urlEncodedBody(fields: WireField[], encodings?: FormEncodings) {
         encoded.push(formContent(result.pairs));
       } else {
         for (const [key, text] of result.pairs) {
-          encoded.push(`${encodeValue(key)}=${text}`);
+          encoded.push(`${key}=${text}`);
         }
       }
     }

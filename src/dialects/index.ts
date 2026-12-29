@@ -29,19 +29,18 @@ function extensionReader() {
     );
 }
 
-const legacyPlaceholder = /\{(?<name>[\w.-]+)\}/gu;
 const serverPlaceholder = /\{(?<name>[^{}]+)\}/gu;
 
 const remoteServer = (path: string, node: NodeRef) => {
   const url = URL.parse(path, node.location.uri);
 
   return url && (url.protocol === "http:" || url.protocol === "https:")
-    ? url.href
+    ? url
     : undefined;
 };
 
 function defaultServer(origin: NodeRef) {
-  const server = remoteServer("/", origin);
+  const server = remoteServer("/", origin)?.href;
 
   return server === undefined ? {} : { server };
 }
@@ -70,10 +69,9 @@ const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
     }
 
     const unique = graph.dialect.uniqueTemplateExpressions;
-    const placeholder = unique ? serverPlaceholder : legacyPlaceholder;
     const seen = new Set<string>();
 
-    const server = url.replaceAll(placeholder, (_, key: string) => {
+    const server = url.replaceAll(serverPlaceholder, (_, key: string) => {
       if (unique && seen.has(key)) {
         throw new GenerationError(
           "INPUT_SERVER",
@@ -99,7 +97,7 @@ const openApiServer = (graph: Graph, pathItem: NodeRef, operation: NodeRef) => {
     return {
       server: URL.canParse(server)
         ? server
-        : (remoteServer(server, node) ?? server),
+        : (remoteServer(server, node)?.href ?? server),
       ...(graph.dialect.fields.server.includes("name") &&
         isString(name) && { serverName: name }),
     };
@@ -123,13 +121,16 @@ function swaggerRoutes(graph: Graph, report: Report) {
   const base = isString(basePath) ? trimSlashes(basePath) : "";
   const hosted = isString(host) && host.length > 0;
 
-  const fallback = graph.root.location.uri.startsWith("http:")
-    ? "http"
-    : "https";
+  const source = remoteServer("/", graph.root);
+  const fallback = source?.protocol === "http:" ? "http" : "https";
+  // A hostless basePath also applies when the caller overrides the origin.
+  const endpoint = hosted ? host + base : source?.host;
+  const prefix = hosted ? "" : base;
 
   const warned = new Set<string>();
 
-  return (path: string, operation: NodeRef) => {
+  return (route: string, operation: NodeRef) => {
+    const path = prefix + route;
     const override = fields(operation)["schemes"];
 
     const owner =
@@ -142,8 +143,8 @@ function swaggerRoutes(graph: Graph, report: Report) {
         ? fallback
         : declared.find((scheme) => scheme === "https" || scheme === "http");
 
-    if (hosted && protocol !== undefined) {
-      return { server: `${protocol}://${host}${base}`, path };
+    if (endpoint !== undefined && protocol !== undefined) {
+      return { server: `${protocol}://${endpoint}`, path };
     }
 
     if (protocol === undefined && !warned.has(owner.id)) {
@@ -157,7 +158,7 @@ function swaggerRoutes(graph: Graph, report: Report) {
       });
     }
 
-    return { path: hosted ? path : base + path };
+    return { path };
   };
 }
 
@@ -191,7 +192,7 @@ const normalisePath = (
       const groups = colonSegment.exec(segment)?.groups;
       const name = groups?.["name"];
 
-      if (name === undefined || name === "") {
+      if (name === undefined || path.includes(`{${name}}`)) {
         return segment;
       }
 
@@ -352,14 +353,10 @@ function operationReader(graph: Graph, callbacks: NodeRef[], report: Report) {
         callbacks.push(graph.child(operation, "callbacks"));
       }
 
-      const route = swaggerRoute
-        ? swaggerRoute(path, operation)
-        : { path, ...openApiServer(graph, pathServers, operation) };
-
       const request = inputs(graph, pathParameters, operation, report);
 
       const normalised = normalisePath(
-        route.path,
+        path,
         operation,
         request.parameters,
         report
@@ -375,12 +372,15 @@ function operationReader(graph: Graph, callbacks: NodeRef[], report: Report) {
         throw new GenerationError("INPUT_PARAMETER", error, operation.location);
       }
 
+      const route = swaggerRoute
+        ? swaggerRoute(normalised, operation)
+        : { path: normalised, ...openApiServer(graph, pathServers, operation) };
+
       result.push({
         source: operation.location,
         method,
         wireMethod,
         ...route,
-        path: normalised,
         ...(isString(operationId) && { operationId }),
         deprecated: deprecated === true,
         extensions: extensions(operation.value),

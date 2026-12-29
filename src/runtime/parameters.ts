@@ -304,18 +304,24 @@ export const namedParameters = (
   const encode = (item: string) =>
     raw || escaped ? item : encodeParameter(item, allowReserved);
 
+  // Reserved expansion applies to object members, never to the declared name.
+  if (isObject && explode && style !== "deepObject") {
+    return fields.map(([key, item]) => [encode(key), encode(item)]);
+  }
+
+  const fieldName = raw ? name : encodeValue(name);
+
   if (isObject) {
     if (style === "deepObject") {
-      return fields.map(([key, item]) => [`${name}[${key}]`, encode(item)]);
-    }
-
-    if (explode) {
-      return fields.map(([key, item]) => [key, encode(item)]);
+      return fields.map(([key, item]) => [
+        raw ? `${name}[${key}]` : `${fieldName}%5B${encode(key)}%5D`,
+        encode(item),
+      ]);
     }
 
     return [
       [
-        name,
+        fieldName,
         fields
           .flatMap(([key, item]) => [encode(key), encode(item)])
           .join(delimiter(style, raw)),
@@ -326,10 +332,10 @@ export const namedParameters = (
   const items = fields.map(([, item]) => encode(item));
 
   if (explode) {
-    return items.map((item) => [name, item]);
+    return items.map((item) => [fieldName, item]);
   }
 
-  return [[name, items.join(delimiter(style, raw))]];
+  return [[fieldName, items.join(delimiter(style, raw))]];
 };
 
 const appendPath = (url: URL, path: string) => {
@@ -432,10 +438,16 @@ function cookiePair(key: string, value: string): CookiePair {
 
 function encodeCookie(
   parameter: Extract<ParameterDescriptor, { in: "cookie" }>,
-  key: string,
-  text: string
+  [key, text]: CookiePair,
+  isObject: boolean
 ): CookiePair {
   if (parameter.cookieStyle === "form") {
+    // Expanded cookie names must still be HTTP tokens.
+    const name =
+      parameter.allowReserved === true && isObject
+        ? key.replaceAll(/[^!#$&'*+%]+|%(?![\da-f]{2})/giu, encodeValue)
+        : encodeValue(key);
+
     const value =
       parameter.allowReserved === true
         ? text.replaceAll(
@@ -444,7 +456,7 @@ function encodeCookie(
           )
         : encodeValue(text);
 
-    return cookiePair(encodeValue(key), value);
+    return cookiePair(name, value);
   }
 
   return parameter.cookieStyle === "cookie"
@@ -454,6 +466,31 @@ function encodeCookie(
 
 // RFC 9110 §5.5 permits space and tab only inside an HTTP field value.
 const invalidHeaderValue = /^[ \t]|[ \t]$|[^\t\u0020-\u007E\u0080-\u00FF]/u;
+
+function headerParameter(
+  parameter: ParameterDescriptor,
+  field: ReturnType<typeof parameterFields>
+) {
+  const text = simpleParameter(parameter, field);
+
+  if (parameter.encoding === "json") {
+    // Fetch writes header strings as bytes. Keep JSON in ASCII.
+    return text.replaceAll(/[^\u0020-\u007E]+/gu, (characters) =>
+      characters
+        .split("")
+        .map(
+          (unit) => `\\u${unit.codePointAt(0)?.toString(16).padStart(4, "0")}`
+        )
+        .join("")
+    );
+  }
+
+  if (invalidHeaderValue.test(text)) {
+    throw new TypeError(`Cannot encode header parameter ${parameter.name}`);
+  }
+
+  return text;
+}
 
 // URL.search returns "" for both an omitted query and a trailing question mark.
 export const wholeSearch = (url: URL) =>
@@ -518,20 +555,14 @@ export const buildRequest = (
         simpleParameter(parameter, field)
       );
     } else if (location === "header") {
-      const value = simpleParameter(parameter, field);
-
-      if (invalidHeaderValue.test(value)) {
-        throw new TypeError(`Cannot encode header parameter ${name}`);
-      }
-
-      headers.set(name, value);
+      headers.set(name, headerParameter(parameter, field));
     } else if (location === "cookie") {
-      for (const [key, text] of namedParameters(parameter, field)) {
-        cookies.push(encodeCookie(parameter, key, text));
+      for (const pair of namedParameters(parameter, field)) {
+        cookies.push(encodeCookie(parameter, pair, field.isObject));
       }
     } else {
       for (const [key, text] of namedParameters(parameter, field)) {
-        query.push(`${encodeValue(key)}=${text}`);
+        query.push(`${key}=${text}`);
       }
     }
   }
