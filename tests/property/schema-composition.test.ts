@@ -783,38 +783,129 @@ describe("Shared requirements in composed models", () => {
     ).resolves.toStrictEqual([]);
   });
 
-  it("bounds independent hiding paths for one required payment field", async () => {
-    const kinds = ["card", "bank", "cash", "check", "wire", "voucher"];
+  it.each(["3.0.4", "3.1.2"])(
+    "keeps each %s payment field required under disjoint tags",
+    async (openapi) => {
+      const kinds = ["card", "bank", "cash", "check", "wire", "voucher"];
+      const guarded = openapi === "3.1.2";
 
-    const source = schemaDocument("3.1.2", {
-      Payment: {
+      const base = {
         type: "object",
         required: ["kind"],
-        properties: { kind: { enum: kinds } },
-        allOf: kinds.map((name) => ({
-          if: { properties: { kind: { const: name } } },
-          ...select("then", {
-            required: [name],
-            properties: Object.fromEntries(
-              kinds
-                .values()
-                .filter((key) => key !== name)
-                .map((key) => [key, { readOnly: true }])
-            ),
-          }),
-        })),
+        properties: { kind: { type: "string", enum: kinds } },
+      };
+
+      const others = (name: string) => kinds.filter((key) => key !== name);
+
+      const method = (name: string) => ({
+        required: [name],
+        properties: Object.fromEntries(
+          others(name).map((key) => [key, { type: "integer", readOnly: true }])
+        ),
+      });
+
+      const tag = (name: string) => (guarded ? { const: name } : kind(name));
+
+      const choice = (name: string) => [
+        {
+          required: [name],
+          properties: { kind: tag(name), ...method(name).properties },
+        },
+        { properties: { kind: { type: "string", enum: others(name) } } },
+      ];
+
+      const source = schemaDocument(openapi, {
+        Inclusive: {
+          ...base,
+          allOf: kinds.map((name) => ({ anyOf: choice(name) })),
+        },
+        Exclusive: {
+          ...base,
+          allOf: kinds.map((name) => ({ oneOf: choice(name) })),
+        },
+        ...(guarded && {
+          Payment: {
+            ...base,
+            allOf: kinds.map((name) => ({
+              if: { properties: { kind: tag(name) } },
+              ...select("then", method(name)),
+            })),
+          },
+        }),
+      });
+
+      const samples = {
+        accept: kinds.map((name) => ({ kind: name, [name]: 1 })),
+        reject: [
+          { kind: "other" },
+          { kind: "card", card: 1, bank: 1 },
+          ...kinds.map((name) => ({ kind: name })),
+        ],
+      };
+
+      await expect(
+        checkModels(source, {
+          InclusiveInput: samples,
+          ExclusiveInput: samples,
+          ...(guarded && { PaymentInput: samples }),
+        })
+      ).resolves.toStrictEqual([]);
+    }
+  );
+
+  it("preserves coexisting guards if a tag overlaps or can be absent", async () => {
+    const needs = { required: ["id"] };
+    const hides = { properties: { id: { readOnly: true } } };
+
+    const first = {
+      if: { properties: { kind: kind("a") } },
+      ...select("then", needs),
+    };
+
+    const second = {
+      if: { properties: { kind: kind("b") } },
+      ...select("then", hides),
+    };
+
+    const base = { type: "object", properties: { kind: { enum: ["a", "b"] } } };
+    const tagged = { ...base, required: ["kind"] };
+
+    const source = schemaDocument("3.1.2", {
+      First: first,
+      Second: second,
+      Optional: { ...base, allOf: [ref("First"), ref("Second")] },
+      Hidden: {
+        ...tagged,
+        allOf: [ref("First"), ref("Second")],
+        dependentSchemas: {
+          flag: { properties: { kind: { readOnly: true } } },
+        },
+      },
+      Negative: {
+        ...tagged,
+        allOf: [ref("First"), { if: second.if, else: hides }],
+      },
+      Overlap: {
+        ...tagged,
+        allOf: [
+          ref("First"),
+          {
+            if: { properties: { kind: { enum: ["a", "b"] } } },
+            ...select("then", hides),
+          },
+        ],
       },
     });
 
-    const card = { kind: "card", card: 1 };
+    const a = { kind: "a" };
+    const overlap = { accept: [a], reject: [{ ...a, id: 1 }] };
 
     await expect(
       checkModels(source, {
-        PaymentInput: {
-          accept: [card],
-          reject: [{ kind: "other" }],
-          rejectAtRuntime: [{ kind: "card" }, { ...card, bank: 1 }],
-        },
+        OptionalInput: { accept: [{}, { ...a, id: 1 }], reject: [null] },
+        HiddenInput: { accept: [{ flag: false }], reject: [{}] },
+        NegativeInput: overlap,
+        OverlapInput: overlap,
       })
     ).resolves.toStrictEqual([]);
   });
