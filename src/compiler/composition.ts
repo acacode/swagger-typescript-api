@@ -34,6 +34,7 @@ import {
   int64Type,
 } from "./numbers.ts";
 import type { PatternScope } from "./numbers.ts";
+import { typeProductLimit } from "./type-products.ts";
 import type { TypeExpr } from "./types.ts";
 
 // Only references and allOf constrain the same value unconditionally.
@@ -692,10 +693,13 @@ function intersectsPredicates(graph: Graph, layers: Layer[]) {
   );
 }
 
-const hasChoice = (schema: Raw) =>
-  ["anyOf", "oneOf", "if", "dependentSchemas"].some(
+const hasAlternatives = (schema: Raw) =>
+  ["anyOf", "oneOf", "dependentSchemas"].some(
     (key) => schema[key] !== undefined
   );
+
+const hasChoice = (schema: Raw) =>
+  schema["if"] !== undefined || hasAlternatives(schema);
 
 const introducesKeys = (schema: Raw) =>
   hasChoice(schema) || isRecord(schema["dependentRequired"]);
@@ -1045,7 +1049,9 @@ function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
       }
     }
 
-    const nested = parts.some(({ schema }) => hasChoice(schema));
+    const nested = parts.some(
+      ({ schema }) => isRecord(schema["if"]) || hasAlternatives(schema)
+    );
 
     return { excluded, required, nested };
   }
@@ -1054,7 +1060,7 @@ function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
     parts: Layer[],
     result: HiddenFields,
     depth: number,
-    parent?: Set<string>
+    parent?: ArmFields
   ) {
     for (const arm of selectors(graph, parts)) {
       const target = constraintTarget(graph, arm.branch);
@@ -1065,13 +1071,15 @@ function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
         const children = [...conjuncts(graph, target)];
         child = direct(children);
         cache.set(target.id, direct([]));
-        collectArms(children, child.excluded, depth + 1, child.required);
+        collectArms(children, child.excluded, depth + 1, child);
         cache.set(target.id, child);
       }
 
       if (parent) {
+        parent.nested ||= child.nested;
+
         for (const name of child.required) {
-          parent.add(name);
+          parent.required.add(name);
         }
       } else {
         local.set(arm, child);
@@ -1102,8 +1110,7 @@ function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
 function siblingVisibility(
   local: Map<HiddenArm, ArmFields>,
   alternatives: HiddenFields,
-  excluded: Set<string>,
-  project: boolean
+  excluded: Set<string>
 ) {
   const siblings = new Map<string, HiddenFields>();
 
@@ -1129,13 +1136,7 @@ function siblingVisibility(
       }
     }
 
-    // Nested guards also need the enclosing tag domain.
-    const nested =
-      project &&
-      child.nested &&
-      (child.required.size > 0 || child.excluded.size > 0);
-
-    if (shared.size || nested) {
+    if (shared.size) {
       siblings.set(arm.branch.id, shared);
     }
   }
@@ -1179,11 +1180,32 @@ function distributeRequirements(
   return branches;
 }
 
-// Each selector can add two binary choices, one for activation and one
-// for visibility. Eight such pairs reach the 65,536 intersection limit.
-// Keep larger products in the validator, including repeated predicates.
+export function branchPaths() {
+  const cache = new Map<HiddenArm[], number>();
+  const paths = new Map<string, number>();
+
+  return function path(arms: HiddenArm[] | undefined): number | undefined {
+    const known = arms && cache.get(arms);
+
+    if (!arms || known !== undefined) {
+      return known;
+    }
+
+    const key = JSON.stringify(
+      arms.map(({ branch, nested }) => [branch.id, path(nested)])
+    );
+
+    const id = paths.get(key) ?? paths.size;
+    paths.set(key, id);
+    cache.set(arms, id);
+
+    return id;
+  };
+}
+
 function projectSelectors(
   local: Map<HiddenArm, ArmFields>,
+  siblings: Map<string, HiddenFields>,
   inherited?: BranchVisibility
 ) {
   if (
@@ -1193,21 +1215,65 @@ function projectSelectors(
     return false;
   }
 
-  let count = 0;
+  const path = branchPaths();
+  const groups = new Map<NodeRef[] | NodeRef, number>();
+  const activationAndVisibility = 2 * 2;
+  let product = 1;
 
-  for (const [{ trigger, group, branch }, child] of local) {
-    if (trigger !== undefined || group?.[0] === branch) {
-      count += 1;
+  for (const [{ group, branch }, child] of local) {
+    const paths = new Set<number | undefined>();
+    let width = 1;
+
+    for (const arms of siblings.get(branch.id)?.values() ?? []) {
+      const key = path(arms);
+
+      if (!paths.has(key)) {
+        paths.add(key);
+        width *= 1 + arms.length;
+      }
     }
 
-    // A nested choice contributes to its own arm and to the applicability
-    // check of a sibling that relies on its hidden fields.
     if (child.nested) {
-      count += 2;
+      product *= activationAndVisibility ** 2;
+    }
+
+    const key = group ?? branch;
+    groups.set(key, (groups.get(key) ?? (group ? 0 : 1)) + width);
+  }
+
+  for (const width of groups.values()) {
+    product *= Math.max(activationAndVisibility, width);
+
+    if (product > typeProductLimit) {
+      return false;
     }
   }
 
-  return count > 0 && count <= 8;
+  return groups.size > 0;
+}
+
+function selectorScope(
+  local: Map<HiddenArm, ArmFields>,
+  alternatives: HiddenFields,
+  hiddenKeys: Set<string>,
+  inherited?: BranchVisibility
+) {
+  const siblings = siblingVisibility(local, alternatives, hiddenKeys);
+  const project = projectSelectors(local, siblings, inherited);
+
+  if (project) {
+    for (const [{ branch }, child] of local) {
+      if (
+        child.nested &&
+        (child.required.size || child.excluded.size) &&
+        !siblings.has(branch.id)
+      ) {
+        siblings.set(branch.id, new Map());
+      }
+    }
+  }
+
+  return { siblings, project };
 }
 
 function branchRequirements(
@@ -1237,8 +1303,13 @@ function branchRequirements(
     inherited?.parent.keys?.directional?.object === true ||
     layers.some(({ schema }) => schema["type"] === "object");
 
-  const project = projectSelectors(local, inherited);
-  const siblings = siblingVisibility(local, alternatives, hiddenKeys, project);
+  const { siblings, project } = selectorScope(
+    local,
+    alternatives,
+    hiddenKeys,
+    inherited
+  );
+
   const initial = required.size;
 
   const branches = distributeRequirements(

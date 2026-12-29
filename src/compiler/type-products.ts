@@ -5,7 +5,7 @@ import type { NodeRef } from "../ir.ts";
 import { active, factory, walk } from "../typescript.ts";
 import type { Enumeration } from "./types.ts";
 
-const limit = 65_536;
+export const typeProductLimit = 65_536;
 
 interface Position {
   type: ts.TypeNode;
@@ -169,7 +169,7 @@ export function typeProducts() {
             complete = false;
           }
 
-          if (count > limit) {
+          if (count > typeProductLimit) {
             return false;
           }
         }
@@ -192,8 +192,8 @@ export function typeProducts() {
     for (const member of type.types) {
       collect(member);
 
-      if (count > limit) {
-        return limit + 1;
+      if (count > typeProductLimit) {
+        return typeProductLimit + 1;
       }
     }
 
@@ -221,8 +221,8 @@ export function typeProducts() {
       const size = width(part);
       count = product ? count * size : count + size;
 
-      if (count > limit) {
-        count = product ? reduceProduct(type, width) : limit + 1;
+      if (count > typeProductLimit) {
+        count = product ? reduceProduct(type, width) : typeProductLimit + 1;
         break;
       }
     }
@@ -235,7 +235,7 @@ export function typeProducts() {
   function check(type: ts.Node, source: NodeRef) {
     // Array elements and object properties each have their own product.
     for (const node of walk(type)) {
-      if (ts.isIntersectionTypeNode(node) && width(node) > limit) {
+      if (ts.isIntersectionTypeNode(node) && width(node) > typeProductLimit) {
         throw new GenerationError(
           "SCHEMA_EXPANSION",
           "A TypeScript intersection exceeds 65536 combinations of alternatives.",

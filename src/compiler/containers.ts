@@ -11,6 +11,7 @@ import { isBoolean, isRecord, isString, strings } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { Composition, HiddenArm } from "./composition.ts";
 import {
+  branchPaths,
   branchScope,
   conditionRoots,
   hidden,
@@ -376,29 +377,6 @@ export function guardProjection(
       ? tags.positive
       : { ...present, object: tags.positive },
     negative: tags.negative,
-  };
-}
-
-function branchPaths() {
-  const cache = new Map<HiddenArm[], number>();
-  const paths = new Map<string, number>();
-
-  return function path(arms: HiddenArm[] | undefined): number | undefined {
-    const known = arms && cache.get(arms);
-
-    if (!arms || known !== undefined) {
-      return known;
-    }
-
-    const key = JSON.stringify(
-      arms.map(({ branch, nested }) => [branch.id, path(nested)])
-    );
-
-    const id = paths.get(key) ?? paths.size;
-    paths.set(key, id);
-    cache.set(arms, id);
-
-    return id;
   };
 }
 
