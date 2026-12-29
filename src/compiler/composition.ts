@@ -162,8 +162,9 @@ interface ObjectKeys {
   conditions: NodeRef[];
   forcedBranches: Set<string> | null;
   directional: {
+    object: boolean;
     branches: Map<string, string[]>;
-    triggers: Map<string, string[]>;
+    alternatives: Map<string, HiddenArm[]>;
     active: Set<string>;
   } | null;
 }
@@ -872,8 +873,6 @@ function branchContext(graph: Graph, layers: Layer[]) {
     }
   }
 
-  // A numeric arm can inherit its format from a sibling choice even when
-  // their common parent declares no type.
   if (
     choices.length > 1 &&
     int64Type(
@@ -933,8 +932,46 @@ function integerChoice(
   };
 }
 
-// A field hidden in one alternative may still be required in another.
-// Move only those requirements off the parent and onto the visible arms.
+export interface HiddenArm {
+  branch: NodeRef;
+  group?: NodeRef[];
+  trigger?: string;
+  condition?: NodeRef;
+  negative?: true;
+  nested?: HiddenArm[];
+}
+
+function* selectors(graph: Graph, layers: Layer[]): Generator<HiddenArm> {
+  for (const layer of layers) {
+    const { node, schema } = layer;
+
+    for (const group of branchGroups(graph, [layer])) {
+      if (Array.isArray(group)) {
+        for (const branch of group) {
+          yield { branch, group };
+        }
+      } else {
+        const { condition } = group;
+        const positive = graph.child(node, "then");
+        const negative = graph.child(node, "else");
+        const pair = [positive, negative];
+
+        yield { branch: positive, group: pair, condition };
+        yield { branch: negative, group: pair, condition, negative: true };
+      }
+    }
+
+    if (isRecord(schema["dependentSchemas"])) {
+      for (const trigger of Object.keys(schema["dependentSchemas"])) {
+        yield {
+          branch: graph.child(node, "dependentSchemas", trigger),
+          trigger,
+        };
+      }
+    }
+  }
+}
+
 function branchRequirements(
   graph: Graph,
   layers: Layer[],
@@ -945,10 +982,15 @@ function branchRequirements(
     return null;
   }
 
-  function exclusions(branch: NodeRef) {
-    const names = new Set<string>();
+  const dependencies = new Set<string>();
+  const object = layers.some(({ schema }) => schema["type"] === "object");
+  const cache = new Map<string, Map<string, HiddenArm[]>>();
+  const alwaysHidden: HiddenArm[] = [];
 
-    for (const { node } of conjuncts(graph, branch)) {
+  function direct(parts: Layer[]) {
+    const excluded = new Map<string, HiddenArm[]>();
+
+    for (const { node } of parts) {
       const properties = graph.child(node, "properties");
 
       for (const name of Object.keys(fields(properties))) {
@@ -956,77 +998,86 @@ function branchRequirements(
           required.has(name) &&
           hidden(graph.child(properties, name), graph, direction)
         ) {
-          names.add(name);
+          excluded.set(name, alwaysHidden);
         }
       }
     }
 
-    return names;
+    return excluded;
   }
 
-  const branches = new Map<string, string[]>();
-  const triggers = new Map<string, string[]>();
-  const dependencies = new Set<string>();
+  function collectArms(
+    parts: Layer[],
+    result: Map<string, HiddenArm[]>,
+    depth: number
+  ) {
+    for (const arm of selectors(graph, parts)) {
+      const target = constraintTarget(graph, arm.branch);
+      let excluded = cache.get(target.id);
+
+      if (!excluded) {
+        checkSchemaDepth(target, depth);
+        const children = [...conjuncts(graph, target)];
+        excluded = direct(children);
+        cache.set(target.id, new Map());
+        collectArms(children, excluded, depth + 1);
+        cache.set(target.id, excluded);
+      }
+
+      if (!depth && arm.trigger !== undefined) {
+        dependencies.add(arm.trigger);
+      }
+
+      for (const [name, nested] of excluded) {
+        const arms = result.get(name);
+
+        if (arms === alwaysHidden) {
+          continue;
+        }
+
+        const choices = arms ?? [];
+        choices.push(nested === alwaysHidden ? arm : { ...arm, nested });
+        result.set(name, choices);
+      }
+    }
+  }
+
+  const alternatives = new Map<string, HiddenArm[]>();
+  collectArms(layers, alternatives, 0);
   const initial = required.size;
+  const branches = new Map<string, string[]>();
   const objects = kindAnalysis(graph, "object");
 
-  function distribute(choices: NodeRef[]) {
-    const options = choices.map((branch) => ({
-      branch,
-      hidden: exclusions(branch),
-    }));
-
-    const moved = new Set(options.flatMap((option) => [...option.hidden]));
-
-    for (const name of moved) {
-      required.delete(name);
-    }
-
-    for (const option of options) {
-      const visible = moved.difference(option.hidden);
-
-      if (visible.size && objects.evaluate(option.branch) !== false) {
-        branches.set(option.branch.id, [...visible]);
-      }
-    }
-  }
-
-  for (const layer of layers) {
-    const { node, schema } = layer;
-
-    for (const group of branchGroups(graph, [layer])) {
-      distribute(
-        Array.isArray(group)
-          ? group
-          : [graph.child(node, "then"), graph.child(node, "else")]
-      );
-    }
-
-    if (isRecord(schema["dependentSchemas"])) {
-      for (const key of Object.keys(schema["dependentSchemas"])) {
-        dependencies.add(key);
-        const branch = graph.child(node, "dependentSchemas", key);
-
-        for (const name of exclusions(branch)) {
-          const keys = triggers.get(name) ?? [];
-          keys.push(key);
-          triggers.set(name, keys);
-        }
-      }
-    }
-  }
-
-  for (const name of triggers.keys()) {
+  for (const [name, arms] of alternatives) {
     required.delete(name);
+    const group = arms[0]?.group;
+
+    if (
+      !group ||
+      arms.some((arm) => arm.nested !== undefined || arm.group !== group)
+    ) {
+      continue;
+    }
+
+    alternatives.delete(name);
+    const excluded = new Set(arms.map((arm) => arm.branch));
+
+    for (const branch of group) {
+      if (!excluded.has(branch) && objects.evaluate(branch) !== false) {
+        const names = branches.get(branch.id) ?? [];
+        names.push(name);
+        branches.set(branch.id, names);
+      }
+    }
   }
 
-  const active = layers.some(({ schema }) => schema["type"] === "object")
+  const active = object
     ? dependencies.intersection(required)
     : new Set<string>();
 
   return initial === required.size && !active.size
     ? null
-    : { branches, triggers, active };
+    : { object, branches, alternatives, active };
 }
 
 function collect(

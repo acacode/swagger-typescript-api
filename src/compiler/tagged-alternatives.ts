@@ -1,8 +1,10 @@
-import { fields } from "../dialects/positions.ts";
+import { fields, schemaLayers } from "../dialects/positions.ts";
 import { isRecord, isString } from "../input/values.ts";
 import type { Graph, NodeRef, Raw } from "../ir.ts";
+import { branchGroups, conjuncts, hidden } from "./composition.ts";
 import type { TranslationContext } from "./containers.ts";
 import { discriminatorTarget, sourceName } from "./discriminator.ts";
+import { finite, predicates } from "./literals.ts";
 import type { TypeExpr } from "./types.ts";
 import { intersect, literal, union } from "./types.ts";
 
@@ -84,4 +86,88 @@ export function taggedAlternatives({
           },
         ]);
   };
+}
+
+function tagDomain(graph: Graph, roots: NodeRef[], name: string) {
+  const layers = [...schemaLayers(graph, roots, "allOf")];
+
+  if (!layers.some(({ schema }) => schema["type"] === "object")) {
+    return null;
+  }
+
+  function values(node: NodeRef) {
+    const field = graph.child(node, "properties", name);
+    const tags = finite(graph, field)?.map(({ value }) => value);
+
+    return tags?.every(isString) === true ? tags : undefined;
+  }
+
+  for (const { node } of layers) {
+    const tags = values(node);
+
+    if (tags) {
+      return tags;
+    }
+  }
+
+  for (const group of branchGroups(graph, layers)) {
+    if (Array.isArray(group)) {
+      const choices = group.map((arm) =>
+        conjuncts(graph, arm)
+          .map(({ node }) => values(node))
+          .find((tags) => tags !== undefined)
+      );
+
+      if (choices.every((tags) => tags !== undefined)) {
+        return [...new Set(choices.flat())];
+      }
+    }
+  }
+
+  return null;
+}
+
+export function conditionTags(
+  { graph, rules, direction }: TranslationContext,
+  condition: NodeRef
+) {
+  const guard = condition.value;
+
+  if (
+    !rules?.keys?.directional ||
+    !isRecord(guard) ||
+    Object.keys(guard).length !== 1 ||
+    !isRecord(guard["properties"])
+  ) {
+    return null;
+  }
+
+  const [name, other] = Object.keys(guard["properties"]);
+
+  if (
+    name === undefined ||
+    other !== undefined ||
+    !rules.keys.required.has(name)
+  ) {
+    return null;
+  }
+
+  const field = graph.child(condition, "properties", name);
+  const tags = tagDomain(graph, rules.roots, name);
+
+  if (!tags || hidden(field, graph, direction)) {
+    return null;
+  }
+
+  const matches = predicates(graph)(field);
+
+  const select = (exclude: boolean): TypeExpr => {
+    const type = union(
+      tags.filter((tag) => matches(tag) !== exclude).map(literal)
+    );
+
+    return { kind: "object", fields: [{ name, type, required: true }] };
+  };
+
+  return { positive: select(false), negative: select(true) };
 }

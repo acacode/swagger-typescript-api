@@ -289,6 +289,26 @@ function constraintArms(
   return implicit ? { array: union(array), object: union(object) } : undefined;
 }
 
+function objectCases(type: TypeExpr): TypeExpr {
+  const value = typeProjection(type);
+
+  if (isString(value)) {
+    return value;
+  }
+
+  if (value.kind === "untyped") {
+    return objectCases(value.object);
+  }
+
+  if ("members" in value) {
+    const combine = value.kind === "intersection" ? intersect : union;
+
+    return combine(value.members.map(objectCases));
+  }
+
+  return value;
+}
+
 function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   const rest: TypeExpr[] = [];
   const groups: Constraints[] = [];
@@ -354,7 +374,14 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
       return intersect([constraint, choice]);
     });
 
-    return [...rest.filter((part) => part !== member), union(projected)];
+    const result = [
+      ...rest.filter((part) => part !== member),
+      union(projected),
+    ];
+
+    return !isString(member) && member.kind === "object"
+      ? result.map(objectCases)
+      : result;
   }
 
   return members;

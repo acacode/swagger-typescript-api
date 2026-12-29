@@ -8,8 +8,8 @@ import {
   fields as schemaFields,
 } from "../dialects/positions.ts";
 import { isRecord, isString, strings } from "../input/values.ts";
-import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
-import type { Composition } from "./composition.ts";
+import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
+import type { Composition, HiddenArm } from "./composition.ts";
 import {
   branchScope,
   conditionRoots,
@@ -23,6 +23,7 @@ import {
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
 import { checkPatternBounds } from "./numbers.ts";
+import { conditionTags } from "./tagged-alternatives.ts";
 import type { ArrayTypeExpr, TypeExpr, Field } from "./types.ts";
 import {
   annotation,
@@ -288,7 +289,10 @@ export function remainingProperties(
 
 // As with an untyped required keyword, presence alone neither forces an
 // object nor marks its fields as evaluated for unevaluatedProperties.
-export function requireBranchFields(names: string[], int64 = false): TypeExpr {
+export function requireBranchFields(
+  names: string[],
+  int64 = false
+): Extract<TypeExpr, { kind: "untyped" }> {
   return {
     kind: "untyped",
     array: "unknown",
@@ -306,33 +310,234 @@ export function requireBranchFields(names: string[], int64 = false): TypeExpr {
   };
 }
 
-// A dependent schema only hides its field while its trigger is present.
-function requiredUnlessTriggered({ rules, schema }: TranslationContext) {
-  const keys = rules?.keys;
-  const triggers = keys?.directional?.triggers;
+const absent = (names: string[]): TypeExpr => ({
+  kind: "object",
+  fields: names.map((name) => ({ name, required: false, type: "never" })),
+});
 
-  if (!keys || !triggers || !triggers.size) {
+// A lone required key partitions objects by presence, regardless of its value.
+export function presenceGuard(
+  rules: Composition | undefined,
+  guard: JsonValue | undefined
+) {
+  const directional = rules?.keys?.directional;
+
+  if (!directional || !isRecord(guard) || Object.keys(guard).length !== 1) {
+    return null;
+  }
+
+  const names = strings(guard["required"]);
+
+  if (names.length !== 1) {
+    return null;
+  }
+
+  // Non-objects always satisfy required, so only the positive arm admits them.
+  const present = requireBranchFields(names, rules.int64);
+
+  // A conditional format leaves the numeric representation to the chosen arm.
+  if (rules.integerChoice?.canEmitBigInt === true) {
+    present.number = union(["number", "int64"]);
+  }
+
+  return {
+    positive: directional.object ? present.object : present,
+    negative: absent(names),
+  };
+}
+
+// A reference and an allOf containing it can reach the same selections
+// through distinct arrays. Name each suffix once instead of unfolding it.
+function branchPaths() {
+  const cache = new Map<HiddenArm[], number>();
+  const paths = new Map<string, number>();
+
+  return function path(arms: HiddenArm[] | undefined): number | undefined {
+    const known = arms && cache.get(arms);
+
+    if (!arms || known !== undefined) {
+      return known;
+    }
+
+    const key = JSON.stringify(
+      arms.map(({ branch, nested }) => [branch.id, path(nested)])
+    );
+
+    const id = paths.get(key) ?? paths.size;
+    paths.set(key, id);
+    cache.set(arms, id);
+
+    return id;
+  };
+}
+
+interface Visibility {
+  excluded: TypeExpr;
+  visible: TypeExpr;
+}
+
+// Match an exemption without converting values a second time. In the
+// projection, the field must also be absent on the selected path.
+function conditionalRequirements(context: TranslationContext) {
+  const { schema, rules, translate } = context;
+  const alternatives = rules?.keys?.directional?.alternatives;
+
+  if (!alternatives || !alternatives.size) {
     return [];
   }
 
-  return strings(schema["required"]).flatMap((name) => {
-    const names = triggers.get(name);
+  function selection(arm: HiddenArm): [TypeExpr, TypeExpr] {
+    if (arm.trigger !== undefined) {
+      return [
+        requireBranchFields([arm.trigger], rules?.int64),
+        absent([arm.trigger]),
+      ];
+    }
 
-    if (!names || names.some((key) => keys.required.has(key))) {
+    if (!arm.condition) {
+      return [translate(arm.branch, "Alternative"), "unknown"];
+    }
+
+    const condition = translate(arm.condition, "If");
+    const presence = presenceGuard(rules, arm.condition.value);
+    const tags = presence ?? conditionTags(context, arm.condition);
+
+    const [yes, no] = arm.negative
+      ? [tags?.negative, tags?.positive]
+      : [tags?.positive, tags?.negative];
+
+    const branch =
+      presence || yes === undefined
+        ? translate(arm.branch, arm.negative ? "Else" : "Then")
+        : "unknown";
+
+    const test: TypeExpr = {
+      kind: "checked",
+      type: "unknown",
+      projection: intersect([yes ?? "unknown", branch]),
+      constraint: arm.negative
+        ? { kind: "if", condition, consequent: "never", alternative: "unknown" }
+        : { kind: "if", condition, alternative: "never" },
+    };
+
+    return [test, no ?? "unknown"];
+  }
+
+  const path = branchPaths();
+
+  function visibility(arms: HiddenArm[], covered = true): Visibility {
+    const exclusions: TypeExpr[] = [];
+    const requirements: TypeExpr[] = [];
+
+    const groups = Map.groupBy(arms, (arm) =>
+      arm.condition ? undefined : arm.group
+    );
+
+    for (const [group, members] of groups) {
+      const shared = members[0]?.nested;
+
+      // The enclosing choice already checks that an arm matches. When all
+      // arms hide the field on the same paths, only those paths matter here.
+      if (
+        covered &&
+        shared &&
+        group?.length === members.length &&
+        members.every((arm) => path(arm.nested) === path(shared))
+      ) {
+        const nested = visibility(shared);
+        exclusions.push(nested.excluded);
+        requirements.push(nested.visible);
+        continue;
+      }
+
+      const choices = new Map<NodeRef, TypeExpr>();
+
+      for (const arm of members) {
+        const [selected, other] = selection(arm);
+
+        if (!arm.nested) {
+          exclusions.push(selected);
+          requirements.push(other);
+          continue;
+        }
+
+        // A trigger or guard alone does not project its branch constraints.
+        const nested = visibility(arm.nested, group !== undefined);
+        exclusions.push(intersect([selected, nested.excluded]));
+
+        if (group) {
+          choices.set(arm.branch, intersect([selected, nested.visible]));
+        } else {
+          const branch = translate(arm.branch, "Alternative");
+          requirements.push(
+            union([other, intersect([branch, nested.visible])])
+          );
+        }
+      }
+
+      if (group && choices.size) {
+        requirements.push(
+          union(
+            group.map(
+              (branch) =>
+                choices.get(branch) ?? translate(branch, "Alternative")
+            )
+          )
+        );
+      }
+    }
+
+    return { excluded: union(exclusions), visible: intersect(requirements) };
+  }
+
+  // Fields hidden on the same paths share a single presence test.
+  const groups = Map.groupBy(strings(schema["required"]), (name) =>
+    path(alternatives.get(name))
+  );
+
+  return [...groups.values()].flatMap((names): TypeExpr[] => {
+    const [first] = names;
+    const arms = first === undefined ? undefined : alternatives.get(first);
+
+    if (
+      !arms ||
+      arms.some(
+        (arm) =>
+          !arm.nested &&
+          arm.trigger !== undefined &&
+          rules?.keys?.required.has(arm.trigger) === true
+      )
+    ) {
       return [];
     }
 
-    const options = [name, ...names].map((key) =>
-      requireBranchFields([key], rules?.int64)
-    );
+    const { excluded, visible } = visibility(arms);
+    const field = requireBranchFields(names, rules?.int64);
 
-    return [union(options)];
+    return [
+      {
+        kind: "checked",
+        type: "unknown",
+        projection: {
+          ...field,
+          object: union([
+            intersect([field.object, visible]),
+            intersect([absent(names), excluded]),
+          ]),
+        },
+        constraint: {
+          kind: "if",
+          condition: union([field, excluded]),
+          alternative: "never",
+        },
+      },
+    ];
   });
 }
 
 export function containerChecks(context: TranslationContext): TypeExpr[] {
   const { schema, node, graph, translate } = context;
-  const parts: TypeExpr[] = requiredUnlessTriggered(context);
+  const parts: TypeExpr[] = conditionalRequirements(context);
 
   if (schema["uniqueItems"] === true) {
     parts.push({

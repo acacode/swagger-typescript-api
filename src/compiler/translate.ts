@@ -46,6 +46,7 @@ import type { TranslationContext } from "./containers.ts";
 import {
   arrayType,
   containerChecks,
+  presenceGuard,
   remainingProperties,
   requireBranchFields,
   objectType,
@@ -76,7 +77,7 @@ import {
 import { modelName } from "./names.ts";
 import { mapScalar, schemaMapper } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
-import { taggedAlternatives } from "./tagged-alternatives.ts";
+import { conditionTags, taggedAlternatives } from "./tagged-alternatives.ts";
 import type {
   TypeDeclaration,
   DiscriminatorHint,
@@ -516,6 +517,14 @@ function compose(
   return parts;
 }
 
+function matchOnly(condition: TypeExpr): TypeExpr {
+  return {
+    kind: "checked",
+    type: "unknown",
+    constraint: { kind: "if", condition, alternative: "never" },
+  };
+}
+
 function conditional(context: WireContext): TypeExpr {
   const { schema, graph, node } = context;
   const guard = schema["if"];
@@ -534,11 +543,13 @@ function conditional(context: WireContext): TypeExpr {
     );
   }
 
+  const directional = context.rules?.keys?.directional;
+
+  const requiresFields = (key: string) =>
+    directional?.branches.has(graph.child(node, key).id) === true;
+
   const applies = (key: string) =>
-    schema[key] !== undefined ||
-    context.rules?.keys?.directional?.branches.has(
-      graph.child(node, key).id
-    ) === true;
+    schema[key] !== undefined || requiresFields(key);
 
   const condition = isBoolean(guard)
     ? guard
@@ -553,26 +564,42 @@ function conditional(context: WireContext): TypeExpr {
   const test = branch("if");
   const consequent = applies("then") ? branch("then") : undefined;
 
-  // A generated presence check must not let a guard without an authored then
-  // contribute its numeric conversions.
-  const conditionType: TypeExpr =
-    schema["then"] === undefined && consequent !== undefined
-      ? {
-          kind: "checked",
-          type: "unknown",
-          constraint: { kind: "if", condition: test, alternative: "never" },
-        }
-      : test;
+  const syntheticThen =
+    schema["then"] === undefined && consequent !== undefined;
 
   const alternative = branch("else");
+  const predicate = graph.child(node, "if");
+
+  // Nested exemptions project only object fields. Keep the selected branch's
+  // scalar constraints as well when the parent admits non-objects.
+  const nested =
+    directional?.object === false &&
+    directional.alternatives
+      .values()
+      .some((arms) => arms.some((arm) => arm.condition?.id === predicate.id));
+
+  const direct = requiresFields("then") || requiresFields("else");
+
+  const selection =
+    direct || nested
+      ? (presenceGuard(context.rules, guard) ??
+        conditionTags(context, predicate))
+      : null;
+
+  const positive = consequent ?? "unknown";
 
   return {
     kind: "checked",
     type: "unknown",
-    projection: union([consequent ?? "unknown", alternative]),
+    projection: selection
+      ? union([
+          intersect([selection.positive, positive]),
+          intersect([selection.negative, alternative]),
+        ])
+      : union([positive, alternative]),
     constraint: {
       kind: "if",
-      condition: conditionType,
+      condition: syntheticThen ? matchOnly(test) : test,
       ...(consequent !== undefined && { consequent }),
       alternative,
     },
@@ -911,8 +938,6 @@ export class TypeTranslator {
     // A scalar frame per container exceeds the Node 22 stack at the supported depth.
     for (const type of types) {
       if (type === "object") {
-        // Distributing a numeric representation does not transfer the
-        // parent's object key requirements to the selected branch.
         alternatives.push(
           parent.wire === "opaque" ? "Blob" : objectType(parent)
         );
