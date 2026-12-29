@@ -20,7 +20,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: git submodule update --init vendor/json-schema-test-suite
       - name: Set-up Mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache: false
       - run: bun install --frozen-lockfile
@@ -66,7 +66,7 @@ jobs:
       MISE_NODE_VERSION: ${{ matrix.node-version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache: false
       - run: test "$(node -p process.versions.node)" = "$MISE_NODE_VERSION"
@@ -80,18 +80,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: git submodule update --init vendor/spock
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           cache: false
       - run: bun install --frozen-lockfile
-      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: rustup toolchain install 1.101.0 --profile minimal
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             ${{ runner.temp }}/spock-target
-          key: spock-${{ runner.os }}-${{ runner.arch }}-1.100.1-${{ hashFiles('verification/writes/Cargo.*', 'verification/writes/*.rs', 'verification/writes/spock.patch', 'vendor/spock/Cargo.toml') }}
+          key: spock-${{ runner.os }}-${{ runner.arch }}-1.101.0-${{ hashFiles('verification/writes/Cargo.*', 'verification/writes/*.rs', 'verification/writes/spock.patch', 'vendor/spock/Cargo.toml') }}
       - run: mise run writes --out "$RUNNER_TEMP/write-proofs"
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/spock-target

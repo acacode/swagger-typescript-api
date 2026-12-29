@@ -98,7 +98,9 @@ function matchesPlan(plan: IntegerPlan, value: DecodedBody["data"]) {
       );
     }
 
-    return plan.allowed.some((candidate) => candidate === value);
+    const allowed: readonly unknown[] = plan.allowed;
+
+    return allowed.includes(value);
   }
 
   if (plan.kind === "array") {

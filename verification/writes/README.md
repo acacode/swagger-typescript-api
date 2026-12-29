@@ -1,10 +1,10 @@
 # Check writes without a distinguishing input
 
-Run this test from the repository root after installing the locked dependencies. It needs Python 3.11 or later, Git, tar and Rust 1.100.1. Mise supplies Z3 5.5.0.
+Run this test from the repository root after installing the locked dependencies. It needs Python 3.11 or later, Git, tar and Rust 1.101.0. Mise supplies Z3 5.5.0.
 
 ```sh
 git submodule update --init vendor/spock
-rustup toolchain install 1.100.1 --profile minimal
+rustup toolchain install 1.101.0 --profile minimal
 out=$(mktemp -d)
 mise run writes --out "$out"
 ```

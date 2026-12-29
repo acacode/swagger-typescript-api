@@ -33,8 +33,8 @@ export type FindPetsInput = {
 
 export type FindPetsResult =
   /** pet response */
-  | HttpCase<"200", 200, Decoded<"application/json", Pet[]>> /** unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Pet[]>>
+  | /** unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>
@@ -52,8 +52,8 @@ export type AddPetInput = {
 
 export type AddPetResult =
   /** pet response */
-  | HttpCase<"200", 200, Decoded<"application/json", Pet>> /** unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Pet>>
+  | /** unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>
@@ -79,8 +79,8 @@ export type DeletePetResult =
       {
         kind: "empty";
       }
-    > /** unexpected error */
-  | HttpCase<
+    >
+  | /** unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>
@@ -100,8 +100,8 @@ export type FindPetByIdInput = {
 
 export type FindPetByIdResult =
   /** pet response */
-  | HttpCase<"200", 200, Decoded<"application/json", Pet>> /** unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Pet>>
+  | /** unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>

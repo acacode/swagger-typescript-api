@@ -30,7 +30,7 @@ def build(work):
         CARGO_TARGET_DIR=str(target),
         CARGO_PROFILE_DEV_DEBUG="0",
         CARGO_PROFILE_DEV_OPT_LEVEL="1",
-        RUSTUP_TOOLCHAIN="1.100.1",
+        RUSTUP_TOOLCHAIN="1.101.0",
     )
     cargo = ["cargo", "build", "--locked"]
     subprocess.run(cargo, cwd=HERE, env=env, check=True)

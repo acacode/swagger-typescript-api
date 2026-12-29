@@ -67,12 +67,12 @@ export type GetSquareInput = {
 export type GetSquareResult =
   /** OK
    * markSquare */
-  | HttpCase<
-      "200",
-      200,
-      Decoded<"application/json", Mark>
-    > /** The provided parameters are incorrect */
-  | HttpCase<"400", 400, Decoded<"text/html", TextValue<ErrorMessage>>>
+  | HttpCase<"200", 200, Decoded<"application/json", Mark>>
+  | /** The provided parameters are incorrect */ HttpCase<
+      "400",
+      400,
+      Decoded<"text/html", TextValue<ErrorMessage>>
+    >
   | HttpCase<
       null,
       number,
@@ -100,19 +100,19 @@ export type PutSquareInput = {
 
 export type PutSquareResult =
   /** OK */
-  | HttpCase<
-      "200",
-      200,
-      Decoded<"application/json", Status>
-    > /** Mark operation has not completed. Use callback to check for progress */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Status>>
+  | /** Mark operation has not completed. Use callback to check for progress */ HttpCase<
       "202",
       202,
       {
         kind: "empty";
       }
-    > /** The provided parameters are incorrect */
-  | HttpCase<"400", 400, Decoded<"text/html", TextValue<ErrorMessage>>>
+    >
+  | /** The provided parameters are incorrect */ HttpCase<
+      "400",
+      400,
+      Decoded<"text/html", TextValue<ErrorMessage>>
+    >
   | HttpCase<
       null,
       number,

@@ -114,8 +114,8 @@ export type GetEstimatesPriceInput = {
 
 export type GetEstimatesPriceResult =
   /** An array of price estimates by product */
-  | HttpCase<"200", 200, Decoded<"application/json", PriceEstimate[]>> /** Unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", PriceEstimate[]>>
+  | /** Unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>
@@ -142,8 +142,8 @@ export type GetEstimatesTimeInput = {
 
 export type GetEstimatesTimeResult =
   /** An array of products */
-  | HttpCase<"200", 200, Decoded<"application/json", Product[]>> /** Unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Product[]>>
+  | /** Unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>
@@ -166,8 +166,8 @@ export type GetProductsInput = {
 
 export type GetProductsResult =
   /** An array of products */
-  | HttpCase<"200", 200, Decoded<"application/json", Product[]>> /** Unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Product[]>>
+  | /** Unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>
@@ -190,8 +190,8 @@ export type GetHistoryInput = {
 
 export type GetHistoryResult =
   /** History information for the given user */
-  | HttpCase<"200", 200, Decoded<"application/json", Activities>> /** Unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Activities>>
+  | /** Unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>
@@ -207,8 +207,8 @@ export type GetMeInput = Record<string, never>;
 
 export type GetMeResult =
   /** Profile information for a user */
-  | HttpCase<"200", 200, Decoded<"application/json", Profile>> /** Unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Profile>>
+  | /** Unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>

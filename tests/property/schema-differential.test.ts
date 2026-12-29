@@ -312,8 +312,29 @@ describe.each(schemaVersions)(
       }
     );
 
+    it("compares valueOf and toString as data when checking uniqueItems", async () => {
+      const schema = { type: "array", uniqueItems: true };
+      const item = { valueOf: 1, toString: "a" };
+
+      const inputs = [
+        [item, { toString: "a", valueOf: 1 }],
+        [item, { ...item, valueOf: 2 }],
+        [item, { ...item, toString: "b" }],
+      ];
+
+      const accepts = await validators(openapi, { Model: schema });
+      const validate = new Ajv2020().compile(schema);
+
+      await expect(
+        differences({ schema }, inputs, [false, true, true], {
+          ajv: inputs.map((value) => validate(value)),
+          generated: inputs.map((value) => accepts("Model", value)),
+        })
+      ).resolves.toStrictEqual([]);
+    });
+
     it("does not carry evaluated keys from a failed anyOf branch into a successful one", async () => {
-      // Ajv 8.20 retains an annotation from the failed pattern. Core §11 requires discarding it.
+      // Ajv retains the failed pattern's annotation despite JSON Schema Core §7.7.1.2.
       const schema = {
         anyOf: [true, { patternProperties: { "^x": { type: "integer" } } }],
         unevaluatedProperties: false,

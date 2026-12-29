@@ -28,8 +28,8 @@ export type ListPetsInput = {
 
 export type ListPetsResult =
   /** A paged array of pets */
-  | HttpCase<"200", 200, Decoded<"application/json", Pets>> /** unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Pets>>
+  | /** unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>
@@ -50,8 +50,8 @@ export type CreatePetsResult =
       {
         kind: "empty";
       }
-    > /** unexpected error */
-  | HttpCase<
+    >
+  | /** unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>
@@ -71,8 +71,8 @@ export type ShowPetByIdInput = {
 
 export type ShowPetByIdResult =
   /** Expected response to a valid request */
-  | HttpCase<"200", 200, Decoded<"application/json", Pets>> /** unexpected error */
-  | HttpCase<
+  | HttpCase<"200", 200, Decoded<"application/json", Pets>>
+  | /** unexpected error */ HttpCase<
       "default",
       number,
       | Decoded<"application/json", Error1>

@@ -207,30 +207,30 @@ export type GetGifsByIdResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {
@@ -269,30 +269,30 @@ export type RandomGifResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {
@@ -339,30 +339,30 @@ export type SearchGifsResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {
@@ -399,30 +399,30 @@ export type TranslateGifResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {
@@ -464,30 +464,30 @@ export type TrendingGifsResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {
@@ -524,30 +524,30 @@ export type GetGifByIdResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {
@@ -586,30 +586,30 @@ export type RandomStickerResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {
@@ -656,30 +656,30 @@ export type SearchStickersResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {
@@ -716,30 +716,30 @@ export type TranslateStickerResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {
@@ -781,30 +781,30 @@ export type TrendingStickersResult =
           [Symbol.iterator]?: never;
         }
       >
-    > /** Your request was formatted incorrectly or missing required parameters. */
-  | HttpCase<
+    >
+  | /** Your request was formatted incorrectly or missing required parameters. */ HttpCase<
       "400",
       400,
       {
         kind: "empty";
       }
-    > /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */
-  | HttpCase<
+    >
+  | /** You weren't authorized to make your request; most likely this indicates an issue with your API Key. */ HttpCase<
       "403",
       403,
       {
         kind: "empty";
       }
-    > /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */
-  | HttpCase<
+    >
+  | /** The particular GIF you are requesting was not found. This occurs, for example, if you request a GIF by an id that does not exist. */ HttpCase<
       "404",
       404,
       {
         kind: "empty";
       }
-    > /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
-     *  */
-  | HttpCase<
+    >
+  | /** Your API Key is making too many requests. Read about [requesting a Production Key](https://developers.giphy.com/docs/#access) to upgrade your API Key rate limits.
+     *  */ HttpCase<
       "429",
       429,
       {

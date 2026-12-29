@@ -65,12 +65,12 @@ export type ListSearchableFieldsInput = {
 
 export type ListSearchableFieldsResult =
   /** The dataset API for the given version is found and it is accessible to consume. */
-  | HttpCase<
-      "200",
-      200,
+  | HttpCase<"200", 200, Decoded<"application/json", string>>
+  | /** The combination of dataset name and version is not found in the system or it is not published yet to be consumed by public. */ HttpCase<
+      "404",
+      404,
       Decoded<"application/json", string>
-    > /** The combination of dataset name and version is not found in the system or it is not published yet to be consumed by public. */
-  | HttpCase<"404", 404, Decoded<"application/json", string>>
+    >
   | HttpCase<
       null,
       number,
@@ -115,8 +115,8 @@ export type PerformSearchResult =
           };
         }[]
       >
-    > /** No matching record found for the given criteria. */
-  | HttpCase<
+    >
+  | /** No matching record found for the given criteria. */ HttpCase<
       "404",
       404,
       {

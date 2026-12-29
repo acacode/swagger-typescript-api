@@ -1,5 +1,5 @@
 # /// script
-# dependencies = ["jsonschema-rs==0.67.0"]
+# dependencies = ["jsonschema-rs==0.68.0"]
 # ///
 
 import json
