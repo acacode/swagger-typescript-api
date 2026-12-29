@@ -540,7 +540,7 @@ function requestChoices(
   return describe(f.createTypeReferenceNode(name, args), description);
 }
 
-function implicitBlob(type: ts.TypeNode) {
+function implicitBlob(type: ts.TypeNode, checked: boolean) {
   const blob = f.createTypeReferenceNode("Blob");
 
   if (type.kind === ts.SyntaxKind.UnknownKeyword) {
@@ -549,13 +549,24 @@ function implicitBlob(type: ts.TypeNode) {
 
   const parts = ts.isIntersectionTypeNode(type) ? type.types : [type];
 
-  return parts.some(
+  const hasBlob = parts.some(
     (part) =>
       ts.isTypeReferenceNode(part) &&
       ts.isIdentifier(part.typeName) &&
       part.typeName.text === "Blob"
-  )
-    ? type
+  );
+
+  if (hasBlob) {
+    return type;
+  }
+
+  // A Blob can structurally match an object even when its validator
+  // rejects files. TextValue keeps open schemas and explicit Blob arms.
+  return checked
+    ? f.createTypeReferenceNode("Extract", [
+        f.createTypeReferenceNode("TextValue", [type, blob]),
+        blob,
+      ])
     : f.createIntersectionTypeNode([type, blob]);
 }
 
@@ -767,7 +778,10 @@ function requestType(
               prop(
                 "body",
                 true,
-                implicitBlob((single.binary ?? single.build)(inline))
+                implicitBlob(
+                  (single.binary ?? single.build)(inline),
+                  media?.[0]?.validator !== undefined
+                )
               )
             )
           );
