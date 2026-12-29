@@ -1014,6 +1014,8 @@ function* selectors(graph: Graph, layers: Layer[]): Generator<HiddenArm> {
 
 type HiddenFields = Map<string, HiddenArm[]>;
 
+const alwaysHidden = (): HiddenArm[] => [];
+
 interface BranchVisibility {
   parent: Composition;
   selected: string;
@@ -1044,8 +1046,7 @@ function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
 
       for (const name of Object.keys(fields(properties))) {
         if (hidden(graph.child(properties, name), graph, direction)) {
-          // An empty path hides the field throughout this arm.
-          excluded.set(name, []);
+          excluded.set(name, alwaysHidden());
         }
       }
     }
@@ -1107,8 +1108,6 @@ function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
   return { alternatives, local, conditional };
 }
 
-// A requirement in one choice may be hidden by another choice on the
-// same value. Alternative arms in the same group never constrain each other.
 function siblingVisibility(
   local: Map<HiddenArm, ArmFields>,
   alternatives: HiddenFields,
@@ -1121,7 +1120,7 @@ function siblingVisibility(
 
     for (const name of child.required) {
       if (excluded.has(name)) {
-        shared.set(name, []);
+        shared.set(name, alwaysHidden());
         continue;
       }
 
@@ -1165,7 +1164,6 @@ function distributeRequirements(
       inherited?.fields.has(name) !== true &&
       arms.every((arm) => arm.nested === undefined && arm.group === group)
     ) {
-      // Only a local group can enforce the requirement on its visible arms.
       alternatives.delete(name);
       const excluded = new Set(arms.map((arm) => arm.branch));
 
@@ -1268,11 +1266,10 @@ function selectorScope(
 
   if (project) {
     for (const [{ branch }, child] of local) {
-      if (
-        child.nested &&
-        (child.required.size || child.excluded.size) &&
-        !siblings.has(branch.id)
-      ) {
+      const needsEnclosingScope =
+        child.nested && (child.required.size > 0 || child.excluded.size > 0);
+
+      if (needsEnclosingScope && !siblings.has(branch.id)) {
         siblings.set(branch.id, new Map());
       }
     }
@@ -1815,10 +1812,10 @@ function branchConstraints(
 function visibleBranch(
   { graph, direction, rules }: TranslationContext,
   branch: NodeRef,
-  visibility?: HiddenFields,
+  visibility: HiddenFields,
   scope?: Composition
 ): Composition | undefined {
-  if (!rules || !visibility) {
+  if (!rules) {
     return scope;
   }
 
@@ -1832,12 +1829,12 @@ function visibleBranch(
     return scope;
   }
 
-  // A repeated reference can be projected under opposite guards.
   const selected = scope ?? local;
+  const branchKey = `${rules.key}\0${branch.id}\0${selected.key}`;
 
   return {
     ...selected,
-    key: `${rules.key}\0${branch.id}\0${selected.key}`,
+    key: branchKey,
     container:
       local.keys?.directional?.object === true ? "object" : selected.container,
     projectKeys: true,
@@ -1846,9 +1843,6 @@ function visibleBranch(
   };
 }
 
-// A sibling being tested keeps the visibility rules from its own group.
-// Arms on the path to this test are already selected. Their hidden fields
-// are unconditional here and must not trigger another sibling test.
 export function matchingScope(
   context: TranslationContext,
   branch: NodeRef
@@ -1865,7 +1859,7 @@ export function matchingScope(
     }
 
     for (const name of scope.keys.hidden) {
-      missing.set(name, []);
+      missing.set(name, alwaysHidden());
     }
 
     const visibility = scope.keys.directional.siblings.get(branch.id);
@@ -1905,18 +1899,18 @@ export function branchScope(
   const scope = branchConstraints(context, branch, keyword);
   const directional = rules?.keys?.directional;
 
-  // Keep the other arms in the same object domain. An untyped alternative
-  // would otherwise add every scalar type to each factor of the product.
   const choice = keyword === "anyOf" || keyword === "oneOf";
 
-  const sharedObject =
+  const inheritObjectScope =
     choice && directional?.object === true && directional.siblings.size > 0;
 
-  const visibility =
-    directional?.siblings.get(branch.id) ??
-    (sharedObject ? new Map<string, HiddenArm[]>() : undefined);
+  const visibility = directional?.siblings.get(branch.id);
 
-  return visibleBranch(context, branch, visibility, scope);
+  if (!visibility && !inheritObjectScope) {
+    return scope;
+  }
+
+  return visibleBranch(context, branch, visibility ?? new Map(), scope);
 }
 
 const aliasMetadata = new Set([

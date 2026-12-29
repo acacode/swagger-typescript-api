@@ -422,8 +422,6 @@ function conditionalRequirements(context: TranslationContext) {
       ? [tags?.negative, tags?.positive]
       : [tags?.positive, tags?.negative];
 
-    // A presence or tag test already selects its branch. Repeating that
-    // branch here multiplies the checks of each later selector in a chain.
     const test: TypeExpr = {
       kind: "checked",
       type: "unknown",
