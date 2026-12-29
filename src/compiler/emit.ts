@@ -6,7 +6,13 @@ import type { Direction, JsonValue, NodeRef, Options } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
-import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
+import {
+  allocate,
+  checkedArrayBounds,
+  enumKey,
+  sortedEntries,
+  typeProjection,
+} from "./names.ts";
 import { typeProducts } from "./type-products.ts";
 import type {
   ArrayTypeExpr,
@@ -247,14 +253,6 @@ function isScalarArm(type: TypeExpr) {
     !Array.isArray(type.value) &&
     !isRecord(type.value)
   );
-}
-
-function checkedArrayBounds(member: TypeExpr) {
-  return !isString(member) &&
-    member.kind === "checked" &&
-    member.constraint.kind === "array"
-    ? member.constraint
-    : undefined;
 }
 
 function projectedIntersection(expr: TypeExpr): TypeExpr {
@@ -499,6 +497,23 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   return members;
 }
 
+function* intersectionMembers(members: TypeExpr[], lookup: Lookup) {
+  const pending = new Set(members);
+
+  for (const member of pending) {
+    const type =
+      !isString(member) && member.kind === "ref" ? lookup(member.id) : member;
+
+    if (type !== undefined && !isString(type) && type.kind === "intersection") {
+      for (const term of type.members) {
+        pending.add(term);
+      }
+    } else {
+      yield type;
+    }
+  }
+}
+
 function arrayIntersection(
   members: TypeExpr[],
   emit: (member: TypeExpr) => ts.TypeNode,
@@ -509,32 +524,28 @@ function arrayIntersection(
   let max = Infinity;
   let slots = 0;
 
-  const pending = new Set(members);
-
-  for (const member of pending) {
-    const type =
-      !isString(member) && member.kind === "ref" ? lookup(member.id) : member;
-
+  for (const type of intersectionMembers(members, lookup)) {
     if (type === undefined || isString(type)) {
       return undefined;
     }
 
-    if (type.kind === "intersection") {
-      for (const term of type.members) {
-        pending.add(term);
-      }
-
-      continue;
-    }
-
-    if (type.kind !== "array" || expanding.has(type)) {
+    if (type.kind === "array" && !expanding.has(type)) {
+      arrays.push(type);
+      slots = Math.max(slots, type.prefix.length);
+    } else if (type.kind !== "checked" || typeProjection(type) !== "unknown") {
       return undefined;
     }
 
-    arrays.push(type);
-    min = Math.max(min, type.min);
-    max = Math.min(max, type.max ?? Infinity);
-    slots = Math.max(slots, type.prefix.length);
+    const bounds = type.kind === "checked" ? type.constraint : type;
+
+    if (bounds.kind === "array") {
+      min = Math.max(min, bounds.min);
+      max = Math.min(max, bounds.max ?? Infinity);
+    }
+  }
+
+  if (!arrays.length) {
+    return undefined;
   }
 
   if (min > max) {

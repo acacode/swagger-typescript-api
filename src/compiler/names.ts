@@ -293,6 +293,14 @@ export interface TypeEnvironment {
   imports: (TypeImport & { local: string })[];
 }
 
+export function checkedArrayBounds(member: TypeExpr) {
+  return !isString(member) &&
+    member.kind === "checked" &&
+    member.constraint.kind === "array"
+    ? member.constraint
+    : undefined;
+}
+
 export function typeProjection(expr: TypeExpr): TypeExpr {
   let current = expr;
 
@@ -331,7 +339,10 @@ function bindContainerTypes(
       return { kind: "ref", id };
     };
 
-    const type = typeProjection(original);
+    const type = checkedArrayBounds(original)
+      ? original
+      : typeProjection(original);
+
     env.types.set(
       identifier,
       !isString(type) && type.kind === "untyped"
