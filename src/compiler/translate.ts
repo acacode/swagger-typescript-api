@@ -323,10 +323,36 @@ function supportsFinite(graph: Graph, node: NodeRef, schema: Raw) {
 
 // Keep the original alternatives for validation. Dropping a branch from a
 // oneOf before checking it would change its exclusive match count.
-function projectNegation(graph: Graph, excluded: NodeRef, type: TypeExpr) {
+function projectNegation(
+  graph: Graph,
+  excluded: NodeRef,
+  type: TypeExpr,
+  declarations: ReadonlyMap<string, PendingDeclaration>
+) {
   const kinds = new Map<string, boolean | null>();
   const predicate = predicates(graph);
   let exact = true;
+
+  function declaredKind(part: Exclude<TypeExpr, string>) {
+    if (part.kind !== "ref") {
+      return part.kind;
+    }
+
+    const target = declarations.get(part.id)?.node;
+    const schema = target && constraintTarget(graph, target).value;
+
+    if (
+      !isRecord(schema) ||
+      schema["$ref"] !== undefined ||
+      legacyNullable(graph, schema)
+    ) {
+      return null;
+    }
+
+    const types = typesOf(schema);
+
+    return types.length === 1 ? types[0] : null;
+  }
 
   function keepKind(part: TypeExpr, kind: string): TypeExpr {
     if (!kinds.has(kind)) {
@@ -353,12 +379,14 @@ function projectNegation(graph: Graph, excluded: NodeRef, type: TypeExpr) {
         return intersect(part.members.map(keep));
       }
 
-      if (part.kind === "checked") {
+      if (part.kind === "checked" && part.constraint.kind !== "array") {
         return keep(part.projection ?? part.type);
       }
 
-      if (part.kind === "array" || part.kind === "object") {
-        return keepKind(part, part.kind);
+      const kind = declaredKind(part);
+
+      if (kind === "array" || kind === "object") {
+        return keepKind(part, kind);
       }
 
       if (
@@ -1107,7 +1135,7 @@ export class TypeTranslator {
 
     const { exact, projection } =
       context.wire === "json"
-        ? projectNegation(graph, negated, type)
+        ? projectNegation(graph, negated, type, this.pending)
         : { exact: false, projection: type };
 
     if (!exact) {
