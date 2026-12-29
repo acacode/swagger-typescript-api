@@ -140,6 +140,39 @@ describe("Generated array bounds (#652)", () => {
     }
   );
 
+  it.each(fetchModes)(
+    "keeps each dimension bounded when allOf constrains a different axis (%s)",
+    async (mode) => {
+      const plane = { type: "array", items: array };
+      const cube = { type: "array", items: plane };
+
+      const allOf = [
+        { ...cube, maxItems: 41 },
+        { ...cube, items: { ...plane, maxItems: 41 } },
+        { ...cube, items: { ...plane, items: { ...array, maxItems: 41 } } },
+      ];
+
+      const schemas = { Cube: { allOf } };
+      const source = doc({ openapi: "3.1.2", components: { schemas } });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const cube: api.Cube = [[[1, 2], []]];
+        cube[0]?.[0]?.push(/*TS2345*/"x"/*end*/);
+        type Plane = NonNullable<api.Cube[number]>;
+        type Row = NonNullable<Plane[number]>;
+        type Width = api.Cube["length"];
+        type Bounds = Assert<Equal<Extract<Width, 41 | 42>, 41>>;
+        type Height = Assert<Equal<Plane["length"], Width>>;
+        type Depth = Assert<Equal<Row["length"], Width>>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("compiles large homogeneous and mixed arrays with usable element types", async () => {
     const schemas = {
       Values: { ...array, maxItems: 129 },
