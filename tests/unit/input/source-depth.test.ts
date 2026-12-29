@@ -25,12 +25,19 @@ describe("source resource limits", () => {
     await expect(
       read(document({ ...data, "x-second": nested(shared, 211) }))
     ).resolves.toMatchObject({ diagnostics: [] });
+    const uri = "https://example.test/dir/openapi.json";
     await expect(
-      read(document({ ...data, "x-a/b~": nested(shared, 212) }))
+      read({
+        source: {
+          kind: "document",
+          baseUri: `${uri}?version=2#root`,
+          value: { ...data, "x-a/b~": nested(shared, 212) },
+        },
+      })
     ).rejects.toMatchObject({
       code: "INPUT_DEPTH",
       source: {
-        uri: "memory:/openapi",
+        uri,
         pointer: `/x-a~1b~0${"/0".repeat(212)}`,
       },
     });
@@ -55,6 +62,20 @@ describe("source resource limits", () => {
     ).rejects.toMatchObject({
       code: "INPUT_DEPTH",
       source: { uri: pathToFileURL(path).href, pointer },
+    });
+  });
+
+  it("counts numeric leaves in shared arrays at the expansion limit", async () => {
+    const row = Array.from({ length: 999 }, (_, index) => index);
+    const repeats = 1_000_000 / (row.length + 1);
+    const rows = Array.from({ length: 1 + repeats }, () => row);
+    const source = document({ openapi: "3.1.0", "x-rows": rows });
+    await expect(read(source)).resolves.toMatchObject({ diagnostics: [] });
+
+    rows.push(row);
+    await expect(read(source)).rejects.toMatchObject({
+      code: "INPUT_EXPANSION",
+      source: { uri: "memory:/openapi", pointer: "/x-rows/1001" },
     });
   });
 

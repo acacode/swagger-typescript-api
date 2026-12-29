@@ -5,6 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 import { IntegerBranch } from "../../../src/runtime/integer-choices.ts";
 import type { IntegerPath } from "../../../src/runtime/integer-choices.ts";
 
+function project(branch: IntegerBranch, root: IntegerPath) {
+  const charge = vi.fn<(work: number) => void>();
+
+  return branch.solve(root, charge, (data) => data);
+}
+
 function independentChoices() {
   const branch = new IntegerBranch();
   const fields = new Map<string, IntegerPath>();
@@ -26,6 +32,60 @@ function independentChoices() {
 }
 
 describe("Integer branch search", () => {
+  it("preserves the unsafe integer when either choice can keep one bigint", () => {
+    const count: IntegerPath = {};
+    const id: IntegerPath = {};
+
+    const root = {
+      fields: new Map([
+        ["count", count],
+        ["id", id],
+      ]),
+    };
+
+    const value = 9_007_199_254_740_993n;
+    const rounded = new IntegerBranch();
+    rounded.requireBigInt(count, 1n);
+    rounded.requireNumber(id, Number(value));
+    const lossless = new IntegerBranch();
+    lossless.requireNumber(count, 1);
+    lossless.requireBigInt(id, value);
+
+    const branch = new IntegerBranch();
+    branch.anyOf(root, [rounded, lossless]);
+
+    expect(project(branch, root)).toStrictEqual({ count: 1, id: value });
+  });
+
+  it("omits a field projection when one alternative leaves it unconstrained", () => {
+    const id: IntegerPath = {};
+    const root = { fields: new Map([["id", id]]) };
+    const numeric = new IntegerBranch();
+    numeric.requireNumber(id, 7);
+    const branch = new IntegerBranch();
+    branch.anyOf(root, [numeric, new IntegerBranch()]);
+
+    expect(project(numeric, root)).toStrictEqual({ id: 7 });
+    expect(project(branch, root)).toBeUndefined();
+  });
+
+  it("drops the nested requirements of a rejected alternative", () => {
+    const path: IntegerPath = {};
+    const exact = new IntegerBranch();
+    exact.requireBigInt(path, 7n);
+    const conflicting = new IntegerBranch();
+    conflicting.requireNumber(path, 7);
+    conflicting.anyOf(path, [exact]);
+    const ordinary = new IntegerBranch();
+    ordinary.requireNumber(path, 7);
+
+    const branch = new IntegerBranch();
+    branch.anyOf(path, [conflicting, ordinary]);
+
+    expect(project(conflicting, path)).toBeNull();
+    expect(project(branch, path)).toBe(7);
+  });
+
   it("relaxes the exact preference when a sibling requires a number", () => {
     const path: IntegerPath = {};
     const branch = new IntegerBranch();

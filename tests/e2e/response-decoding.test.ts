@@ -192,6 +192,15 @@ const source = doc({
           ),
           229: taggedIds({ maxItems: 1 }, { minItems: 2 }),
           230: response(tag("ShortList"), "application/json"),
+          231: response(
+            {
+              type: "object",
+              properties: { count },
+              patternProperties: { "^n-.$": count },
+              additionalProperties: wide,
+            },
+            "application/json"
+          ),
         },
       },
     },
@@ -220,6 +229,7 @@ async function consumer(mode: FetchMode) {
       type Choices = Assert<Equal<Data<"213">, 3n | 4n | 5 | 6>>;
       type Users = Assert<Equal<Data<"217">, (api.User | api.Team)[]>>;
       type Nullable = Assert<Equal<Data<"215">, number>>;
+      type NamedCount = Assert<Equal<Data<"231">["count"], number | undefined>>;
 
       export async function read(status: number, value: string) {
         const { items } = api.createClient({
@@ -499,7 +509,7 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
     }
   });
 
-  it("distinguishes arrays, dictionaries and object alternatives by their required fields", async () => {
+  it("distinguishes named, patterned and additional integer fields from array items", async () => {
     const { read } = await consumer(mode);
 
     for (const [status, value, data] of [
@@ -507,6 +517,11 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
       [218, '{"id":1}', { id: 1 }],
       [219, "[2]", [2]],
       [219, '{"id":2}', { id: 2n }],
+      [
+        231,
+        '{"count":1,"n-🚀":2,"id":9007199254740993}',
+        { count: 1, "n-🚀": 2, id: 9_007_199_254_740_993n },
+      ],
     ] as const) {
       await expect(read(status, value)).resolves.toMatchObject({
         kind: "decoded",

@@ -1,4 +1,5 @@
 /.hegel/
+/.mutator/
 /dist/
 /docs/.docs7/
 /node_modules/

@@ -99,6 +99,30 @@ describe("reference path bounds", () => {
     expect(graph.resolve(origin, ref).value).toStrictEqual({ type: "integer" });
   });
 
+  it("requires canonical decimal indices only when a pointer traverses an array", async () => {
+    const items = Array.from({ length: 11 }, (_, index) => ({ const: index }));
+    const target = { const: "named" };
+    const source = { openapi, "x-items": items, "x-names": { "01": target } };
+
+    for (const [ref, expected] of [
+      ["#/x-items/10", { const: 10 }],
+      ["#/x-names/01", target],
+    ] as const) {
+      const { graph } = await read(document({ ...source, ...reference(ref) }));
+      expect(graph.resolve(graph.root, ref).value).toStrictEqual(expected);
+    }
+
+    for (const index of ["01", "-0", "1.0", "1e0"]) {
+      const ref = `#/x-items/${index}`;
+      await expect(
+        read(document({ ...source, ...reference(ref) }))
+      ).rejects.toMatchObject({
+        code: "REF_NOT_FOUND",
+        source: { uri, pointer: `${owner}/$ref` },
+      });
+    }
+  });
+
   it.each(["api#", "api#name", "#"])(
     "rejects an OpenAPI document fragment %s",
     async ($self) => {

@@ -22,6 +22,22 @@ Run `bun run typecheck` to check the generator, tests and tool configuration wit
 | Interactions within a document | [Generated documents](property/documents.test.ts) | Compile and run the same calls with inherited references and with inline definitions. [Replay a reduced case](#replay-a-generated-document) after a failure. |
 | CLI and documentation | [End-to-end tests](e2e) | Run the generated TypeScript directly in Node.js and check the request and response. The Docs7 tests run examples directly from the guides. |
 
+## Find gaps with mutation tests
+
+[Mutator](https://github.com/mizchi/mutator) makes small changes to the source and checks which tests fail. Use Node.js 24 or later. From the repository root, try the integer branch search with the runtime unit tests.
+
+```sh
+mkdir -p .mutator
+echo 'export default { test: { include: ["tests/unit/runtime/*.test.ts"] } }' > .mutator/runtime.mjs
+bunx -p @mizchi/mutator@0.5.15 mutator --runner vitest \
+  --config .mutator/runtime.mjs --include src/runtime/integer-choices.ts \
+  --skip-hangs -j 2 --max-workers 2 --reporter text --reporter json
+```
+
+Look for `Survived` in `.mutator/report/mutation.json`. Pick a change that affects observable behaviour. Add an assertion and run the command again with `--only <id>` to check that the test catches the change.
+
+The report covers the selected tests. The generator reads runtime files from disk, so an in-memory mutation can miss a generated client. Replay the change on disk in a separate checkout before adding a [client test](e2e/response-decoding.test.ts).
+
 ## Review generated API changes
 
 Run `bun run test tests/e2e/public-api.test.ts` to compare ten specifications in both Fetch modes with the [committed snapshots](e2e/__snapshots__/public-api). Shared lines appear once. The `[default]` and `[zod]` prefixes mark differences between the generated clients. Each snapshot records the files, exports, models, enums, JSDoc, method signatures and result types. The operation summaries include the server, HTTP method, path, serialisation settings, security requirements, response statuses and media types. The snapshots replace private binding numbers with `<decoder>` or `<validator>`. The clients share [one snapshot of the public runtime types](e2e/__snapshots__/public-api/runtime.snap).

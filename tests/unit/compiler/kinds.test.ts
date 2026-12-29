@@ -8,6 +8,7 @@ import { document, read } from "../input/helpers.ts";
 const integer = { type: "integer" };
 const number = { type: "number" };
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const conditional = (key: "then" | "else", schema: Raw) => ({ [key]: schema });
 
 const field = (type: string) => ({
   field: { $dynamicAnchor: "field", type },
@@ -65,22 +66,126 @@ describe("Abstract JSON kinds", () => {
       Flag: { enum: [false, true] },
       Partial: { const: false },
       Union: { oneOf: [{ const: true }, ref("Partial")] },
+      Nullable: { type: ["null", "boolean"] },
       Guard: { not: { type: "object", required: ["id"] } },
       Custom: { type: "string", format: "custom" },
       Sibling: { ...ref("Flag"), type: "null" },
     });
 
-    expect(analyse("null")).toMatchObject({ Empty: true });
+    expect(analyse("null")).toMatchObject({
+      Empty: true,
+      Flag: false,
+      Nullable: true,
+    });
     expect(analyse("boolean")).toMatchObject({
       Empty: false,
       Flag: true,
       Partial: null,
       Union: true,
+      Nullable: true,
       Sibling: false,
     });
     expect(analyse("object")).toMatchObject({ Guard: null });
     expect(analyse("array")).toMatchObject({ Guard: true });
     expect(analyse("string")).toMatchObject({ Custom: null });
+  });
+
+  it.each([
+    ["object", { properties: { id: integer } }],
+    ["object", { additionalProperties: false }],
+    ["array", { items: integer }],
+    ["array", { contains: integer }],
+    ["number", { multipleOf: 2 }],
+    ["string", { pattern: "^a" }],
+  ] as const)(
+    "restricts only %s values for %j with no explicit type",
+    async (kind, schema) => {
+      const analyse = await evaluate({ Model: schema });
+
+      for (const candidate of ["object", "array", "number", "string", "null"]) {
+        expect(analyse(candidate)).toStrictEqual({
+          Model: candidate === kind ? null : true,
+        });
+      }
+    }
+  );
+
+  it("rules out kinds absent from literal and mixed enum values", async () => {
+    const analyse = await evaluate({
+      Whole: { const: 2 },
+      Fraction: { const: 0.5 },
+      Mixed: { enum: ["2", 0.5, false] },
+      Text: { enum: ["1", "2"] },
+    });
+
+    expect(analyse("integer")).toStrictEqual({
+      Whole: null,
+      Fraction: false,
+      Mixed: false,
+      Text: false,
+    });
+    expect(analyse("number")).toStrictEqual({
+      Whole: null,
+      Fraction: null,
+      Mixed: null,
+      Text: false,
+    });
+    expect(analyse("string")).toStrictEqual({
+      Whole: false,
+      Fraction: false,
+      Mixed: null,
+      Text: null,
+    });
+  });
+
+  it("distinguishes possible and guaranteed matches in overlapping alternatives", async () => {
+    const text = { type: "string" };
+    const short = { maxLength: 3 };
+
+    const analyse = await evaluate({
+      Impossible: { anyOf: [integer, { type: "array" }] },
+      Possible: { anyOf: [integer, short] },
+      Guaranteed: { anyOf: [text, short] },
+      OnlyShort: { oneOf: [integer, short] },
+      OnlyLong: { oneOf: [text, short] },
+      Overlap: { oneOf: [text, { not: integer }, short] },
+    });
+
+    expect(analyse("string")).toStrictEqual({
+      Impossible: false,
+      Possible: null,
+      Guaranteed: true,
+      OnlyShort: null,
+      OnlyLong: null,
+      Overlap: false,
+    });
+  });
+
+  it("follows a known condition and joins both outcomes when it depends on the value", async () => {
+    const text = { type: "string" };
+    const short = { maxLength: 3 };
+    const thenInteger = conditional("then", integer);
+    const thenText = conditional("then", text);
+
+    const analyse = await evaluate({
+      Then: { if: true, ...thenInteger, else: text },
+      Else: { if: false, ...thenText, else: integer },
+      NotInteger: { if: integer, ...thenInteger, else: text },
+      Missing: { if: false, ...thenInteger },
+      Both: { if: short, ...thenText, else: { not: integer } },
+      Neither: { if: short, ...thenInteger, else: { not: text } },
+      Mixed: { if: short, ...thenInteger, else: text },
+    });
+
+    expect(analyse("string")).toStrictEqual({
+      Then: false,
+      Else: false,
+      NotInteger: true,
+      Missing: true,
+      Both: true,
+      Neither: false,
+      Mixed: null,
+    });
   });
 
   it("keeps Swagger nullability on the reference and its aliases", async () => {

@@ -12,6 +12,8 @@ import type {
   Decoded,
   HttpCase,
   OperationDescriptor,
+  RequestMedia,
+  RuntimeValidator,
 } from "../../../src/runtime/types.ts";
 
 const operation: OperationDescriptor = {
@@ -56,6 +58,15 @@ const capture = async (
 
   return message;
 };
+
+const post = async (
+  media: RequestMedia<RuntimeValidator>,
+  body: Blob | URLSearchParams | string
+) =>
+  await capture(
+    { method: "POST", body: { required: true, media: [media] } },
+    { body }
+  );
 
 const download = async (
   response: Response,
@@ -130,6 +141,49 @@ describe("Fetch client", () => {
     await expect(reply).rejects.toBe(cause);
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it("keeps repeated cookies in order when credentials replace a parameter", async () => {
+    const message = await capture(
+      {
+        parameters: [
+          { in: "query", name: "q", required: false },
+          { ...locale, cookieStyle: "cookie" },
+          { ...locale, name: "tag", cookieStyle: "cookie" },
+        ],
+        security: [{}, { session: [] }],
+      },
+      { cookies: { locale: ["en", "fr"], tag: ["a", '""', "b"] } },
+      {
+        authorize: () => ({ session: { cookies: { locale: "ja" } } }),
+        applyCookies(_url, grouped, headers, line) {
+          expect(grouped).toStrictEqual({
+            locale: "ja",
+            tag: ["a", '""', "b"],
+          });
+          headers.set("Cookie", line ?? "");
+        },
+      }
+    );
+
+    expect(message.headers.get("cookie")).toBe(
+      'tag=a; tag=""; tag=b; locale=ja'
+    );
+  });
+
+  it.each(['"', '"open', 'closed"', '"a;b"'])(
+    "rejects a malformed literal cookie %j before calling the adapter",
+    async (value) => {
+      const applyCookies = vi.fn<NonNullable<ClientOptions["applyCookies"]>>();
+      await expect(
+        capture(
+          { parameters: [{ ...locale, cookieStyle: "cookie" }] },
+          { cookies: { locale: value } },
+          { applyCookies }
+        )
+      ).rejects.toThrow(TypeError);
+      expect(applyCookies).not.toHaveBeenCalled();
+    }
+  );
 
   it.each(["authorize", "applyCookies"] as const)(
     "interrupts a pending %s promise from another realm",
@@ -312,6 +366,21 @@ describe("Fetch client", () => {
     );
 
     expect(message.headers.get("X-List")).toBe("first,,third");
+  });
+
+  it("preserves internal header whitespace and rejects values Fetch would trim", async () => {
+    const name = "X-Label";
+    const parameters = [{ name, in: "header", required: true }] as const;
+
+    const send = async (value: string) =>
+      await capture({ parameters }, { headers: { [name]: value } });
+
+    const message = await send("a b\tc");
+    expect(message.headers.get(name)).toBe("a b\tc");
+
+    for (const value of [" a", "a ", "\ta", "a\t"]) {
+      await expect(send(value)).rejects.toThrow(TypeError);
+    }
   });
 
   it("encodes only declared path values and preserves the server prefix", async () => {
@@ -785,6 +854,33 @@ describe("Fetch client", () => {
     ).rejects.toThrow(/Invalid request body/u);
   });
 
+  it("keeps multipart parameters when Fetch replaces a stale boundary", async () => {
+    const type = "multipart/form-data; version=2";
+    const form = { fields: { name: { kind: "string" } } } as const;
+
+    const message = await capture(
+      {
+        method: "POST",
+        body: { required: true, media: [{ type, form }] },
+        security: [{ upload: [] }],
+      },
+      { body: { name: "Ada" } },
+      {
+        authorize: () => ({
+          upload: {
+            headers: { "Content-Type": "multipart/form-data; boundary=old" },
+          },
+        }),
+      }
+    );
+
+    expect(message.headers.get("content-type")).toMatch(
+      /^multipart\/form-data; boundary=[^;]+; version=2$/u
+    );
+    const fields = await message.formData();
+    expect(fields.get("name")).toBe("Ada");
+  });
+
   it("keeps literal field names and rejects files embedded in JSON", async () => {
     const descriptor: Partial<OperationDescriptor> = {
       method: "POST",
@@ -950,6 +1046,7 @@ describe("Fetch client", () => {
     "boolean",
     "truncated",
     "missing name",
+    "wrong disposition",
     "json",
     "transfer",
   ])(
@@ -978,7 +1075,10 @@ describe("Fetch client", () => {
         ["json", "{"],
       ]);
 
-      const part = `--b\r\nContent-Disposition: form-data${name}\r\nContent-Type: ${type}\r\n${transfer}\r\n${values.get(fault) ?? "true"}\r\n`;
+      const disposition =
+        fault === "wrong disposition" ? "attachment" : "form-data";
+
+      const part = `--b\r\nContent-Disposition: ${disposition}${name}\r\nContent-Type: ${type}\r\n${transfer}\r\n${values.get(fault) ?? "true"}\r\n`;
 
       const body =
         part +
@@ -1029,6 +1129,48 @@ describe("Fetch client", () => {
       await expect(message.text()).resolves.toBe(encoded);
     }
   );
+
+  it("infers a Blob's JSON type only for an untyped media range", async () => {
+    const type = "application/json";
+    const raw = '{"id":9007199254740993}';
+    const body = new Blob([raw], { type });
+    const message = await post({ type: "application/*" }, body);
+
+    expect(message.headers.get("content-type")).toBe(type);
+    await expect(message.text()).resolves.toBe(raw);
+    await expect(post({ type }, body)).rejects.toThrow(/Invalid request body/u);
+  });
+
+  it("requires caller-supplied bytes for non-UTF-8 text", async () => {
+    const type = "text/plain; charset=iso-8859-1";
+    const bytes = Uint8Array.of(0xe9);
+    const message = await post({ type }, new Blob([bytes]));
+
+    expect(message.headers.get("content-type")).toBe(type);
+    expect(new Uint8Array(await message.arrayBuffer())).toStrictEqual(bytes);
+    await expect(post({ type }, "é")).rejects.toThrow(
+      /Unsupported request charset/u
+    );
+  });
+
+  it("preserves raw URLSearchParams only for a form without field encodings", async () => {
+    const type = "application/x-www-form-urlencoded";
+
+    const body = new URLSearchParams([
+      ["tag", "a b"],
+      ["tag", "x+y"],
+    ]);
+
+    const message = await post({ type }, body);
+
+    await expect(message.text()).resolves.toBe("tag=a+b&tag=x%2By");
+    await expect(post({ type, urlEncoded: {} }, body)).rejects.toThrow(
+      /Invalid request body/u
+    );
+    await expect(post({ type: "application/json" }, body)).rejects.toThrow(
+      /Invalid request body/u
+    );
+  });
 
   it("sends all schemes of one complete alternative and applies cookies once", async () => {
     const security = [
@@ -1162,9 +1304,15 @@ describe("Fetch client", () => {
     await expect(
       request({ fetch: stop }, operation, {}, { signal })
     ).rejects.toThrow(/stopped/u);
-    await expect(request({ fetch }, operation, {}, { signal })).rejects.toThrow(
-      /stopped/u
+
+    const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>(
+      () => ({})
     );
+
+    await expect(
+      request({ fetch, authorize }, whole, {}, { signal })
+    ).rejects.toThrow(/stopped/u);
+    expect(authorize).not.toHaveBeenCalled();
   });
 
   it("rejects an abort while waiting for asynchronous credentials", async () => {
@@ -1293,6 +1441,48 @@ describe("Fetch client", () => {
 
     await expect(download(response, {}, signal)).rejects.toThrow(TypeError);
   });
+
+  it.each(["application/*", "*/*"])(
+    "distinguishes text and binary subtypes within %s",
+    async (type) => {
+      const media = [
+        { type, validator: z.string(), binaryValidator: z.instanceof(Blob) },
+      ];
+
+      const bytes = Uint8Array.of(0xe9);
+
+      const receive = async (contentType: string) => {
+        const response = new Response(bytes, {
+          headers: { "Content-Type": `${contentType}; charset=iso-8859-1` },
+        });
+
+        const { body } = await download(response, {
+          responses: [{ status: "200", media }],
+        });
+
+        return body;
+      };
+
+      for (const text of ["application/sdp", "Application/Vnd.Example+XML"]) {
+        await expect(receive(text)).resolves.toStrictEqual({
+          kind: "decoded",
+          contentType: type,
+          data: "é",
+        });
+      }
+
+      const binary = await receive("application/vnd.example+zip");
+
+      if (binary.kind !== "decoded" || !(binary.data instanceof Blob)) {
+        throw new Error("Expected a binary response");
+      }
+
+      expect(binary.contentType).toBe(type);
+      await expect(binary.data.arrayBuffer()).resolves.toStrictEqual(
+        bytes.buffer
+      );
+    }
+  );
 
   it("returns binary responses as blobs", async () => {
     const reply = await download(

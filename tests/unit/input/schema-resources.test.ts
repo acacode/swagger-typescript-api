@@ -457,6 +457,7 @@ describe("OpenAPI 3.1 schema resources", () => {
       "/a:b",
       "v1/a:b",
       "query?key=a:b",
+      "query?scheme=http:example",
       "https://[::1]/pet",
     ]) {
       const schemas = { Model: { $id, type: "string" }, Alias: { $ref: $id } };

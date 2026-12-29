@@ -366,6 +366,89 @@ components:
     ).rejects.toMatchObject({ code: "REF_DENIED" });
   });
 
+  it.each([
+    ["https://example.test/models", "INPUT_ORIGIN"],
+    ["https://example.test/?version=1", "INPUT_ORIGIN"],
+    ["file:///models", "INPUT_ORIGIN"],
+    ["ftp://example.test", "INPUT_URI"],
+    ["relative", "INPUT_URI"],
+  ])("rejects %s as a reference origin", async (origin, code) => {
+    const source = { kind: "document", value: { openapi: "3.1.0" } } as const;
+    await expect(
+      read({ source, references: "allow-list" }, { origins: [origin] })
+    ).rejects.toMatchObject({ code });
+  });
+
+  it.each([
+    [
+      "JSON",
+      '{"Exact":{"const":9.007199254740992e15},"Rounded":{"const":9.007199254740993e15}}',
+    ],
+    [
+      "YAML",
+      "Exact: { enum: [0x20000000000000] }\nRounded: { enum: [0x20000000000001] }",
+    ],
+    [
+      "YAML 1.1",
+      "%YAML 1.1\n---\nExact: { const: 9_007_199_254_740_992 }\nRounded: { const: 9_007_199_254_740_993 }",
+    ],
+  ])(
+    "rejects only the rounded integer in a referenced %s resource",
+    async (_, text) => {
+      const server = await listen(() => new Response(text));
+
+      const resolve = async (name: string) =>
+        await read({
+          source: {
+            kind: "document",
+            baseUri: server.href,
+            value: withReference(`/models#/${name}`),
+          },
+        });
+
+      await expect(resolve("Exact")).resolves.toMatchObject({
+        diagnostics: [],
+      });
+      await expect(resolve("Rounded")).rejects.toMatchObject({
+        code: "INPUT_SCHEMA",
+        source: { uri: new URL("/models", server).href, pointer: "/Rounded" },
+      });
+    }
+  );
+
+  it.each([
+    [302, null],
+    [307, ""],
+    [404, "/unexpected"],
+  ] as const)(
+    "reports HTTP %i on an external reference without following it",
+    async (status, location) => {
+      const seen: string[] = [];
+
+      const server = await listen(({ pathname }) => {
+        seen.push(pathname);
+
+        return pathname === "/"
+          ? Response.json(withReference("/model?version=1"))
+          : Response.json(
+              { type: "string" },
+              {
+                status,
+                headers: location === null ? {} : { location },
+              }
+            );
+      });
+
+      const result = read({ source: remote(server.href) });
+      await expect(result).rejects.toThrow(String(status));
+      await expect(result).rejects.toMatchObject({
+        code: "INPUT_HTTP",
+        source: { uri: new URL("/model", server).href, pointer: "" },
+      });
+      expect(seen).toStrictEqual(["/", "/model"]);
+    }
+  );
+
   it("bounds redirects and strips query credentials from diagnostics", async () => {
     const server = await listen(
       (url) =>
@@ -383,7 +466,7 @@ components:
     });
   });
 
-  it("aborts an in-flight load and bounds a chain of distinct resources", async () => {
+  it("aborts an in-flight load and rejects the 129th distinct resource", async () => {
     const controller = new AbortController();
 
     const server = await listen(({ pathname }) => {
@@ -392,6 +475,10 @@ components:
       }
 
       const number = Number(pathname.slice(1));
+
+      if (number === 128) {
+        return Response.json({ type: "string" });
+      }
 
       return Response.json(
         number === 0 ? withReference("/1") : { $ref: `/${number + 1}` }
@@ -406,6 +493,7 @@ components:
     ).rejects.toMatchObject({ name: "AbortError" });
     await expect(read({ source: remote(server.href) })).rejects.toMatchObject({
       code: "INPUT_LIMIT",
+      source: { uri: new URL("/127", server).href, pointer: "/$ref" },
     });
   });
 });
