@@ -168,9 +168,10 @@ async function checkModels(source: Source, samples: Samples) {
   )) {
     const schema = generated[`${name}Schema`];
     assert.isDefined(schema);
-    const values = [...accept, ...reject];
+    const assignable = [...accept, ...rejectAtRuntime];
+    const values = [...assignable, ...reject];
 
-    const accepted = [...values, ...rejectAtRuntime].flatMap((value) => {
+    const accepted = values.flatMap((value) => {
       const parsed = schema.safeParse(value);
 
       return parsed.success ? [parsed.data] : [];
@@ -181,7 +182,7 @@ async function checkModels(source: Source, samples: Samples) {
     for (const [index, value] of values.entries()) {
       const literal = JSON.stringify(value);
       consumer.push(
-        `type Case${consumer.length} = Assert<Equal<${literal} extends api.${name} ? true : false, ${index < accept.length}>>;`
+        `type Case${consumer.length} = Assert<Equal<${literal} extends api.${name} ? true : false, ${index < assignable.length}>>;`
       );
     }
   }
@@ -319,12 +320,66 @@ describe("Shared requirements in composed models", () => {
         Split: { accept: [output], reject: [input] },
         OptionalInput: {
           accept: [input, { id: 1 }],
-          reject: [{}],
-          rejectAtRuntime: [output],
+          reject: [{}, output],
         },
         Optional: { accept: [output, { id: 1 }], reject: [input, {}] },
         Guard: { accept: [output], reject: [input] },
         Depends: { accept: [output], reject: [input] },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("keeps inherited requirements on the visible side of one-sided guards", async () => {
+    const tags = ["a", "b", "c"];
+    const fields = (hidden: boolean) => ({
+      id: { type: "integer", readOnly: hidden },
+      secret: { type: "integer", writeOnly: hidden },
+    });
+    const layers = [ref("Keys"), ref("Fields"), ref("Row")];
+    const guard = { properties: { kind: { const: "a" } } };
+    const hidden = { properties: fields(true) };
+    const nested = {
+      anyOf: tags.map((tag) => ({
+        properties: { kind: { const: tag }, ...fields(tag === "a") },
+      })),
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Keys: { required: ["kind", "id", "secret"] },
+      Fields: { properties: { kind: { enum: tags }, ...fields(false) } },
+      Row: { type: "object" },
+      Positive: {
+        allOf: [...layers, { if: guard, ...select("then", hidden) }],
+      },
+      Negative: { allOf: [{ if: guard, else: hidden }, ...layers] },
+      Nested: { allOf: [...layers, { if: guard, ...select("then", nested) }] },
+    });
+
+    const a = { kind: "a", secret: 1 };
+    const b = { kind: "b", secret: 1 };
+    const input = {
+      accept: [a, { ...b, id: 1 }],
+      reject: [b, { ...a, id: 1 }],
+    };
+    const output = {
+      accept: [
+        { kind: "a", id: 1 },
+        { ...b, id: 1 },
+      ],
+      reject: [
+        { kind: "b", id: 1 },
+        { ...a, id: 1 },
+      ],
+    };
+
+    await expect(
+      checkModels(source, {
+        PositiveInput: input,
+        Positive: output,
+        NegativeInput: { accept: input.reject, reject: input.accept },
+        Negative: { accept: output.reject, reject: output.accept },
+        NestedInput: input,
+        Nested: output,
       })
     ).resolves.toStrictEqual([]);
   });
@@ -466,8 +521,8 @@ describe("Shared requirements in composed models", () => {
         ReversedGuardInput: pair,
         OpenGuardInput: {
           accept: [b, visible, { kind: "other", id: 1 }],
-          reject: [{}],
-          rejectAtRuntime: [a, { ...b, id: 1 }],
+          reject: [{}, a],
+          rejectAtRuntime: [{ ...b, id: 1 }],
         },
         Pair: { accept: [...hidden, visible], reject: [a, b, c] },
         TriggeredInput: {
