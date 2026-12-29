@@ -1,5 +1,5 @@
 # Specification | default | zod (when different)
-fixtures/schemas/v2.0/adafruit.yaml | 71 ops 180 declarations a7bc2da21a85bc1e5c8fafedc0fe219a02b62e3197fd0dddfdb6aa63496cab49 | 71 ops 181 declarations c7e3a624330a1fde7e62c1cbb4bb49163127bb15f3c72df715d73d91b855e2a5
+fixtures/schemas/v2.0/adafruit.yaml | 71 ops 180 declarations 3efb4c8969bf42d8bcac9642fdd46aa52e37d76521573081e0e4cfdc268392ff | 71 ops 181 declarations 0f84360414832065d57c75e76865e2f96883dec548cf4e142ca2db7221cd9855
 fixtures/schemas/v2.0/another-example.json | 23 ops 70 declarations acec62ea3909331400a6bcd02f41b564c3e307722002b54fd57bd2562c153eb1 | 23 ops 71 declarations 23fe66ff9bffafa4d2853594468a82f9288093e1c06f0cb6e8215a9c7a9c7950
 fixtures/schemas/v2.0/another-schema.json | 3 ops 14 declarations ba4e6ed53e65361bfa3d3b7f95adaa7d8450133cc525aa646741f5d4e7a3c38b | 3 ops 15 declarations 67318d8770dbca21eb3b4194e178822c68f177a23af3b2044c2539729ba8555d
 fixtures/schemas/v2.0/api-with-examples.yaml | 4 ops 12 declarations 4a4dd0e009d19338e3f63ee3f81f8a8e99d9c0f005958ae993db776f1d73f73b | 4 ops 12 declarations ccfedf1f2239551b2fd9e7ac4617fce218b84c190adee8f7e912d06dc9f0db81

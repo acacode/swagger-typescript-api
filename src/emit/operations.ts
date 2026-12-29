@@ -1,11 +1,13 @@
 import * as ts from "typescript/ast";
 
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
-import type { TypeUse } from "../compiler/types.ts";
+import { typeProjection } from "../compiler/names.ts";
+import type { TypeExpr, TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import type { ValidationSite } from "../compiler/validators.ts";
 import { isString } from "../input/values.ts";
 import type {
+  NodeRef,
   Operation,
   OperationDescriptor,
   InputMedia,
@@ -551,6 +553,115 @@ type FormArguments = Map<
   { name: string; type: string; matches?: [string, boolean][] }
 >;
 
+export type MemberField =
+  | [string, string]
+  | [string, string, string | [string, boolean][]];
+
+function formMatches(
+  choices: readonly { type: string }[],
+  selected: string
+): [string, boolean][] {
+  return choices.flatMap(({ type }) =>
+    mediaType(type) === mediaType(selected) ? [[type, type === selected]] : []
+  );
+}
+
+function expandsMembers(encoding: FormEncodings[string] | undefined) {
+  if (encoding === undefined || isString(encoding)) {
+    return encoding === undefined;
+  }
+
+  return "item" in encoding
+    ? encoding.item === "json"
+    : styleEncoding(encoding.style, encoding.itemStyles) === "style";
+}
+
+function memberFields(
+  op: Operation,
+  schemas: EmittedSchemas,
+  inputs: Map<NodeRef, TypeExpr>,
+  ranged: boolean
+): MemberField[] {
+  const media = op.body?.content ?? [];
+  const fields: MemberField[] = [];
+  const choices = ranged ? orderedMedia(media).choices : media;
+
+  function resolve(expr: TypeExpr = "never") {
+    const type = typeProjection(expr);
+
+    return !isString(type) && type.kind === "ref"
+      ? (schemas.inputType(type.id) ?? type)
+      : type;
+  }
+
+  function untyped(expr?: TypeExpr) {
+    const type = resolve(expr);
+
+    if (isString(type)) {
+      return type === "unknown";
+    }
+
+    return type.kind === "array"
+      ? resolve(type.item) === "unknown"
+      : type.kind === "object" && type.index === "unknown";
+  }
+
+  function form(
+    group: string,
+    node: NodeRef,
+    encodings?: FormEncodings,
+    type?: string
+  ) {
+    const body = resolve(inputs.get(node));
+
+    if (isString(body) || body.kind !== "object") {
+      return;
+    }
+
+    for (const field of body.fields) {
+      if (!untyped(field.type) || !expandsMembers(encodings?.[field.name])) {
+        continue;
+      }
+
+      if (type !== undefined && media.length > 1) {
+        const rule = ranged ? formMatches(choices, type) : type;
+
+        fields.push([group, field.name, rule]);
+      } else {
+        fields.push([group, field.name]);
+      }
+    }
+  }
+
+  for (const p of op.parameters) {
+    if (p.in === "querystring") {
+      if (!isString(p.content)) {
+        form("query", p.schema, p.content.urlEncoded);
+      }
+    } else if (
+      parameterEncoding(p) === "style" &&
+      untyped(inputs.get(p.schema))
+    ) {
+      fields.push([parameterGroups[p.in], p.name]);
+    }
+  }
+
+  for (const entry of media) {
+    if (entry.schema && bodyEncoding(entry.type) === "form") {
+      form("body", entry.schema, entry.urlEncoded, entry.type);
+    }
+  }
+
+  return fields;
+}
+
+const parameterGroups = {
+  path: "path",
+  query: "query",
+  header: "headers",
+  cookie: "cookies",
+};
+
 function requestType(
   compiler: SchemaCollector,
   op: Operation,
@@ -561,12 +672,7 @@ function requestType(
 ): Deferred {
   const fields: Deferred<ts.PropertySignatureDeclaration>[] = [];
 
-  for (const [location, key] of [
-    ["path", "path"],
-    ["query", "query"],
-    ["header", "headers"],
-    ["cookie", "cookies"],
-  ] as const) {
+  for (const [location, key] of Object.entries(parameterGroups)) {
     const params = op.parameters.filter((p) => p.in === location);
 
     if (!params.length) {
@@ -1075,9 +1181,7 @@ function requestGuard(
   }
 
   for (const field of fields.values()) {
-    field.matches = choices
-      .filter(({ type }) => mediaType(type) === mediaType(field.type))
-      .map(({ type }) => [type, type === field.type]);
+    field.matches = formMatches(choices, field.type);
   }
 
   return { name: "CheckedRangeRequest", args, fields };
@@ -1128,10 +1232,20 @@ export function compileOperation(
       }
 
       const descriptor = operationDescriptor(op, method, schemas);
+      const inputs = new Map<NodeRef, TypeExpr>();
+
+      const model = input((use) => {
+        inputs.set(use.node, use.expr);
+
+        return inline(use);
+      });
 
       return {
         method,
         ranged,
+        members: compiler.client
+          ? memberFields(op, schemas, inputs, ranged)
+          : [],
         guard:
           checked && descriptor.body
             ? requestGuard(descriptor.body.media, ranged, fields)
@@ -1143,7 +1257,7 @@ export function compileOperation(
         required:
           op.parameters.some((p) => p.required) || op.body?.required === true,
         declarations: [
-          describe(alias(inputName, input(inline), ranged, inferred), docs),
+          describe(alias(inputName, model, ranged, inferred), docs),
           alias(resultName, f.createUnionTypeNode(cases)),
         ],
         descriptor,

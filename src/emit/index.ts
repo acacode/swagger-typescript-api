@@ -10,7 +10,7 @@ import type { ApiModel, Operation, Options, Report } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import { groupOperations } from "./names.ts";
 import { compileOperation, withReachableResponseMedia } from "./operations.ts";
-import type { RequestGuard } from "./operations.ts";
+import type { MemberField, RequestGuard } from "./operations.ts";
 import { modelViews, operationContract } from "./plugin-views.ts";
 import { contractTypes, loadRuntime } from "./resource.ts";
 
@@ -73,6 +73,7 @@ interface Method {
   required: boolean;
   ranged: boolean;
   guard: RequestGuard | undefined;
+  members: MemberField[];
   inferred: string[];
   comment: string;
   descriptor: Metadata;
@@ -118,6 +119,16 @@ function methodSignature(method: Method) {
     request = `runtime.${guard.name}<${values.join(", ")}>`;
   }
 
+  if (method.members.length) {
+    parameters.push("Members = unknown");
+
+    const fields = method.members
+      .map((field) => JSON.stringify(field))
+      .join(" | ");
+
+    request = `runtime.CheckedMembers<${request}, Members, ${fields}${guard ? ", Submitted" : ""}>`;
+  }
+
   const generics = parameters.length ? `<${parameters.join(", ")}>` : "";
 
   if (ranged) {
@@ -128,7 +139,7 @@ function methodSignature(method: Method) {
     return `${generics}(...[input, call]: RequestArguments<${request}>)`;
   }
 
-  if (ranged) {
+  if (ranged || method.members.length) {
     return `${generics}(input${required ? "" : "?"}: ${request}, call?: runtime.CallOptions)`;
   }
 
@@ -141,10 +152,8 @@ async function groupFactory(group: Group) {
       const { method, result, required, descriptor, comment } = entry;
       const signature = methodSignature(entry);
 
-      const value =
-        (entry.ranged && !required) || optionalChoice(entry)
-          ? "input ?? {}"
-          : "input";
+      const optional = !required && (entry.ranged || entry.members.length > 0);
+      const value = optional || optionalChoice(entry) ? "input ?? {}" : "input";
 
       const response = `Contracts.${result}`;
       const argument = await print(literal(descriptor));
@@ -387,11 +396,13 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
       [
         ...used,
         ...groups.flatMap((group) =>
-          group.methods.flatMap(({ guard }) =>
-            guard?.fields && guard.fields.size > 0
-              ? [guard.name, "SubmittedField"]
-              : (guard?.name ?? [])
-          )
+          group.methods.flatMap(({ guard, members }) => [
+            ...(members.length ? ["CheckedMembers"] : []),
+            ...(guard ? [guard.name] : []),
+            ...(guard?.fields && guard.fields.size > 0
+              ? ["SubmittedField"]
+              : []),
+          ])
         ),
       ]
     ),

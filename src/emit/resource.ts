@@ -25,6 +25,7 @@ export const contractTypes = [
   "CheckedRequest",
   "CheckedMediaRequest",
   "CheckedRangeRequest",
+  "CheckedMembers",
   "SubmittedField",
   "FormQuery",
   "FormFields",

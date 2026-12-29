@@ -980,7 +980,7 @@ export function emitDeclarations(
     return products.simplify([...tupleItems, ...declarations], unique);
   }
 
-  return { statements, inline, simplify };
+  return { statements, inline, simplify, inputType: projections.input.lookup };
 }
 
 export const emitImports = (env: TypeEnvironment): ts.ImportDeclaration[] =>

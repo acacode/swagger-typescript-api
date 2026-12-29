@@ -192,6 +192,108 @@ type ParameterMember =
 
 type ParameterProperty = ParameterMember | null | undefined;
 
+// Infer declared properties even when the member or one of its properties
+// is generic. A toJSON method supplies the value to inspect instead.
+type MemberProjection<T> =
+  | { [K in keyof T]: Partial<T[K]> }
+  | { toJSON(key: string): T };
+
+type MemberView<T> = {
+  [Group in keyof T]: {
+    [Key in keyof T[Group]]: {
+      [K in keyof T[Group][Key]]: MemberProjection<T[Group][Key][K]>;
+    };
+  };
+};
+
+type JsonProperties<T> = T extends object
+  ? { [K in keyof T]: K extends symbol ? T[K] : Exclude<T[K], Blob> }
+  : T;
+
+type MemberValues<T> = {
+  [K in keyof T]: K extends symbol
+    ? T[K]
+    : T[K] extends { toJSON(key: string): infer Value }
+      ? { toJSON(key: string): JsonProperties<Value> }
+      : JsonProperties<T[K]>;
+};
+
+type FieldAt<T, Key extends string> = T extends { [K in Key]?: infer Value }
+  ? Value
+  : never;
+
+type InvalidMembers<T, Field> = Field extends [
+  infer Group extends string,
+  infer Key extends string,
+]
+  ? InvalidValues<FieldAt<FieldAt<T, Group>, Key>>
+  : never;
+
+type InvalidValues<T> = T extends object
+  ? T extends MemberValues<T>
+    ? never
+    : T
+  : never;
+
+// A generic member can have more keys than its constraint. Distribute before
+// taking keyof so the caller only needs to satisfy its declared properties.
+type MemberKeys<T> = T extends object ? keyof T & (string | number) : never;
+
+type FormValues<T> = {
+  [K in keyof T]:
+    | TextScalar
+    | Partial<Record<MemberKeys<T[K]>, ParameterProperty>>
+    | MemberValues<T>[K];
+};
+
+type FormKeys<Field, Name extends string> = Field extends [
+  "body",
+  infer Key extends string,
+  infer Rule,
+]
+  ? true extends MatchesForm<Name, Rule>
+    ? Key
+    : never
+  : never;
+
+// The projected view can lose a field present only on the form arm. Keep each
+// original body paired with its content type when the request mixes media.
+type FormMembers<
+  T,
+  Fields,
+  Submitted,
+  Names = FieldAt<Submitted, "contentType">,
+> = Submitted extends {
+  contentType: infer Name extends string;
+  body: infer Body;
+}
+  ? [Names] extends [Name]
+    ? [InvalidMembers<T, ["body", FormKeys<Fields, Name>]>] extends [never]
+      ? unknown
+      : never
+    : { contentType: Name } & ([FormKeys<Fields, Name>] extends [never]
+        ? unknown
+        : {
+            body: {
+              [K in FormKeys<Fields, Name>]?: FormValues<FieldAt<Body, K>>;
+            };
+          })
+  : Submitted extends undefined
+    ? undefined
+    : unknown;
+
+/** @public */
+export type CheckedMembers<
+  Input,
+  Supplied,
+  Fields,
+  Submitted = unknown,
+> = unknown extends Supplied
+  ? MemberView<Supplied> & Input
+  : [InvalidMembers<Supplied, Fields>] extends [never]
+    ? Input & FormMembers<Supplied, Fields, Submitted>
+    : never;
+
 // Interfaces need not have a string index signature. Keep the dictionary for
 // literal keys, and exclude iterables, functions and Blob methods from the
 // structural alternative. A toJSON method can supply the actual JSON value.
