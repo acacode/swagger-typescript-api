@@ -593,10 +593,16 @@ const cases: ConstraintCase[] = [
     invalid: 0,
   },
   {
-    name: "constraints on string enum members",
-    schema: { ...string, enum: ["a", "bbb"], maxLength: 1 },
-    valid: "a",
-    invalid: "bbb",
+    name: "a maximum of one Unicode code point on string enum members",
+    schema: { ...string, enum: ["😀", "e\u0301"], maxLength: 1 },
+    valid: "😀",
+    invalid: "e\u0301",
+  },
+  {
+    name: "a minimum of two Unicode code points on string enum members",
+    schema: { ...string, enum: ["😀", "e\u0301"], minLength: 2 },
+    valid: "e\u0301",
+    invalid: "😀",
   },
   {
     name: "overlapping discriminated oneOf branches",
