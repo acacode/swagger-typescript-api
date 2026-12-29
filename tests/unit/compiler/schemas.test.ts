@@ -1321,8 +1321,10 @@ components:
         Implicit: limit,
         Alias: ref("Implicit"),
         Composed: { type: "object", properties, allOf: [ref("Alias")] },
+        Local: { type: "object", properties, allOf: [limit] },
         Mixed: { type: ["array", "object", "string"], ...limit },
         Identifier: { type: "integer", format: "int64", ...limit },
+        IdWith: { type: "integer", format: "int64", allOf: [limit] },
       });
 
       const issues = await consumerDiagnostics(
@@ -1337,7 +1339,9 @@ components:
         type NoKnownKey = Assert<{ content: "ok" } extends Empty ? false : true>;
         type NoOtherKey = Assert<{ other: "ok" } extends Empty ? false : true>;
         const empty: api.Empty & api.Optional & api.Dictionary & api.Composed = {};
-        const scalar: api.Identifier = 1n;
+        type NoSiblingKey = Assert<{ content: "ok" } extends api.Local ? false : true>;
+        const local: api.Local = {};
+        const scalar: api.Identifier & api.IdWith = 1n;
         const values: api.Implicit[] = [null, true, 1, "ok", [], {}];
         const mixed: api.Mixed[] = [[], {}, "ok"];
         type NoObject = Assert<{ extra: 1 } extends api.Implicit | api.Mixed ? false : true>;
