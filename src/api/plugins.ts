@@ -110,8 +110,8 @@ function allowedName(name: string, role: SymbolView["role"]) {
 
   return (
     !type ||
-    !ts.isKeywordTypeKind(kind) ||
-    kind === ts.SyntaxKind.IntrinsicKeyword
+    (!ts.isKeywordTypeKind(kind) &&
+      !["as", "infer", "keyof", "readonly", "unique"].includes(name))
   );
 }
 

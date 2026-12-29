@@ -191,7 +191,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     "parseMultipartStream",
     "Headers",
     "Contracts",
-    ...(options.client ? ["z"] : []),
+    ...(options.client ? ["z"] : ["Extract"]),
   ];
 
   const bound = bindSchemas(collected, reserved);

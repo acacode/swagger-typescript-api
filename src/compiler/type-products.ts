@@ -7,23 +7,47 @@ import type { Enumeration } from "./types.ts";
 
 const limit = 65_536;
 
-interface EnumUse {
-  name: string;
-  ref: ts.TypeReferenceNode;
+interface Position {
+  type: ts.TypeNode;
+  scope: Projection | undefined;
+  target?: Projection;
 }
 
-// Index equal property names or enum values by their intersection factor.
-// Choices within one union belong to the same factor and never meet.
+interface Projection {
+  type: ts.TypeNode;
+  uses: Set<Position>;
+  positions: Map<ts.TypeNode, Position>;
+  updates: Map<ts.Node, ts.Node>;
+}
+
+interface EnumUse {
+  scope: Projection | undefined;
+  name: string;
+  ref: ts.TypeReferenceNode;
+  literals: ts.TypeNode;
+}
+
+const indexSignature = null;
+
+type Key = string | number | typeof indexSignature;
+
 function matchFactors<T>(match: (left: T, right: T) => void) {
-  const groups = new Map<string | number, Map<ts.TypeNode, Set<T>>>();
+  const groups = new Map<Key, Map<Position, Set<T>>>();
 
-  return (key: string | number, factor: ts.TypeNode, value: T) => {
-    const group = groups.get(key) ?? new Map<ts.TypeNode, Set<T>>();
+  return (key: Key, factor: Position, value: T) => {
+    const group = groups.get(key) ?? new Map<Position, Set<T>>();
 
-    for (const [other, entries] of group) {
-      if (other !== factor) {
-        for (const entry of entries) {
-          match(entry, value);
+    const matches =
+      key === indexSignature
+        ? groups.values()
+        : [group, groups.get(indexSignature)];
+
+    for (const candidates of matches) {
+      for (const [other, entries] of candidates ?? []) {
+        if (other !== factor) {
+          for (const entry of entries) {
+            match(entry, value);
+          }
         }
       }
     }
@@ -34,6 +58,27 @@ function matchFactors<T>(match: (left: T, right: T) => void) {
   };
 }
 
+function elements(
+  node: ts.ArrayTypeNode | ts.TupleTypeNode,
+  scope: Projection | undefined
+) {
+  const prefix: ts.TypeNode[] = [];
+
+  if (ts.isArrayTypeNode(node)) {
+    return { prefix, rest: node.elementType, scope };
+  }
+
+  for (const item of node.elements) {
+    if (ts.isRestTypeNode(item) && ts.isArrayTypeNode(item.type)) {
+      return { prefix, rest: item.type.elementType, scope };
+    }
+
+    prefix.push(ts.isOptionalTypeNode(item) ? item.type : item);
+  }
+
+  return { prefix, rest: null, scope };
+}
+
 function* properties(node: ts.TypeLiteralNode) {
   for (const field of node.members) {
     if (
@@ -42,6 +87,8 @@ function* properties(node: ts.TypeLiteralNode) {
       (ts.isIdentifier(field.name) || ts.isStringLiteral(field.name))
     ) {
       yield { name: field.name.text, type: field.type };
+    } else if (ts.isIndexSignatureDeclaration(field) && field.type) {
+      yield { name: indexSignature, type: field.type };
     }
   }
 }
@@ -51,7 +98,12 @@ function* properties(node: ts.TypeLiteralNode) {
 export function typeProducts() {
   const aliases = new Map<string, { type: ts.TypeNode; source: NodeRef }>();
   const widths = new Map<ts.TypeNode, number>();
-  const nativeEnums = new Map<string, Enumeration>();
+
+  const nativeEnums = new Map<
+    ts.TypeNode,
+    { name: string; enumeration: Enumeration }
+  >();
+
   const reduced = new Map<ts.IntersectionTypeNode, ts.TypeNode[]>();
 
   function register(
@@ -69,7 +121,7 @@ export function typeProducts() {
       );
 
       if (native) {
-        nativeEnums.set(alias.name.text, enumeration);
+        nativeEnums.set(alias.type, { name: alias.name.text, enumeration });
       }
     }
   }
@@ -199,77 +251,142 @@ export function typeProducts() {
     }
   }
 
-  // Follow aliases at this level. A property starts a new intersection
-  // only if it also occurs in another factor.
-  function* alternatives(factor: ts.TypeNode) {
-    const pending = new Set([factor]);
-
-    for (const node of pending) {
-      if (ts.isParenthesizedTypeNode(node)) {
-        pending.add(node.type);
-      } else if (ts.isIntersectionTypeNode(node) || ts.isUnionTypeNode(node)) {
-        for (const part of node.types) {
-          pending.add(part);
-        }
-      } else if (
-        ts.isTypeReferenceNode(node) &&
-        ts.isIdentifier(node.typeName)
-      ) {
-        const name = node.typeName.text;
-        const alias = aliases.get(name);
-
-        if (nativeEnums.has(name)) {
-          yield { name, ref: node };
-        } else if (alias) {
-          pending.add(alias.type);
-        }
-      } else if (ts.isTypeLiteralNode(node)) {
-        yield* properties(node);
-      }
-    }
-  }
-
-  // Distinct TS enums can intersect to never, even when their values overlap.
-  // Only compare references at the same position in different factors.
+  // Distinct TS enums can intersect to never even when their values overlap.
   function structuralEnums(
     names: Map<ts.Node, string>,
     updates: Map<ts.Node, ts.Node>,
     unique: (name: string) => string
   ) {
+    const projected = new Map<Projection, string>();
+
     if (nativeEnums.size < 2) {
-      return;
+      return projected;
     }
 
-    const pending: (readonly ts.TypeNode[])[] = [];
-    const seen = new Map<ts.TypeNode, Set<ts.TypeNode>>();
+    const pending: Position[][] = [];
+    const seen = new Map<Position, Set<Position>>();
+    const roots = new Map<ts.TypeNode, Position>();
+    const projections = new Map<ts.TypeNode, Map<ts.TypeNode, Projection>>();
+
+    function position(type: ts.TypeNode, scope?: Projection): Position {
+      const positions = scope?.positions ?? roots;
+      const site = positions.get(type) ?? { type, scope };
+      positions.set(type, site);
+
+      return site;
+    }
+
+    function project(site: Position, type: ts.TypeNode, other: ts.TypeNode) {
+      const references =
+        projections.get(site.type) ?? new Map<ts.TypeNode, Projection>();
+
+      const projection: Projection = site.target ??
+        references.get(other) ?? {
+          type,
+          uses: new Set(),
+          positions: new Map(),
+          updates: new Map(),
+        };
+
+      projection.uses.add(site);
+      site.target = projection;
+      references.set(other, projection);
+      projections.set(site.type, references);
+
+      return projection;
+    }
 
     for (const type of widths.keys()) {
       if (ts.isIntersectionTypeNode(type)) {
-        pending.push(type.types);
+        pending.push(type.types.map((part) => position(part)));
       }
     }
 
-    function compare(left: ts.TypeNode, right: ts.TypeNode) {
-      const previous = seen.get(left) ?? new Set<ts.TypeNode>();
+    function compare(left: Position, right: Position) {
+      const previous = seen.get(left) ?? new Set<Position>();
 
-      if (left !== right && !previous.has(right)) {
+      if (left.type !== right.type && !previous.has(right)) {
         seen.set(left, previous.add(right));
         pending.push([left, right]);
       }
     }
 
-    function replace({ name, ref }: EnumUse) {
-      const alias = aliases.get(name);
+    function redirect(
+      ref: ts.TypeNode,
+      scope: Projection | undefined,
+      name: string
+    ) {
+      if (scope && !projected.has(scope)) {
+        projected.set(scope, unique("IntersectionPart"));
+      }
 
-      if (alias && !updates.has(ref)) {
-        const id = names.get(alias.type) ?? unique(`${name}Value`);
-        names.set(alias.type, id);
-        updates.set(ref, factory.createTypeReferenceNode(id));
+      (scope?.updates ?? updates).set(
+        ref,
+        factory.createTypeReferenceNode(name)
+      );
+    }
+
+    function replace({ name, ref, scope, literals }: EnumUse) {
+      if (!(scope?.updates ?? updates).has(ref)) {
+        const id = names.get(literals) ?? unique(`${name}Value`);
+        names.set(literals, id);
+        redirect(ref, scope, id);
       }
     }
 
-    for (const parts of pending) {
-      const field = matchFactors<ts.TypeNode>(compare);
+    function* alternatives(factor: Position, other: ts.TypeNode) {
+      const choices = new Set([factor]);
+
+      for (const site of choices) {
+        const { type, scope } = site;
+
+        if (ts.isParenthesizedTypeNode(type)) {
+          choices.add(position(type.type, scope));
+        } else if (
+          ts.isIntersectionTypeNode(type) ||
+          ts.isUnionTypeNode(type)
+        ) {
+          for (const part of type.types) {
+            choices.add(position(part, scope));
+          }
+        } else if (ts.isTypeReferenceNode(type)) {
+          const target = resolve(type);
+          const native = nativeEnums.get(target);
+
+          if (native) {
+            yield { ...native, ref: type, scope, literals: target };
+          } else if (target !== type) {
+            choices.add(position(target, project(site, target, other)));
+          }
+        } else if (ts.isTypeLiteralNode(type)) {
+          for (const field of properties(type)) {
+            yield { name: field.name, field: position(field.type, scope) };
+          }
+        } else if (ts.isArrayTypeNode(type) || ts.isTupleTypeNode(type)) {
+          yield elements(type, scope);
+        }
+      }
+    }
+
+    function compareItems(
+      left: ReturnType<typeof elements>,
+      right: ReturnType<typeof elements>
+    ) {
+      const length = Math.max(left.prefix.length, right.prefix.length);
+
+      for (let index = 0; index <= length; index += 1) {
+        const a = left.prefix[index] ?? left.rest;
+        const b = right.prefix[index] ?? right.rest;
+
+        if (a && b) {
+          compare(position(a, left.scope), position(b, right.scope));
+        }
+      }
+    }
+
+    function match(parts: Position[]) {
+      const field = matchFactors<Position>(compare);
+      const array = matchFactors(compareItems);
 
       const member = matchFactors<EnumUse>((left, right) => {
         if (left.name !== right.name) {
@@ -278,19 +395,34 @@ export function typeProducts() {
         }
       });
 
-      for (const part of parts) {
-        for (const entry of alternatives(part)) {
-          if ("type" in entry) {
-            field(entry.name, part, entry.type);
+      for (const [index, part] of parts.entries()) {
+        const other = parts.length === 2 ? parts[1 - index] : undefined;
+
+        for (const entry of alternatives(part, other?.type ?? part.type)) {
+          if ("field" in entry) {
+            field(entry.name, part, entry.field);
+          } else if ("prefix" in entry) {
+            array(0, part, entry);
           } else {
-            for (const { value } of nativeEnums.get(entry.name)?.members ??
-              []) {
+            for (const { value } of entry.enumeration.members) {
               member(value, part, entry);
             }
           }
         }
       }
     }
+
+    for (const parts of pending) {
+      match(parts);
+    }
+
+    for (const [projection, name] of projected) {
+      for (const { type, scope } of projection.uses) {
+        redirect(type, scope, name);
+      }
+    }
+
+    return projected;
   }
 
   // TypeScript distributes before it can remove duplicates. Emit the same
@@ -301,7 +433,7 @@ export function typeProducts() {
   ) {
     const names = new Map<ts.Node, string>();
     const updates = new Map<ts.Node, ts.Node>();
-    structuralEnums(names, updates, unique);
+    const projected = structuralEnums(names, updates, unique);
 
     if (reduced.size + updates.size === 0) {
       return statements;
@@ -327,25 +459,26 @@ export function typeProducts() {
 
     const updated = (node: ts.Node) => updates.get(node) ?? node;
 
-    function substitute(node: ts.Node) {
-      const name = names.get(node);
+    function rewrite(root: ts.Node, changes: Map<ts.Node, ts.Node>) {
+      const nodes = [...walk(root)];
 
-      return name === undefined
-        ? updated(node)
-        : factory.createTypeReferenceNode(name);
-    }
+      if (!nodes.some((node) => changes.has(node) || names.has(node))) {
+        return;
+      }
 
-    // Rewrite children before their parents, including references inside
-    // an extracted term. Synthetic documentation belongs to the original node.
-    for (const statement of statements) {
-      const nodes = [...walk(statement)];
+      function substitute(node: ts.Node) {
+        const name = names.get(node);
 
-      if (!nodes.some((node) => updates.has(node) || names.has(node))) {
-        continue;
+        return name === undefined
+          ? (changes.get(node) ?? updated(node))
+          : factory.createTypeReferenceNode(name);
       }
 
       for (const node of nodes.toReversed()) {
-        const next = ts.visitEachChild(updated(node), substitute);
+        const next = ts.visitEachChild(
+          changes.get(node) ?? updated(node),
+          substitute
+        );
 
         if (node !== next) {
           const docs = emitContext.getSyntheticLeadingComments(node);
@@ -354,9 +487,18 @@ export function typeProducts() {
             emitContext.setSyntheticLeadingComments(next, [...docs]);
           }
 
-          updates.set(node, next);
+          changes.set(node, next);
         }
       }
+    }
+
+    for (const [{ type, updates: local }, name] of projected) {
+      rewrite(type, local);
+      names.set(local.get(type) ?? type, name);
+    }
+
+    for (const statement of statements) {
+      rewrite(statement, updates);
     }
 
     return [

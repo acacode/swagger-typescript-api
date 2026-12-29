@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import type { Plugin } from "../api/contracts.ts";
 import { invalidSegment, pathKey } from "../api/paths.ts";
 import { proposeName } from "../api/plugins.ts";
@@ -8,6 +10,14 @@ function camel(raw: string, fallback: string) {
   const name = modelName(raw, fallback);
 
   return name.charAt(0).toLowerCase() + name.slice(1);
+}
+
+function fileStem(name: string) {
+  if (Buffer.byteLength(`${name}.ts`) <= 255) {
+    return name;
+  }
+
+  return `group-${createHash("sha256").update(name).digest("hex").slice(0, 16)}`;
 }
 
 export function groupOperations(
@@ -53,12 +63,12 @@ export function groupOperations(
       return { op, method, hint: modelName(method, "Operation") };
     });
 
-    let path = name;
+    let path = fileStem(name);
 
     let suffix = 1;
 
     while (invalidSegment(path) || paths.has(pathKey(path))) {
-      path = name + suffix;
+      path = fileStem(name + suffix);
       suffix += 1;
     }
 
