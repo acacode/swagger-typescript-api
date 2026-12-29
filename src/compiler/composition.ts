@@ -1028,7 +1028,55 @@ interface ArmFields {
   nested: boolean;
 }
 
-function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
+function selectorTags(
+  graph: Graph,
+  node: NodeRef,
+  direction: Direction,
+  required: Set<string>
+) {
+  const tags = new Map<string, Set<string>>();
+
+  for (const { node: layer } of conjuncts(graph, node)) {
+    const properties = graph.child(layer, "properties");
+
+    const names = Object.keys(fields(properties))
+      .values()
+      .filter((name) => required.has(name));
+
+    for (const name of names) {
+      const field = graph.child(properties, name);
+      const declaration = fields(constraintTarget(graph, field));
+
+      if (
+        isString(declaration["$ref"]) ||
+        legacyNullable(graph, declaration) ||
+        hidden(field, graph, direction)
+      ) {
+        continue;
+      }
+
+      const constant = declaration["const"];
+
+      const values =
+        graph.dialect.jsonSchema2020 && isString(constant)
+          ? [constant]
+          : list(declaration["enum"]);
+
+      if (values.length && values.every(isString)) {
+        tags.set(name, new Set(values));
+      }
+    }
+  }
+
+  return tags;
+}
+
+function selectorFields(
+  graph: Graph,
+  layers: Layer[],
+  direction: Direction,
+  requiredKeys: Set<string>
+) {
   const cache = new Map<string, ArmFields>();
   const local = new Map<HiddenArm, ArmFields>();
   let conditional = false;
@@ -1105,12 +1153,42 @@ function selectorFields(graph: Graph, layers: Layer[], direction: Direction) {
   const alternatives: HiddenFields = new Map();
   collectArms(layers, alternatives, 0);
 
-  return { alternatives, local, conditional };
+  const untagged = new Map<string, Set<string>>();
+  const tags = new Map<string, typeof untagged>();
+
+  function values(arm: HiddenArm) {
+    if (!requiredKeys.size || !arm.group || arm.negative) {
+      return untagged;
+    }
+
+    const node = constraintTarget(graph, arm.condition ?? arm.branch);
+
+    const known =
+      tags.get(node.id) ?? selectorTags(graph, node, direction, requiredKeys);
+
+    tags.set(node.id, known);
+
+    return known;
+  }
+
+  function overlap(left: HiddenArm, right: HiddenArm) {
+    const first = values(left);
+    const second = values(right);
+
+    return !first
+      .entries()
+      .some(
+        ([name, allowed]) =>
+          !alternatives.has(name) &&
+          second.get(name)?.isDisjointFrom(allowed) === true
+      );
+  }
+
+  return { alternatives, local, conditional, overlap };
 }
 
 function siblingVisibility(
-  local: Map<HiddenArm, ArmFields>,
-  alternatives: HiddenFields,
+  { local, alternatives, overlap }: ReturnType<typeof selectorFields>,
   excluded: Set<string>
 ) {
   const siblings = new Map<string, HiddenFields>();
@@ -1129,7 +1207,8 @@ function siblingVisibility(
         ?.filter(
           (other) =>
             other.branch !== arm.branch &&
-            (!arm.group || other.group !== arm.group)
+            (!arm.group || other.group !== arm.group) &&
+            overlap(arm, other)
         );
 
       if (others && others.length) {
@@ -1253,15 +1332,17 @@ function projectSelectors(
 }
 
 function selectorScope(
-  { local, alternatives, conditional }: ReturnType<typeof selectorFields>,
+  selection: ReturnType<typeof selectorFields>,
   hiddenKeys: Set<string>,
   inherited?: BranchVisibility
 ) {
+  const { local, alternatives, conditional } = selection;
+
   if (!conditional && !alternatives.size && !hiddenKeys.size && !inherited) {
     return { siblings: new Map<string, HiddenFields>(), project: false };
   }
 
-  const siblings = siblingVisibility(local, alternatives, hiddenKeys);
+  const siblings = siblingVisibility(selection, hiddenKeys);
   const project = projectSelectors(local, siblings, inherited);
 
   if (project) {
@@ -1290,7 +1371,7 @@ function branchRequirements(
     return null;
   }
 
-  const selection = selectorFields(graph, layers, direction);
+  const selection = selectorFields(graph, layers, direction, required);
   const { alternatives, local } = selection;
 
   for (const [name, arms] of inherited?.fields ?? []) {
