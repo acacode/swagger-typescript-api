@@ -47,7 +47,7 @@ For example, if the two branches allow `["red", "amber"]` and `["amber", "green"
 
 TypeScript cannot express every exclusion. For example, a `number` that must pass `not: { type: integer }` still has type `number`. Overlapping object shapes can also match more than one branch. Check `SCHEMA_APPROXIMATION` diagnostics and use [generated validators](/cli#validate-a-model) to enforce these constraints at runtime.
 
-A condition can change which fields you must supply. Suppose one `allOf` branch requires `id` and another marks it as `readOnly` when `kind` is `"new"`. Omit `id` from requests for new records and include it for other records. The response still requires `id`. A `writeOnly` field works the other way round. For large combinations of conditions, the TypeScript type may allow values that Zod rejects.
+In OpenAPI 3.1 and 3.2, `if` and `then` can change which fields you must supply. Suppose one `allOf` branch requires `id` and another marks it as `readOnly` when `kind` is `"new"`. Omit `id` from requests for new records and include it for other records. The response still requires `id`. A `writeOnly` field works the other way round. For large combinations of conditions, the TypeScript type may allow values that Zod rejects.
 
 For a discriminated union, require the tag in each branch and declare its value with a single-member `enum` in 3.0 or `const` in 3.1 and 3.2. The [discriminator lookup](/cli#look-up-a-discriminator) suggests a model and leaves validation to the schema. A standalone transport that guarantees tags can [project them onto its contracts](/plugins#adjust-individual-fields).
 
