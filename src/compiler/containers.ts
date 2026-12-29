@@ -623,6 +623,16 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
     parts.push({
       kind: "checked",
       type: "unknown",
+      ...(max === 0 &&
+        schema["type"] === undefined && {
+          projection: {
+            kind: "untyped",
+            text: "string",
+            number: untypedNumber(context.rules),
+            array: "unknown",
+            object: { kind: "object", fields: [], index: "never" },
+          },
+        }),
       constraint: {
         kind: "propertyNames",
         schema: {
@@ -747,6 +757,7 @@ const objectKeys = (context: TranslationContext) => {
     fallback,
     closed,
     catchall,
+    empty: schema["maxProperties"] === 0,
     impossible: additional === false && missing.some((name) => !matches(name)),
     extras: [...extraNames, ...(allowed ?? [])].filter(
       (name) => additional !== false || matches(name)
@@ -798,7 +809,7 @@ const propertyFields = (
 
     const type = matched.length ? intersect(matched) : extra;
 
-    if (type === "never" && required.has(name)) {
+    if ((type === "never" || keys.empty) && required.has(name)) {
       return undefined;
     }
 
@@ -913,7 +924,7 @@ function objectConstraint(context: TranslationContext): TypeExpr | undefined {
 export const objectType = (context: TranslationContext): TypeExpr => {
   const { graph, node, translate, warn, rules } = context;
   const keys = objectKeys(context);
-  const { properties, required, allowed, additional, patterns } = keys;
+  const { properties, required, allowed, additional, patterns, empty } = keys;
 
   if (keys.impossible || (allowed && !required.isSubsetOf(allowed))) {
     return "never";
@@ -935,12 +946,12 @@ export const objectType = (context: TranslationContext): TypeExpr => {
   }
 
   if (allowed || keys.closed) {
-    return fields.length
+    return fields.length && !empty
       ? { kind: "object", fields, additional: "never" }
       : { fields, kind: "object", index: "never", additional: "never" };
   }
 
-  if (!keys.catchall && (rules || Object.keys(properties).length)) {
+  if (!empty && !keys.catchall && (rules || Object.keys(properties).length)) {
     if (fields.length) {
       return { kind: "object", fields, ...conditionalKeys(context, fields) };
     }
@@ -955,7 +966,9 @@ export const objectType = (context: TranslationContext): TypeExpr => {
   return {
     fields,
     kind: "object",
-    index: objectIndex(fields, keys.index(extra, keys.fallback), warn),
+    index: empty
+      ? "never"
+      : objectIndex(fields, keys.index(extra, keys.fallback), warn),
     ...(patterns.length && { patterns }),
     ...(additional !== undefined && { additional: extra }),
   };
