@@ -99,6 +99,16 @@ describe("Container negation", () => {
         Alias: ref("Numbers"),
         Row: { ...object, properties: { id: integer } },
         Mixed: { type: ["array", "number"] },
+        Text: text,
+        NonEmpty: { allOf: [{ ...array, items: integer }, { minItems: 1 }] },
+        Identified: { allOf: [ref("Row"), { required: ["id"] }] },
+        Either: { anyOf: [ref("NonEmpty"), ref("Text")], not: array },
+        Exclusive: { oneOf: [ref("NonEmpty"), ref("Text")], not: array },
+        NoRecord: { anyOf: [ref("Identified"), text], not: object },
+        SomeLists: {
+          anyOf: [ref("NonEmpty"), text],
+          not: { ...array, maxItems: 1 },
+        },
         NoNumbers: { anyOf: [ref("Numbers"), text], not: array },
         NoAlias: { oneOf: [ref("Alias"), text], not: array },
         NoRow: { anyOf: [ref("Row"), text], not: object },
@@ -117,6 +127,10 @@ describe("Container negation", () => {
         type Direct = Assert<Equal<api.NoNumbers, string>>;
         type Alias = Assert<Equal<api.NoAlias, string>>;
         type Row = Assert<Equal<api.NoRow, string>>;
+        type Either = Assert<Equal<api.Either, string>>;
+        type Exclusive = Assert<Equal<api.Exclusive, string>>;
+        type RecordOnly = Assert<Equal<api.NoRecord, string>>;
+        const longer: api.SomeLists = [1, 2];
         const number: api.KeepNumber = 1;
         const valid: api.Bounded[] = [[1], "ok"];
         type TooShort = Assert<[] extends api.Bounded ? false : true>;
