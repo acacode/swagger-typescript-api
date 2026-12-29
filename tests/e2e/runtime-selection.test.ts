@@ -6,6 +6,7 @@ import { loadRuntime } from "../../src/emit/resource.ts";
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { withCompiler } from "../../src/typescript.ts";
+import { checkSource } from "../diagnostics.ts";
 import { contents, doc, success } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { execute, runExample } from "./process.ts";
@@ -18,7 +19,11 @@ const parts = { "multipart/form-data": record };
 const records = { "application/jsonl": { itemSchema: string } };
 const mixed = { ...json, ...form, ...parts, ...records };
 
-async function generate(content: Raw, request?: Raw) {
+async function generate(
+  content: Raw,
+  request?: Raw,
+  validation: "none" | "zod" = "none"
+) {
   const method = request ? "post" : "get";
 
   const source = doc({
@@ -35,7 +40,7 @@ async function generate(content: Raw, request?: Raw) {
     },
   });
 
-  return success(await Sta.generate({ source }));
+  return success(await Sta.generate({ source, validation }));
 }
 
 async function checkClients() {
@@ -215,6 +220,37 @@ describe("Generated runtime dependencies", () => {
   it(
     "keeps both clients executable and valid in the same strict project",
     checkClients
+  );
+
+  it.each([false, true])(
+    "compiles plain and Zod clients with strictNullChecks disabled and strict=%s",
+    async (strict) => {
+      const root = await temporaryClientDirectory();
+
+      const content = {
+        ...mixed,
+        "application/json": { schema: { type: "integer", format: "int64" } },
+      };
+
+      for (const validation of ["none", "zod"] as const) {
+        const result = await generate(content, content, validation);
+        await Sta.write(result, { directory: join(root, validation) });
+      }
+
+      const issues = await checkSource(
+        join(root, "consumer.ts"),
+        'export * as plain from "./none/index.ts"; export * as checked from "./zod/index.ts";',
+        {
+          noEmit: true,
+          rewriteRelativeImportExtensions: true,
+          strict,
+          strictNullChecks: false,
+          types: [],
+        }
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
   );
 
   it("selects codecs independently for each direction and generation", async () => {
