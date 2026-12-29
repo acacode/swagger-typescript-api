@@ -56,10 +56,18 @@ describe("Generated array bounds (#652)", () => {
         Fixed: { type: "array", ...bounds, allOf },
         Prefix: { ...either, ...bounds, allOf },
         Mixed: { ...either, allOf: [limits] },
+        Typed: { ...either, items: integer, allOf: [limits] },
         Limits: limits,
         Numbers: array,
         Named: { allOf: [ref("Numbers"), bounds] },
         Bounded: { allOf: [limits, ref("Numbers")] },
+        Split: {
+          allOf: [
+            { type: "array", prefixItems: [true] },
+            ref("Numbers"),
+            limits,
+          ],
+        },
         Open: {
           ...array,
           allOf: [{ prefixItems: [{ const: 2 }], minItems: 1 }],
@@ -100,9 +108,11 @@ describe("Generated array bounds (#652)", () => {
         type Fixed = Assert<Equal<api.Fixed, [number, number?]>>;
         type Prefix = Assert<Equal<api.Prefix, api.Fixed | string>>;
         type Mixed = Assert<Equal<api.Mixed, [unknown, unknown?] | string>>;
+        type Typed = Assert<Equal<api.Typed, api.Prefix>>;
         const limits: api.Limits[] = [1, "ok", {}, null, [1]];
         type Named = Assert<Equal<api.Named, api.Fixed>>;
         type Bounded = Assert<Equal<api.Bounded, api.Fixed>>;
+        type Split = Assert<Equal<api.Split, api.Fixed>>;
         type Open = Assert<Equal<api.Open, [2, ...number[]]>>;
         type Empty = Assert<Equal<api.Empty, []>>;
         type Impossible = Assert<Equal<api.Impossible, never>>;
