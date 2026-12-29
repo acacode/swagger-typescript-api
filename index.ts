@@ -143,6 +143,23 @@ const generateCommand = defineCommand({
       description: "disable formatting and normalization of type names",
       default: codeGenBaseConfig.disableFormatTypeNames,
     },
+    "disable-format-route-names": {
+      type: "boolean",
+      description:
+        "preserve operationId verbatim as route method name instead of camelCasing it (e.g. sample_getInfo stays sample_getInfo). OperationIds that are not valid identifiers still fall back to camelCase",
+      default: codeGenBaseConfig.disableFormatRouteNames,
+    },
+    "allow-special-character": {
+      type: "boolean",
+      description:
+        "alias for --disable-format-route-names: keep valid-identifier operationIds such as sample_getInfo verbatim",
+      default: codeGenBaseConfig.allowSpecialCharacter,
+    },
+    "allow-special-characters": {
+      type: "boolean",
+      description: "alias for --disable-format-route-names",
+      default: codeGenBaseConfig.allowSpecialCharacters,
+    },
     "disable-external-schemas": {
       type: "boolean",
       description:
@@ -351,6 +368,12 @@ const generateCommand = defineCommand({
       defaultResponseType: args["default-response"],
       defaultRequestParams: args["default-request-params"],
       disableFormatTypeNames: args["disable-format-type-names"],
+      disableFormatRouteNames:
+        args["disable-format-route-names"] ||
+        args["allow-special-character"] ||
+        args["allow-special-characters"],
+      allowSpecialCharacter: args["allow-special-character"],
+      allowSpecialCharacters: args["allow-special-characters"],
       disableExternalSchemas: args["disable-external-schemas"],
       disableFormatting: args["disable-formatting"],
       disableThrowOnError: args["disable-throw-on-error"],

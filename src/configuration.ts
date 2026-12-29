@@ -131,6 +131,12 @@ export class CodeGenConfig {
   unwrapResponseData = false;
   disableThrowOnError = false;
   disableFormatTypeNames = false;
+  /** CLI flag. Preserve a valid-identifier `operationId` verbatim as the route method name instead of camelCasing it (e.g. `sample_getInfo` stays `sample_getInfo`). */
+  disableFormatRouteNames = false;
+  /** Alias for `disableFormatRouteNames` (issue #371 requested `--allow-special-character`). */
+  allowSpecialCharacter = false;
+  /** Alias for `disableFormatRouteNames`. */
+  allowSpecialCharacters = false;
   sortTypes = false;
   sortRoutes = false;
   emptyNotAsNever = false;
@@ -477,6 +483,9 @@ export class CodeGenConfig {
       throw new Error(
         `Invalid \`importFileExtension\` value "${this.importFileExtension}". Expected "", ".js", or ".ts".`,
       );
+    }
+    if (this.allowSpecialCharacter || this.allowSpecialCharacters) {
+      this.disableFormatRouteNames = true;
     }
     if (this.enumNamesAsValues) {
       this.extractEnums = true;

@@ -200,6 +200,14 @@ export type RouteNameInfo = {
   usage: string;
   original: string;
   duplicate: boolean;
+  /**
+   * Unique PascalCase namespace for this route's generated types
+   * (`route-type.ejs`). Distinct usages can PascalCase-collide
+   * (e.g. preserved `sample_getInfo` and `sampleGetInfo` both become
+   * `SampleGetInfo`), so colliding namespaces get a numeric suffix
+   * without renaming the route method itself.
+   */
+  typeNamespace?: string;
 };
 
 export type SchemaTypePrimitiveContent = {
@@ -644,6 +652,19 @@ export interface GenerateApiConfiguration {
     disableThrowOnError: boolean;
     /** disable formatting and normalization of generated type names */
     disableFormatTypeNames: boolean;
+    /**
+     * preserve a valid-identifier `operationId` verbatim as the route method
+     * name instead of camelCasing it (e.g. `sample_getInfo` stays
+     * `sample_getInfo` instead of becoming `sampleGetInfo`).
+     * OperationIds that are not valid identifiers (starting with a digit or
+     * containing `-`, `/`, `.`, spaces, etc.) still fall back to camelCase.
+     * @default false
+     */
+    disableFormatRouteNames: boolean;
+    /** alias for `disableFormatRouteNames` */
+    allowSpecialCharacter?: boolean;
+    /** alias for `disableFormatRouteNames` */
+    allowSpecialCharacters?: boolean;
     /**
      * Do not resolve and generate schemas referenced from external OpenAPI files.
      * External `$ref`s are generated as `any`.
