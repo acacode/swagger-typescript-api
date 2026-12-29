@@ -9,13 +9,14 @@ import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import type { ClientOptions, HttpCase } from "../../src/runtime/types.ts";
 import { consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
+import { doc, fetchModes, generateForMode, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 
 const integer = { type: "integer" };
 const text = { type: "string" };
 const array = { type: "array", items: integer };
 const mixed = { ...array, prefixItems: [text, integer] };
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
 type Submit = (input: {
   body: (string | number)[];
@@ -42,6 +43,75 @@ async function generate(schema: Raw) {
 }
 
 describe("Generated array bounds (#652)", () => {
+  it.each(fetchModes)(
+    "checks tuple mutations against every allOf item constraint (%s)",
+    async (mode) => {
+      const prefixItems = [{ ...integer, minimum: 2 }];
+      const limits = { minItems: 1, maxItems: 2 };
+      const bounds = { prefixItems, ...limits };
+      const allOf = [{ items: integer }];
+
+      const schemas = {
+        Fixed: { type: "array", ...bounds, allOf },
+        Prefix: { type: ["array", "string"], minLength: 1, ...bounds, allOf },
+        Numbers: array,
+        Named: { allOf: [ref("Numbers"), bounds] },
+        Bounded: { allOf: [limits, ref("Numbers")] },
+        Open: {
+          ...array,
+          allOf: [{ prefixItems: [{ const: 2 }], minItems: 1 }],
+        },
+        Empty: { type: "array", maxItems: 0, allOf },
+        Impossible: { ...array, minItems: 3, allOf: [bounds] },
+        Forbidden: false,
+        Short: {
+          type: "array",
+          prefixItems: [integer, ref("Forbidden")],
+          minItems: 1,
+          allOf,
+        },
+        Nested: {
+          type: "array",
+          items: { ...array, minItems: 1 },
+          allOf: [{ items: { type: "array", maxItems: 2 } }],
+        },
+        Recursive: {
+          type: "array",
+          items: { allOf: [ref("Recursive"), { type: "array", maxItems: 1 }] },
+        },
+      };
+
+      const source = doc({ openapi: "3.1.2", components: { schemas } });
+      const result = await generateForMode(source, mode);
+
+      const issues = await consumerDiagnostics(
+        result,
+        `
+        const fixed: api.Fixed = [2];
+        fixed.push(3);
+        fixed.push(/*TS2345*/"x"/*end*/);
+        const prefix: api.Prefix = [2];
+        prefix.push(/*TS2345*/"x"/*end*/);
+        const named: api.Named = [2, 3];
+        named.push(/*TS2345*/"x"/*end*/);
+        type Fixed = Assert<Equal<api.Fixed, [number, number?]>>;
+        type Prefix = Assert<Equal<api.Prefix, api.Fixed | string>>;
+        type Named = Assert<Equal<api.Named, api.Fixed>>;
+        type Bounded = Assert<Equal<api.Bounded, api.Fixed>>;
+        type Open = Assert<Equal<api.Open, [2, ...number[]]>>;
+        type Empty = Assert<Equal<api.Empty, []>>;
+        type Impossible = Assert<Equal<api.Impossible, never>>;
+        type Short = Assert<Equal<api.Short, [number]>>;
+        type Nested = Assert<Equal<api.Nested, api.Fixed[]>>;
+        const recursive: api.Recursive = [[], []];
+        type TooMany = Assert<[[[], []]] extends api.Recursive ? false : true>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("compiles large homogeneous and mixed arrays with usable element types", async () => {
     const schemas = {
       Values: { ...array, maxItems: 129 },
