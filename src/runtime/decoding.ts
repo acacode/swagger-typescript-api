@@ -21,7 +21,7 @@ import {
 // The transport shares these bindings with the schema backend. In a plain
 // client only output fields with a different wire representation need a codec.
 /** @public */
-export const jsonErrors = null;
+export const jsonErrors: Parameters<RuntimeValidator["safeParse"]>[1] = null;
 
 /** @public */
 export const validation = { int64: false, decimals: false };
@@ -72,7 +72,7 @@ export interface BranchPlan<Guard = BranchGuard> extends IntegerPlan {
 }
 
 type Conversion =
-  | { success: true; data: unknown }
+  | { success: true; data: unknown; error?: never }
   | { success: false; error: unknown; data?: never };
 
 /** @public */
@@ -823,7 +823,7 @@ export function integerDecoder(
 
   return {
     parse,
-    safeParse(value) {
+    safeParse(value): Conversion {
       try {
         return { success: true, data: parse(value) };
       } catch (error) {

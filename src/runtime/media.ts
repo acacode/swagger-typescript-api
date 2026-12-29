@@ -1,5 +1,6 @@
 import type {
   DecodedBody,
+  MultipartDescriptor,
   MultipartFields,
   MultipartSequence,
   Part,
@@ -235,7 +236,7 @@ export function matchMedia<T extends { type: string }>(
   }
 
   const implicitUtf8 = isJsonMediaType(type) && !actual.has("charset");
-  let best;
+  let best: T | undefined;
   let preference: ReturnType<typeof mediaPreference> | undefined;
 
   for (const item of media) {
@@ -316,6 +317,12 @@ export function partFor(descriptor: MultipartFields, name: string) {
   }
 
   return part;
+}
+
+export function isOrdered(
+  descriptor: MultipartDescriptor | MultipartSequence
+): descriptor is MultipartSequence {
+  return descriptor.prefix !== undefined;
 }
 
 export function orderedPart(descriptor: MultipartSequence, index: number) {

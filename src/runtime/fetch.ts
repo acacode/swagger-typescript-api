@@ -423,12 +423,12 @@ export const request = async <Result extends WireResult>(
     if (signal?.aborted === true) {
       // A custom transport can ignore the signal and still return a body.
       Promise.resolve(pending)
-        .then((late) => {
+        .then((late): null => {
           discard(late.body);
 
           return null;
         })
-        .catch(() => null);
+        .catch((): null => null);
       signal.throwIfAborted();
     }
 

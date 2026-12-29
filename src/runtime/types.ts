@@ -42,11 +42,15 @@ export type ParameterStyle = Readonly<{
 // with spreads, where excess property checks alone would miss them.
 type VariantKeys<T> = T extends unknown ? keyof T : never;
 
+// Without strictNullChecks an optional never can prevent contextual typing
+// of the other variants' nested part descriptors.
+type Absent = undefined extends null ? undefined : never;
+
 export type ExclusiveFields<
   T,
   Keys extends PropertyKey = VariantKeys<T>,
 > = T extends unknown
-  ? Readonly<T> & { readonly [K in Exclude<Keys, keyof T>]?: never }
+  ? Readonly<T> & { readonly [K in Exclude<Keys, keyof T>]?: Absent }
   : never;
 
 type NamedLocation =

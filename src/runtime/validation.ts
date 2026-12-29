@@ -62,7 +62,7 @@ function parseValue<T>(
     return result.data;
   }
 
-  const prefix = key === undefined || Array.isArray(key) ? key : [key];
+  const prefix = isString(key) || isNumber(key) ? [key] : key;
 
   for (const issue of result.error.issues) {
     const payload = { input: issue.input };
@@ -2189,7 +2189,7 @@ export function objectSchema(schema: z.ZodMiniType) {
     }
 
     // Expose only JSON keys without invoking getters for undeclared fields.
-    const fields = { __proto__: null };
+    const fields: typeof data = { __proto__: null };
 
     if (declared) {
       for (const key of declared) {

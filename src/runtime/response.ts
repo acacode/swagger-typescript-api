@@ -6,6 +6,7 @@ import {
   httpParameter,
   isBinaryMediaType,
   isJsonMediaType,
+  isOrdered,
   isTextPart,
   jsonMedia,
   matchMedia,
@@ -641,11 +642,17 @@ async function collectMultipart(
   return values.length ? values : fields.data();
 }
 
+interface OrderedField {
+  name: null;
+  field: Part;
+  filename: string | undefined;
+}
+
 function orderedField(
   part: ParsedPart,
   descriptor: MultipartSequence,
   index: number
-) {
+): OrderedField {
   const field = orderedPart(descriptor, index);
 
   return { name: null, field, filename: orderedHeaders(part, field) };
@@ -730,7 +737,7 @@ async function* decodedParts(
   reader: MultipartReader
 ): AsyncGenerator<DecodedPart> {
   let index = 0;
-  const ordered = descriptor.prefix !== undefined;
+  const ordered = isOrdered(descriptor);
   const stream = multipartParts(response, reader.parse, ordered);
 
   const { descriptor: active, parts } =
@@ -739,7 +746,7 @@ async function* decodedParts(
       : { descriptor, parts: stream };
 
   for await (const part of parts) {
-    const { name, field, filename } = active.prefix
+    const { name, field, filename } = isOrdered(active)
       ? orderedField(part, active, index)
       : namedField(part, active);
 
@@ -851,8 +858,10 @@ function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
   }
 }
 
-export const binaryResponse = (media: ResponseMedia, type: string) =>
-  media.binary === true || (binaryRange(media.type) && isBinaryMediaType(type));
+export const binaryResponse = (
+  { binary, type: declared }: ResponseMedia,
+  type: string
+) => binary === true || (binaryRange(declared) && isBinaryMediaType(type));
 
 export function validatedBody(
   media: ResponseMedia,

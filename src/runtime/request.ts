@@ -3,6 +3,7 @@ import {
   eventParser,
   isBinaryMediaType,
   isJsonMediaType,
+  isOrdered,
   isTextPart,
   jsonMedia,
   matchMedia,
@@ -40,6 +41,7 @@ import type {
   OperationDescriptor,
   ParameterStyle,
   Part,
+  Payload,
   RequestInput,
   WholeQuery,
   WireField,
@@ -764,7 +766,7 @@ export function encodedBody(
   body: RequestInput["body"],
   { type, media: declared, parameters }: ReturnType<typeof selectMedia>
 ) {
-  const { validator, form, urlEncoded } = declared;
+  const { validator, form, urlEncoded, type: declaredType } = declared;
   const encoding = bodyEncoding(type);
   const isUrlForm = encoding === "form";
   const untyped = !validator && !form && !urlEncoded;
@@ -772,7 +774,7 @@ export function encodedBody(
   if (body instanceof Blob) {
     const rawRange =
       declared.rawRange === true ||
-      (untyped && mediaType(declared.type).endsWith("/*"));
+      (untyped && mediaType(declaredType).endsWith("/*"));
 
     if (encoding !== "text" && !rawRange) {
       throw new TypeError(`Invalid request body for ${type}`);
@@ -901,7 +903,7 @@ function partChanged(
     right: MultipartDescriptor | MultipartSequence,
     projected: WireField[1]
   ): boolean {
-    if (left.prefix && right.prefix && Array.isArray(projected)) {
+    if (isOrdered(left) && isOrdered(right) && Array.isArray(projected)) {
       const items: WireField[1][] = projected;
 
       return items.some((item, index) => {
@@ -925,7 +927,7 @@ function partChanged(
       });
     }
 
-    if (left.prefix || right.prefix || !isJsonObject(projected)) {
+    if (isOrdered(left) || isOrdered(right) || !isJsonObject(projected)) {
       return true;
     }
 
@@ -1344,7 +1346,7 @@ function writeSequence(
 
 function nestedWriter({ formValidators }: SelectedMedia["media"]) {
   const write: MessageWriter = (descriptor, body, type) => {
-    if (descriptor.prefix) {
+    if (isOrdered(descriptor)) {
       return writeSequence(descriptor, body, type, write);
     }
 
@@ -1385,7 +1387,7 @@ export function multipartRequest(
   selected: SelectedMedia,
   form: MultipartDescriptor,
   active: EvaluatedBranches | undefined
-) {
+): Payload {
   const {
     type,
     parameters,
