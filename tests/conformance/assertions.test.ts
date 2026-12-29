@@ -303,10 +303,12 @@ function invalidCall(
   const list = (items: string[]) =>
     call(`wire.op${index}`, `{body: {${key}: [${items.join(", ")}]}}`);
 
+  if (rule === "Impossible" && entry.repeated) {
+    return property();
+  }
+
   if ("kind" in entry && entry.kind === "direct") {
-    return Array.isArray(v)
-      ? property()
-      : formCall(index, { v }, [2322, "body"]);
+    return formCall(index, { v }, [2322, "body"]);
   }
 
   if (Array.isArray(v) && (rule === "Ordered" || rule === "EitherOrder")) {
