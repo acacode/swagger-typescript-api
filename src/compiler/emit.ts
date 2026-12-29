@@ -768,6 +768,15 @@ function intersectionType(
     return emit(type);
   }
 
+  if (
+    type.members.includes("Blob") &&
+    intersectionMembers(type.members, context.lookup).every(
+      (member) => member === "Blob" || typeProjection(member) === "unknown"
+    )
+  ) {
+    return emit("Blob");
+  }
+
   return (
     arrayIntersection(type.members, emit, context) ??
     f.createIntersectionTypeNode(
