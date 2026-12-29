@@ -218,9 +218,13 @@ type MemberValues<T> = {
       : JsonProperties<T[K]>;
 };
 
-type FieldAt<T, Key extends string> = T extends { [K in Key]?: infer Value }
-  ? Value
-  : never;
+// Re-inferring a known field can defer the check on a generic tuple. Keep
+// the mapped lookup for alternatives with different keys and numeric names.
+type FieldAt<T, Key extends string> = Key extends keyof T
+  ? T[Key]
+  : T extends { [K in Key]?: infer Value }
+    ? Value
+    : never;
 
 type InvalidMembers<T, Field> = Field extends [
   infer Group extends string,
@@ -234,6 +238,56 @@ type InvalidValues<T> = T extends object
     ? never
     : T
   : never;
+
+// After checking the JSON representation, a literal can also carry a Blob
+// that its toJSON method omits. Keep this allowance out of the input alias.
+type ParameterLiterals<T> = {
+  [K in keyof T]: ParameterMember extends T[K]
+    ? T[K] | Record<string, Blob>
+    : T[K];
+};
+
+// A dictionary can mix projected members with ordinary literals. Check
+// those literals without the structural interface fallback, which would
+// also admit an extra function or Blob on a neighboring member.
+type LiteralProperty =
+  | TextScalar
+  | null
+  | undefined
+  | LiteralProperty[]
+  | { [name: string]: LiteralProperty };
+
+type DeclaredMembers<T> = {
+  [K in keyof T as string extends K ? never : K]: T[K];
+};
+
+// T already allows an empty optional array. Infer projected literals as
+// tuples so one member's toJSON cannot hide a Blob in another position.
+type ProjectedParameter<T> =
+  | T
+  | (T extends readonly unknown[]
+      ? NonEmptyItems<ParameterLiterals<T>>
+      : DeclaredMembers<T> extends Record<
+            string,
+            LiteralProperty | { toJSON(key: string): ParameterMember | null }
+          >
+        ? ParameterLiterals<T>
+        : never);
+
+type ParameterFields<T, Group, Fields> = {
+  [Key in keyof T]: [Group, Key] extends Fields
+    ? ProjectedParameter<T[Key]>
+    : T[Key];
+};
+
+type CheckedParameters<T, Fields> =
+  Exclude<Fields, ["body", ...unknown[]]> extends never
+    ? T
+    : {
+        [Group in keyof T]: Group extends "body"
+          ? T[Group]
+          : ParameterFields<T[Group], Group, Fields>;
+      };
 
 // A generic member can have more keys than its constraint. Distribute before
 // taking keyof so the caller only needs to satisfy its declared properties.
@@ -291,7 +345,8 @@ export type CheckedMembers<
 > = unknown extends Supplied
   ? MemberView<Supplied> & Input
   : [InvalidMembers<Supplied, Fields>] extends [never]
-    ? Input & FormMembers<Supplied, Fields, Submitted>
+    ? CheckedParameters<Input, Fields> &
+        FormMembers<Supplied, Fields, Submitted>
     : never;
 
 // Interfaces need not have a string index signature. Keep the dictionary for
