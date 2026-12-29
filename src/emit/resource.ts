@@ -34,7 +34,7 @@ export const contractTypes = [
   "FetchContent",
 ];
 
-type Operation = OperationDescriptor<unknown, unknown>;
+type Operation = OperationDescriptor<unknown, unknown, unknown>;
 
 function selectCodecs(operations: Operation[]) {
   const requests = operations.flatMap(({ body }) => body?.media ?? []);

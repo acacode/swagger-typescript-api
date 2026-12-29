@@ -181,8 +181,9 @@ export type TextDecoding = Readonly<{
   textLiterals?: readonly string[];
 }>;
 
-export type ResponseContent<Validator, Parser> = Partial<TextDecoding> & {
+export type ResponseContent<Validator, Parser, Test> = Partial<TextDecoding> & {
   type: string;
+  textMatcher?: Test;
   formValidators?: never;
 } & ExclusiveFields<
     | ({ validator?: Validator } & (
@@ -205,6 +206,7 @@ export type ResponseContent<Validator, Parser> = Partial<TextDecoding> & {
 export interface OperationDescriptor<
   Validator = RuntimeValidator,
   Parser = MultipartParser,
+  TextMatcher = (text: string) => boolean,
 > {
   method: string;
   path: string;
@@ -219,7 +221,7 @@ export interface OperationDescriptor<
   };
   responses: readonly {
     status: string;
-    media: readonly ResponseContent<Validator, Parser>[];
+    media: readonly ResponseContent<Validator, Parser, TextMatcher>[];
   }[];
 }
 

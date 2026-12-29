@@ -60,7 +60,10 @@ describe("Internal compiler contracts", () => {
       type WholeStyle = Parameter</*TS2344*/{in:"querystring"; name:"q"; required:true; content:"text"; explode:true}/*end*/>;
 
       type Request<T extends RequestMedia<string>> = T;
-      type Reply<T extends ResponseContent<string, string>> = T;
+      type Match = (text: string) => boolean;
+      type Reply<T extends ResponseContent<string, string, Match>> = T;
+      type Text = Reply<{type: "text/plain"; textMatcher: Match}>;
+      type BadMatcher = Reply</*TS2344*/{type: "text/plain"; textMatcher: string}/*end*/>;
       type Field<T extends Part> = T;
       type Named = {fields: {v: {kind: "string"}}};
       type Ordered = {prefix: []};

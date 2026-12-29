@@ -795,6 +795,7 @@ function operationDescriptor(
   {
     validators: { lookup },
     textScalars,
+    textMatchers,
     forms: {
       multipartDescriptors,
       multipartHeaders,
@@ -876,7 +877,7 @@ function operationDescriptor(
 
   function responseMedia(
     media: OutputMedia
-  ): ResponseContent<RuntimeRef, RuntimeRef> {
+  ): ResponseContent<RuntimeRef, RuntimeRef, RuntimeRef> {
     const base = { type: media.type, ...validation(media, "output") };
 
     function sequenceResponse() {
@@ -918,9 +919,12 @@ function operationDescriptor(
         const binaryValidator =
           media.binaryVariant && lookup(media.binaryVariant, "output");
 
+        const textMatcher = textMatchers.get(media);
+
         return {
           ...base,
           ...textScalars.get(media),
+          ...(textMatcher && { textMatcher }),
           ...(binaryValidator && { binaryValidator }),
         };
       }
@@ -979,7 +983,7 @@ function operationDescriptor(
       status,
       media: content.map(responseMedia),
     })),
-  } satisfies OperationDescriptor<RuntimeRef, RuntimeRef>;
+  } satisfies OperationDescriptor<RuntimeRef, RuntimeRef, RuntimeRef>;
 }
 
 const typeParameter = (

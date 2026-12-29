@@ -800,6 +800,20 @@ function textScalarKind(text: string) {
   return /^\s*(?:true|false)/u.test(text) ? "boolean" : null;
 }
 
+function matchesText(media: ResponseMedia, text: string) {
+  if (media.textMatcher) {
+    const kind = textScalarKind(text);
+
+    return (
+      !kind ||
+      media.textScalars?.includes(kind) !== true ||
+      media.textMatcher(text)
+    );
+  }
+
+  return media.textLiterals?.includes(text);
+}
+
 function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
   const { validator, type: contentType, textScalars } = media;
   const parsed = textScalars ? undefined : validator?.safeParse(text);
@@ -807,7 +821,7 @@ function decodeText(text: string, media: ResponseMedia): WireResult["body"] {
   if (
     parsed?.success === true ||
     (!parsed && !textScalars) ||
-    media.textLiterals?.includes(text) === true
+    matchesText(media, text) === true
   ) {
     return { kind: "decoded", contentType, data: text };
   }

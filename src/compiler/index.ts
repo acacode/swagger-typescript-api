@@ -32,7 +32,7 @@ import { allocate, bindTypes } from "./names.ts";
 import { allowsPlainText, TypeTranslator } from "./translate.ts";
 import { references } from "./types.ts";
 import type { Enumeration, TypeExpr, TypeUse } from "./types.ts";
-import { emitValidators } from "./validators.ts";
+import { emitValidators, RuntimeRef } from "./validators.ts";
 import type { ValidationRoot } from "./validators.ts";
 
 interface Forms {
@@ -71,6 +71,8 @@ export function collectSchemas<T>(
   const translator = new TypeTranslator(scoped, options, report);
   const roots: ValidationRoot[] = [];
   const textScalars = new Map<Media, TextDecoding>();
+  const textChecks = new Set<Media>();
+  const stringDomain = kindAnalysis(graph, "string");
   const used = new Set<string>();
 
   const forms: Forms = {
@@ -112,15 +114,24 @@ export function collectSchemas<T>(
       return;
     }
 
-    const candidates = new Set<string>();
-
-    if (allowsPlainText(graph, node, candidates)) {
+    if (stringDomain.evaluate(node) === true) {
       return;
     }
+
+    const candidates = new Set<string>();
 
     const kinds = (["number", "boolean"] as const).filter((kind) =>
       possibleType(graph, node, kind)
     );
+
+    if (allowsPlainText(graph, node, candidates)) {
+      if (kinds.length) {
+        textChecks.add(media);
+        textScalars.set(media, { textScalars: kinds });
+      }
+
+      return;
+    }
 
     if (!candidates.size) {
       textScalars.set(media, { textScalars: kinds });
@@ -257,6 +268,7 @@ export function collectSchemas<T>(
       options,
       roots,
       textScalars,
+      textChecks,
       forms,
       usesMultipartParser: translator.multipart.usesMultipartParser,
     },
@@ -297,18 +309,27 @@ export function emitSchemas({
   options,
   roots,
   textScalars,
+  textChecks,
   reserved,
   unique,
   forms,
   usesMultipartParser,
 }: ReturnType<typeof bindSchemas>) {
+  const textMatchers = new Map(
+    [...textChecks].map((media) => [
+      media,
+      new RuntimeRef(unique("acceptsText")),
+    ])
+  );
+
   return {
     ...emitDeclarations(env, options, unique),
     textScalars,
+    textMatchers,
     validators:
       options.validation === "zod"
         ? emitValidators(roots, env, options.client, reserved)
-        : emitDecoders(roots, env, unique),
+        : emitDecoders(roots, env, unique, textMatchers),
     imports: emitImports(env),
     forms,
     usesMultipartParser,

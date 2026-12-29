@@ -11,6 +11,8 @@ type Expression = TypeExpr | Enumeration;
 
 type Plan = BranchPlan<{ source: string; schema?: number }>;
 
+const untypedBranches = ["number", "array", "object", "text"] as const;
+
 function literalPlan(
   { int64, value }: Extract<TypeExpr, { kind: "literal" }>,
   child: (expr: Expression) => number
@@ -207,9 +209,7 @@ function integerPlan(
     case "untyped": {
       return {
         kind: "untyped",
-        alternatives: [expr.number, expr.array, expr.object, expr.text].map(
-          child
-        ),
+        alternatives: untypedBranches.map((key) => child(expr[key])),
       };
     }
 
@@ -339,23 +339,48 @@ function integerPaths(plans: Plan[], outputs: Iterable<number>) {
     }
   }
 
-  for (const index of guards) {
-    const plan = plans[index] ?? {};
+  return { needed, guards, matching, choices };
+}
+
+function textPlan(plan: Plan): Plan {
+  if (plan.kind === "object" || plan.kind === "array") {
+    return { kind: plan.kind };
+  }
+
+  if (plan.kind === "untyped") {
+    const text = plan.alternatives?.[untypedBranches.indexOf("text")];
+
+    return { alternatives: text === undefined ? [] : [text] };
+  }
+
+  return plan;
+}
+
+function includeChecks(
+  checks: Map<number, Plan>,
+  roots: Set<number>,
+  select: (index: number) => Plan
+) {
+  for (const index of roots) {
+    if (checks.has(index)) {
+      continue;
+    }
+
+    const plan = select(index);
+    checks.set(index, plan);
 
     if (plan.condition !== undefined) {
-      guards.add(plan.condition);
+      roots.add(plan.condition);
     }
 
     if (plan.guard?.schema !== undefined) {
-      guards.add(plan.guard.schema);
+      roots.add(plan.guard.schema);
     }
 
     for (const child of children(plan)) {
-      guards.add(child);
+      roots.add(child);
     }
   }
-
-  return { needed, guards, matching, choices };
 }
 
 function conversionPlan(plan: Plan, needed: Set<number>): Plan {
@@ -383,19 +408,31 @@ function conversionPlan(plan: Plan, needed: Set<number>): Plan {
   };
 }
 
-function decoderTable(plans: Plan[], outputs: Iterable<number>) {
+function decoderTable(
+  plans: Plan[],
+  outputs: Iterable<number>,
+  text: Iterable<number>
+) {
   const { needed, guards, matching, choices } = integerPaths(plans, outputs);
-  const type = matching.size ? "BranchPlan" : "IntegerPlan";
+  const checks = new Map<number, Plan>();
+
+  includeChecks(checks, guards, (index) => plans[index] ?? {});
+  includeChecks(checks, new Set(text), (index) => {
+    const plan = plans[index] ?? {};
+
+    return needed.has(index) ? plan : textPlan(plan);
+  });
+
+  const type = checks.size ? "BranchPlan" : "IntegerPlan";
   const data: string[] = [];
 
   for (const [index, plan] of plans.entries()) {
-    if (!guards.has(index) && !needed.has(index)) {
+    if (!checks.has(index) && !needed.has(index)) {
       continue;
     }
 
-    const { guard, ...fields } = guards.has(index)
-      ? plan
-      : conversionPlan(plan, needed);
+    const { guard, ...fields } =
+      checks.get(index) ?? conversionPlan(plan, needed);
 
     const entries = Object.entries(fields).map(
       ([key, value]) => `${key}:${JSON.stringify(value)}`
@@ -421,7 +458,8 @@ function decoderTable(plans: Plan[], outputs: Iterable<number>) {
 export function emitDecoders(
   roots: ValidationRoot[],
   env: TypeEnvironment,
-  unique: (name: string) => string
+  unique: (name: string) => string,
+  textMatchers: ReadonlyMap<ValidationSite, RuntimeRef>
 ) {
   const models = new Map(
     env.models.map(({ identifier, declaration }) => [
@@ -451,10 +489,17 @@ export function emitDecoders(
   };
 
   const outputs = new Map<ValidationSite, number>();
+  const text = new Map<RuntimeRef, number>();
 
   for (const { direction, site, expr } of roots) {
     if (direction === "output") {
-      outputs.set(site, register(expr));
+      const index = register(expr);
+      outputs.set(site, index);
+      const matcher = textMatchers.get(site);
+
+      if (matcher) {
+        text.set(matcher, index);
+      }
     }
   }
 
@@ -464,17 +509,31 @@ export function emitDecoders(
     plans.push(integerPlan(expr, register, resolve));
   }
 
-  const { data, needed, decoder, type } = decoderTable(plans, outputs.values());
+  const { data, needed, decoder, type } = decoderTable(
+    plans,
+    outputs.values(),
+    text.values()
+  );
+
   const refs = new Map<ValidationSite, RuntimeRef>();
   const declarations: string[] = [];
 
-  if (outputs.values().some((index) => needed.has(index))) {
+  if (needed.size || text.size) {
     const table = unique("integerFields");
 
+    if (needed.size) {
+      declarations.push("validation.int64 = true;");
+    }
+
     declarations.push(
-      "validation.int64 = true;",
       `const ${table}: Record<number, ${type}> = {${data.join(",")}};`
     );
+
+    for (const [matcher, index] of text) {
+      declarations.push(
+        `export const ${matcher.name} = (text: string) => branchMatcher(${table})(${index}, text);`
+      );
+    }
 
     const decoders = new Map<number, RuntimeRef>();
 
