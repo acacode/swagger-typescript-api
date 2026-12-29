@@ -323,10 +323,21 @@ function supportsFinite(graph: Graph, node: NodeRef, schema: Raw) {
 
 // Keep the original alternatives for validation. Dropping a branch from a
 // oneOf before checking it would change its exclusive match count.
-function excludePrimitives(graph: Graph, excluded: NodeRef, type: TypeExpr) {
+function projectNegation(graph: Graph, excluded: NodeRef, type: TypeExpr) {
   const kinds = new Map<string, boolean | null>();
   const predicate = predicates(graph);
   let exact = true;
+
+  function keepKind(part: TypeExpr, kind: string): TypeExpr {
+    if (!kinds.has(kind)) {
+      kinds.set(kind, kindAnalysis(graph, kind).evaluate(excluded));
+    }
+
+    const verdict = kinds.get(kind);
+    exact &&= verdict !== null;
+
+    return verdict === true ? "never" : part;
+  }
 
   function keep(part: TypeExpr): TypeExpr {
     if (!isString(part)) {
@@ -344,6 +355,10 @@ function excludePrimitives(graph: Graph, excluded: NodeRef, type: TypeExpr) {
 
       if (part.kind === "checked") {
         return keep(part.projection ?? part.type);
+      }
+
+      if (part.kind === "array" || part.kind === "object") {
+        return keepKind(part, part.kind);
       }
 
       if (
@@ -368,16 +383,7 @@ function excludePrimitives(graph: Graph, excluded: NodeRef, type: TypeExpr) {
       return yes === "never" || no === "never" ? union([yes, no]) : part;
     }
 
-    const kind = part === "int64" ? "integer" : part;
-
-    if (!kinds.has(kind)) {
-      kinds.set(kind, kindAnalysis(graph, kind).evaluate(excluded));
-    }
-
-    const verdict = kinds.get(kind);
-    exact &&= verdict !== null;
-
-    return verdict === true ? "never" : part;
+    return keepKind(part, part === "int64" ? "integer" : part);
   }
 
   const projection = keep(type);
@@ -1101,7 +1107,7 @@ export class TypeTranslator {
 
     const { exact, projection } =
       context.wire === "json"
-        ? excludePrimitives(graph, negated, type)
+        ? projectNegation(graph, negated, type)
         : { exact: false, projection: type };
 
     if (!exact) {
