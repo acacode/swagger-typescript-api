@@ -169,6 +169,12 @@ type RequiredParameter<
         : ClosedFields<Pick<T, keyof T & (ClosedKeys | symbol)>, Supplied>
       : never;
 
+// Optional tuple positions allow a shorter list, but a hole in a supplied
+// position has no wire value. Keep the tuple's original bounds and order.
+type DenseItems<T extends readonly unknown[]> = undefined extends T[number]
+  ? T & readonly Exclude<T[number], undefined>[]
+  : T;
+
 type StyleValue<T, Style extends ParameterStyleKind> = T extends null
   ? null
   : T extends TextScalar
@@ -178,7 +184,7 @@ type StyleValue<T, Style extends ParameterStyleKind> = T extends null
     : T extends readonly unknown[]
       ? Style extends "deepObject"
         ? never
-        : ParameterMembers<T, Style>
+        : DenseItems<ParameterMembers<T, Style>>
       : T extends object
         ? ObjectBase<T> & ParameterMembers<T, Style>
         : never;
