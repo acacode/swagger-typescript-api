@@ -182,9 +182,15 @@ const isContainer = (
 
 type Lookup = (id: string) => TypeExpr | undefined;
 
-type ObjectExpr = Extract<TypeExpr, { kind: "object" }>;
+type ObjectExpr = Extract<TypeExpr, { kind: "object" }> & {
+  guard?: "excludeIterables" | "open";
+};
 
 function objectGuard(expr: ObjectExpr) {
+  if (expr.guard) {
+    return expr.guard;
+  }
+
   if (expr.index !== undefined) {
     return null;
   }
@@ -310,6 +316,45 @@ function objectCases(type: TypeExpr): TypeExpr {
   return value;
 }
 
+const primitiveMethods = new Set<string>([
+  "toExponential",
+  "toFixed",
+  "toLocaleString",
+  "toPrecision",
+  "toString",
+  "valueOf",
+] satisfies (keyof number)[]);
+
+function projectedGuard(type: TypeExpr) {
+  if (isString(type) || type.kind !== "object" || type.additional !== "never") {
+    return "open";
+  }
+
+  return type.fields.some(
+    (field) => field.required || primitiveMethods.has(field.name)
+  )
+    ? "open"
+    : "excludeIterables";
+}
+
+function projectedObject(choice: ObjectExpr, constraint: TypeExpr): ObjectExpr {
+  if (choice.index === undefined) {
+    return { ...choice, guard: projectedGuard(choice) };
+  }
+
+  const implicitDictionary =
+    choice.index === "unknown" &&
+    !choice.fields.length &&
+    choice.additional === undefined &&
+    choice.patterns === undefined;
+
+  if (implicitDictionary && constraint !== "unknown") {
+    return { kind: "object", fields: [], guard: projectedGuard(constraint) };
+  }
+
+  return choice;
+}
+
 function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   const rest: TypeExpr[] = [];
   const groups: Constraints[] = [];
@@ -337,7 +382,9 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   // such as an open dictionary with an array when it distributes both unions.
   for (const member of rest) {
     const choices =
-      !isString(member) && member.kind === "union" ? member.members : [member];
+      !isString(member) && member.kind === "union"
+        ? member.members.map(typeProjection)
+        : [member];
 
     const canProjectContainers =
       choices.some(isContainer) &&
@@ -347,10 +394,6 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
       continue;
     }
 
-    const constrainedArray =
-      constraints.array !== "unknown" &&
-      choices.some((choice) => !isString(choice) && choice.kind === "array");
-
     const projected = choices.map((choice) => {
       if (!isContainer(choice)) {
         return choice;
@@ -358,17 +401,15 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
 
       const constraint = constraints[choice.kind];
 
-      if (
-        choice.kind === "object" &&
-        choice.index === undefined &&
-        constrainedArray
-      ) {
-        return intersect([constraint, objectAlternative(choice, lookup)]);
+      if (choice.kind === "object") {
+        const object =
+          choices.length > 1 ? projectedObject(choice, constraint) : choice;
+
+        return intersect([constraint, object]);
       }
 
       // Intersecting a typed array with unknown[] adds an unrestricted push overload.
       if (
-        choice.kind === "array" &&
         constraint !== "unknown" &&
         choice.item === "unknown" &&
         tupleLength(choice) === 0
