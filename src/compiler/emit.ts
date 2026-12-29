@@ -980,13 +980,18 @@ function expressionType(
   }
 }
 
+interface TupleItem {
+  reference: ts.TypeReferenceNode;
+  bind: (type: ts.TypeNode) => void;
+}
+
 function typeEmitter(
   context: Projection,
   node: NodeRef,
-  bindItem: (type: ts.TypeNode, source: NodeRef) => ts.TypeReferenceNode
+  reserveItem: (source: NodeRef) => TupleItem
 ) {
   let remaining = 65_536;
-  const items = new Map<TypeExpr, ts.TypeReferenceNode>();
+  const items = new Map<TypeExpr, TupleItem | undefined>();
 
   function count() {
     remaining -= 1;
@@ -1000,36 +1005,56 @@ function typeEmitter(
     }
   }
 
-  function emit(member: TypeExpr): ts.TypeNode {
-    count();
+  function tupleItem(type: TypeExpr) {
+    const item = items.get(type) ?? reserveItem(node);
+    items.set(type, item);
 
-    function repeated(item: TypeExpr): ts.TypeNode {
-      const type = typeProjection(item);
-
-      if (
-        isString(type) ||
-        !["object", "oneOf", "anyOf", "union", "intersection"].includes(
-          type.kind
-        )
-      ) {
-        return emit(item);
-      }
-
-      count();
-      let reference = items.get(type);
-
-      if (!reference) {
-        reference = bindItem(emit(type), node);
-        items.set(type, reference);
-      }
-
-      return reference;
-    }
-
-    return expressionType(member, context, emit, repeated);
+    return item;
   }
 
-  return emit;
+  function render(member: TypeExpr, share: boolean): ts.TypeNode {
+    count();
+
+    function emit(item: TypeExpr) {
+      return render(item, false);
+    }
+
+    function repeated(item: TypeExpr) {
+      const type = typeProjection(item);
+
+      return !isString(type) &&
+        ["object", "oneOf", "anyOf", "union", "intersection"].includes(
+          type.kind
+        )
+        ? render(type, true)
+        : emit(item);
+    }
+
+    if (!share && (isString(member) || member.kind !== "intersection")) {
+      return expressionType(member, context, emit, repeated);
+    }
+
+    if (items.has(member)) {
+      return tupleItem(member).reference;
+    }
+
+    items.set(member, undefined);
+    const body = expressionType(member, context, emit, repeated);
+    const item = share ? tupleItem(member) : items.get(member);
+
+    if (!item) {
+      items.delete(member);
+
+      return body;
+    }
+
+    count();
+    item.bind(body);
+
+    return item.reference;
+  }
+
+  return (member: TypeExpr) => render(member, false);
 }
 
 const enumDeclarations = (
@@ -1153,20 +1178,22 @@ export function emitDeclarations(
 
   const tupleItems: ts.TypeAliasDeclaration[] = [];
 
-  function bindItem(type: ts.TypeNode, source: NodeRef) {
+  function reserveItem(source: NodeRef): TupleItem {
     const name = unique("TupleItem");
 
-    const alias = f.createTypeAliasDeclaration(
-      undefined,
-      f.createIdentifier(name),
-      undefined,
-      type
-    );
+    function bind(type: ts.TypeNode) {
+      const alias = f.createTypeAliasDeclaration(
+        undefined,
+        f.createIdentifier(name),
+        undefined,
+        type
+      );
 
-    products.register(alias, source);
-    tupleItems.push(alias);
+      products.register(alias, source);
+      tupleItems.push(alias);
+    }
 
-    return f.createTypeReferenceNode(name);
+    return { reference: f.createTypeReferenceNode(name), bind };
   }
 
   const statements = env.models.flatMap<ts.Statement>((binding) => {
@@ -1183,7 +1210,7 @@ export function emitDeclarations(
     const emit = typeEmitter(
       projections[direction],
       declaration.node,
-      bindItem
+      reserveItem
     );
 
     const aliases = containers.map(({ name, type }) =>
@@ -1215,7 +1242,7 @@ export function emitDeclarations(
   });
 
   function inline({ expr, direction, node }: TypeUse) {
-    const type = typeEmitter(projections[direction], node, bindItem)(expr);
+    const type = typeEmitter(projections[direction], node, reserveItem)(expr);
     products.check(type, node);
 
     return type;
