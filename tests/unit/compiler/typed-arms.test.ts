@@ -37,6 +37,65 @@ const invalid = { which: "b", tags: ["b"] };
 
 describe("Disjunctions in typed containers", () => {
   it.each(fetchModes)(
+    "keeps tuple reads and writes within a matching array choice (%s)",
+    async (mode) => {
+      const integer = { type: "integer" };
+      const items = { items: integer };
+      const anyOf = [items, { items: text }];
+
+      const tuple = {
+        type: ["array", "string"],
+        minLength: 1,
+        prefixItems: [integer],
+        minItems: 1,
+        maxItems: 2,
+      };
+
+      const source = schemaDocument("3.1.2", {
+        Numbers: { type: "array", ...items },
+        Words: list,
+        Code: { const: "ok" },
+        Inline: { ...tuple, anyOf },
+        Named: {
+          ...tuple,
+          anyOf: [ref("Numbers"), ref("Words"), ref("Code")],
+        },
+        Exclusive: { ...tuple, oneOf: [ref("Words"), ref("Numbers")] },
+        Either: { ...tuple, prefixItems: [true], anyOf },
+        Open: { ...tuple, anyOf: [items, { items: true }] },
+        Mixed: {
+          ...tuple,
+          anyOf: [items, { prefixItems: [integer], items: text }],
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        declare const row: api.Inline | api.Named | api.Exclusive;
+        if (typeof row !== "string") row.at(1) satisfies number | undefined;
+        const inline: api.Inline = [2], named: api.Named = [2], one: api.Exclusive = [2];
+        inline.push(3);
+        named.push(3);
+        one.push(3);
+        inline.push(/*TS2345*/"x"/*end*/);
+        named.push(/*TS2345*/"x"/*end*/);
+        one.push(/*TS2345*/"x"/*end*/);
+        const allowed: api.Named = "ok";
+        type Code = Assert<Equal<Extract<api.Named, string>, api.Code>>;
+        type NoScalar = Assert<Equal<Extract<api.Exclusive, string>, never>>;
+        const either: api.Either[] = [[2, 3], ["a", "b"], "ok"];
+        type NoMix = Assert<[number, string] extends api.Either ? false : true>;
+        const open: api.Open = [2, true];
+        const mixed: api.Mixed[] = [[2, 3], [2, "x"]];
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "preserves container constraints beside checked scalars in %s clients",
     async (mode) => {
       const integer = { type: "integer" };
