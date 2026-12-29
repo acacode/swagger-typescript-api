@@ -1,6 +1,7 @@
 import { compact, omit } from "es-toolkit";
 import { SCHEMA_TYPES } from "../../constants.js";
 import { MonoSchemaParser } from "../mono-schema-parser.js";
+import { getExclusivePropertyGroups } from "../util/exclusive-properties.js";
 
 export class ComplexSchemaParser extends MonoSchemaParser {
   override parse() {
@@ -10,8 +11,27 @@ export class ComplexSchemaParser extends MonoSchemaParser {
     )
       ? this.schema[complexType]
       : [];
+    // NotSchemaParser generates these, in union branches that keep them apart.
+    // A custom `complexNot` parser does not, so the object keeps them.
+    const exclusiveProperties =
+      complexType === SCHEMA_TYPES.COMPLEX_NOT &&
+      this.config.exclusivePropertiesFromNot &&
+      !this.config.schemaParsers.complexNot
+        ? getExclusivePropertyGroups(this.schema, (name) =>
+            this.schemaUtils.isPropertyRequired(
+              name,
+              this.schema.properties[name],
+              this.schema,
+            ),
+          ).flatMap((group) => group.properties)
+        : [];
     const simpleSchema = omit(
-      this.schema,
+      exclusiveProperties.length > 0
+        ? {
+            ...this.schema,
+            properties: omit(this.schema.properties, exclusiveProperties),
+          }
+        : this.schema,
       Object.keys(this.schemaParser._complexSchemaParsers),
     );
     const complexSchemaContent = this.schemaParser._complexSchemaParsers[
