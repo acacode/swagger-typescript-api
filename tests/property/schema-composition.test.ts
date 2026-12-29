@@ -747,6 +747,78 @@ describe("Shared requirements in composed models", () => {
     ).resolves.toStrictEqual([]);
   });
 
+  it("bounds independent visibility choices within each active guard", async () => {
+    const names = Array.from({ length: 7 }, (_, index) => index);
+
+    const key = (prefix: string, i: number) =>
+      `${prefix}${(i + names.length) % names.length}`;
+
+    const source = schemaDocument("3.1.2", {
+      Wide: {
+        type: "object",
+        allOf: names.map((i) => ({
+          if: { required: [`flag${i}`] },
+          ...select("then", {
+            properties: {
+              [key("a", i)]: { readOnly: true },
+              [key("b", i)]: { readOnly: true },
+            },
+            required: [key("a", i - 1), key("b", i + 1)],
+          }),
+        })),
+      },
+    });
+
+    const partial = { flag0: false, a6: 1, b1: 1 };
+    const all = Object.fromEntries(names.map((i) => [`flag${i}`, true]));
+
+    await expect(
+      checkModels(source, {
+        WideInput: {
+          accept: [all, partial],
+          reject: [false],
+          rejectAtRuntime: [{ flag0: false }, { ...partial, b0: 1 }],
+        },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("bounds independent hiding paths for one required payment field", async () => {
+    const kinds = ["card", "bank", "cash", "check", "wire", "voucher"];
+
+    const source = schemaDocument("3.1.2", {
+      Payment: {
+        type: "object",
+        required: ["kind"],
+        properties: { kind: { enum: kinds } },
+        allOf: kinds.map((name) => ({
+          if: { properties: { kind: { const: name } } },
+          ...select("then", {
+            required: [name],
+            properties: Object.fromEntries(
+              kinds
+                .values()
+                .filter((key) => key !== name)
+                .map((key) => [key, { readOnly: true }])
+            ),
+          }),
+        })),
+      },
+    });
+
+    const card = { kind: "card", card: 1 };
+
+    await expect(
+      checkModels(source, {
+        PaymentInput: {
+          accept: [card],
+          reject: [{ kind: "other" }],
+          rejectAtRuntime: [{ kind: "card" }, { ...card, bank: 1 }],
+        },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
   it("checks many independent and repeated triggers without expanding every combination", async () => {
     const names = Array.from({ length: 17 }, (_, index) => `id${index}`);
 
