@@ -1,9 +1,18 @@
-import { assert, describe, expect, it } from "vitest";
+import { pathToFileURL } from "node:url";
+
+import { assert, describe, expect, it, vi } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
 import { compileExample, writeClient } from "../consumer.ts";
 import { importSchemas, modelSchemas } from "../schema.ts";
-import { doc, pets, schemaVersions } from "../support.ts";
+import type { FetchMode } from "../support.ts";
+import {
+  doc,
+  fetchModes,
+  generateForMode,
+  pets,
+  schemaVersions,
+} from "../support.ts";
 import { runExample } from "./process.ts";
 
 const integer = { type: "integer" };
@@ -35,9 +44,13 @@ const right = [
 const guard = record({ a: integer });
 const content = { "application/json": { schema: ref("Row") } };
 
-async function rowClient(openapi: string, schemas: Raw) {
-  return await pets({
-    source: doc({
+async function rowClient(
+  openapi: string,
+  schemas: Raw,
+  mode: FetchMode = "zod"
+) {
+  return await generateForMode(
+    doc({
       openapi,
       components: { schemas },
       paths: {
@@ -50,8 +63,165 @@ async function rowClient(openapi: string, schemas: Raw) {
         },
       },
     }),
-  });
+    mode
+  );
 }
+
+describe.each(fetchModes)("%s integer projections", (mode) => {
+  type Value = bigint | number | string | { [key: string]: Value };
+
+  type Save = (
+    body: Value,
+    token?: string
+  ) => Promise<{ sent: string; data: Value }>;
+
+  async function client(Row: Raw, checks = "", models: Raw = {}) {
+    const directory = await writeClient(
+      await rowClient("3.1.2", { Row, ...models }, mode)
+    );
+
+    const path = await compileExample(
+      directory,
+      `
+      ${checks}
+      export async function save(body: api.Row, token?: string) {
+        let sent = "";
+        const { rows } = api.createClient({
+          baseUrl: "https://example.test",
+          fetch: async request => {
+            sent = await new Request(request).text();
+            return new Response(token ?? sent, { headers: { "content-type": "application/json" } });
+          },
+        });
+        const reply = await rows.save({ body });
+        if (reply.body.kind !== "decoded") throw new Error(reply.body.kind);
+        return { sent, data: reply.body.data };
+      }
+    `
+    );
+
+    return await vi.importActual<{ save: Save }>(pathToFileURL(path).href);
+  }
+
+  it("keeps the digits when both conditional branches require int64", async () => {
+    const { save } = await client(
+      {
+        if: { minimum: 0 },
+        ...branch("then", { ...exact, minimum: 0 }),
+        else: { ...exact, maximum: -1 },
+      },
+      "type Row = Assert<Equal<api.Row, bigint>>;"
+    );
+
+    const id = 9_007_199_254_740_993n;
+    await expect(save(id, "9.007199254740993e15")).resolves.toStrictEqual({
+      sent: String(id),
+      data: id,
+    });
+    await expect(save(-id)).resolves.toStrictEqual({
+      sent: String(-id),
+      data: -id,
+    });
+  });
+
+  it("converts only the selected result of an integer condition", async () => {
+    const { save } = await client(
+      record({
+        signed: { if: { minimum: 0 }, ...branch("then", exact), else: integer },
+        even: {
+          if: { multipleOf: 2 },
+          ...branch("then", exact),
+          else: integer,
+        },
+        fallback: { if: { type: "string" }, else: exact },
+        tested: { if: exact, else: { type: "string" } },
+        conditional: { if: { const: 42 }, ...branch("then", exact) },
+        excluded: { if: integer, ...branch("then", integer), else: false },
+      })
+    );
+
+    for (const body of [
+      {
+        signed: -7,
+        even: 6n,
+        fallback: "ok",
+        tested: 1,
+        conditional: 5,
+        excluded: 2,
+      },
+      {
+        signed: 7n,
+        even: 3,
+        fallback: 3n,
+        tested: 1,
+        conditional: 42n,
+        excluded: 2,
+      },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("shares int64 across intersecting integer and string choices", async () => {
+    const text = { type: "string" };
+    const plain = { anyOf: [integer, text] };
+    const wide = { anyOf: [exact, text] };
+
+    const { save } = await client(
+      record({
+        first: { allOf: [plain, wide] },
+        last: { allOf: [ref("Wide"), plain] },
+        adjacent: { ...plain, oneOf: [text, exact] },
+      }),
+      `
+      type First = Assert<Equal<api.Row["first"], bigint | string>>;
+      type Last = Assert<Equal<api.Row["last"], bigint | string>>;
+      type Adjacent = Assert<Equal<api.Row["adjacent"], bigint | string>>;
+    `,
+      { Wide: wide }
+    );
+
+    for (const body of [
+      { first: 42n, last: "ok", adjacent: 5n },
+      { first: "ok", last: 42n, adjacent: "ok" },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("keeps correlated fields in one compatible alternative", async () => {
+    const first = record({ a: exact, b: integer });
+    const second = record({ a: integer, b: exact });
+    const either = { anyOf: [first, second] };
+
+    const { save } = await client(
+      record({
+        pair: either,
+        shared: { ...guard, ...either },
+        joined: {
+          allOf: [either, { anyOf: [second, record({ a: exact, b: exact })] }],
+        },
+      }),
+      `
+      type Pair = Assert<Equal<api.Row["pair"], {a: bigint; b: number} | {a: number; b: bigint}>>;
+      type Shared = Assert<Equal<api.Row["shared"]["a"], number>>;
+    `
+    );
+
+    const shared = { a: 1, b: 2n };
+
+    for (const pair of [
+      { a: 1n, b: 2 },
+      { a: 1, b: 9_007_199_254_740_993n },
+    ]) {
+      const body = { pair, shared, joined: shared };
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+});
 
 describe.each(["2.0", "3.0.4"])("%s nullable integers", (version) => {
   const swagger = version === "2.0";

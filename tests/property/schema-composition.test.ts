@@ -1,12 +1,14 @@
 import { assert, describe, expect, it } from "vitest";
 
+import type { Source } from "../../src/index.ts";
+import type { JsonValue } from "../../src/ir.ts";
 import {
   compileExample,
   consumerDiagnostics,
   writeClient,
 } from "../consumer.ts";
 import { importSchemas, schemaDocument, validators } from "../schema.ts";
-import { doc, pets, schemaVersions } from "../support.ts";
+import { doc, generateForMode, pets, schemaVersions } from "../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const required = { required: ["x"] };
@@ -146,3 +148,271 @@ describe.each(schemaVersions)(
     });
   }
 );
+
+type Samples = Record<
+  string,
+  {
+    accept: JsonValue[];
+    reject: JsonValue[];
+    rejectAtRuntime?: JsonValue[];
+  }
+>;
+
+async function checkModels(source: Source, samples: Samples) {
+  const directory = await writeClient(await generateForMode(source, "zod"));
+  const generated = await importSchemas(directory);
+  const consumer: string[] = [];
+
+  for (const [name, { accept, reject, rejectAtRuntime = [] }] of Object.entries(
+    samples
+  )) {
+    const schema = generated[`${name}Schema`];
+    assert.isDefined(schema);
+    const values = [...accept, ...reject];
+
+    const accepted = [...values, ...rejectAtRuntime].flatMap((value) => {
+      const parsed = schema.safeParse(value);
+
+      return parsed.success ? [parsed.data] : [];
+    });
+
+    expect({ name, accepted }).toStrictEqual({ name, accepted: accept });
+
+    for (const [index, value] of values.entries()) {
+      const literal = JSON.stringify(value);
+      consumer.push(
+        `type Case${consumer.length} = Assert<Equal<${literal} extends api.${name} ? true : false, ${index < accept.length}>>;`
+      );
+    }
+  }
+
+  const example = consumer.join("\n");
+  await compileExample(directory, example);
+
+  return await consumerDiagnostics(
+    await generateForMode(source, "default"),
+    example
+  );
+}
+
+const kind = (name: string) => ({ type: "string", enum: [name] });
+const select = (key: "then" | "else", value: JsonValue) => ({ [key]: value });
+
+describe("Shared requirements in composed models", () => {
+  it.each(["3.0.4", ...schemaVersions])(
+    "keeps visible fields required in each %s alternative and direction",
+    async (openapi) => {
+      const identity = { type: "integer", readOnly: true };
+      const password = { type: "string", writeOnly: true };
+      const base = { type: "object", required: ["kind", "id", "secret"] };
+
+      const arm = (name: string) => ({
+        properties: { kind: kind(name), id: ref("Id"), secret: password },
+      });
+
+      const publicArm = {
+        properties: { kind: kind("b"), id: { type: "integer" } },
+      };
+
+      const source = schemaDocument(openapi, {
+        Id: identity,
+        First: arm("a"),
+        Same: { ...base, oneOf: [arm("a"), arm("b")] },
+        Mixed: { allOf: [base, { anyOf: [ref("First"), publicArm] }] },
+      });
+
+      const input = { kind: "a", secret: "s" };
+      const output = { kind: "a", id: 1 };
+      const both = { ...input, ...output };
+      const visible = { kind: "b", id: 1, secret: "s" };
+      const missing = { kind: "a" };
+      const reject = [missing, both, { id: 1, secret: "s" }];
+
+      await expect(
+        checkModels(source, {
+          SameInput: { accept: [input], reject: [...reject, output, visible] },
+          Same: { accept: [output], reject: [...reject, input, visible] },
+          MixedInput: {
+            accept: [input, visible],
+            reject: [...reject, { kind: "b", secret: "s" }],
+          },
+          Mixed: {
+            accept: [output, visible],
+            reject: [...reject, { kind: "b", id: 1 }],
+          },
+        })
+      ).resolves.toStrictEqual([]);
+    }
+  );
+
+  it("enforces directional fields only when a condition or dependency applies", async () => {
+    const base = { type: "object", required: ["kind", "id"] };
+    const choice = { properties: { id: { type: "integer", readOnly: true } } };
+
+    const source = schemaDocument("3.1.2", {
+      Guard: {
+        ...base,
+        if: { properties: { kind: { const: "a" } } },
+        ...select("then", choice),
+      },
+      NoThen: {
+        ...base,
+        if: {
+          properties: {
+            kind: { const: "a" },
+            id: { type: "integer", format: "int64" },
+          },
+        },
+        else: { properties: { id: { type: "integer", writeOnly: true } } },
+      },
+      Depends: { ...base, dependentSchemas: { kind: choice } },
+      Split: {
+        type: "object",
+        required: ["kind"],
+        allOf: [
+          { dependentSchemas: { kind: { ...choice, required: ["id"] } } },
+        ],
+      },
+      Optional: {
+        type: "object",
+        required: ["id"],
+        dependentSchemas: { kind: choice },
+      },
+    });
+
+    const input = { kind: "a" };
+    const output = { ...input, id: 1 };
+
+    await expect(
+      checkModels(source, {
+        GuardInput: {
+          accept: [input, { kind: "b", id: 1 }],
+          reject: [{}],
+          rejectAtRuntime: [{ kind: "b" }, output],
+        },
+        NoThen: {
+          accept: [output, { kind: "b" }],
+          reject: [{}],
+          rejectAtRuntime: [input],
+        },
+        DependsInput: { accept: [input], reject: [{}, output] },
+        SplitInput: { accept: [input], reject: [{}, output] },
+        Split: { accept: [output], reject: [input] },
+        OptionalInput: {
+          accept: [input, { id: 1 }],
+          reject: [{}],
+          rejectAtRuntime: [output],
+        },
+        Optional: { accept: [output, { id: 1 }], reject: [input, {}] },
+        Guard: { accept: [output], reject: [input] },
+        Depends: { accept: [output], reject: [input] },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("keeps the parent direction when distributing integer representations", async () => {
+    const source = schemaDocument("3.1.2", {
+      Dependency: {
+        type: ["object", "integer"],
+        format: "int64",
+        required: ["id"],
+        dependentSchemas: {
+          kind: { properties: { id: { type: "integer", readOnly: true } } },
+        },
+      },
+      Choice: {
+        type: ["object", "integer"],
+        required: ["id"],
+        oneOf: [
+          {
+            type: "object",
+            properties: { id: { type: "integer", readOnly: true } },
+          },
+          { type: "integer", format: "int64" },
+        ],
+      },
+    });
+
+    const directory = await writeClient(await pets({ source }));
+
+    const { ChoiceInputSchema, DependencyInputSchema } =
+      await importSchemas(directory);
+
+    assert.isDefined(ChoiceInputSchema);
+    assert.isDefined(DependencyInputSchema);
+    expect(DependencyInputSchema.parse(1)).toBe(1n);
+    expect(ChoiceInputSchema.safeParse({}).success).toBeTruthy();
+    expect(ChoiceInputSchema.parse(1)).toBe(1n);
+
+    await compileExample(
+      directory,
+      `
+      const dependency: api.DependencyInput[] = [{kind: "a"}, {id: 1}, 1n];
+      const inputs: api.ChoiceInput[] = [{}, 1n];
+      const outputs: api.Choice[] = [{id: 1}, 1n];
+      type NoId = Assert<Equal<{id: 1} extends api.ChoiceInput ? true : false, false>>;
+      type RequiredId = Assert<Equal<{} extends api.Choice ? true : false, false>>;
+    `
+    );
+  });
+
+  it("preserves scalars alongside object and array assertions", async () => {
+    const object = { type: "object" };
+    const array = { type: "array" };
+    const text = { type: "string" };
+
+    const source = schemaDocument("3.1.2", {
+      Maybe: {
+        type: ["object", "null"],
+        allOf: [
+          { oneOf: [object, { type: "null" }] },
+          { properties: { name: text } },
+        ],
+      },
+      Listed: {
+        enum: ["x", {}],
+        anyOf: [object, text],
+        additionalProperties: false,
+      },
+      Flag: {
+        type: ["array", "boolean"],
+        allOf: [{ if: array, ...select("then", true) }, { items: text }],
+      },
+    });
+
+    await expect(
+      checkModels(source, {
+        Maybe: { accept: [null, { name: "a" }], reject: [true, { name: 1 }] },
+        Listed: { accept: ["x", {}], reject: ["y", { extra: 1 }] },
+        Flag: { accept: [false, ["a"]], reject: [null, [1]] },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("preserves Swagger nullability at the reference or enclosing allOf only", async () => {
+    const target = { $ref: "#/definitions/Bare" };
+    const nullable = { ...target, "x-nullable": true };
+
+    const source = doc({
+      swagger: "2.0",
+      definitions: {
+        Bare: { type: "object" },
+        Maybe: { allOf: [nullable, required] },
+        Strict: { allOf: [nullable, required, target] },
+        Items: {
+          allOf: [{ "x-nullable": true, allOf: [{ type: "array" }] }],
+          items: { type: "string" },
+        },
+      },
+    });
+
+    await expect(
+      checkModels(source, {
+        Bare: { accept: [{}], reject: [null] },
+        Maybe: { accept: [null, { x: 1 }], reject: [{}, false] },
+        Strict: { accept: [{ x: 1 }], reject: [{}, null] },
+        Items: { accept: [null, ["a"]], reject: [true, [1]] },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+});
