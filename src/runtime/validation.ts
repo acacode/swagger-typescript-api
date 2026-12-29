@@ -135,7 +135,11 @@ export function scalarText(value: string | number | bigint | boolean) {
     : String(value);
 }
 
-export function jsonDecimalRatio(value: number) {
+export function jsonDecimalRatio(value: number | bigint) {
+  if (isBigInt(value)) {
+    return { numerator: value, denominator: 1n };
+  }
+
   const [decimal = "", exponent = "0"] = scalarText(value).split("e");
   const [whole = "", fraction = ""] = decimal.split(".");
   const power = Number(exponent) - fraction.length;
@@ -146,17 +150,20 @@ export function jsonDecimalRatio(value: number) {
   };
 }
 
+export function isMultiple(
+  value: number | bigint,
+  step: ReturnType<typeof jsonDecimalRatio>
+) {
+  const { numerator, denominator } = jsonDecimalRatio(value);
+
+  return (numerator * step.denominator) % (denominator * step.numerator) === 0n;
+}
+
 export function multipleOf(divisor: number | bigint) {
-  const step = isBigInt(divisor)
-    ? { numerator: divisor, denominator: 1n }
-    : jsonDecimalRatio(divisor);
+  const step = jsonDecimalRatio(divisor);
 
   return z.check<number>(({ value, issues }) => {
-    const { numerator, denominator } = jsonDecimalRatio(value);
-    const scaledValue = numerator * step.denominator;
-    const scaledDivisor = denominator * step.numerator;
-
-    if (scaledValue % scaledDivisor !== 0n) {
+    if (!isMultiple(value, step)) {
       issues.push({
         code: "not_multiple_of",
         origin: "number",

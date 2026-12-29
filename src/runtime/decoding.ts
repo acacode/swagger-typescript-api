@@ -1,3 +1,5 @@
+import { IntegerBranch } from "./integer-choices.ts";
+import type { IntegerPath } from "./integer-choices.ts";
 import type { DecodedBody } from "./types.ts";
 import {
   decimalInteger,
@@ -5,9 +7,11 @@ import {
   isBigInt,
   isContainer,
   isIntegerToken,
+  isMultiple,
   isNumber,
   isRecord,
   isString,
+  jsonDecimalRatio,
   ownValue,
   wireNumber,
 } from "./validation.ts";
@@ -45,7 +49,11 @@ export interface IntegerPlan {
     | "string";
   integer?: true | readonly number[];
   allowed?: readonly TagValue[];
-  guardOnly?: true;
+  condition?: number;
+  numeric?: readonly (readonly [
+    "gt" | "gte" | "lt" | "lte" | "multipleOf",
+    number | string,
+  ])[];
   fields?: readonly (readonly [name: string, child: number, required?: true])[];
   patterns?: readonly (readonly [string, number])[];
   min?: number;
@@ -79,6 +87,51 @@ function integerValue(value: DecodedBody["data"]) {
 type Plans = Readonly<Record<number, IntegerPlan>>;
 
 type Match = (index: number, value: DecodedBody["data"]) => boolean;
+
+function matchesNumber(
+  rules: NonNullable<IntegerPlan["numeric"]>,
+  value: DecodedBody["data"]
+) {
+  const number =
+    value instanceof JsonNumber
+      ? (decimalInteger(value.source, 309) ?? value.value)
+      : value;
+
+  if (!isNumber(number) && !isBigInt(number)) {
+    return true;
+  }
+
+  return rules.every(([kind, raw]) => {
+    const limit = isString(raw) ? BigInt(raw) : raw;
+
+    switch (kind) {
+      case "gt": {
+        return number > limit;
+      }
+
+      case "gte": {
+        return number >= limit;
+      }
+
+      case "lt": {
+        return number < limit;
+      }
+
+      case "lte": {
+        return number <= limit;
+      }
+
+      case "multipleOf": {
+        return isMultiple(number, jsonDecimalRatio(limit));
+      }
+
+      default: {
+        kind satisfies never;
+        throw new Error("Unknown number constraint");
+      }
+    }
+  });
+}
 
 function matchesPlan(plan: IntegerPlan, value: DecodedBody["data"]) {
   if (plan.allowed) {
@@ -208,6 +261,14 @@ function* matchesChildren(
   }
 
   if (plan.kind === "choice") {
+    if (plan.condition !== undefined) {
+      const selected = (yield [plan.condition, value])
+        ? members[0]
+        : members[1];
+
+      return selected === undefined || (yield [selected, value]);
+    }
+
     for (const child of members) {
       if (yield [child, value]) {
         return true;
@@ -226,7 +287,8 @@ function* matchesChildren(
   return true;
 }
 
-function branchMatcher(plans: Plans): Match {
+/** @public */
+export function branchMatcher(plans: Plans): Match {
   type Matches = Map<number, boolean | "visiting">;
 
   const results = new Map<DecodedBody["data"], Matches>();
@@ -236,6 +298,10 @@ function branchMatcher(plans: Plans): Match {
 
     if (!plan) {
       return true;
+    }
+
+    if (plan.numeric && !matchesNumber(plan.numeric, value)) {
+      return false;
     }
 
     if (Array.isArray(value)) {
@@ -287,13 +353,34 @@ function branchMatcher(plans: Plans): Match {
   };
 }
 
+function matchingMembers(
+  plan: IntegerPlan,
+  value: DecodedBody["data"],
+  matches: Match | undefined
+) {
+  const members = plan.alternatives ?? [];
+
+  if (plan.kind !== "choice" || !matches) {
+    return members;
+  }
+
+  if (plan.condition !== undefined) {
+    return matches(plan.condition, value)
+      ? members.slice(0, 1)
+      : members.slice(1);
+  }
+
+  return members.filter((child) => matches(child, value));
+}
+
 // Flatten references at the same location before descending to a child.
 // In particular, a recursive model can contribute several paths to an ID.
 function integerPlans(
   value: DecodedBody["data"],
   plans: Plans,
-  roots: number[],
-  matches: Match
+  roots: Iterable<number>,
+  matches: Match | undefined,
+  separate: boolean
 ) {
   const seen = new Set(roots);
   const result: IntegerPlan[] = [];
@@ -301,18 +388,21 @@ function integerPlans(
   for (const index of seen) {
     const plan = plans[index];
 
-    if (plan && !plan.guardOnly && matchesPlan(plan, value)) {
-      result.push(plan);
+    if (!plan || !matchesPlan(plan, value)) {
+      continue;
+    }
 
-      for (const next of plan.alternatives ?? []) {
-        // Narrow before following refs and intersections. The same model
-        // can also occur outside a choice, where missing keys are allowed.
-        if (
-          plan.kind !== "choice" ||
-          (!plans[next]?.guardOnly && matches(next, value))
-        ) {
-          seen.add(next);
-        }
+    if (!plan.alternatives) {
+      result.push(plan);
+    }
+
+    const children = matchingMembers(plan, value, matches);
+
+    if (plan.kind === "choice" && separate && children.length > 1) {
+      result.push({ kind: "choice", alternatives: children });
+    } else {
+      for (const next of children) {
+        seen.add(next);
       }
     }
   }
@@ -320,24 +410,177 @@ function integerPlans(
   return result;
 }
 
+function applyIntegers(
+  value: DecodedBody["data"],
+  projection: DecodedBody["data"]
+): DecodedBody["data"] {
+  if (isBigInt(projection)) {
+    return projection;
+  }
+
+  // Keep ordinary JsonNumber tokens intact for the final precision check.
+  if (isContainer(value) && isRecord(projection)) {
+    for (const key of Object.keys(projection)) {
+      const item = ownValue(value, key);
+      const result = applyIntegers(item, ownValue(projection, key));
+
+      if (result !== item) {
+        Reflect.set(value, key, result);
+      }
+    }
+  }
+
+  return value;
+}
+
+type ChooseIntegers = (
+  value: DecodedBody["data"],
+  plans: Plans,
+  selected: IntegerPlan[],
+  matches: Match
+) => DecodedBody["data"];
+
+const convertsInteger = ({ integer }: IntegerPlan, number: number) =>
+  integer === true || integer?.includes(number) === true;
+
+function requireNumbers(
+  target: IntegerBranch,
+  path: IntegerPath,
+  local: IntegerPlan[],
+  data: number | JsonNumber
+) {
+  const number = isNumber(data) ? data : data.value;
+
+  for (const plan of local) {
+    if (convertsInteger(plan, number)) {
+      const exact = integerValue(data);
+
+      if (isBigInt(exact)) {
+        target.requireBigInt(path, exact);
+      }
+    } else if (
+      plan.kind === "integer" ||
+      plan.kind === "number" ||
+      plan.allowed?.includes(number) === true
+    ) {
+      target.requireNumber(path, number);
+    }
+  }
+}
+
+/** @public */
+export function chooseIntegers(
+  value: DecodedBody["data"],
+  plans: Plans,
+  selected: IntegerPlan[],
+  matches: Match
+) {
+  const root: IntegerPath = {};
+  const branch = new IntegerBranch();
+  let remaining = 1_000_000;
+
+  function charge(work: number) {
+    remaining -= work;
+
+    if (remaining < 0) {
+      throw new TypeError(
+        "Integer conversion exceeds the maximum number of checks."
+      );
+    }
+  }
+
+  function collect(
+    data: DecodedBody["data"],
+    local: IntegerPlan[],
+    path: IntegerPath,
+    target: IntegerBranch,
+    active?: Set<number>
+  ) {
+    for (const plan of local) {
+      if (plan.kind !== "choice" || !plan.alternatives) {
+        continue;
+      }
+
+      const visiting = active ?? new Set<number>();
+
+      const options = plan.alternatives.map((index) => {
+        charge(1);
+        const option = new IntegerBranch();
+
+        if (!visiting.has(index)) {
+          visiting.add(index);
+          const member = integerPlans(data, plans, [index], matches, true);
+          collect(data, member, path, option, visiting);
+          visiting.delete(index);
+        }
+
+        return option;
+      });
+
+      target.anyOf(path, options);
+    }
+
+    if (isNumber(data) || data instanceof JsonNumber) {
+      requireNumbers(target, path, local, data);
+
+      return;
+    }
+
+    if (!isContainer(data) || data instanceof Blob) {
+      return;
+    }
+
+    for (const key of Object.keys(data)) {
+      const children = childPlans(local, key);
+
+      if (children.size) {
+        path.fields ??= new Map();
+        const child = path.fields.get(key) ?? {};
+        path.fields.set(key, child);
+        const item = ownValue(data, key);
+        collect(
+          item,
+          integerPlans(item, plans, children, matches, true),
+          child,
+          target
+        );
+      }
+    }
+  }
+
+  collect(value, selected, root, branch);
+  const projection = branch.solve(root, charge, (result) => result);
+
+  return applyIntegers(value, projection);
+}
+
 function projectIntegers(
   value: DecodedBody["data"],
   plans: Plans,
-  roots: number[],
-  matches: Match
+  roots: Iterable<number>,
+  matches: Match | undefined,
+  choose?: ChooseIntegers
 ): DecodedBody["data"] {
-  const selected = integerPlans(value, plans, roots, matches);
+  const selected = integerPlans(
+    value,
+    plans,
+    roots,
+    matches,
+    choose !== undefined
+  );
 
   if (!selected.length) {
     return value;
   }
 
+  if (matches && choose && selected.some((plan) => plan.kind === "choice")) {
+    return choose(value, plans, selected, matches);
+  }
+
   if (isNumber(value) || value instanceof JsonNumber) {
     const number = isNumber(value) ? value : value.value;
 
-    const wide = selected.some(
-      ({ integer }) => integer === true || integer?.includes(number) === true
-    );
+    const wide = selected.some((plan) => convertsInteger(plan, number));
 
     return wide ? integerValue(value) : value;
   }
@@ -351,7 +594,7 @@ function projectIntegers(
 
     if (children.size) {
       const item = ownValue(value, key);
-      const projected = projectIntegers(item, plans, [...children], matches);
+      const projected = projectIntegers(item, plans, children, matches, choose);
 
       if (item !== projected) {
         Reflect.set(value, key, projected);
@@ -363,9 +606,14 @@ function projectIntegers(
 }
 
 /** @public */
-export function integerDecoder(plans: Plans, root: number): RuntimeValidator {
+export function integerDecoder(
+  plans: Plans,
+  root: number,
+  matcher?: (plans: Plans) => Match,
+  choose?: ChooseIntegers
+): RuntimeValidator {
   function parse(value: DecodedBody["data"]) {
-    return projectIntegers(value, plans, [root], branchMatcher(plans));
+    return projectIntegers(value, plans, [root], matcher?.(plans), choose);
   }
 
   return {

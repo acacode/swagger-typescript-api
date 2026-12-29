@@ -286,9 +286,53 @@ export function remainingProperties(
   };
 }
 
+// As with an untyped required keyword, presence alone neither forces an
+// object nor marks its fields as evaluated for unevaluatedProperties.
+export function requireBranchFields(names: string[], int64 = false): TypeExpr {
+  return {
+    kind: "untyped",
+    array: "unknown",
+    text: "string",
+    number: int64 ? "int64" : "number",
+    object: {
+      kind: "object",
+      fields: names.map((name) => ({
+        name,
+        required: true,
+        type: "unknown",
+        evaluated: false,
+      })),
+    },
+  };
+}
+
+// A dependent schema only hides its field while its trigger is present.
+function requiredUnlessTriggered({ rules, schema }: TranslationContext) {
+  const keys = rules?.keys;
+  const triggers = keys?.directional?.triggers;
+
+  if (!keys || !triggers || !triggers.size) {
+    return [];
+  }
+
+  return strings(schema["required"]).flatMap((name) => {
+    const names = triggers.get(name);
+
+    if (!names || names.some((key) => keys.required.has(key))) {
+      return [];
+    }
+
+    const options = [name, ...names].map((key) =>
+      requireBranchFields([key], rules?.int64)
+    );
+
+    return [union(options)];
+  });
+}
+
 export function containerChecks(context: TranslationContext): TypeExpr[] {
   const { schema, node, graph, translate } = context;
-  const parts: TypeExpr[] = [];
+  const parts: TypeExpr[] = requiredUnlessTriggered(context);
 
   if (schema["uniqueItems"] === true) {
     parts.push({
@@ -355,18 +399,21 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
   if (isRecord(dependencies)) {
     for (const [name] of sortedEntries(dependencies)) {
       const child = graph.child(node, "dependentSchemas", name);
+
+      const dependency = translate(
+        child,
+        modelName(name),
+        branchScope(context, child, "dependentSchemas")
+      );
+
+      const active =
+        context.rules?.keys?.directional?.active.has(name) === true;
+
       parts.push({
         kind: "checked",
         type: "unknown",
-        constraint: {
-          kind: "dependent",
-          name,
-          schema: translate(
-            child,
-            modelName(name),
-            branchScope(context, child, "dependentSchemas")
-          ),
-        },
+        ...(active && { projection: dependency }),
+        constraint: { kind: "dependent", name, schema: dependency },
       });
     }
   }

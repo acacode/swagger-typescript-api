@@ -47,6 +47,7 @@ import {
   arrayType,
   containerChecks,
   remainingProperties,
+  requireBranchFields,
   objectType,
   untypedArrayBounds,
 } from "./containers.ts";
@@ -533,6 +534,12 @@ function conditional(context: WireContext): TypeExpr {
     );
   }
 
+  const applies = (key: string) =>
+    schema[key] !== undefined ||
+    context.rules?.keys?.directional?.branches.has(
+      graph.child(node, key).id
+    ) === true;
+
   const condition = isBoolean(guard)
     ? guard
     : stringCondition(context, "schema");
@@ -540,17 +547,34 @@ function conditional(context: WireContext): TypeExpr {
   if (condition !== null) {
     const selected = condition ? "then" : "else";
 
-    return schema[selected] === undefined ? "unknown" : branch(selected);
+    return applies(selected) ? branch(selected) : "unknown";
   }
+
+  const test = branch("if");
+  const consequent = applies("then") ? branch("then") : undefined;
+
+  // A generated presence check must not let a guard without an authored then
+  // contribute its numeric conversions.
+  const conditionType: TypeExpr =
+    schema["then"] === undefined && consequent !== undefined
+      ? {
+          kind: "checked",
+          type: "unknown",
+          constraint: { kind: "if", condition: test, alternative: "never" },
+        }
+      : test;
+
+  const alternative = branch("else");
 
   return {
     kind: "checked",
     type: "unknown",
+    projection: union([consequent ?? "unknown", alternative]),
     constraint: {
       kind: "if",
-      condition: branch("if"),
-      ...(schema["then"] !== undefined && { consequent: branch("then") }),
-      alternative: branch("else"),
+      condition: conditionType,
+      ...(consequent !== undefined && { consequent }),
+      alternative,
     },
   };
 }
@@ -680,14 +704,6 @@ export class TypeTranslator {
     const { warn, schema } = context;
 
     switch (type) {
-      case "object": {
-        return context.wire === "opaque" ? "Blob" : objectType(context);
-      }
-
-      case "array": {
-        return context.wire === "opaque" ? "Blob" : arrayType(context);
-      }
-
       case "null": {
         return literal(null);
       }
@@ -875,7 +891,11 @@ export class TypeTranslator {
     return members;
   }
 
-  private scalarTypes(context: WireContext, types: string[]): TypeExpr {
+  private scalarTypes(
+    context: WireContext,
+    types: string[],
+    parent = context
+  ): TypeExpr {
     const { rules, schema } = context;
     const alternatives: TypeExpr[] = [];
     const integer = types.includes("integer");
@@ -888,8 +908,19 @@ export class TypeTranslator {
       alternatives.push(this.scalar(context, "integer", true));
     }
 
+    // A scalar frame per container exceeds the Node 22 stack at the supported depth.
     for (const type of types) {
-      if (!exact || type !== "integer") {
+      if (type === "object") {
+        // Distributing a numeric representation does not transfer the
+        // parent's object key requirements to the selected branch.
+        alternatives.push(
+          parent.wire === "opaque" ? "Blob" : objectType(parent)
+        );
+      } else if (type === "array") {
+        alternatives.push(
+          context.wire === "opaque" ? "Blob" : arrayType(context)
+        );
+      } else if (!exact || type !== "integer") {
         alternatives.push(this.scalar(context, type));
       }
     }
@@ -940,7 +971,8 @@ export class TypeTranslator {
       context,
       base,
       choice && !members
-        ? (rules) => this.scalarTypes({ ...context, rules }, choice.types)
+        ? (rules) =>
+            this.scalarTypes({ ...context, rules }, choice.types, context)
         : undefined,
       members !== undefined
     );
@@ -1200,7 +1232,7 @@ export class TypeTranslator {
 
         const projection = scope === "dictionary" ? undefined : scope;
 
-        return this.translate(
+        const type = this.translate(
           child,
           direction,
           name,
@@ -1210,6 +1242,19 @@ export class TypeTranslator {
           projection === "allOf" ? rules : projection,
           depth + 1
         );
+
+        const required = rules?.keys?.directional?.branches.get(child.id);
+
+        if (!required) {
+          return type;
+        }
+
+        const exact =
+          projection !== undefined && projection !== "allOf"
+            ? projection.int64
+            : rules?.int64;
+
+        return intersect([type, requireBranchFields(required, exact)]);
       },
     };
 

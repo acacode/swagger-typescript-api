@@ -73,6 +73,35 @@ const scalarPlans: Record<Extract<TypeExpr, string>, IntegerPlan> = {
   unknown: {},
 };
 
+function checkedPlan(
+  { constraint, projection, type }: Extract<TypeExpr, { kind: "checked" }>,
+  child: (expr: Expression) => number
+): IntegerPlan {
+  if (constraint.kind === "array") {
+    return arrayBounds(constraint);
+  }
+
+  if (constraint.kind === "if") {
+    return {
+      kind: "choice",
+      condition: child(constraint.condition),
+      alternatives: [
+        child(constraint.consequent ?? "unknown"),
+        child(constraint.alternative),
+      ],
+    };
+  }
+
+  return {
+    alternatives: [child(projection ?? type)],
+    ...(constraint.kind === "number" && {
+      numeric: constraint.rules.map(
+        ({ kind, exact, value }) => [kind, exact ?? value] as const
+      ),
+    }),
+  };
+}
+
 function integerPlan(
   expr: Expression,
   child: (expr: Expression) => number,
@@ -84,11 +113,7 @@ function integerPlan(
 
   switch (expr.kind) {
     case "checked": {
-      if (expr.constraint.kind === "array") {
-        return arrayBounds(expr.constraint);
-      }
-
-      return { alternatives: [child(expr.projection ?? expr.type)] };
+      return checkedPlan(expr, child);
     }
 
     case "ref": {
@@ -166,16 +191,21 @@ function children(plan: IntegerPlan) {
   ];
 }
 
+const requiresNumber = ({ kind, allowed }: IntegerPlan) =>
+  kind === "integer" || kind === "number" || allowed?.some(isNumber) === true;
+
 // Trace backwards from integer leaves. A cycle without an int64 field never
 // needs a decoder, even if a different model in this document does.
 function integerPaths(plans: IntegerPlan[]) {
   const parents = new Map<number, number[]>();
-  const needed = new Set<number>();
-  const guards = new Set<number>();
+  const wide = new Set<number>();
+  const plain = new Set<number>();
 
   for (const [index, plan] of plans.entries()) {
     if (plan.integer !== undefined) {
-      needed.add(index);
+      wide.add(index);
+    } else if (requiresNumber(plan)) {
+      plain.add(index);
     }
 
     for (const child of children(plan)) {
@@ -185,23 +215,55 @@ function integerPaths(plans: IntegerPlan[]) {
     }
   }
 
-  for (const child of needed) {
-    for (const parent of parents.get(child) ?? []) {
-      needed.add(parent);
+  function ancestors(indices: Iterable<number>) {
+    const result = new Set(indices);
 
-      if (plans[parent]?.kind === "choice") {
-        guards.add(child);
+    for (const child of result) {
+      for (const parent of parents.get(child) ?? []) {
+        result.add(parent);
       }
+    }
+
+    return result;
+  }
+
+  const needed = ancestors(wide);
+
+  const branches = [...needed].filter(
+    (index) => plans[index]?.kind === "choice"
+  );
+
+  const matching = ancestors(branches);
+
+  const choices = ancestors(
+    branches.filter((index) => plans[index]?.condition === undefined)
+  ).intersection(ancestors(plain));
+
+  // A sibling can require an ordinary number on a path where an
+  // alternative allows bigint. Retain its constraints too.
+  const guards = new Set(branches);
+
+  for (const index of choices) {
+    const plan = plans[index];
+
+    if ((plan?.alternatives?.length ?? 0) > 1 || plan?.patterns) {
+      guards.add(index);
     }
   }
 
   for (const index of guards) {
-    for (const child of children(plans[index] ?? {})) {
+    const plan = plans[index] ?? {};
+
+    if (plan.condition !== undefined) {
+      guards.add(plan.condition);
+    }
+
+    for (const child of children(plan)) {
       guards.add(child);
     }
   }
 
-  return { needed, guards };
+  return { needed, guards, matching, choices };
 }
 
 function conversionPlan(plan: IntegerPlan, needed: Set<number>): IntegerPlan {
@@ -211,7 +273,6 @@ function conversionPlan(plan: IntegerPlan, needed: Set<number>): IntegerPlan {
 
   if (plan.alternatives) {
     return {
-      ...(plan.kind === "choice" && { kind: "choice" }),
       alternatives: plan.alternatives.filter((child) => needed.has(child)),
     };
   }
@@ -231,18 +292,25 @@ function conversionPlan(plan: IntegerPlan, needed: Set<number>): IntegerPlan {
 }
 
 function decoderTable(plans: IntegerPlan[]) {
-  const { needed, guards } = integerPaths(plans);
+  const { needed, guards, matching, choices } = integerPaths(plans);
   const data: Record<number, IntegerPlan> = {};
 
   for (const [index, plan] of plans.entries()) {
     if (guards.has(index)) {
-      data[index] = needed.has(index) ? plan : { ...plan, guardOnly: true };
+      data[index] = plan;
     } else if (needed.has(index)) {
       data[index] = conversionPlan(plan, needed);
     }
   }
 
-  return { data, needed };
+  function decoder(table: string, index: number) {
+    const match = matching.has(index) ? ", branchMatcher" : "";
+    const choose = choices.has(index) ? ", chooseIntegers" : "";
+
+    return `integerDecoder(${table}, ${index}${match}${choose})`;
+  }
+
+  return { data, needed, decoder };
 }
 
 export function emitDecoders(
@@ -291,11 +359,11 @@ export function emitDecoders(
     plans.push(integerPlan(expr, register, resolve));
   }
 
-  const { data, needed } = decoderTable(plans);
+  const { data, needed, decoder } = decoderTable(plans);
   const refs = new Map<ValidationSite, RuntimeRef>();
   const declarations: string[] = [];
 
-  if (needed.size) {
+  if (outputs.values().some((index) => needed.has(index))) {
     const table = unique("integerFields");
 
     declarations.push(
@@ -315,7 +383,7 @@ export function emitDecoders(
       if (!ref) {
         ref = new RuntimeRef(unique(`decode${decoders.size}`));
         declarations.push(
-          `export const ${ref.name} = integerDecoder(${table}, ${index});`
+          `export const ${ref.name} = ${decoder(table, index)};`
         );
         decoders.set(index, ref);
       }

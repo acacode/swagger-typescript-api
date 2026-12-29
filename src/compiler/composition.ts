@@ -161,6 +161,11 @@ interface ObjectKeys {
   hidden: Set<string>;
   conditions: NodeRef[];
   forcedBranches: Set<string> | null;
+  directional: {
+    branches: Map<string, string[]>;
+    triggers: Map<string, string[]>;
+    active: Set<string>;
+  } | null;
 }
 
 export interface Composition {
@@ -292,7 +297,8 @@ interface Layer {
 
 function containerScope(
   graph: Graph,
-  layers: Layer[]
+  layers: Layer[],
+  roots: NodeRef[]
 ): Composition["container"] {
   let container: Composition["container"];
   let untyped = 0;
@@ -317,6 +323,16 @@ function containerScope(
 
   if (!untyped) {
     return undefined;
+  }
+
+  // An x-nullable reference or enclosing allOf can admit null even when
+  // its expanded target has an explicit container type.
+  if (!graph.dialect.jsonSchema2020 && container && container !== "mixed") {
+    const nullable = kindAnalysis(graph, "null");
+
+    if (roots.every((root) => nullable.evaluate(root) !== false)) {
+      return "mixed";
+    }
   }
 
   if (container || untyped === 1) {
@@ -790,6 +806,9 @@ function includeRequiredBranches(graph: Graph, layers: Map<string, Layer>) {
     integer ? "integer" : "number",
     "object",
     "array",
+    "string",
+    "boolean",
+    "null",
   ]
     .values()
     .map((kind) => kindAnalysis(graph, kind))
@@ -829,7 +848,9 @@ const dictionary = (schema: Raw) =>
 // A shared field may only become visible after entering a branch. Retain
 // the enclosing constraints until the branch supplies the second schema.
 function branchContext(graph: Graph, layers: Layer[]) {
-  if (!layers.some(({ schema }) => hasChoice(schema))) {
+  const choices = layers.filter(({ schema }) => hasChoice(schema));
+
+  if (!choices.length) {
     return "local";
   }
 
@@ -849,6 +870,23 @@ function branchContext(graph: Graph, layers: Layer[]) {
     if (dynamic && exact) {
       return "dictionary";
     }
+  }
+
+  // A numeric arm can inherit its format from a sibling choice even when
+  // their common parent declares no type.
+  if (
+    choices.length > 1 &&
+    int64Type(
+      schemaLayers(
+        graph,
+        roots,
+        "alternatives",
+        constraintTarget,
+        kindAnalysis(graph, "integer").evaluate
+      )
+    )
+  ) {
+    return "container";
   }
 
   return exact && layers.length > 1 ? "container" : "local";
@@ -893,6 +931,102 @@ function integerChoice(
     ),
     canEmitBigInt,
   };
+}
+
+// A field hidden in one alternative may still be required in another.
+// Move only those requirements off the parent and onto the visible arms.
+function branchRequirements(
+  graph: Graph,
+  layers: Layer[],
+  direction: Direction,
+  required: Set<string>
+): ObjectKeys["directional"] {
+  if (!required.size || !layers.some(({ schema }) => hasChoice(schema))) {
+    return null;
+  }
+
+  function exclusions(branch: NodeRef) {
+    const names = new Set<string>();
+
+    for (const { node } of conjuncts(graph, branch)) {
+      const properties = graph.child(node, "properties");
+
+      for (const name of Object.keys(fields(properties))) {
+        if (
+          required.has(name) &&
+          hidden(graph.child(properties, name), graph, direction)
+        ) {
+          names.add(name);
+        }
+      }
+    }
+
+    return names;
+  }
+
+  const branches = new Map<string, string[]>();
+  const triggers = new Map<string, string[]>();
+  const dependencies = new Set<string>();
+  const initial = required.size;
+  const objects = kindAnalysis(graph, "object");
+
+  function distribute(choices: NodeRef[]) {
+    const options = choices.map((branch) => ({
+      branch,
+      hidden: exclusions(branch),
+    }));
+
+    const moved = new Set(options.flatMap((option) => [...option.hidden]));
+
+    for (const name of moved) {
+      required.delete(name);
+    }
+
+    for (const option of options) {
+      const visible = moved.difference(option.hidden);
+
+      if (visible.size && objects.evaluate(option.branch) !== false) {
+        branches.set(option.branch.id, [...visible]);
+      }
+    }
+  }
+
+  for (const layer of layers) {
+    const { node, schema } = layer;
+
+    for (const group of branchGroups(graph, [layer])) {
+      distribute(
+        Array.isArray(group)
+          ? group
+          : [graph.child(node, "then"), graph.child(node, "else")]
+      );
+    }
+
+    if (isRecord(schema["dependentSchemas"])) {
+      for (const key of Object.keys(schema["dependentSchemas"])) {
+        dependencies.add(key);
+        const branch = graph.child(node, "dependentSchemas", key);
+
+        for (const name of exclusions(branch)) {
+          const keys = triggers.get(name) ?? [];
+          keys.push(key);
+          triggers.set(name, keys);
+        }
+      }
+    }
+  }
+
+  for (const name of triggers.keys()) {
+    required.delete(name);
+  }
+
+  const active = layers.some(({ schema }) => schema["type"] === "object")
+    ? dependencies.intersection(required)
+    : new Set<string>();
+
+  return initial === required.size && !active.size
+    ? null
+    : { branches, triggers, active };
 }
 
 function collect(
@@ -957,13 +1091,11 @@ function collect(
     !shared.isDisjointFrom(required) ||
     !shared.isDisjointFrom(excluded);
 
-  for (const name of excluded) {
-    required.delete(name);
-  }
-
+  const visible = required.difference(excluded);
+  const directional = branchRequirements(graph, layers, direction, visible);
   const declared = new Set(properties.keys());
 
-  for (const name of required) {
+  for (const name of visible) {
     if (!properties.has(name)) {
       properties.set(name, []);
     }
@@ -977,11 +1109,17 @@ function collect(
       sharedTargets: sharedTargets(graph, layers),
       int64,
       integerChoice: int64 ? undefined : integerChoice(graph, layers),
-      projectKeys,
-      container: containerScope(graph, layers),
+      projectKeys: projectKeys || directional !== null,
+      container: containerScope(graph, layers, roots),
       declared,
       prefixLength,
-      keys: { declared, required, hidden: excluded, conditions },
+      keys: {
+        declared,
+        required: visible,
+        hidden: excluded,
+        conditions,
+        directional,
+      },
     },
     groups: childGroups(
       graph,
