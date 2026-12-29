@@ -164,6 +164,7 @@ export type RequestMedia<Validator> = {
   binary?: never;
 } & ExclusiveFields<
   | { urlEncoded?: FormEncodings }
+  | { rawRange: true }
   | { binaryValidator: Validator }
   | { yaml: true }
   | { sequence: SequenceFormat; itemValidator?: Validator }
@@ -185,6 +186,7 @@ export type ResponseContent<Validator, Parser, Test> = Partial<TextDecoding> & {
   type: string;
   textMatcher?: Test;
   formValidators?: never;
+  rawRange?: never;
 } & ExclusiveFields<
     | ({ validator?: Validator } & (
         | { binary?: true; binaryValidator?: Validator }

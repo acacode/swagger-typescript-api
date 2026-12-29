@@ -937,7 +937,9 @@ function operationDescriptor(
       }
 
       case "binary": {
-        return base;
+        return mediaSpecificity(media.type) < 2
+          ? { ...base, rawRange: true }
+          : base;
       }
 
       case "yaml": {
@@ -1135,6 +1137,10 @@ export interface RequestGuard {
 }
 
 function requestRule(media: RequestMedia<RuntimeRef>) {
+  if (media.rawRange === true) {
+    return "range";
+  }
+
   if (media.validator || media.form || media.urlEncoded) {
     return "checked";
   }

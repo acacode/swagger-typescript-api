@@ -770,7 +770,9 @@ export function encodedBody(
   const untyped = !validator && !form && !urlEncoded;
 
   if (body instanceof Blob) {
-    const rawRange = untyped && mediaType(declared.type).endsWith("/*");
+    const rawRange =
+      declared.rawRange === true ||
+      (untyped && mediaType(declared.type).endsWith("/*"));
 
     if (encoding !== "text" && !rawRange) {
       throw new TypeError(`Invalid request body for ${type}`);
