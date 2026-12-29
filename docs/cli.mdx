@@ -43,6 +43,8 @@ Set `enumStyle` in your config or pass `--enum-style` to choose how the generato
 
 Use a TypeScript compiler that supports enum declarations for `enum` and `const-enum`. Node's type stripping alone cannot run these declarations. If an enum includes `null` or `bigint`, both styles fall back to `const`.
 
+When `allOf` combines two arrays of different enums, an element must belong to both. For example, arrays of `[red, blue]` and `[red, green]` can share the value `"red"`. The generator uses the common literal in the intersection and keeps the original enum types elsewhere.
+
 For a `Status` schema with `enum: [active, paused]`, the default output looks like this.
 
 ```ts

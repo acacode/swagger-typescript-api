@@ -22,7 +22,7 @@ If no level declares a server, the default is also `/`. For a remote specificati
 
 For Swagger 2.0, the client uses the first HTTP or HTTPS entry in `schemes`. An operation's list overrides the document's list. If the list contains only `ws` or `wss`, the generator reports [`INPUT_SERVER`](/troubleshooting#the-cli-reports-a-warning-or-error) and leaves the operation without a default server. Supply `baseUrl` if an HTTP endpoint is available.
 
-With `host`, include any required path prefix in a `baseUrl` override. Without `host`, the generated path already includes `basePath`. Omit that prefix from `baseUrl`.
+If a remote Swagger document omits `host`, the client uses the host and port of the final document URL. For example, a document at `https://api.example.com:8443/spec.json` with `basePath: /v1` sends `GET /pets` to `https://api.example.com:8443/v1/pets`. The generated path already includes `basePath`, so omit that prefix from a `baseUrl` override. If the document declares `host`, include the prefix in the override.
 
 ## Use additional HTTP methods
 
@@ -56,17 +56,37 @@ OpenAPI 3 ignores header parameters named `Accept`, `Content-Type` or `Authoriza
 
 The client checks the [complete header value](https://www.rfc-editor.org/rfc/rfc9110.html#section-5.5) before authorisation. It rejects leading or trailing spaces and tabs that [Fetch would strip](https://fetch.spec.whatwg.org/#concept-header-value-normalize), other control characters and characters above U+00FF. Interior spaces and tabs are preserved. For example, `"a b"` is valid and `" a"` is rejected.
 
+For a header whose `content` declares `application/json`, the client escapes non-ASCII characters and control characters before sending the value. For example, the JSON string `"café"` travels as `"caf\u00e9"`. The server recovers the original string when it parses the JSON.
+
 The client sends `0` and `false`. In [OpenAPI 3](https://spec.openapis.org/oas/v3.1.2.html#style-examples), an empty string is a value. In [Swagger 2.0](https://spec.openapis.org/oas/v2.0.html#parameter-object), a scalar string in `query` or `formData` needs `allowEmptyValue: true` to accept `""`. Schema constraints still apply.
 
 When a parameter uses a style, an empty array or an object with no defined fields produces no value. The client omits optional parameters in that case and rejects missing required parameters before authorisation.
 
 For a required array expanded by a style, supply at least one item and a value at every index. For example, the Fetch client uses `[number, ...number[]]` for a required list of IDs. The shared array model keeps its original bounds. For nested Swagger arrays, keep the nested values. Each Items Object supplies the separator at its own level.
 
+For a list of one to three IDs, use the generated parameter type or `[number] | [number, number] | [number, number, number]`. A handwritten tuple such as `[number, number?, number?]` also allows `[1, , 3]`. The client rejects that type because the second item has no value to send.
+
 For a required object expanded by a style, supply at least one field with a defined value. TypeScript catches an empty object literal at the method call. If you pass a dynamic dictionary such as `Record<string, number>`, the client checks its contents at runtime.
 
-For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes such as `%2F`. A lone `%` still becomes `%25`. With reserved expansion, escape delimiters in the data yourself. For example, use `%2C` for a literal comma in a comma-separated list.
+When a query parameter or URL-encoded field expands an array of untyped items, the client serialises each object as JSON. For example, the generated method rejects a stored item such as `{ name: "Sue", avatar: new Blob() }` because JSON cannot carry the file's bytes. If you assign the item to `{ name: string }` first, TypeScript loses sight of `avatar`. The client still rejects the file at runtime. To send it, declare a separate [multipart field](#upload-files).
 
-For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. Required fields reject it before sending the request. Encoding the whole value as JSON preserves `[]`, `{}` and `null` whenever the schema allows them. [Encoding each item](#send-a-body) requires at least one item for a required field.
+If a query item defines `toJSON()`, the client sends the value it returns. For example, this item sends only `{"name":"Sue"}`.
+
+```ts
+const item = {
+  name: "Sue",
+  avatar: new Blob(),
+  toJSON() {
+    return { name: this.name };
+  },
+};
+```
+
+Define the item separately so TypeScript can infer the type of `this`. If you annotate the request with its generated input type, TypeScript can also reject `avatar` as an excess property in an inline object literal.
+
+For query parameters and URL-encoded form fields, `%2F` becomes `%252F` by default. With [`allowReserved: true`](https://spec.openapis.org/oas/v3.1.2.html#encoding-object), the client preserves valid percent escapes in values and in the keys of expanded objects. For example, exploding `{ "a%2Fb": "c%2Fd" }` sends `a%2Fb=c%2Fd`. A lone `%` still becomes `%25`. With reserved expansion, escape delimiters in the data yourself. For example, use `%2C` for a literal comma in a comma-separated list.
+
+For optional parameters and URL-encoded fields that allow `null`, the client omits a null value. For required fields, the generated input type rules out `null` when the encoding cannot represent it. Enable [Zod validation](/cli#validate-a-model) to check required form fields at runtime. Encoding the whole value as JSON preserves `[]`, `{}` and `null` whenever the schema allows them. [Encoding each item](#send-a-body) requires at least one item for a required field.
 
 An OpenAPI parameter with `content: { application/json: { schema: ... } }` sends a single JSON value. For example, `{ query: { q: [1, 2] } }` becomes `?q=%5B1%2C2%5D`, and an empty array becomes `?q=%5B%5D`. A regular array parameter with the default OpenAPI 3 form encoding sends `?q=1&q=2`. A [plugin](/plugins#encode-one-query-parameter-as-json) can override the encoding for a specific operation.
 
@@ -109,11 +129,15 @@ await client.pets.importPets({
 
 If the body is optional, omit both fields to send no body. JSON `null` is a value when the schema permits it.
 
+If the entire input is optional, use `const input = sendData ? request : undefined` to preserve the type of a stored request. Using `{}` for the omitted case can make TypeScript infer `{}` for the whole expression, hiding the fields from the method's type checks.
+
+For an explicit `application/json` declaration, pass the value to serialise. The generated method rejects a top-level `Blob`, `FormData` or `URLSearchParams` even if its properties fit the JSON model. This check uses the type at the call site. If you store the body as `unknown` or a wider input type first, TypeScript can lose that information. The client still checks the representation before sending the request.
+
 For a media range such as `image/*`, supply a concrete `contentType` such as `"image/png"`. You can omit `contentType` if the range is the only declaration and `Blob.type` matches it. The [most specific matching declaration](https://spec.openapis.org/oas/v3.1.2.html#request-body-object) determines which schema applies. The client rejects a wildcard `contentType` such as `"image/*"` or a repeated media type parameter such as two `charset` values before authorisation.
 
 Include the parameters declared on the range. For example, `image/*;v=1` accepts `"image/png;v=1"` and rejects `"image/png"` even when the request declares only one range.
 
-When a request declares multiple media types including a wildcard, the method infers the matching body type from a literal `contentType`. An exact declaration takes precedence over a group range such as `application/*`, then `*/*`. For example, if `importPets` declares `application/json` as an integer and `application/*` as a string, pass a number for JSON.
+When a request declares multiple media types including a wildcard, the method infers the matching body type from a literal `contentType`. An exact declaration takes precedence over a group range such as `application/*`, then `*/*`. For example, if `importPets` declares `application/json` as an integer and `application/*` as a string, pass a number for JSON. The concrete media type also determines how to encode the body. A wildcard that matches `application/xml` still requires serialised XML text.
 
 When you annotate a request that declares a wildcard, give the generated input type a concrete media type or a union of literal types. This applies to both Fetch clients and standalone contracts, even when the client reads the media type from `Blob.type`.
 
@@ -137,7 +161,9 @@ For `application/x-www-form-urlencoded`, each key in `encoding` must name a prop
 
 OpenAPI 3.2 [encodes each item under the same name](https://spec.openapis.org/oas/v3.2.1.html#encoding-by-name). The encoding applies to each item, including a nested array. This also applies to URL-encoded `querystring` parameters and named multipart fields. With `encoding.ids: { contentType: application/json }`, OpenAPI 3.0 and 3.1 send an empty array as `ids=%5B%5D` in a URL-encoded form. OpenAPI 3.2 sends no field, so the client type rules out `[]` for required `ids`.
 
-For example, with `pipeDelimited` and `explode: false`, an optional `ids: []` sends no fields. An `ids` value of `[["a"], [], ["b"]]` fails because the middle item would disappear. To keep all three items, replace the entire `encoding.ids` entry with `{ contentType: application/json }`. Remove `style`, `explode` and `allowReserved` from that entry because they override `contentType`.
+In OpenAPI 3.2, `encoding.rows: { style: form, explode: false }` sends `[{ name: "Sue", age: 2 }]` as `rows=name,Sue,age,2`. Each row needs at least one field. The client skips `undefined` fields and rejects `null`, files and nested objects. Use `{ contentType: application/json }` to preserve nested JSON values.
+
+With `pipeDelimited` and `explode: false`, an optional `ids: []` sends no fields. An `ids` value of `[["a"], [], ["b"]]` fails because the middle item would disappear. To keep all three items, replace the entire `encoding.ids` entry with `{ contentType: application/json }`. Remove `style`, `explode` and `allowReserved` from that entry because they override `contentType`.
 
 By default, the client uses [form encoding](https://url.spec.whatwg.org/#concept-urlencoded-serializer) for each name and value. For example, `q: "a b+c"` becomes `q=a+b%2Bc`. Setting `style`, `explode` or `allowReserved` explicitly selects [query expansion](https://spec.openapis.org/oas/v3.1.2.html#url-percent-encoding) for that field, so the same value becomes `q=a%20b%2Bc`.
 
@@ -177,7 +203,7 @@ Use `maxLength` to limit the byte count. The compiler reports `INPUT_SCHEMA` if 
 
 The client cannot serialise an object, array or `null` as raw bytes. The compiler reports [`INPUT_BINARY`](/troubleshooting#the-cli-reports-a-warning-or-error) and excludes these values from the request type. If no value remains, the body type is `never`. Use a JSON media type to send structured values.
 
-Pass a plain object for named `multipart/form-data` fields or an [array for ordered parts](#send-ordered-parts). Use `File` to supply a filename or `Blob` for raw bytes. Fetch sets the boundary for a named form. The client preserves other media type parameters and rejects a caller-supplied boundary. A prebuilt `FormData` cannot preserve the original types for validation.
+Pass a plain object for named `multipart/form-data` fields or an [array for ordered parts](#send-ordered-parts). Use `File` to supply a filename or `Blob` for raw bytes. Fetch sets the boundary for a named form and [normalises line breaks](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart/form-data-encoding-algorithm) in text fields to CRLF. The client preserves other media type parameters and rejects a caller-supplied boundary. A prebuilt `FormData` cannot preserve the original types for validation.
 
 For example, this OpenAPI 3.1 request accepts several PNG files and a JSON object.
 
@@ -225,7 +251,7 @@ In OpenAPI 3.1 and 3.2, supply a `Blob` or `File` for a multipart string with `c
 
 `Blob` lowercases the entire media type, including parameter values. Given `image/png;note=Hi, image/gif`, choose `image/gif`. The client rejects `image/png;note=hi` before authorisation because `note` is case-sensitive.
 
-Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. For a repeated part, supply at least one value. For example, the input type for repeated files is `[Blob, ...Blob[]]`. Omit an optional upload when there are no files. Give distinct fields names that stay distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
+Omit optional fields with `undefined`. The empty string sends an empty text part. Only a JSON part can carry `null`. For a repeated part, supply at least one value. For example, the input type for repeated files is `[Blob, ...Blob[]]`. Omit an optional upload when there are no files. Give distinct fields names that stay distinct after [FormData escaping](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart/form-data-encoding-algorithm). For example, `a"b` and `a%22b` would arrive with the same name.
 
 Fetch converts lone CR and LF characters in field names and text parts to CRLF. With `maxLength: 3`, the client rejects `"a\nb"` before authorisation because `"a\r\nb"` has four characters. File contents and strings inside JSON parts keep their line breaks.
 
