@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import * as Sta from "../../src/index.ts";
-import { consumerDiagnostics } from "../consumer.ts";
+import { consumerDiagnostics, writeClient } from "../consumer.ts";
 import { listen } from "../http.ts";
-import { doc, pets } from "../support.ts";
+import { doc, fetchModes, generateForMode, pets, success } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { runExample } from "./process.ts";
 
@@ -31,6 +31,71 @@ describe("Operation groups", () => {
 });
 
 describe("OpenAPI server overrides", () => {
+  it.each(["3.0.4", "3.1.2", "3.2.1"])(
+    "expands server and path variables without rewriting literal colon segments in %s",
+    async (openapi) => {
+      const variables = {
+        "tenant:id": { default: "blue" },
+        版: { default: "v1" },
+      };
+
+      const parameter = {
+        name: "id",
+        in: "path",
+        required: true,
+        schema: { type: "integer" },
+      };
+
+      const get = {
+        operationId: "show",
+        tags: ["items"],
+        parameters: [parameter],
+      };
+
+      const source = doc({
+        openapi,
+        servers: [{ url: "https://api.test/{tenant:id}/{版}", variables }],
+        paths: { "/items/:id/{id}/:other": { get } },
+      });
+
+      const directory = await writeClient(await pets({ source }));
+
+      const { stdout } = await runExample(
+        directory,
+        `
+          import { createClient } from "./index.ts";
+          const { items } = createClient({
+            fetch: async request => {
+              console.log(request.url);
+              return new Response(null, { status: 204 });
+            },
+          });
+          await items.show({ path: { id: 42, other: "a/b" } });
+        `
+      );
+
+      expect(stdout.trim()).toBe("https://api.test/blue/v1/items/:id/42/a%2Fb");
+    }
+  );
+
+  it("reports the missing default for a server variable with punctuation", async () => {
+    const source = doc({
+      openapi: "3.1.2",
+      servers: [{ url: "https://api.test/{tenant:id}" }],
+      paths: { "/items": { get: {} } },
+    });
+
+    await expect(Sta.generate({ source })).resolves.toMatchObject({
+      ok: false,
+      diagnostics: [
+        {
+          code: "INPUT_SERVER",
+          source: { pointer: "/servers/0/variables/tenant:id/default" },
+        },
+      ],
+    });
+  });
+
   it.each(["3.0.4", "3.1.2", "3.2.1"])(
     "resets an empty servers override to the document origin in %s",
     async (openapi) => {
@@ -85,6 +150,74 @@ describe("OpenAPI server overrides", () => {
 });
 
 describe("Swagger routing", () => {
+  it("uses the final document host and port and keeps a hostless basePath literal", async () => {
+    const parameters = [
+      { name: "id", in: "path", required: true, type: "integer" },
+    ];
+
+    const api = await listen(() =>
+      Response.json({
+        swagger: "2.0",
+        basePath: "/:id/",
+        paths: {
+          "/items/{id}": {
+            parameters,
+            get: { operationId: "show", tags: ["items"] },
+            put: {
+              operationId: "save",
+              tags: ["items"],
+              schemes: ["ws", "https"],
+            },
+            delete: {
+              operationId: "remove",
+              tags: ["items"],
+              schemes: ["wss"],
+            },
+          },
+        },
+      })
+    );
+
+    const entry = await listen(() =>
+      Response.redirect(new URL("/docs/spec.json?token=private", api))
+    );
+
+    const result = success(
+      await Sta.generate(
+        { source: { kind: "url", url: entry.href }, references: "allow-list" },
+        { origins: [api.origin] }
+      )
+    );
+
+    expect(result.diagnostics).toMatchObject([{ code: "INPUT_SERVER" }]);
+
+    const directory = await writeClient(result);
+
+    const { stdout } = await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+        import { createClient } from "./index.ts";
+        const fetch = async request => {
+          console.log(request.url);
+          return new Response(null, { status: 204 });
+        };
+        const { items } = createClient({ fetch });
+        const input = { path: { id: 42 } };
+        await items.show(input);
+        await items.save(input);
+        await assert.rejects(items.remove(input), /baseUrl/);
+        await createClient({ fetch, baseUrl: "https://custom.test/proxy" }).items.show(input);
+      `
+    );
+
+    expect(stdout.trim().split("\n")).toStrictEqual([
+      `${api.origin}/:id/items/42`,
+      `https://${api.host}/:id/items/42`,
+      "https://custom.test/proxy/:id/items/42",
+    ]);
+  });
+
   it.each([
     {
       schemes: ["ws", "wss"],
@@ -237,6 +370,50 @@ describe("Swagger routing", () => {
 });
 
 describe("JSON parameters (#674)", () => {
+  it.each(fetchModes)(
+    "sends JSON headers as lossless UTF-8 over HTTP (%s)",
+    async (mode) => {
+      const names = ["cafe", "café", "Ã©", "\\u00e9", "雪😀", "\u007F"];
+      const received: Buffer[] = [];
+
+      const origin = await listen((_url, request) => {
+        const value = request.headersDistinct["x-name"]?.[0];
+        assert.isDefined(value);
+        received.push(Buffer.from(value, "latin1"));
+
+        return new Response(null, { status: 204 });
+      });
+
+      const content = { "application/json": { schema: { type: "string" } } };
+
+      const parameters = [
+        { name: "X-Name", in: "header", required: true, content },
+      ];
+
+      const get = { operationId: "show", parameters };
+      const source = doc({ openapi: "3.2.1", paths: { "/items": { get } } });
+      const directory = await writeClient(await generateForMode(source, mode));
+
+      await runExample(
+        directory,
+        `
+          import { createClient } from "./index.ts";
+          const { items } = createClient({ baseUrl: "${origin.origin}" });
+          for (const name of ${JSON.stringify(names)}) {
+            await items.show({ headers: { "X-Name": name } });
+          }
+        `
+      );
+
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      expect(received).toHaveLength(names.length);
+
+      for (const [index, bytes] of received.entries()) {
+        expect(JSON.parse(decoder.decode(bytes))).toBe(names[index]);
+      }
+    }
+  );
+
   it("replaces collection styles with one validated JSON value per query parameter", async () => {
     const schema = { type: "array", items: { type: "string" } };
 

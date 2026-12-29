@@ -87,11 +87,21 @@ const swagger: Example[] = [
 ];
 
 // Match exact code points, including punctuation when it is data.
-function observe(request: Request, x: string, sample: string) {
+function observe(request: Request, x: string, sample: string, layout: string) {
   const value = request.headers.get("Value");
   assert.isNotNull(value);
 
-  if (value === JSON.stringify(x)) {
+  if (layout === "Json") {
+    const ascii = /^[\u0020-\u007E]+$/u;
+    const json = JSON.stringify(x);
+
+    if (ascii.test(json)) {
+      assert.strictEqual(value, json);
+    } else {
+      assert.match(value, ascii);
+      assert.strictEqual(JSON.parse(value), x);
+    }
+
     return [{ Quoted: sample }];
   }
 
@@ -187,7 +197,7 @@ async function record(
       const state = {
         input: { Some: input },
         hooks: hooks === "authorize,fetch" ? "AuthorizeFetch" : "Rejected",
-        wire: request ? { Some: observe(request, x, sample) } : "None",
+        wire: request ? { Some: observe(request, x, sample, layout) } : "None",
       };
 
       trace.push(

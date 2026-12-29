@@ -15,7 +15,7 @@ The binary uses [`cover::plan` and `cover::cover`](https://github.com/leostera/s
 
 ## Read the evidence
 
-`inventory.json` records each model's action arities, guards, writes, concrete replays and exact state counts. Across 41 models, Spock finds a distinct refusal for each of 102 guards and a distinguishing input for 999 of 1,106 writes. The test investigates the other 107. Each write ID identifies one mutation at one call site. Several calls can share a source line.
+`inventory.json` records each model's action arities, guards, writes, concrete replays and exact state counts. Across 41 models, Spock finds a distinct refusal for each of 102 guards and a distinguishing input for 997 of 1,104 writes. The test investigates the other 107. Each write ID identifies one mutation at one call site. Several calls can share a source line.
 
 The final Vitest run compares each model's counts with the installed CLI and checks guard and comparison arguments against the generated TypeScript declarations. To repeat just this part, run `STA_SPOCK_INVENTORY="$out/inventory.json" bun run test tests/conformance/trace.test.ts`.
 

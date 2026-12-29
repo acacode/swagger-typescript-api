@@ -207,6 +207,76 @@ describe("OpenAPI 3.2 parameters", () => {
 });
 
 describe("OpenAPI 3.2 reserved expansion", () => {
+  it("expands object keys and values but escapes fixed names in queries and forms", async () => {
+    const map = { type: "object", additionalProperties: text };
+    const reserved = { style: "form", allowReserved: true };
+
+    const fields = [
+      ["expanded", map, reserved],
+      ["ordinary", map, { style: "form" }],
+      ["deep%2F", map, { style: "deepObject", allowReserved: true }],
+      ["fixed%2F", { type: "array", items: text }, reserved],
+    ] as const;
+
+    const properties = Object.fromEntries(
+      fields.map(([name, type]) => [name, type])
+    );
+
+    const schema = { type: "object", properties };
+
+    const encoding = Object.fromEntries(
+      fields.map(([name, , style]) => [name, style])
+    );
+
+    const content = { [form]: { schema, encoding } };
+
+    const parameters = fields.map(([name, field, style]) => ({
+      name,
+      in: "query",
+      schema: field,
+      ...style,
+    }));
+
+    const send = await transport("3.2.1", [
+      { parameters, requestBody: { content } },
+      { parameters: [{ ...query, content }] },
+      {
+        parameters: [
+          { ...cookie, schema: map, ...reserved },
+          { ...cookie, name: "fixed%2F", ...reserved },
+        ],
+      },
+    ]);
+
+    const expanded = { "a%2Fb%zz&+": "b%2fc%" };
+
+    const input = {
+      expanded,
+      ordinary: expanded,
+      "deep%2F": expanded,
+      "fixed%2F": ["%2F"],
+    };
+
+    const { request } = await send(0, { query: input, body: input });
+    const whole = await send(1, { query: input });
+
+    const cookies = await send(2, {
+      cookies: { greeting: { "a%2Fb%zz=": "b%2fc%" }, "fixed%2F": "%2F" },
+    });
+
+    const expected = [
+      "a%2Fb%25zz%26%2B=b%2fc%25",
+      "a%252Fb%25zz%26%2B=b%252fc%25",
+      "deep%252F%5Ba%2Fb%25zz%26%2B%5D=b%2fc%25",
+      "fixed%252F=%2F",
+    ].join("&");
+
+    expect(request?.url).toBe(`https://wire.test/op0?${expected}`);
+    await expect(request?.text()).resolves.toBe(expected);
+    expect(whole.request?.url).toBe(`https://wire.test/op1?${expected}`);
+    expect(cookies.cookieHeader).toBe("a%2Fb%25zz%3D=b%2fc%25; fixed%252F=%2F");
+  });
+
   it("preserves valid triples and allowed reserved characters in path segments and form cookies", async () => {
     const path = {
       in: "path",
