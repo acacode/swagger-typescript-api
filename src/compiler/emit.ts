@@ -249,6 +249,14 @@ function isScalarArm(type: TypeExpr) {
   );
 }
 
+function checkedArrayBounds(member: TypeExpr) {
+  return !isString(member) &&
+    member.kind === "checked" &&
+    member.constraint.kind === "array"
+    ? member.constraint
+    : undefined;
+}
+
 function projectedIntersection(expr: TypeExpr): TypeExpr {
   const type = typeProjection(expr);
 
@@ -260,7 +268,7 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
 
   function collect(members: TypeExpr[]) {
     for (const member of members) {
-      const part = typeProjection(member);
+      const part = checkedArrayBounds(member) ? member : typeProjection(member);
 
       if (!isString(part) && part.kind === "intersection") {
         collect(part.members);
@@ -275,28 +283,16 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
   return intersect(parts);
 }
 
-function constraintArms(
-  member: TypeExpr,
+function choiceConstraints(
+  branches: TypeExpr[],
   lookup: Lookup
 ): Constraints | undefined {
-  if (isString(member)) {
-    return undefined;
-  }
-
-  if (member.kind === "untyped") {
-    return member;
-  }
-
-  if (member.kind !== "anyOf" && member.kind !== "oneOf") {
-    return undefined;
-  }
-
   const array: TypeExpr[] = [];
   const object: TypeExpr[] = [];
   const arms = { array, object };
   let implicit = false;
 
-  for (const branch of member.members) {
+  for (const branch of branches) {
     const arm = projectedIntersection(branch);
     const named = !isString(arm) && arm.kind === "ref";
     const type = named ? lookup(arm.id) : arm;
@@ -322,6 +318,35 @@ function constraintArms(
   }
 
   return implicit ? { array: union(array), object: union(object) } : undefined;
+}
+
+function constraintArms(
+  member: TypeExpr,
+  lookup: Lookup
+): Constraints | undefined {
+  if (isString(member)) {
+    return undefined;
+  }
+
+  if (member.kind === "untyped") {
+    return member;
+  }
+
+  const bounds = checkedArrayBounds(member);
+
+  if (bounds) {
+    return {
+      array:
+        bounds.min > (bounds.max ?? Infinity)
+          ? "never"
+          : { ...bounds, prefix: [], item: "unknown" },
+      object: "unknown",
+    };
+  }
+
+  return member.kind === "anyOf" || member.kind === "oneOf"
+    ? choiceConstraints(member.members, lookup)
+    : undefined;
 }
 
 function objectCases(type: TypeExpr): TypeExpr {
@@ -383,6 +408,15 @@ function projectedObject(choice: ObjectExpr, constraint: TypeExpr): ObjectExpr {
   return choice;
 }
 
+function arrayReference(member: TypeExpr, lookup: Lookup) {
+  const type =
+    !isString(member) && member.kind === "ref" ? lookup(member.id) : undefined;
+
+  return type !== undefined && !isString(type) && type.kind === "array"
+    ? type
+    : undefined;
+}
+
 function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   const rest: TypeExpr[] = [];
   const groups: Constraints[] = [];
@@ -409,6 +443,10 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   // Intersect only matching JSON types. TypeScript keeps spurious intersections
   // such as an open dictionary with an array when it distributes both unions.
   for (const member of rest) {
+    if (arrayReference(member, lookup)) {
+      return [intersect([...rest, constraints.array])];
+    }
+
     const choices =
       !isString(member) && member.kind === "union"
         ? member.members.map(typeProjection)
@@ -455,24 +493,79 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
 
     return !isString(member) && member.kind === "object"
       ? result.map(objectCases)
-      : result;
+      : [intersect(result)];
   }
 
   return members;
 }
 
+function arrayIntersection(
+  members: TypeExpr[],
+  emit: (member: TypeExpr) => ts.TypeNode,
+  { lookup, expanding }: Projection
+): ts.TypeNode | undefined {
+  const arrays: ArrayTypeExpr[] = [];
+  let min = 0;
+  let max = Infinity;
+  let slots = 0;
+
+  for (const member of members) {
+    const type = arrayReference(member, lookup) ?? member;
+
+    if (isString(type) || type.kind !== "array" || expanding.has(type)) {
+      return undefined;
+    }
+
+    arrays.push(type);
+    min = Math.max(min, type.min);
+    max = Math.min(max, type.max ?? Infinity);
+    slots = Math.max(slots, type.prefix.length);
+  }
+
+  if (min > max) {
+    return emit("never");
+  }
+
+  const prefix = Array.from({ length: Math.min(slots, max) }, (_, index) =>
+    intersect(arrays.map((array) => array.prefix[index] ?? array.item))
+  );
+
+  for (const array of arrays) {
+    expanding.add(array);
+  }
+
+  const result = emit({
+    kind: "array",
+    min,
+    ...(max !== Infinity && { max }),
+    prefix,
+    item: intersect(arrays.map((array) => array.item)),
+  });
+
+  for (const array of arrays) {
+    expanding.delete(array);
+  }
+
+  return result;
+}
+
 function intersectionType(
   expr: TypeExpr,
   emit: (member: TypeExpr) => ts.TypeNode,
-  lookup: Lookup
+  context: Projection
 ) {
   const type = projectedIntersection(expr);
 
-  return !isString(type) && type.kind === "intersection"
-    ? f.createIntersectionTypeNode(
-        projectContainers(type.members, lookup).map(emit)
-      )
-    : emit(type);
+  if (isString(type) || type.kind !== "intersection") {
+    return emit(type);
+  }
+
+  return (
+    arrayIntersection(type.members, emit, context) ??
+    f.createIntersectionTypeNode(
+      projectContainers(type.members, context.lookup).map(emit)
+    )
+  );
 }
 
 // An empty type literal also accepts primitives. An index signature excludes interfaces.
@@ -620,9 +713,7 @@ function itemRequirements(type: Exclude<TypeExpr, string>, lookup: Lookup) {
     return required;
   }
 
-  return type.kind === "anyOf" || type.kind === "oneOf" || type.kind === "union"
-    ? type.members
-    : [];
+  return "members" in type ? type.members : [];
 }
 
 function projection(env: TypeEnvironment, direction: Direction) {
@@ -652,7 +743,10 @@ function projection(env: TypeEnvironment, direction: Direction) {
       }
 
       if (step.children) {
-        const required = type.kind === "array" || type.kind === "ref";
+        const required =
+          type.kind === "array" ||
+          type.kind === "ref" ||
+          type.kind === "intersection";
 
         impossible.set(
           type,
@@ -677,7 +771,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
     return excluded(root);
   }
 
-  return { names, lookup, impossibleItem };
+  return { names, lookup, impossibleItem, expanding: new Set<ArrayTypeExpr>() };
 }
 
 type Projection = ReturnType<typeof projection>;
@@ -723,10 +817,12 @@ function arrayTypeNode(
 
 function expressionType(
   expr: TypeExpr,
-  { names, lookup, impossibleItem }: Projection,
+  context: Projection,
   emit: (expr: TypeExpr) => ts.TypeNode,
   repeated: (expr: TypeExpr) => ts.TypeNode
 ): ts.TypeNode {
+  const { names, lookup, impossibleItem } = context;
+
   if (isString(expr)) {
     return expr === "Blob"
       ? f.createTypeReferenceNode("Blob")
@@ -775,7 +871,7 @@ function expressionType(
     }
 
     case "intersection": {
-      return intersectionType(expr, emit, lookup);
+      return intersectionType(expr, emit, context);
     }
 
     case "array": {
