@@ -1,7 +1,7 @@
 import { assert, describe, expect, it } from "vitest";
 
 import type { Source } from "../../src/index.ts";
-import type { JsonValue } from "../../src/ir.ts";
+import type { JsonValue, Raw } from "../../src/ir.ts";
 import {
   compileExample,
   consumerDiagnostics,
@@ -249,7 +249,18 @@ describe("Shared requirements in composed models", () => {
     const base = { type: "object", required: ["kind", "id"] };
     const choice = { properties: { id: { type: "integer", readOnly: true } } };
 
+    const tagged = {
+      ...base,
+      properties: { kind: { enum: ["a", "b", "c"] }, id: { type: "integer" } },
+      if: { properties: { kind: { const: "a" } } },
+    };
+
     const source = schemaDocument("3.1.2", {
+      Tagged: { ...tagged, ...select("then", choice) },
+      Reversed: {
+        ...tagged,
+        else: { properties: { id: { writeOnly: true } } },
+      },
       Guard: {
         ...base,
         if: { properties: { kind: { const: "a" } } },
@@ -285,6 +296,14 @@ describe("Shared requirements in composed models", () => {
 
     await expect(
       checkModels(source, {
+        TaggedInput: {
+          accept: [input, { kind: "b", id: 1 }, { kind: "c", id: 1 }],
+          reject: [output, { kind: "b" }, { kind: "c" }],
+        },
+        Reversed: {
+          accept: [output, { kind: "b" }, { kind: "c" }],
+          reject: [input, { kind: "b", id: 1 }, { kind: "c", id: 1 }],
+        },
         GuardInput: {
           accept: [input, { kind: "b", id: 1 }],
           reject: [{}],
@@ -310,7 +329,302 @@ describe("Shared requirements in composed models", () => {
     ).resolves.toStrictEqual([]);
   });
 
+  it("selects directional branches by the presence of a single key", async () => {
+    const flag = { type: "boolean" };
+
+    const base = {
+      type: "object",
+      properties: { flag },
+      required: ["id"],
+      if: { required: ["flag"] },
+    };
+
+    const hidden = { properties: { id: { readOnly: true } } };
+    const guarded = { ...base, ...select("then", hidden) };
+
+    const source = schemaDocument("3.1.2", {
+      Guarded: guarded,
+      Reversed: {
+        ...base,
+        else: { properties: { id: { writeOnly: true } } },
+      },
+      Nested: {
+        ...base,
+        required: ["id", "kind"],
+        ...select("then", {
+          anyOf: [
+            { properties: { ...hidden.properties, kind: kind("a") } },
+            { properties: { kind: kind("b") } },
+          ],
+        }),
+      },
+      Forbidden: { ...guarded, properties: { flag: false } },
+      Mixed: { ...guarded, type: ["object", "string", "null"] },
+      Untyped: {
+        allOf: [
+          { properties: { flag }, required: ["id"] },
+          { if: base.if, else: { properties: { id: { writeOnly: true } } } },
+        ],
+      },
+    });
+
+    const absent = { id: 1 };
+    const present = { flag: false };
+    const both = { ...present, ...absent };
+
+    await expect(
+      checkModels(source, {
+        GuardedInput: { accept: [absent, present], reject: [{}, both] },
+        Reversed: { accept: [{}, both], reject: [absent, present] },
+        NestedInput: {
+          accept: [
+            { ...present, kind: "a" },
+            { ...absent, kind: "a" },
+            { ...both, kind: "b" },
+          ],
+          reject: [
+            { ...both, kind: "a" },
+            { kind: "a" },
+            { ...present, kind: "b" },
+          ],
+        },
+        ForbiddenInput: { accept: [absent], reject: [{}, present, both] },
+        MixedInput: {
+          accept: [absent, present, "ok", null],
+          reject: [1, {}, both],
+        },
+        Untyped: {
+          accept: [{}, both, 1, [], null],
+          reject: [absent, present],
+        },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("requires a field unless a matching choice hides it", async () => {
+    const base = { type: "object", required: ["kind", "id"] };
+
+    const arm = (tag: string, readOnly = false) => ({
+      properties: { kind: kind(tag), id: { type: "integer", readOnly } },
+    });
+
+    const first = { anyOf: [arm("a", true), arm("b"), arm("c")] };
+    const second = { oneOf: [arm("a"), arm("b", true), arm("c")] };
+
+    const optional = (name: string, choice: typeof first | typeof second) => ({
+      anyOf: [
+        { ...choice, required: [name] },
+        { properties: { [name]: false } },
+      ],
+    });
+
+    const guard = {
+      if: { properties: { kind: kind("b") } },
+      ...select("then", arm("b", true)),
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Pair: { ...base, allOf: [first, second] },
+      Reverse: { ...base, allOf: [second, first] },
+      Guarded: { ...base, allOf: [first, guard] },
+      ReversedGuard: { ...base, allOf: [guard, first] },
+      OpenGuard: {
+        ...base,
+        ...guard,
+        properties: { kind: { type: "string" } },
+      },
+      Triggered: { ...base, dependentSchemas: { kind: first } },
+      Optional: {
+        ...base,
+        allOf: [first, { dependentSchemas: { flag: second } }],
+      },
+      Combined: { ...base, dependentSchemas: { left: first, right: second } },
+      Nested: {
+        ...base,
+        allOf: [optional("left", first), optional("right", second)],
+      },
+    });
+
+    const a = { kind: "a" };
+    const b = { kind: "b" };
+    const c = { kind: "c" };
+    const visible = { ...c, id: 1 };
+
+    const hidden = [
+      { ...a, id: 1 },
+      { ...b, id: 1 },
+    ];
+
+    const pair = { accept: [a, b, visible], reject: [c, ...hidden] };
+    const flags = { left: true, right: true };
+
+    await expect(
+      checkModels(source, {
+        PairInput: pair,
+        ReverseInput: pair,
+        GuardedInput: pair,
+        ReversedGuardInput: pair,
+        OpenGuardInput: {
+          accept: [b, visible, { kind: "other", id: 1 }],
+          reject: [{}],
+          rejectAtRuntime: [a, { ...b, id: 1 }],
+        },
+        Pair: { accept: [...hidden, visible], reject: [a, b, c] },
+        TriggeredInput: {
+          accept: [a, { ...b, id: 1 }],
+          reject: [b, { ...a, id: 1 }],
+        },
+        OptionalInput: {
+          accept: [a, { ...b, flag: true }, { ...b, id: 1 }],
+          reject: [b, { ...c, flag: true }, { ...b, flag: true, id: 1 }],
+        },
+        NestedInput: {
+          accept: [visible, { ...a, ...flags }, { ...b, ...flags }],
+          reject: [a, b, { ...c, ...flags }, { ...a, ...flags, id: 1 }],
+        },
+        CombinedInput: {
+          accept: [
+            { ...a, left: true },
+            { ...b, right: true },
+            { ...a, ...flags },
+            { ...b, ...flags },
+            { ...visible, ...flags },
+            ...hidden,
+          ],
+          reject: [
+            a,
+            { ...a, right: true },
+            { ...b, left: true },
+            { ...c, ...flags },
+            { ...a, ...flags, id: 1 },
+            { ...b, ...flags, id: 1 },
+          ],
+        },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("keeps nested visibility checks in the same choice group", async () => {
+    const names = Array.from({ length: 10 }, (_, index) => `id${index}`);
+
+    const fieldsByTag = (hiddenTag: string) => ({
+      anyOf: ["a", "b", "c"].map((tag) => ({
+        properties: {
+          kind: { const: tag },
+          ...Object.fromEntries(
+            names.map((name) => [name, { readOnly: tag === hiddenTag }])
+          ),
+        },
+      })),
+    });
+
+    const source = schemaDocument("3.1.2", {
+      Batch: {
+        type: "object",
+        required: ["kind", ...names],
+        allOf: [fieldsByTag("a"), fieldsByTag("b")],
+      },
+      Rows: {
+        type: "object",
+        required: ["kind", "id"],
+        anyOf: Array.from({ length: 8 }, (_, index) => ({
+          properties: { kind: { const: index } },
+          dependentSchemas: {
+            flag: { properties: { id: { writeOnly: true } } },
+          },
+        })),
+      },
+    });
+
+    await expect(
+      checkModels(source, {
+        BatchInput: {
+          accept: [
+            { kind: "a" },
+            { kind: "b" },
+            {
+              kind: "c",
+              ...Object.fromEntries(names.map((name) => [name, 1])),
+            },
+          ],
+          reject: [
+            { kind: "a", id0: 1 },
+            { kind: "c", id9: 1 },
+          ],
+        },
+        Rows: {
+          accept: [
+            { kind: 0, flag: true },
+            { kind: 7, id: 1 },
+          ],
+          reject: [{ kind: 7 }, { kind: 0, flag: true, id: 1 }],
+        },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
+  it("shares nested visibility checks across repeated references", async () => {
+    const leaf = {
+      type: "object",
+      anyOf: [
+        { properties: { kind: kind("a"), id: { readOnly: true } } },
+        { properties: { kind: kind("b"), id: { type: "integer" } } },
+      ],
+    };
+
+    const layers: Raw = { Leaf: leaf };
+    let branch = ref("Leaf");
+
+    for (let index = 0; index < 5; index += 1) {
+      const name = `Layer${index}`;
+      layers[name] = {
+        anyOf: [branch, { allOf: [branch, { type: "object" }] }],
+      };
+      branch = ref(name);
+    }
+
+    const base = {
+      type: "object",
+      required: ["kind", "id"],
+      properties: { kind: { enum: ["a", "b"] } },
+    };
+
+    const source = schemaDocument("3.1.2", {
+      ...layers,
+      Root: { ...base, allOf: [branch] },
+      Exclusive: { ...base, oneOf: [ref("Leaf"), ref("Leaf")] },
+    });
+
+    const hidden = { kind: "a" };
+    const visible = { kind: "b", id: 1 };
+    const supplied = { ...hidden, id: 1 };
+    const missing = { kind: "b" };
+
+    await expect(
+      checkModels(source, {
+        RootInput: {
+          accept: [hidden, visible],
+          reject: [supplied, missing],
+        },
+        Root: { accept: [supplied, visible], reject: [hidden, missing] },
+        ExclusiveInput: {
+          accept: [],
+          reject: [supplied, missing],
+          rejectAtRuntime: [hidden, visible],
+        },
+      })
+    ).resolves.toStrictEqual([]);
+  });
+
   it("keeps the parent direction when distributing integer representations", async () => {
+    const alternatives = [
+      {
+        type: "object",
+        properties: { id: { type: "integer", readOnly: true } },
+      },
+      { type: "integer", format: "int64" },
+    ];
+
     const source = schemaDocument("3.1.2", {
       Dependency: {
         type: ["object", "integer"],
@@ -320,34 +634,64 @@ describe("Shared requirements in composed models", () => {
           kind: { properties: { id: { type: "integer", readOnly: true } } },
         },
       },
+      Guard: {
+        type: ["object", "integer"],
+        required: ["id"],
+        if: { required: ["flag"] },
+        ...select("then", {
+          format: "int64",
+          properties: { id: { readOnly: true } },
+        }),
+      },
       Choice: {
         type: ["object", "integer"],
         required: ["id"],
-        oneOf: [
-          {
-            type: "object",
-            properties: { id: { type: "integer", readOnly: true } },
-          },
-          { type: "integer", format: "int64" },
-        ],
+        oneOf: alternatives,
+      },
+      GuardedChoice: {
+        type: ["object", "integer", "null"],
+        required: ["id"],
+        if: { required: ["flag"] },
+        ...select("then", { anyOf: alternatives }),
       },
     });
 
     const directory = await writeClient(await pets({ source }));
 
-    const { ChoiceInputSchema, DependencyInputSchema } =
-      await importSchemas(directory);
+    const {
+      ChoiceInputSchema,
+      DependencyInputSchema,
+      GuardInputSchema,
+      GuardedChoiceInputSchema,
+    } = await importSchemas(directory);
 
     assert.isDefined(ChoiceInputSchema);
     assert.isDefined(DependencyInputSchema);
-    expect(DependencyInputSchema.parse(1)).toBe(1n);
+    assert.isDefined(GuardInputSchema);
+    assert.isDefined(GuardedChoiceInputSchema);
+
+    for (const schema of [
+      ChoiceInputSchema,
+      DependencyInputSchema,
+      GuardInputSchema,
+      GuardedChoiceInputSchema,
+    ]) {
+      expect(schema.parse(1)).toBe(1n);
+    }
+
+    expect(GuardedChoiceInputSchema.safeParse(null).success).toBeFalsy();
     expect(ChoiceInputSchema.safeParse({}).success).toBeTruthy();
-    expect(ChoiceInputSchema.parse(1)).toBe(1n);
 
     await compileExample(
       directory,
       `
       const dependency: api.DependencyInput[] = [{kind: "a"}, {id: 1}, 1n];
+      const guarded: api.GuardInput[] = [{flag: false}, {id: 1}, 1n];
+      type MissingId = Assert<Equal<{} extends api.GuardInput ? true : false, false>>;
+      type PlainNumber = Assert<Equal<number extends api.GuardInput ? true : false, false>>;
+      const choices: api.GuardedChoiceInput[] = [{flag: false}, {id: 1}, 1n];
+      type NoNull = Assert<Equal<null extends api.GuardedChoiceInput ? true : false, false>>;
+      type NoNumber = Assert<Equal<number extends api.GuardedChoiceInput ? true : false, false>>;
       const inputs: api.ChoiceInput[] = [{}, 1n];
       const outputs: api.Choice[] = [{id: 1}, 1n];
       type NoId = Assert<Equal<{id: 1} extends api.ChoiceInput ? true : false, false>>;
