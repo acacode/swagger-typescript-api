@@ -20,13 +20,20 @@ const exact = { ...integer, format: "int64" };
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const branch = (key: "then" | "else", schema: Raw) => ({ [key]: schema });
 
+const bySign = (yes: Raw, no: Raw) => ({
+  if: { minimum: 0 },
+  ...branch("then", yes),
+  else: no,
+});
+
 const record = (properties: Raw) => ({
   type: "object",
   required: Object.keys(properties),
   properties,
 });
 
-const rows = (items: Raw) => record({ rows: { type: "array", items } });
+const listOf = (items: Raw) => ({ type: "array", items });
+const rows = (items: Raw) => record({ rows: listOf(items) });
 
 const batch = () =>
   Array.from({ length: 500 }, (_, a) => ({ a, b: 2, c: 3, d: 4, e: 5 }));
@@ -84,7 +91,7 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       directory,
       `
       ${checks}
-      export async function save(body: api.Row, token?: string) {
+      export async function save(body: api.SaveInput["body"], token?: string) {
         let sent = "";
         const { rows } = api.createClient({
           baseUrl: "https://example.test",
@@ -160,6 +167,264 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     ]) {
       const { data } = await save(body);
       expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("shares the numeric type with the selected conditional arm", async () => {
+    const number = { type: "number" };
+    const format = { format: "int64" };
+
+    const { save } = await client(
+      record({
+        plain: { ...number, ...bySign(exact, number) },
+        joined: { allOf: [bySign(exact, integer), number] },
+        fixed: { ...number, ...bySign(exact, exact) },
+        split: { ...integer, ...bySign(format, integer) },
+        nested: { allOf: [integer, bySign({ allOf: [format] }, format)] },
+      }),
+      `
+      type Plain = Assert<Equal<api.Row["plain"], number | bigint>>;
+      type Joined = Assert<Equal<api.Row["joined"], number | bigint>>;
+      type Fixed = Assert<Equal<api.Row["fixed"], bigint>>;
+      type Split = Assert<Equal<api.Row["split"], number | bigint>>;
+      type Nested = Assert<Equal<api.Row["nested"], bigint>>;
+    `
+    );
+
+    const id = 9_007_199_254_740_993n;
+    const body = { plain: id, joined: id, fixed: id, split: id, nested: id };
+
+    const sent = `{"plain":${id},"joined":${id},"fixed":${id},"split":${id},"nested":${id}}`;
+    const token = sent.replaceAll(String(id), "9.007199254740993e15");
+
+    await expect(save(body, token)).resolves.toStrictEqual({
+      sent,
+      data: body,
+    });
+
+    const negative = {
+      plain: -0.5,
+      joined: -1,
+      fixed: -1n,
+      split: -1,
+      nested: -1n,
+    };
+
+    const { data } = await save(negative);
+    expect(data).toStrictEqual(negative);
+  });
+
+  it("projects only shared conditional fields as int64", async () => {
+    const number = { type: "number" };
+
+    const conditional = (otherwise: Raw) => ({
+      if: { required: ["tag"] },
+      ...branch("then", record({ id: exact })),
+      else: record({ id: otherwise }),
+    });
+
+    const { save } = await client(
+      record({
+        direct: {
+          ...record({ id: integer, count: number }),
+          ...conditional(integer),
+        },
+        joined: { allOf: [ref("Base"), conditional(number)] },
+        fixed: { ...record({ id: number }), ...conditional(exact) },
+        shared: {
+          ...record({ id: number }),
+          if: record({ id: exact }),
+          ...branch("then", record({ id: integer })),
+          else: record({ id: number }),
+        },
+      }),
+      `
+      type Direct = Assert<Equal<api.Row["direct"]["id"], number | bigint>>;
+      type Count = Assert<Equal<api.Row["direct"]["count"], number>>;
+      type Joined = Assert<Equal<api.Row["joined"]["id"], number | bigint>>;
+      type Fixed = Assert<Equal<api.Row["fixed"]["id"], bigint>>;
+      type Base = Assert<Equal<api.Base["id"], number>>;
+      type Shared = Assert<Equal<api.Row["shared"]["id"], number | bigint>>;
+    `,
+      { Base: record({ id: number }) }
+    );
+
+    for (const selected of [
+      { tag: "on", id: 9_007_199_254_740_993n },
+      { id: 42 },
+    ]) {
+      const body = {
+        direct: { ...selected, count: 7 },
+        joined: selected,
+        fixed: { id: 42n },
+        shared: { id: 42n },
+      };
+
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("shares a guard format only at array positions projected by then", async () => {
+    const head = { type: "array", prefixItems: [exact] };
+    const rest = { ...listOf(integer), prefixItems: [{}] };
+
+    const guarded = (test: Raw, result: Raw) => ({
+      ...listOf(integer),
+      if: test,
+      ...branch("then", result),
+      else: listOf({ type: "number" }),
+    });
+
+    const { save } = await client(
+      record({
+        all: guarded(listOf(exact), listOf(integer)),
+        head: guarded(head, listOf(integer)),
+        rest: guarded(listOf(exact), rest),
+        disjoint: guarded(head, rest),
+        probe: guarded(listOf(exact), { type: "array" }),
+        bound: guarded(listOf(exact), listOf({ minimum: 0 })),
+      }),
+      `
+      const row: api.Row = {
+        all: [42n], head: [42n, 7], rest: [7, 42n], disjoint: [7, 8], probe: [7], bound: [7],
+      };
+      type Probe = Assert<Equal<api.Row["probe"][number], number>>;
+      type Bound = Assert<Equal<api.Row["bound"][number], number>>;
+      type Disjoint = Assert<Equal<api.Row["disjoint"][number], number>>;
+    `
+    );
+
+    const body = {
+      all: [9_007_199_254_740_993n],
+      head: [42n, 7],
+      rest: [7, 42n],
+      disjoint: [7, 8],
+      probe: [7],
+      bound: [7],
+    };
+
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
+  it("keeps non-object int64 results through conditional required fields", async () => {
+    const required = { required: ["id"], if: { required: ["flag"] } };
+    const hidden = { properties: { id: { writeOnly: true } } };
+    const mixed = { type: ["object", "integer"] };
+    const selected = { ...mixed, format: "int64" };
+
+    const { save } = await client(
+      record({
+        positive: {
+          ...required,
+          ...branch("then", { ...selected, ...hidden }),
+        },
+        negative: { ...required, ...branch("then", selected), else: hidden },
+        nested: {
+          ...required,
+          ...mixed,
+          ...branch("then", { anyOf: [{ type: "object" }, exact] }),
+          else: hidden,
+        },
+      }),
+      `
+      const row: api.Row = { positive: 42n, negative: 42n, nested: 42n };
+      type Numeric = Assert<Equal<Extract<number | bigint, api.Row[keyof api.Row]>, bigint>>;
+    `
+    );
+
+    const id = 9_007_199_254_740_993n;
+    const body = { positive: id, negative: id, nested: id };
+    const token = '{"positive":9.007199254740993e15,"negative":42,"nested":42}';
+    const { data } = await save(body, token);
+    expect(data).toStrictEqual({ positive: id, negative: 42n, nested: 42n });
+  });
+
+  it("checks untyped numeric bounds without choosing the representation", async () => {
+    const { save } = await client({
+      required: ["id"],
+      maximum: 42,
+      ...bySign(exact, integer),
+    });
+
+    for (const body of [42n, -42]) {
+      const { data } = await save(body);
+      expect(data).toBe(body);
+    }
+
+    const over = await save(42n, "43").catch(String);
+
+    expect(over).toStrictEqual(
+      mode === "zod" ? "Error: invalid" : { sent: "42", data: 43n }
+    );
+  });
+
+  it("preserves the ordinary value outside a conditional int64 arm", async () => {
+    const format = { format: "int64" };
+
+    const { save } = await client(
+      record({
+        scalar: { ...integer, if: { minimum: 0 }, ...branch("then", format) },
+        item: {
+          ...record({ id: integer }),
+          if: { required: ["tag"] },
+          ...branch("then", record({ id: format })),
+        },
+        list: {
+          type: "array",
+          items: { type: "number" },
+          minItems: 1,
+          if: { minItems: 2 },
+          ...branch("then", { prefixItems: [exact] }),
+        },
+      }),
+      `
+      type Item = Assert<Equal<api.Row["item"]["id"], number | bigint>>;
+      type Entry = Assert<Equal<api.Row["list"][0], number | bigint>>;
+      type Tail = Assert<Equal<api.Row["list"][1], number>>;
+    `
+    );
+
+    for (const body of [
+      { scalar: -1, item: { id: 42 }, list: [42] },
+      { scalar: 42n, item: { tag: "on", id: 42n }, list: [42n, 7] },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("does not convert fields used only to select a branch", async () => {
+    const { save } = await client({
+      if: record({ n: exact }),
+      ...branch("then", record({ x: exact })),
+      else: record({ n: { type: "number" } }),
+      unevaluatedProperties: false,
+    });
+
+    const body = { n: 42, x: 4n };
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
+  it("rejects incompatible integer representations across matched groups", async () => {
+    const either = {
+      anyOf: [
+        record({ a: exact, b: integer }),
+        record({ a: integer, b: exact }),
+      ],
+    };
+
+    const plain = record({ a: integer, b: integer });
+    const both = record({ a: exact, b: exact });
+
+    for (const sibling of [plain, { anyOf: [plain, both] }]) {
+      const { save } = await client({
+        anyOf: [{ type: "string" }, { allOf: [either, sibling] }],
+      });
+
+      await expect(save("ok", '{"a":1,"b":2}')).rejects.toThrow("invalid");
     }
   });
 
