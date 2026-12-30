@@ -696,7 +696,10 @@ function compose(
         key === "allOf" ? key : scope
       );
 
-      const member = distribute ? intersect([type, integer(scope)]) : type;
+      const member =
+        distribute && possibleType(graph, branch, "number")
+          ? intersect([type, integer(scope)])
+          : type;
 
       return tagged && key !== "allOf" ? tagged(branch, member) : member;
     });
