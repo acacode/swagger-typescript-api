@@ -1008,9 +1008,13 @@ type CheckedNestedJson<
 
 type CheckedJsonFields<
   T,
-  S,
+  Values,
   Mode,
-  K = RequiredUnknown<T> | (RequiredJsonMethods<T> & MemberKeys<JsonFields<S>>),
+  All = T,
+  S = [All] extends [T] ? Values : MatchingJson<T, Values>,
+  K =
+    | RequiredUnknown<T>
+    | (RequiredJsonMethods<T> & MemberKeys<JsonFields<Values>>),
 > = Mode extends {
   nested: unknown;
 }
@@ -1024,20 +1028,26 @@ type CheckedJsonFields<
         OmittedJsonKeys<DeclaredMembers<S>>
       >;
 
-type JsonAlternatives<T, Supplied, Mode, Keys, Values> =
-  T extends readonly unknown[]
-    ? CheckedJsonFields<T, Values, Mode>
-    : T extends object
-      ? Mode extends ClosedJson
-        ? CheckedJsonFields<T, Values, Mode> &
-            object &
-            JsonMethods<T> &
-            ForbiddenFields<
-              | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
-              | Exclude<typeof Symbol.hasInstance, Keys>
-            >
-        : CheckedJsonFields<T, Values, Mode>
-      : T;
+type JsonAlternatives<
+  T,
+  Supplied,
+  Mode,
+  Keys,
+  Values,
+  All = T,
+> = T extends readonly unknown[]
+  ? CheckedJsonFields<T, Values, Mode>
+  : T extends object
+    ? Mode extends ClosedJson
+      ? CheckedJsonFields<T, Values, Mode, All> &
+          object &
+          JsonMethods<T> &
+          ForbiddenFields<
+            | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
+            | Exclude<typeof Symbol.hasInstance, Keys>
+          >
+      : CheckedJsonFields<T, Values, Mode, All>
+    : T;
 
 type RequiredJsonMethods<T> = T extends NonObject
   ? never
