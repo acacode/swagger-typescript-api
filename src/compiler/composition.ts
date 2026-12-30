@@ -191,7 +191,7 @@ export interface Composition {
     | undefined;
   selectedInteger: string[] | undefined;
   sharedInt64Root?: string;
-  arrayBranches?: Map<string, Composition>;
+  arrayBranches?: Map<string, Composition | undefined>;
   projectKeys: boolean;
   container: "array" | "object" | "mixed" | undefined;
   declared: Set<string>;
@@ -1663,9 +1663,26 @@ function collect(
 }
 
 interface ArrayMatch {
+  reuse?: boolean;
   branches: NodeRef[];
   required: NodeRef[];
   alternatives: NodeRef[];
+}
+
+function namedIntegerArray(graph: Graph, arm: NodeRef) {
+  if (!isString(fields(arm)["$ref"])) {
+    return false;
+  }
+
+  const items = groupItems(graph, [...conjuncts(graph, arm)], []);
+
+  return schemaLayers(graph, items, "allOf", constraintTarget).some(
+    ({ schema }) => {
+      const types = typesOf(schema);
+
+      return types.length === 1 && types[0] === "integer";
+    }
+  );
 }
 
 function integerArrayBranches(
@@ -1754,6 +1771,11 @@ function integerArrayBranches(
 
   const matched: ArrayMatch[] = [];
 
+  const hasFormat = (nodes: NodeRef[]) =>
+    schemaLayers(graph, nodes, "validation", constraintTarget).some(
+      ({ schema }) => schema["format"] === "int64"
+    );
+
   for (const kind of ["number", "string", "boolean"]) {
     const matching = choices.map((choice) => choice.get(kind) ?? []);
 
@@ -1769,9 +1791,7 @@ function integerArrayBranches(
     if (
       outsideParent ||
       matching.some((arms) => !arms.length) ||
-      !schemaLayers(graph, sources, "validation", constraintTarget).some(
-        ({ schema }) => schema["format"] === "int64"
-      )
+      !hasFormat(sources)
     ) {
       continue;
     }
@@ -1780,7 +1800,16 @@ function integerArrayBranches(
     const ambiguous = matching.filter((arms) => arms.length > 1);
 
     if (required.length) {
+      // Reuse the named array only if it supplies its own integer type.
+      // A format alone needs the parent to select bigint.
+      const reuse =
+        single &&
+        !prefixed &&
+        required.every((arm) => namedIntegerArray(graph, arm)) &&
+        !hasFormat(groupItems(graph, [...layers.values()], []));
+
       matched.push({
+        reuse,
         branches: required,
         required,
         alternatives: ambiguous.flat(),
@@ -2013,13 +2042,16 @@ export function sharedScope(
 
     if (matches.length) {
       result.arrayBranches = new Map(
-        matches.flatMap(({ branches, required, alternatives }) => {
-          const sibling = project(
-            [...nodes, ...required],
-            alternatives,
-            depth + 1,
-            branches
-          );
+        matches.flatMap(({ branches, required, alternatives, reuse }) => {
+          const sibling =
+            reuse === true
+              ? undefined
+              : project(
+                  [...nodes, ...required],
+                  alternatives,
+                  depth + 1,
+                  branches
+                );
 
           return branches.map(({ id }) => [id, sibling] as const);
         })
@@ -2220,10 +2252,8 @@ export function branchScope(
 ): Composition | undefined {
   const { rules } = context;
 
-  const shared = rules?.arrayBranches?.get(branch.id);
-
-  if (shared) {
-    return shared;
+  if (rules?.arrayBranches?.has(branch.id) === true) {
+    return rules.arrayBranches.get(branch.id);
   }
 
   if (!isRecord(branch.value)) {

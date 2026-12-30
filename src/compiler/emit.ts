@@ -253,6 +253,12 @@ function isScalarArm(type: TypeExpr) {
   );
 }
 
+function numericItem(member: TypeExpr) {
+  const type = typeProjection(member);
+
+  return type === "number" || type === "integer" || type === "int64";
+}
+
 function projectedIntersection(expr: TypeExpr): TypeExpr {
   const type = typeProjection(expr);
 
@@ -260,7 +266,8 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
     return type;
   }
 
-  const parts: TypeExpr[] = [];
+  const parts = new Map<TypeExpr | number, TypeExpr>();
+  const unionKey = typeKeys("binding");
 
   function collect(members: TypeExpr[]) {
     for (const member of members) {
@@ -269,14 +276,22 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
       if (!isString(part) && part.kind === "intersection") {
         collect(part.members);
       } else {
-        parts.push(part);
+        // The same number | bigint projection can occur at each array layer.
+        const id =
+          !isString(part) &&
+          part.kind === "union" &&
+          part.members.every(numericItem)
+            ? unionKey(part)
+            : part;
+
+        parts.set(id, part);
       }
     }
   }
 
   collect(type.members);
 
-  return intersect(parts);
+  return intersect([...parts.values()]);
 }
 
 function projectedTarget(member: TypeExpr, lookup: Lookup) {
@@ -284,12 +299,6 @@ function projectedTarget(member: TypeExpr, lookup: Lookup) {
     !isString(member) && member.kind === "ref" ? lookup(member.id) : member;
 
   return target === undefined ? "unknown" : projectedIntersection(target);
-}
-
-function numericItem(member: TypeExpr) {
-  const type = typeProjection(member);
-
-  return type === "number" || type === "integer" || type === "int64";
 }
 
 function itemKind(array: ArrayTypeExpr, index: number, lookup: Lookup) {
