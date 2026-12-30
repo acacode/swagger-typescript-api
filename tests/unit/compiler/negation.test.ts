@@ -131,9 +131,11 @@ describe("Container negation", () => {
         type Exclusive = Assert<Equal<api.Exclusive, string>>;
         type RecordOnly = Assert<Equal<api.NoRecord, string>>;
         const longer: api.SomeLists = [1, 2];
+        type ShortList = Assert<[1] extends api.SomeLists ? false : true>;
         const number: api.KeepNumber = 1;
         const valid: api.Bounded[] = [[1], "ok"];
         type TooShort = Assert<[] extends api.Bounded ? false : true>;
+        type Excluded = Assert<[1, 2] extends api.Bounded ? false : true>;
         type TooLong = Assert<[1, 2, 3] extends api.Bounded ? false : true>;
       `
       );
@@ -169,6 +171,8 @@ describe("Container negation", () => {
         const /*TS2322*/object/*end*/: api.NoObject = { id: 1 };
         const text: api.NoArray & api.NoList & api.NoObject = "ok";
         const long: api.LongList = [1, 2];
+        type EmptyList = Assert<[] extends api.LongList ? false : true>;
+        type ShortList = Assert<[1] extends api.LongList ? false : true>;
         const empty: api.NoId = {};
       `
       );
