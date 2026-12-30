@@ -810,12 +810,20 @@ type AllowedNames<T, Mode> = Mode extends string[]
   ? Mode[number] & FieldNames<T>
   : FieldNames<DeclaredMembers<T>>;
 
-// An inherited method is harmless, but an own function with toJSON can
-// put an undeclared field on the wire.
+// An own method can match an inherited signature but still emit a JSON
+// field. Its serialized value must match the declaration or be omitted.
+type JsonMethod<K extends keyof Prototype, Value = never> = Prototype[K] & {
+  toJSON?(key: string): Value | OmittedJsonField;
+};
+
+type JsonMethods<T> = {
+  [K in keyof T & keyof Prototype]?:
+    | Exclude<T[K], Prototype[K]>
+    | JsonMethod<K, T[K]>;
+};
+
 type ForbiddenFields<Names extends PropertyKey> = {
-  [K in Names]?: K extends keyof Prototype
-    ? Prototype[K] & { toJSON?(key: string): OmittedJsonField }
-    : never;
+  [K in Names]?: K extends keyof Prototype ? JsonMethod<K> : never;
 };
 
 // Functions can match an object with no required fields, even after their
@@ -827,6 +835,7 @@ type JsonAlternatives<T, Supplied, Mode, Keys> = T extends NonObject
     ? Mode extends ClosedJson
       ? T &
           object &
+          JsonMethods<T> &
           ForbiddenFields<
             | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
             | Exclude<typeof Symbol.hasInstance, Keys>
