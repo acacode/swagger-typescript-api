@@ -1850,8 +1850,14 @@ function integerArrayBranches(
       return types.length === 1 && types[0] === "integer";
     });
 
-    if (integer && isString(fields(arm)["$ref"]) && !hasFormat(parents)) {
+    const formatted = hasFormat(parents);
+
+    if (integer && isString(fields(arm)["$ref"]) && !formatted) {
       return { reuse: true };
+    }
+
+    if (formatted && requiredDeclaration(graph, declarations, "integer")) {
+      return { items };
     }
 
     return requiredDeclaration(graph, declarations, "format") &&
