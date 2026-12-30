@@ -19,7 +19,7 @@ The Fetch client and [standalone contracts](/cli#choose-the-output) share the sa
 
 The same rules apply inside objects and arrays. An array of `int64` integers has type `bigint[]`. An optional property may be omitted. Pass `null` only when the schema allows it.
 
-If a response omits a property such as `constructor` or `toString`, reading it can return a method inherited from `Object.prototype`. For an optional string field, check `typeof order.constructor === "string"` before using it as a string. If the schema requires `toString` but allows any value, the inherited method can satisfy TypeScript. Use [Zod validation](/cli#validate-a-model) to check that the field is present in the JSON.
+If a response omits a property such as `constructor` or `toString`, reading it can return a method inherited from `Object.prototype`. For an optional string field, check `typeof order.constructor === "string"` before using it as a string. When you assign a value to a model with a required `toString` field of type `unknown`, TypeScript can count the inherited method as that field.
 
 In a [Swagger 2.0 Schema Object](https://spec.openapis.org/oas/v2.0.html#schema-object), a single schema in `items` applies to every element. [A list of schemas applies by position](https://datatracker.ietf.org/doc/html/draft-fge-json-schema-validation-00#section-8.2.3.2). For example, `items: [{ type: string }]` allows `[]`, `["a"]` and `["a", 42]` but rejects `[42]`. Use `minItems` and `maxItems` to set the length.
 
@@ -35,7 +35,11 @@ For Swagger 2.0 parameters outside the request body, `items` takes a single [Ite
 
 An open object model with only optional fields accepts an existing object even if none of its keys match the declared fields. TypeScript still checks the spelling of keys in a fresh object literal.
 
-A string index signature covers every key, including named properties. If `name` is a string and `additionalProperties` requires numbers, the generated index allows `string | number` and the compiler reports `SCHEMA_APPROXIMATION`. TypeScript can also accept a variable with extra keys when `additionalProperties` is `false`. Enable [Zod validation](/cli#validate-a-model) to check those keys at runtime.
+A string index signature covers every key, including named properties. If `name` is a string and `additionalProperties` requires numbers, the generated index allows `string | number` and the compiler reports `SCHEMA_APPROXIMATION`.
+
+For a JSON body with `additionalProperties: false`, both Fetch clients check the top-level keys TypeScript can infer at the call site. For example, if the body requires `constructor` and allows no other keys, a variable of type `{ other: number }` fails the check even though it inherits `constructor`.
+
+Assigning a value to a model or input type can hide extra keys. TypeScript can also see class methods and getters that JSON omits. Pass a plain object with the fields you intend to send. Enable [Zod validation](/requests#handle-invalid-input) to check the value and the serialised body at runtime.
 
 Some object shapes also match arrays or strings in TypeScript. For example, a string array has a numeric `length` and could pass as `{ length: number }` even when an API accepts only objects or arrays of numbers. The generator adds `[Symbol.iterator]?: never` to distinguish these shapes, including open models with only optional fields. This also excludes custom iterables. Use `Extract<keyof Model, string>` to get only the JSON field names.
 
