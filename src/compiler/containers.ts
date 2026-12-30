@@ -14,6 +14,7 @@ import {
   branchPaths,
   branchScope,
   conditionRoots,
+  conjuncts,
   hidden,
   matchingProperties,
   matchingScope,
@@ -21,6 +22,7 @@ import {
   propertyPatterns,
   remainingItems,
   sharedScope,
+  singleReference,
 } from "./composition.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
@@ -572,6 +574,34 @@ function dependencyProjection(
   return directional.object ? object : { ...present, object };
 }
 
+function propertyBounds({ graph, node, schema }: TranslationContext) {
+  const min = bound(schema["minProperties"], 0);
+  const max = bound(schema["maxProperties"], Infinity);
+
+  const grouped =
+    Array.isArray(schema["allOf"]) && !singleReference(graph, schema);
+
+  const sibling =
+    isString(schema["$ref"]) &&
+    (min > 0 || max !== Infinity || schema["type"] !== undefined);
+
+  if (grouped || sibling) {
+    let lower = min;
+    let upper = max;
+
+    for (const { schema: layer } of conjuncts(graph, node)) {
+      lower = Math.max(lower, bound(layer["minProperties"], 0));
+      upper = Math.min(upper, bound(layer["maxProperties"], Infinity));
+
+      if (lower > upper) {
+        return { min: lower, max: upper, impossible: true };
+      }
+    }
+  }
+
+  return { min, max, impossible: min > max };
+}
+
 export function containerChecks(context: TranslationContext): TypeExpr[] {
   const { schema, node, graph, translate } = context;
   const parts: TypeExpr[] = conditionalRequirements(context);
@@ -614,8 +644,7 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
     }
   }
 
-  const min = bound(schema["minProperties"], 0);
-  const max = bound(schema["maxProperties"], Infinity);
+  const { min, max, impossible } = propertyBounds(context);
 
   if (min || max !== Infinity || schema["propertyNames"] !== undefined) {
     const item = translate(graph.child(node, "propertyNames"), "Key");
@@ -623,14 +652,16 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
     parts.push({
       kind: "checked",
       type: "unknown",
-      ...(max === 0 &&
+      ...((max === 0 || impossible) &&
         schema["type"] === undefined && {
           projection: {
             kind: "untyped",
             text: "string",
             number: untypedNumber(context.rules),
             array: "unknown",
-            object: { kind: "object", fields: [], index: "never" },
+            object: impossible
+              ? "never"
+              : { kind: "object", fields: [], index: "never" },
           },
         }),
       constraint: {
@@ -694,6 +725,7 @@ function omittedKeys(context: TranslationContext) {
 
 const objectKeys = (context: TranslationContext) => {
   const { graph, node, schema, rules } = context;
+  const { max, impossible } = propertyBounds(context);
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
   const { patterns, matches, types, index } = compilePatterns(context);
 
@@ -757,8 +789,10 @@ const objectKeys = (context: TranslationContext) => {
     fallback,
     closed,
     catchall,
-    empty: schema["maxProperties"] === 0,
-    impossible: additional === false && missing.some((name) => !matches(name)),
+    empty: max === 0,
+    impossible:
+      impossible ||
+      (additional === false && missing.some((name) => !matches(name))),
     extras: [...extraNames, ...(allowed ?? [])].filter(
       (name) => additional !== false || matches(name)
     ),
