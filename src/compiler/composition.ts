@@ -935,7 +935,11 @@ function integerChoice(
 
   // An untyped container also accepts scalars, but has no numeric
   // declaration to distribute into the selected alternatives.
-  if (!types && !layers.some(({ schema }) => hasUntypedContainer(schema))) {
+  if (
+    !types &&
+    layers.length &&
+    !layers.some(({ schema }) => hasUntypedContainer(schema))
+  ) {
     return undefined;
   }
 
@@ -1541,10 +1545,11 @@ function collect(
   direction: Direction,
   roots: NodeRef[],
   conditional: NodeRef[],
+  minimum: number,
   visibility?: BranchVisibility
 ) {
   const properties = new Map<string, NodeRef[]>();
-  let length = 0;
+  let length = minimum;
   const required = new Set<string>();
   const excluded = new Set<string>();
   const shared = new Set<string>();
@@ -1657,10 +1662,16 @@ function collect(
   };
 }
 
+interface ArrayMatch {
+  branches: NodeRef[];
+  required: NodeRef[];
+  alternatives: NodeRef[];
+}
+
 function integerArrayBranches(
   graph: Graph,
   layers: Map<string, Layer>
-): NodeRef[][] {
+): ArrayMatch[] {
   const groups = branchGroups(graph, layers.values())
     .filter((group): group is NodeRef[] => Array.isArray(group))
     .toArray();
@@ -1723,37 +1734,76 @@ function integerArrayBranches(
     return [];
   }
 
-  const matched: NodeRef[][] = [];
+  const matched: ArrayMatch[] = [];
 
   for (const kind of ["number", "string", "boolean"]) {
-    const branches = choices.flatMap((choice) => {
-      const arms = choice.get(kind);
+    const matching = choices.map((choice) => choice.get(kind) ?? []);
 
-      return arms?.length === 1 ? arms : [];
-    });
+    const candidates = matching.flat();
 
-    if ((single && kind !== parent) || branches.length !== groups.length) {
-      continue;
-    }
-
-    if (branches.every((arm) => layers.has(constraintTarget(graph, arm).id))) {
-      return [];
-    }
+    const outsideParent =
+      single && (kind !== parent || candidates.length !== 1);
 
     const sources = single
-      ? [...branches, ...layers.values().map(({ node }) => node)]
-      : branches;
+      ? [...candidates, ...layers.values().map(({ node }) => node)]
+      : candidates;
 
     if (
-      schemaLayers(graph, sources, "validation", constraintTarget).some(
+      outsideParent ||
+      matching.some((arms) => !arms.length) ||
+      !schemaLayers(graph, sources, "validation", constraintTarget).some(
         ({ schema }) => schema["format"] === "int64"
       )
     ) {
-      matched.push(branches);
+      continue;
+    }
+
+    const required = matching.filter((arms) => arms.length === 1).flat();
+    const ambiguous = matching.filter((arms) => arms.length > 1);
+
+    if (required.length) {
+      matched.push({
+        branches: required,
+        required,
+        alternatives: ambiguous.flat(),
+      });
+    }
+
+    for (const branches of ambiguous) {
+      const alternatives = ambiguous
+        .filter((other) => other !== branches)
+        .flat();
+
+      matched.push({ branches, required, alternatives });
     }
   }
 
   return matched;
+}
+
+function branchPrefix(graph: Graph, branches: NodeRef[]) {
+  let length = 0;
+
+  for (const { schema } of schemaLayers(
+    graph,
+    branches,
+    "allOf",
+    constraintTarget
+  )) {
+    length = Math.max(length, arrayPrefix(graph, schema).count);
+  }
+
+  return length;
+}
+
+function sharedPosition(
+  branch: boolean,
+  siblings: NodeRef[],
+  alternatives: NodeRef[]
+) {
+  const count = siblings.length + alternatives.length;
+
+  return branch ? count > 0 : siblings.length > 0 && count > 1;
 }
 
 export function sharedScope(
@@ -1839,7 +1889,7 @@ export function sharedScope(
     nodes: NodeRef[],
     conditional: NodeRef[],
     depth = 0,
-    at?: Position
+    at?: Position | NodeRef[]
   ): Composition {
     if (nodes[0]) {
       checkSchemaDepth(nodes[0], depth);
@@ -1847,7 +1897,10 @@ export function sharedScope(
 
     const layers = sharedLayers(nodes);
     const forcedBranches = includeRequiredBranches(graph, layers);
-    const key = scopeKey(nodes, layers, conditional);
+    const branch = Array.isArray(at);
+    const prefix = branch ? branchPrefix(graph, at) : 0;
+    const scope = scopeKey(nodes, layers, conditional);
+    const key = branch ? `${prefix}\0${scope}` : scope;
     const known = scopes.get(key);
 
     if (known) {
@@ -1868,14 +1921,15 @@ export function sharedScope(
       }
     }
 
-    const matches = integerArrayBranches(graph, layers);
+    const matches = branch ? [] : integerArrayBranches(graph, layers);
 
     const { rules, groups, deferred, selected } = collect(
       graph,
       parts,
       direction,
       nodes,
-      matches.length ? [...conditional, ...matches.flat()] : conditional,
+      [...conditional, ...matches.flatMap(({ branches }) => branches)],
+      prefix,
       nodes === roots ? visibility : undefined
     );
 
@@ -1902,8 +1956,13 @@ export function sharedScope(
 
     if (matches.length) {
       result.arrayBranches = new Map(
-        matches.flatMap((branches) => {
-          const sibling = project([...nodes, ...branches], [], depth + 1);
+        matches.flatMap(({ branches, required, alternatives }) => {
+          const sibling = project(
+            [...nodes, ...required],
+            alternatives,
+            depth + 1,
+            branches
+          );
 
           return branches.map(({ id }) => [id, sibling] as const);
         })
@@ -1915,7 +1974,7 @@ export function sharedScope(
     for (const [position, siblings] of groups) {
       const alternatives = selected.get(position) ?? [];
 
-      if (!siblings.length || siblings.length + alternatives.length < 2) {
+      if (!sharedPosition(branch, siblings, alternatives)) {
         continue;
       }
 
