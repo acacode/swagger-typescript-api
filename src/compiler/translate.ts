@@ -758,7 +758,8 @@ function selectedArray(
   alternative: TypeExpr
 ): TypeExpr | undefined {
   const arrays = kindAnalysis(graph, "array");
-  const match = arrays.evaluate(graph.child(node, "if"));
+  const predicate = graph.child(node, "if");
+  const match = arrays.evaluate(predicate);
 
   if (match === null) {
     return undefined;
@@ -781,17 +782,30 @@ function selectedArray(
     return undefined;
   }
 
-  if (arrays.evaluate(branch) === false) {
-    return arrayOrOther("never");
+  const selected = typeProjection(match ? positive : alternative);
+  const implicit = !isString(selected) && selected.kind === "untyped";
+  const array = implicit ? selected.array : selected;
+  const all = arrayOrOther(arrays.evaluate(branch) === false ? "never" : array);
+
+  if (implicit && selected.object === "unknown") {
+    return all;
   }
 
-  const selected = typeProjection(match ? positive : alternative);
+  const kinds: [string, TypeExpr][] = [
+    ["boolean", "boolean"],
+    ["null", literal(null)],
+    ["string", all.text],
+    ["number", all.number],
+    ["object", all.object],
+  ];
 
-  return arrayOrOther(
-    !isString(selected) && selected.kind === "untyped"
-      ? selected.array
-      : selected
+  const otherKinds = kinds.filter(
+    ([kind]) => kindAnalysis(graph, kind).evaluate(predicate) !== match
   );
+
+  return otherKinds.length === kinds.length
+    ? all
+    : union([selected, ...otherKinds.map(([, type]) => type)]);
 }
 
 function conditionalProjection(
