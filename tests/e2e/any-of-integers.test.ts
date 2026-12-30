@@ -565,6 +565,35 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("shares int64 when array items can also be strings", async () => {
+    const flags = listOf({ type: "boolean" });
+    const text = { type: "string" };
+    const mixed = (item: Raw) => listOf({ anyOf: [item, text] });
+
+    const { save } = await client(
+      {
+        allOf: [
+          { anyOf: [mixed(exact), flags] },
+          { anyOf: [mixed(integer), flags] },
+        ],
+      },
+      `
+      const first: api.SaveInput["body"] = [9007199254740993n, "ok"];
+      const last: api.SaveInput["body"] = ["ok", 9007199254740993n];
+    `
+    );
+
+    const id = 9_007_199_254_740_993n;
+    await expect(save([id, "ok"])).resolves.toStrictEqual({
+      sent: `[${id},"ok"]`,
+      data: [id, "ok"],
+    });
+    await expect(save(["ok", id])).resolves.toStrictEqual({
+      sent: `["ok",${id}]`,
+      data: ["ok", id],
+    });
+  });
+
   it("shares int64 across intersecting integer and string choices", async () => {
     const text = { type: "string" };
     const plain = { anyOf: [integer, text] };
