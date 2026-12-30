@@ -928,6 +928,31 @@ function numericTypes(layers: Layer[]) {
   return first?.filter((type) => others.every((types) => types.includes(type)));
 }
 
+function requiredDeclaration(
+  graph: Graph,
+  layers: Layer[],
+  key: "integer" | "format"
+) {
+  if (integerDeclaration(layers)[key]) {
+    return true;
+  }
+
+  const groups = branchGroups(graph, layers).filter(Array.isArray);
+  const kind = key === "integer" ? "number" : "integer";
+  const numeric = kindAnalysis(graph, kind).evaluate;
+
+  return matchingBranches(groups, numeric).some((options) =>
+    options.every((arm) => integerDeclaration(conjuncts(graph, arm))[key])
+  );
+}
+
+function sharedInt64(graph: Graph, layers: Layer[]) {
+  return (
+    layers.some(({ schema }) => schema["format"] === "int64") &&
+    requiredDeclaration(graph, layers, "integer")
+  );
+}
+
 function integerChoice(
   graph: Graph,
   layers: Layer[],
@@ -1625,7 +1650,7 @@ function collect(
     }
   }
 
-  const int64 = int64Type(layers);
+  const int64 = sharedInt64(graph, layers);
 
   const { selected, prefixLength } = conditionalChildren(
     graph,
@@ -1829,7 +1854,7 @@ function integerArrayBranches(
       return { reuse: true };
     }
 
-    return declarations.some(({ schema }) => schema["format"] === "int64") &&
+    return requiredDeclaration(graph, declarations, "format") &&
       parents.some((node) => excludesFractions(graph, node))
       ? { items }
       : {};
