@@ -581,7 +581,30 @@ function numericProjection(
   const choice = rules?.integerChoice;
   const widen = numeric && choice?.canEmitBigInt === true;
 
-  return { exact, widen, conditionalNumbers: widen && choice.conditional };
+  const conditionalNumbers = widen && choice.conditional;
+
+  const sharedNumbers =
+    widen && !conditionalNumbers && (!integer || rules?.literals !== true);
+
+  return { exact, widen, conditionalNumbers, sharedNumbers };
+}
+
+function addScalar(parts: TypeExpr[], scalar: TypeExpr) {
+  if (!isString(scalar) && scalar.kind === "anyOf") {
+    for (const [index, part] of parts.entries()) {
+      if (!isString(part) && part.kind === "anyOf") {
+        const members = part.members.map((member) =>
+          intersect([member, scalar])
+        );
+
+        parts[index] = { kind: "anyOf", members };
+
+        return;
+      }
+    }
+  }
+
+  parts.push(scalar);
 }
 
 function untypedConstraints(context: WireContext): TypeExpr[] {
@@ -1102,10 +1125,8 @@ export class TypeTranslator {
     types: string[],
     parent = context
   ): TypeExpr {
-    const { exact, widen, conditionalNumbers } = numericProjection(
-      context,
-      types
-    );
+    const { exact, widen, conditionalNumbers, sharedNumbers } =
+      numericProjection(context, types);
 
     const alternatives: TypeExpr[] = [];
 
@@ -1113,7 +1134,8 @@ export class TypeTranslator {
       alternatives.push(this.scalar(context, "integer", true));
     }
 
-    const numbers: TypeExpr[] = conditionalNumbers ? [] : alternatives;
+    const numbers: TypeExpr[] =
+      conditionalNumbers || sharedNumbers ? [] : alternatives;
 
     // A scalar frame per container exceeds the Node 22 stack at the supported depth.
     for (const type of types) {
@@ -1141,6 +1163,8 @@ export class TypeTranslator {
     if (conditionalNumbers) {
       const allowed = union(numbers);
       alternatives.push(matchOnly(allowed, allowed));
+    } else if (sharedNumbers) {
+      alternatives.push({ kind: "anyOf", members: numbers });
     }
 
     return nullable(context, union(alternatives), "local");
@@ -1206,7 +1230,7 @@ export class TypeTranslator {
       const types = declaredTypes(context);
 
       if (types.length) {
-        parts.push(this.scalarTypes(context, types));
+        addScalar(parts, this.scalarTypes(context, types));
       } else {
         parts.push(...untypedConstraints(context));
       }

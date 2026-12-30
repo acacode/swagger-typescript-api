@@ -10,7 +10,6 @@ import {
   conditionalBranches,
   constantMatch,
   evaluateSchema,
-  excludesFractions,
   kindAnalysis,
   legacyNullable,
   typesOf,
@@ -928,28 +927,18 @@ function numericTypes(layers: Layer[]) {
   return first?.filter((type) => others.every((types) => types.includes(type)));
 }
 
-function requiredDeclaration(
-  graph: Graph,
-  layers: Layer[],
-  key: "integer" | "format"
-) {
-  if (integerDeclaration(layers)[key]) {
-    return true;
+function sharedInt64(graph: Graph, layers: Layer[]) {
+  const { integer, format } = integerDeclaration(layers);
+
+  if (!format || integer) {
+    return format && integer;
   }
 
   const groups = branchGroups(graph, layers).filter(Array.isArray);
-  const kind = key === "integer" ? "number" : "integer";
-  const numeric = kindAnalysis(graph, kind).evaluate;
+  const numeric = kindAnalysis(graph, "number").evaluate;
 
   return matchingBranches(groups, numeric).some((options) =>
-    options.every((arm) => integerDeclaration(conjuncts(graph, arm))[key])
-  );
-}
-
-function sharedInt64(graph: Graph, layers: Layer[]) {
-  return (
-    layers.some(({ schema }) => schema["format"] === "int64") &&
-    requiredDeclaration(graph, layers, "integer")
+    options.every((arm) => integerDeclaration(conjuncts(graph, arm)).integer)
   );
 }
 
@@ -970,8 +959,10 @@ function integerChoice(
     return undefined;
   }
 
-  const roots = layers.flatMap(({ node, schema }) =>
-    hasChoice(schema) ? [node] : []
+  const hasFormat = ({ schema }: Layer) => schema["format"] === "int64";
+
+  const roots = layers.flatMap((layer) =>
+    hasChoice(layer.schema) || hasFormat(layer) ? [layer.node] : []
   );
 
   roots.push(...conditional);
@@ -984,7 +975,6 @@ function integerChoice(
     schemaLayers(graph, roots, "alternatives", constraintTarget, include);
 
   const compatible = alternatives(kindAnalysis(graph, "integer").evaluate);
-  const hasFormat = ({ schema }: Layer) => schema["format"] === "int64";
   const integer = types?.includes("integer") === true;
 
   const canEmitBigInt = integer
@@ -1777,6 +1767,13 @@ function integerArrayBranches(
     Map.groupBy(group, (branch) => firstKind(conjuncts(graph, branch)))
   );
 
+  const numeric = kindAnalysis(graph, "integer").evaluate;
+
+  const declaration = (nodes: NodeRef[]) =>
+    integerDeclaration(
+      schemaLayers(graph, nodes, "alternatives", constraintTarget, numeric)
+    );
+
   function splitFormat(): ArrayMatch[] {
     const [choice] = choices;
 
@@ -1808,13 +1805,6 @@ function integerArrayBranches(
       [...schemaLayers(graph, branches, "allOf", constraintTarget)],
       []
     );
-
-    const numeric = kindAnalysis(graph, "integer").evaluate;
-
-    const declaration = (nodes: NodeRef[]) =>
-      integerDeclaration(
-        schemaLayers(graph, nodes, "alternatives", constraintTarget, numeric)
-      );
 
     return declaration(parents).integer && declaration(items).format
       ? [{ branches, required: branches, alternatives: [], items }]
@@ -1856,14 +1846,13 @@ function integerArrayBranches(
       return { reuse: true };
     }
 
-    if (formatted && requiredDeclaration(graph, declarations, "integer")) {
-      return { items };
-    }
+    const own = declaration(parents);
+    const other = declaration(items);
 
-    return requiredDeclaration(graph, declarations, "format") &&
-      parents.some((node) => excludesFractions(graph, node))
-      ? { items }
-      : {};
+    const split =
+      (own.format && other.integer) || (own.integer && other.format);
+
+    return split ? { items } : {};
   }
 
   const singleTarget = (arms: NodeRef[]) =>
@@ -2048,7 +2037,11 @@ export function sharedScope(
       return scope;
     }
 
-    if (scope.int64 || scope.integerChoice) {
+    if (
+      scope.int64 ||
+      scope.integerChoice ||
+      (!alternatives.length && scope.roots.length > 1)
+    ) {
       return scope;
     }
 
