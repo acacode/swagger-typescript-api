@@ -287,13 +287,17 @@ type ParameterFields<T, Group, Fields> = {
     : T[Key];
 };
 
+// Reading contentType across optional body choices includes undefined.
+// A supplied content type must still be one of the declared strings.
 type CheckedParameters<T, Fields> =
   Exclude<Fields, ["body", ...unknown[]]> extends never
     ? T
     : {
         [Group in keyof T]: Group extends "body"
           ? T[Group]
-          : ParameterFields<T[Group], Group, Fields>;
+          : Group extends "contentType"
+            ? T[Group] & string
+            : ParameterFields<T[Group], Group, Fields>;
       };
 
 // A generic member can have more keys than its constraint. Distribute before
