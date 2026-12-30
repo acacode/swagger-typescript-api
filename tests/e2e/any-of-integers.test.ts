@@ -588,6 +588,8 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       const values = ["ok", 9007199254740993n];
       const body: api.SaveInput["body"] = { plain: ids, mixed: values, nested: values, ordinary: [1.5] };
       type Plain = Assert<Equal<api.Row["plain"][number], bigint>>;
+      type Mixed = Assert<Equal<api.Row["mixed"][number], string | bigint>>;
+      type Nested = Assert<Equal<api.Row["nested"][number], string | bigint>>;
       type Ordinary = Assert<Equal<api.Row["ordinary"][number], number>>;
     `,
       { Formatted: listOf(format), FormattedOrText: mixed(format) }
