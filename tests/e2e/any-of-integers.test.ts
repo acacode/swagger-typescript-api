@@ -647,6 +647,36 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("keeps mixed aliases ordinary under impossible int64 guards", async () => {
+    const text = { type: "string" };
+    const alias = ref("Entry");
+    const wide = { anyOf: [exact, text] };
+
+    const { save } = await client(
+      record({
+        list: {
+          ...listOf(alias),
+          if: { type: "object" },
+          ...branch("then", listOf(wide)),
+        },
+        field: {
+          ...record({ value: alias }),
+          if: { type: "string" },
+          ...branch("then", record({ value: wide })),
+        },
+      }),
+      `
+      type Item = Assert<Equal<api.Row["list"][number], number | string>>;
+      type Field = Assert<Equal<api.Row["field"]["value"], number | string>>;
+    `,
+      { Entry: { anyOf: [integer, text] } }
+    );
+
+    const body = { list: [1, "ok"], field: { value: 2 } };
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
   it("shares int64 across intersecting integer and string choices", async () => {
     const text = { type: "string" };
     const plain = { anyOf: [integer, text] };
