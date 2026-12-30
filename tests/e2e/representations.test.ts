@@ -760,27 +760,38 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     await expect(sent[0]?.text()).resolves.toBe('{"id":3}');
   });
 
-  it("checks required JSON fields after applying their toJSON methods", async () => {
+  it("checks required and forbidden JSON fields after applying their toJSON methods", async () => {
     const schema = {
       ...closedObject({ constructor: true }),
       required: ["constructor"],
     };
 
     const sent = await exercise(
-      document({ "/save": send("save", { [json]: { schema } }) }),
+      document({
+        "/save": send("save", { [json]: { schema } }),
+        "/id": send("id", { [json]: { schema: closedObject({ id: number }) } }),
+      }),
       `
-      const projected = {constructor:Object.assign(()=>null,{toJSON:()=>"present"})};
+      const method = Object.assign(()=>"ok",{toJSON:()=>"present"});
+      const stored = {id:1,toString:method};
+      const omitted = Object.assign(()=>"ok",{toJSON:()=>undefined});
       if(false) {
+        items.id({body:{id:1,/*TS2322*/toString/*end*/:method}});
+        items.id({body:{id:1,/*TS2322*/constructor/*end*/:method}});
+        items.id({/*TS2322*/body/*end*/:stored});
+        items.id({body:{id:1,toString:omitted}});
         items.save({/*TS2322*/body/*end*/:{constructor:()=>null}});
         items.save({/*TS2322*/body/*end*/:{constructor:{toJSON:()=>undefined}}});
         items.save({/*TS2322*/body/*end*/:{constructor:{toJSON:()=>Symbol()}}});
       }
-      await items.save({body:projected});
+      await items.save({body:{constructor:method}});
+      await items.save({body:{constructor:"declared"}});
     `,
       mode
     );
 
     await expect(sent[0]?.text()).resolves.toBe('{"constructor":"present"}');
+    await expect(sent[1]?.text()).resolves.toBe('{"constructor":"declared"}');
   });
 
   it("rejects transport objects that structurally match a declared body", async () => {
