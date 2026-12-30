@@ -780,10 +780,7 @@ type ClosedJson = string[] | "closed";
 
 type NonObject = TextScalar | readonly unknown[];
 
-// A sibling in allOf can expose optional names or an index signature that
-// is absent from the closed conjunct. Keep those optional model fields
-// when forwarding the generated input, but reject definite extras.
-type SubmittedFields<T, Model> = {
+type PotentialExtraFields<T, Model> = {
   [
     K in keyof T as Required<T>[K] extends never
       ? never
@@ -795,47 +792,62 @@ type SubmittedFields<T, Model> = {
   ]: T[K];
 };
 
-type OtherKeys<S, Model, Names = FieldNames<Model>> = S extends NonObject
-  ? never
-  : S extends object
-    ? Exclude<keyof SubmittedFields<S, Model>, Names>
-    : never;
+type OtherKeys<S, Model, Names> = S extends readonly unknown[]
+  ? Exclude<"length", Names>
+  : S extends TextScalar
+    ? never
+    : S extends object
+      ? Exclude<keyof PotentialExtraFields<S, Model>, Names>
+      : never;
 
 type AllowedNames<T, Mode> = Mode extends string[]
   ? Mode[number] & FieldNames<T>
   : FieldNames<DeclaredMembers<T>>;
 
-type MissingMethods<
-  T,
-  S,
-  Mode,
-  Required = RequiredMethods<DeclaredMembers<T>>,
-> = [Required] extends [never]
-  ? never
-  : S extends NonObject
-    ? never
-    : S extends object
-      ? [Mode extends ClosedJson ? OtherKeys<S, T> : never] extends [never]
-        ? Exclude<Required, keyof JsonFields<S>>
-        : never
-      : never;
-
 type ForbiddenFields<Names extends PropertyKey> = {
   [K in Names]?: K extends keyof Prototype ? Prototype[K] : never;
 };
 
-type JsonBody<T, S, Mode> = T extends NonObject
+type JsonAlternatives<T, Supplied, Mode> = T extends NonObject
   ? T
   : T extends object
-    ? [MissingMethods<T, S, Mode>] extends [never]
-      ? Mode extends ClosedJson
-        ? T &
-            object & { [Symbol.iterator]?: never } & ForbiddenFields<
-              OtherKeys<S, T, AllowedNames<T, Mode>>
-            >
-        : T
-      : never
+    ? Mode extends ClosedJson
+      ? T &
+          object &
+          ForbiddenFields<OtherKeys<Supplied, T, AllowedNames<T, Mode>>>
+      : T
     : T;
+
+type RequiredJsonMethods<T> = T extends NonObject
+  ? never
+  : T extends object
+    ? RequiredMethods<DeclaredMembers<T>>
+    : never;
+
+type EligibleAlternatives<T, Supplied> = T extends unknown
+  ? RequiredJsonMethods<T> extends keyof JsonFields<Supplied>
+    ? T
+    : never
+  : never;
+
+type UnmatchedObjects<Supplied, Model> = Supplied extends NonObject
+  ? never
+  : Supplied extends object
+    ? Supplied extends EligibleAlternatives<Model, Supplied>
+      ? never
+      : Supplied
+    : never;
+
+type JsonBody<
+  T,
+  Supplied,
+  Mode,
+  Model = JsonAlternatives<T, Supplied, Mode>,
+> = [RequiredJsonMethods<T>] extends [never]
+  ? Model
+  : [UnmatchedObjects<Supplied, Model>] extends [never]
+    ? Model
+    : never;
 
 type CheckedBody<
   Model,
@@ -936,8 +948,7 @@ export type SubmittedField<
       : never
     : never;
 
-// Infer the fields of a forwarded generic request before selecting its media.
-type SubmittedRequest<T, Closed> = [Closed] extends [never]
+type InferRequestFields<T, Closed> = [Closed] extends [never]
   ? T
   : { [K in keyof T]: T[K] };
 
@@ -948,7 +959,7 @@ export type CheckedMediaRequest<
   OpenForms = never,
   Closed = unknown,
 > = unknown extends Supplied
-  ? SubmittedRequest<Supplied, keyof Closed> & Input
+  ? InferRequestFields<Supplied, keyof Closed> & Input
   : Input extends { contentType: infer Name extends string }
     ? SelectedRequest<
         Input,
@@ -969,7 +980,7 @@ export type CheckedRangeRequest<
   Rules extends MediaChoice[],
   Implicit extends number[] = [],
 > = unknown extends Supplied
-  ? SubmittedRequest<
+  ? InferRequestFields<
       Supplied,
       Extract<Rules[number][1], [string, ClosedJson]>
     > &
