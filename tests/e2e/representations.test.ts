@@ -702,6 +702,13 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       function request<T extends api.SaveInput>(value:T) { return items.save(value) }
       function pickRequest<T extends api.PickInput>(value:T) { return items.pick(value) }
       function rangeRequest<T extends api.RangeInput<"application/json">>(value:T) { return items.range(value) }
+      type Selected = Extract<api.PickInput,{contentType:"application/json"}>;
+      function pickBody<T extends Selected["body"]>(body:T) {
+        return items.pick({contentType:"application/json",body});
+      }
+      function rangeBody<T extends api.RangeInput<"application/json">["body"]>(body:T) {
+        return items.range({contentType:"application/json",body});
+      }
     `
     );
 
