@@ -860,6 +860,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         const valid = Object.assign(()=>"ok",{toJSON:()=>"text"});
         const omitted = Object.assign(()=>"ok",{toJSON:()=>undefined});
         await items.save({body:{toString:valid,valueOf:omitted}});
+        const plain = Object.assign(()=>"ok",{toJSON:undefined});
+        const inert = Object.assign(()=>"ok",{toJSON:42});
+        await items.save({body:{toString:inert,valueOf:plain}});
       } else {
         await items.save({body:{toString:"text"}});
       }
@@ -869,6 +872,10 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
 
     await expect(sent[0]?.text()).resolves.toBe("{}");
     await expect(sent[1]?.text()).resolves.toBe('{"toString":"text"}');
+
+    if (mode === "default") {
+      await expect(sent[2]?.text()).resolves.toBe("{}");
+    }
   });
 
   it("checks required and forbidden JSON fields after applying their toJSON methods", async () => {
