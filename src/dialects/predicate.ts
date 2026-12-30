@@ -284,6 +284,7 @@ const arrayKeywords = [
 const bounds = ["minimum", "maximum", "multipleOf"];
 const numericKeywords = [...bounds, "exclusiveMinimum", "exclusiveMaximum"];
 const stringKeywords = ["minLength", "maxLength", "pattern"];
+export const scalarChecks = [...numericKeywords, ...stringKeywords];
 
 // Exclusive bounds can also be boolean modifiers in earlier dialects.
 export const jsonKeywords = [...objectKeywords, ...arrayKeywords, ...bounds];
@@ -291,8 +292,7 @@ export const jsonKeywords = [...objectKeywords, ...arrayKeywords, ...bounds];
 const assertionKeywords = [
   ...objectKeywords,
   ...arrayKeywords,
-  ...numericKeywords,
-  ...stringKeywords,
+  ...scalarChecks,
   "type",
   "enum",
   "const",

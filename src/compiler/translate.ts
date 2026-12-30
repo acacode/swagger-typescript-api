@@ -12,6 +12,7 @@ import {
   kindAnalysis,
   legacyNullable,
   possibleType,
+  scalarChecks,
   typesOf,
   valueMatches,
 } from "../dialects/predicate.ts";
@@ -810,34 +811,38 @@ function selectedArray(
 
 function conditionalProjection(
   context: WireContext,
-  positive: TypeExpr,
-  alternative: TypeExpr,
+  consequent: TypeExpr,
+  fallback: TypeExpr,
   selection: ReturnType<typeof guardProjection>
 ) {
   const { graph, node, schema } = context;
 
-  function untyped(arm: TypeExpr, key: string) {
-    if (typeProjection(arm) === "unknown") {
-      return true;
-    }
-
+  function projectedArm(arm: TypeExpr, key: string) {
     if (isString(arm) || arm.kind !== "ref") {
-      return false;
+      return arm;
     }
 
     const target = constraintTarget(graph, graph.child(node, key));
 
     if (!isRecord(target.value)) {
-      return false;
+      return target.value === true ? "unknown" : arm;
     }
 
     const { minItems, maxItems, ...rest } = target.value;
 
-    return constantMatch(graph, { ...target, value: rest }) === true;
+    const value = Object.fromEntries(
+      Object.entries(rest).filter(([name]) => !scalarChecks.includes(name))
+    );
+
+    return constantMatch(graph, { ...target, value }) === true
+      ? untypedArrayBounds(bound(minItems, 0), bound(maxItems, Infinity))
+      : arm;
   }
 
-  const untypedThen = untyped(positive, "then");
-  const untypedElse = untyped(alternative, "else");
+  const positive = projectedArm(consequent, "then");
+  const alternative = projectedArm(fallback, "else");
+  const untypedThen = typeProjection(positive) === "unknown";
+  const untypedElse = typeProjection(alternative) === "unknown";
 
   // Field presence partitions objects only when the outcomes distinguish
   // their shapes. Non-objects satisfy an untyped required guard.
