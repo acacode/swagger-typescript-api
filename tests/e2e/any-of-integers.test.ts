@@ -508,6 +508,32 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     }
   });
 
+  it("shares int64 declared inside an array item's alternatives", async () => {
+    const nonzero = {
+      ...integer,
+      anyOf: [
+        { ...exact, minimum: 1 },
+        { ...exact, maximum: -1 },
+      ],
+    };
+
+    const { save } = await client(
+      {
+        allOf: [
+          { anyOf: [listOf(nonzero), listOf({ type: "string" })] },
+          { anyOf: [listOf(integer), listOf({ type: "boolean" })] },
+        ],
+      },
+      'const ids: api.SaveInput["body"] = [9007199254740993n, -1n];'
+    );
+
+    const ids = [9_007_199_254_740_993n, -1n];
+    await expect(save(ids)).resolves.toStrictEqual({
+      sent: "[9007199254740993,-1]",
+      data: ids,
+    });
+  });
+
   it("shares int64 across intersecting integer and string choices", async () => {
     const text = { type: "string" };
     const plain = { anyOf: [integer, text] };
