@@ -730,13 +730,14 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
     (part) => isContainer(part) && part.kind === "array"
   );
 
+  const groups = Map.groupBy(parts, implicitDictionary);
   const arrays: TypeExpr[] = [limit];
-  const objects: TypeExpr[] = [];
+  const objects = groups.get(true) ?? [];
   const scalars: TypeExpr[] = [];
   const untyped: Extract<TypeExpr, { kind: "untyped" }>[] = [];
   const variants: ArrayChoice[] = [];
 
-  for (const part of parts) {
+  for (const part of groups.get(false) ?? []) {
     if (isString(part)) {
       return members;
     }
@@ -798,7 +799,9 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
     ),
   ]);
 
-  return [union([array, object, intersect(scalars)])];
+  return groups.has(true)
+    ? [object]
+    : [union([array, object, intersect(scalars)])];
 }
 
 function projectContainers(original: TypeExpr[], lookup: Lookup): TypeExpr[] {
