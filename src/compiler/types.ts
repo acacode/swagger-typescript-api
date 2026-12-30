@@ -550,6 +550,54 @@ function dependencies(
   }
 }
 
+// Only ask for the submitted request when a required property could be
+// unknown. An alias may appear both as an array item and as a required field.
+export function hasRequiredUnknown(
+  root: TypeExpr,
+  lookup: (id: string) => TypeExpr | undefined
+) {
+  const requiredFields = new Set<TypeExpr>();
+  const otherValues = new Set<TypeExpr>();
+
+  function visit(type: TypeExpr, required: boolean): boolean {
+    if (isString(type)) {
+      return required && type === "unknown";
+    }
+
+    const seen = required ? requiredFields : otherValues;
+
+    if (seen.has(type)) {
+      return false;
+    }
+
+    seen.add(type);
+
+    if (type.kind === "ref") {
+      return visit(lookup(type.id) ?? "never", required);
+    }
+
+    if (type.kind === "mapped") {
+      return (
+        required &&
+        (type.projection === undefined || type.projection === "unknown")
+      );
+    }
+
+    if (type.kind === "object") {
+      return (
+        type.fields.some((field) => visit(field.type, field.required)) ||
+        (type.index !== undefined && visit(type.index, false))
+      );
+    }
+
+    return dependencies(type, "types").some((child) =>
+      visit(child, required && type.kind !== "array")
+    );
+  }
+
+  return visit(root, false);
+}
+
 export function references(
   expr: TypeExpr | Enumeration,
   traversal: Traversal = "all"

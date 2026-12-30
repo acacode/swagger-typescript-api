@@ -23,6 +23,7 @@ export const contractTypes = [
   ...caseTypes,
   "TextValue",
   "CheckedRequest",
+  "CheckedJsonRequest",
   "CheckedMediaRequest",
   "CheckedRangeRequest",
   "CheckedMembers",

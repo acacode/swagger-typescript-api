@@ -873,38 +873,69 @@ type PresentJsonValue =
   | (NonCallableObject & { toJSON?: never })
   | { toJSON(key: string): TextScalar | null | NonCallableObject };
 
+// A union can lose a field even when one of its alternatives is present.
+// Resolve omitted keys before the mapped type can contextually type toJSON.
+type OmittedJsonKeys<T> = T extends unknown
+  ? {
+      [K in keyof T]-?: [Extract<JsonField<T[K]>, OmittedJsonField>] extends [
+        never,
+      ]
+        ? never
+        : `${K & (string | number)}`;
+    }[keyof T]
+  : never;
+
+// Distribute over submitted alternatives so a missing optional parent in
+// one branch does not hide the supplied value in another.
+type JsonMember<S, K> = S extends unknown
+  ? K extends keyof S
+    ? S[K]
+    : K extends `${infer N extends number}`
+      ? S[N & keyof S]
+      : string extends K
+        ? S[keyof S & (string | number)]
+        : never
+  : never;
+
 // Preserve the index signature of open models. Intersecting a subset of
 // fields can make TypeScript check extra names against Object.prototype.
-type PresentJsonFields<T, Keys extends keyof T, Omitted> = {
-  [K in keyof T]: K extends Keys
+type PresentJsonFields<
+  T,
+  S,
+  Omitted = OmittedJsonKeys<DeclaredMembers<S>>,
+> = ObjectBase<T> & {
+  [K in keyof T]: K extends RequiredUnknown<T>
     ? `${K & (string | number)}` extends Omitted
       ? PresentJsonValue
       : T[K]
-    : T[K];
+    : CheckedJsonValue<T[K], JsonMember<S, K>>;
 };
 
-// Resolve omitted keys before the mapped type can contextually type toJSON.
-type OmittedJsonKeys<T> = Exclude<FieldNames<T>, FieldNames<JsonFields<T>>>;
-
-type CheckedJsonFields<T, S, K extends PropertyKey = RequiredUnknown<T>> = [
-  K,
-] extends [never]
+// Recurse only through supplied containers. Keep scalar types and omitted
+// branches unchanged, including optional links in recursive schemas.
+type CheckedJsonValue<T, S> = [Extract<T, object>] extends [never]
   ? T
-  : PresentJsonFields<T, K & keyof T, OmittedJsonKeys<DeclaredMembers<S>>>;
+  : [S] extends [never]
+    ? T
+    : JsonBody<T, S, "json", never>;
 
-type JsonAlternatives<T, Supplied, Mode, Keys> = T extends NonObject
+type JsonAlternatives<T, Supplied, Mode, Keys, Values> = T extends
+  | TextScalar
+  | Transport
   ? T
-  : T extends object
-    ? Mode extends ClosedJson
-      ? CheckedJsonFields<T, Supplied> &
-          object &
-          JsonMethods<T> &
-          ForbiddenFields<
-            | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
-            | Exclude<typeof Symbol.hasInstance, Keys>
-          >
-      : CheckedJsonFields<T, Supplied>
-    : T;
+  : T extends readonly unknown[]
+    ? { [K in keyof T]: CheckedJsonValue<T[K], JsonMember<Values, K>> }
+    : T extends object
+      ? Mode extends ClosedJson
+        ? PresentJsonFields<T, Values> &
+            object &
+            JsonMethods<T> &
+            ForbiddenFields<
+              | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
+              | Exclude<typeof Symbol.hasInstance, Keys>
+            >
+        : PresentJsonFields<T, Values>
+      : T;
 
 type RequiredJsonMethods<T> = T extends NonObject
   ? never
@@ -934,18 +965,27 @@ type MatchedBodies<Model, Unmatched> = Model extends unknown
     : never
   : never;
 
+// Closed requests infer their keys and the original request separately.
+// Only the field checks need the values from every original alternative.
 type JsonBody<
   T,
   Supplied,
   Mode,
   Keys,
-  Model = JsonAlternatives<T, Supplied, Mode, Keys>,
+  Original = unknown,
+  Model = JsonAlternatives<
+    T,
+    Supplied,
+    Mode,
+    Keys,
+    Supplied | FieldAt<Original, "body">
+  >,
 > = [RequiredJsonMethods<T>] extends [never]
   ? Model
   : MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>;
 
 type JsonChecks<Model, Mode> = Mode extends "json"
-  ? RequiredJsonMethods<Model> | RequiredUnknown<Model>
+  ? Extract<Model, object>
   : Extract<Mode, ClosedJson>;
 
 type CheckedBody<
@@ -954,16 +994,17 @@ type CheckedBody<
   Invalid,
   Mode,
   Keys,
+  Original,
   Native = Extract<Transport, Model>,
 > = [Native | JsonChecks<Model, Mode>] extends [never]
   ? Model
   : unknown extends Supplied
     ? Supplied & Model
     : [Native] extends [never]
-      ? JsonBody<Model, Supplied, Mode, Keys>
+      ? JsonBody<Model, Supplied, Mode, Keys, Original>
       : [Extract<Supplied, Invalid & Model>] extends [never]
         ? Mode extends "json" | ClosedJson
-          ? JsonBody<Model, Supplied, Mode, Keys>
+          ? JsonBody<Model, Supplied, Mode, Keys, Original>
           : Model
         : never;
 
@@ -1026,11 +1067,19 @@ export type CheckedRequest<
             ? never
             : null | readonly unknown[]),
         Mode,
-        JsonKeys<Keys, FieldAt<Original, "body">>
+        JsonKeys<Keys, FieldAt<Original, "body">>,
+        Original
       > &
         CheckedBodyKeys<Input[K], Supplied, Keys, Mode, Original>
     : Input[K];
 };
+
+// Inferring only the body of a stored request union can select the first
+// alternative. Capture the request before looking at its JSON fields.
+/** @public */
+export type CheckedJsonRequest<Input, Submitted> = unknown extends Submitted
+  ? Submitted & Input
+  : CheckedRequest<Input, FieldAt<Submitted, "body">>;
 
 // A dictionary on a different media type can widen the inferred keys
 // to string. Recover the keys of just this media type from the original.

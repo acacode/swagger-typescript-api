@@ -2,6 +2,7 @@ import * as ts from "typescript/ast";
 
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
 import { typeProjection } from "../compiler/names.ts";
+import { hasRequiredUnknown } from "../compiler/types.ts";
 import type { TypeExpr, TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import type { ValidationSite } from "../compiler/validators.ts";
@@ -1173,7 +1174,8 @@ function requestGuard(
   media: readonly RequestMedia<RuntimeRef>[],
   ranged: boolean,
   fields: FormArguments,
-  closed: Map<string, string[] | "closed">
+  closed: Map<string, string[] | "closed">,
+  checkPresence: boolean
 ): RequestGuard {
   const [single] = media;
   const inferKeys = closed.size > 0;
@@ -1188,6 +1190,8 @@ function requestGuard(
       );
     } else if (keys !== undefined) {
       args.push(JSON.stringify(keys));
+    } else if (checkPresence) {
+      return { name: "CheckedJsonRequest", args, inferKeys };
     }
 
     return { name: "CheckedRequest", args, inferKeys };
@@ -1301,6 +1305,22 @@ export function compileOperation(
         compiler.client ? descriptor.body?.media : undefined
       );
 
+      const checkPresence =
+        compiler.client &&
+        choices.some(({ kind, schema, type }) => {
+          if (kind !== "value" || !schema) {
+            return false;
+          }
+
+          const json =
+            bodyEncoding(type) === "json" || mediaSpecificity(type) < 2;
+
+          return (
+            json &&
+            hasRequiredUnknown(inputs.get(schema) ?? "never", schemas.inputType)
+          );
+        });
+
       return {
         method,
         ranged,
@@ -1308,8 +1328,14 @@ export function compileOperation(
           ? memberFields(op, schemas, inputs, ranged)
           : [],
         guard:
-          checked && descriptor.body
-            ? requestGuard(descriptor.body.media, ranged, fields, closed)
+          (checked || checkPresence) && descriptor.body
+            ? requestGuard(
+                descriptor.body.media,
+                ranged,
+                fields,
+                closed,
+                checkPresence
+              )
             : undefined,
         inferred,
         input: inputName,

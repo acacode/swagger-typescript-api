@@ -994,6 +994,74 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("checks required unknown JSON fields in unions, objects and arrays", async () => {
+    const box = {
+      type: "object",
+      properties: {
+        value: true,
+        note: true,
+        children: { type: "array", items: ref("Box") },
+      },
+      required: ["value"],
+    };
+
+    const nested = {
+      type: "object",
+      properties: {
+        box: ref("Box"),
+        byName: { type: "object", additionalProperties: ref("Box") },
+      },
+      required: ["box"],
+    };
+
+    const batch = { type: "array", items: ref("Box") };
+
+    const sent = await exercise(
+      doc({
+        openapi: "3.1.0",
+        components: { schemas: { Box: box, Batch: batch } },
+        paths: {
+          "/save": send("save", { [json]: { schema: box } }),
+          "/nested": send("nested", { [json]: { schema: nested } }),
+          "/closed": send("closed", {
+            [json]: { schema: { ...nested, additionalProperties: false } },
+          }),
+          "/batch": send("batch", { [json]: { schema: ref("Batch") } }),
+          "/optional": send("optional", { [json]: { schema: nested } }, false),
+        },
+      }),
+      `
+      declare const maybe: string | undefined;
+      declare const stored: {body:{box:{value:string}}} | {body:{box:{value:undefined}}};
+      const valid = {value:"ok"};
+      if(false) {
+        items.save({body:{/*TS2322*/value/*end*/:undefined}});
+        items.save({body:{/*TS2322*/value/*end*/:maybe}});
+        items.nested({body:{box:{/*TS2322*/value/*end*/:undefined}}});
+        items.batch({body:[{value:1},{/*TS2322*/value/*end*/:undefined}]});
+        items.batch({body:[{value:0,children:[{/*TS2322*/value/*end*/:maybe}]}]});
+        items.nested({body:{box:valid,byName:{a:{/*TS2322*/value/*end*/:Symbol()}}}});
+        items.nested(/*TS2345*/stored/*end*/);
+        items.optional(/*TS2345*/stored/*end*/);
+        items.optional();
+        items.closed(/*TS2345*/stored/*end*/);
+      }
+      await items.save({body:{value:"ok",note:undefined}});
+      await items.nested({body:{box:{value:null}}});
+      await items.batch({body:[{value:0,children:[valid]}]});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"value":"ok"}',
+      '{"box":{"value":null}}',
+      '[{"value":0,"children":[{"value":"ok"}]}]',
+    ]);
+  });
+
   it("preserves extra keys when only an ordinary JSON field is required", async () => {
     const media = { schema: { required: ["a"] } };
 
