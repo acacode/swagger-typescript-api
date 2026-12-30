@@ -1690,6 +1690,12 @@ function integerArrayBranches(
     (kind) => ({ kind, ...kindAnalysis(graph, kind) })
   );
 
+  let mixed = false;
+
+  let prefixed = layers
+    .values()
+    .some(({ schema }) => arrayPrefix(graph, schema).count > 0);
+
   function firstKind(parts: Iterable<Layer>): string | null | undefined {
     const first: NodeRef[] = [];
     let array = single || parentArray;
@@ -1703,6 +1709,7 @@ function integerArrayBranches(
 
       array ||= types.length > 0;
       const { at, count, tail } = arrayPositions(graph, node, schema);
+      prefixed ||= count > 0;
 
       if (count || tail) {
         first.push(at(0));
@@ -1717,6 +1724,17 @@ function integerArrayBranches(
       first.every((item) => evaluate(item) !== false)
     );
 
+    // Without a tuple prefix, string-only arms cannot constrain numeric items.
+    if (
+      possible.length > 1 &&
+      possible.some(({ kind }) => kind === "number") &&
+      possible.every(({ kind }) => kind !== "object" && kind !== "array")
+    ) {
+      mixed = true;
+
+      return "number";
+    }
+
     return possible.length === 1 ? possible[0]?.kind : undefined;
   }
 
@@ -1730,7 +1748,7 @@ function integerArrayBranches(
     Map.groupBy(group, (branch) => firstKind(conjuncts(graph, branch)))
   );
 
-  if (choices.some((choice) => choice.has(undefined))) {
+  if ((mixed && prefixed) || choices.some((choice) => choice.has(undefined))) {
     return [];
   }
 
