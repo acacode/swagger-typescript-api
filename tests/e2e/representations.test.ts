@@ -458,6 +458,87 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("checks a stored object's own keys across scalar, array and object alternatives", async () => {
+    const paths: Raw = {};
+    const calls: string[] = [];
+    const array = { items: number };
+
+    function check(
+      field: string,
+      presence: "required" | "optional",
+      property: true | Raw = true
+    ) {
+      const required = presence === "required";
+
+      const object = {
+        properties: { [field]: property },
+        additionalProperties: false,
+        ...(required && { required: [field] }),
+      };
+
+      for (const placement of [
+        { ...object, allOf: [array] },
+        { allOf: [{ ...object, ...array }] },
+        { allOf: [object, array] },
+      ]) {
+        for (const constraint of [{}, { minLength: 1 }]) {
+          const id = calls.length;
+          const name = `saveField${id}`;
+
+          const schema = {
+            type: ["object", "array", "string"],
+            ...constraint,
+            ...placement,
+          };
+
+          paths[`/${name}`] = send(name, { [json]: { schema } });
+          calls.push(`
+            interface Own${id} { ${field}: ${property === true ? "unknown" : "string"} }
+            declare const own${id}: Own${id};
+            items.${name}({body:own${id}});
+            items.${name}({/*TS2322*/body/*end*/:other});
+            items.${name}({${required ? "/*TS2322*/body/*end*/" : "body"}:{}});
+          `);
+        }
+      }
+    }
+
+    for (const field of [
+      "constructor",
+      "hasOwnProperty",
+      "isPrototypeOf",
+      "propertyIsEnumerable",
+      "toLocaleString",
+      "toString",
+      "valueOf",
+    ]) {
+      check(field, "required");
+    }
+
+    for (const field of [
+      "toExponential",
+      "toFixed",
+      "toLocaleString",
+      "toPrecision",
+      "toString",
+      "valueOf",
+    ]) {
+      check(field, "optional", text);
+      check(field, "optional");
+    }
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(document(paths), mode),
+      `
+      interface Other { other: number }
+      declare const items: api.Client["items"], other: Other;
+      ${calls.join("\n")}
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks the declared keys of stored JSON bodies against closed schemas", async () => {
     const closed = {
       schema: {
