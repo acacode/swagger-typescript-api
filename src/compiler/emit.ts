@@ -1001,7 +1001,12 @@ function intersectArrayLengths(
 }
 
 function nullableObject(type: TypeExpr): ObjectExpr | undefined {
-  if (isString(type) || type.kind !== "union" || type.members.length !== 2) {
+  if (
+    isString(type) ||
+    !("members" in type) ||
+    type.kind === "intersection" ||
+    type.members.length !== 2
+  ) {
     return undefined;
   }
 
@@ -1039,12 +1044,17 @@ function intersectionType(
   }
 
   const first = type.members.find(
-    (part) => !isString(part) && part.kind === "ref"
+    (part) => !isString(part) && (part.kind === "ref" || part.kind === "object")
   );
 
   if (first !== undefined) {
     const target = resolveReference(first, context.lookup);
-    const object = nullableObject(target);
+
+    const object =
+      !isString(target) && target.kind === "object"
+        ? target
+        : nullableObject(target);
+
     const guarded = object !== undefined && excludesArrays(object);
 
     if (
