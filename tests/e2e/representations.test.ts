@@ -993,17 +993,25 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
   });
 
   it("preserves extra keys when only an ordinary JSON field is required", async () => {
+    const media = { schema: { required: ["a"] } };
+
     const sent = await exercise(
       document({
-        "/save": send("save", { [json]: { schema: { required: ["a"] } } }),
+        "/save": send("save", { [json]: media }),
+        "/pick": send("pick", { [json]: media, [plain]: { schema: text } }),
+        "/range": send("range", { "application/*": media }),
       }),
       `
+      const contentType = "application/json";
       const dropped = {toString:1,a:undefined};
       if(false) {
         items.save({/*TS2322*/body/*end*/:dropped});
+        items.pick({contentType,/*TS2322*/body/*end*/:dropped});
+        items.range({contentType,/*TS2322*/body/*end*/:dropped});
       }
       await items.save({body:{toString:1,a:"x"}});
-      await items.save({body:{toString:1,a:"x",extra:undefined}});
+      await items.pick({contentType,body:{toString:1,a:"x",extra:undefined}});
+      await items.range({contentType,body:{toString:1,a:"x"}});
       await items.save({body:"x"});
     `,
       mode
@@ -1013,7 +1021,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
 
     await expect(sent[0]?.json()).resolves.toStrictEqual(expected);
     await expect(sent[1]?.json()).resolves.toStrictEqual(expected);
-    await expect(sent[2]?.json()).resolves.toBe("x");
+    await expect(sent[2]?.json()).resolves.toStrictEqual(expected);
+    await expect(sent[3]?.json()).resolves.toBe("x");
   });
 
   it("infers inline toJSON methods when selecting a closed body by content type", async () => {
