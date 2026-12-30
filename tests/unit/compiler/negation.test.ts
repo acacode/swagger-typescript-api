@@ -145,6 +145,80 @@ describe("Container negation", () => {
   );
 
   it.each(fetchModes)(
+    "retains item types when a negated bound sits beside a reference or in allOf (%s)",
+    async (mode) => {
+      const numbers = { type: "array", items: { type: "integer" } };
+      const not = { type: "array", maxItems: 1 };
+
+      const source = schemaDocument("3.1.2", {
+        MaybeList: { ...numbers, type: ["array", "string", "null"] },
+        Linked: { ...ref("MaybeList"), not },
+        Adjacent: { allOf: [numbers, { not }] },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const allowed: api.Linked[] = ["ok", null, [1, 2]];
+        const linked: api.Linked = [1, 2];
+        const adjacent: api.Adjacent = [1, 2];
+        linked.push(/*TS2345*/"x"/*end*/);
+        adjacent.push(/*TS2345*/"x"/*end*/);
+        type LinkedShort = Assert<[1] extends api.Linked ? false : true>;
+        type AdjacentShort = Assert<[1] extends api.Adjacent ? false : true>;
+        type LinkedItem = Assert<["x", 2] extends api.Linked ? false : true>;
+        type AdjacentItem = Assert<["x", 2] extends api.Adjacent ? false : true>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
+    "cuts out a length interval only when every array in it matches (%s)",
+    async (mode) => {
+      const numbers = { type: "array", items: { type: "integer" } };
+      const pair = { type: "array", minItems: 2, maxItems: 2 };
+
+      const source = schemaDocument("3.1.2", {
+        NoPair: { ...numbers, maxItems: 4, not: pair },
+        NotTwoOnes: { ...numbers, not: { ...pair, items: { const: 1 } } },
+        Large: { ...numbers, not: { type: "array", minItems: 1_000_000_000 } },
+      });
+
+      const result = await generateForMode(source, mode);
+
+      const issues = await consumerDiagnostics(
+        result,
+        `
+        const valid: api.NoPair[] = [[], [1], [1, 2, 3], [1, 2, 3, 4]];
+        type Pair = Assert<[1, 2] extends api.NoPair ? false : true>;
+        type Long = Assert<[1, 2, 3, 4, 5] extends api.NoPair ? false : true>;
+        const partial: api.NotTwoOnes = [1, 2];
+        type Large = Assert<Equal<api.Large, number[]>>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+      expect(result.diagnostics).toMatchObject([
+        {
+          code: "SCHEMA_APPROXIMATION",
+          source: { pointer: "/components/schemas/NotTwoOnes" },
+        },
+        {
+          code: "SCHEMA_APPROXIMATION",
+          source: { pointer: "/components/schemas/Large" },
+        },
+        {
+          code: "SCHEMA_APPROXIMATION",
+          source: { pointer: "/components/schemas/Large/not" },
+        },
+      ]);
+    }
+  );
+
+  it.each(fetchModes)(
     "excludes only whole container kinds from typed unions in %s clients",
     async (mode) => {
       const array = { type: "array" };
