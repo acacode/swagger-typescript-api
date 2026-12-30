@@ -101,12 +101,18 @@ interface Untyped {
   object: TypeExpr;
 }
 
-export function checkedArrayBounds(member: TypeExpr) {
-  return !isString(member) &&
-    member.kind === "checked" &&
-    member.constraint.kind === "array"
-    ? member.constraint
-    : undefined;
+export function checkedArrayBounds(member: TypeExpr): ArrayBounds | undefined {
+  if (isString(member) || member.kind !== "checked") {
+    return undefined;
+  }
+
+  if (member.constraint.kind === "array") {
+    return member.constraint;
+  }
+
+  return member.projection === undefined
+    ? undefined
+    : checkedArrayBounds(member.projection);
 }
 
 export const tupleLimit = 128;

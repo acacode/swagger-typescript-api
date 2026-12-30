@@ -364,47 +364,25 @@ function remainingArrayLengths(
   return limits;
 }
 
-function arrayLayers(part: TypeExpr): TypeExpr[] {
-  if (isString(part)) {
-    return [part];
-  }
-
-  if (part.kind === "intersection") {
-    return part.members.flatMap(arrayLayers);
-  }
-
-  return part.kind === "untyped" || part.kind === "checked" ? [] : [part];
-}
-
-function canMergeArrayBounds(part: TypeExpr) {
-  const terms = arrayLayers(part);
-  const [choice] = terms;
-
-  if (
-    terms.length !== 1 ||
-    choice === undefined ||
-    isString(choice) ||
-    choice.kind !== "union"
-  ) {
-    return terms.every((term) => !isString(term) && term.kind === "array");
-  }
-
-  return choice.members.every(
-    (arm) => isString(arm) || ["array", "object", "literal"].includes(arm.kind)
-  );
-}
-
 // Keep the original alternatives for validation. Dropping a branch from a
 // oneOf before checking it would change its exclusive match count.
 function projectNegation(
   graph: Graph,
   excluded: NodeRef,
   type: TypeExpr,
-  declarations: ReadonlyMap<string, PendingDeclaration>
+  declarations: ReadonlyMap<string, PendingDeclaration>,
+  arrays: ReturnType<typeof kindAnalysis>
 ) {
-  const kinds = new Map<string, boolean | null>();
+  const matches = arrays.evaluate(excluded);
+
+  const limits =
+    matches === null ? remainingArrayLengths(graph, excluded) : undefined;
+
+  const kinds = new Map<string, boolean | null>([
+    ["array", limits ? limits.length === 0 : matches],
+  ]);
+
   const predicate = predicates(graph);
-  let limits: TypeExpr[] | undefined;
   let exact = true;
 
   function declaredKind(part: Exclude<TypeExpr, string>) {
@@ -442,16 +420,7 @@ function projectNegation(
 
   function keepKind(part: TypeExpr, kind: string): TypeExpr {
     if (!kinds.has(kind)) {
-      const verdict = kindAnalysis(graph, kind).evaluate(excluded);
-      kinds.set(kind, verdict);
-
-      if (kind === "array" && verdict === null) {
-        limits = remainingArrayLengths(graph, excluded);
-      }
-    }
-
-    if (kind === "array" && limits) {
-      return limits.length ? part : "never";
+      kinds.set(kind, kindAnalysis(graph, kind).evaluate(excluded));
     }
 
     const verdict = kinds.get(kind);
@@ -510,25 +479,28 @@ function projectNegation(
   }
 
   function constrainArrays(part: TypeExpr): TypeExpr {
-    if (!limits || limits.length === 0 || isString(part)) {
+    if (!limits || limits.length === 0) {
       return part;
+    }
+
+    if (isString(part)) {
+      return part === "unknown" && limits.length === 1 ? union(limits) : part;
     }
 
     if (part.kind === "union") {
       return union(part.members.map(constrainArrays));
     }
 
-    if (part.kind === "intersection") {
-      if (!canMergeArrayBounds(part)) {
-        exact = false;
+    const target =
+      part.kind === "ref" ? declarations.get(part.id)?.node : undefined;
 
-        return part;
-      }
-    } else if (declaredKind(part) !== "array") {
-      return part;
-    }
+    const possible = target
+      ? arrays.evaluate(target) !== false
+      : ["array", "checked", "intersection", "untyped"].includes(part.kind);
 
-    return union(limits.map((limit) => intersect([part, limit])));
+    return possible
+      ? union(limits.map((limit) => intersect([part, limit])))
+      : part;
   }
 
   const projection = constrainArrays(keep(type));
@@ -845,6 +817,7 @@ function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
 
 export class TypeTranslator {
   readonly imports = new Map<string, TypeImport>();
+  private readonly arrays: ReturnType<typeof kindAnalysis>;
   private readonly copy = frozenCopy();
   private readonly override: ReturnType<typeof schemaMapper>;
   readonly multipart: ReturnType<typeof translateMultipart>;
@@ -860,6 +833,7 @@ export class TypeTranslator {
 
   constructor(model: ApiModel, options: Options, report: Report) {
     this.model = model;
+    this.arrays = kindAnalysis(model.graph, "array");
     this.multipart = translateMultipart(model);
     this.options = options;
     this.override = schemaMapper(options, this.copy, this.imports);
@@ -1252,7 +1226,7 @@ export class TypeTranslator {
 
     const { exact, projection } =
       context.wire === "json"
-        ? projectNegation(graph, negated, type, this.pending)
+        ? projectNegation(graph, negated, type, this.pending, this.arrays)
         : { exact: false, projection: type };
 
     if (!exact) {
