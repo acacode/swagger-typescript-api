@@ -1171,15 +1171,21 @@ function requestRule(media: RequestMedia<RuntimeRef>) {
 function requestGuard(
   media: readonly RequestMedia<RuntimeRef>[],
   ranged: boolean,
-  fields: FormArguments
+  fields: FormArguments,
+  closed: Map<string, string[] | "closed">
 ): RequestGuard {
   const [single] = media;
 
   if (!ranged && media.length === 1 && single) {
-    const mode = requestRule(single) === "open" ? "form" : "fields";
+    const args: string[] = [];
 
-    const args =
-      bodyEncoding(single.type) === "form" ? [JSON.stringify(mode)] : [];
+    if (bodyEncoding(single.type) === "form") {
+      args.push(
+        JSON.stringify(requestRule(single) === "open" ? "form" : "fields")
+      );
+    } else if (closed.has(single.type)) {
+      args.push(JSON.stringify(closed.get(single.type)));
+    }
 
     return { name: "CheckedRequest", args };
   }
@@ -1191,15 +1197,25 @@ function requestGuard(
         : []
     );
 
-    return {
-      name: "CheckedMediaRequest",
-      args: forms.length ? [forms.join(" | ")] : [],
-      fields,
-    };
+    const args = forms.length ? [forms.join(" | ")] : [];
+
+    if (closed.size) {
+      args[0] ??= "never";
+      args.push(JSON.stringify(Object.fromEntries(closed)));
+    }
+
+    return { name: "CheckedMediaRequest", args, fields };
   }
 
   const { choices, implicit } = orderedMedia(media);
-  const rules = choices.map((choice) => [choice.type, requestRule(choice)]);
+
+  const rules = choices.map((choice) => {
+    const rule = requestRule(choice);
+    const keys = closed.get(choice.type);
+
+    return [choice.type, keys === undefined ? rule : [rule, keys]];
+  });
+
   const args = [JSON.stringify(rules)];
 
   if (implicit.length) {
@@ -1223,7 +1239,20 @@ export function compileOperation(
 
   const ranged = choices.some(({ type }) => mediaSpecificity(type) < 2);
 
-  const checked = compiler.client && choices.some(compiler.inferBody);
+  const closed = new Map<string, string[] | "closed">();
+  let checked = false;
+
+  if (compiler.client) {
+    for (const choice of choices) {
+      const mode = compiler.inferBody(choice);
+      checked ||= mode !== null;
+
+      if (mode !== null && mode !== "open") {
+        closed.set(choice.type, mode);
+      }
+    }
+  }
+
   const inferred: string[] = [];
   const fields: FormArguments = new Map();
   const input = requestType(compiler, op, hint, ranged, inferred, fields);
@@ -1277,7 +1306,7 @@ export function compileOperation(
           : [],
         guard:
           checked && descriptor.body
-            ? requestGuard(descriptor.body.media, ranged, fields)
+            ? requestGuard(descriptor.body.media, ranged, fields, closed)
             : undefined,
         inferred,
         input: inputName,

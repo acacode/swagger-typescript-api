@@ -49,7 +49,7 @@ export interface SchemaCollector {
   readonly client: boolean;
   readonly forms: Forms;
   parameterObject: ReturnType<typeof parameterObjects>;
-  inferBody: (media: Media) => boolean;
+  inferBody: (media: Media) => ReturnType<SchemaCollector["parameterObject"]>;
   usesText: (media: Media, direction: Direction) => boolean;
   checkText: (site: Media | Parameter, omitNull?: boolean) => void;
   type: (
@@ -148,7 +148,7 @@ export function collectSchemas<T>(
   }
 
   const matches = new Map<string, boolean | null>();
-  const objects = kindAnalysis(graph, "object");
+  const parameterObject = parameterObjects(graph);
 
   function needsValidator(
     expr: TypeExpr,
@@ -175,25 +175,28 @@ export function collectSchemas<T>(
 
   function inferBody(media: Media) {
     if (media.kind !== "value" && media.kind !== "urlEncodedRequest") {
-      return false;
+      return null;
     }
 
     const encoding = bodyEncoding(media.type);
 
-    const checked =
-      encoding === "form" ||
-      encoding === "json" ||
-      mediaSpecificity(media.type) < 2;
+    if (
+      encoding !== "form" &&
+      encoding !== "json" &&
+      mediaSpecificity(media.type) === 2
+    ) {
+      return null;
+    }
 
-    return (
-      checked && (!media.schema || objects.evaluate(media.schema) !== false)
-    );
+    const mode = media.schema ? parameterObject(media.schema) : "open";
+
+    return mode !== null && encoding === "form" ? "open" : mode;
   }
 
   const operations = collect({
     client: options.client,
     forms,
-    parameterObject: parameterObjects(graph),
+    parameterObject,
     inferBody,
     usesText,
     checkText: (site, omitNull) => {

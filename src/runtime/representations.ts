@@ -97,10 +97,11 @@ type NonEmptyItems<T extends readonly unknown[]> = T extends readonly []
       : [T[number], ...T[number][]];
 
 // Match Object.entries and the omission of undefined fields during expansion.
-type DefinedFields<T> = {
-  [
-    K in keyof T as T[K] extends undefined ? never : K & (string | number)
-  ]: Pick<T, K>;
+type DefinedFields<T, Omitted = undefined> = {
+  [K in keyof T as T[K] extends Omitted ? never : K & (string | number)]: Pick<
+    T,
+    K
+  >;
 };
 
 // A generic caller can supply a known key even when its value type is still
@@ -753,17 +754,102 @@ type InvalidBody<Input> =
 
 type Transport = Blob | File | FormData | URLSearchParams;
 
-// Infer the supplied value only when a native transport fits the model.
-// An unconditional intersection would suppress excess-property checks.
-type CheckedBody<Model, Supplied, Invalid> = [
-  Extract<Transport, Model>,
-] extends [never]
+// JSON omits properties whose values can only be undefined, symbols or functions.
+type OmittedValue = undefined | symbol | ((...args: never[]) => void);
+
+// Structural assignment can read Object.prototype even when a required
+// JSON field is missing. Only count keys declared by the submitted type.
+type Prototype = typeof Object.prototype;
+
+type RequiredMethods<
+  T,
+  K extends keyof Prototype & keyof T = keyof Prototype & keyof T,
+> = {
+  [P in K]-?: Partial<Pick<T, P>> extends Pick<T, P>
+    ? never
+    : Prototype[P] extends T[P]
+      ? P
+      : never;
+}[K];
+
+type ClosedJson = string[] | "closed";
+
+type NonObject = TextScalar | readonly unknown[];
+
+// A sibling in allOf can expose optional names or an index signature that
+// is absent from the closed conjunct. Keep those optional model fields
+// when forwarding the generated input, but reject definite extras.
+type SubmittedFields<T, Model> = {
+  [
+    K in keyof T as Required<T>[K] extends never
+      ? never
+      : K extends keyof Model
+        ? Partial<Pick<T, K>> extends Pick<T, K>
+          ? never
+          : `${K & (string | number)}`
+        : `${K & (string | number)}`
+  ]: T[K];
+};
+
+type OtherKeys<S, Model, Names = FieldNames<Model>> = S extends NonObject
+  ? never
+  : S extends object
+    ? Exclude<keyof SubmittedFields<S, Model>, Names>
+    : never;
+
+type AllowedNames<T, Mode> = Mode extends string[]
+  ? Mode[number] & FieldNames<T>
+  : FieldNames<DeclaredMembers<T>>;
+
+type MissingMethods<
+  T,
+  S,
+  Mode,
+  Required = RequiredMethods<DeclaredMembers<T>>,
+> = [Required] extends [never]
+  ? never
+  : S extends NonObject
+    ? never
+    : S extends object
+      ? [Mode extends ClosedJson ? OtherKeys<S, T> : never] extends [never]
+        ? Exclude<Required, keyof DefinedFields<S, OmittedValue>>
+        : never
+      : never;
+
+type ForbiddenFields<Names extends PropertyKey> = {
+  [K in Names]?: K extends keyof Prototype ? Prototype[K] : never;
+};
+
+type JsonBody<T, S, Mode> = T extends NonObject
+  ? T
+  : T extends object
+    ? [MissingMethods<T, S, Mode>] extends [never]
+      ? Mode extends ClosedJson
+        ? T &
+            object & { [Symbol.iterator]?: never } & ForbiddenFields<
+              OtherKeys<S, T, AllowedNames<T, Mode>>
+            >
+        : T
+      : never
+    : T;
+
+type CheckedBody<
+  Model,
+  Supplied,
+  Invalid,
+  Mode,
+  Native = Extract<Transport, Model>,
+> = [Native | Extract<Mode, ClosedJson>] extends [never]
   ? Model
   : unknown extends Supplied
     ? Supplied & Model
-    : [Extract<Supplied, Invalid & Model>] extends [never]
-      ? Model
-      : never;
+    : [Native] extends [never]
+      ? JsonBody<Model, Supplied, Mode>
+      : [Extract<Supplied, Invalid & Model>] extends [never]
+        ? Mode extends "json" | ClosedJson
+          ? JsonBody<Model, Supplied, Mode>
+          : Model
+        : never;
 
 /** @public */
 export type CheckedRequest<Input, Supplied, Mode = "json"> = {
@@ -774,18 +860,32 @@ export type CheckedRequest<Input, Supplied, Mode = "json"> = {
         | InvalidBody<Input>
         | (Mode extends "range" ? never : Blob)
         | (Mode extends "form" | "range" ? never : URLSearchParams)
-        | (Mode extends "json" ? never : null | readonly unknown[])
+        | (Mode extends "json" | ClosedJson
+            ? never
+            : null | readonly unknown[]),
+        Mode
       >
     : Input[K];
 };
 
-type SelectedRequest<Input, Supplied, Name extends string, Rule> =
+type SelectedRequest<
+  Input,
+  Supplied,
+  Name extends string,
+  Selection,
+  Rule = Selection extends [infer Kind, unknown] ? Kind : Selection,
+  Mode = Selection extends [unknown, infer Keys] ? Keys : "json",
+> =
   MediaEssence<Name> extends JsonMedia
     ? Rule extends "range"
       ? Input & {
-          body: Exclude<Supplied, InvalidBody<Input> | URLSearchParams>;
+          body: Exclude<Supplied, InvalidBody<Input> | URLSearchParams> &
+            (
+              | Blob
+              | JsonBody<FieldAt<Input, "body">, Exclude<Supplied, Blob>, Mode>
+            );
         }
-      : CheckedRequest<Input, Supplied>
+      : CheckedRequest<Input, Supplied, Mode>
     : MediaEssence<Name> extends "application/x-www-form-urlencoded"
       ? Rule extends "range"
         ? CheckedRequest<Input, Supplied, "range">
@@ -832,19 +932,29 @@ export type SubmittedField<
       : never
     : never;
 
+// Infer the fields of a forwarded generic request before selecting its media.
+type SubmittedRequest<T, Closed> = [Closed] extends [never]
+  ? T
+  : { [K in keyof T]: T[K] };
+
 /** @public */
 export type CheckedMediaRequest<
   Input,
   Supplied,
   OpenForms = never,
+  Closed = unknown,
 > = unknown extends Supplied
-  ? Supplied & Input
+  ? SubmittedRequest<Supplied, keyof Closed> & Input
   : Input extends { contentType: infer Name extends string }
     ? SelectedRequest<
         Input,
         SubmittedBody<Supplied, Name>,
         Name,
-        Name extends OpenForms ? "open" : "checked"
+        Name extends OpenForms
+          ? "open"
+          : Name extends keyof Closed
+            ? ["checked", Closed[Name]]
+            : "checked"
       >
     : Input;
 
@@ -855,7 +965,11 @@ export type CheckedRangeRequest<
   Rules extends MediaChoice[],
   Implicit extends number[] = [],
 > = unknown extends Supplied
-  ? Supplied & Input
+  ? SubmittedRequest<
+      Supplied,
+      Extract<Rules[number][1], [string, ClosedJson]>
+    > &
+      Input
   : Input extends { contentType: infer Name extends string }
     ? SelectedRequest<
         Input,
