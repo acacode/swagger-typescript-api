@@ -43,6 +43,8 @@ describe("Disjunctions in typed containers", () => {
       const bounded = { type: "array", not: { type: "array", maxItems: 1 } };
       const numbers = { type: "array", items: integer };
       const choice = { anyOf: [numbers, list] };
+      const flags = { type: "array", items: { type: "boolean" } };
+      const other = { anyOf: [numbers, flags] };
 
       const conditional = {
         ...numbers,
@@ -56,13 +58,11 @@ describe("Disjunctions in typed containers", () => {
         Repeated: { ...bounded, allOf: [choice, choice] },
         Guarded: { allOf: [conditional, conditional] },
         Open: { ...bounded, anyOf: [{ items: integer }, { items: true }] },
-        Distinct: {
-          ...bounded,
-          allOf: [
-            choice,
-            { anyOf: [numbers, { type: "array", items: { type: "boolean" } }] },
-          ],
-        },
+        Distinct: { ...bounded, allOf: [choice, other] },
+        Left: choice,
+        Right: other,
+        Named: { ...bounded, allOf: [ref("Left"), ref("Right")] },
+        Minimum: { type: "array", minItems: 2, allOf: [other, choice] },
       });
 
       const issues = await consumerDiagnostics(
@@ -84,6 +84,16 @@ describe("Disjunctions in typed containers", () => {
         type Guarded = Assert<Equal<api.Guarded[number], number>>;
         const open: api.Open = [1, true], shared: api.Distinct = [1, 2];
         type Excluded = Assert<["a", "b"] extends api.Distinct ? false : true>;
+        const named: api.Named = [1, 2], minimum: api.Minimum = [1, 2];
+        shared.push(3);
+        named.at(0) satisfies number | undefined;
+        minimum[1] = 3;
+        shared.push(/*TS2345*/"bad"/*end*/);
+        shared.unshift(/*TS2345*/false/*end*/);
+        named.splice(0, 1, /*TS2345*/"bad"/*end*/);
+        /*TS2322*/named[1]/*end*/ = "bad";
+        /*TS2322*/minimum[1]/*end*/ = false;
+        type TooShort = Assert<[1] extends api.Named | api.Minimum ? false : true>;
       `
       );
 
