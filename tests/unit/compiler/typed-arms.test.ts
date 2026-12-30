@@ -410,7 +410,12 @@ describe("Disjunctions in typed containers", () => {
       const source = schemaDocument("3.1.2", {
         Words: words,
         Flag: { type: "boolean" },
+        Positive: positive,
+        Check: ref("Positive"),
+        Exact: { ...integer, ...positive, format: "int64" },
         NumberOrList: guarded,
+        Named: { ...guarded, ...select("then", ref("Check")) },
+        NamedExact: { ...guarded, ...select("then", ref("Exact")) },
         FlagOrList: { ...guarded, if: ref("Flag"), else: ref("Words") },
         RowOrList: {
           if: { not: { type: "object" } },
@@ -433,6 +438,11 @@ describe("Disjunctions in typed containers", () => {
         const rows: api.RowOrList[] = [{id: 1}, ["a"]];
         const optional: api.Optional[] = [false, {}, 1, null, "a", ["a"]];
         const precise: api.Precise = 9007199254740993n;
+        const named: api.Named = ["a", "b"], exact: api.NamedExact = 9007199254740993n;
+        named.push(/*TS2345*/false/*end*/);
+        type ShortAlias = Assert<["a"] extends api.Named ? false : true>;
+        type ObjectAlias = Assert<{} extends api.Named ? false : true>;
+        type NumberAlias = Assert<number extends api.NamedExact ? false : true>;
         type NoObject = Assert<{} extends api.NumberOrList | api.FlagOrList ? false : true>;
         type NoFlag = Assert<false extends api.NumberOrList | api.RowOrList ? false : true>;
         type NoNumber = Assert<number extends api.FlagOrList | api.RowOrList | api.Precise ? false : true>;
