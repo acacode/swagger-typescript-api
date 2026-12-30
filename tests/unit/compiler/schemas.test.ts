@@ -57,6 +57,33 @@ const branch = (key: string) => ({
 });
 
 describe("Schema types", () => {
+  it("keeps non-nullable interfaces under nullable object constraints", async () => {
+    const result = await contracts({
+      User: {
+        type: "object",
+        properties: { id: { type: "integer" } },
+        required: ["id"],
+      },
+      Direct: { allOf: [{ type: ["object", "null"] }, ref("User")] },
+      Choice: {
+        anyOf: [{ type: "null" }, { type: "object" }],
+        allOf: [ref("User")],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      interface User { id: number }
+      declare const user: User;
+      const direct: api.Direct = user, choice: api.Choice = user;
+      type Present = Assert<null extends api.Direct | api.Choice ? false : true>;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it.each(fetchModes)(
     "keeps named nullable objects under implicit object constraints (%s)",
     async (mode) => {
