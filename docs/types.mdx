@@ -81,6 +81,8 @@ When several alternatives match, use consistent integer formats where possible. 
 
 Within an `anyOf`, a matching numeric `const` or `enum` member takes precedence over a broader alternative. For example, if the generated type is `bigint | 2`, the client decodes the JSON number `2` as `2` and `3` as `3n`. Enable [Zod validation](/cli#validate-a-model) to check the whole response against the schema.
 
+Suppose an outer `anyOf` accepts either an `int64` or a nested `anyOf`. If the nested group has branches `const: 2` and `type: integer`, both accept `2`. The client can use the outer `int64` and returns `2n`. Add `minimum: 3` to the inner integer branch and only the literal matches in that group, so the client returns `2`.
+
 When several `anyOf` groups apply, both clients choose integer types that satisfy the groups together. Suppose one group requires exactly one of `id` and `count` to use `int64` and the other to use `int32`. A second group requires an `int64` ID and allows either format for the count. The only compatible result for `{"id":42,"count":2}` is `{ id: 42n, count: 2 }`.
 
 When decoding JSON, the client first tries to keep every integer outside the safe range in an available `bigint` field. If the schema requires a `number`, the client checks whether it can represent the integer exactly. This check applies to plain decimal integers, including values in additional properties. Fractional and exponent forms still use floating-point semantics for `number` fields.
