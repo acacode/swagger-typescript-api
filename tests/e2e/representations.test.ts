@@ -614,6 +614,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       declare const mixed: Label | typeof both;
       declare const valid: {body: Label} | {body: string} | {body: number[]} | {body: null};
       declare const stored: {body: Label} | {body: typeof both};
+      declare const indexed: {body: Label} | {body: Label & {0: number}};
       declare const possible: typeof own | Other;
       declare const strict: api.StrictInput, pick: api.PickInput;
       items.save({/*TS2322*/body/*end*/:other});
@@ -622,6 +623,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.save({/*TS2322*/body/*end*/:maybeOther});
       items.save({/*TS2322*/body/*end*/:either});
       items.save(/*TS2345*/stored/*end*/);
+      items.save(/*TS2345*/indexed/*end*/);
       items.save({/*TS2322*/body/*end*/:true});
       items.id({/*TS2375*/body/*end*/:explicit});
       items.strict({/*TS2322*/body/*end*/:both});
