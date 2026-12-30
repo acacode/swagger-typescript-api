@@ -117,9 +117,14 @@ function methodSignature(method: Method) {
     parameters.push("Submitted = unknown");
     const values = [request, "Submitted", ...guard.args];
 
-    if (guard.inferKeys === true) {
+    if (guard.inferKeys) {
       parameters.push("Keys extends PropertyKey = never");
       values.push("Keys");
+
+      if (ranged) {
+        parameters.push("Original = unknown");
+        values.push("Original");
+      }
     }
 
     request = `runtime.${guard.name}<${values.join(", ")}>`;

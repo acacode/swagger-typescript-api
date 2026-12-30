@@ -1153,7 +1153,7 @@ const alias = (
 export interface RequestGuard {
   name: string;
   args: string[];
-  inferKeys?: boolean;
+  inferKeys: boolean;
   fields?: FormArguments;
 }
 
@@ -1176,6 +1176,7 @@ function requestGuard(
   closed: Map<string, string[] | "closed">
 ): RequestGuard {
   const [single] = media;
+  const inferKeys = closed.values().some(Array.isArray);
 
   if (!ranged && media.length === 1 && single) {
     const args: string[] = [];
@@ -1189,7 +1190,7 @@ function requestGuard(
       args.push(JSON.stringify(keys));
     }
 
-    return { name: "CheckedRequest", args, inferKeys: Array.isArray(keys) };
+    return { name: "CheckedRequest", args, inferKeys };
   }
 
   if (!ranged) {
@@ -1206,7 +1207,7 @@ function requestGuard(
       args.push(JSON.stringify(Object.fromEntries(closed)));
     }
 
-    return { name: "CheckedMediaRequest", args, fields };
+    return { name: "CheckedMediaRequest", args, fields, inferKeys };
   }
 
   const { choices, implicit } = orderedMedia(media);
@@ -1220,7 +1221,7 @@ function requestGuard(
 
   const args = [JSON.stringify(rules)];
 
-  if (implicit.length) {
+  if (implicit.length || inferKeys) {
     args.push(JSON.stringify(implicit));
   }
 
@@ -1228,7 +1229,7 @@ function requestGuard(
     field.matches = formMatches(choices, field.type);
   }
 
-  return { name: "CheckedRangeRequest", args, fields };
+  return { name: "CheckedRangeRequest", args, fields, inferKeys };
 }
 
 export function compileOperation(

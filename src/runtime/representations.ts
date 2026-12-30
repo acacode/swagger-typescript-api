@@ -920,19 +920,33 @@ type SelectedRequest<
   Supplied,
   Name extends string,
   Selection,
+  Inferred extends PropertyKey,
+  Original = never,
   Rule = Selection extends [infer Kind, unknown] ? Kind : Selection,
-  Mode = Selection extends [unknown, infer Keys] ? Keys : "json",
+  Mode = Selection extends [unknown, infer Bound] ? Bound : "json",
+  Keys extends PropertyKey = Mode extends string[]
+    ? keyof string extends Inferred
+      ? Inferred & string
+      : Inferred
+    : never,
+  Body = FieldAt<Input, "body">,
+  // A mapped request can infer only the implicit Blob arm of a range.
+  // Retain the other submitted bodies when filtering invalid values.
+  Values = Mode extends string[]
+    ? Original | ([Supplied] extends [never] ? Body : Supplied)
+    : Supplied,
 > =
   MediaEssence<Name> extends JsonMedia
     ? Rule extends "range"
       ? Input & {
-          body: Exclude<Supplied, InvalidBody<Input> | URLSearchParams> &
+          body: Exclude<Values, InvalidBody<Input> | URLSearchParams> &
             (
               | Blob
-              | JsonBody<FieldAt<Input, "body">, Exclude<Supplied, Blob>, Mode>
+              | (JsonBody<Body, Exclude<Supplied, Blob>, Mode> &
+                  CheckedBodyKeys<Body, Supplied, Keys>)
             );
         }
-      : CheckedRequest<Input, Supplied, Mode>
+      : CheckedRequest<Input, Supplied, Mode, Keys>
     : MediaEssence<Name> extends "application/x-www-form-urlencoded"
       ? Rule extends "range"
         ? CheckedRequest<Input, Supplied, "range">
@@ -979,9 +993,11 @@ export type SubmittedField<
       : never
     : never;
 
-type InferRequestFields<T, Closed> = [Closed] extends [never]
+type InferRequestFields<T, Closed, Keys extends PropertyKey, Bodies> = [
+  Closed,
+] extends [never]
   ? T
-  : { [K in keyof T]: T[K] };
+  : { [K in keyof T]: T[K] } & { body?: CheckedBodyKeys<Bodies, Bodies, Keys> };
 
 /** @public */
 export type CheckedMediaRequest<
@@ -989,8 +1005,10 @@ export type CheckedMediaRequest<
   Supplied,
   OpenForms = never,
   Closed = unknown,
+  Keys extends PropertyKey = never,
 > = unknown extends Supplied
-  ? InferRequestFields<Supplied, keyof Closed> & Input
+  ? InferRequestFields<Supplied, keyof Closed, Keys, FieldAt<Input, "body">> &
+      Input
   : Input extends { contentType: infer Name extends string }
     ? SelectedRequest<
         Input,
@@ -1000,7 +1018,8 @@ export type CheckedMediaRequest<
           ? "open"
           : Name extends keyof Closed
             ? ["checked", Closed[Name]]
-            : "checked"
+            : "checked",
+        Keys
       >
     : Input;
 
@@ -1010,18 +1029,25 @@ export type CheckedRangeRequest<
   Supplied,
   Rules extends MediaChoice[],
   Implicit extends number[] = [],
+  Keys extends PropertyKey = never,
+  Original = unknown,
 > = unknown extends Supplied
   ? InferRequestFields<
       Supplied,
-      Extract<Rules[number][1], [string, ClosedJson]>
+      Extract<Rules[number][1], [string, ClosedJson]>,
+      Keys,
+      FieldAt<Input, "body"> | string | unknown[]
     > &
+      Original &
       Input
   : Input extends { contentType: infer Name extends string }
     ? SelectedRequest<
         Input,
         SubmittedBody<Supplied, Name>,
         Name,
-        RequestContent<Name, Rules, Implicit>["body"]
+        RequestContent<Name, Rules, Implicit>["body"],
+        Keys,
+        SubmittedBody<Original, Name>
       >
     : Input;
 
