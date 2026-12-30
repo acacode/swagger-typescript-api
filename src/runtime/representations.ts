@@ -967,6 +967,13 @@ type IsRecursiveArray<T> = T extends readonly (infer Item)[]
     : false
   : false;
 
+// Arrays and tuples have all three members. An object can still declare
+// a length or an iterator without serializing as an array.
+type NonArrayObject =
+  | { [Symbol.unscopables]?: never }
+  | { [Symbol.iterator]?: never }
+  | { length?: never };
+
 type NestedJson<T, S, All = T> = [S] extends [never]
   ? T
   : T extends readonly unknown[]
@@ -974,7 +981,10 @@ type NestedJson<T, S, All = T> = [S] extends [never]
       ? T
       : NestedJsonFields<T, S>
     : T extends object
-      ? NestedJsonObject<T, RemainingJson<T, All, S>>
+      ? NestedJsonObject<T, RemainingJson<T, All, S>> &
+          ([Extract<S, readonly unknown[]>] extends [never]
+            ? unknown
+            : NonArrayObject)
       : T;
 
 type OmittedJsonKey<K, Value> = Value extends OmittedJsonField
@@ -996,7 +1006,7 @@ type PresentJsonModel<T> = T extends object
         [K in keyof T]: K extends RequiredJsonKeys<T>
           ? PresentJsonValue
           : PresentJsonModel<T[K]>;
-      }
+      } & (T extends readonly unknown[] ? unknown : NonArrayObject)
   : T;
 
 type CheckedNestedJson<
@@ -1017,7 +1027,7 @@ type CheckedJsonFields<
   S = [All] extends [T] ? Values : MatchingJson<T, Values>,
   // An array's methods say nothing about the object's own JSON fields.
   Source = T extends readonly unknown[]
-    ? S
+    ? Extract<S, readonly unknown[]>
     : [Arrays] extends [never]
       ? S
       : Exclude<S, readonly unknown[]>,
@@ -1116,11 +1126,12 @@ type JsonObjectBody = NonCallableObject &
     | { append?: never; arrayBuffer?: never; [Symbol.iterator]?: never }
     | { getAll?: never; slice?: never }
     | { get?: never; stream?: never; reduce?: never }
+    | { length?: never; has?: never; text?: never }
   );
 
 // Adding required fields to a transport, function or array doesn't make
 // it a JSON object. Check the original union before inference can narrow it.
-type JsonObjectCheck<T, S, Checked> = [RequiredJsonKeys<T>] extends [never]
+type JsonObjectCheck<Required, S, Checked> = [Required] extends [never]
   ? unknown
   : | JsonObjectBody
     | Extract<Checked, NonObject | null | undefined>
@@ -1159,7 +1170,9 @@ type JsonBody<
   Values = JsonValues<T, Supplied, Original>,
   Model = JsonAlternatives<T, Supplied, Mode, Keys, Values>,
 > = JsonObjectCheck<
-  T,
+  Mode extends { nested: unknown }
+    ? Exclude<T, NonObject | null | undefined>
+    : RequiredJsonKeys<T>,
   Supplied | JsonChild<Original, "body">,
   Mode extends { nested: unknown } ? Model : T
 > &
@@ -1295,6 +1308,9 @@ type RangeJsonBody<
 > = (
   | Exclude<Values, InvalidBody<Input> | URLSearchParams>
   | RangeJsonArray<Body, Mode>
+  | (Mode extends { nested: "json" }
+      ? Exclude<Body, NonObject | null | undefined>
+      : never)
 ) &
   ([JsonChecks<Body, Mode>] extends [never]
     ? Body
