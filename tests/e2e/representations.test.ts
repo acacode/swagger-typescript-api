@@ -619,6 +619,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       declare const valid: {body: Label} | {body: string} | {body: number[]} | {body: null};
       declare const stored: {body: Label} | {body: typeof both};
       declare const indexed: {body: Label} | {body: Label & {0: number}};
+      declare const dictionary: {body: Label} | {body: Label & Record<number, string>};
       declare const withIndex: typeof indexed | {body: number[]};
       declare const withLength: {body: Label} | {body: number[]} | {body: Label & {length: number}};
       declare const possible: typeof own | Other;
@@ -630,6 +631,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.save({/*TS2322*/body/*end*/:either});
       items.save(/*TS2345*/stored/*end*/);
       items.save(/*TS2345*/indexed/*end*/);
+      items.save(/*TS2345*/dictionary/*end*/);
       items.save(/*TS2345*/withIndex/*end*/);
       items.save(/*TS2345*/withLength/*end*/);
       items.save({/*TS2322*/body/*end*/:true});
