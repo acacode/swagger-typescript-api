@@ -1669,29 +1669,42 @@ function integerArrayBranches(
     return [];
   }
 
-  const array = layers
+  const parentArray = layers
     .values()
-    .some(({ schema }) => schema["type"] === "array");
+    .some(({ schema }) => typesOf(schema).includes("array"));
+
+  const kinds = ["number", "string", "boolean", "object", "array", "null"].map(
+    (kind) => ({ kind, ...kindAnalysis(graph, kind) })
+  );
 
   function firstKind(branch: NodeRef): string | undefined {
-    const node = constraintTarget(graph, branch);
-    const schema = fields(node);
+    const first: NodeRef[] = [];
+    let array = parentArray;
 
-    if (
-      schema["type"] !== "array" &&
-      !(array && schema["type"] === undefined)
-    ) {
+    for (const { node, schema } of conjuncts(graph, branch)) {
+      const types = typesOf(schema);
+
+      if (types.length && !types.includes("array")) {
+        return undefined;
+      }
+
+      array ||= types.length > 0;
+      const { at, count, tail } = arrayPositions(graph, node, schema);
+
+      if (count || tail) {
+        first.push(at(0));
+      }
+    }
+
+    if (!array || !first.length) {
       return undefined;
     }
 
-    const first = arrayPositions(graph, node, schema).at(0);
-    const kind = fields(constraintTarget(graph, first))["type"];
+    const possible = kinds.filter(({ evaluate }) =>
+      first.every((item) => evaluate(item) !== false)
+    );
 
-    if (!isString(kind)) {
-      return undefined;
-    }
-
-    return kind === "integer" ? "number" : kind;
+    return possible.length === 1 ? possible[0]?.kind : undefined;
   }
 
   const choices = groups.map((group) => Map.groupBy(group, firstKind));
