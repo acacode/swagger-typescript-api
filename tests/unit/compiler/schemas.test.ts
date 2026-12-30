@@ -57,6 +57,46 @@ const branch = (key: string) => ({
 });
 
 describe("Schema types", () => {
+  it.each(fetchModes)(
+    "keeps named nullable objects under implicit object constraints (%s)",
+    async (mode) => {
+      const nullable = { type: "object", nullable: true };
+      const owner = { ...nullable, allOf: [ref("User")] };
+
+      const source = schemaDocument("3.0.4", {
+        User: {
+          ...nullable,
+          properties: { id: { type: "integer" } },
+          required: ["id"],
+        },
+        Repository: {
+          type: "object",
+          properties: { owner },
+          required: ["owner"],
+        },
+        Dictionary: { ...owner, additionalProperties: true },
+      });
+
+      const result = await generateForMode(source, mode);
+
+      await compileConsumer(
+        result,
+        `
+        interface User { id: number }
+        declare const user: User;
+        type Owner = api.Repository["owner"];
+        const owners: Owner[] = [user, null];
+        type Missing = Assert<{} extends Owner ? false : true>;
+        type List = Assert<number[] extends Owner ? false : true>;
+        type Index = Assert<User extends api.Dictionary ? false : true>;
+        const data: api.Dictionary[] = [{ id: 1 }, null];
+        `
+      );
+
+      expect(contents(result, "contracts.ts")).toContain("owner: User;");
+    }
+  );
+
   it("keeps conditional names separate from evaluated properties and unconditional types", async () => {
     const flag = { type: "boolean" };
     const known = { type: "integer" };
