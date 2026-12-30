@@ -632,16 +632,20 @@ function projectedGuard(type: TypeExpr) {
   return objectGuard(type) ?? "excludeIterables";
 }
 
-function implicitDictionary(choice: TypeExpr) {
-  if (isString(choice) || choice.kind !== "object") {
-    return false;
-  }
-
+function implicitIndex(choice: ObjectExpr) {
   return (
     choice.index === "unknown" &&
-    !choice.fields.length &&
     choice.additional === undefined &&
     choice.patterns === undefined
+  );
+}
+
+function implicitDictionary(choice: TypeExpr) {
+  return (
+    isContainer(choice) &&
+    choice.kind === "object" &&
+    !choice.fields.length &&
+    implicitIndex(choice)
   );
 }
 
@@ -858,8 +862,98 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
     : [union([array, object, intersect(scalars)])];
 }
 
+function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
+  function objectPart(type: TypeExpr) {
+    const part =
+      !isString(type) && type.kind === "untyped"
+        ? resolveReference(type.object, lookup)
+        : type;
+
+    return isContainer(part) && part.kind === "object" ? part : undefined;
+  }
+
+  const closed = intersectionMembers(members, lookup)
+    .map((part) => {
+      if (!isString(part) && part.kind === "union") {
+        const choices = part.members.filter(
+          (item) =>
+            !isScalarArm(item) && !(isContainer(item) && item.kind === "array")
+        );
+
+        return choices.length === 1 && choices[0] !== undefined
+          ? objectPart(choices[0])
+          : undefined;
+      }
+
+      return objectPart(part);
+    })
+    .find((part) => part?.additional === "never" && !part.patterns);
+
+  if (!closed) {
+    return members;
+  }
+
+  const allowed = new Set(closed.fields.map((field) => field.name));
+
+  return members.map((member) => {
+    const choice = resolveReference(member, lookup);
+
+    if (
+      isString(choice) ||
+      (choice.kind !== "oneOf" && choice.kind !== "anyOf")
+    ) {
+      return member;
+    }
+
+    const arms = choice.members.map((arm) => {
+      const type = resolveReference(typeProjection(arm), lookup);
+      const object = objectPart(type);
+
+      const impossible =
+        object?.fields.some(
+          ({ name, required }) => required && !allowed.has(name)
+        ) === true;
+
+      return { arm, type, object, impossible };
+    });
+
+    // A bare required keyword contributes field presence. Remove its implicit
+    // index for interfaces only when exclusive alternatives cannot overlap.
+    const overlap =
+      choice.kind === "oneOf" &&
+      arms.filter((arm) => !arm.impossible).length > 1;
+
+    const narrowed = arms.map(({ arm, type, object, impossible }): TypeExpr => {
+      let projected: TypeExpr;
+
+      if (impossible) {
+        projected = "never";
+      } else if (
+        !overlap &&
+        object &&
+        implicitIndex(object) &&
+        object.fields.some((field) => field.required && !matchesBuiltIn(field))
+      ) {
+        projected = { kind: "object", fields: object.fields };
+      } else {
+        return arm;
+      }
+
+      // Required keys constrain only objects. Keep all other JSON types.
+      return !isString(type) && type.kind === "untyped"
+        ? { ...type, object: projected }
+        : projected;
+    });
+
+    return narrowed.some((arm, index) => arm !== choice.members[index])
+      ? { ...choice, members: narrowed }
+      : member;
+  });
+}
+
 function projectContainers(original: TypeExpr[], lookup: Lookup): TypeExpr[] {
-  const members = projectArrayChoices(original, lookup);
+  const objects = projectClosedChoices(original, lookup);
+  const members = projectArrayChoices(objects, lookup);
   const { parts, limit, rest, groups } = containerConstraints(members, lookup);
 
   if (!groups.length && limit === "unknown") {
