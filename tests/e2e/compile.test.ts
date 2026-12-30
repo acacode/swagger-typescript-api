@@ -6,12 +6,14 @@ import { assert, describe, expect, it } from "vitest";
 import * as z from "zod";
 
 import * as Sta from "../../src/index.ts";
+import { writeClient } from "../consumer.ts";
 import {
   invalidDocuments,
   pathRepairs,
   regressionDocuments,
 } from "../corpus.ts";
 import { checkProject } from "../diagnostics.ts";
+import { schemaDocument } from "../schema.ts";
 import { doc, petApi, pets, success } from "../support.ts";
 import { temporaryClientDirectory, temporaryDirectory } from "../temporary.ts";
 import { execute, runExample } from "./process.ts";
@@ -155,6 +157,33 @@ async function corpusSource(path: string) {
 }
 
 describe("Generated TypeScript", () => {
+  it("emits declarations for exported copies of closed objects", async () => {
+    const source = schemaDocument("3.1.0", {
+      Item: {
+        type: "object",
+        additionalProperties: false,
+        properties: { id: { type: "integer" }, toString: { type: "string" } },
+      },
+    });
+    const cwd = await writeClient(
+      success(await Sta.generate({ source, client: false }))
+    );
+
+    await writeFile(
+      join(cwd, "consumer.ts"),
+      `
+      import type { Item } from "./index.ts";
+      export const copy = (item: Item) => ({ ...item });
+      export function clone(item: Item) { return { ...item }; }
+      `
+    );
+    await check(cwd, {
+      noEmit: false,
+      declaration: true,
+      emitDeclarationOnly: true,
+    });
+  });
+
   it.each([true, false])(
     "compiles standalone dictionaries without DOM types (exactOptionalPropertyTypes=%s)",
     async (exact) => {
