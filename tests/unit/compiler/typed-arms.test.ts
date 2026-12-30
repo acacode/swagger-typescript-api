@@ -50,11 +50,32 @@ describe("Disjunctions in typed containers", () => {
 
       const closed = { ...fields, type: "object" };
       const options = [code, { required: ["name"] }];
+      const mixed = { type: ["object", "string"] };
 
       const schemas = {
         Campaign: { ...closed, oneOf: branches },
         Secret: secret,
         Either: { ...closed, anyOf: [code, { allOf: [ref("Secret")] }] },
+        Hidden: {
+          allOf: [
+            { required: ["name"], items: text, minItems: 1 },
+            ref("Secret"),
+          ],
+        },
+        Composed: { ...closed, oneOf: [code, ref("Hidden")] },
+        Constrained: { ...fields, anyOf: [typed(code), ref("Hidden")] },
+        WithText: {
+          ...fields,
+          anyOf: [
+            typed(code),
+            {
+              allOf: [
+                { ...mixed, ...secret },
+                { ...mixed, required: ["name"] },
+              ],
+            },
+          ],
+        },
         Untyped: { ...fields, anyOf: branches },
         Mixed: { ...fields, type: ["object", "null"], anyOf: branches },
         Both: { ...closed, anyOf: options },
@@ -113,6 +134,9 @@ describe("Disjunctions in typed containers", () => {
         interface Body { code: string }
         const body: Body = { code: "ok" };
         const valid: api.Campaign & api.Either & api.Layered = body;
+        const composed: api.Composed = body;
+        const items: api.Constrained = ["ok"], scalar: api.Constrained = 1;
+        const value: api.WithText = "ok";
         const mixed: api.Mixed = body, nullable: api.Mixed = null;
         const primitive: api.Untyped = 1, list: api.Untyped = [];
         const other: api.Pattern = { secret: "ok" };
@@ -122,6 +146,9 @@ describe("Disjunctions in typed containers", () => {
         type Overlap = Assert<Both extends api.Exclusive ? false : true>;
         type Empty = Assert<Equal<api.Impossible, never>>;
         type Invalid = { name: string; secret: string };
+        type Hidden = Assert<Invalid extends api.Composed | api.Constrained | api.WithText ? false : true>;
+        type BadArray = Assert<Equal<Extract<[] | [1], api.Constrained>, never>>;
+        type BadScalar = Assert<1 extends api.WithText ? false : true>;
         type Missing = Assert<Invalid extends api.Campaign | api.Either | api.Mixed | api.Untyped | api.Layered ? false : true>;
         ${calls}
       `
