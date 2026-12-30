@@ -870,12 +870,15 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       mode
     );
 
-    await expect(sent[0]?.text()).resolves.toBe("{}");
-    await expect(sent[1]?.text()).resolves.toBe('{"toString":"text"}');
+    const bodies = await Promise.all(
+      sent.map(async (item) => await item.text())
+    );
 
-    if (mode === "default") {
-      await expect(sent[2]?.text()).resolves.toBe("{}");
-    }
+    expect(bodies).toStrictEqual([
+      "{}",
+      '{"toString":"text"}',
+      ...(mode === "default" ? ["{}"] : []),
+    ]);
   });
 
   it("checks required and forbidden JSON fields after applying their toJSON methods", async () => {

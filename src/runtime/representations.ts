@@ -813,7 +813,13 @@ type AllowedNames<T, Mode> = Mode extends string[]
 // An own method can match an inherited signature but still emit a JSON
 // field. Its serialized value must match the declaration or be omitted.
 type JsonMethod<K extends keyof Prototype, Value = never> = Prototype[K] & {
-  toJSON?(key: string): Value | OmittedJsonField;
+  toJSON?:
+    | ((key: string) => Value | OmittedJsonField)
+    | (object & { [Symbol.hasInstance]?: never })
+    | TextScalar
+    | symbol
+    | null
+    | undefined;
 };
 
 type JsonMethods<T> = {
