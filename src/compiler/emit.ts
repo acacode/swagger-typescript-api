@@ -377,7 +377,7 @@ function arrayRequirements(members: TypeExpr[], lookup: Lookup) {
 
   const requirements = arrays.length ? { arrays, min, max } : undefined;
 
-  return { parts, limit, requirements };
+  return { parts, limit, requirements, min };
 }
 
 function compatibleArray(
@@ -645,17 +645,60 @@ function onlyArrays(type: TypeExpr): boolean {
   );
 }
 
-function keepArrayChoicesSeparate(
-  parts: TypeExpr[],
-  variants: TypeExpr[],
-  limit: TypeExpr
-) {
+type ArrayChoice = Extract<TypeExpr, { members: TypeExpr[] }>;
+
+function sharedArrayChoices(
+  variants: ArrayChoice[],
+  { parts, limit, min }: ReturnType<typeof arrayRequirements>,
+  lookup: Lookup
+): TypeExpr | undefined {
   if (variants.length < 2) {
-    return parts.every(onlyArrays);
+    return parts.every(onlyArrays) ? undefined : (variants[0] ?? "unknown");
   }
 
-  return (
-    limit === "unknown" || new Set(variants.map(typeKeys("binding"))).size > 1
+  if (
+    limit !== "unknown" &&
+    new Set(variants.map(typeKeys("binding"))).size === 1
+  ) {
+    return variants[0];
+  }
+
+  if (min === 0) {
+    return undefined;
+  }
+
+  // A required first position selects at most one arm per group when its
+  // primitive kinds are distinct. Match those arms without a Cartesian product.
+  const groups = new Map<string, TypeExpr[]>();
+
+  for (const variant of variants) {
+    const seen = new Set<string>();
+
+    for (const arm of variant.members) {
+      const type = projectedTarget(arm, lookup);
+
+      const kind =
+        isContainer(type) && type.kind === "array"
+          ? itemKind(type, 0, lookup)
+          : undefined;
+
+      if (!kind || seen.has(kind)) {
+        return undefined;
+      }
+
+      seen.add(kind);
+      const group = groups.get(kind) ?? [];
+      group.push(arm);
+      groups.set(kind, group);
+    }
+  }
+
+  return union(
+    groups
+      .values()
+      .filter((group) => group.length === variants.length)
+      .map(intersect)
+      .toArray()
   );
 }
 
@@ -665,7 +708,8 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
     .filter((part) => part !== "unknown")
     .toArray();
 
-  const { parts, limit, requirements } = arrayRequirements(resolved, lookup);
+  const bounds = arrayRequirements(resolved, lookup);
+  const { parts, limit, requirements } = bounds;
 
   const requiresArray = parts.some(
     (part) => isContainer(part) && part.kind === "array"
@@ -675,7 +719,7 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
   const objects: TypeExpr[] = [];
   const scalars: TypeExpr[] = [];
   const untyped: Extract<TypeExpr, { kind: "untyped" }>[] = [];
-  const variants: TypeExpr[] = [];
+  const variants: ArrayChoice[] = [];
 
   for (const part of parts) {
     if (isString(part)) {
@@ -716,16 +760,14 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
       : members;
   }
 
-  if (keepArrayChoicesSeparate(parts, variants, limit)) {
+  const variant = sharedArrayChoices(variants, bounds, lookup);
+
+  if (variant === undefined) {
     return members;
   }
 
   const common = intersect([...arrays, ...untyped.map((item) => item.array)]);
-
-  const [variant] = variants;
-
-  const array =
-    variant === undefined ? common : applyArrayLimit(variant, common, lookup);
+  const array = applyArrayLimit(variant, common, lookup);
 
   const constraint = intersect(untyped.map((item) => item.object));
 
