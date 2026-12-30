@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import type { Raw } from "../../../src/ir.ts";
-import { consumerDiagnostics } from "../../consumer.ts";
-import { schemaDocument, validators } from "../../schema.ts";
+import {
+  compileExample,
+  consumerDiagnostics,
+  writeClient,
+} from "../../consumer.ts";
+import { importSchemas, schemaDocument, validators } from "../../schema.ts";
 import { fetchModes, generateForMode, pets } from "../../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
@@ -15,6 +19,16 @@ async function contracts(openapi: string, schemas: Raw) {
     source: schemaDocument(openapi, schemas),
     client: false,
   });
+}
+
+async function checkExcludedPair(directory: string, name: string) {
+  const schemas = await importSchemas(directory);
+  const schema = schemas[`${name}Schema`];
+  assert.isDefined(schema);
+  expect(schema.safeParse([1, 1]).success).toBeFalsy();
+  expect(schema.safeParse([1, 2]).success).toBeTruthy();
+  expect(schema.safeParse([1]).success).toBeTruthy();
+  expect(schema.safeParse([1, 1, 1]).success).toBeTruthy();
 }
 
 describe.each(["3.0.4", "3.1.2"])("OpenAPI %s negation", (openapi) => {
@@ -188,9 +202,10 @@ describe("Container negation", () => {
       });
 
       const result = await generateForMode(source, mode);
+      const directory = await writeClient(result);
 
-      const issues = await consumerDiagnostics(
-        result,
+      await compileExample(
+        directory,
         `
         const valid: api.NoPair[] = [[], [1], [1, 2, 3], [1, 2, 3, 4]];
         type Pair = Assert<[1, 2] extends api.NoPair ? false : true>;
@@ -200,7 +215,10 @@ describe("Container negation", () => {
       `
       );
 
-      expect(issues).toStrictEqual([]);
+      if (mode === "zod") {
+        await checkExcludedPair(directory, "NotTwoOnes");
+      }
+
       expect(result.diagnostics).toMatchObject([
         {
           code: "SCHEMA_APPROXIMATION",
@@ -354,9 +372,10 @@ describe("Array length negation", () => {
       });
 
       const result = await generateForMode(source, mode);
+      const directory = await writeClient(result);
 
-      const issues = await consumerDiagnostics(
-        result,
+      await compileExample(
+        directory,
         `
         type Pair = Assert<Equal<api.Pair, [number, number]>>;
         type Empty = Assert<Equal<api.Conditional, []>>;
@@ -370,7 +389,9 @@ describe("Array length negation", () => {
       `
       );
 
-      expect(issues).toStrictEqual([]);
+      if (mode === "zod") {
+        await checkExcludedPair(directory, "ItemMatch");
+      }
 
       const warning = result.diagnostics.find(
         (issue) => issue.source?.pointer === "/components/schemas/ItemMatch"
