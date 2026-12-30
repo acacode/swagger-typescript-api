@@ -937,6 +937,61 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ).resolves.toStrictEqual([expected, expected, expected]);
   });
 
+  it("requires unknown JSON fields to survive serialisation", async () => {
+    const schema = {
+      type: "object",
+      properties: { tag: text, value: true, note: true },
+      required: ["tag", "value"],
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema } }),
+        "/pick": send("pick", {
+          [json]: { schema: { ...schema, additionalProperties: false } },
+          [plain]: { schema: text },
+        }),
+        "/range": send("range", { "application/*": { schema } }),
+      }),
+      `
+      interface Box<T> { tag:string; value:T }
+      declare const unknownBox:Box<unknown>;
+      const contentType = "application/json";
+      function save<T extends string|number>(body:Box<T>) { return items.save({body}) }
+      function pick<T extends {toJSON():number[]}>(body:Box<T>) {
+        return items.pick({contentType,body});
+      }
+      function range<T extends number[]>(body:Box<T>) {
+        return items.range({contentType,body});
+      }
+      const dropped = {tag:"x",value:()=>1};
+      const omitted = {tag:"x",value:{toJSON:()=>undefined}};
+      if(false) {
+        items.save({body:unknownBox});
+        items.save({body:{tag:"x",/*TS2322*/value/*end*/:undefined}});
+        items.save({body:{tag:"x",/*TS2322*/value/*end*/:Symbol()}});
+        items.pick({contentType,/*TS2322*/body/*end*/:dropped});
+        items.range({contentType,/*TS2322*/body/*end*/:omitted});
+      }
+      const callable = Object.assign(()=>0,{toJSON:()=>9});
+      await items.save({body:{tag:"x",value:callable,note:()=>1}});
+      await save({tag:"x",value:0});
+      await pick({tag:"x",value:{toJSON(){return [1]}}});
+      await range({tag:"x",value:[2]});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"tag":"x","value":9}',
+      '{"tag":"x","value":0}',
+      '{"tag":"x","value":[1]}',
+      '{"tag":"x","value":[2]}',
+    ]);
+  });
+
   it("infers inline toJSON methods when selecting a closed body by content type", async () => {
     const schema = {
       ...closedObject({ constructor: true }),
