@@ -1004,7 +1004,7 @@ type CheckedNestedJson<
   S,
   K,
   Model = PresentJsonFields<T, S, K & keyof T>,
-> = [S] extends [Model] ? T : (S & Model) | PresentJsonModel<T>;
+> = [S] extends [Model] ? T : (Extract<S, T> & Model) | PresentJsonModel<T>;
 
 type CheckedJsonFields<
   T,
