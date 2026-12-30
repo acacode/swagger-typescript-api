@@ -1866,13 +1866,16 @@ function integerArrayBranches(
       : {};
   }
 
+  const singleTarget = (arms: NodeRef[]) =>
+    new Set(arms.map((arm) => constraintTarget(graph, arm).id)).size === 1;
+
   for (const kind of ["number", "string", "boolean"]) {
     const matching = choices.map((choice) => choice.get(kind) ?? []);
 
     const candidates = matching.flat();
 
     const outsideParent =
-      single && (kind !== parent || candidates.length !== 1);
+      single && (kind !== parent || !singleTarget(candidates));
 
     const sources = single
       ? [...candidates, ...layers.values().map(({ node }) => node)]
@@ -1886,8 +1889,11 @@ function integerArrayBranches(
       continue;
     }
 
-    const required = matching.filter((arms) => arms.length === 1).flat();
-    const ambiguous = matching.filter((arms) => arms.length > 1);
+    const required = single
+      ? candidates
+      : matching.filter((arms) => arms.length === 1).flat();
+
+    const ambiguous = single ? [] : matching.filter((arms) => arms.length > 1);
 
     if (required.length) {
       matched.push({
