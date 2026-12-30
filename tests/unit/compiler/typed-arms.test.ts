@@ -203,6 +203,7 @@ describe("Disjunctions in typed containers", () => {
         },
         Inline: { allOf: [{ anyOf: [numbers, id, ref("Row")] }, bounded] },
         RowOrId: rowOrId,
+        RowOnly: { ...rowOrId, type: ["object"] },
         Dictionary: { ...rowOrId, additionalProperties: true },
         Code: { const: "ok" },
         Layer: {
@@ -248,6 +249,9 @@ describe("Disjunctions in typed containers", () => {
         const inline: api.Inline = [1, 2], named: api.Named = [1, 2];
         const valid: api.Inline[] = [row, 9007199254740993n];
         const noList: api.RowOrId[] = [row, 7n];
+        const only: api.RowOnly = row;
+        type NoId = Assert<bigint extends api.RowOnly ? false : true>;
+        type NeedsId = Assert<{} extends api.RowOnly ? false : true>;
         type NoArray = Assert<[1, 2] extends api.RowOrId ? false : true>;
         type NoEmpty = Assert<{} extends api.RowOrId ? false : true>;
         type Index = Assert<Row extends api.Dictionary ? false : true>;
