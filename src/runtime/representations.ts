@@ -1067,6 +1067,12 @@ type MatchedBodies<Model, Unmatched> = Model extends unknown
     : never
   : never;
 
+type DeclaredJsonFields<T> = T extends object
+  ? string extends keyof T
+    ? unknown
+    : { [K in keyof T]-?: DeclaredJsonFields<T[K]> }
+  : unknown;
+
 // A bounded helper can supply the model itself. A narrower body can lose
 // optional keys present on another member of the original request union.
 type JsonValues<
@@ -1074,7 +1080,10 @@ type JsonValues<
   Supplied,
   Original,
   Unresolved = Exclude<Supplied, PresentJsonModel<Model>>,
-> = [Extract<Model, Unresolved>] extends [never]
+  Bound = Extract<Model, Unresolved>,
+> = [
+  Extract<DeclaredJsonFields<Unresolved>, DeclaredJsonFields<Bound>>,
+] extends [never]
   ? Supplied | JsonChild<Original, "body">
   : Supplied;
 
