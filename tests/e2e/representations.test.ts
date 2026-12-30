@@ -760,6 +760,79 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     await expect(sent[0]?.text()).resolves.toBe('{"id":3}');
   });
 
+  it("preserves intersections with closed JSON alternatives and dictionaries", async () => {
+    const id = { ...closedObject({ id: number }), required: ["id"] };
+
+    const method = {
+      ...closedObject({ constructor: true }),
+      required: ["constructor"],
+    };
+
+    const index = { type: "object", additionalProperties: number };
+    const dictionary = { schema: { allOf: [id, index] } };
+
+    const source = document({
+      "/either": send("either", {
+        [json]: { schema: { anyOf: [id, method] } },
+      }),
+      "/mixed": send("mixed", {
+        [json]: {
+          schema: {
+            ...method,
+            type: ["object", "array", "string"],
+            items: number,
+          },
+        },
+      }),
+      "/save": send("save", { [json]: dictionary }),
+      "/range": send("range", { "application/*": dictionary }),
+      "/typed": send("typed", {
+        [json]: {
+          schema: {
+            allOf: [
+              closedObject({ id: number }),
+              { ...index, properties: { age: number } },
+            ],
+          },
+        },
+      }),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"];
+      declare const mark: unique symbol;
+      type Id = {id:number};
+      declare const marked: Id & {[mark]:1}, omitted: Id & {extra?:never};
+      declare const extra: Id & {extra:number}, wrong: Id & {age:number};
+      declare const tagged: number[] & {tag:string};
+      declare const mixed: {body:typeof tagged} | {body:{constructor:string}};
+      declare const indexed: {body:[]} | {body:{constructor:string}} | {body:{constructor:string,0:number}};
+      declare const save: api.SaveInput, typed: api.TypedInput;
+      declare const range: api.RangeInput<"application/json">;
+      const own: api.SaveInput["body"] & {constructor:unknown} = {id:1,constructor:2};
+      items.either({body:marked});
+      items.either({body:omitted});
+      items.either({/*TS2322*/body/*end*/:extra});
+      items.either({/*TS2322*/body/*end*/:{}});
+      items.mixed({body:tagged});
+      items.mixed(mixed);
+      items.mixed(/*TS2345*/indexed/*end*/);
+      items.save(save);
+      items.typed(typed);
+      items.range(range);
+      items.save({/*TS2322*/body/*end*/:extra});
+      items.save({/*TS2322*/body/*end*/:own});
+      items.typed({/*TS2322*/body/*end*/:wrong});
+      function saveBody<T extends api.SaveInput["body"]>(body:T) { return items.save({body}) }
+      function typedBody<T extends api.TypedInput["body"]>(body:T) { return items.typed({body}) }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks required and forbidden JSON fields after applying their toJSON methods", async () => {
     const schema = {
       ...closedObject({ constructor: true }),
