@@ -621,6 +621,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       declare const indexed: {body: Label} | {body: Label & {0: number}};
       declare const dictionary: {body: Label} | {body: Label & Record<number, string>};
       declare const withIndex: typeof indexed | {body: number[]};
+      declare const tagged: {body: Label} | {body: number[] & {tag: string}};
+      declare const withTagged: typeof tagged | {body: Label & {7: number}};
       declare const withLength: {body: Label} | {body: number[]} | {body: Label & {length: number}};
       declare const possible: typeof own | Other;
       declare const strict: api.StrictInput, pick: api.PickInput;
@@ -633,6 +635,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.save(/*TS2345*/indexed/*end*/);
       items.save(/*TS2345*/dictionary/*end*/);
       items.save(/*TS2345*/withIndex/*end*/);
+      items.save(/*TS2345*/withTagged/*end*/);
       items.save(/*TS2345*/withLength/*end*/);
       items.save({/*TS2322*/body/*end*/:true});
       items.id({/*TS2375*/body/*end*/:explicit});
@@ -669,6 +672,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.choose({body:{}});
       items.save(input);
       items.save(valid);
+      items.save(tagged);
       items.id({body:omitted});
       items.strict({body:label});
       items.strict(strict);
