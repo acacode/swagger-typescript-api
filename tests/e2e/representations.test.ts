@@ -1106,6 +1106,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       required: ["value"],
     };
 
+    const packet = { type: "object", properties: { box }, required: ["box"] };
+    const choice = { anyOf: [packet, { type: "array", items: box }] };
+
     const entries = {
       type: "object",
       additionalProperties: { type: "object", properties: { box } },
@@ -1130,12 +1133,29 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         "/batch": send("batch", {
           [json]: { schema: { anyOf: [box, { type: "array", items: box }] } },
         }),
+        "/choice": send("choice", { [json]: { schema: choice } }),
+        "/packet": send("packet", { "application/*": { schema: packet } }),
+        "/nested": send("nested", {
+          [json]: {
+            schema: {
+              type: "object",
+              properties: { data: choice },
+              required: ["data"],
+            },
+          },
+        }),
         "/mixed": send("mixed", {
           [json]: { schema: { type: "array", items: { oneOf: variants } } },
         }),
       }),
       `
       const dropped = {value:undefined};
+      const good = {value:1};
+      const invalid = Object.assign([dropped],{box:good});
+      const attached = Object.assign([good],{box:dropped});
+      function packet<T extends {box:typeof good}>(body:T) {
+        return items.packet({contentType:"application/json",body});
+      }
       const entries = {first:{},second:{box:dropped}};
       const opaque: {value:unknown} = {value:1};
       const rows: [typeof opaque,typeof dropped] = [opaque,dropped];
@@ -1150,6 +1170,11 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         const hidden = Object.assign([dropped],{value:1});
         items.batch({/*TS2322*/body/*end*/:hidden});
         items.batch(batch);
+        items.choice({/*TS2322*/body/*end*/:invalid});
+        items.choice({/*TS2322*/body/*end*/:Object.assign([dropped],{box:dropped})});
+        items.nested({body:{/*TS2322*/data/*end*/:invalid}});
+        const form = Object.assign(new FormData(),{box:good});
+        items.packet({contentType:"application/json",/*TS2322*/body/*end*/:form});
       }
       const optional = {kind:"optional" as const,value:undefined};
       const required = {kind:"required" as const,value:{toJSON:"metadata"}};
@@ -1158,6 +1183,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       await items.rows({body:valid});
       await items.pairs({body:[entries.first,{box:opaque}]});
       await items.batch({body:Object.assign([{value:2}],{value:1})});
+      await items.choice({body:attached});
+      await items.nested({body:{data:attached}});
+      await packet(Object.assign(new Set<number>(),{box:good}));
     `,
       mode
     );
@@ -1175,6 +1203,13 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       { box: { value: 1 } },
     ]);
     await expect(sent[3]?.json()).resolves.toStrictEqual([{ value: 2 }]);
+    await expect(
+      Promise.all(sent.slice(4).map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '[{"value":1}]',
+      '{"data":[{"value":1}]}',
+      '{"box":{"value":1}}',
+    ]);
   });
 
   it("checks each untagged JSON item against its own alternative", async () => {
