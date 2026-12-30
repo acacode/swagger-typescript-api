@@ -448,28 +448,42 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
   it("applies the parent integer type to a named array's int64 format", async () => {
     const format = { format: "int64" };
     const numeric = { type: "number" };
+    const text = { type: "string" };
+    const mixed = (item: Raw) => ({ anyOf: [item, text] });
 
     const choice = (name: string) => ({
       ...listOf(integer),
-      anyOf: [ref(name), listOf({ type: "string" })],
+      anyOf: [ref(name), listOf(text)],
     });
 
     const { save } = await client(
-      record({ direct: choice("Direct"), split: choice("Split") }),
+      record({
+        direct: choice("Direct"),
+        split: choice("Split"),
+        mixed: {
+          ...listOf(mixed(integer)),
+          anyOf: [ref("Mixed"), listOf({ type: "boolean" })],
+        },
+      }),
       `
       const ids = [9007199254740993n];
-      const body: api.SaveInput["body"] = { direct: ids, split: ids };
+      const body: api.SaveInput["body"] = { direct: ids, split: ids, mixed: ["ok", ...ids] };
+      type Direct = Assert<Equal<api.Row["direct"][number], bigint>>;
+      type Split = Assert<Equal<api.Row["split"][number], bigint>>;
+      type Mixed = Assert<Equal<api.Row["mixed"][number], bigint | string>>;
+      type Ordinary = Assert<Equal<api.Direct[number], number>>;
     `,
       {
         Direct: listOf({ ...numeric, ...format }),
         Split: listOf({ allOf: [numeric, format] }),
+        Mixed: listOf({ allOf: [mixed(numeric), format] }),
       }
     );
 
     const ids = [9_007_199_254_740_993n];
-    const body = { direct: ids, split: ids };
+    const body = { direct: ids, split: ids, mixed: ["ok", ...ids] };
     await expect(save(body)).resolves.toStrictEqual({
-      sent: '{"direct":[9007199254740993],"split":[9007199254740993]}',
+      sent: '{"direct":[9007199254740993],"split":[9007199254740993],"mixed":["ok",9007199254740993]}',
       data: body,
     });
   });
