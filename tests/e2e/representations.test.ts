@@ -2484,6 +2484,71 @@ describe("Fetch representation types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it.each(fetchModes)(
+    "checks stored JSON keys evaluated across allOf and references (%s)",
+    async (mode) => {
+      const save = (id: string, extra: Raw, type = json) =>
+        send(id, {
+          [type]: {
+            schema: {
+              type: "object",
+              allOf: [
+                ref("RecordItem"),
+                { type: "object", properties: { id: number }, ...extra },
+              ],
+              unevaluatedProperties: false,
+            },
+          },
+        });
+
+      const source = document({
+        "/save": save("save", {}),
+        "/vendor": save("vendor", {}, "application/vendor+json"),
+        "/range": save("range", {}, "application/*"),
+        "/open": save("open", { additionalProperties: true }),
+        "/pattern": save("pattern", { patternProperties: { "^x": text } }),
+        "/map": save("map", { additionalProperties: text }),
+        "/nested": save("nested", { unevaluatedProperties: true }),
+        "/both": send("both", {
+          [json]: {
+            schema: {
+              type: ["object", "number", "array"],
+              anyOf: [{ properties: { x: text } }, { properties: { y: text } }],
+              unevaluatedProperties: false,
+            },
+          },
+        }),
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+      declare const items: api.Client["items"], input: api.SaveInput;
+      const valid = { name: "A", id: 1 };
+      const extra = { ...valid, x: "B" };
+      items.save({body:valid});
+      items.save(input);
+      items.save({body:input.body});
+      items.save({/*TS2322*/body/*end*/:extra});
+      items.vendor({body:valid});
+      items.vendor({/*TS2322*/body/*end*/:extra});
+      items.range({contentType:"application/vendor+json",body:valid});
+      items.range({contentType:"application/json",/*TS2322*/body/*end*/:extra});
+      declare const range: api.RangeInput<"application/json">;
+      items.range(range);
+      items.open({body:extra});
+      items.pattern({body:extra});
+      items.map({body:extra});
+      items.nested({body:extra});
+      const evaluated = { x: "A", y: "B" };
+      items.both({body:evaluated});
+    `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("prefers exact media, then group ranges, then global ranges at the call site", async () => {
     const content = {
       "*/*": { schema: { type: "boolean" } },
