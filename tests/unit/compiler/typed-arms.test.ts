@@ -36,6 +36,95 @@ const single = { which: "b", tags: "b" };
 const invalid = { which: "b", tags: ["b"] };
 
 describe("Disjunctions in typed containers", () => {
+  it.each([...fetchModes, "standalone"] as const)(
+    "excludes alternatives requiring keys forbidden by a closed object (%s)",
+    async (mode) => {
+      const code = { required: ["code"] };
+      const secret = { required: ["secret"] };
+      const branches = [code, secret];
+
+      const fields = {
+        additionalProperties: false,
+        properties: { code: text, name: text },
+      };
+
+      const closed = { ...fields, type: "object" };
+      const options = [code, { required: ["name"] }];
+
+      const schemas = {
+        Campaign: { ...closed, oneOf: branches },
+        Secret: secret,
+        Either: { ...closed, anyOf: [code, { allOf: [ref("Secret")] }] },
+        Untyped: { ...fields, anyOf: branches },
+        Mixed: { ...fields, type: ["object", "null"], anyOf: branches },
+        Both: { ...closed, anyOf: options },
+        Exclusive: { ...closed, oneOf: options },
+        Impossible: {
+          ...closed,
+          anyOf: [{ required: ["other"] }, secret],
+        },
+        Pattern: {
+          ...closed,
+          patternProperties: { "^sec": text },
+          oneOf: branches,
+        },
+      };
+
+      const source = doc({
+        openapi: "3.1.2",
+        components: { schemas },
+        paths: {
+          "/campaigns": {
+            post: {
+              operationId: "create",
+              requestBody: {
+                required: true,
+                content: { "application/json": { schema: ref("Campaign") } },
+              },
+              responses: { 204: { description: "Saved" } },
+            },
+          },
+        },
+      });
+
+      const calls =
+        mode === "standalone"
+          ? ""
+          : `
+        const { create } = api.createClient().campaigns;
+        declare const input: api.CreateInput;
+        create(input);
+        const submit: (value: api.CreateInput) => unknown = create;
+        const forward = <T extends api.CreateInput>(value: T) => create(value);
+        create({ body: valid });
+        const extra = { body: { ...valid, secret: "bad" } };
+        create(/*TS2345*/extra/*end*/);
+      `;
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        interface Body { code: string }
+        const body: Body = { code: "ok" };
+        const valid: api.Campaign & api.Either = body;
+        const mixed: api.Mixed = body, nullable: api.Mixed = null;
+        const primitive: api.Untyped = 1, list: api.Untyped = [];
+        const other: api.Pattern = { secret: "ok" };
+        interface Both extends Body { name: string }
+        declare const both: Both;
+        const either: api.Both = both;
+        type Overlap = Assert<Both extends api.Exclusive ? false : true>;
+        type Empty = Assert<Equal<api.Impossible, never>>;
+        type Invalid = { name: string; secret: string };
+        type Missing = Assert<Invalid extends api.Campaign | api.Either | api.Mixed | api.Untyped ? false : true>;
+        ${calls}
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it.each(fetchModes)(
     "keeps bounded array methods precise for implicit and repeated alternatives (%s)",
     async (mode) => {
