@@ -458,6 +458,78 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("checks the declared keys of stored JSON bodies against closed schemas", async () => {
+    const closed = {
+      schema: {
+        type: ["object", "array", "string", "null"],
+        allOf: [
+          { properties: { toString: text }, additionalProperties: false },
+          { items: number },
+        ],
+      },
+    };
+
+    const open = { schema: { type: "object", properties: { name: text } } };
+
+    const source = document({
+      "/save": send("save", { [json]: closed }, false),
+      "/id": send("id", {
+        [json]: {
+          schema: { ...closedObject({ id: number }), required: ["id"] },
+        },
+      }),
+      "/need": send("need", {
+        [json]: {
+          schema: {
+            ...closedObject({ constructor: true }),
+            required: ["constructor"],
+          },
+        },
+      }),
+      "/pick": send("pick", { [json]: closed, "application/x+json": open }),
+      "/range": send("range", { "application/*": closed }),
+      "/map": send("map", {
+        [json]: { schema: { type: "object", additionalProperties: number } },
+      }),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"];
+      interface Label { toString: string }
+      interface Other { other: number }
+      declare const label: Label, optional: Partial<Label>, other: Other;
+      declare const either: Label | Other, input: api.SaveInput;
+      declare const own: { constructor: unknown };
+      const both = { ...label, ...other };
+      items.save({/*TS2322*/body/*end*/:other});
+      items.save({/*TS2322*/body/*end*/:both});
+      items.save({/*TS2322*/body/*end*/:either});
+      items.save({/*TS2322*/body/*end*/:true});
+      items.need({/*TS2322*/body/*end*/:{}});
+      items.need({/*TS2322*/body/*end*/:other});
+      items.pick({contentType:"application/json",/*TS2322*/body/*end*/:other});
+      items.range({contentType:"application/x+json",/*TS2322*/body/*end*/:other});
+      items.save(input);
+      items.save();
+      items.save({body:null});
+      items.save({body:[1]});
+      items.save({body:"ok"});
+      items.save({body:{}});
+      items.save({body:optional});
+      items.save({body:label});
+      items.need({body:own});
+      items.pick({contentType:"application/x+json",body:other});
+      items.range({contentType:"application/x+json",body:label});
+      items.map({body:{other:1}});
+      function forward<T extends {id:number}>(body: T) { return items.id({body}) }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("rejects transport objects that structurally match a declared body", async () => {
     const named = ref("RecordItem");
 
