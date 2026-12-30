@@ -640,7 +640,16 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.need({/*TS2322*/body/*end*/:possible});
       items.need({/*TS2322*/body/*end*/:{}});
       items.need({/*TS2322*/body/*end*/:other});
+      type JsonRequest<T> = { contentType: "application/json", body: T };
+      declare const storedJson: JsonRequest<Label> | JsonRequest<typeof both>;
+      declare const validJson: JsonRequest<Label> | JsonRequest<string> | JsonRequest<number[]>;
+      declare const indexedJson: JsonRequest<Label> | JsonRequest<number[]> | JsonRequest<Label & {0: number}>;
+      declare const cross: JsonRequest<Label> | {contentType:"application/x+json",body:Other};
       items.pick(/*TS2345*/{contentType:"application/json",body:other}/*end*/);
+      items.pick(/*TS2345*/storedJson/*end*/);
+      items.range(/*TS2345*/storedJson/*end*/);
+      items.pick(/*TS2345*/indexedJson/*end*/);
+      items.range(/*TS2345*/indexedJson/*end*/);
       items.range({contentType:"application/x+json",/*TS2322*/body/*end*/:other});
       items.range({contentType:"application/x+json",/*TS2322*/body/*end*/:mixed});
       items.allow({/*TS2322*/body/*end*/:other});
@@ -655,6 +664,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.strict({body:label});
       items.strict(strict);
       items.pick(pick);
+      items.pick(validJson);
+      items.pick(cross);
+      items.range(validJson);
       items.save();
       items.save({body:null});
       items.save({body:[1]});
@@ -668,6 +680,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.map({body:{other:1}});
       function forward<T extends {id:number}>(body: T) { return items.id({body}) }
       function request<T extends api.SaveInput>(value:T) { return items.save(value) }
+      function pickRequest<T extends api.PickInput>(value:T) { return items.pick(value) }
+      function rangeRequest<T extends api.RangeInput<"application/json">>(value:T) { return items.range(value) }
     `
     );
 
