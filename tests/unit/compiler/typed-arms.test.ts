@@ -44,9 +44,17 @@ describe("Disjunctions in typed containers", () => {
       const numbers = { type: "array", items: integer };
       const choice = { anyOf: [numbers, list] };
 
+      const conditional = {
+        ...numbers,
+        if: { type: "array", prefixItems: [{ ...integer, format: "int64" }] },
+        ...select("then", { ...numbers, prefixItems: [{}] }),
+        else: { type: "array", items: { type: "number" } },
+      };
+
       const source = schemaDocument("3.1.2", {
         Implicit: { ...bounded, anyOf: [{ items: integer }, { items: text }] },
         Repeated: { ...bounded, allOf: [choice, choice] },
+        Guarded: { allOf: [conditional, conditional] },
         Open: { ...bounded, anyOf: [{ items: integer }, { items: true }] },
         Distinct: {
           ...bounded,
@@ -73,6 +81,7 @@ describe("Disjunctions in typed containers", () => {
         type Both = api.Implicit | api.Repeated;
         type Mixed = Assert<[1, "b"] extends Both ? false : true>;
         type Short = Assert<[1] extends Both ? false : true>;
+        type Guarded = Assert<Equal<api.Guarded[number], number>>;
         const open: api.Open = [1, true], shared: api.Distinct = [1, 2];
         type Excluded = Assert<["a", "b"] extends api.Distinct ? false : true>;
       `
