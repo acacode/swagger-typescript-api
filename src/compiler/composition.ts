@@ -1657,69 +1657,76 @@ function collect(
   };
 }
 
-// For a nonempty array the first item can select a unique numeric arm in
-// each choice. Empty arrays have no positions to convert.
 function integerArrayBranches(
   graph: Graph,
   layers: Map<string, Layer>
-): NodeRef[] | undefined {
+): NodeRef[][] {
   const groups = branchGroups(graph, layers.values())
     .filter((group): group is NodeRef[] => Array.isArray(group))
     .toArray();
 
   if (groups.length < 2) {
-    return undefined;
+    return [];
   }
-
-  const branches: NodeRef[] = [];
 
   const array = layers
     .values()
     .some(({ schema }) => schema["type"] === "array");
 
-  for (const group of groups) {
-    const numeric: NodeRef[] = [];
+  function firstKind(branch: NodeRef): string | undefined {
+    const node = constraintTarget(graph, branch);
+    const schema = fields(node);
 
-    for (const branch of group) {
-      const node = constraintTarget(graph, branch);
-      const schema = fields(node);
-
-      if (
-        schema["type"] !== "array" &&
-        !(array && schema["type"] === undefined)
-      ) {
-        return undefined;
-      }
-
-      const first = arrayPositions(graph, node, schema).at(0);
-      const item = fields(constraintTarget(graph, first));
-      const kind = item["type"];
-
-      if (!isString(kind)) {
-        return undefined;
-      }
-
-      if (kind === "integer" || kind === "number") {
-        numeric.push(branch);
-      }
-    }
-
-    if (numeric.length !== 1) {
+    if (
+      schema["type"] !== "array" &&
+      !(array && schema["type"] === undefined)
+    ) {
       return undefined;
     }
 
-    branches.push(...numeric);
+    const first = arrayPositions(graph, node, schema).at(0);
+    const kind = fields(constraintTarget(graph, first))["type"];
+
+    if (!isString(kind)) {
+      return undefined;
+    }
+
+    return kind === "integer" ? "number" : kind;
   }
 
-  if (branches.every((arm) => layers.has(constraintTarget(graph, arm).id))) {
-    return undefined;
+  const choices = groups.map((group) => Map.groupBy(group, firstKind));
+
+  if (choices.some((choice) => choice.has(undefined))) {
+    return [];
   }
 
-  return schemaLayers(graph, branches, "projection", constraintTarget).some(
-    ({ schema }) => schema["format"] === "int64"
-  )
-    ? branches
-    : undefined;
+  const matched: NodeRef[][] = [];
+
+  for (const kind of ["number", "string", "boolean"]) {
+    const branches = choices.flatMap((choice) => {
+      const arms = choice.get(kind);
+
+      return arms?.length === 1 ? arms : [];
+    });
+
+    if (branches.length !== groups.length) {
+      continue;
+    }
+
+    if (branches.every((arm) => layers.has(constraintTarget(graph, arm).id))) {
+      return [];
+    }
+
+    if (
+      schemaLayers(graph, branches, "projection", constraintTarget).some(
+        ({ schema }) => schema["format"] === "int64"
+      )
+    ) {
+      matched.push(branches);
+    }
+  }
+
+  return matched;
 }
 
 export function sharedScope(
@@ -1834,16 +1841,14 @@ export function sharedScope(
       }
     }
 
-    // Outside the selected arms, a sibling array may also match a different
-    // first item. Its conversions must remain conditional.
-    const branches = integerArrayBranches(graph, layers);
+    const matches = integerArrayBranches(graph, layers);
 
     const { rules, groups, deferred, selected } = collect(
       graph,
       parts,
       direction,
       nodes,
-      branches ? [...conditional, ...branches] : conditional,
+      matches.length ? [...conditional, ...matches.flat()] : conditional,
       nodes === roots ? visibility : undefined
     );
 
@@ -1868,10 +1873,14 @@ export function sharedScope(
     scopes.set(key, result);
     retain(result, deferred);
 
-    if (branches) {
-      // Keep enclosing item constraints in the scope shared by the arms.
-      const sibling = project([...nodes, ...branches], [], depth + 1);
-      result.arrayBranches = new Map(branches.map(({ id }) => [id, sibling]));
+    if (matches.length) {
+      result.arrayBranches = new Map(
+        matches.flatMap((branches) => {
+          const sibling = project([...nodes, ...branches], [], depth + 1);
+
+          return branches.map(({ id }) => [id, sibling] as const);
+        })
+      );
       needed.add(result);
       numeric.add(result);
     }
