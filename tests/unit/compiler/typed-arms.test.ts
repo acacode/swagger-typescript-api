@@ -37,6 +37,52 @@ const invalid = { which: "b", tags: ["b"] };
 
 describe("Disjunctions in typed containers", () => {
   it.each(fetchModes)(
+    "keeps bounded array methods precise for implicit and repeated alternatives (%s)",
+    async (mode) => {
+      const integer = { type: "integer" };
+      const bounded = { type: "array", not: { type: "array", maxItems: 1 } };
+      const numbers = { type: "array", items: integer };
+      const choice = { anyOf: [numbers, list] };
+
+      const source = schemaDocument("3.1.2", {
+        Implicit: { ...bounded, anyOf: [{ items: integer }, { items: text }] },
+        Repeated: { ...bounded, allOf: [choice, choice] },
+        Open: { ...bounded, anyOf: [{ items: integer }, { items: true }] },
+        Distinct: {
+          ...bounded,
+          allOf: [
+            choice,
+            { anyOf: [numbers, { type: "array", items: { type: "boolean" } }] },
+          ],
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const a: api.Implicit = [1, 2], b: api.Implicit = ["a", "b"];
+        const c: api.Repeated = [1, 2], d: api.Repeated = ["a", "b"];
+        a.push(3);
+        d.push("c");
+        b.at(0) satisfies string | undefined;
+        c.at(0) satisfies number | undefined;
+        a.push(/*TS2345*/false/*end*/);
+        b.push(/*TS2345*/true/*end*/);
+        c.push(/*TS2345*/false/*end*/);
+        d.push(/*TS2345*/true/*end*/);
+        type Both = api.Implicit | api.Repeated;
+        type Mixed = Assert<[1, "b"] extends Both ? false : true>;
+        type Short = Assert<[1] extends Both ? false : true>;
+        const open: api.Open = [1, true], shared: api.Distinct = [1, 2];
+        type Excluded = Assert<["a", "b"] extends api.Distinct ? false : true>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "merges array constraints through named choices without widening methods (%s)",
     async (mode) => {
       const numbers = { type: "array", items: { type: "integer" } };
