@@ -37,6 +37,47 @@ const invalid = { which: "b", tags: ["b"] };
 
 describe("Disjunctions in typed containers", () => {
   it.each(fetchModes)(
+    "merges array constraints through named choices without widening methods (%s)",
+    async (mode) => {
+      const numbers = { type: "array", items: { type: "integer" } };
+      const choice = { type: ["array", "string"] };
+
+      const source = schemaDocument("3.1.2", {
+        NonEmpty: { allOf: [numbers, { minItems: 1 }] },
+        Code: { const: "ok" },
+        Layer: {
+          allOf: [{ anyOf: [ref("NonEmpty"), ref("Code")] }, { minItems: 2 }],
+        },
+        NumbersOrText: { ...numbers, ...choice },
+        Nested: { ...choice, allOf: [ref("NumbersOrText")] },
+        Items: { items: numbers.items },
+        Implicit: { allOf: [ref("Items"), { minItems: 1 }] },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const layer: api.Layer = [1, 2], nested: api.Nested = [1];
+        layer.at(0) satisfies number | undefined;
+        nested.at(0) satisfies number | undefined;
+        layer.push(3);
+        nested.push(2);
+        layer.push(/*TS2345*/"bad"/*end*/);
+        nested.push(/*TS2345*/"bad"/*end*/);
+        type Short = Assert<[1] extends api.Layer ? false : true>;
+        type Code = Assert<Equal<Extract<api.Layer, string>, api.Code>>;
+        const text: api.Nested = "yes";
+        const implicit: api.Implicit = [1];
+        implicit.push(/*TS2345*/"bad"/*end*/);
+        const others: api.Implicit[] = ["ok", false, null, {}];
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "narrows array choices by required positions and compatible lengths (%s)",
     async (mode) => {
       const integer = { type: "integer" };
