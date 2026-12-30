@@ -488,6 +488,26 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("keeps ordinary numbers when the parent accepts fractions", async () => {
+    const numeric = { type: "number" };
+
+    const { save } = await client(
+      {
+        ...listOf({ anyOf: [integer, numeric] }),
+        anyOf: [
+          listOf({ ...numeric, format: "int64" }),
+          listOf({ type: "boolean" }),
+        ],
+      },
+      'const values: api.SaveInput["body"] = [3.5, 4];'
+    );
+
+    await expect(save([3.5, 4])).resolves.toStrictEqual({
+      sent: "[3.5,4]",
+      data: [3.5, 4],
+    });
+  });
+
   it("rejects incompatible integer representations across matched groups", async () => {
     const either = {
       anyOf: [
