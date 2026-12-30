@@ -797,11 +797,16 @@ function selectedArray(
 function conditionalProjection(
   context: WireContext,
   positive: TypeExpr,
-  alternative: TypeExpr
+  alternative: TypeExpr,
+  selection: ReturnType<typeof guardProjection>
 ) {
   const { graph, node, schema } = context;
 
-  function namedLimit(arm: TypeExpr, key: string) {
+  function untyped(arm: TypeExpr, key: string) {
+    if (typeProjection(arm) === "unknown") {
+      return true;
+    }
+
     if (isString(arm) || arm.kind !== "ref") {
       return false;
     }
@@ -817,22 +822,28 @@ function conditionalProjection(
     return constantMatch(graph, { ...target, value: rest }) === true;
   }
 
-  const untyped = [positive, alternative].filter(
-    (arm) => typeProjection(arm) === "unknown"
-  );
+  const untypedThen = untyped(positive, "then");
+  const untypedElse = untyped(alternative, "else");
 
-  if (
-    untyped.length ||
-    namedLimit(positive, "then") ||
-    namedLimit(alternative, "else")
-  ) {
+  // Field presence partitions objects only when the outcomes distinguish
+  // their shapes. Non-objects satisfy an untyped required guard.
+  if (selection && !(untypedThen && untypedElse)) {
+    return union([
+      intersect([selection.positive, positive]),
+      intersect([selection.negative, alternative]),
+    ]);
+  }
+
+  if (untypedThen || untypedElse) {
     const value = Object.fromEntries(
       Object.entries(schema).filter(([key]) =>
         ["if", "then", "else"].includes(key)
       )
     );
 
-    const mode = untyped.some((arm) => !checkedArrayBounds(arm))
+    const mode = [positive, alternative].some(
+      (arm) => typeProjection(arm) === "unknown" && !checkedArrayBounds(arm)
+    )
       ? "possible"
       : "include";
 
@@ -849,6 +860,10 @@ function conditionalProjection(
 
     if (lengths && lengths.length > 0) {
       return union(lengths);
+    }
+
+    if (mode === "possible") {
+      return "unknown";
     }
   }
 
@@ -912,12 +927,12 @@ function conditional(context: WireContext): TypeExpr {
   return {
     kind: "checked",
     type: "unknown",
-    projection: selection
-      ? union([
-          intersect([selection.positive, positive]),
-          intersect([selection.negative, alternative]),
-        ])
-      : conditionalProjection(context, positive, alternative),
+    projection: conditionalProjection(
+      context,
+      positive,
+      alternative,
+      selection
+    ),
     constraint: {
       kind: "if",
       condition: syntheticThen ? matchOnly(test) : test,
