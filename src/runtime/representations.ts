@@ -1053,15 +1053,15 @@ type RangeJsonBody<
   Values = Original | ([Supplied] extends [never] ? Body : Supplied),
 > = Exclude<Values, InvalidBody<Input> | URLSearchParams> &
   ([JsonChecks<Body, Mode>] extends [never]
-    ? unknown
-    : | Blob
+    ? Body
+    : | (Blob & Body)
       | (JsonBody<Body, Exclude<Supplied, Blob>, Mode, Keys> &
           CheckedBodyKeys<Body, Supplied, Keys, Mode>));
 
 // Resolve a media alternative before using it to contextually type an
 // inline toJSON method. Its return type can decide whether the body is valid.
 type JsonSelection<Input, Checked> = Checked extends { body: infer Body }
-  ? Input & { body: Body }
+  ? { [K in keyof Input]: K extends "body" ? Body : Input[K] }
   : Checked;
 
 type SelectedRequest<
