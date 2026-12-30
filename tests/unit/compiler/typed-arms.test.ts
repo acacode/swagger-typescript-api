@@ -271,6 +271,57 @@ describe("Disjunctions in typed containers", () => {
   );
 
   it.each(fetchModes)(
+    "respects conditional array bounds without widening item methods (%s)",
+    async (mode) => {
+      const id = { type: "integer", format: "int64" };
+      const type = ["array", "integer"];
+      const numbers = { anyOf: [list, id] };
+      const length = { minItems: 2 };
+      const positive = { minimum: 1 };
+
+      const guarded = {
+        type,
+        if: { type: "array" },
+        ...select("then", length),
+        else: positive,
+      };
+
+      const source = schemaDocument("3.1.2", {
+        Choice: numbers,
+        Before: { allOf: [guarded, ref("Choice")] },
+        After: {
+          allOf: [
+            numbers,
+            { type, if: id, ...select("then", positive), else: length },
+          ],
+        },
+        Optional: {
+          ...numbers,
+          ...guarded,
+          if: { minItems: 1 },
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const before: api.Before = ["a", "b"], after: api.After = ["a", "b"];
+        const ids: [api.Before, api.After] = [3n, 4n];
+        before.at(0) satisfies string | undefined;
+        after.push("c");
+        before.push(/*TS2345*/false/*end*/);
+        after.unshift(/*TS2345*/false/*end*/);
+        type Short = Assert<["a"] extends api.Before | api.After ? false : true>;
+        const empty: api.Optional = [];
+        empty.push(/*TS2345*/false/*end*/);
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "narrows array choices by required positions and compatible lengths (%s)",
     async (mode) => {
       const integer = { type: "integer" };
