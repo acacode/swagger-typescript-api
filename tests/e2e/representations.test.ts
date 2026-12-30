@@ -837,6 +837,40 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("checks the serialized value of methods that shadow optional JSON fields", async () => {
+    const schema = {
+      ...closedObject({ toString: text, valueOf: text }),
+      type: ["object", "array", "string"],
+      allOf: [{ items: number }],
+    };
+
+    const sent = await exercise(
+      document({ "/save": send("save", { [json]: { schema } }) }),
+      `
+      const invalid = Object.assign(()=>"ok",{toJSON:()=>42});
+      const stored = {valueOf:invalid};
+      if(false) {
+        items.save({/*TS2322*/body/*end*/:{toString:invalid}});
+        items.save({/*TS2322*/body/*end*/:stored});
+        items.save({/*TS2375*/body/*end*/:{valueOf:undefined}});
+      }
+      class Numeric { valueOf() { return 42; } }
+      await items.save({body:new Numeric()});
+      if(${mode === "default"}) {
+        const valid = Object.assign(()=>"ok",{toJSON:()=>"text"});
+        const omitted = Object.assign(()=>"ok",{toJSON:()=>undefined});
+        await items.save({body:{toString:valid,valueOf:omitted}});
+      } else {
+        await items.save({body:{toString:"text"}});
+      }
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe("{}");
+    await expect(sent[1]?.text()).resolves.toBe('{"toString":"text"}');
+  });
+
   it("checks required and forbidden JSON fields after applying their toJSON methods", async () => {
     const schema = {
       ...closedObject({ constructor: true }),
