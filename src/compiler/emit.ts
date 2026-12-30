@@ -410,6 +410,34 @@ function compatibleArray(
   return true;
 }
 
+function* intersectionMembers(members: TypeExpr[], lookup: Lookup) {
+  const pending = new Set(members);
+
+  for (const member of pending) {
+    const type = resolveReference(member, lookup);
+
+    if (!isString(type) && type.kind === "intersection") {
+      for (const term of type.members) {
+        pending.add(term);
+      }
+    } else {
+      yield type;
+    }
+  }
+}
+
+function requiredArm(type: TypeExpr, lookup: Lookup) {
+  if (!isString(type) && type.kind === "intersection") {
+    return (
+      intersectionMembers(type.members, lookup).find(
+        (part) => isContainer(part) || isScalarArm(part)
+      ) ?? type
+    );
+  }
+
+  return type;
+}
+
 function choiceConstraints(
   branches: TypeExpr[],
   lookup: Lookup,
@@ -437,7 +465,10 @@ function choiceConstraints(
       continue;
     }
 
-    const explicit = named ? projectedIntersection(type) : type;
+    const explicit = requiredArm(
+      named ? projectedIntersection(type) : type,
+      lookup
+    );
 
     if (isContainer(explicit)) {
       arms[explicit.kind].push(arm);
@@ -524,18 +555,25 @@ function projectedGuard(type: TypeExpr) {
     : "excludeIterables";
 }
 
+function implicitDictionary(choice: TypeExpr) {
+  if (isString(choice) || choice.kind !== "object") {
+    return false;
+  }
+
+  return (
+    choice.index === "unknown" &&
+    !choice.fields.length &&
+    choice.additional === undefined &&
+    choice.patterns === undefined
+  );
+}
+
 function projectedObject(choice: ObjectExpr, constraint: TypeExpr): ObjectExpr {
   if (choice.index === undefined) {
     return { ...choice, guard: projectedGuard(choice) };
   }
 
-  const implicitDictionary =
-    choice.index === "unknown" &&
-    !choice.fields.length &&
-    choice.additional === undefined &&
-    choice.patterns === undefined;
-
-  if (implicitDictionary && constraint !== "unknown") {
+  if (implicitDictionary(choice) && constraint !== "unknown") {
     return { kind: "object", fields: [], guard: projectedGuard(constraint) };
   }
 
@@ -596,7 +634,92 @@ function containerConstraints(members: TypeExpr[], lookup: Lookup) {
   return { parts, limit, rest, groups };
 }
 
-function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
+function onlyArrays(type: TypeExpr): boolean {
+  return (
+    !isString(type) &&
+    (type.kind === "array" ||
+      (type.kind === "union" && type.members.every(onlyArrays)))
+  );
+}
+
+function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
+  const resolved = intersectionMembers(members, lookup)
+    .map((part) => (checkedArrayBounds(part) ? part : typeProjection(part)))
+    .filter((part) => part !== "unknown")
+    .toArray();
+
+  const { parts, limit, requirements } = arrayRequirements(resolved, lookup);
+  const arrays: TypeExpr[] = [limit];
+  const objects: TypeExpr[] = [];
+  const scalars: TypeExpr[] = [];
+  const untyped: Extract<TypeExpr, { kind: "untyped" }>[] = [];
+  const variants: TypeExpr[] = [];
+
+  for (const part of parts) {
+    if (isString(part)) {
+      return members;
+    }
+
+    if (part.kind === "untyped") {
+      untyped.push(part);
+      continue;
+    }
+
+    const group = choiceConstraints(
+      "members" in part ? part.members : [part],
+      lookup,
+      requirements ?? { arrays: [], min: 0, max: Infinity }
+    );
+
+    if (group?.scalar === undefined || group.scalar === "unknown") {
+      return members;
+    }
+
+    if (!isString(group.array) && group.array.kind === "union") {
+      variants.push(group.array);
+    } else {
+      arrays.push(group.array);
+    }
+
+    objects.push(group.object);
+    scalars.push(group.scalar);
+  }
+
+  if (!scalars.length) {
+    return limit !== "unknown" && untyped.length
+      ? [applyArrayLimit(intersect(untyped), limit, lookup)]
+      : members;
+  }
+
+  if (variants.length > 1 || parts.every(onlyArrays)) {
+    return members;
+  }
+
+  const common = intersect([...arrays, ...untyped.map((item) => item.array)]);
+
+  const array = variants.length
+    ? applyArrayLimit(union(variants), common, lookup)
+    : common;
+
+  const constraint = intersect(untyped.map((item) => item.object));
+
+  const sibling =
+    objects.find((item) => !implicitDictionary(item)) ?? constraint;
+
+  const object = intersect([
+    constraint,
+    ...objects.map((part) =>
+      !isString(part) && part.kind === "object"
+        ? projectedObject(part, sibling)
+        : part
+    ),
+  ]);
+
+  return [union([array, object, intersect(scalars)])];
+}
+
+function projectContainers(original: TypeExpr[], lookup: Lookup): TypeExpr[] {
+  const members = projectArrayChoices(original, lookup);
   const { parts, limit, rest, groups } = containerConstraints(members, lookup);
 
   if (!groups.length && limit === "unknown") {
@@ -680,22 +803,6 @@ function projectContainers(members: TypeExpr[], lookup: Lookup): TypeExpr[] {
   return members;
 }
 
-function* intersectionMembers(members: TypeExpr[], lookup: Lookup) {
-  const pending = new Set(members);
-
-  for (const member of pending) {
-    const type = resolveReference(member, lookup);
-
-    if (!isString(type) && type.kind === "intersection") {
-      for (const term of type.members) {
-        pending.add(term);
-      }
-    } else {
-      yield type;
-    }
-  }
-}
-
 function arrayIntersection(
   members: TypeExpr[],
   emit: (member: TypeExpr) => ts.TypeNode,
@@ -718,9 +825,9 @@ function arrayIntersection(
       return undefined;
     }
 
-    const bounds = type.kind === "checked" ? type.constraint : type;
+    const bounds = type.kind === "checked" ? checkedArrayBounds(type) : type;
 
-    if (bounds.kind === "array") {
+    if (bounds?.kind === "array") {
       min = Math.max(min, bounds.min);
       max = Math.min(max, bounds.max ?? Infinity);
     }
