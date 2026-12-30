@@ -400,6 +400,56 @@ describe("Disjunctions in typed containers", () => {
   );
 
   it.each(fetchModes)(
+    "admits only eligible non-array types alongside a selected list (%s)",
+    async (mode) => {
+      const integer = { type: "integer" };
+      const positive = { minimum: 1 };
+      const words = { ...list, minItems: 2 };
+      const guarded = { if: integer, ...select("then", positive), else: words };
+
+      const source = schemaDocument("3.1.2", {
+        Words: words,
+        Flag: { type: "boolean" },
+        NumberOrList: guarded,
+        FlagOrList: { ...guarded, if: ref("Flag"), else: ref("Words") },
+        RowOrList: {
+          if: { not: { type: "object" } },
+          ...select("then", list),
+          else: positive,
+        },
+        Optional: { ...guarded, else: { items: text } },
+        Precise: {
+          ...guarded,
+          type: ["integer", "array"],
+          format: "int64",
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const numbers: api.NumberOrList[] = [1, ["a", "b"]];
+        const flags: api.FlagOrList[] = [false, ["a", "b"]];
+        const rows: api.RowOrList[] = [{id: 1}, ["a"]];
+        const optional: api.Optional[] = [false, {}, 1, null, "a", ["a"]];
+        const precise: api.Precise = 9007199254740993n;
+        type NoObject = Assert<{} extends api.NumberOrList | api.FlagOrList ? false : true>;
+        type NoFlag = Assert<false extends api.NumberOrList | api.RowOrList ? false : true>;
+        type NoNumber = Assert<number extends api.FlagOrList | api.RowOrList | api.Precise ? false : true>;
+        type TooShort = Assert<["a"] extends api.NumberOrList | api.FlagOrList ? false : true>;
+        declare const value: api.RowOrList;
+        if (Array.isArray(value)) {
+          value.at(0) satisfies string | undefined;
+          value.push(/*TS2345*/false/*end*/);
+        }
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "keeps guaranteed array lengths through extra checks and aliases (%s)",
     async (mode) => {
       const limit = { minItems: 2 };
