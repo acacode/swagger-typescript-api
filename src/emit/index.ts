@@ -121,7 +121,7 @@ function methodSignature(method: Method) {
       parameters.push("Keys extends PropertyKey = never");
       values.push("Keys");
 
-      if (ranged) {
+      if (guard.name !== "CheckedRequest") {
         parameters.push("Original = unknown");
         values.push("Original");
       }

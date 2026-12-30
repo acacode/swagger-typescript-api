@@ -1176,7 +1176,7 @@ function requestGuard(
   closed: Map<string, string[] | "closed">
 ): RequestGuard {
   const [single] = media;
-  const inferKeys = closed.values().some(Array.isArray);
+  const inferKeys = closed.size > 0;
 
   if (!ranged && media.length === 1 && single) {
     const args: string[] = [];
@@ -1190,7 +1190,7 @@ function requestGuard(
       args.push(JSON.stringify(keys));
     }
 
-    return { name: "CheckedRequest", args, inferKeys };
+    return { name: "CheckedRequest", args, inferKeys: Array.isArray(keys) };
   }
 
   if (!ranged) {

@@ -890,7 +890,13 @@ type CheckedBody<
           : Model
         : never;
 
-type BodyFields<T> = T extends NonObject ? never : FieldNames<T>;
+// An index signature on a constituent of a closed model does not allow
+// extra literal keys that disappeared from the inferred body.
+type BodyFields<T, Keys = string, Mode = unknown> = T extends NonObject
+  ? never
+  : string extends Exclude<keyof T, Keys>
+    ? AllowedNames<T, Mode>
+    : FieldNames<T>;
 
 // An array index signature would reject interfaces with no index signature.
 // Keep numeric keys from objects and match 0 and "0" as one JSON field.
@@ -900,9 +906,12 @@ type BodyKeyNames<Keys> = keyof (readonly unknown[]) extends Keys
 
 // Inferring a common body from {body: A} | {body: A & B} can drop B.
 // Infer the keys separately and check the ones the common body lost.
-type CheckedBodyKeys<Model, Supplied, Keys extends PropertyKey> = [
-  Keys,
-] extends [never]
+type CheckedBodyKeys<
+  Model,
+  Supplied,
+  Keys extends PropertyKey,
+  Mode = unknown,
+> = [Keys] extends [never]
   ? unknown
   : | Extract<Model, NonObject>
     // Match an empty tuple before inferring keys from the object branches.
@@ -914,7 +923,10 @@ type CheckedBodyKeys<Model, Supplied, Keys extends PropertyKey> = [
             [K in Keys]?: K extends keyof Supplied ? Supplied[K] : unknown;
           }
         : ForbiddenFields<
-            Exclude<BodyKeyNames<Keys>, BodyFields<Model | Supplied>>
+            Exclude<
+              BodyKeyNames<Keys>,
+              BodyFields<Model, Keys, Mode> | BodyFields<Supplied>
+            >
           >);
 
 /** @public */
@@ -937,9 +949,18 @@ export type CheckedRequest<
         Mode,
         Keys
       > &
-        CheckedBodyKeys<Input[K], Supplied, Keys>
+        CheckedBodyKeys<Input[K], Supplied, Keys, Mode>
     : Input[K];
 };
+
+// A dictionary on a different media type can widen the inferred keys
+// to string. Recover the keys of just this media type from the original.
+type MediaKeys<Inferred extends PropertyKey, Body, Original> =
+  string extends Exclude<Inferred, BodyFields<Body>>
+    ? MemberKeys<Exclude<Original, NonObject>>
+    : keyof string extends Inferred
+      ? Inferred & string
+      : Inferred;
 
 type SelectedRequest<
   Input,
@@ -947,20 +968,16 @@ type SelectedRequest<
   Name extends string,
   Selection,
   Inferred extends PropertyKey,
-  Original = never,
+  Original,
   Rule = Selection extends [infer Kind, unknown] ? Kind : Selection,
   Mode = Selection extends [unknown, infer Bound] ? Bound : "json",
-  Keys extends PropertyKey = Mode extends string[]
-    ? keyof string extends Inferred
-      ? Inferred & string
-      : Inferred
-    : never,
   Body = FieldAt<Input, "body">,
+  Keys extends PropertyKey = Mode extends ClosedJson
+    ? MediaKeys<Inferred, Body, Original>
+    : never,
   // A mapped request can infer only the implicit Blob arm of a range.
   // Retain the other submitted bodies when filtering invalid values.
-  Values = Mode extends string[]
-    ? Original | ([Supplied] extends [never] ? Body : Supplied)
-    : Supplied,
+  Values = Original | ([Supplied] extends [never] ? Body : Supplied),
 > =
   MediaEssence<Name> extends JsonMedia
     ? Rule extends "range"
@@ -969,7 +986,7 @@ type SelectedRequest<
             (
               | Blob
               | (JsonBody<Body, Exclude<Supplied, Blob>, Mode, Keys> &
-                  CheckedBodyKeys<Body, Supplied, Keys>)
+                  CheckedBodyKeys<Body, Supplied, Keys, Mode>)
             );
         }
       : CheckedRequest<Input, Supplied, Mode, Keys>
@@ -1019,11 +1036,26 @@ export type SubmittedField<
       : never
     : never;
 
+// Infer dictionary values separately so their index signatures do not
+// erase the finite keys of another body during generic forwarding.
 type InferRequestFields<T, Closed, Keys extends PropertyKey, Bodies> = [
   Closed,
 ] extends [never]
   ? T
-  : { [K in keyof T]: T[K] } & { body?: CheckedBodyKeys<Bodies, Bodies, Keys> };
+  : { [K in keyof T]: T[K] } & {
+      body?:
+        | CheckedBodyKeys<Bodies, Bodies, Keys>
+        | Record<
+            string,
+            Bodies extends Record<string, infer Value> ? Value : unknown
+          >;
+    };
+
+// The mapped view may miss every member of a stored union. Continue
+// checking when the original request was inferred independently.
+type RequestView<Supplied, Original> = unknown extends Supplied
+  ? NoInfer<Original>
+  : Supplied;
 
 /** @public */
 export type CheckedMediaRequest<
@@ -1032,22 +1064,26 @@ export type CheckedMediaRequest<
   OpenForms = never,
   Closed = unknown,
   Keys extends PropertyKey = never,
-> = unknown extends Supplied
-  ? InferRequestFields<Supplied, keyof Closed, Keys, FieldAt<Input, "body">> &
-      Input
-  : Input extends { contentType: infer Name extends string }
-    ? SelectedRequest<
-        Input,
-        SubmittedBody<Supplied, Name>,
-        Name,
-        Name extends OpenForms
-          ? "open"
-          : Name extends keyof Closed
-            ? ["checked", Closed[Name]]
-            : "checked",
-        Keys
-      >
-    : Input;
+  Original = unknown,
+> =
+  unknown extends RequestView<Supplied, Original>
+    ? InferRequestFields<Supplied, keyof Closed, Keys, FieldAt<Input, "body">> &
+        Original &
+        Input
+    : Input extends { contentType: infer Name extends string }
+      ? SelectedRequest<
+          Input,
+          SubmittedBody<Supplied, Name>,
+          Name,
+          Name extends OpenForms
+            ? "open"
+            : Name extends keyof Closed
+              ? ["checked", Closed[Name]]
+              : "checked",
+          Keys,
+          SubmittedBody<Original, Name>
+        >
+      : Input;
 
 /** @public */
 export type CheckedRangeRequest<
@@ -1057,25 +1093,26 @@ export type CheckedRangeRequest<
   Implicit extends number[] = [],
   Keys extends PropertyKey = never,
   Original = unknown,
-> = unknown extends Supplied
-  ? InferRequestFields<
-      Supplied,
-      Extract<Rules[number][1], [string, ClosedJson]>,
-      Keys,
-      FieldAt<Input, "body"> | string | unknown[]
-    > &
-      Original &
-      Input
-  : Input extends { contentType: infer Name extends string }
-    ? SelectedRequest<
-        Input,
-        SubmittedBody<Supplied, Name>,
-        Name,
-        RequestContent<Name, Rules, Implicit>["body"],
+> =
+  unknown extends RequestView<Supplied, Original>
+    ? InferRequestFields<
+        Supplied,
+        Extract<Rules[number][1], [string, ClosedJson]>,
         Keys,
-        SubmittedBody<Original, Name>
-      >
-    : Input;
+        FieldAt<Input, "body"> | string | unknown[]
+      > &
+        Original &
+        Input
+    : Input extends { contentType: infer Name extends string }
+      ? SelectedRequest<
+          Input,
+          SubmittedBody<Supplied, Name>,
+          Name,
+          RequestContent<Name, Rules, Implicit>["body"],
+          Keys,
+          SubmittedBody<Original, Name>
+        >
+      : Input;
 
 type RangeBody<Mime extends string, Body, Binary> = Mime extends JsonMedia
   ? Body

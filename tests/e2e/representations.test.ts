@@ -1587,7 +1587,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     const id = {
       schema: { ...closedObject({ id: number }), required: ["id"] },
     };
+
     const open = { schema: { type: "object" } };
+
     const source = document({
       "/pick": send("pick", { [json]: id, "application/other+json": open }),
       "/fallback": send("fallback", { [json]: id, "*/*": open }),
