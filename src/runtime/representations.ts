@@ -750,17 +750,19 @@ type MediaAttributes<
 
 type JsonMedia = `${string}/json` | `${string}+json`;
 
+type Callable = (...args: never[]) => void;
+
 type InvalidBody<Input> =
   | FormData
   | symbol
-  | ((...args: never[]) => void)
+  | Callable
   | (Input extends { body: unknown } ? undefined : never);
 
 type Transport = Blob | File | FormData | URLSearchParams;
 
 type JsonField<T> = T extends { toJSON(key: string): infer Value } ? Value : T;
 
-type OmittedJsonField = undefined | symbol | ((...args: never[]) => void);
+type OmittedJsonField = undefined | symbol | Callable;
 
 type JsonFields<T> = DefinedFields<
   { [K in keyof T]: JsonField<T[K]> },
@@ -836,9 +838,14 @@ type ForbiddenFields<Names extends PropertyKey> = {
   [K in Names]?: K extends keyof Prototype ? JsonMethod<K> : never;
 };
 
-// Functions can match an object with no required fields, even after their
-// call signatures disappear from an inferred union. Exclude the inherited
-// Function method unless the body declares the symbol itself.
+// Inference can drop a callable from a union and keep the other body's
+// own Symbol.hasInstance. Don't let that key admit the inherited method.
+type JsonKeys<Keys, Original> = typeof Symbol.hasInstance extends Keys
+  ? [Extract<Original, Callable>] extends [never]
+    ? Keys
+    : never
+  : Keys;
+
 type JsonAlternatives<T, Supplied, Mode, Keys> = T extends NonObject
   ? T
   : T extends object
@@ -968,7 +975,7 @@ export type CheckedRequest<
             ? never
             : null | readonly unknown[]),
         Mode,
-        Keys
+        JsonKeys<Keys, FieldAt<Original, "body">>
       > &
         CheckedBodyKeys<Input[K], Supplied, Keys, Mode, Original>
     : Input[K];
@@ -994,7 +1001,7 @@ type SelectedRequest<
   Mode = Selection extends [unknown, infer Bound] ? Bound : "json",
   Body = FieldAt<Input, "body">,
   Keys extends PropertyKey = Mode extends ClosedJson
-    ? MediaKeys<Inferred, Body, Original>
+    ? JsonKeys<MediaKeys<Inferred, Body, Original>, Original>
     : never,
   // A mapped request can infer only the implicit Blob arm of a range.
   // Retain the other submitted bodies when filtering invalid values.

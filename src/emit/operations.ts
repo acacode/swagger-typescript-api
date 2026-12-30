@@ -1190,7 +1190,7 @@ function requestGuard(
       args.push(JSON.stringify(keys));
     }
 
-    return { name: "CheckedRequest", args, inferKeys: Array.isArray(keys) };
+    return { name: "CheckedRequest", args, inferKeys };
   }
 
   if (!ranged) {
