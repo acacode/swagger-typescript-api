@@ -515,6 +515,32 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     expect(data).toStrictEqual(body);
   });
 
+  it("uses only matching intersections to select nested numeric literals", async () => {
+    const positive = { ...integer, minimum: 1 };
+    const two = ref("Two");
+
+    const small = {
+      allOf: [{ anyOf: [{ const: 4 }, positive] }, { maximum: 1 }],
+    };
+
+    const excluded = { allOf: [two, { minimum: 3 }] };
+
+    const { save } = await client(
+      record({
+        literal: listOf({ anyOf: [exact, { anyOf: [two, small] }] }),
+        excludedLiteral: listOf({
+          anyOf: [{ anyOf: [excluded, positive] }, exact],
+        }),
+      }),
+      `const row: api.Row = { literal: [1n, 2, 3n], excludedLiteral: [1n, 2n, 3n] };`,
+      { Two: { const: 2 } }
+    );
+
+    const body = { literal: [1n, 2, 3n], excludedLiteral: [1n, 2n, 3n] };
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
   it("shares int64 between a single array choice and sibling items", async () => {
     const plain = listOf(integer);
     const text = listOf({ type: "string" });
