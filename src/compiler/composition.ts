@@ -2182,7 +2182,8 @@ export function composition(
     (schema["type"] !== undefined || containerHint(schema) !== undefined);
 
   const grouped =
-    Array.isArray(schema["allOf"]) && !singleReference(graph, schema);
+    (Array.isArray(schema["allOf"]) && !singleReference(graph, schema)) ||
+    (Array.isArray(schema["anyOf"]) && Array.isArray(schema["oneOf"]));
 
   if (!overlap && !branching && !grouped && !hasSiblings(graph, schema)) {
     if (hasBoundPredicate(graph, schema)) {
