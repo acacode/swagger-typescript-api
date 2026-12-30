@@ -1731,7 +1731,7 @@ function integerArrayBranches(
     }
 
     if (
-      schemaLayers(graph, branches, "projection", constraintTarget).some(
+      schemaLayers(graph, branches, "validation", constraintTarget).some(
         ({ schema }) => schema["format"] === "int64"
       )
     ) {
