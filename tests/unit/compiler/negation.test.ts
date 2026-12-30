@@ -303,3 +303,87 @@ describe("Nullable negation", () => {
     expect(accepts("Choice", null)).toBeFalsy();
   });
 });
+
+describe("Array length negation", () => {
+  it.each(fetchModes)(
+    "excludes disjoint and conditional array lengths in %s clients",
+    async (mode) => {
+      const numbers = { type: "array", items: { type: "integer" } };
+      const pair = { minItems: 2, maxItems: 2 };
+      const first = { minItems: 1, maxItems: 3 };
+      const second = { minItems: 2, maxItems: 4 };
+
+      const source = schemaDocument("3.2.1", {
+        Short: { type: "array", maxItems: 1 },
+        Pair: { ...numbers, not: { anyOf: [ref("Short"), { minItems: 3 }] } },
+        Overlap: { ...numbers, not: { oneOf: [first, second] } },
+        Nested: { ...numbers, not: { allOf: [first, { not: pair }] } },
+        Conditional: {
+          ...numbers,
+          not: { if: { minItems: 2 }, else: { minItems: 1 } },
+        },
+        ItemMatch: { ...numbers, not: { ...pair, items: { const: 1 } } },
+      });
+
+      const result = await generateForMode(source, mode);
+
+      const issues = await consumerDiagnostics(
+        result,
+        `
+        type Pair = Assert<Equal<api.Pair, [number, number]>>;
+        type Empty = Assert<Equal<api.Conditional, []>>;
+        const overlap: api.Overlap[] = [[], [1, 2], [1, 2, 3], [1, 2, 3, 4, 5]];
+        type FirstOnly = Assert<[1] extends api.Overlap ? false : true>;
+        type SecondOnly = Assert<[1, 2, 3, 4] extends api.Overlap ? false : true>;
+        const nested: api.Nested[] = [[], [1, 2], [1, 2, 3, 4]];
+        type Single = Assert<[1] extends api.Nested ? false : true>;
+        type Triple = Assert<[1, 2, 3] extends api.Nested ? false : true>;
+        const partial: api.ItemMatch = [1, 2];
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+
+      const warning = result.diagnostics.find(
+        (issue) => issue.source?.pointer === "/components/schemas/ItemMatch"
+      );
+
+      expect(warning?.code).toBe("SCHEMA_APPROXIMATION");
+    }
+  );
+
+  it.each(["wide", "nested"])(
+    "bounds the work of projecting %s array length exclusions",
+    async (exclusion) => {
+      let not: Raw = { maxItems: 2 };
+
+      if (exclusion === "wide") {
+        const lengths = Array.from({ length: 64 }, (_, index) => {
+          const size = 2 * index + 1;
+
+          return { minItems: size, maxItems: size };
+        });
+
+        not = {
+          anyOf: [...Array.from({ length: 8000 }, () => false), ...lengths],
+        };
+      } else {
+        for (let depth = 0; depth < 500; depth += 1) {
+          not = { type: "array", not };
+        }
+      }
+
+      const source = schemaDocument("3.2.1", {
+        Numbers: { type: "array", items: { type: "integer" }, not },
+      });
+
+      const result = await generateForMode(source, "standalone");
+
+      const warning = result.diagnostics.find(
+        (issue) => issue.source?.pointer === "/components/schemas/Numbers"
+      );
+
+      expect(warning?.code).toBe("SCHEMA_APPROXIMATION");
+    }
+  );
+});
