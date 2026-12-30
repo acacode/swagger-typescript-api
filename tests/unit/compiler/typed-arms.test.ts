@@ -188,12 +188,16 @@ describe("Disjunctions in typed containers", () => {
         minItems: 2,
       };
 
+      const rowOrId = { ...bounded, anyOf: [ref("Row"), id] };
+
       const source = schemaDocument("3.1.2", {
         NonEmpty: { allOf: [numbers, { minItems: 1 }] },
         Id: id,
         NumbersOrId: { anyOf: [ref("NonEmpty"), ref("Id")] },
         Named: { allOf: [bounded, ref("NumbersOrId")] },
         Inline: { allOf: [{ anyOf: [numbers, id, ref("Row")] }, bounded] },
+        RowOrId: rowOrId,
+        Dictionary: { ...rowOrId, additionalProperties: true },
         Code: { const: "ok" },
         Layer: {
           allOf: [{ anyOf: [ref("NonEmpty"), ref("Code")] }, { minItems: 2 }],
@@ -237,6 +241,10 @@ describe("Disjunctions in typed containers", () => {
         list.push(/*TS2345*/"bad"/*end*/);
         const inline: api.Inline = [1, 2], named: api.Named = [1, 2];
         const valid: api.Inline[] = [row, 9007199254740993n];
+        const noList: api.RowOrId[] = [row, 7n];
+        type NoArray = Assert<[1, 2] extends api.RowOrId ? false : true>;
+        type NoEmpty = Assert<{} extends api.RowOrId ? false : true>;
+        type Index = Assert<Row extends api.Dictionary ? false : true>;
         named.at(0) satisfies number | undefined;
         named.push(3);
         inline.push(/*TS2345*/false/*end*/);
