@@ -754,8 +754,12 @@ type InvalidBody<Input> =
 
 type Transport = Blob | File | FormData | URLSearchParams;
 
-// JSON omits properties whose values can only be undefined, symbols or functions.
-type OmittedValue = undefined | symbol | ((...args: never[]) => void);
+type JsonField<T> = T extends { toJSON(key: string): infer Value } ? Value : T;
+
+type JsonFields<T> = DefinedFields<
+  { [K in keyof T]: JsonField<T[K]> },
+  undefined | symbol | ((...args: never[]) => void)
+>;
 
 // Structural assignment can read Object.prototype even when a required
 // JSON field is missing. Only count keys declared by the submitted type.
@@ -812,7 +816,7 @@ type MissingMethods<
     ? never
     : S extends object
       ? [Mode extends ClosedJson ? OtherKeys<S, T> : never] extends [never]
-        ? Exclude<Required, keyof DefinedFields<S, OmittedValue>>
+        ? Exclude<Required, keyof JsonFields<S>>
         : never
       : never;
 
