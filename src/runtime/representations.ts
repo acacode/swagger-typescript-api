@@ -882,20 +882,21 @@ type UnmatchedObjects<Supplied, Model> = Supplied extends NonObject
 
 // Inference can supply only the remainder of an intersection. Reject the
 // alternatives that would admit a missing method and keep the others.
+type MatchedBodies<Model, Unmatched> = Model extends unknown
+  ? [Extract<Unmatched, Model>] extends [never]
+    ? Model
+    : never
+  : never;
+
 type JsonBody<
   T,
   Supplied,
   Mode,
   Keys,
   Model = JsonAlternatives<T, Supplied, Mode, Keys>,
-  Unmatched = UnmatchedObjects<Supplied, Model>,
 > = [RequiredJsonMethods<T>] extends [never]
   ? Model
-  : Model extends unknown
-    ? [Extract<Unmatched, Model>] extends [never]
-      ? Model
-      : never
-    : never;
+  : MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>;
 
 type CheckedBody<
   Model,
@@ -990,6 +991,25 @@ type MediaKeys<Inferred extends PropertyKey, Body, Original> =
       ? Inferred & string
       : Inferred;
 
+type RangeJsonBody<
+  Input,
+  Supplied,
+  Mode,
+  Keys extends PropertyKey,
+  Original,
+  Body = FieldAt<Input, "body">,
+  // A mapped request can infer only the implicit Blob arm of a range.
+  // Retain the other submitted bodies when filtering invalid values.
+  Values = Original | ([Supplied] extends [never] ? Body : Supplied),
+> = Exclude<Values, InvalidBody<Input> | URLSearchParams> &
+  ([Extract<Mode, ClosedJson> | RequiredJsonMethods<Body>] extends [never]
+    ? unknown
+    : | Blob
+      | (JsonBody<Body, Exclude<Supplied, Blob>, Mode, Keys> &
+          CheckedBodyKeys<Body, Supplied, Keys, Mode>));
+
+// Resolve a media alternative before using it to contextually type an
+// inline toJSON method. Its return type can decide whether the body is valid.
 type SelectedRequest<
   Input,
   Supplied,
@@ -999,25 +1019,18 @@ type SelectedRequest<
   Original,
   Rule = Selection extends [infer Kind, unknown] ? Kind : Selection,
   Mode = Selection extends [unknown, infer Bound] ? Bound : "json",
-  Body = FieldAt<Input, "body">,
   Keys extends PropertyKey = Mode extends ClosedJson
-    ? JsonKeys<MediaKeys<Inferred, Body, Original>, Original>
+    ? JsonKeys<MediaKeys<Inferred, FieldAt<Input, "body">, Original>, Original>
     : never,
-  // A mapped request can infer only the implicit Blob arm of a range.
-  // Retain the other submitted bodies when filtering invalid values.
-  Values = Original | ([Supplied] extends [never] ? Body : Supplied),
 > =
   MediaEssence<Name> extends JsonMedia
-    ? Rule extends "range"
-      ? Input & {
-          body: Exclude<Values, InvalidBody<Input> | URLSearchParams> &
-            (
-              | Blob
-              | (JsonBody<Body, Exclude<Supplied, Blob>, Mode, Keys> &
-                  CheckedBodyKeys<Body, Supplied, Keys, Mode>)
-            );
-        }
-      : CheckedRequest<Input, Supplied, Mode, Keys>
+    ? (
+        Rule extends "range"
+          ? RangeJsonBody<Input, Supplied, Mode, Keys, Original>
+          : FieldAt<CheckedRequest<Input, Supplied, Mode, Keys>, "body">
+      ) extends infer Body
+      ? Input & { body: Body }
+      : never
     : MediaEssence<Name> extends "application/x-www-form-urlencoded"
       ? Rule extends "range"
         ? CheckedRequest<Input, Supplied, "range">
