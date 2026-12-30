@@ -5,7 +5,6 @@ import { assert, describe, expect, it, vi } from "vitest";
 import { generate } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import { compileConsumer, consumerDiagnostics } from "../consumer.ts";
-import { mark } from "../diagnostics.ts";
 import {
   contents,
   doc,
@@ -1430,7 +1429,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.save({body:{tag:"x",/*TS2322*/value/*end*/:Symbol()}});
         items.pick({contentType,/*TS2322*/body/*end*/:dropped});
         items.range({contentType,/*TS2322*/body/*end*/:omitted});
-        items.range({contentType,${mark(mode === "default" ? 2322 : 2739, "body")}:new Blob()});
+        items.range({contentType,/*TS2322*/body/*end*/:new Blob()});
       }
       const callable = Object.assign(()=>0,{toJSON:()=>9});
       await items.save({body:{tag:"x",value:callable,note:()=>1}});

@@ -1097,6 +1097,20 @@ type JsonValues<
   ? Supplied | JsonChild<Original, "body">
   : Supplied;
 
+// A generic bound can already guarantee every required value while the
+// submitted keys are still unresolved. Keep native transports out of JSON.
+type BoundedJson<T, Mode> = Mode extends "json"
+  ? [RequiredJsonKeys<T>] extends [never]
+    ? never
+    : T extends NonObject | Transport
+      ? never
+      : T &
+          NonCallableObject & {
+            append?: never;
+            arrayBuffer?: never;
+          } & PresentJsonFields<T, never, RequiredJsonKeys<T> & keyof T, string>
+  : never;
+
 type JsonBody<
   T,
   Supplied,
@@ -1112,7 +1126,8 @@ type JsonBody<
   >,
 > = [RequiredJsonMethods<T>] extends [never]
   ? Model
-  : MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>;
+  : | MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>
+    | BoundedJson<T, Mode>;
 
 type JsonChecks<Model, Mode> = Mode extends "json"
   ? RequiredJsonMethods<Model> | RequiredUnknown<Model>
@@ -1274,12 +1289,16 @@ type SelectedRequest<
     : never,
 > =
   MediaEssence<Name> extends JsonMedia
-    ? Rule extends "range"
-      ? JsonSelection<
+    ? | (Rule extends "range"
+          ? JsonSelection<
+              Input,
+              { body: RangeJsonBody<Input, Json, Mode, Keys, Original> }
+            >
+          : JsonSelection<Input, CheckedRequest<Input, Json, Mode, Keys>>)
+      | JsonSelection<
           Input,
-          { body: RangeJsonBody<Input, Json, Mode, Keys, Original> }
+          { body: BoundedJson<FieldAt<Input, "body">, Mode> }
         >
-      : JsonSelection<Input, CheckedRequest<Input, Json, Mode, Keys>>
     : MediaEssence<Name> extends "application/x-www-form-urlencoded"
       ? Rule extends "range"
         ? CheckedRequest<Input, Supplied, "range">
