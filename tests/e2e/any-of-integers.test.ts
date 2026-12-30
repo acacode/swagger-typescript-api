@@ -474,6 +474,10 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
           anyOf: [{ ...exact, enum: [1, 2] }, ref("Two"), integer],
         },
         nested: { anyOf: [{ anyOf: [integer, ref("Two")] }, exact] },
+        named: listOf({ anyOf: [ref("Choice"), exact] }),
+        ranged: listOf({
+          anyOf: [exact, { anyOf: [{ const: 2 }, { ...integer, minimum: 3 }] }],
+        }),
         guarded: { anyOf: [exact, bySign(ref("Two"), integer)] },
         joined: { allOf: [literal, format] },
         swapped: { allOf: [format, literal] },
@@ -484,7 +488,11 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       type Split = Assert<Equal<api.Row["split"][number], bigint | 2>>;
       type Ordinary = Assert<Equal<api.Row["ordinary"], 1>>;
     `,
-      { Two: { const: 2 }, Small: { enum: [1, 2, "3"] } }
+      {
+        Two: { const: 2 },
+        Small: { enum: [1, 2, "3"] },
+        Choice: { anyOf: [ref("Small"), { type: "boolean" }] },
+      }
     );
 
     const body = {
@@ -494,6 +502,8 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       mixed: [2, 3n, true],
       overlapping: 2,
       nested: 2n,
+      named: [1, 2, 3n, "3", true],
+      ranged: [2, 3n, 9_007_199_254_740_993n],
       guarded: 2n,
       joined: 2n,
       swapped: 2n,
