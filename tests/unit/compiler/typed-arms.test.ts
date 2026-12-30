@@ -114,6 +114,40 @@ describe("Disjunctions in typed containers", () => {
   );
 
   it.each(fetchModes)(
+    "keeps recursive tuple choices and their integer precision (%s)",
+    async (mode) => {
+      const integer = { type: "integer" };
+      const leaf = { type: "array", prefixItems: [text], items: integer };
+      const exact = { ...leaf, items: { ...integer, format: "int64" } };
+
+      const branch = {
+        type: "array",
+        prefixItems: [{ type: "boolean" }],
+        items: ref("Tree"),
+      };
+
+      const source = schemaDocument("3.1.2", {
+        Tree: {
+          type: "array",
+          minItems: 2,
+          allOf: [{ anyOf: [exact, branch] }, { anyOf: [branch, leaf] }],
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const tree: api.Tree = [true, [false, ["x", 9007199254740993n]]];
+        type Short = Assert<[true, ["x"]] extends api.Tree ? false : true>;
+        type Invalid = Assert<[true, ["x", 1]] extends api.Tree ? false : true>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "merges array constraints through named choices without widening methods (%s)",
     async (mode) => {
       const numbers = { type: "array", items: { type: "integer" } };
