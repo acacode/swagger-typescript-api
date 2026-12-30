@@ -939,21 +939,55 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ).resolves.toStrictEqual([expected, expected, expected]);
   });
 
+  const labels = {
+    oneOf: [
+      {
+        type: "object",
+        properties: { kind: { const: "required" }, toString: true },
+        required: ["kind", "toString"],
+      },
+      {
+        type: "object",
+        properties: { kind: { const: "optional" }, toString: text },
+        required: ["kind"],
+      },
+    ],
+  };
+
+  it("checks required JSON fields across finite vendor media choices", async () => {
+    const sent = await exercise(
+      document({
+        "/save": send("save", { "application/*": { schema: labels } }, false),
+      }),
+      `
+      async function save(contentType:"application/vnd.1+json" | "application/vnd.2+json") {
+        if(false) {
+          items.save(/*TS2345*/{contentType,body:{kind:"required"}}/*end*/);
+          items.save(/*TS2345*/{contentType,body:{kind:"required",toString:undefined}}/*end*/);
+          items.save(/*TS2345*/{contentType,body:{kind:"required",toString:()=>1}}/*end*/);
+          items.save(/*TS2345*/{contentType,body:{kind:"required",toString:{toJSON(){return undefined}}}}/*end*/);
+        }
+        await items.save({contentType,body:{kind:"required",toString:{toJSON(){return 5}}}});
+        await items.save({contentType,body:{kind:"optional"}});
+      }
+      await save("application/vnd.1+json");
+      await save("application/vnd.2+json");
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"kind":"required","toString":5}',
+      '{"kind":"optional"}',
+      '{"kind":"required","toString":5}',
+      '{"kind":"optional"}',
+    ]);
+  });
+
   it("forwards JSON bodies with bounded required prototype fields", async () => {
-    const schema = {
-      oneOf: [
-        {
-          type: "object",
-          properties: { kind: { const: "required" }, toString: true },
-          required: ["kind", "toString"],
-        },
-        {
-          type: "object",
-          properties: { kind: { const: "optional" }, toString: text },
-          required: ["kind"],
-        },
-      ],
-    };
+    const schema = labels;
 
     const sent = await exercise(
       document({
