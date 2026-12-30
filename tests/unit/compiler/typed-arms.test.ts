@@ -114,6 +114,35 @@ describe("Disjunctions in typed containers", () => {
   );
 
   it.each(fetchModes)(
+    "keeps int64 through a chain of named array choices (%s)",
+    async (mode) => {
+      const numbers = { type: "array", items: { type: ["integer"] } };
+
+      const schemas: Raw = {
+        Layer0: { ...numbers, items: { ...numbers.items, format: "int64" } },
+        Words: list,
+      };
+
+      for (let index = 1; index <= 32; index += 1) {
+        schemas[`Layer${index}`] = {
+          ...numbers,
+          anyOf: [ref(`Layer${index - 1}`), ref("Words")],
+        };
+      }
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(schemaDocument("3.1.2", schemas), mode),
+        `
+        const ids: api.Layer32 = [9007199254740993n];
+        type Plain = Assert<[number] extends api.Layer32 ? false : true>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "keeps recursive tuple choices and their integer precision (%s)",
     async (mode) => {
       const integer = { type: "integer" };

@@ -445,6 +445,35 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     expect(data).toStrictEqual(scalar);
   });
 
+  it("applies the parent integer type to a named array's int64 format", async () => {
+    const format = { format: "int64" };
+    const numeric = { type: "number" };
+
+    const choice = (name: string) => ({
+      ...listOf(integer),
+      anyOf: [ref(name), listOf({ type: "string" })],
+    });
+
+    const { save } = await client(
+      record({ direct: choice("Direct"), split: choice("Split") }),
+      `
+      const ids = [9007199254740993n];
+      const body: api.SaveInput["body"] = { direct: ids, split: ids };
+    `,
+      {
+        Direct: listOf({ ...numeric, ...format }),
+        Split: listOf({ allOf: [numeric, format] }),
+      }
+    );
+
+    const ids = [9_007_199_254_740_993n];
+    const body = { direct: ids, split: ids };
+    await expect(save(body)).resolves.toStrictEqual({
+      sent: '{"direct":[9007199254740993],"split":[9007199254740993]}',
+      data: body,
+    });
+  });
+
   it("rejects incompatible integer representations across matched groups", async () => {
     const either = {
       anyOf: [
