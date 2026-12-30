@@ -91,9 +91,9 @@ const arrayProperty = (name: string) =>
 
 // Strings, arrays and tuples can satisfy object shapes consisting of length
 // and indices. Exclude them without reserving a JSON property name.
-function excludeIterables(owner = "Symbol") {
+function excludeIterables() {
   const iterator = f.createPropertyAccessExpression(
-    f.createIdentifier(owner),
+    f.createIdentifier("Symbol"),
     undefined,
     f.createIdentifier("iterator"),
     ts.NodeFlags.None
@@ -107,23 +107,21 @@ function excludeIterables(owner = "Symbol") {
   );
 }
 
-// The merged namespace lets TypeScript infer a string index when consumers
-// assign the model to Record<string, unknown>, without adding one to the model.
-function iteratorNamespace(name: string) {
-  const iterator = f.createVariableDeclaration(
-    f.createIdentifier("iterator"),
+// A merged namespace with a value preserves assignment to Record<string, unknown>.
+// Keep Symbol.iterator as the key so exported spreads can name it in declarations.
+function closedObjectNamespace(name: string) {
+  const nonIterable = f.createVariableDeclaration(
+    f.createIdentifier("nonIterable"),
     undefined,
-    f.createTypeQueryNode(
-      f.createQualifiedName(
-        f.createIdentifier("Symbol"),
-        f.createIdentifier("iterator")
-      )
-    )
+    f.createIntersectionTypeNode([
+      objectTypeNode([]),
+      objectTypeNode([excludeIterables()]),
+    ])
   );
 
   const declaration = f.createVariableStatement(
     undefined,
-    f.createVariableDeclarationList([iterator], ts.NodeFlags.Const)
+    f.createVariableDeclarationList([nonIterable], ts.NodeFlags.Const)
   );
 
   return f.createModuleDeclaration(
@@ -1789,14 +1787,16 @@ export function emitDeclarations(
       closedName = unique("ClosedObject");
 
       const base = f.createTypeReferenceNode("NonNullable", [
-        f.createIntersectionTypeNode([
-          objectTypeNode([]),
-          objectTypeNode([excludeIterables(closedName)]),
-        ]),
+        f.createTypeQueryNode(
+          f.createQualifiedName(
+            f.createIdentifier(closedName),
+            f.createIdentifier("nonIterable")
+          )
+        ),
       ]);
 
       helpers.push(
-        iteratorNamespace(closedName),
+        closedObjectNamespace(closedName),
         f.createInterfaceDeclaration(
           undefined,
           f.createIdentifier(closedName),

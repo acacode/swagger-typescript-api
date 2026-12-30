@@ -165,6 +165,7 @@ describe("Generated TypeScript", () => {
         properties: { id: { type: "integer" }, toString: { type: "string" } },
       },
     });
+
     const cwd = await writeClient(
       success(await Sta.generate({ source, client: false }))
     );
@@ -182,6 +183,9 @@ describe("Generated TypeScript", () => {
       declaration: true,
       emitDeclarationOnly: true,
     });
+
+    const declarations = await readFile(join(cwd, "consumer.d.ts"), "utf-8");
+    expect(declarations).toContain("[Symbol.iterator]");
   });
 
   it.each([true, false])(
