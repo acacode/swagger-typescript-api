@@ -782,14 +782,18 @@ type ClosedJson = string[] | "closed";
 
 type NonObject = TextScalar | readonly unknown[];
 
+// An allOf dictionary contributes an index signature, even when another
+// schema closes the object. Only its named fields prove a key is present.
 type PotentialExtraFields<T, Model> = {
   [
     K in keyof T as Required<T>[K] extends never
       ? never
       : K extends keyof Model
-        ? Partial<Pick<T, K>> extends Pick<T, K>
+        ? string extends K
           ? never
-          : `${K & (string | number)}`
+          : Partial<Pick<T, K>> extends Pick<T, K>
+            ? never
+            : `${K & (string | number)}`
         : `${K & (string | number)}`
   ]: T[K];
 };
@@ -850,16 +854,21 @@ type UnmatchedObjects<Supplied, Model> = Supplied extends NonObject
       : Supplied
     : never;
 
+// Inference can supply only the remainder of an intersection. Reject the
+// alternatives that would admit a missing method and keep the others.
 type JsonBody<
   T,
   Supplied,
   Mode,
   Keys,
   Model = JsonAlternatives<T, Supplied, Mode, Keys>,
+  Unmatched = UnmatchedObjects<Supplied, Model>,
 > = [RequiredJsonMethods<T>] extends [never]
   ? Model
-  : [UnmatchedObjects<Supplied, Model>] extends [never]
-    ? Model
+  : Model extends unknown
+    ? [Extract<Unmatched, Model>] extends [never]
+      ? Model
+      : never
     : never;
 
 type CheckedBody<
@@ -896,6 +905,8 @@ type CheckedBodyKeys<Model, Supplied, Keys extends PropertyKey> = [
 ] extends [never]
   ? unknown
   : | Extract<Model, NonObject>
+    // Match an empty tuple before inferring keys from the object branches.
+    | Extract<[], Model>
     | null
     | undefined
     | (PropertyKey extends Keys
