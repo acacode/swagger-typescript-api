@@ -1139,6 +1139,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       const entries = {first:{},second:{box:dropped}};
       const opaque: {value:unknown} = {value:1};
       const rows: [typeof opaque,typeof dropped] = [opaque,dropped];
+      declare const batch: api.BatchInput;
       if(false) {
         items.entries({/*TS2322*/body/*end*/:entries});
         items.pairs({/*TS2322*/body/*end*/:[entries.first,entries.second]});
@@ -1148,6 +1149,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.rows({/*TS2322*/body/*end*/:rows});
         const hidden = Object.assign([dropped],{value:1});
         items.batch({/*TS2322*/body/*end*/:hidden});
+        items.batch(batch);
       }
       const optional = {kind:"optional" as const,value:undefined};
       const required = {kind:"required" as const,value:{toJSON:"metadata"}};
@@ -1920,6 +1922,11 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
   it("checks JSON object fields independently of valid array alternatives", async () => {
     const closed = { ...closedObject({ value: true }), required: ["value"] };
 
+    const named = {
+      ...closedObject({ toString: true, other: number }),
+      required: ["toString"],
+    };
+
     const sent = await exercise(
       document({
         "/update": send("update", {
@@ -1931,6 +1938,10 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
           }),
         }),
         "/label": send("label", { [json]: objectOrList({ toString: true }) }),
+        "/ctor": send("ctor", { [json]: objectOrList({ constructor: true }) }),
+        "/named": send("named", {
+          [json]: { schema: { anyOf: [named, list] } },
+        }),
         "/closed": send("closed", {
           "application/*": { schema: { anyOf: [closed, list] } },
         }),
@@ -1949,6 +1960,21 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       function forward(input:api.UpdateInput) {
         return items.update(input);
       }
+      function choose(asArray:boolean) {
+        const first = asArray ? {body:[1]} : {body:{other:1}};
+        const last = asArray ? {body:{other:1}} : {body:[1]};
+        const mixed: {body:{toString:number}} | typeof first = asArray ? {body:{toString:2}} : first;
+        const valid = asArray ? {body:[1]} : {body:{toString:2}};
+        if(false) {
+          items.label(/*TS2345*/first/*end*/);
+          items.label(/*TS2345*/last/*end*/);
+          items.label(/*TS2345*/mixed/*end*/);
+          items.ctor(/*TS2345*/first/*end*/);
+          items.ctor(/*TS2345*/last/*end*/);
+          items.named(/*TS2345*/first/*end*/);
+        }
+        return items.label(valid);
+      }
       const data = Object.assign(new Set<number>(),{value:1});
       function save<T extends {contentType:"application/json",body:typeof data}>(input:T) {
         return items.range(input);
@@ -1958,17 +1984,24 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         return items.fields(input);
       }
       type Vendor = "application/vnd.a+json" | "application/vnd.b+json";
+      type RequestOf<T> = {contentType:Vendor,body:T};
+      declare const change: RequestOf<{value:number}> | RequestOf<number[]>;
+      function relay<T extends RequestOf<number[]>>(input:T) {
+        return items.closed(input);
+      }
       async function send(contentType:Vendor) {
         const rows = Object.assign([1],{value:1});
         const wrong = Object.assign(["x"],{value:1});
         if(false) {
           items.range({contentType,/*TS2322*/body/*end*/:wrong});
           items.closed({contentType,/*TS2322*/body/*end*/:fields});
+          items.closed(change);
         }
         await items.closed({contentType,body:{value:2}});
         await items.fields({contentType,body:fields});
         await items.range({contentType,body:rows});
         await items.range({contentType,body:[2]});
+        await relay({contentType,body:[4]});
       }
       type Choice<T> = {body:number[]} | {body:{toString:T}};
       declare const missing: Choice<undefined>, valid: Choice<true>;
@@ -1983,6 +2016,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       await save({contentType:"application/json",body:data});
       await saveFields({contentType:"application/json",body:fields});
       await send("application/vnd.a+json");
+      await choose(true);
+      await choose(false);
     `,
       mode
     );
@@ -1998,6 +2033,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       '{"append":"a","slice":"b","value":1}',
       "[1]",
       "[2]",
+      "[4]",
+      "[1]",
+      '{"toString":2}',
     ]);
   });
 
