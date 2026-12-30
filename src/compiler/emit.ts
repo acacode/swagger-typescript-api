@@ -872,28 +872,33 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
     return isContainer(part) && part.kind === "object" ? part : undefined;
   }
 
-  const closed = intersectionMembers(members, lookup)
-    .map((part) => {
-      if (!isString(part) && part.kind === "union") {
-        const choices = part.members.filter(
-          (item) =>
-            !isScalarArm(item) && !(isContainer(item) && item.kind === "array")
-        );
+  let allowed: Set<string> | undefined;
 
-        return choices.length === 1 && choices[0] !== undefined
-          ? objectPart(choices[0])
-          : undefined;
-      }
+  for (const part of intersectionMembers(members, lookup)) {
+    const choices =
+      !isString(part) && part.kind === "union"
+        ? part.members.filter(
+            (item) =>
+              !isScalarArm(item) &&
+              !(isContainer(item) && item.kind === "array")
+          )
+        : [part];
 
-      return objectPart(part);
-    })
-    .find((part) => part?.additional === "never" && !part.patterns);
+    if (choices.length !== 1 || choices[0] === undefined) {
+      continue;
+    }
 
-  if (!closed) {
-    return members;
+    const object = objectPart(choices[0]);
+
+    if (object?.additional === "never" && !object.patterns) {
+      const keys = new Set(object.fields.map((field) => field.name));
+      allowed = allowed?.intersection(keys) ?? keys;
+    }
   }
 
-  const allowed = new Set(closed.fields.map((field) => field.name));
+  if (!allowed) {
+    return members;
+  }
 
   return members.map((member) => {
     const choice = resolveReference(member, lookup);
