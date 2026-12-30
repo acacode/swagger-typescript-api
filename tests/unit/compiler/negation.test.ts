@@ -306,6 +306,34 @@ describe("Nullable negation", () => {
 
 describe("Array length negation", () => {
   it.each(fetchModes)(
+    "keeps both length ranges across inline and named allOf branches in %s clients",
+    async (mode) => {
+      const numbers = { type: "array", items: { type: "integer" } };
+      const noPair = { not: { type: "array", minItems: 2, maxItems: 2 } };
+
+      const source = schemaDocument("3.1.2", {
+        NoPair: noPair,
+        Adjacent: { allOf: [numbers, noPair] },
+        Named: { allOf: [ref("NoPair"), numbers] },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const adjacent: api.Adjacent[] = [[1], [1, 2, 3]];
+        const named: api.Named[] = [[1], [1, 2, 3]];
+        type InlinePair = Assert<[1, 2] extends api.Adjacent ? false : true>;
+        type NamedPair = Assert<[1, 2] extends api.Named ? false : true>;
+        adjacent[0]?.push(/*TS2345*/"x"/*end*/);
+        named[0]?.push(/*TS2345*/"x"/*end*/);
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "excludes disjoint and conditional array lengths in %s clients",
     async (mode) => {
       const numbers = { type: "array", items: { type: "integer" } };
