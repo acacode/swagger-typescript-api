@@ -1822,6 +1822,85 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     await expect(sent[1]?.text()).resolves.toBe('{"constructor":"declared"}');
   });
 
+  it("rejects required JSON fields attached to transports, functions and arrays", async () => {
+    const box = {
+      type: "object",
+      properties: { value: true },
+      required: ["value"],
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema: box } }),
+        "/label": send("label", {
+          [json]: {
+            schema: {
+              type: "object",
+              properties: { toString: true },
+              required: ["toString"],
+            },
+          },
+        }),
+        "/pick": send("pick", { [json]: { schema: { anyOf: [box, list] } } }),
+        "/range": send("range", { "application/*": { schema: box } }),
+      }),
+      `
+      const plain = {value:1};
+      const form = Object.assign(new FormData(),plain);
+      const query = Object.assign(new URLSearchParams(),plain);
+      const rows = Object.assign([1],plain);
+      const wrong = Object.assign(["x"],plain);
+      const label = Object.assign([1],{toString:1});
+      const callback = Object.assign(()=>1,plain);
+      declare const first: typeof form | typeof plain;
+      declare const last: typeof plain | typeof form;
+      declare const before: {body:typeof query} | {body:typeof plain};
+      declare const after: {body:typeof plain} | {body:typeof query};
+      if(false) {
+        items.save({/*TS2322*/body/*end*/:form});
+        items.save({/*TS2322*/body/*end*/:first});
+        items.save({/*TS2322*/body/*end*/:last});
+        items.save(/*TS2345*/before/*end*/);
+        items.save(/*TS2345*/after/*end*/);
+        items.save({/*TS2322*/body/*end*/:callback});
+        items.save({/*TS2322*/body/*end*/:rows});
+        items.label({/*TS2322*/body/*end*/:label});
+        items.pick({/*TS2322*/body/*end*/:wrong});
+      }
+      function carry<T extends {body:{toString:number} & Iterable<number>}>(input:T) {
+        return items.label(input);
+      }
+      function saveLabel<T extends {toString:number}>(body:T) {
+        return items.label({body});
+      }
+      function saveForm<T extends FormData & typeof plain>(body:T) {
+        return items.save({/*TS2322*/body/*end*/});
+      }
+      const raw = Object.assign(new Blob(['{"value":4}']),plain);
+      function range<T extends {contentType:"application/json",body:typeof raw | typeof plain}>(input:T) {
+        return items.range(${mode === "zod" ? "/*TS2345*/input/*end*/" : "input"});
+      }
+      const data = {...plain,append:"ok",arrayBuffer:2};
+      await items.save({body:data});
+      await items.pick({body:rows});
+      await carry({body:{toString:2,*[Symbol.iterator](){yield 1}}});
+      await saveLabel({toString:3});
+      if (${mode === "default"}) await range({contentType:"application/json",body:raw});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"value":1,"append":"ok","arrayBuffer":2}',
+      "[1]",
+      '{"toString":2}',
+      '{"toString":3}',
+      ...(mode === "default" ? ['{"value":4}'] : []),
+    ]);
+  });
+
   it("rejects transport objects that structurally match a declared body", async () => {
     const named = ref("RecordItem");
 
