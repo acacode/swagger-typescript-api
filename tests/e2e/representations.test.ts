@@ -2802,6 +2802,10 @@ describe("Fetch representation types", () => {
         "/vendor": save("vendor", {}, "application/vendor+json"),
         "/range": save("range", {}, "application/*"),
         "/open": save("open", { additionalProperties: true }),
+        "/bounded": save("bounded", {
+          properties: { name: text, id: number },
+          additionalProperties: false,
+        }),
         "/pattern": save("pattern", { patternProperties: { "^x": text } }),
         "/map": save("map", { additionalProperties: text }),
         "/nested": save("nested", { unevaluatedProperties: true }),
@@ -2833,6 +2837,8 @@ describe("Fetch representation types", () => {
       declare const range: api.RangeInput<"application/json">;
       items.range(range);
       items.open({body:extra});
+      items.bounded({body:valid});
+      items.bounded({/*TS2322*/body/*end*/:extra});
       items.pattern({body:extra});
       items.map({body:extra});
       items.nested({body:extra});
