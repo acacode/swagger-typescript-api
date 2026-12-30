@@ -940,6 +940,58 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ).resolves.toStrictEqual([expected, expected, expected]);
   });
 
+  it("keeps optional JSON fields local to their body alternative", async () => {
+    const schema = {
+      oneOf: [
+        {
+          type: "object",
+          properties: { kind: { const: "required" }, value: true },
+          required: ["kind", "value"],
+        },
+        {
+          type: "object",
+          properties: { kind: { const: "optional" }, value: text },
+          required: ["kind"],
+        },
+      ],
+    };
+
+    const sent = await exercise(
+      document({ "/save": send("save", { [json]: { schema } }) }),
+      `
+      type RequiredBody<T> = {kind:"required",value:T};
+      type OptionalBody = {kind:"optional",value?:string};
+      function direct(input:api.SaveInput) { return items.save(input) }
+      function relay<T extends api.SaveInput>(input:T) { return items.save(input) }
+      function save(body:api.SaveInput["body"]) { return items.save({body}) }
+      const callback: (input:api.SaveInput) => unknown = items.save;
+      function concrete(input:{body:RequiredBody<{toJSON:string}> | OptionalBody}) {
+        return items.save(input);
+      }
+      declare const dropped: {body:RequiredBody<number | undefined>} | {body:OptionalBody};
+      if(false) {
+        items.save(/*TS2345*/dropped/*end*/);
+      }
+      await direct({body:{kind:"required",value:1}});
+      await relay({body:{kind:"optional"}});
+      await save({kind:"optional",value:"ok"});
+      await callback({body:{kind:"required",value:null}});
+      await concrete({body:{kind:"required",value:{toJSON:"metadata"}}});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"kind":"required","value":1}',
+      '{"kind":"optional"}',
+      '{"kind":"optional","value":"ok"}',
+      '{"kind":"required","value":null}',
+      '{"kind":"required","value":{"toJSON":"metadata"}}',
+    ]);
+  });
+
   it("checks required JSON fields independently across collection members", async () => {
     const box = {
       type: "object",
