@@ -1640,6 +1640,13 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
 
     const source = document({
       "/pick": send("pick", { [json]: id, "application/other+json": open }),
+      "/optional": {
+        post: {
+          ...send("optional", { [json]: id, [plain]: { schema: text } }, false)
+            .post,
+          parameters: [{ in: "query", name: "filter", schema: true }],
+        },
+      },
       "/fallback": send("fallback", { [json]: id, "*/*": open }),
       "/choose": send("choose", {
         [json]: id,
@@ -1663,6 +1670,12 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       function forward<T extends api.PickInput>(input:T) { return items.pick(input) }
       items.pick(input);
       items.pick(choice);
+      const query = {filter:[{file:new Blob(),toJSON:()=>({id:1})}]};
+      items.optional({query});
+      items.optional({query,contentType:"application/json",body:{id:1}});
+      items.optional({query,contentType:"text/plain",body:"ok"});
+      items.optional(/*TS2345*/{query:{filter:[{file:new Blob()}]}}/*end*/);
+      items.optional(/*TS2345*/{query,contentType:"text/plain",body:{id:1}}/*end*/);
       items.fallback(choice);
       items.fallback(form);
       items.choose(choice);
