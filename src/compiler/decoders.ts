@@ -4,7 +4,7 @@ import type { BranchPlan, IntegerPlan } from "../runtime/decoding.ts";
 import type { TypeEnvironment } from "./names.ts";
 import { childInt64 } from "./types.ts";
 import type { ArrayTypeExpr, Enumeration, TypeExpr } from "./types.ts";
-import { numericLiteral, RuntimeRef } from "./validators.ts";
+import { numericLiteralGuards, RuntimeRef } from "./validators.ts";
 import type { ValidationRoot, ValidationSite } from "./validators.ts";
 
 type Expression = TypeExpr | Enumeration;
@@ -191,14 +191,21 @@ function choicePlan(
 ): Plan {
   const alternatives = members.map(child);
 
-  const literals =
-    kind === "anyOf"
-      ? members.filter((member) => numericLiteral(member, resolve)).map(child)
-      : [];
+  const literals: Record<number, number[]> = {};
+
+  if (kind === "anyOf") {
+    for (const member of members) {
+      const others = numericLiteralGuards(member, resolve);
+
+      if (others) {
+        literals[child(member)] = others.map(child);
+      }
+    }
+  }
 
   return {
     alternatives,
-    ...(literals.length && { literals }),
+    ...(Object.keys(literals).length && { literals }),
     ...(kind === "union" && { fallback: true }),
     ...(kind !== "intersection" && { kind: "choice" }),
     ...(kind === "oneOf" && { exclusive: true }),
@@ -392,6 +399,10 @@ function includeChecks(
 
     if (plan.guard?.schema !== undefined) {
       roots.add(plan.guard.schema);
+    }
+
+    for (const guard of Object.values(plan.literals ?? {}).flat()) {
+      roots.add(guard);
     }
 
     for (const child of children(plan)) {

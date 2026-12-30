@@ -1595,7 +1595,7 @@ function matchingProjections(
   members: z.ZodMiniType[],
   value: DecodedBody["data"],
   first?: { index: number; data: DecodedBody["data"] },
-  literals?: ReadonlySet<number>
+  literals?: Record<number, z.ZodMiniType[]>
 ) {
   const projections: DecodedBody["data"][] = [];
 
@@ -1606,7 +1606,12 @@ function matchingProjections(
         : members[i]?.safeParse(value, jsonErrors);
 
     if (result?.success === true) {
-      if (literals?.has(i) === true && isNumber(result.data)) {
+      if (
+        isNumber(result.data) &&
+        literals?.[i]?.every(
+          (other) => !other.safeParse(value, jsonErrors).success
+        ) === true
+      ) {
         return [result.data];
       }
 
@@ -1650,7 +1655,7 @@ function mergeAlternatives(
 /** Combine int64 conversions from matching anyOf branches. @public */
 export function anyOfSchema(
   members: z.ZodMiniType[],
-  literalIndices?: number[]
+  literals?: Record<number, z.ZodMiniType[]>
 ) {
   if (
     !validation.int64 &&
@@ -1659,9 +1664,6 @@ export function anyOfSchema(
   ) {
     return z.union(members);
   }
-
-  const literals =
-    validation.int64 && literalIndices ? new Set(literalIndices) : undefined;
 
   // Keep Zod's first success and union diagnostics. Only the remaining
   // alternatives can contribute further conversions.

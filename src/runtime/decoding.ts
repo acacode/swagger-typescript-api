@@ -51,7 +51,7 @@ export interface IntegerPlan {
     | "string";
   integer?: true | readonly number[];
   allowed?: readonly TagValue[];
-  literals?: readonly number[];
+  literals?: Readonly<Record<number, readonly number[]>>;
   fallback?: true;
   condition?: number;
   numeric?: readonly (readonly [
@@ -644,18 +644,6 @@ type ChooseIntegers = (
 const convertsInteger = ({ integer }: IntegerPlan, number: number) =>
   integer === true || integer?.includes(number) === true;
 
-function scalarPriority(plan: IntegerPlan) {
-  if (plan.fallback) {
-    return 2;
-  }
-
-  return plan.literals?.some(
-    (id) => plan.alternatives?.includes(id) === true
-  ) === true
-    ? 1
-    : 0;
-}
-
 function requireNumbers(
   target: IntegerBranch,
   path: IntegerPath,
@@ -711,7 +699,20 @@ export function chooseIntegers(
   ) {
     const number = data instanceof JsonNumber ? data.value : data;
 
+    const isLiteral = (plan: IntegerPlan, index: number) =>
+      plan.literals?.[index]?.every((other) => !matches(other, data)) === true;
+
     if (isNumber(number) && local.length > 1 && local.some((p) => p.literals)) {
+      const scalarPriority = (plan: IntegerPlan) => {
+        if (plan.fallback) {
+          return 2;
+        }
+
+        return plan.alternatives?.some((id) => isLiteral(plan, id)) === true
+          ? 1
+          : 0;
+      };
+
       local.sort((a, b) => scalarPriority(a) - scalarPriority(b));
     }
 
@@ -735,7 +736,7 @@ export function chooseIntegers(
           if (isNumber(number)) {
             if (member.some((part) => convertsInteger(part, number))) {
               exact ??= position;
-            } else if (plan.literals?.includes(index) === true) {
+            } else if (isLiteral(plan, index)) {
               literal ??= position;
             }
           }

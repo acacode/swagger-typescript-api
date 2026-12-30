@@ -10,7 +10,13 @@ import type {
   TypeExpr,
   Enumeration,
 } from "./types.ts";
-import { alternatives, childInt64, isEnumeration, union } from "./types.ts";
+import {
+  alternatives,
+  childInt64,
+  intersect,
+  isEnumeration,
+  union,
+} from "./types.ts";
 
 // Only these compiler-created references can become identifiers in request metadata.
 export class RuntimeRef {
@@ -670,46 +676,83 @@ function modelValidator(
   return `/* @__PURE__ */ ${helper}(${validator}, ${JSON.stringify(hint.property)}, ${JSON.stringify(mapping)}, ${fallback})`;
 }
 
-export function numericLiteral(
+// Prefer a nested literal only when no ordinary numeric sibling matched.
+// The enclosing member has already passed all its own constraints.
+export function numericLiteralGuards(
   member: TypeExpr,
   resolve: (id: string) => TypeExpr | Enumeration
 ) {
-  const pending = new Set<TypeExpr | Enumeration>([member]);
+  type Part = TypeExpr | Enumeration;
 
-  for (const part of pending) {
+  interface Choice {
+    literal: boolean;
+    others: TypeExpr[];
+  }
+
+  const none: Choice = { literal: false, others: [] };
+  const seen = new Map<Part, Choice>();
+
+  function visit(part: Part): Choice {
     if (isString(part)) {
-      continue;
+      return part === "number" || part === "integer" || part === "unknown"
+        ? { literal: false, others: [part] }
+        : none;
     }
 
-    if (
-      part.kind === "literal" &&
-      isNumber(part.value) &&
-      part.int64 === undefined
-    ) {
-      return true;
+    const previous = seen.get(part);
+
+    if (previous) {
+      return previous;
     }
 
-    if (
-      part.kind === "enum" &&
-      part.members.some((m) => isNumber(m.value) && !m.int64)
-    ) {
-      return true;
-    }
+    seen.set(part, none);
+
+    let result: Choice;
 
     if (part.kind === "ref") {
-      pending.add(resolve(part.id));
+      result = visit(resolve(part.id));
+    } else if (part.kind === "literal") {
+      result = {
+        literal: isNumber(part.value) && part.int64 === undefined,
+        others: [],
+      };
+    } else if (part.kind === "enum") {
+      result = {
+        literal: part.members.some((m) => isNumber(m.value) && !m.int64),
+        others: [],
+      };
     } else if (
+      part.kind === "anyOf" ||
       part.kind === "intersection" ||
       (part.kind === "union" &&
         part.members.every((m) => !isString(m) && m.kind === "literal"))
     ) {
-      for (const child of part.members) {
-        pending.add(child);
+      const arms = part.members.map(visit);
+      const literal = arms.some((arm) => arm.literal);
+
+      if (part.kind === "intersection") {
+        const guard = intersect(arms.map((arm) => union(arm.others)));
+        result = { literal, others: guard === "never" ? [] : [guard] };
+      } else {
+        result = {
+          literal,
+          others: [...new Set(arms.flatMap((arm) => arm.others))],
+        };
       }
+    } else if (part.kind === "checked" && part.type === "int64") {
+      result = none;
+    } else {
+      result = { literal: false, others: [part] };
     }
+
+    seen.set(part, result);
+
+    return result;
   }
 
-  return false;
+  const { literal, others } = visit(member);
+
+  return literal && !others.some(isString) ? others : undefined;
 }
 
 export function emitValidators(
@@ -767,7 +810,11 @@ export function emitValidators(
       : expr;
   }
 
-  function inclusiveBranches(members: TypeExpr[], direction: Direction) {
+  function inclusiveBranches(
+    members: TypeExpr[],
+    direction: Direction,
+    reference: (part: TypeExpr) => string
+  ) {
     const seen = new Map<TypeBinding, number>();
     const selected: TypeExpr[] = [];
 
@@ -815,13 +862,19 @@ export function emitValidators(
     const declaration = (id: string) =>
       binding(id, direction).declaration[direction];
 
-    const literals = selected.flatMap((member, index) =>
-      numericLiteral(member, declaration) ? [index] : []
-    );
+    const literals = selected.flatMap((member, index) => {
+      const others = numericLiteralGuards(member, declaration);
+
+      if (!others) {
+        return [];
+      }
+
+      return [`${index}:[${others.map(reference).join(",")}]`];
+    });
 
     return {
       members: selected,
-      preferred: literals.length ? `, [${literals.join(",")}]` : "",
+      preferred: literals.length ? `, {${literals.join(",")}}` : "",
     };
   }
 
@@ -872,7 +925,8 @@ export function emitValidators(
       reference,
       int64,
       features,
-      inclusive: (members: TypeExpr[]) => inclusiveBranches(members, direction),
+      inclusive: (members: TypeExpr[]) =>
+        inclusiveBranches(members, direction, reference),
     };
 
     let code: string;
