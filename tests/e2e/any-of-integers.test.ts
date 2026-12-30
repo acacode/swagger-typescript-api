@@ -594,6 +594,59 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("passes a selected int64 format into mixed item choices", async () => {
+    const text = { type: "string" };
+    const mixed = (item: Raw) => listOf({ anyOf: [item, text] });
+    const flags = listOf({ type: "boolean" });
+
+    const signed = {
+      anyOf: [
+        mixed({ ...exact, minimum: 0 }),
+        mixed({ ...integer, maximum: -1 }),
+      ],
+    };
+
+    const { save } = await client(
+      record({
+        parent: { ...mixed(integer), anyOf: [mixed(exact), flags] },
+        signed: { allOf: [signed, { anyOf: [mixed(integer), flags] }] },
+      }),
+      `
+      const parent = [9007199254740993n, "ok"];
+      const ids: api.SaveInput["body"] = { parent, signed: parent };
+      const counts: api.SaveInput["body"] = { parent, signed: [-1, "ok"] };
+    `
+    );
+
+    const parent = [9_007_199_254_740_993n, "ok"];
+
+    for (const values of [parent, [-1, "ok"]]) {
+      const body = { parent, signed: values };
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("decodes mixed items across repeated array alternatives", async () => {
+    const text = { type: "string" };
+
+    const choices = (item: Raw) => {
+      const mixed = listOf({ anyOf: [item, text] });
+
+      return { anyOf: [mixed, mixed] };
+    };
+
+    const { save } = await client({
+      allOf: [choices(exact), choices(integer)],
+    });
+
+    const ids = [9_007_199_254_740_993n, "ok"];
+    await expect(save(ids)).resolves.toStrictEqual({
+      sent: '[9007199254740993,"ok"]',
+      data: ids,
+    });
+  });
+
   it("shares int64 across intersecting integer and string choices", async () => {
     const text = { type: "string" };
     const plain = { anyOf: [integer, text] };
