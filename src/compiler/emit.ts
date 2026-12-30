@@ -276,7 +276,6 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
       if (!isString(part) && part.kind === "intersection") {
         collect(part.members);
       } else {
-        // The same number | bigint projection can occur at each array layer.
         const id =
           !isString(part) &&
           part.kind === "union" &&

@@ -10,6 +10,7 @@ import {
   conditionalBranches,
   constantMatch,
   evaluateSchema,
+  excludesFractions,
   kindAnalysis,
   legacyNullable,
   typesOf,
@@ -1671,22 +1672,6 @@ interface ArrayMatch {
   alternatives: NodeRef[];
 }
 
-function namedIntegerArray(graph: Graph, arm: NodeRef) {
-  if (!isString(fields(arm)["$ref"])) {
-    return false;
-  }
-
-  const items = groupItems(graph, [...conjuncts(graph, arm)], []);
-
-  return schemaLayers(graph, items, "allOf", constraintTarget).some(
-    ({ schema }) => {
-      const types = typesOf(schema);
-
-      return types.length === 1 && types[0] === "integer";
-    }
-  );
-}
-
 function integerArrayBranches(
   graph: Graph,
   layers: Map<string, Layer>
@@ -1822,6 +1807,34 @@ function integerArrayBranches(
       ({ schema }) => schema["format"] === "int64"
     );
 
+  function itemProjection(arm: NodeRef | undefined) {
+    if (!arm || prefixed || parent !== "number") {
+      return {};
+    }
+
+    const items = groupItems(graph, [...conjuncts(graph, arm)], []);
+    const parents = groupItems(graph, [...layers.values()], []);
+
+    const declarations = [
+      ...schemaLayers(graph, items, "allOf", constraintTarget),
+    ];
+
+    const integer = declarations.some(({ schema }) => {
+      const types = typesOf(schema);
+
+      return types.length === 1 && types[0] === "integer";
+    });
+
+    if (integer && isString(fields(arm)["$ref"]) && !hasFormat(parents)) {
+      return { reuse: true };
+    }
+
+    return declarations.some(({ schema }) => schema["format"] === "int64") &&
+      parents.some((node) => excludesFractions(graph, node))
+      ? { items }
+      : {};
+  }
+
   for (const kind of ["number", "string", "boolean"]) {
     const matching = choices.map((choice) => choice.get(kind) ?? []);
 
@@ -1846,16 +1859,8 @@ function integerArrayBranches(
     const ambiguous = matching.filter((arms) => arms.length > 1);
 
     if (required.length) {
-      // Reuse the named array only if it supplies its own integer type.
-      // A format alone needs the parent to select bigint.
-      const reuse =
-        single &&
-        !prefixed &&
-        required.every((arm) => namedIntegerArray(graph, arm)) &&
-        !hasFormat(groupItems(graph, [...layers.values()], []));
-
       matched.push({
-        reuse,
+        ...itemProjection(required[0]),
         branches: required,
         required,
         alternatives: ambiguous.flat(),

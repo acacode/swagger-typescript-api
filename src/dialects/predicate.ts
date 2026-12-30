@@ -392,6 +392,14 @@ function matchAtom(graph: Graph, schema: Raw, atom: Atom): Verdict {
     : true;
 }
 
+export function excludesFractions(graph: Graph, node: NodeRef) {
+  return (
+    evaluateSchema(graph, node, (schema) =>
+      matchAtom(graph, schema, "fraction")
+    ) === false
+  );
+}
+
 export function kindAnalysis(graph: Graph, kind: string) {
   const classes = (partitions.get(kind) ?? []).map((atom) => ({
     local: (schema: Raw) => matchAtom(graph, schema, atom),
