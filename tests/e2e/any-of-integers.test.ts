@@ -541,11 +541,17 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       allOf: [{ anyOf: [a, flags] }, { anyOf: [b, text] }],
     });
 
+    const second = { ...listOf(integer), prefixItems: [integer, exact] };
+    const tail = { items: exact, prefixItems: [integer] };
+
     const { save } = await client(
       record({
         first: shared(listOf(exact), listOf(integer)),
         last: shared(listOf(integer), listOf(exact)),
         prefix: shared(head(exact), head(integer)),
+        later: { allOf: shared(second, listOf(integer)).allOf, minItems: 2 },
+        rest: shared(tail, { items: integer }),
+        parent: { ...shared(listOf(exact), listOf(integer)), items: integer },
         plain: shared(listOf(integer), listOf({ type: "number" })),
       }),
       `
@@ -553,6 +559,9 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       type First = Assert<Equal<api.Row["first"], Ids>>;
       type Last = Assert<Equal<api.Row["last"], Ids>>;
       type Prefix = Assert<Equal<api.Row["prefix"], [bigint, string, ...string[]]>>;
+      type Later = Assert<Equal<api.Row["later"], [number, bigint, ...number[]]>>;
+      type Rest = Assert<Equal<api.Row["rest"], [number, bigint, ...bigint[]]>>;
+      type Parent = Assert<Equal<api.Row["parent"], Ids>>;
       type Plain = Assert<Equal<api.Row["plain"][number], number>>;
     `
     );
@@ -563,11 +572,14 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       first: [id, 1n],
       last: [1n, id],
       prefix: [id, "ok"],
+      later: [1, id, 2],
+      rest: [1, id, 2n],
+      parent: [id, 2n],
       plain: [1, 2],
     };
 
     await expect(save(body)).resolves.toStrictEqual({
-      sent: `{"first":[${id},1],"last":[1,${id}],"prefix":[${id},"ok"],"plain":[1,2]}`,
+      sent: `{"first":[${id},1],"last":[1,${id}],"prefix":[${id},"ok"],"later":[1,${id},2],"rest":[1,${id},2],"parent":[${id},2],"plain":[1,2]}`,
       data: body,
     });
   });
