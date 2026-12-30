@@ -1665,7 +1665,9 @@ function integerArrayBranches(
     .filter((group): group is NodeRef[] => Array.isArray(group))
     .toArray();
 
-  if (groups.length < 2) {
+  const single = groups.length === 1;
+
+  if (!groups.length) {
     return [];
   }
 
@@ -1677,15 +1679,15 @@ function integerArrayBranches(
     (kind) => ({ kind, ...kindAnalysis(graph, kind) })
   );
 
-  function firstKind(branch: NodeRef): string | undefined {
+  function firstKind(parts: Iterable<Layer>): string | null | undefined {
     const first: NodeRef[] = [];
-    let array = parentArray;
+    let array = single || parentArray;
 
-    for (const { node, schema } of conjuncts(graph, branch)) {
+    for (const { node, schema } of parts) {
       const types = typesOf(schema);
 
       if (types.length && !types.includes("array")) {
-        return undefined;
+        return single ? null : undefined;
       }
 
       array ||= types.length > 0;
@@ -1707,7 +1709,15 @@ function integerArrayBranches(
     return possible.length === 1 ? possible[0]?.kind : undefined;
   }
 
-  const choices = groups.map((group) => Map.groupBy(group, firstKind));
+  const parent = single ? firstKind(layers.values()) : undefined;
+
+  if (single && !isString(parent)) {
+    return [];
+  }
+
+  const choices = groups.map((group) =>
+    Map.groupBy(group, (branch) => firstKind(conjuncts(graph, branch)))
+  );
 
   if (choices.some((choice) => choice.has(undefined))) {
     return [];
@@ -1722,7 +1732,7 @@ function integerArrayBranches(
       return arms?.length === 1 ? arms : [];
     });
 
-    if (branches.length !== groups.length) {
+    if ((single && kind !== parent) || branches.length !== groups.length) {
       continue;
     }
 
@@ -1730,8 +1740,12 @@ function integerArrayBranches(
       return [];
     }
 
+    const sources = single
+      ? [...branches, ...layers.values().map(({ node }) => node)]
+      : branches;
+
     if (
-      schemaLayers(graph, branches, "validation", constraintTarget).some(
+      schemaLayers(graph, sources, "validation", constraintTarget).some(
         ({ schema }) => schema["format"] === "int64"
       )
     ) {
