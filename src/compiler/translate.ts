@@ -1,5 +1,10 @@
 import { binaryProjection } from "../dialects/content.ts";
-import { bound, itemsKeyword, schemaLayers } from "../dialects/positions.ts";
+import {
+  arrayBounds,
+  bound,
+  itemsKeyword,
+  schemaLayers,
+} from "../dialects/positions.ts";
 import type { VirtualNode } from "../dialects/positions.ts";
 import {
   constantMatch,
@@ -80,6 +85,7 @@ import { modelName } from "./names.ts";
 import { mapScalar, schemaMapper } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
 import { taggedAlternatives } from "./tagged-alternatives.ts";
+import { typeProductLimit } from "./type-products.ts";
 import type {
   TypeDeclaration,
   DiscriminatorHint,
@@ -325,40 +331,66 @@ function remainingArrayLengths(
   graph: Graph,
   excluded: NodeRef
 ): TypeExpr[] | undefined {
-  const arrays = kindAnalysis(graph, "array");
-  let min = 0;
-  let max = Infinity;
+  const starts = new Set([0, Infinity]);
+  let visits = 0;
+  let negations = 1;
 
-  for (const { schema } of conjuncts(graph, excluded)) {
-    const { minItems, maxItems, ...rest } = schema;
+  for (const { schema } of schemaLayers(graph, excluded, "predicates")) {
+    const { min, max } = arrayBounds(schema);
+    starts.add(min).add(max + 1);
+    visits +=
+      1 +
+      list(schema["allOf"]).length +
+      list(schema["anyOf"]).length +
+      list(schema["oneOf"]).length;
+
+    if (schema["not"] !== undefined) {
+      negations += 1;
+    }
 
     if (
-      arrays.local(rest) !== true ||
-      ["anyOf", "oneOf", "if", "not"].some((key) => schema[key] !== undefined)
+      starts.size * visits * negations > typeProductLimit ||
+      (max !== Infinity && !Number.isSafeInteger(max))
     ) {
       return undefined;
     }
-
-    min = Math.max(min, bound(minItems, 0));
-    max = Math.min(max, bound(maxItems, Infinity));
   }
 
-  if (min > max) {
-    return ["unknown"];
-  }
-
-  if (min - 1 > tupleLimit || (max !== Infinity && max + 1 > tupleLimit)) {
-    return undefined;
-  }
-
+  const arrays = kindAnalysis(graph, "array");
   const limits: TypeExpr[] = [];
+  let start: number | null = null;
 
-  if (min > 0) {
-    limits.push(untypedArrayBounds({ maxItems: min - 1 }));
-  }
+  for (const length of [...starts].toSorted((a, b) => a - b)) {
+    const matches =
+      length === Infinity ||
+      evaluateSchema(
+        graph,
+        excluded,
+        ({ minItems, maxItems, ...rest }) =>
+          length >= bound(minItems, 0) &&
+          length <= bound(maxItems, Infinity) &&
+          arrays.local(rest)
+      );
 
-  if (max !== Infinity) {
-    limits.push(untypedArrayBounds({ minItems: max + 1 }));
+    if (matches === null) {
+      return undefined;
+    }
+
+    if (!matches) {
+      start ??= length;
+    } else if (start !== null) {
+      if (
+        start > tupleLimit ||
+        (length !== Infinity && length - 1 > tupleLimit)
+      ) {
+        return undefined;
+      }
+
+      limits.push(
+        untypedArrayBounds({ minItems: start, maxItems: length - 1 })
+      );
+      start = null;
+    }
   }
 
   return limits;
