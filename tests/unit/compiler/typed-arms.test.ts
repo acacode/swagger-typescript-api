@@ -354,6 +354,27 @@ describe("Disjunctions in typed containers", () => {
           ...select("then", limit),
           else: list,
         },
+        Words: { ...list, ...limit },
+        WordList: {
+          if: { type: "array" },
+          ...select("then", ref("Words")),
+          else: positive,
+        },
+        OtherList: {
+          if: { type: "integer" },
+          ...select("then", positive),
+          else: { ...list, ...limit },
+        },
+        Unbounded: {
+          if: { type: "array" },
+          ...select("then", { items: text }),
+          else: positive,
+        },
+        Impossible: {
+          if: { type: "array" },
+          ...select("then", { allOf: [{ items: text }, { type: "object" }] }),
+          else: positive,
+        },
       });
 
       const issues = await consumerDiagnostics(
@@ -365,6 +386,16 @@ describe("Disjunctions in typed containers", () => {
         type Empty = Assert<[] extends api.Extra ? false : true>;
         const text: api.Typed = ["a"], long: api.Typed = [1, 2];
         type Item = Assert<[number] extends api.Typed ? false : true>;
+        type WordLists = api.WordList | api.OtherList;
+        type NamedItem = Assert<[1, 2] extends WordLists ? false : true>;
+        const lists: WordLists[] = [["a", "b"], 4, "ok", null];
+        declare const words: api.Unbounded;
+        if (Array.isArray(words)) {
+          words.at(0) satisfies string | undefined;
+          words.push(/*TS2345*/false/*end*/);
+        }
+        const valid: api.Unbounded[] = [[], ["a"], 3, {}];
+        type Impossible = Assert<["a"] extends api.Impossible ? false : true>;
         extra.push(/*TS2345*/false/*end*/);
       `
       );
