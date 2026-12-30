@@ -327,6 +327,53 @@ describe("Disjunctions in typed containers", () => {
   );
 
   it.each(fetchModes)(
+    "keeps guaranteed array lengths through extra checks and aliases (%s)",
+    async (mode) => {
+      const limit = { minItems: 2 };
+      const positive = { minimum: 1 };
+      const choice = { anyOf: [list, { type: "integer", format: "int64" }] };
+
+      const source = schemaDocument("3.1.2", {
+        Limit: limit,
+        Alias: ref("Limit"),
+        Positive: positive,
+        Extra: {
+          ...choice,
+          if: { type: "array" },
+          ...select("then", { ...limit, uniqueItems: true }),
+          else: positive,
+        },
+        Named: {
+          ...choice,
+          if: { minItems: 1 },
+          ...select("then", ref("Alias")),
+          else: ref("Positive"),
+        },
+        Typed: {
+          if: { minItems: 2 },
+          ...select("then", limit),
+          else: list,
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const extra: api.Extra = ["a", "b"], named: api.Named = [];
+        const ids: [api.Extra, api.Named] = [4n, 5n];
+        type Short = Assert<["a"] extends api.Extra | api.Named ? false : true>;
+        type Empty = Assert<[] extends api.Extra ? false : true>;
+        const text: api.Typed = ["a"], long: api.Typed = [1, 2];
+        type Item = Assert<[number] extends api.Typed ? false : true>;
+        extra.push(/*TS2345*/false/*end*/);
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "narrows array choices by required positions and compatible lengths (%s)",
     async (mode) => {
       const integer = { type: "integer" };
