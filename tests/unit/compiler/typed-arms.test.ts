@@ -236,7 +236,7 @@ describe("Disjunctions in typed containers", () => {
         const combined: api.Combined = row, list: api.Combined = [1, 2];
         list.push(/*TS2345*/"bad"/*end*/);
         const inline: api.Inline = [1, 2], named: api.Named = [1, 2];
-        const valid: api.Inline[] = [{ id: 1 }, 9007199254740993n];
+        const valid: api.Inline[] = [row, 9007199254740993n];
         named.at(0) satisfies number | undefined;
         named.push(3);
         inline.push(/*TS2345*/false/*end*/);
