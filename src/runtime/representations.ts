@@ -756,9 +756,11 @@ type Transport = Blob | File | FormData | URLSearchParams;
 
 type JsonField<T> = T extends { toJSON(key: string): infer Value } ? Value : T;
 
+type OmittedJsonField = undefined | symbol | ((...args: never[]) => void);
+
 type JsonFields<T> = DefinedFields<
   { [K in keyof T]: JsonField<T[K]> },
-  undefined | symbol | ((...args: never[]) => void)
+  OmittedJsonField
 >;
 
 // Structural assignment can read Object.prototype even when a required
@@ -804,8 +806,12 @@ type AllowedNames<T, Mode> = Mode extends string[]
   ? Mode[number] & FieldNames<T>
   : FieldNames<DeclaredMembers<T>>;
 
+// An inherited method is harmless, but an own function with toJSON can
+// put an undeclared field on the wire.
 type ForbiddenFields<Names extends PropertyKey> = {
-  [K in Names]?: K extends keyof Prototype ? Prototype[K] : never;
+  [K in Names]?: K extends keyof Prototype
+    ? Prototype[K] & { toJSON?(key: string): OmittedJsonField }
+    : never;
 };
 
 // Functions can match an object with no required fields, even after their
