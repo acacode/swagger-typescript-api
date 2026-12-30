@@ -889,6 +889,77 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("checks required methods on open JSON bodies with other fields", async () => {
+    const media = {
+      schema: {
+        type: "object",
+        properties: { tag: text, toString: true },
+        required: ["tag", "toString"],
+      },
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: media }),
+        "/pick": send("pick", { [json]: media, [plain]: { schema: text } }),
+        "/range": send("range", { "application/*": media }),
+      }),
+      `
+      const missing = {tag:"x"};
+      const body = {...missing, toString:"own", extra:1};
+      const contentType = "application/json";
+      if(false) {
+        items.save({/*TS2322*/body/*end*/:{tag:"x"}});
+        items.save({/*TS2322*/body/*end*/:missing});
+        items.pick({contentType, /*TS2322*/body/*end*/:missing});
+        items.range({contentType, /*TS2322*/body/*end*/:missing});
+        items.pick({contentType:"text/plain",body:"ok"});
+        items.pick({contentType,body:{tag:"x",toString:{toJSON(){return 1}}}});
+      }
+      await items.save({body});
+      await items.pick({contentType,body});
+      await items.range({contentType,body});
+    `,
+      mode
+    );
+
+    const expected = '{"tag":"x","toString":"own","extra":1}';
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([expected, expected, expected]);
+  });
+
+  it("infers inline toJSON methods when selecting a closed body by content type", async () => {
+    const schema = {
+      ...closedObject({ constructor: true }),
+      required: ["constructor"],
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", {
+          [json]: { schema },
+          [plain]: { schema: text },
+        }),
+        "/pick": send("pick", {
+          "application/*": { schema },
+          [plain]: { schema: text },
+        }),
+      }),
+      `
+      const contentType = "application/json";
+      await items.save({contentType,body:{constructor:{toJSON(){return 1}}}});
+      await items.pick({contentType,body:{constructor:{toJSON:()=>2}}});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual(['{"constructor":1}', '{"constructor":2}']);
+  });
+
   it("checks required and forbidden JSON fields after applying their toJSON methods", async () => {
     const schema = {
       ...closedObject({ constructor: true }),
