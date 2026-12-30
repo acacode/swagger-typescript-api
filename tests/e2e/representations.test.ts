@@ -645,6 +645,15 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       declare const validJson: JsonRequest<Label> | JsonRequest<string> | JsonRequest<number[]>;
       declare const indexedJson: JsonRequest<Label> | JsonRequest<number[]> | JsonRequest<Label & {0: number}>;
       declare const cross: JsonRequest<Label> | {contentType:"application/x+json",body:Other};
+      declare const callback: JsonRequest<() => number>;
+      declare const maybeCallback: JsonRequest<Label> | typeof callback;
+      declare const storedCallback: {body: () => number};
+      declare const ownOrCallback: {body: typeof own} | typeof storedCallback;
+      items.save(/*TS2345*/storedCallback/*end*/);
+      items.need(/*TS2345*/ownOrCallback/*end*/);
+      items.pick(/*TS2345*/callback/*end*/);
+      items.pick(/*TS2345*/maybeCallback/*end*/);
+      items.range(/*TS2345*/maybeCallback/*end*/);
       items.pick(/*TS2345*/{contentType:"application/json",body:other}/*end*/);
       items.pick(/*TS2345*/storedJson/*end*/);
       items.range(/*TS2345*/storedJson/*end*/);
@@ -674,6 +683,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.save({body:{}});
       items.save({body:optional});
       items.save({body:label});
+      const withSymbol = { ...label, [Symbol.hasInstance](){return false} };
+      items.save({body:withSymbol});
       items.need({body:own});
       items.pick({contentType:"application/x+json",body:other});
       items.range({contentType:"application/x+json",body:label});
