@@ -77,6 +77,7 @@ describe("Schema types", () => {
       interface User { id: number }
       declare const user: User;
       const direct: api.Direct = user, choice: api.Choice = user;
+      type RequiredId = Assert<Equal<(api.Direct | api.Choice)["id"], number>>;
       type Present = Assert<null extends api.Direct | api.Choice ? false : true>;
       `
     );
