@@ -988,6 +988,33 @@ function intersectArrayLengths(
     : intersect([...terms, arrayOrOther("never")]);
 }
 
+function nullableObject(type: TypeExpr): ObjectExpr | undefined {
+  if (isString(type) || type.kind !== "union" || type.members.length !== 2) {
+    return undefined;
+  }
+
+  const object = type.members.find(isContainer);
+
+  return object?.kind === "object" &&
+    type.members.some(
+      (member) =>
+        !isString(member) && member.kind === "literal" && member.value === null
+    )
+    ? object
+    : undefined;
+}
+
+function excludesArrays(object: ObjectExpr) {
+  return (
+    objectGuard(object) !== null ||
+    object.index !== undefined ||
+    object.fields.some(
+      ({ required, name, type }) =>
+        required && !arrayProperty(name) && isScalarArm(typeProjection(type))
+    )
+  );
+}
+
 function intersectionType(
   expr: TypeExpr,
   emit: (member: TypeExpr) => ts.TypeNode,
@@ -999,15 +1026,21 @@ function intersectionType(
     return emit(type);
   }
 
-  const [first] = type.members;
+  const first = type.members.find(
+    (part) => !isString(part) && part.kind === "ref"
+  );
 
-  if (!isString(first) && first?.kind === "ref") {
+  if (first !== undefined) {
     const target = resolveReference(first, context.lookup);
+    const object = nullableObject(target);
+    const guarded = object !== undefined && excludesArrays(object);
 
     if (
       !isString(target) &&
       type.members.every(
-        (member) => resolveReference(member, context.lookup) === target
+        (member) =>
+          resolveReference(member, context.lookup) === target ||
+          (guarded && implicitDictionary(nullableObject(member) ?? "unknown"))
       )
     ) {
       return emit(first);
