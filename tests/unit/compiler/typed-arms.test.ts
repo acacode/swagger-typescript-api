@@ -45,6 +45,8 @@ describe("Disjunctions in typed containers", () => {
       const choice = { anyOf: [numbers, list] };
       const flags = { type: "array", items: { type: "boolean" } };
       const other = { anyOf: [numbers, flags] };
+      const exact = { ...numbers, items: { ...integer, format: "int64" } };
+      const broad = { ...numbers, items: { type: "number" } };
 
       const conditional = {
         ...numbers,
@@ -63,6 +65,11 @@ describe("Disjunctions in typed containers", () => {
         Right: other,
         Named: { ...bounded, allOf: [ref("Left"), ref("Right")] },
         Minimum: { type: "array", minItems: 2, allOf: [other, choice] },
+        Precise: {
+          type: "array",
+          minItems: 2,
+          allOf: [{ anyOf: [exact, flags] }, { anyOf: [broad, list] }],
+        },
       });
 
       const issues = await consumerDiagnostics(
@@ -94,6 +101,11 @@ describe("Disjunctions in typed containers", () => {
         /*TS2322*/named[1]/*end*/ = "bad";
         /*TS2322*/minimum[1]/*end*/ = false;
         type TooShort = Assert<[1] extends api.Named | api.Minimum ? false : true>;
+        const precise: api.Precise = [1n, 9007199254740993n];
+        precise[1] satisfies bigint;
+        precise.push(3n);
+        precise.push(/*TS2345*/"bad"/*end*/);
+        precise.push(/*TS2345*/3/*end*/);
       `
       );
 
