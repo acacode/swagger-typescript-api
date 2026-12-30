@@ -75,6 +75,12 @@ describe("Schema types", () => {
           required: ["owner"],
         },
         Dictionary: { ...owner, additionalProperties: true },
+        RecordWithMap: {
+          ...nullable,
+          properties: { map: {} },
+          required: ["map"],
+        },
+        WithMap: { ...nullable, allOf: [ref("RecordWithMap")] },
       });
 
       const result = await generateForMode(source, mode);
@@ -88,6 +94,7 @@ describe("Schema types", () => {
         const owners: Owner[] = [user, null];
         type Missing = Assert<{} extends Owner ? false : true>;
         type List = Assert<number[] extends Owner ? false : true>;
+        type NoMethods = Assert<number[] extends api.WithMap ? false : true>;
         type Index = Assert<User extends api.Dictionary ? false : true>;
         const data: api.Dictionary[] = [{ id: 1 }, null];
         `
