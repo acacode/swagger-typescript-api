@@ -414,6 +414,37 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     expect(data).toStrictEqual(body);
   });
 
+  it("shares int64 between a single array choice and sibling items", async () => {
+    const plain = listOf(integer);
+    const text = listOf({ type: "string" });
+    const choice = { anyOf: [listOf(exact), text] };
+
+    const { save } = await client(
+      record({
+        parent: { ...plain, ...choice },
+        joined: { allOf: [choice, plain] },
+        implicit: { items: integer, anyOf: [listOf(exact), integer] },
+        words: { ...text, ...choice },
+      }),
+      `
+      const ids = [9007199254740993n, 1n];
+      const body: api.SaveInput["body"] = { parent: ids, joined: ids, implicit: ids, words: ["ok"] };
+      const scalar: api.SaveInput["body"] = { ...body, implicit: 7 };
+    `
+    );
+
+    const ids = [9_007_199_254_740_993n, 1n];
+    const body = { parent: ids, joined: ids, implicit: ids, words: ["ok"] };
+    await expect(save(body)).resolves.toStrictEqual({
+      sent: '{"parent":[9007199254740993,1],"joined":[9007199254740993,1],"implicit":[9007199254740993,1],"words":["ok"]}',
+      data: body,
+    });
+
+    const scalar = { ...body, implicit: 7 };
+    const { data } = await save(scalar);
+    expect(data).toStrictEqual(scalar);
+  });
+
   it("rejects incompatible integer representations across matched groups", async () => {
     const either = {
       anyOf: [
