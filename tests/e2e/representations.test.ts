@@ -550,6 +550,12 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       },
     };
 
+    const method = {
+      properties: { constructor: true },
+      required: ["constructor"],
+      type: "object",
+    };
+
     const open = { schema: { type: "object", properties: { name: text } } };
 
     const source = document({
@@ -560,10 +566,26 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         },
       }),
       "/need": send("need", {
+        [json]: { schema: { ...method, additionalProperties: false } },
+      }),
+      "/allow": send("allow", { [json]: { schema: method } }),
+      "/choose": send("choose", {
         [json]: {
           schema: {
-            ...closedObject({ constructor: true }),
-            required: ["constructor"],
+            anyOf: [
+              { ...method, additionalProperties: false },
+              closedObject({ id: number }),
+            ],
+          },
+        },
+      }),
+      "/strict": send("strict", {
+        [json]: {
+          schema: {
+            allOf: [
+              closedObject({ toString: text }),
+              { type: "object", properties: { other: number } },
+            ],
           },
         },
       }),
@@ -582,17 +604,39 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       interface Other { other: number }
       declare const label: Label, optional: Partial<Label>, other: Other;
       declare const either: Label | Other, input: api.SaveInput;
+      declare const maybe: Label & Partial<Other>, maybeOther: Partial<Other>;
       declare const own: { constructor: unknown };
       const both = { ...label, ...other };
+      const explicit = { id: 1, extra: undefined };
+      declare const omitted: { id: number, extra?: never };
+      declare const mixed: Label | typeof both;
+      declare const possible: typeof own | Other;
+      declare const strict: api.StrictInput, pick: api.PickInput;
       items.save({/*TS2322*/body/*end*/:other});
       items.save({/*TS2322*/body/*end*/:both});
+      items.save({/*TS2322*/body/*end*/:maybe});
+      items.save({/*TS2322*/body/*end*/:maybeOther});
       items.save({/*TS2322*/body/*end*/:either});
       items.save({/*TS2322*/body/*end*/:true});
+      items.id({/*TS2375*/body/*end*/:explicit});
+      items.strict({/*TS2322*/body/*end*/:both});
+      items.need({/*TS2322*/body/*end*/:possible});
       items.need({/*TS2322*/body/*end*/:{}});
       items.need({/*TS2322*/body/*end*/:other});
-      items.pick({contentType:"application/json",/*TS2322*/body/*end*/:other});
+      items.pick(/*TS2345*/{contentType:"application/json",body:other}/*end*/);
       items.range({contentType:"application/x+json",/*TS2322*/body/*end*/:other});
+      items.range({contentType:"application/x+json",/*TS2322*/body/*end*/:mixed});
+      items.allow({/*TS2322*/body/*end*/:other});
+      items.choose({/*TS2322*/body/*end*/:other});
+      items.allow({body:{...own,...other}});
+      declare const choice: typeof own | {id:number};
+      items.choose({body:choice});
+      items.choose({body:{}});
       items.save(input);
+      items.id({body:omitted});
+      items.strict({body:label});
+      items.strict(strict);
+      items.pick(pick);
       items.save();
       items.save({body:null});
       items.save({body:[1]});
@@ -605,6 +649,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.range({contentType:"application/x+json",body:label});
       items.map({body:{other:1}});
       function forward<T extends {id:number}>(body: T) { return items.id({body}) }
+      function request<T extends api.SaveInput>(value:T) { return items.save(value) }
     `
     );
 
