@@ -757,11 +757,14 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.optional({/*TS2322*/body/*end*/:[1]});
       }
       await items.id({body:iterable});
+      const data = {id:1,[Symbol.hasInstance](){return false}};
+      await items.save({body:data});
     `,
       mode
     );
 
     await expect(sent[0]?.text()).resolves.toBe('{"id":3}');
+    await expect(sent[1]?.text()).resolves.toBe('{"id":1}');
   });
 
   it("preserves intersections with closed JSON alternatives and dictionaries", async () => {
