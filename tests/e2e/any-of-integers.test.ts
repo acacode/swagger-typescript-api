@@ -527,7 +527,7 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     expect(data).toStrictEqual(body);
   });
 
-  it("keeps ordinary numbers when the parent accepts fractions", async () => {
+  it("keeps fractions and exact integers when numeric alternatives overlap", async () => {
     const numeric = { type: "number" };
 
     const { save } = await client(
@@ -538,12 +538,17 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
           listOf({ type: "boolean" }),
         ],
       },
-      'const values: api.SaveInput["body"] = [3.5, 4];'
+      `
+      const ordinary: api.SaveInput["body"] = [3.5, 4];
+      const exact: api.SaveInput["body"] = [3.5, 9007199254740993n];
+      type Item = Assert<Equal<api.Row[number], number | bigint>>;
+    `
     );
 
-    await expect(save([3.5, 4])).resolves.toStrictEqual({
-      sent: "[3.5,4]",
-      data: [3.5, 4],
+    const body = [3.5, 9_007_199_254_740_993n];
+    await expect(save(body)).resolves.toStrictEqual({
+      sent: "[3.5,9007199254740993]",
+      data: body,
     });
   });
 
