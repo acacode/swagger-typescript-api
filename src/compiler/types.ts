@@ -115,6 +115,16 @@ export function checkedArrayBounds(member: TypeExpr): ArrayBounds | undefined {
     : checkedArrayBounds(member.projection);
 }
 
+export function arrayOrOther(array: TypeExpr): TypeExpr {
+  return {
+    kind: "untyped",
+    text: "string",
+    number: union(["number", "int64"]),
+    array,
+    object: { kind: "object", fields: [], conditionalNames: "dynamic" },
+  };
+}
+
 export function untypedArrayBounds(min: number, max: number): TypeExpr {
   return min === 0 && max === Infinity
     ? "unknown"

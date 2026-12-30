@@ -96,6 +96,7 @@ import type {
 } from "./types.ts";
 import {
   arrayLengthChoices,
+  arrayOrOther,
   checkedArrayBounds,
   getString,
   intersect,
@@ -751,11 +752,55 @@ function projectCondition(context: WireContext, predicate: NodeRef) {
   );
 }
 
+function selectedArray(
+  { graph, node }: WireContext,
+  positive: TypeExpr,
+  alternative: TypeExpr
+): TypeExpr | undefined {
+  const arrays = kindAnalysis(graph, "array");
+  const match = arrays.evaluate(graph.child(node, "if"));
+
+  if (match === null) {
+    return undefined;
+  }
+
+  const other = match ? alternative : positive;
+
+  if (typeProjection(other) !== "unknown" || checkedArrayBounds(other)) {
+    return undefined;
+  }
+
+  const branch = graph.child(node, match ? "then" : "else");
+
+  const declaresItems = conjuncts(graph, branch).some(
+    ({ schema }) =>
+      schema["items"] !== undefined || schema["prefixItems"] !== undefined
+  );
+
+  if (!declaresItems) {
+    return undefined;
+  }
+
+  if (arrays.evaluate(branch) === false) {
+    return arrayOrOther("never");
+  }
+
+  const selected = typeProjection(match ? positive : alternative);
+
+  return arrayOrOther(
+    !isString(selected) && selected.kind === "untyped"
+      ? selected.array
+      : selected
+  );
+}
+
 function conditionalProjection(
-  { graph, node, schema }: WireContext,
+  context: WireContext,
   positive: TypeExpr,
   alternative: TypeExpr
 ) {
+  const { graph, node, schema } = context;
+
   function namedLimit(arm: TypeExpr, key: string) {
     if (isString(arm) || arm.kind !== "ref") {
       return false;
@@ -790,6 +835,15 @@ function conditionalProjection(
     const mode = untyped.some((arm) => !checkedArrayBounds(arm))
       ? "possible"
       : "include";
+
+    const selected =
+      mode === "possible"
+        ? selectedArray(context, positive, alternative)
+        : undefined;
+
+    if (selected !== undefined) {
+      return selected;
+    }
 
     const lengths = projectedArrayLengths(graph, { ...node, value }, mode);
 

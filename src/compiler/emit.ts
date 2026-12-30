@@ -22,6 +22,7 @@ import {
   annotation,
   anyObject,
   arrayLengthChoices,
+  arrayOrOther,
   checkedArrayBounds,
   childInt64,
   intersect,
@@ -624,16 +625,6 @@ function applyArrayLimit(member: TypeExpr, limit: TypeExpr, lookup: Lookup) {
     member.kind !== "intersection"
     ? union(member.members.map(apply))
     : apply(member);
-}
-
-function arrayOrOther(array: TypeExpr): TypeExpr {
-  return {
-    kind: "untyped",
-    text: "string",
-    number: union(["number", "int64"]),
-    array,
-    object: { kind: "object", fields: [], conditionalNames: "dynamic" },
-  };
 }
 
 function containerConstraints(members: TypeExpr[], lookup: Lookup) {
