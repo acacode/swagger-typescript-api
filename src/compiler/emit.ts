@@ -999,6 +999,21 @@ function intersectionType(
     return emit(type);
   }
 
+  const [first] = type.members;
+
+  if (!isString(first) && first?.kind === "ref") {
+    const target = resolveReference(first, context.lookup);
+
+    if (
+      !isString(target) &&
+      type.members.every(
+        (member) => resolveReference(member, context.lookup) === target
+      )
+    ) {
+      return emit(first);
+    }
+  }
+
   if (
     type.members.includes("Blob") &&
     intersectionMembers(type.members, context.lookup).every(
