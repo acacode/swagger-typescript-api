@@ -91,9 +91,9 @@ const arrayProperty = (name: string) =>
 
 // Strings, arrays and tuples can satisfy object shapes consisting of length
 // and indices. Exclude them without reserving a JSON property name.
-function excludeIterables() {
+function excludeIterables(owner = "Symbol") {
   const iterator = f.createPropertyAccessExpression(
-    f.createIdentifier("Symbol"),
+    f.createIdentifier(owner),
     undefined,
     f.createIdentifier("iterator"),
     ts.NodeFlags.None
@@ -104,6 +104,34 @@ function excludeIterables() {
     f.createComputedPropertyName(iterator),
     optional(),
     f.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword)
+  );
+}
+
+// The merged namespace lets TypeScript infer a string index when consumers
+// assign the model to Record<string, unknown>, without adding one to the model.
+function iteratorNamespace(name: string) {
+  const iterator = f.createVariableDeclaration(
+    f.createIdentifier("iterator"),
+    undefined,
+    f.createTypeQueryNode(
+      f.createQualifiedName(
+        f.createIdentifier("Symbol"),
+        f.createIdentifier("iterator")
+      )
+    )
+  );
+
+  const declaration = f.createVariableStatement(
+    undefined,
+    f.createVariableDeclarationList([iterator], ts.NodeFlags.Const)
+  );
+
+  return f.createModuleDeclaration(
+    [f.createModifier(ts.SyntaxKind.DeclareKeyword)],
+    ts.SyntaxKind.NamespaceKeyword,
+    f.createIdentifier(name),
+    undefined,
+    f.createModuleBlock([declaration])
   );
 }
 
@@ -188,8 +216,33 @@ const isContainer = (
 type Lookup = (id: string) => TypeExpr | undefined;
 
 type ObjectExpr = Extract<TypeExpr, { kind: "object" }> & {
-  guard?: "excludeIterables" | "open";
+  guard?: "excludeIterables" | "open" | "closed";
 };
+
+function isScalarArm(type: TypeExpr): boolean {
+  if (isString(type)) {
+    return type !== "unknown" && type !== "Blob";
+  }
+
+  if (type.kind === "anyOf" || type.kind === "union") {
+    return type.members.every((member) => isScalarArm(typeProjection(member)));
+  }
+
+  return (
+    type.kind === "literal" &&
+    !Array.isArray(type.value) &&
+    !isRecord(type.value)
+  );
+}
+
+function matchesBuiltIn({ name, type }: Field) {
+  const method =
+    primitiveMethods.has(name) ||
+    name in Array.prototype ||
+    name in String.prototype;
+
+  return arrayProperty(name) || (method && !isScalarArm(typeProjection(type)));
+}
 
 function objectGuard(expr: ObjectExpr) {
   if (expr.guard) {
@@ -203,8 +256,12 @@ function objectGuard(expr: ObjectExpr) {
   const required = expr.fields.filter((field) => field.required);
 
   if (required.length) {
-    return required.every((field) => arrayProperty(field.name))
-      ? "excludeIterables"
+    if (required.every(({ name }) => arrayProperty(name))) {
+      return "excludeIterables";
+    }
+
+    return expr.additional === "never" && required.every(matchesBuiltIn)
+      ? "open"
       : null;
   }
 
@@ -214,9 +271,11 @@ function objectGuard(expr: ObjectExpr) {
       : null;
   }
 
-  return expr.fields.some((field) => arrayProperty(field.name))
-    ? "excludeIterables"
-    : null;
+  if (expr.fields.some(({ name }) => primitiveMethods.has(name))) {
+    return "closed";
+  }
+
+  return expr.fields.some(matchesBuiltIn) ? "excludeIterables" : null;
 }
 
 // Keep interfaces assignable when the object already excludes iterables.
@@ -246,22 +305,6 @@ function numericItem(member: TypeExpr) {
   const type = typeProjection(member);
 
   return type === "number" || type === "integer" || type === "int64";
-}
-
-function isScalarArm(type: TypeExpr): boolean {
-  if (isString(type)) {
-    return type !== "unknown" && type !== "Blob";
-  }
-
-  if (type.kind === "anyOf" || type.kind === "union") {
-    return type.members.every((member) => isScalarArm(typeProjection(member)));
-  }
-
-  return (
-    type.kind === "literal" &&
-    !Array.isArray(type.value) &&
-    !isRecord(type.value)
-  );
 }
 
 function projectedIntersection(expr: TypeExpr): TypeExpr {
@@ -577,15 +620,16 @@ const primitiveMethods = new Set<string>([
 ] satisfies (keyof number)[]);
 
 function projectedGuard(type: TypeExpr) {
-  if (isString(type) || type.kind !== "object" || type.additional !== "never") {
+  if (
+    isString(type) ||
+    type.kind !== "object" ||
+    type.additional !== "never" ||
+    type.fields.some((field) => field.required)
+  ) {
     return "open";
   }
 
-  return type.fields.some(
-    (field) => field.required || primitiveMethods.has(field.name)
-  )
-    ? "open"
-    : "excludeIterables";
+  return objectGuard(type) ?? "excludeIterables";
 }
 
 function implicitDictionary(choice: TypeExpr) {
@@ -601,13 +645,20 @@ function implicitDictionary(choice: TypeExpr) {
   );
 }
 
-function projectedObject(choice: ObjectExpr, constraint: TypeExpr): ObjectExpr {
+function projectedObject(
+  choice: ObjectExpr,
+  constraint: TypeExpr
+): ObjectExpr | "unknown" {
   if (choice.index === undefined) {
     return { ...choice, guard: projectedGuard(choice) };
   }
 
   if (implicitDictionary(choice) && constraint !== "unknown") {
-    return { kind: "object", fields: [], guard: projectedGuard(constraint) };
+    const guard = projectedGuard(constraint);
+
+    return guard === "closed"
+      ? "unknown"
+      : { kind: "object", fields: [], guard };
   }
 
   return choice;
@@ -1044,7 +1095,10 @@ function intersectionType(
   }
 
   const first = type.members.find(
-    (part) => !isString(part) && (part.kind === "ref" || part.kind === "object")
+    (part) =>
+      !isString(part) &&
+      (part.kind === "ref" ||
+        (part.kind === "object" && !implicitDictionary(part)))
   );
 
   if (first !== undefined) {
@@ -1056,13 +1110,17 @@ function intersectionType(
         : nullableObject(target);
 
     const guarded = object !== undefined && excludesArrays(object);
+    const closed = object === target && object.additional === "never";
 
     if (
       !isString(target) &&
       type.members.every(
         (member) =>
           resolveReference(member, context.lookup) === target ||
-          (guarded && implicitDictionary(nullableObject(member) ?? "unknown"))
+          (guarded &&
+            implicitDictionary(
+              nullableObject(member) ?? (closed ? member : "unknown")
+            ))
       )
     ) {
       return emit(first);
@@ -1153,7 +1211,11 @@ function fieldType(
     : f.createUnionTypeNode([declared, inherited]);
 }
 
-function objectType(expr: ObjectExpr, emit: (expr: TypeExpr) => ts.TypeNode) {
+function objectType(
+  expr: ObjectExpr,
+  emit: (expr: TypeExpr) => ts.TypeNode,
+  closedObject: () => ts.TypeNode
+) {
   const fields: ts.TypeElement[] = expr.fields.map((field) =>
     documented(
       f.createPropertySignature(
@@ -1168,7 +1230,7 @@ function objectType(expr: ObjectExpr, emit: (expr: TypeExpr) => ts.TypeNode) {
 
   const guard = objectGuard(expr);
 
-  if (guard) {
+  if (guard && guard !== "closed") {
     fields.push(excludeIterables());
   }
 
@@ -1210,7 +1272,13 @@ function objectType(expr: ObjectExpr, emit: (expr: TypeExpr) => ts.TypeNode) {
     fields.push(signature);
   }
 
-  // Only open models can accept variables with disjoint keys.
+  if (guard === "closed") {
+    return f.createIntersectionTypeNode([
+      objectTypeNode(fields),
+      closedObject(),
+    ]);
+  }
+
   if (guard === "open") {
     return f.createIntersectionTypeNode([
       objectTypeNode([]),
@@ -1299,7 +1367,9 @@ function projection(env: TypeEnvironment, direction: Direction) {
   return { names, lookup, impossibleItem, expanding: new Set<ArrayTypeExpr>() };
 }
 
-type Projection = ReturnType<typeof projection>;
+type Projection = ReturnType<typeof projection> & {
+  closedObject: () => ts.TypeNode;
+};
 
 function arrayTypeNode(
   expr: ArrayTypeExpr,
@@ -1410,7 +1480,7 @@ function expressionType(
     }
 
     case "object": {
-      return objectType(expr, emit);
+      return objectType(expr, emit, context.closedObject);
     }
 
     default: {
@@ -1610,13 +1680,41 @@ export function emitDeclarations(
   unique: (name: string) => string
 ) {
   const products = typeProducts();
+  const helpers: ts.Statement[] = [];
+  let closedName: string | undefined;
+
+  // Intersecting with object directly disables TypeScript's weak type check.
+  // A non-generic interface keeps it while excluding primitives and iterables.
+  function closedObject() {
+    if (closedName === undefined) {
+      closedName = unique("ClosedObject");
+
+      const base = f.createTypeReferenceNode("NonNullable", [
+        f.createIntersectionTypeNode([
+          objectTypeNode([]),
+          objectTypeNode([excludeIterables(closedName)]),
+        ]),
+      ]);
+
+      helpers.push(
+        iteratorNamespace(closedName),
+        f.createInterfaceDeclaration(
+          undefined,
+          f.createIdentifier(closedName),
+          undefined,
+          [f.createHeritageClause(ts.SyntaxKind.ExtendsKeyword, [base])],
+          []
+        )
+      );
+    }
+
+    return f.createTypeReferenceNode(closedName);
+  }
 
   const projections = {
-    input: projection(env, "input"),
-    output: projection(env, "output"),
+    input: { ...projection(env, "input"), closedObject },
+    output: { ...projection(env, "output"), closedObject },
   };
-
-  const tupleItems: ts.TypeAliasDeclaration[] = [];
 
   function reserveItem(source: NodeRef): TupleItem {
     const name = unique("TupleItem");
@@ -1630,7 +1728,7 @@ export function emitDeclarations(
       );
 
       products.register(alias, source);
-      tupleItems.push(alias);
+      helpers.push(alias);
     }
 
     return { reference: f.createTypeReferenceNode(name), bind };
@@ -1691,7 +1789,7 @@ export function emitDeclarations(
   function simplify(declarations: ts.Statement[]) {
     products.checkDeclarations();
 
-    return products.simplify([...tupleItems, ...declarations], unique);
+    return products.simplify([...helpers, ...declarations], unique);
   }
 
   return { statements, inline, simplify, inputType: projections.input.lookup };
