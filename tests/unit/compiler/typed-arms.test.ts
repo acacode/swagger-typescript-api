@@ -52,6 +52,17 @@ describe("Disjunctions in typed containers", () => {
         Nested: { ...choice, allOf: [ref("NumbersOrText")] },
         Items: { items: numbers.items },
         Implicit: { allOf: [ref("Items"), { minItems: 1 }] },
+        Row: {
+          type: "object",
+          properties: { id: numbers.items },
+          required: ["id"],
+        },
+        RowOrList: { anyOf: [ref("Row"), ref("NonEmpty")] },
+        Combined: {
+          type: ["object", "array"],
+          allOf: [ref("RowOrList")],
+          minItems: 2,
+        },
       });
 
       const issues = await consumerDiagnostics(
@@ -70,6 +81,12 @@ describe("Disjunctions in typed containers", () => {
         const implicit: api.Implicit = [1];
         implicit.push(/*TS2345*/"bad"/*end*/);
         const others: api.Implicit[] = ["ok", false, null, {}];
+        interface Row { id: number }
+        declare const row: Row;
+        const combined: api.Combined = row, list: api.Combined = [1, 2];
+        list.push(/*TS2345*/"bad"/*end*/);
+        type Missing = Assert<{} extends api.Combined ? false : true>;
+        type One = Assert<[1] extends api.Combined ? false : true>;
       `
       );
 
