@@ -59,6 +59,12 @@ describe("Disjunctions in typed containers", () => {
         Mixed: { ...fields, type: ["object", "null"], anyOf: branches },
         Both: { ...closed, anyOf: options },
         Exclusive: { ...closed, oneOf: options },
+        Layered: {
+          ...closed,
+          properties: { code: text },
+          allOf: [closed],
+          oneOf: options,
+        },
         Impossible: {
           ...closed,
           anyOf: [{ required: ["other"] }, secret],
@@ -106,7 +112,7 @@ describe("Disjunctions in typed containers", () => {
         `
         interface Body { code: string }
         const body: Body = { code: "ok" };
-        const valid: api.Campaign & api.Either = body;
+        const valid: api.Campaign & api.Either & api.Layered = body;
         const mixed: api.Mixed = body, nullable: api.Mixed = null;
         const primitive: api.Untyped = 1, list: api.Untyped = [];
         const other: api.Pattern = { secret: "ok" };
@@ -116,7 +122,7 @@ describe("Disjunctions in typed containers", () => {
         type Overlap = Assert<Both extends api.Exclusive ? false : true>;
         type Empty = Assert<Equal<api.Impossible, never>>;
         type Invalid = { name: string; secret: string };
-        type Missing = Assert<Invalid extends api.Campaign | api.Either | api.Mixed | api.Untyped ? false : true>;
+        type Missing = Assert<Invalid extends api.Campaign | api.Either | api.Mixed | api.Untyped | api.Layered ? false : true>;
         ${calls}
       `
       );
