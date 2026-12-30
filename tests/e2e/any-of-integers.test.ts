@@ -600,6 +600,24 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     expect(data).toStrictEqual(words);
   });
 
+  it("shares the parent int64 format across repeated array references", async () => {
+    const counts = ref("Counts");
+    const flags = listOf({ type: "boolean" });
+    const items = listOf({ type: "number", format: "int64" });
+
+    const { save } = await client(
+      { ...items, anyOf: [counts, flags, counts] },
+      "type Item = Assert<Equal<api.Row[number], bigint>>;",
+      { Counts: listOf(integer) }
+    );
+
+    const ids = [9_007_199_254_740_993n, 4n];
+    await expect(save(ids)).resolves.toStrictEqual({
+      sent: "[9007199254740993,4]",
+      data: ids,
+    });
+  });
+
   it("rejects incompatible integer representations across matched groups", async () => {
     const either = {
       anyOf: [
