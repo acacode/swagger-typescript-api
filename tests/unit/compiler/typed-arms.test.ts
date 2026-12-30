@@ -181,9 +181,19 @@ describe("Disjunctions in typed containers", () => {
     async (mode) => {
       const numbers = { type: "array", items: { type: "integer" } };
       const choice = { type: ["array", "string"] };
+      const id = { ...numbers.items, format: "int64" };
+
+      const bounded = {
+        type: ["array", "object", "integer", "string", "null"],
+        minItems: 2,
+      };
 
       const source = schemaDocument("3.1.2", {
         NonEmpty: { allOf: [numbers, { minItems: 1 }] },
+        Id: id,
+        NumbersOrId: { anyOf: [ref("NonEmpty"), ref("Id")] },
+        Named: { allOf: [bounded, ref("NumbersOrId")] },
+        Inline: { allOf: [{ anyOf: [numbers, id, ref("Row")] }, bounded] },
         Code: { const: "ok" },
         Layer: {
           allOf: [{ anyOf: [ref("NonEmpty"), ref("Code")] }, { minItems: 2 }],
@@ -225,6 +235,14 @@ describe("Disjunctions in typed containers", () => {
         declare const row: Row;
         const combined: api.Combined = row, list: api.Combined = [1, 2];
         list.push(/*TS2345*/"bad"/*end*/);
+        const inline: api.Inline = [1, 2], named: api.Named = [1, 2];
+        const valid: api.Inline[] = [{ id: 1 }, 9007199254740993n];
+        named.at(0) satisfies number | undefined;
+        named.push(3);
+        inline.push(/*TS2345*/false/*end*/);
+        named.push(/*TS2345*/false/*end*/);
+        type ShortList = Assert<[1] extends api.Named ? false : true>;
+        type Plain = Assert<number extends api.Inline ? false : true>;
         type Missing = Assert<{} extends api.Combined ? false : true>;
         type One = Assert<[1] extends api.Combined ? false : true>;
       `
