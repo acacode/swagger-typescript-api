@@ -867,8 +867,39 @@ type CheckedBody<
           : Model
         : never;
 
+// Count array and scalar keys together. An object with just a numeric
+// field or a method name is not the array or scalar alternative.
+type BodyKeys<T, Keys> = T extends NonObject
+  ? keyof T extends Keys
+    ? keyof T
+    : never
+  : keyof T;
+
+// Inferring a common body from {body: A} | {body: A & B} can drop B.
+// Infer the keys separately and check the ones the common body lost.
+type CheckedBodyKeys<Model, Supplied, Keys extends PropertyKey> = [
+  Keys,
+] extends [never]
+  ? unknown
+  : PropertyKey extends Keys
+    ? | NonObject
+      | null
+      | (object & {
+          [K in Keys]?: K extends keyof Supplied ? Supplied[K] : unknown;
+        })
+    : | ForbiddenFields<
+          Exclude<Keys, BodyKeys<Model | Supplied, Keys> | symbol>
+        >
+      | null
+      | undefined;
+
 /** @public */
-export type CheckedRequest<Input, Supplied, Mode = "json"> = {
+export type CheckedRequest<
+  Input,
+  Supplied,
+  Mode = "json",
+  Keys extends PropertyKey = never,
+> = {
   [K in keyof Input]: K extends "body"
     ? CheckedBody<
         Input[K],
@@ -880,7 +911,8 @@ export type CheckedRequest<Input, Supplied, Mode = "json"> = {
             ? never
             : null | readonly unknown[]),
         Mode
-      >
+      > &
+        CheckedBodyKeys<Input[K], Supplied, Keys>
     : Input[K];
 };
 

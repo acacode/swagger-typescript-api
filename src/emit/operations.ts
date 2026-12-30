@@ -1153,6 +1153,7 @@ const alias = (
 export interface RequestGuard {
   name: string;
   args: string[];
+  inferKeys?: boolean;
   fields?: FormArguments;
 }
 
@@ -1178,16 +1179,17 @@ function requestGuard(
 
   if (!ranged && media.length === 1 && single) {
     const args: string[] = [];
+    const keys = closed.get(single.type);
 
     if (bodyEncoding(single.type) === "form") {
       args.push(
         JSON.stringify(requestRule(single) === "open" ? "form" : "fields")
       );
-    } else if (closed.has(single.type)) {
-      args.push(JSON.stringify(closed.get(single.type)));
+    } else if (keys !== undefined) {
+      args.push(JSON.stringify(keys));
     }
 
-    return { name: "CheckedRequest", args };
+    return { name: "CheckedRequest", args, inferKeys: Array.isArray(keys) };
   }
 
   if (!ranged) {
