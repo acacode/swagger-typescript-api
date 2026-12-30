@@ -547,6 +547,59 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("applies the parent int64 format to integer array alternatives", async () => {
+    const numeric = { type: "number", format: "int64" };
+    const text = { type: "string" };
+    const flags = listOf({ type: "boolean" });
+    const counts = listOf(integer);
+
+    const { save } = await client(
+      record({
+        direct: { ...listOf(numeric), anyOf: [counts, flags] },
+        named: {
+          ...listOf({ anyOf: [numeric, text] }),
+          oneOf: [ref("Counts"), listOf(text)],
+        },
+        fractions: {
+          ...listOf(numeric),
+          anyOf: [listOf({ type: ["number", "integer"] }), flags],
+        },
+        ordinary: {
+          ...listOf(numeric),
+          anyOf: [listOf({ type: "number" }), flags],
+        },
+      }),
+      `
+      const ids = [9007199254740993n, 4n];
+      const body: api.SaveInput["body"] = { direct: ids, named: ids, fractions: [3.5, ...ids], ordinary: [3.5, 4] };
+      type Direct = Assert<Equal<api.Row["direct"][number], bigint>>;
+      type Named = Assert<Equal<api.Row["named"][number], bigint | string>>;
+      type Fractions = Assert<Equal<api.Row["fractions"][number], bigint | number>>;
+      type Ordinary = Assert<Equal<api.Row["ordinary"][number], number>>;
+      type Counts = Assert<Equal<api.Counts[number], number>>;
+    `,
+      { Counts: counts }
+    );
+
+    const ids = [9_007_199_254_740_993n, 4n];
+
+    const body = {
+      direct: ids,
+      named: ids,
+      fractions: [3.5, ...ids],
+      ordinary: [3.5, 4],
+    };
+
+    await expect(save(body)).resolves.toStrictEqual({
+      sent: '{"direct":[9007199254740993,4],"named":[9007199254740993,4],"fractions":[3.5,9007199254740993,4],"ordinary":[3.5,4]}',
+      data: body,
+    });
+
+    const words = { ...body, named: ["ok"] };
+    const { data } = await save(words);
+    expect(data).toStrictEqual(words);
+  });
+
   it("rejects incompatible integer representations across matched groups", async () => {
     const either = {
       anyOf: [
