@@ -568,6 +568,46 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     }
   });
 
+  it("combines a parent integer item with a named array's int64 format", async () => {
+    const format = { format: "int64" };
+    const text = { type: "string" };
+    const mixed = (item: Raw) => listOf({ anyOf: [item, text] });
+
+    const flags = listOf({ type: "boolean" });
+    const choice = (name: string) => ({ anyOf: [ref(name), flags] });
+
+    const { save } = await client(
+      record({
+        plain: { ...listOf(integer), ...choice("Formatted") },
+        mixed: { ...mixed(integer), ...choice("Formatted") },
+        nested: { ...mixed(integer), ...choice("FormattedOrText") },
+        ordinary: { ...listOf({ type: "number" }), ...choice("Formatted") },
+      }),
+      `
+      const ids = [9007199254740993n, 1n];
+      const values = ["ok", 9007199254740993n];
+      const body: api.SaveInput["body"] = { plain: ids, mixed: values, nested: values, ordinary: [1.5] };
+      type Plain = Assert<Equal<api.Row["plain"][number], bigint>>;
+      type Ordinary = Assert<Equal<api.Row["ordinary"][number], number>>;
+    `,
+      { Formatted: listOf(format), FormattedOrText: mixed(format) }
+    );
+
+    const id = 9_007_199_254_740_993n;
+
+    const body = {
+      plain: [id, 1n],
+      mixed: ["ok", id],
+      nested: ["ok", id],
+      ordinary: [1.5],
+    };
+
+    await expect(save(body)).resolves.toStrictEqual({
+      sent: `{"plain":[${id},1],"mixed":["ok",${id}],"nested":["ok",${id}],"ordinary":[1.5]}`,
+      data: body,
+    });
+  });
+
   it("shares int64 declared inside an array item's alternatives", async () => {
     const nonzero = {
       ...integer,
