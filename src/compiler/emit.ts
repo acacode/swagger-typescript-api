@@ -241,9 +241,19 @@ type Constraints = Pick<
   "array" | "object"
 > & { scalar?: TypeExpr };
 
+function numericItem(member: TypeExpr) {
+  const type = typeProjection(member);
+
+  return type === "number" || type === "integer" || type === "int64";
+}
+
 function isScalarArm(type: TypeExpr) {
   if (isString(type)) {
     return type !== "unknown" && type !== "Blob";
+  }
+
+  if (type.kind === "anyOf") {
+    return type.members.every(numericItem);
   }
 
   return (
@@ -251,12 +261,6 @@ function isScalarArm(type: TypeExpr) {
     !Array.isArray(type.value) &&
     !isRecord(type.value)
   );
-}
-
-function numericItem(member: TypeExpr) {
-  const type = typeProjection(member);
-
-  return type === "number" || type === "integer" || type === "int64";
 }
 
 function projectedIntersection(expr: TypeExpr): TypeExpr {
