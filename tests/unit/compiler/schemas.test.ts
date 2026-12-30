@@ -1511,6 +1511,98 @@ components:
     expect(issues).toStrictEqual([]);
   });
 
+  it("rejects disjoint variables and primitives for closed objects with optional method names", async () => {
+    const text = { type: "string" };
+    const open = { type: "object", properties: { valueOf: true } };
+    const closed = { ...open, additionalProperties: false };
+    const mixed = { type: ["object", "array", "string"] };
+    const items = { items: { type: "integer" } };
+
+    const result = await contracts({
+      ClosedObject: text,
+      NonNullable: text,
+      Symbol: text,
+      Open: open,
+      Bare: closed,
+      Intersect: { allOf: [closed, { type: "object" }] },
+      Reversed: { allOf: [{ type: "object" }, ref("Bare")] },
+      Outer: { ...closed, ...mixed, allOf: [items] },
+      Inner: {
+        ...mixed,
+        allOf: [
+          {
+            ...items,
+            properties: { toString: text },
+            additionalProperties: false,
+          },
+        ],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      interface Other { extra: number }
+      interface Value { valueOf: unknown }
+      interface Label { toString?: string }
+      declare const other: Other, value: Value, label: Label;
+      const open: api.Open = other;
+      const bare: api.Bare[] = [{}, value];
+      const records: Record<string, unknown>[] = bare;
+      const intersect: api.Intersect = value, reversed: api.Reversed = value;
+      const outer: api.Outer[] = [{}, value, "ok", [1]];
+      const inner: api.Inner[] = [{}, label, "ok", [1]];
+      const /*TS2322*/wrongOuter/*end*/: api.Outer = other;
+      const /*TS2322*/wrongInner/*end*/: api.Inner = other;
+      type NoExtra = Assert<Other extends api.Bare ? false : true>;
+      type Primitive = number | boolean | bigint | symbol;
+      type NoPrimitives = Assert<Equal<Extract<Primitive, api.Bare | api.Outer | api.Inner>, never>>;
+      type NoIterable = Assert<Equal<Extract<string | readonly number[], api.Bare>, never>>;
+      type NoList = Assert<string[] extends api.Outer | api.Inner ? false : true>;
+      type ValueRead = Assert<Equal<api.Bare["valueOf"], unknown>>;
+      type Fields = Exclude<api.Inner, string | number[]>;
+      type Keys = Assert<Equal<Extract<keyof Fields, string>, "toString">>;
+      type LabelRead = Assert<Equal<Fields["toString"], string | Object["toString"] | undefined>>;
+      type Names = Assert<Equal<api.ClosedObject & api.NonNullable1 & api.Symbol1, string>>;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("excludes primitives and arrays with methods named like closed object fields", async () => {
+    const closed = { type: "object", additionalProperties: false };
+    const methods = { ...closed, properties: { map: true, trim: true } };
+
+    const result = await contracts({
+      Methods: methods,
+      RequiredMap: { ...methods, required: ["map"] },
+      RequiredConstructor: {
+        ...closed,
+        properties: { constructor: true },
+        required: ["constructor"],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      interface Methods { map: unknown }
+      interface WithConstructor { constructor: unknown }
+      declare const methods: Methods, own: WithConstructor;
+      const optional: api.Methods[] = [{}, methods, { trim: 1 }];
+      const required: api.RequiredMap = methods;
+      const named: api.RequiredConstructor = own;
+      type NoList = Assert<number[] extends api.Methods | api.RequiredMap | api.RequiredConstructor ? false : true>;
+      type NoString = Assert<string extends api.Methods | api.RequiredConstructor ? false : true>;
+      type NoNumber = Assert<number extends api.RequiredConstructor ? false : true>;
+      type NoMissing = Assert<{} extends api.RequiredMap ? false : true>;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("prevents arrays from bypassing item constraints through an object alternative", async () => {
     const integer = { type: "integer" };
     const sized = { properties: { length: integer }, required: ["length"] };
