@@ -21,7 +21,7 @@ import type {
   MultipartSequence,
   TextDecoding,
 } from "../runtime/types.ts";
-import { parameterObjects } from "./composition.ts";
+import { evaluatedKeys, parameterObjects } from "./composition.ts";
 import { emitDecoders } from "./decoders.ts";
 import { emitDeclarations, emitImports } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
@@ -189,6 +189,15 @@ export function collectSchemas<T>(
     }
 
     const mode = media.schema ? parameterObject(media.schema) : "open";
+
+    if (
+      mode === "open" &&
+      media.schema &&
+      encoding !== "form" &&
+      graph.dialect.jsonSchema2020
+    ) {
+      return evaluatedKeys(graph, media.schema);
+    }
 
     return mode !== null && encoding === "form" ? "open" : mode;
   }

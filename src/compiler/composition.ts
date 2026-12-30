@@ -42,12 +42,15 @@ import type { TypeExpr } from "./types.ts";
 export const conjuncts = (graph: Graph, root: NodeRef) =>
   schemaLayers(graph, root, "allOf", constraintTarget);
 
+const hasPatterns = (schema: Raw) =>
+  isRecord(schema["patternProperties"]) &&
+  Object.keys(schema["patternProperties"]).length > 0;
+
 const closedObject = (schema: Raw) =>
-  schema[fallbackKeyword(schema)] === false &&
-  !(
-    isRecord(schema["patternProperties"]) &&
-    Object.keys(schema["patternProperties"]).length
-  );
+  schema[fallbackKeyword(schema)] === false && !hasPatterns(schema);
+
+const propertyNames = ({ properties }: Raw) =>
+  isRecord(properties) ? Object.keys(properties) : [];
 
 export function parameterObjects(graph: Graph) {
   const objects = kindAnalysis(graph, "object");
@@ -73,11 +76,7 @@ export function parameterObjects(graph: Graph) {
 
     for (const { schema } of conjuncts(graph, node)) {
       if (closedObject(schema)) {
-        const { properties } = schema;
-
-        const keys = new Set(
-          isRecord(properties) ? Object.keys(properties) : []
-        );
+        const keys = new Set(propertyNames(schema));
 
         allowed = allowed?.intersection(keys) ?? keys;
       }
@@ -702,6 +701,36 @@ const hasAlternatives = (schema: Raw) =>
 
 const hasChoice = (schema: Raw) =>
   schema["if"] !== undefined || hasAlternatives(schema);
+
+// JSON Schema Core §11.3 collects properties across references and allOf.
+// Several alternatives may evaluate keys together, but the request guard
+// checks one alternative at a time. Leave those scopes to validation.
+export function evaluatedKeys(graph: Graph, root: NodeRef) {
+  const bound = constraintTarget(graph, root);
+
+  if (fields(bound)["unevaluatedProperties"] !== false) {
+    return "open";
+  }
+
+  const names = new Set<string>();
+
+  for (const { node, schema } of conjuncts(graph, bound)) {
+    const catchall =
+      hasPatterns(schema) ||
+      schema["additionalProperties"] !== undefined ||
+      (node.id !== bound.id && schema["unevaluatedProperties"] !== undefined);
+
+    if (catchall || hasChoice(schema) || schema["$dynamicRef"] !== undefined) {
+      return "open";
+    }
+
+    for (const name of propertyNames(schema)) {
+      names.add(name);
+    }
+  }
+
+  return [...names].toSorted();
+}
 
 const introducesKeys = (schema: Raw) =>
   hasChoice(schema) || isRecord(schema["dependentRequired"]);
