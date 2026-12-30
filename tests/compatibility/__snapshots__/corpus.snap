@@ -1,7 +1,7 @@
 # Specification | default | zod (when different)
 fixtures/schemas/v2.0/adafruit.yaml | 71 ops 180 declarations 3efb4c8969bf42d8bcac9642fdd46aa52e37d76521573081e0e4cfdc268392ff | 71 ops 181 declarations 0f84360414832065d57c75e76865e2f96883dec548cf4e142ca2db7221cd9855
 fixtures/schemas/v2.0/another-example.json | 23 ops 70 declarations acec62ea3909331400a6bcd02f41b564c3e307722002b54fd57bd2562c153eb1 | 23 ops 71 declarations 23fe66ff9bffafa4d2853594468a82f9288093e1c06f0cb6e8215a9c7a9c7950
-fixtures/schemas/v2.0/another-schema.json | 3 ops 14 declarations ba4e6ed53e65361bfa3d3b7f95adaa7d8450133cc525aa646741f5d4e7a3c38b | 3 ops 15 declarations 67318d8770dbca21eb3b4194e178822c68f177a23af3b2044c2539729ba8555d
+fixtures/schemas/v2.0/another-schema.json | 3 ops 14 declarations 5dcb49b93073fea67a4ea4a2dd6bcf953cae33fb8805e758d16783e14381b65b | 3 ops 15 declarations 9129291d66d131dd1f2a6f6e2b8266c1dd603f9348658041254accde8120979a
 fixtures/schemas/v2.0/api-with-examples.yaml | 4 ops 12 declarations 4a4dd0e009d19338e3f63ee3f81f8a8e99d9c0f005958ae993db776f1d73f73b | 4 ops 12 declarations ccfedf1f2239551b2fd9e7ac4617fce218b84c190adee8f7e912d06dc9f0db81
 fixtures/schemas/v2.0/authentiq.json | INPUT_PARAMETER
 fixtures/schemas/v2.0/enums.json | 0 ops 13 declarations 8e66b818847585020f6a1fe54d0341304855d4c5d4134a001ce550df80fc91c3 | 0 ops 14 declarations ae0756c5c8a68885691b95c7dba6a96e4c4daf5ad646e69f0c2cc627e35a15ac
@@ -38,7 +38,7 @@ fixtures/schemas/v3.0/petstore.yaml | 3 ops 14 declarations 42784e7d7b369a3d8ad7
 fixtures/schemas/v3.0/recursive-schema.json | 0 ops 5 declarations f813b35e0fadc50d96ec60d23d785914417501c003b746dc5bea80ae8828af14 | 0 ops 6 declarations 50f9676c858bde4a158d69f615ac952bebc2d7f3a72e3f1c65f2a43c12dcaf7a
 fixtures/schemas/v3.0/responses.yaml | 1 ops 6 declarations a46e1380b898abfb9e61bbc63d471a0cc67d8736bd170264ee70b645ac654e40 | 1 ops 6 declarations 9c20f144978239e8dc6f3e8ab54a2a91022d43fd6702a5b7e42dde84a690cae3
 fixtures/schemas/v3.0/swaggerhub-template.yaml | 2 ops 8 declarations 5ccfba60892726c876fda39ac1186777404e30356d9bbae87f44ca7b16d464ca
-fixtures/schemas/v3.0/tsoa-odd-types-3.json | 14 ops 48 declarations 48d5a957595893535e266a2aab09c8ca0699b37af2dbed6bdd28700a662a580c | 14 ops 49 declarations 59184c9cda67bd2cb30b8676f6632c72331d177705aad47f2142d745dacef432
+fixtures/schemas/v3.0/tsoa-odd-types-3.json | 14 ops 48 declarations c46eee724f738e6049ede3141d4f20116bc02571537422d104fcb99923a71c8d | 14 ops 49 declarations e9803c48568336660ee6f62da5bce2544729098ad72714534bac86102fb2c7f2
 fixtures/schemas/v3.0/up-banking.json | 17 ops 78 declarations 8ebd9a6860b6c5423b8bd0915d0505f0084e8c37612ed5b4f74f94489306284b | 17 ops 79 declarations 295ae74d0f0dd06cc7050b8089f9bc7c2a728f63013e6fb3c1304c5c01bb6470
 fixtures/schemas/v3.0/uspto.yaml | 3 ops 15 declarations aa8264ac63ec5e9bf6cb784dadeb16a6373ca363fb5762a1ebdb94723eeb57c9 | 3 ops 16 declarations 56c993e739506c2da3a25e31589e840670587be5d088ac95f8aab5b15c226c59
 fixtures/schemas/v3.0/wrong-enum-subtypes.yaml | 0 ops 7 declarations a4adb5ffe77fdc94729322a46944582fa8c71cc2207d56e3f633d129f41f2e8e | 0 ops 8 declarations e75919e2fa7e383bddc05be3da5e368d8a86935e0710f41160f090d7a5f4c88e
