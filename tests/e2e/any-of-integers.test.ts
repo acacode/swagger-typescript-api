@@ -75,7 +75,13 @@ async function rowClient(
 }
 
 describe.each(fetchModes)("%s integer projections", (mode) => {
-  type Value = bigint | number | string | Value[] | { [key: string]: Value };
+  type Value =
+    | bigint
+    | boolean
+    | number
+    | string
+    | Value[]
+    | { [key: string]: Value };
 
   type Save = (
     body: Value,
@@ -581,6 +587,51 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     await expect(save(body)).resolves.toStrictEqual({
       sent: `{"first":[${id},1],"last":[1,${id}],"prefix":[${id},"ok"],"later":[1,${id},2],"rest":[1,${id},2],"parent":[${id},2],"plain":[1,2]}`,
       data: body,
+    });
+  });
+
+  it("keeps int64 positions separate for each first item kind", async () => {
+    const text = { type: "string" };
+    const flag = { type: "boolean" };
+    const plain = listOf(integer);
+
+    const tagged = (items: Raw, ...prefixItems: Raw[]) => ({
+      ...listOf(items),
+      prefixItems,
+    });
+
+    const { save } = await client(
+      {
+        type: "array",
+        minItems: 2,
+        allOf: [
+          { anyOf: [tagged(exact, text), tagged(integer, flag), plain] },
+          {
+            anyOf: [plain, tagged(integer, flag, exact), tagged(integer, text)],
+          },
+        ],
+      },
+      `
+      type Row = Assert<Equal<api.Row,
+        | [string, bigint, ...bigint[]]
+        | [boolean, bigint, ...number[]]
+        | [number, number, ...number[]]
+      >>;
+    `
+    );
+
+    const id = 9_007_199_254_740_993n;
+    await expect(save(["ok", id, 3n])).resolves.toStrictEqual({
+      sent: `["ok",${id},3]`,
+      data: ["ok", id, 3n],
+    });
+    await expect(save([true, id, 3])).resolves.toStrictEqual({
+      sent: `[true,${id},3]`,
+      data: [true, id, 3],
+    });
+    await expect(save([1, 2, 3])).resolves.toStrictEqual({
+      sent: "[1,2,3]",
+      data: [1, 2, 3],
     });
   });
 
