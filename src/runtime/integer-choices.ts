@@ -62,22 +62,24 @@ export class IntegerBranch {
     this.requirements.push([path, "number"]);
   }
 
-  anyOf(path: IntegerPath, options: IntegerBranch[]) {
+  anyOf(path: IntegerPath, options: IntegerBranch[], scalar?: number) {
     // An unrestricted match contributes no constraints. Its siblings have
     // already supplied their possible conversions to the shared paths.
     if (
+      scalar === undefined &&
       options.some((arm) => !arm.requirements.length && !arm.choices.length)
     ) {
       return;
     }
 
-    // Preserve the normal anyOf preference for merging all exact fields.
     // Otherwise keep declaration order when several arms could work.
-    const preferred = options.findIndex((arm) =>
-      arm.requirements.every(
-        ([field, type]) => type === "bigint" || field.exact === undefined
-      )
-    );
+    const preferred =
+      scalar ??
+      options.findIndex((arm) =>
+        arm.requirements.every(
+          ([field, type]) => type === "bigint" || field.exact === undefined
+        )
+      );
 
     if (preferred > 0) {
       options.unshift(...options.splice(preferred, 1));

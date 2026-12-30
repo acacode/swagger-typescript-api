@@ -437,7 +437,10 @@ interface ValidatorContext {
   depth: number;
   paths: Map<string, number>;
   reference: (expr: TypeExpr) => string;
-  inclusive: (members: TypeExpr[]) => TypeExpr[];
+  inclusive: (members: TypeExpr[]) => {
+    members: TypeExpr[];
+    preferred: string;
+  };
   int64: Int64Validator;
   features: Set<"int64" | "collectProperties" | "collectItems" | "sharedInt64">;
 }
@@ -543,12 +546,12 @@ function schema(expr: TypeExpr, context: ValidatorContext, depth = 0): string {
     }
 
     case "anyOf": {
-      const members = context.inclusive(expr.members);
+      const { members, preferred } = context.inclusive(expr.members);
       const [only] = members;
 
       return members.length === 1 && only !== undefined
         ? emit(only)
-        : `anyOfSchema([${members.map(emit).join(",")}])`;
+        : `anyOfSchema([${members.map(emit).join(",")}]${preferred})`;
     }
 
     case "union":
@@ -667,6 +670,48 @@ function modelValidator(
   return `/* @__PURE__ */ ${helper}(${validator}, ${JSON.stringify(hint.property)}, ${JSON.stringify(mapping)}, ${fallback})`;
 }
 
+export function numericLiteral(
+  member: TypeExpr,
+  resolve: (id: string) => TypeExpr | Enumeration
+) {
+  const pending = new Set<TypeExpr | Enumeration>([member]);
+
+  for (const part of pending) {
+    if (isString(part)) {
+      continue;
+    }
+
+    if (
+      part.kind === "literal" &&
+      isNumber(part.value) &&
+      part.int64 === undefined
+    ) {
+      return true;
+    }
+
+    if (
+      part.kind === "enum" &&
+      part.members.some((m) => isNumber(m.value) && !m.int64)
+    ) {
+      return true;
+    }
+
+    if (part.kind === "ref") {
+      pending.add(resolve(part.id));
+    } else if (
+      part.kind === "intersection" ||
+      (part.kind === "union" &&
+        part.members.every((m) => !isString(m) && m.kind === "literal"))
+    ) {
+      for (const child of part.members) {
+        pending.add(child);
+      }
+    }
+  }
+
+  return false;
+}
+
 export function emitValidators(
   roots: ValidationRoot[],
   env: TypeEnvironment,
@@ -705,13 +750,8 @@ export function emitValidators(
     return alias;
   }
 
-  // The same bound model shares a validator across input and output.
-  function resolve(expr: TypeExpr, direction: Direction) {
-    if (isString(expr) || expr.kind !== "ref") {
-      return expr;
-    }
-
-    const name = env.identifiers[direction].get(expr.id);
+  function binding(id: string, direction: Direction) {
+    const name = env.identifiers[direction].get(id);
     const model = name === undefined ? undefined : models.get(name);
 
     if (!model) {
@@ -719,6 +759,12 @@ export function emitValidators(
     }
 
     return model;
+  }
+
+  function resolve(expr: TypeExpr, direction: Direction) {
+    return !isString(expr) && expr.kind === "ref"
+      ? binding(expr.id, direction)
+      : expr;
   }
 
   function inclusiveBranches(members: TypeExpr[], direction: Direction) {
@@ -766,7 +812,17 @@ export function emitValidators(
       visit(member);
     }
 
-    return selected;
+    const declaration = (id: string) =>
+      binding(id, direction).declaration[direction];
+
+    const literals = selected.flatMap((member, index) =>
+      numericLiteral(member, declaration) ? [index] : []
+    );
+
+    return {
+      members: selected,
+      preferred: literals.length ? `, [${literals.join(",")}]` : "",
+    };
   }
 
   function register(target: TypeExpr | TypeBinding, direction: Direction) {

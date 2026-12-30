@@ -1593,13 +1593,28 @@ function compatibleProjection(
 
 function matchingProjections(
   members: z.ZodMiniType[],
-  value: DecodedBody["data"]
+  value: DecodedBody["data"],
+  first?: { index: number; data: DecodedBody["data"] },
+  literals?: ReadonlySet<number>
 ) {
-  return members.flatMap((schema) => {
-    const result = schema.safeParse(value, jsonErrors);
+  const projections: DecodedBody["data"][] = [];
 
-    return result.success ? [result.data] : [];
-  });
+  for (let i = first?.index ?? 0; i < members.length; i += 1) {
+    const result =
+      first?.index === i
+        ? { success: true, data: first.data }
+        : members[i]?.safeParse(value, jsonErrors);
+
+    if (result?.success === true) {
+      if (literals?.has(i) === true && isNumber(result.data)) {
+        return [result.data];
+      }
+
+      projections.push(result.data);
+    }
+  }
+
+  return projections;
 }
 
 function mergeAlternatives(
@@ -1608,12 +1623,6 @@ function mergeAlternatives(
   choices: z.ZodMiniType,
   union: z.ZodMiniType
 ) {
-  const plain = projections.find(isNumber);
-
-  if (plain !== undefined && Number.isSafeInteger(plain)) {
-    return plain;
-  }
-
   const conflicts = integerConflicts();
   const merged = mergeData(value, projections, conflicts);
 
@@ -1639,7 +1648,10 @@ function mergeAlternatives(
 }
 
 /** Combine int64 conversions from matching anyOf branches. @public */
-export function anyOfSchema(members: z.ZodMiniType[]) {
+export function anyOfSchema(
+  members: z.ZodMiniType[],
+  literalIndices?: number[]
+) {
   if (
     !validation.int64 &&
     !validation.collectProperties &&
@@ -1647,6 +1659,9 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
   ) {
     return z.union(members);
   }
+
+  const literals =
+    validation.int64 && literalIndices ? new Set(literalIndices) : undefined;
 
   // Keep Zod's first success and union diagnostics. Only the remaining
   // alternatives can contribute further conversions.
@@ -1698,13 +1713,15 @@ export function anyOfSchema(members: z.ZodMiniType[]) {
       return match.data;
     }
 
-    const projections = [
-      match.data,
-      ...matchingProjections(members.slice(match.index + 1), value),
-    ];
+    const projections = matchingProjections(
+      members,
+      value,
+      match,
+      probe ? undefined : literals
+    );
 
     if (projections.length === 1) {
-      return match.data;
+      return projections[0];
     }
 
     if (probe?.mode === "plan" && isContainer(value)) {

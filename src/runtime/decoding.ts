@@ -51,6 +51,8 @@ export interface IntegerPlan {
     | "string";
   integer?: true | readonly number[];
   allowed?: readonly TagValue[];
+  literals?: readonly number[];
+  fallback?: true;
   condition?: number;
   numeric?: readonly (readonly [
     "gt" | "gte" | "lt" | "lte" | "multipleOf",
@@ -599,7 +601,7 @@ function integerPlans(
     const children = matchingMembers(plan, value, matches);
 
     if (plan.kind === "choice" && separate && children.length > 1) {
-      result.push({ kind: "choice", alternatives: children });
+      result.push({ ...plan, alternatives: children });
     } else {
       for (const next of children) {
         seen.add(next);
@@ -641,6 +643,18 @@ type ChooseIntegers = (
 
 const convertsInteger = ({ integer }: IntegerPlan, number: number) =>
   integer === true || integer?.includes(number) === true;
+
+function scalarPriority(plan: IntegerPlan) {
+  if (plan.fallback) {
+    return 2;
+  }
+
+  return plan.literals?.some(
+    (id) => plan.alternatives?.includes(id) === true
+  ) === true
+    ? 1
+    : 0;
+}
 
 function requireNumbers(
   target: IntegerBranch,
@@ -695,20 +709,37 @@ export function chooseIntegers(
     target: IntegerBranch,
     active?: Set<number>
   ) {
+    const number = data instanceof JsonNumber ? data.value : data;
+
+    if (isNumber(number) && local.length > 1 && local.some((p) => p.literals)) {
+      local.sort((a, b) => scalarPriority(a) - scalarPriority(b));
+    }
+
     for (const plan of local) {
       if (plan.kind !== "choice" || !plan.alternatives) {
         continue;
       }
 
       const visiting = active ?? new Set<number>();
+      let literal: number | undefined;
+      let exact: number | undefined;
 
-      const options = plan.alternatives.map((index) => {
+      const options = plan.alternatives.map((index, position) => {
         charge(1);
         const option = new IntegerBranch();
 
         if (!visiting.has(index)) {
           visiting.add(index);
           const member = integerPlans(data, plans, [index], matches, true);
+
+          if (isNumber(number)) {
+            if (member.some((part) => convertsInteger(part, number))) {
+              exact ??= position;
+            } else if (plan.literals?.includes(index) === true) {
+              literal ??= position;
+            }
+          }
+
           collect(data, member, path, option, visiting);
           visiting.delete(index);
         }
@@ -716,7 +747,7 @@ export function chooseIntegers(
         return option;
       });
 
-      target.anyOf(path, options);
+      target.anyOf(path, options, literal ?? exact);
     }
 
     if (isNumber(data) || data instanceof JsonNumber) {

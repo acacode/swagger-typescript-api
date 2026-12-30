@@ -4,7 +4,7 @@ import type { BranchPlan, IntegerPlan } from "../runtime/decoding.ts";
 import type { TypeEnvironment } from "./names.ts";
 import { childInt64 } from "./types.ts";
 import type { ArrayTypeExpr, Enumeration, TypeExpr } from "./types.ts";
-import { RuntimeRef } from "./validators.ts";
+import { numericLiteral, RuntimeRef } from "./validators.ts";
 import type { ValidationRoot, ValidationSite } from "./validators.ts";
 
 type Expression = TypeExpr | Enumeration;
@@ -184,6 +184,27 @@ function checkedPlan(
   }
 }
 
+function choicePlan(
+  { kind, members }: Extract<TypeExpr, { members: TypeExpr[] }>,
+  child: (expr: Expression) => number,
+  resolve: (id: string) => Expression
+): Plan {
+  const alternatives = members.map(child);
+
+  const literals =
+    kind === "anyOf"
+      ? members.filter((member) => numericLiteral(member, resolve)).map(child)
+      : [];
+
+  return {
+    alternatives,
+    ...(literals.length && { literals }),
+    ...(kind === "union" && { fallback: true }),
+    ...(kind !== "intersection" && { kind: "choice" }),
+    ...(kind === "oneOf" && { exclusive: true }),
+  };
+}
+
 function integerPlan(
   expr: Expression,
   child: (expr: Expression) => number,
@@ -217,11 +238,7 @@ function integerPlan(
     case "intersection":
     case "anyOf":
     case "oneOf": {
-      return {
-        alternatives: expr.members.map(child),
-        ...(expr.kind !== "intersection" && { kind: "choice" }),
-        ...(expr.kind === "oneOf" && { exclusive: true }),
-      };
+      return choicePlan(expr, child, resolve);
     }
 
     case "enum": {
