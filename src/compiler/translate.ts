@@ -1,5 +1,5 @@
 import { binaryProjection } from "../dialects/content.ts";
-import { itemsKeyword, schemaLayers } from "../dialects/positions.ts";
+import { bound, itemsKeyword, schemaLayers } from "../dialects/positions.ts";
 import type { VirtualNode } from "../dialects/positions.ts";
 import {
   constantMatch,
@@ -89,7 +89,7 @@ import type {
   TypeImport,
   Member,
 } from "./types.ts";
-import { getString, intersect, literal, union } from "./types.ts";
+import { getString, intersect, literal, tupleLimit, union } from "./types.ts";
 
 type DeclarationRole = TypeDeclaration["role"];
 
@@ -321,6 +321,79 @@ function supportsFinite(graph: Graph, node: NodeRef, schema: Raw) {
   return exclusion || finiteRef;
 }
 
+function remainingArrayLengths(
+  graph: Graph,
+  excluded: NodeRef
+): TypeExpr[] | undefined {
+  const arrays = kindAnalysis(graph, "array");
+  let min = 0;
+  let max = Infinity;
+
+  for (const { schema } of conjuncts(graph, excluded)) {
+    const { minItems, maxItems, ...rest } = schema;
+
+    if (
+      arrays.local(rest) !== true ||
+      ["anyOf", "oneOf", "if", "not"].some((key) => schema[key] !== undefined)
+    ) {
+      return undefined;
+    }
+
+    min = Math.max(min, bound(minItems, 0));
+    max = Math.min(max, bound(maxItems, Infinity));
+  }
+
+  if (min > max) {
+    return ["unknown"];
+  }
+
+  if (min - 1 > tupleLimit || (max !== Infinity && max + 1 > tupleLimit)) {
+    return undefined;
+  }
+
+  const limits: TypeExpr[] = [];
+
+  if (min > 0) {
+    limits.push(untypedArrayBounds({ maxItems: min - 1 }));
+  }
+
+  if (max !== Infinity) {
+    limits.push(untypedArrayBounds({ minItems: max + 1 }));
+  }
+
+  return limits;
+}
+
+function arrayLayers(part: TypeExpr): TypeExpr[] {
+  if (isString(part)) {
+    return [part];
+  }
+
+  if (part.kind === "intersection") {
+    return part.members.flatMap(arrayLayers);
+  }
+
+  return part.kind === "untyped" || part.kind === "checked" ? [] : [part];
+}
+
+function canMergeArrayBounds(part: TypeExpr) {
+  const terms = arrayLayers(part);
+  const [choice] = terms;
+
+  if (
+    terms.length !== 1 ||
+    choice === undefined ||
+    isString(choice) ||
+    choice.kind !== "union"
+  ) {
+    return terms.every((term) => !isString(term) && term.kind === "array");
+  }
+
+  return choice.members.every(
+    (arm) => isString(arm) || ["array", "object", "literal"].includes(arm.kind)
+  );
+}
+
 // Keep the original alternatives for validation. Dropping a branch from a
 // oneOf before checking it would change its exclusive match count.
 function projectNegation(
@@ -331,6 +404,7 @@ function projectNegation(
 ) {
   const kinds = new Map<string, boolean | null>();
   const predicate = predicates(graph);
+  let limits: TypeExpr[] | undefined;
   let exact = true;
 
   function declaredKind(part: Exclude<TypeExpr, string>) {
@@ -368,7 +442,16 @@ function projectNegation(
 
   function keepKind(part: TypeExpr, kind: string): TypeExpr {
     if (!kinds.has(kind)) {
-      kinds.set(kind, kindAnalysis(graph, kind).evaluate(excluded));
+      const verdict = kindAnalysis(graph, kind).evaluate(excluded);
+      kinds.set(kind, verdict);
+
+      if (kind === "array" && verdict === null) {
+        limits = remainingArrayLengths(graph, excluded);
+      }
+    }
+
+    if (kind === "array" && limits) {
+      return limits.length ? part : "never";
     }
 
     const verdict = kinds.get(kind);
@@ -426,7 +509,29 @@ function projectNegation(
     return keepKind(part, part === "int64" ? "integer" : part);
   }
 
-  const projection = keep(type);
+  function constrainArrays(part: TypeExpr): TypeExpr {
+    if (!limits || limits.length === 0 || isString(part)) {
+      return part;
+    }
+
+    if (part.kind === "union") {
+      return union(part.members.map(constrainArrays));
+    }
+
+    if (part.kind === "intersection") {
+      if (!canMergeArrayBounds(part)) {
+        exact = false;
+
+        return part;
+      }
+    } else if (declaredKind(part) !== "array") {
+      return part;
+    }
+
+    return union(limits.map((limit) => intersect([part, limit])));
+  }
+
+  const projection = constrainArrays(keep(type));
 
   return { exact, projection };
 }

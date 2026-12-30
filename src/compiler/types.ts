@@ -109,9 +109,11 @@ export function checkedArrayBounds(member: TypeExpr) {
     : undefined;
 }
 
+export const tupleLimit = 128;
+
 // Only the TypeScript projection limits how many repeated items to spell out.
 export function tupleLength({ prefix, min, max }: ArrayTypeExpr) {
-  const limit = Math.max(128, prefix.length);
+  const limit = Math.max(tupleLimit, prefix.length);
 
   return max !== undefined && max <= limit
     ? max
