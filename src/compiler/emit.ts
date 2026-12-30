@@ -25,6 +25,7 @@ import {
   intersect,
   isEnumeration,
   tupleLength,
+  typeKeys,
   union,
 } from "./types.ts";
 
@@ -642,6 +643,14 @@ function onlyArrays(type: TypeExpr): boolean {
   );
 }
 
+function keepArrayChoicesSeparate(parts: TypeExpr[], variants: TypeExpr[]) {
+  if (variants.length < 2) {
+    return parts.every(onlyArrays);
+  }
+
+  return new Set(variants.map(typeKeys("binding"))).size > 1;
+}
+
 function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
   const resolved = intersectionMembers(members, lookup)
     .map((part) => (checkedArrayBounds(part) ? part : typeProjection(part)))
@@ -649,6 +658,11 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
     .toArray();
 
   const { parts, limit, requirements } = arrayRequirements(resolved, lookup);
+
+  const requiresArray = parts.some(
+    (part) => isContainer(part) && part.kind === "array"
+  );
+
   const arrays: TypeExpr[] = [limit];
   const objects: TypeExpr[] = [];
   const scalars: TypeExpr[] = [];
@@ -671,7 +685,10 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
       requirements ?? { arrays: [], min: 0, max: Infinity }
     );
 
-    if (group?.scalar === undefined || group.scalar === "unknown") {
+    if (
+      group?.scalar === undefined ||
+      (group.scalar === "unknown" && !requiresArray)
+    ) {
       return members;
     }
 
@@ -691,15 +708,16 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
       : members;
   }
 
-  if (variants.length > 1 || parts.every(onlyArrays)) {
+  if (keepArrayChoicesSeparate(parts, variants)) {
     return members;
   }
 
   const common = intersect([...arrays, ...untyped.map((item) => item.array)]);
 
-  const array = variants.length
-    ? applyArrayLimit(union(variants), common, lookup)
-    : common;
+  const [variant] = variants;
+
+  const array =
+    variant === undefined ? common : applyArrayLimit(variant, common, lookup);
 
   const constraint = intersect(untyped.map((item) => item.object));
 
