@@ -1582,6 +1582,51 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       `dictionary=%7B%22owner%22%3A${encoded}%7D`,
     ]);
   });
+
+  it("checks stored JSON keys against the selected media type", async () => {
+    const id = {
+      schema: { ...closedObject({ id: number }), required: ["id"] },
+    };
+    const open = { schema: { type: "object" } };
+    const source = document({
+      "/pick": send("pick", { [json]: id, "application/other+json": open }),
+      "/fallback": send("fallback", { [json]: id, "*/*": open }),
+      "/choose": send("choose", {
+        [json]: id,
+        "application/*": { schema: closedObject({ age: number }) },
+      }),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"], input: api.PickInput;
+      type Json<T> = {contentType:"application/json",body:T};
+      type Other = {contentType:"application/other+json",body:{age:number}};
+      declare const choice: Json<{id:number}> | Other;
+      declare const extra: typeof choice | Json<{id:number,age:number}>;
+      declare const dictionary: api.PickInput | Json<{id:number,age:number}>;
+      declare const indexed: Json<{id:number,age:number}> |
+        {contentType:"application/other+json",body:{[key:string]:number}};
+      declare const form: api.FallbackInput<"application/json"|"application/x-www-form-urlencoded">;
+      const handler: (input:api.PickInput) => unknown = items.pick;
+      function forward<T extends api.PickInput>(input:T) { return items.pick(input) }
+      items.pick(input);
+      items.pick(choice);
+      items.fallback(choice);
+      items.fallback(form);
+      items.choose(choice);
+      items.pick(/*TS2345*/extra/*end*/);
+      items.pick(/*TS2345*/dictionary/*end*/);
+      items.fallback(/*TS2345*/dictionary/*end*/);
+      items.pick(/*TS2345*/indexed/*end*/);
+      items.fallback(/*TS2345*/extra/*end*/);
+      items.choose(/*TS2345*/extra/*end*/);
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
 });
 
 describe("Fetch representation types", () => {
