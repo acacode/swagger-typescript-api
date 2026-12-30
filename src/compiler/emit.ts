@@ -9,6 +9,7 @@ import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import { typeProducts } from "./type-products.ts";
 import type {
+  ArrayBounds,
   ArrayTypeExpr,
   Enumeration,
   Field,
@@ -20,6 +21,7 @@ import {
   alternatives,
   annotation,
   anyObject,
+  arrayLengthChoices,
   checkedArrayBounds,
   childInt64,
   intersect,
@@ -888,6 +890,53 @@ function arrayIntersection(
   return result;
 }
 
+function intersectArrayLengths(
+  members: TypeExpr[],
+  lookup: Lookup
+): TypeExpr | undefined {
+  const terms: TypeExpr[] = [];
+  const groups: ArrayBounds[][] = [];
+  const starts = new Set([0, Infinity]);
+
+  for (const member of intersectionMembers(members, lookup)) {
+    const part = typeProjection(member);
+
+    if (!isString(part) && part.kind === "union") {
+      const ranges = part.members.map(checkedArrayBounds);
+
+      if (ranges.every((range) => range !== undefined)) {
+        groups.push(ranges);
+
+        for (const { min, max } of ranges) {
+          starts.add(min).add((max ?? Infinity) + 1);
+        }
+
+        continue;
+      }
+    }
+
+    terms.push(member);
+  }
+
+  if (!groups.length) {
+    return undefined;
+  }
+
+  const limits = arrayLengthChoices(starts, (length) =>
+    groups.some((ranges) =>
+      ranges.every(({ min, max }) => length < min || length > (max ?? Infinity))
+    )
+  );
+
+  if (!limits) {
+    return undefined;
+  }
+
+  return limits.length
+    ? union(limits.map((limit) => intersect([...terms, limit])))
+    : intersect([...terms, arrayOrOther("never")]);
+}
+
 function intersectionType(
   expr: TypeExpr,
   emit: (member: TypeExpr) => ts.TypeNode,
@@ -908,12 +957,19 @@ function intersectionType(
     return emit("Blob");
   }
 
-  return (
-    arrayIntersection(type.members, emit, context) ??
-    f.createIntersectionTypeNode(
-      projectContainers(type.members, context.lookup).map(emit)
-    )
-  );
+  const tuple = arrayIntersection(type.members, emit, context);
+
+  if (tuple) {
+    return tuple;
+  }
+
+  const lengths = intersectArrayLengths(type.members, context.lookup);
+
+  return lengths === undefined
+    ? f.createIntersectionTypeNode(
+        projectContainers(type.members, context.lookup).map(emit)
+      )
+    : emit(lengths);
 }
 
 // An empty type literal also accepts primitives. An index signature excludes interfaces.

@@ -1,6 +1,5 @@
 import type { SchemaProjection } from "../api/contracts.ts";
 import {
-  arrayBounds,
   arrayPositions,
   bound,
   declarationGroups,
@@ -50,18 +49,6 @@ export interface TranslationContext {
     scope?: Composition | "allOf" | "dictionary"
   ) => TypeExpr;
   warn: (message: string) => void;
-}
-
-export function untypedArrayBounds(schema: Raw): TypeExpr {
-  const { min, max } = arrayBounds(schema);
-
-  return min === 0 && max === Infinity
-    ? "unknown"
-    : {
-        kind: "checked",
-        type: "unknown",
-        constraint: { kind: "array", min, ...(max !== Infinity && { max }) },
-      };
 }
 
 export const arrayType = ({

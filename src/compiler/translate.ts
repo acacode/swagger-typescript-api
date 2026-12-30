@@ -56,7 +56,6 @@ import {
   remainingProperties,
   requireBranchFields,
   objectType,
-  untypedArrayBounds,
   untypedNumber,
 } from "./containers.ts";
 import {
@@ -95,7 +94,14 @@ import type {
   TypeImport,
   Member,
 } from "./types.ts";
-import { getString, intersect, literal, tupleLimit, union } from "./types.ts";
+import {
+  arrayLengthChoices,
+  getString,
+  intersect,
+  literal,
+  union,
+  untypedArrayBounds,
+} from "./types.ts";
 
 type DeclarationRole = TypeDeclaration["role"];
 
@@ -357,43 +363,17 @@ function remainingArrayLengths(
   }
 
   const arrays = kindAnalysis(graph, "array");
-  const limits: TypeExpr[] = [];
-  let start: number | null = null;
 
-  for (const length of [...starts].toSorted((a, b) => a - b)) {
-    const matches =
-      length === Infinity ||
-      evaluateSchema(
-        graph,
-        excluded,
-        ({ minItems, maxItems, ...rest }) =>
-          length >= bound(minItems, 0) &&
-          length <= bound(maxItems, Infinity) &&
-          arrays.local(rest)
-      );
-
-    if (matches === null) {
-      return undefined;
-    }
-
-    if (!matches) {
-      start ??= length;
-    } else if (start !== null) {
-      if (
-        start > tupleLimit ||
-        (length !== Infinity && length - 1 > tupleLimit)
-      ) {
-        return undefined;
-      }
-
-      limits.push(
-        untypedArrayBounds({ minItems: start, maxItems: length - 1 })
-      );
-      start = null;
-    }
-  }
-
-  return limits;
+  return arrayLengthChoices(starts, (length) =>
+    evaluateSchema(
+      graph,
+      excluded,
+      ({ minItems, maxItems, ...rest }) =>
+        length >= bound(minItems, 0) &&
+        length <= bound(maxItems, Infinity) &&
+        arrays.local(rest)
+    )
+  );
 }
 
 // Keep the original alternatives for validation. Dropping a branch from a
@@ -516,7 +496,7 @@ function projectNegation(
     }
 
     if (isString(part)) {
-      return part === "unknown" && limits.length === 1 ? union(limits) : part;
+      return part === "unknown" ? union(limits) : part;
     }
 
     if (part.kind === "union") {
@@ -617,10 +597,12 @@ function untypedConstraints(context: WireContext): TypeExpr[] {
     return [wire === "file" ? "Blob" : untypedContainer(context)];
   }
 
+  const { min, max } = arrayBounds(schema);
+
   return [
     withChecks("unknown", context, "string"),
     withChecks("unknown", context, "number"),
-    untypedArrayBounds(schema),
+    untypedArrayBounds(min, max),
   ];
 }
 

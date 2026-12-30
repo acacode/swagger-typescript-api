@@ -81,7 +81,7 @@ export type Constraint =
     }
   | { kind: "unevaluatedProperties"; schema: TypeExpr; id?: string };
 
-interface ArrayBounds {
+export interface ArrayBounds {
   kind: "array";
   min: number;
   max?: number;
@@ -115,7 +115,48 @@ export function checkedArrayBounds(member: TypeExpr): ArrayBounds | undefined {
     : checkedArrayBounds(member.projection);
 }
 
-export const tupleLimit = 128;
+export function untypedArrayBounds(min: number, max: number): TypeExpr {
+  return min === 0 && max === Infinity
+    ? "unknown"
+    : {
+        kind: "checked",
+        type: "unknown",
+        constraint: { kind: "array", min, ...(max !== Infinity && { max }) },
+      };
+}
+
+const tupleLimit = 128;
+
+export function arrayLengthChoices(
+  starts: ReadonlySet<number>,
+  excluded: (length: number) => boolean | null
+): TypeExpr[] | undefined {
+  const limits: TypeExpr[] = [];
+  let start: number | null = null;
+
+  for (const length of [...starts].toSorted((a, b) => a - b)) {
+    const matches = length === Infinity || excluded(length);
+
+    if (matches === null) {
+      return undefined;
+    }
+
+    if (!matches) {
+      start ??= length;
+    } else if (start !== null) {
+      const max = length - 1;
+
+      if (start > tupleLimit || (max !== Infinity && max > tupleLimit)) {
+        return undefined;
+      }
+
+      limits.push(untypedArrayBounds(start, max));
+      start = null;
+    }
+  }
+
+  return limits;
+}
 
 // Only the TypeScript projection limits how many repeated items to spell out.
 export function tupleLength({ prefix, min, max }: ArrayTypeExpr) {
