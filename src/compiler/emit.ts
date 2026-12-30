@@ -252,7 +252,7 @@ function isScalarArm(type: TypeExpr) {
     return type !== "unknown" && type !== "Blob";
   }
 
-  if (type.kind === "anyOf") {
+  if (type.kind === "anyOf" || type.kind === "union") {
     return type.members.every(numericItem);
   }
 
