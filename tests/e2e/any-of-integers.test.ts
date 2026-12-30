@@ -590,10 +590,55 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("shares int64 through composed array choices and type lists", async () => {
+    const strings = { items: { type: "string" } };
+    const flags = { items: { type: "boolean" } };
+
+    const shared = (a: Raw, b: Raw) => ({
+      type: "array",
+      minItems: 2,
+      allOf: [{ anyOf: [a, strings] }, { anyOf: [b, flags] }],
+    });
+
+    const { save } = await client(
+      record({
+        composed: shared(listOf({ allOf: [ref("Id")] }), {
+          allOf: [listOf(integer)],
+        }),
+        numeric: shared(listOf({ ...exact, type: ["integer"] }), {
+          items: { type: ["number", "integer"] },
+        }),
+        either: {
+          ...shared({ items: exact }, { items: integer }),
+          type: ["array", "string"],
+        },
+      }),
+      `
+      const ids: [bigint, bigint] = [9007199254740993n, 1n];
+      const body: api.SaveInput["body"] = { composed: ids, numeric: ids, either: ids };
+      type Ids = [bigint, bigint, ...bigint[]];
+      type Either = Assert<Equal<api.Row["either"], Ids | string>>;
+    `,
+      { Id: exact }
+    );
+
+    const id = 9_007_199_254_740_993n;
+    const body = { composed: [id, 1n], numeric: [id, 2n], either: [id, 3n] };
+
+    await expect(save(body)).resolves.toStrictEqual({
+      sent: `{"composed":[${id},1],"numeric":[${id},2],"either":[${id},3]}`,
+      data: body,
+    });
+    const text = { ...body, either: "ok" };
+    const { data } = await save(text);
+    expect(data).toStrictEqual(text);
+  });
+
   it("keeps int64 positions separate for each first item kind", async () => {
     const text = { type: "string" };
     const flag = { type: "boolean" };
     const plain = listOf(integer);
+    const tag = { allOf: [text] };
 
     const tagged = (items: Raw, ...prefixItems: Raw[]) => ({
       ...listOf(items),
@@ -605,7 +650,7 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
         type: "array",
         minItems: 2,
         allOf: [
-          { anyOf: [tagged(exact, text), tagged(integer, flag), plain] },
+          { anyOf: [tagged(exact, tag), tagged(integer, flag), plain] },
           {
             anyOf: [plain, tagged(integer, flag, exact), tagged(integer, text)],
           },
