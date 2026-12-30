@@ -808,13 +808,19 @@ type ForbiddenFields<Names extends PropertyKey> = {
   [K in Names]?: K extends keyof Prototype ? Prototype[K] : never;
 };
 
-type JsonAlternatives<T, Supplied, Mode> = T extends NonObject
+// Functions can match an object with no required fields, even after their
+// call signatures disappear from an inferred union. Exclude the inherited
+// Function method unless the body declares the symbol itself.
+type JsonAlternatives<T, Supplied, Mode, Keys> = T extends NonObject
   ? T
   : T extends object
     ? Mode extends ClosedJson
       ? T &
           object &
-          ForbiddenFields<OtherKeys<Supplied, T, AllowedNames<T, Mode>>>
+          ForbiddenFields<
+            | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
+            | Exclude<typeof Symbol.hasInstance, Keys>
+          >
       : T
     : T;
 
@@ -842,7 +848,8 @@ type JsonBody<
   T,
   Supplied,
   Mode,
-  Model = JsonAlternatives<T, Supplied, Mode>,
+  Keys,
+  Model = JsonAlternatives<T, Supplied, Mode, Keys>,
 > = [RequiredJsonMethods<T>] extends [never]
   ? Model
   : [UnmatchedObjects<Supplied, Model>] extends [never]
@@ -854,16 +861,17 @@ type CheckedBody<
   Supplied,
   Invalid,
   Mode,
+  Keys,
   Native = Extract<Transport, Model>,
 > = [Native | Extract<Mode, ClosedJson>] extends [never]
   ? Model
   : unknown extends Supplied
     ? Supplied & Model
     : [Native] extends [never]
-      ? JsonBody<Model, Supplied, Mode>
+      ? JsonBody<Model, Supplied, Mode, Keys>
       : [Extract<Supplied, Invalid & Model>] extends [never]
         ? Mode extends "json" | ClosedJson
-          ? JsonBody<Model, Supplied, Mode>
+          ? JsonBody<Model, Supplied, Mode, Keys>
           : Model
         : never;
 
@@ -909,7 +917,8 @@ export type CheckedRequest<
         | (Mode extends "json" | ClosedJson
             ? never
             : null | readonly unknown[]),
-        Mode
+        Mode,
+        Keys
       > &
         CheckedBodyKeys<Input[K], Supplied, Keys>
     : Input[K];
@@ -942,7 +951,7 @@ type SelectedRequest<
           body: Exclude<Values, InvalidBody<Input> | URLSearchParams> &
             (
               | Blob
-              | (JsonBody<Body, Exclude<Supplied, Blob>, Mode> &
+              | (JsonBody<Body, Exclude<Supplied, Blob>, Mode, Keys> &
                   CheckedBodyKeys<Body, Supplied, Keys>)
             );
         }
