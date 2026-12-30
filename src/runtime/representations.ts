@@ -898,6 +898,10 @@ type JsonBody<
   ? Model
   : MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>;
 
+type JsonChecks<Model, Mode> = Mode extends "json"
+  ? RequiredJsonMethods<Model>
+  : Extract<Mode, ClosedJson>;
+
 type CheckedBody<
   Model,
   Supplied,
@@ -905,7 +909,7 @@ type CheckedBody<
   Mode,
   Keys,
   Native = Extract<Transport, Model>,
-> = [Native | Extract<Mode, ClosedJson>] extends [never]
+> = [Native | JsonChecks<Model, Mode>] extends [never]
   ? Model
   : unknown extends Supplied
     ? Supplied & Model
@@ -1002,7 +1006,7 @@ type RangeJsonBody<
   // Retain the other submitted bodies when filtering invalid values.
   Values = Original | ([Supplied] extends [never] ? Body : Supplied),
 > = Exclude<Values, InvalidBody<Input> | URLSearchParams> &
-  ([Extract<Mode, ClosedJson> | RequiredJsonMethods<Body>] extends [never]
+  ([JsonChecks<Body, Mode>] extends [never]
     ? unknown
     : | Blob
       | (JsonBody<Body, Exclude<Supplied, Blob>, Mode, Keys> &
