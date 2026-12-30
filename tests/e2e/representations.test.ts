@@ -689,6 +689,11 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.save({body:label});
       const withSymbol = { ...label, [Symbol.hasInstance](){return false} };
       items.save({body:withSymbol});
+      declare const symbolOrCallback: {body:typeof withSymbol} | typeof storedCallback;
+      items.save(/*TS2345*/symbolOrCallback/*end*/);
+      declare const mediaOrCallback: JsonRequest<typeof withSymbol> | typeof callback;
+      items.pick(/*TS2345*/mediaOrCallback/*end*/);
+      items.range(/*TS2345*/mediaOrCallback/*end*/);
       items.need({body:own});
       items.pick({contentType:"application/x+json",body:other});
       items.range({contentType:"application/x+json",body:label});
