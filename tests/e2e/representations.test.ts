@@ -496,7 +496,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
             interface Own${id} { ${field}: ${property === true ? "unknown" : "string"} }
             declare const own${id}: Own${id};
             declare const stored${id}: {body: Own${id}} | {body: Own${id} & Other};
+            declare const valid${id}: {body: number[]} | {body: Own${id}};
             items.${name}({body:own${id}});
+            items.${name}(valid${id});
             items.${name}(/*TS2345*/stored${id}/*end*/);
             items.${name}({/*TS2322*/body/*end*/:other});
             items.${name}({${required ? "/*TS2322*/body/*end*/" : "body"}:{}});
@@ -504,6 +506,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         }
       }
     }
+
+    check("0", "required", text);
 
     for (const field of [
       "constructor",
@@ -615,6 +619,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       declare const valid: {body: Label} | {body: string} | {body: number[]} | {body: null};
       declare const stored: {body: Label} | {body: typeof both};
       declare const indexed: {body: Label} | {body: Label & {0: number}};
+      declare const withIndex: typeof indexed | {body: number[]};
+      declare const withLength: {body: Label} | {body: number[]} | {body: Label & {length: number}};
       declare const possible: typeof own | Other;
       declare const strict: api.StrictInput, pick: api.PickInput;
       items.save({/*TS2322*/body/*end*/:other});
@@ -624,6 +630,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.save({/*TS2322*/body/*end*/:either});
       items.save(/*TS2345*/stored/*end*/);
       items.save(/*TS2345*/indexed/*end*/);
+      items.save(/*TS2345*/withIndex/*end*/);
+      items.save(/*TS2345*/withLength/*end*/);
       items.save({/*TS2322*/body/*end*/:true});
       items.id({/*TS2375*/body/*end*/:explicit});
       items.strict({/*TS2322*/body/*end*/:both});
