@@ -488,6 +488,45 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("shares int64 when every numeric alternative requires an integer", async () => {
+    const counts = { anyOf: [integer, { ...integer, minimum: 1 }] };
+    const formatted = { type: "number", format: "int64" };
+    const text = { type: "string" };
+    const mixed = { anyOf: [formatted, text] };
+
+    const { save } = await client(
+      record({
+        arrays: { allOf: [listOf(counts), listOf(formatted)] },
+        joined: listOf({ allOf: [formatted, counts] }),
+        chosen: {
+          ...listOf(counts),
+          anyOf: [listOf(mixed), listOf({ type: "boolean" })],
+        },
+        words: listOf({ allOf: [{ anyOf: [integer, text] }, mixed] }),
+      }),
+      `
+      const ids = [9007199254740993n, 4n];
+      const body: api.SaveInput["body"] = { arrays: ids, joined: ids, chosen: ids, words: [...ids, "ok"] };
+      type Arrays = Assert<Equal<api.Row["arrays"][number], bigint>>;
+      type Joined = Assert<Equal<api.Row["joined"][number], bigint>>;
+      type Chosen = Assert<Equal<api.Row["chosen"][number], bigint>>;
+      type Words = Assert<Equal<api.Row["words"][number], bigint | string>>;
+    `
+    );
+
+    const ids = [9_007_199_254_740_993n, 4n];
+
+    const body = {
+      arrays: ids,
+      joined: ids,
+      chosen: ids,
+      words: [...ids, "ok"],
+    };
+
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
   it("keeps ordinary numbers when the parent accepts fractions", async () => {
     const numeric = { type: "number" };
 
