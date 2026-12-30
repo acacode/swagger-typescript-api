@@ -860,6 +860,15 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
     : [union([array, object, intersect(scalars)])];
 }
 
+function objectChoices(type: TypeExpr) {
+  return !isString(type) && type.kind === "union"
+    ? type.members.filter(
+        (item) =>
+          !isScalarArm(item) && !(isContainer(item) && item.kind === "array")
+      )
+    : [type];
+}
+
 function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   function objectPart(type: TypeExpr) {
     const part =
@@ -873,14 +882,7 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   let allowed: Set<string> | undefined;
 
   for (const part of intersectionMembers(members, lookup)) {
-    const choices =
-      !isString(part) && part.kind === "union"
-        ? part.members.filter(
-            (item) =>
-              !isScalarArm(item) &&
-              !(isContainer(item) && item.kind === "array")
-          )
-        : [part];
+    const choices = objectChoices(part);
 
     if (choices.length !== 1 || choices[0] === undefined) {
       continue;
@@ -898,6 +900,36 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
     return members;
   }
 
+  const forbidden = (part: TypeExpr) =>
+    isContainer(part) &&
+    part.kind === "object" &&
+    part.fields.some(({ name, required }) => required && !allowed.has(name));
+
+  // Required keys constrain only objects. Keep other JSON types in each conjunct.
+  function narrow(part: TypeExpr): TypeExpr {
+    const type = typeProjection(part);
+
+    if (isString(type)) {
+      return part;
+    }
+
+    if (type.kind === "untyped") {
+      return intersectionMembers([type.object], lookup).some(forbidden)
+        ? { ...type, object: "never" }
+        : part;
+    }
+
+    if (type.kind === "union") {
+      const choices = objectChoices(type);
+
+      return choices.length === 1 && choices.some(forbidden)
+        ? union(type.members.filter((item) => item !== choices[0]))
+        : part;
+    }
+
+    return forbidden(type) ? "never" : part;
+  }
+
   return members.map((member) => {
     const choice = resolveReference(member, lookup);
 
@@ -910,39 +942,32 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
 
     const arms = choice.members.map((arm) => {
       const type = resolveReference(typeProjection(arm), lookup);
-      const object = objectPart(type);
+      const parts = intersectionMembers([type], lookup).toArray();
+      const projected = parts.map(narrow);
 
-      const impossible =
-        object?.fields.some(
-          ({ name, required }) => required && !allowed.has(name)
-        ) === true;
+      const excluded = projected.some((item, index) => item !== parts[index]);
 
-      return { arm, type, object, impossible };
+      return { arm: excluded ? intersect(projected) : arm, type, excluded };
     });
 
     // A bare required keyword contributes field presence. Remove its implicit
     // index for interfaces only when exclusive alternatives cannot overlap.
     const overlap =
-      choice.kind === "oneOf" &&
-      arms.filter((arm) => !arm.impossible).length > 1;
+      choice.kind === "oneOf" && arms.filter((arm) => !arm.excluded).length > 1;
 
-    const narrowed = arms.map(({ arm, type, object, impossible }): TypeExpr => {
-      let projected: TypeExpr;
+    const narrowed = arms.map(({ arm, type, excluded }): TypeExpr => {
+      const object = excluded || overlap ? undefined : objectPart(type);
 
-      if (impossible) {
-        projected = "never";
-      } else if (
-        !overlap &&
-        object &&
-        implicitIndex(object) &&
-        object.fields.some((field) => field.required && !matchesBuiltIn(field))
+      if (
+        !object ||
+        !implicitIndex(object) ||
+        !object.fields.some((field) => field.required && !matchesBuiltIn(field))
       ) {
-        projected = { kind: "object", fields: object.fields };
-      } else {
         return arm;
       }
 
-      // Required keys constrain only objects. Keep all other JSON types.
+      const projected: TypeExpr = { kind: "object", fields: object.fields };
+
       return !isString(type) && type.kind === "untyped"
         ? { ...type, object: projected }
         : projected;
