@@ -248,13 +248,13 @@ function numericItem(member: TypeExpr) {
   return type === "number" || type === "integer" || type === "int64";
 }
 
-function isScalarArm(type: TypeExpr) {
+function isScalarArm(type: TypeExpr): boolean {
   if (isString(type)) {
     return type !== "unknown" && type !== "Blob";
   }
 
   if (type.kind === "anyOf" || type.kind === "union") {
-    return type.members.every(numericItem);
+    return type.members.every((member) => isScalarArm(typeProjection(member)));
   }
 
   return (
@@ -295,7 +295,19 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
 
   collect(type.members);
 
-  return intersect([...parts.values()]);
+  const terms = [...parts.values()];
+
+  if (!terms.some(isScalarArm)) {
+    return intersect(terms);
+  }
+
+  return intersect(
+    terms.map((part) =>
+      !isString(part) && "members" in part
+        ? union(part.members.filter((arm) => !isContainer(typeProjection(arm))))
+        : part
+    )
+  );
 }
 
 function projectedTarget(member: TypeExpr, lookup: Lookup) {
