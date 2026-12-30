@@ -32,6 +32,7 @@ import {
   predicateScope,
   hasUncertainBounds,
   int64Type,
+  integerDeclaration,
 } from "./numbers.ts";
 import type { PatternScope } from "./numbers.ts";
 import { typeProductLimit } from "./type-products.ts";
@@ -1663,6 +1664,7 @@ function collect(
 }
 
 interface ArrayMatch {
+  items?: NodeRef[];
   reuse?: boolean;
   branches: NodeRef[];
   required: NodeRef[];
@@ -1765,8 +1767,52 @@ function integerArrayBranches(
     Map.groupBy(group, (branch) => firstKind(conjuncts(graph, branch)))
   );
 
+  function splitFormat(): ArrayMatch[] {
+    const [choice] = choices;
+
+    if (parent !== "number" || prefixed || !choice) {
+      return [];
+    }
+
+    const branches = choice.get(undefined);
+
+    if (branches?.length !== 1) {
+      return [];
+    }
+
+    // A format alone accepts every kind. Share its items only if no
+    // other arm accepts a nonempty array of the parent's items.
+    const parents = groupItems(graph, [...layers.values()], []);
+
+    const compatible = kinds.some(
+      ({ kind, evaluate }) =>
+        choice.has(kind) && parents.every((node) => evaluate(node) !== false)
+    );
+
+    if (compatible) {
+      return [];
+    }
+
+    const items = groupItems(
+      graph,
+      [...schemaLayers(graph, branches, "allOf", constraintTarget)],
+      []
+    );
+
+    const numeric = kindAnalysis(graph, "integer").evaluate;
+
+    const declaration = (nodes: NodeRef[]) =>
+      integerDeclaration(
+        schemaLayers(graph, nodes, "alternatives", constraintTarget, numeric)
+      );
+
+    return declaration(parents).integer && declaration(items).format
+      ? [{ branches, required: branches, alternatives: [], items }]
+      : [];
+  }
+
   if ((mixed && prefixed) || choices.some((choice) => choice.has(undefined))) {
-    return [];
+    return splitFormat();
   }
 
   const matched: ArrayMatch[] = [];
@@ -2014,7 +2060,10 @@ export function sharedScope(
       parts,
       direction,
       nodes,
-      [...conditional, ...matches.flatMap(({ branches }) => branches)],
+      [
+        ...conditional,
+        ...matches.flatMap(({ branches, items }) => (items ? [] : branches)),
+      ],
       prefix,
       nodes === roots ? visibility : undefined
     );
@@ -2062,6 +2111,10 @@ export function sharedScope(
 
     for (const [position, siblings] of groups) {
       const alternatives = selected.get(position) ?? [];
+
+      if (position === remainingItems) {
+        siblings.push(...matches.flatMap(({ items }) => items ?? []));
+      }
 
       if (!sharedPosition(branch, siblings, alternatives)) {
         continue;
