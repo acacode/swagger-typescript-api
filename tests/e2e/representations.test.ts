@@ -1206,7 +1206,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       properties: {
         inner: {
           type: "object",
-          properties: { id: number, box: inner },
+          properties: { id: true, box: inner },
           required: ["id"],
         },
       },
@@ -1235,15 +1235,17 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       function box<T extends api.BoxInput>(input:T) { return items.box(input) }
       const model: api.BoxInput = {body:{value:1}};
       const callback: (input:api.BoxInput) => unknown = items.box;
-      type Boxed<T> = {body:{inner:{id:number,box:{value:T}}}};
-      type Sparse<T> = {body:{inner:{id:number}}} | Boxed<T>;
+      type Boxed<T, Id = number> = {body:{inner:{id:Id,box:{value:T}}}};
+      type Sparse<T, Id = number> = {body:{inner:{id:Id}}} | Boxed<T, Id>;
       declare const sparse: Sparse<undefined>;
-      declare const valid: Sparse<string>;
+      declare const opaqueId: Sparse<undefined, unknown>;
+      declare const valid: Sparse<string, unknown>;
       declare const unknownBox: Boxed<unknown> | Boxed<undefined>;
       declare const mixed: {body:string} | {body:{value:undefined}};
       if(false) {
         items.box(/*TS2345*/mixed/*end*/);
         items.save(/*TS2345*/sparse/*end*/);
+        items.save(/*TS2345*/opaqueId/*end*/);
         items.save(/*TS2345*/unknownBox/*end*/);
         items.save(valid);
       }
