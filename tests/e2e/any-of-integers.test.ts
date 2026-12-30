@@ -530,6 +530,48 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     }
   });
 
+  it("shares int64 only at the matching positions of intersected array choices", async () => {
+    const text = listOf({ type: "string" });
+    const flags = listOf({ type: "boolean" });
+    const head = (item: Raw) => ({ ...text, prefixItems: [item] });
+
+    const shared = (a: Raw, b: Raw) => ({
+      type: "array",
+      minItems: 2,
+      allOf: [{ anyOf: [a, flags] }, { anyOf: [b, text] }],
+    });
+
+    const { save } = await client(
+      record({
+        first: shared(listOf(exact), listOf(integer)),
+        last: shared(listOf(integer), listOf(exact)),
+        prefix: shared(head(exact), head(integer)),
+        plain: shared(listOf(integer), listOf({ type: "number" })),
+      }),
+      `
+      type Ids = [bigint, bigint, ...bigint[]];
+      type First = Assert<Equal<api.Row["first"], Ids>>;
+      type Last = Assert<Equal<api.Row["last"], Ids>>;
+      type Prefix = Assert<Equal<api.Row["prefix"], [bigint, string, ...string[]]>>;
+      type Plain = Assert<Equal<api.Row["plain"][number], number>>;
+    `
+    );
+
+    const id = 9_007_199_254_740_993n;
+
+    const body = {
+      first: [id, 1n],
+      last: [1n, id],
+      prefix: [id, "ok"],
+      plain: [1, 2],
+    };
+
+    await expect(save(body)).resolves.toStrictEqual({
+      sent: `{"first":[${id},1],"last":[1,${id}],"prefix":[${id},"ok"],"plain":[1,2]}`,
+      data: body,
+    });
+  });
+
   it("keeps correlated fields in one compatible alternative", async () => {
     const first = record({ a: exact, b: integer });
     const second = record({ a: integer, b: exact });
