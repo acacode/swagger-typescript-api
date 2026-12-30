@@ -656,6 +656,29 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("checks required JSON fields after applying their toJSON methods", async () => {
+    const schema = {
+      ...closedObject({ constructor: true }),
+      required: ["constructor"],
+    };
+
+    const sent = await exercise(
+      document({ "/save": send("save", { [json]: { schema } }) }),
+      `
+      const projected = {constructor:Object.assign(()=>null,{toJSON:()=>"present"})};
+      if(false) {
+        items.save({/*TS2322*/body/*end*/:{constructor:()=>null}});
+        items.save({/*TS2322*/body/*end*/:{constructor:{toJSON:()=>undefined}}});
+        items.save({/*TS2322*/body/*end*/:{constructor:{toJSON:()=>Symbol()}}});
+      }
+      await items.save({body:projected});
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe('{"constructor":"present"}');
+  });
+
   it("rejects transport objects that structurally match a declared body", async () => {
     const named = ref("RecordItem");
 
