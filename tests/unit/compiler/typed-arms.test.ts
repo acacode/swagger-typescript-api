@@ -202,6 +202,7 @@ describe("Disjunctions in typed containers", () => {
           ],
         },
         Inline: { allOf: [{ anyOf: [numbers, id, ref("Row")] }, bounded] },
+        Limited: { ...bounded, anyOf: [numbers, { ...id, enum: [1, 2] }] },
         RowOrId: rowOrId,
         RowOnly: { ...rowOrId, type: ["object"] },
         Dictionary: { ...rowOrId, additionalProperties: true },
@@ -255,6 +256,14 @@ describe("Disjunctions in typed containers", () => {
         type NoArray = Assert<[1, 2] extends api.RowOrId ? false : true>;
         type NoEmpty = Assert<{} extends api.RowOrId ? false : true>;
         type Index = Assert<Row extends api.Dictionary ? false : true>;
+        type Ids = Assert<Equal<Extract<api.Limited, bigint>, 1n | 2n>>;
+        declare const mixed: api.Inline | api.Limited;
+        if (Array.isArray(mixed)) {
+          mixed.at(0) satisfies number | undefined;
+          mixed.splice(1, 0, 3);
+          mixed.splice(1, 0, /*TS2345*/false/*end*/);
+          /*TS2322*/mixed[0]/*end*/ = false;
+        }
         named.at(0) satisfies number | undefined;
         named.push(3);
         inline.push(/*TS2345*/false/*end*/);
