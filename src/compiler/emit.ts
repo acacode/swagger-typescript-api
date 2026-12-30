@@ -286,10 +286,21 @@ function projectedTarget(member: TypeExpr, lookup: Lookup) {
   return target === undefined ? "unknown" : projectedIntersection(target);
 }
 
+function numericItem(member: TypeExpr) {
+  const type = typeProjection(member);
+
+  return type === "number" || type === "integer" || type === "int64";
+}
+
 function itemKind(array: ArrayTypeExpr, index: number, lookup: Lookup) {
   const item = projectedTarget(array.prefix[index] ?? array.item, lookup);
 
-  if (item === "number" || item === "integer" || item === "int64") {
+  if (
+    numericItem(item) ||
+    (!isString(item) &&
+      item.kind === "union" &&
+      item.members.every(numericItem))
+  ) {
     return "number";
   }
 
@@ -667,8 +678,6 @@ function sharedArrayChoices(
     return undefined;
   }
 
-  // A required first position selects at most one arm per group when its
-  // primitive kinds are distinct. Match those arms without a Cartesian product.
   const groups = new Map<string, TypeExpr[]>();
 
   for (const variant of variants) {
