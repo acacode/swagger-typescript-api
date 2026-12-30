@@ -1289,6 +1289,7 @@ type SelectedRequest<
   Keys extends PropertyKey = Mode extends ClosedJson
     ? JsonKeys<MediaKeys<Inferred, FieldAt<Input, "body">, Original>, Original>
     : never,
+  Bounded = BoundedJson<FieldAt<Input, "body">, Mode>,
 > =
   MediaEssence<Name> extends JsonMedia
     ? | (Rule extends "range"
@@ -1297,10 +1298,9 @@ type SelectedRequest<
               { body: RangeJsonBody<Input, Json, Mode, Keys, Original> }
             >
           : JsonSelection<Input, CheckedRequest<Input, Json, Mode, Keys>>)
-      | JsonSelection<
-          Input,
-          { body: BoundedJson<FieldAt<Input, "body">, Mode> }
-        >
+      | ([Bounded] extends [never]
+          ? never
+          : JsonSelection<Input, { body: Bounded }>)
     : MediaEssence<Name> extends "application/x-www-form-urlencoded"
       ? Rule extends "range"
         ? CheckedRequest<Input, Supplied, "range">

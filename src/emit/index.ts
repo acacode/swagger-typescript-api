@@ -119,7 +119,7 @@ function methodSignature(method: Method) {
 
   const types = ranged ? ["NoInfer<M>", ...supplied] : supplied;
   const args = types.length ? `<${types.join(", ")}>` : "";
-  const modifier = guard?.nestedJson === true ? "const " : "";
+  const modifier = guard?.preserveLiterals === true ? "const " : "";
   let request = `Contracts.${input}${args}`;
 
   if (guard) {

@@ -1154,7 +1154,7 @@ export interface RequestGuard {
   name: string;
   args: string[];
   inferKeys: boolean;
-  nestedJson: boolean;
+  preserveLiterals: boolean;
   fields?: FormArguments;
 }
 
@@ -1180,7 +1180,7 @@ function requestGuard(
 ): RequestGuard {
   const [single] = media;
   const inferKeys = closed.size > 0;
-  const nestedJson = nested.length > 0;
+  const preserveLiterals = nested.length > 0 || (ranged && checkPresence);
 
   const modes = new Map<
     string,
@@ -1206,7 +1206,7 @@ function requestGuard(
     const name =
       checkPresence && !inferKeys ? "CheckedJsonRequest" : "CheckedRequest";
 
-    return { name, args, inferKeys, nestedJson };
+    return { name, args, inferKeys, preserveLiterals };
   }
 
   if (!ranged) {
@@ -1223,7 +1223,13 @@ function requestGuard(
       args.push(JSON.stringify(Object.fromEntries(modes)));
     }
 
-    return { name: "CheckedMediaRequest", args, fields, inferKeys, nestedJson };
+    return {
+      name: "CheckedMediaRequest",
+      args,
+      fields,
+      inferKeys,
+      preserveLiterals,
+    };
   }
 
   const { choices, implicit } = orderedMedia(media);
@@ -1245,7 +1251,13 @@ function requestGuard(
     field.matches = formMatches(choices, field.type);
   }
 
-  return { name: "CheckedRangeRequest", args, fields, inferKeys, nestedJson };
+  return {
+    name: "CheckedRangeRequest",
+    args,
+    fields,
+    inferKeys,
+    preserveLiterals,
+  };
 }
 
 export function compileOperation(
