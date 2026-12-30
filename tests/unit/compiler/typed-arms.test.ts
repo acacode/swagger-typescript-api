@@ -336,6 +336,70 @@ describe("Disjunctions in typed containers", () => {
   );
 
   it.each(fetchModes)(
+    "keeps array bounds separate from required field guards (%s)",
+    async (mode) => {
+      const integer = { type: "integer" };
+      const required = { required: ["id"] };
+      const scalar = { ...integer, format: "int64" };
+      const choice = { anyOf: [list, ref("Row"), scalar] };
+      const limit = { minItems: 2 };
+
+      const guarded = {
+        type: ["array", "object", "integer", "string", "null"],
+        if: required,
+        ...select("then", ref("Limit")),
+        else: { maxItems: 0 },
+      };
+
+      const source = schemaDocument("3.1.2", {
+        Limit: limit,
+        Row: { type: "object", properties: { id: integer }, ...required },
+        Choice: choice,
+        Before: { allOf: [guarded, ref("Choice")] },
+        After: { allOf: [choice, { ...guarded, ...select("then", limit) }] },
+        Own: { ...choice, ...guarded },
+        NoArrays: {
+          type: ["object", "integer"],
+          anyOf: [ref("Row"), scalar],
+          if: { type: "object", ...required },
+          ...select("then", required),
+          else: { minimum: 0 },
+        },
+        Fields: {
+          type: "object",
+          properties: { id: integer, label: text, fallback: text },
+          if: required,
+          ...select("then", { required: ["label"] }),
+          else: { required: ["fallback"] },
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        interface Row { id: number }
+        declare const row: Row;
+        const rows: [api.Before, api.After, api.Own, api.NoArrays] = [row, row, row, row];
+        const before: api.Before = ["a", "b"], after: api.After = ["a", "b"], own: api.Own = ["a", "b"];
+        before.at(0) satisfies string | undefined;
+        before.push(/*TS2345*/false/*end*/);
+        after.fill(/*TS2345*/false/*end*/);
+        /*TS2322*/own[0]/*end*/ = false;
+        type Choice = api.Before | api.After | api.Own;
+        type Short = Assert<["a"] extends Choice ? false : true>;
+        type Missing = Assert<{} extends Choice | api.NoArrays ? false : true>;
+        const ids: [api.Before, api.After, api.Own, api.NoArrays] = [1n, 2n, 3n, 4n];
+        const fields: api.Fields[] = [{id: 1, label: "a"}, {fallback: "b"}];
+        type MissingLabel = Assert<{id: 1} extends api.Fields ? false : true>;
+        type MissingFallback = Assert<{} extends api.Fields ? false : true>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
     "keeps guaranteed array lengths through extra checks and aliases (%s)",
     async (mode) => {
       const limit = { minItems: 2 };
