@@ -1013,8 +1013,14 @@ type CheckedJsonFields<
   Values,
   Mode,
   All = T,
-  S = [All] extends [T] ? Values : MatchingJson<T, Values>,
   Arrays = Extract<All, readonly unknown[]>,
+  S = [All] extends [T] ? Values : MatchingJson<T, Values>,
+  // An array's methods say nothing about the object's own JSON fields.
+  Source = T extends readonly unknown[]
+    ? S
+    : [Arrays] extends [never]
+      ? S
+      : Exclude<S, readonly unknown[]>,
   K =
     | RequiredUnknown<T>
     // A matching array can hide a missing method on the object alternative.
@@ -1024,19 +1030,14 @@ type CheckedJsonFields<
 > = Mode extends {
   nested: unknown;
 }
-  ? CheckedNestedJson<T, S, K>
+  ? CheckedNestedJson<T, Source, K>
   : [K] extends [never]
     ? T
     : PresentJsonFields<
         T,
         never,
         K & keyof T,
-        // An array's methods say nothing about the object's own JSON fields.
-        OmittedJsonKeys<
-          DeclaredMembers<
-            [Arrays] extends [never] ? S : Exclude<S, readonly unknown[]>
-          >
-        >
+        OmittedJsonKeys<DeclaredMembers<Source>>
       >;
 
 type JsonAlternatives<
@@ -1155,13 +1156,8 @@ type JsonBody<
   Mode,
   Keys,
   Original = unknown,
-  Model = JsonAlternatives<
-    T,
-    Supplied,
-    Mode,
-    Keys,
-    JsonValues<T, Supplied, Original>
-  >,
+  Values = JsonValues<T, Supplied, Original>,
+  Model = JsonAlternatives<T, Supplied, Mode, Keys, Values>,
 > = JsonObjectCheck<
   T,
   Supplied | JsonChild<Original, "body">,
@@ -1169,7 +1165,7 @@ type JsonBody<
 > &
   ([RequiredJsonMethods<T>] extends [never]
     ? Model
-    : MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>);
+    : MatchedBodies<Model, UnmatchedObjects<Values, Model>>);
 
 type JsonChecks<Model, Mode> = Mode extends "json"
   ? RequiredJsonMethods<Model> | RequiredUnknown<Model>
@@ -1308,8 +1304,12 @@ type RangeJsonBody<
 
 // Resolve a media alternative before using it to contextually type an
 // inline toJSON method. Its return type can decide whether the body is valid.
-type JsonSelection<Input, Checked> = Checked extends { body: infer Body }
-  ? { [K in keyof Input]: K extends "body" ? Body : Input[K] }
+// Keep bounded bodies on the same request so a union of media names
+// can still select the object and array alternatives together.
+type JsonSelection<Input, Checked, Additional> = Checked extends {
+  body: infer Body;
+}
+  ? { [K in keyof Input]: K extends "body" ? Body | Additional : Input[K] }
   : Checked;
 
 type SelectedRequest<
@@ -1330,35 +1330,17 @@ type SelectedRequest<
   Keys extends PropertyKey = Mode extends ClosedJson
     ? JsonKeys<MediaKeys<Inferred, FieldAt<Input, "body">, Original>, Original>
     : never,
-  // A second array-only branch for every name prevents TypeScript from
-  // matching an object when the caller supplies a union of media names.
-  Bounded = Mode extends JsonBound
-    ? [
-        Exclude<Submitted["contentType" & keyof Submitted], Name | undefined>,
-      ] extends [never]
-      ? BoundedJson<FieldAt<Input, "body">, Mode>
-      : never
-    : BoundedJson<FieldAt<Input, "body">, Mode>,
+  Bounded = BoundedJson<FieldAt<Input, "body">, Mode>,
 > =
   MediaEssence<Name> extends JsonMedia
-    ? | (Rule extends "range"
-          ? JsonSelection<
-              Input,
-              { body: RangeJsonBody<Input, Json, Mode, Keys, Original> }
-            >
-          : JsonSelection<Input, CheckedRequest<Input, Json, Mode, Keys>>)
-      | ([Bounded] extends [never]
-          ? never
-          : JsonSelection<
-              Input,
-              {
-                body:
-                  | Bounded
-                  | (Rule extends "range"
-                      ? Blob & FieldAt<Input, "body">
-                      : never);
-              }
-            >)
+    ? Rule extends "range"
+      ? JsonSelection<
+          Input,
+          { body: RangeJsonBody<Input, Json, Mode, Keys, Original> },
+          | Bounded
+          | ([Bounded] extends [never] ? never : Blob & FieldAt<Input, "body">)
+        >
+      : JsonSelection<Input, CheckedRequest<Input, Json, Mode, Keys>, Bounded>
     : MediaEssence<Name> extends "application/x-www-form-urlencoded"
       ? Rule extends "range"
         ? CheckedRequest<Input, Supplied, "range">
