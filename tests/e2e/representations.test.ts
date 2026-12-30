@@ -656,6 +656,67 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("checks required prototype fields on each closed JSON alternative", async () => {
+    const id = { ...closedObject({ id: number }), required: ["id"] };
+
+    const tagged = {
+      oneOf: [
+        {
+          ...closedObject({ kind: { const: "a" }, constructor: true }),
+          required: ["kind", "constructor"],
+        },
+        { ...closedObject({ kind: { const: "b" } }), required: ["kind"] },
+      ],
+    };
+
+    const sameId = {
+      oneOf: [
+        {
+          ...closedObject({ id: number, constructor: true }),
+          required: ["id", "constructor"],
+        },
+        id,
+      ],
+    };
+
+    const source = document({
+      "/tag": send("tag", { [json]: { schema: tagged } }),
+      "/save": send("save", { [json]: { schema: sameId } }),
+      "/id": send("id", { [json]: { schema: id } }),
+      "/mixed": send("mixed", { [json]: { schema: { anyOf: [id, list] } } }),
+      "/optional": send("optional", {
+        [json]: { schema: closedObject({ id: number }) },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      declare const input: api.TagInput, sameId: api.SaveInput;
+      declare const choice: {kind:"a",constructor:string} | {kind:"b"};
+      declare const missing: {kind:"a",constructor:string} | {kind:"a"};
+      declare const extra: {kind:"a",constructor:string} | {kind:"b",constructor:string};
+      const iterable = {id:3,[Symbol.iterator](){return [1].values()}};
+      declare const mixed: typeof iterable | number[];
+      function forward<T extends api.TagInput>(value:T) { return items.tag(value) }
+      if(false) {
+        const handler: (value:api.TagInput)=>unknown = items.tag;
+        items.tag(input);
+        items.tag({body:choice});
+        items.tag({/*TS2322*/body/*end*/:missing});
+        items.tag({/*TS2322*/body/*end*/:extra});
+        items.save(sameId);
+        items.mixed({body:mixed});
+        items.optional({/*TS2322*/body/*end*/:[1]});
+      }
+      await items.id({body:iterable});
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe('{"id":3}');
+  });
+
   it("checks required JSON fields after applying their toJSON methods", async () => {
     const schema = {
       ...closedObject({ constructor: true }),
