@@ -32,6 +32,15 @@ const closedObject = (properties: Raw) => ({
   additionalProperties: false,
 });
 
+const objectOrList = (properties: Raw) => ({
+  schema: {
+    anyOf: [
+      { type: "object", properties, required: Object.keys(properties) },
+      list,
+    ],
+  },
+});
+
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const done = { 204: { description: "Done" } };
 const json = "application/json";
@@ -1898,6 +1907,63 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       '{"toString":2}',
       '{"toString":3}',
       ...(mode === "default" ? ['{"value":4}'] : []),
+    ]);
+  });
+
+  it("checks JSON object fields independently of valid array alternatives", async () => {
+    const sent = await exercise(
+      document({
+        "/update": send("update", {
+          [json]: objectOrList({
+            append: text,
+            delete: text,
+            slice: text,
+            value: true,
+          }),
+        }),
+        "/label": send("label", { [json]: objectOrList({ toString: true }) }),
+        "/range": send("range", {
+          "application/*": objectOrList({ value: true }),
+        }),
+      }),
+      `
+      function forward(input:api.UpdateInput) {
+        return items.update(input);
+      }
+      const data = Object.assign(new Set<number>(),{value:1});
+      function save<T extends {contentType:"application/json",body:typeof data}>(input:T) {
+        return items.range(input);
+      }
+      type Vendor = "application/vnd.a+json" | "application/vnd.b+json";
+      async function send(contentType:Vendor) {
+        const rows = Object.assign([1],{value:1});
+        const wrong = Object.assign(["x"],{value:1});
+        if(false) items.range({contentType,/*TS2322*/body/*end*/:wrong});
+        await items.range({contentType,body:rows});
+        await items.range({contentType,body:[2]});
+      }
+      type Choice<T> = {body:number[]} | {body:{toString:T}};
+      declare const missing: Choice<undefined>, valid: Choice<true>;
+      if(false) {
+        items.label(/*TS2345*/missing/*end*/);
+        items.label(valid);
+      }
+      await forward({body:{append:"a",delete:"b",slice:"c",value:1}});
+      await forward({body:[3]});
+      await save({contentType:"application/json",body:data});
+      await send("application/vnd.a+json");
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"append":"a","delete":"b","slice":"c","value":1}',
+      "[3]",
+      '{"value":1}',
+      "[1]",
+      "[2]",
     ]);
   });
 
