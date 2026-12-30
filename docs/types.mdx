@@ -77,7 +77,9 @@ The default client uses branch conditions to identify `int64` fields. These incl
 
 Both clients use the original JSON digits to decide whether a value is an integer. For example, `1e0` matches an integer branch. The fraction `1.0000000000000001` does not, even though JavaScript rounds it to `1`.
 
-When several alternatives match, use consistent integer formats where possible. The client prefers `bigint` for an `int64` alternative when the other constraints allow that choice. Enable [Zod validation](/cli#validate-a-model) to check the whole response against the schema.
+When several alternatives match, use consistent integer formats where possible. The client prefers `bigint` for an `int64` alternative when the other constraints allow that choice.
+
+Within an `anyOf`, a matching numeric `const` or `enum` member takes precedence over a broader alternative. For example, if the generated type is `bigint | 2`, the client decodes the JSON number `2` as `2` and `3` as `3n`. Enable [Zod validation](/cli#validate-a-model) to check the whole response against the schema.
 
 When several `anyOf` groups apply, both clients choose integer types that satisfy the groups together. Suppose one group requires exactly one of `id` and `count` to use `int64` and the other to use `int32`. A second group requires an `int64` ID and allows either format for the count. The only compatible result for `{"id":42,"count":2}` is `{ id: 42n, count: 2 }`.
 
