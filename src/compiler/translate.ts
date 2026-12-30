@@ -80,7 +80,7 @@ import {
   translateMultipart,
   wireKey,
 } from "./multipart.ts";
-import { modelName } from "./names.ts";
+import { modelName, typeProjection } from "./names.ts";
 import { mapScalar, schemaMapper } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
 import { taggedAlternatives } from "./tagged-alternatives.ts";
@@ -333,15 +333,16 @@ function supportsFinite(graph: Graph, node: NodeRef, schema: Raw) {
   return exclusion || finiteRef;
 }
 
-function remainingArrayLengths(
+function projectedArrayLengths(
   graph: Graph,
-  excluded: NodeRef
+  root: NodeRef,
+  mode: "include" | "exclude"
 ): TypeExpr[] | undefined {
   const starts = new Set([0, Infinity]);
   let visits = 0;
   let negations = 1;
 
-  for (const { schema } of schemaLayers(graph, excluded, "predicates")) {
+  for (const { schema } of schemaLayers(graph, root, "predicates")) {
     const { min, max } = arrayBounds(schema);
     starts.add(min).add(max + 1);
     visits +=
@@ -362,18 +363,24 @@ function remainingArrayLengths(
     }
   }
 
+  if (mode === "include" && starts.size === 2) {
+    return undefined;
+  }
+
   const arrays = kindAnalysis(graph, "array");
 
-  return arrayLengthChoices(starts, (length) =>
-    evaluateSchema(
+  return arrayLengthChoices(starts, (length) => {
+    const match = evaluateSchema(
       graph,
-      excluded,
+      root,
       ({ minItems, maxItems, ...rest }) =>
         length >= bound(minItems, 0) &&
         length <= bound(maxItems, Infinity) &&
         arrays.local(rest)
-    )
-  );
+    );
+
+    return match === null || mode === "exclude" ? match : !match;
+  });
 }
 
 // Keep the original alternatives for validation. Dropping a branch from a
@@ -388,7 +395,9 @@ function projectNegation(
   const matches = arrays.evaluate(excluded);
 
   const limits =
-    matches === null ? remainingArrayLengths(graph, excluded) : undefined;
+    matches === null
+      ? projectedArrayLengths(graph, excluded, "exclude")
+      : undefined;
 
   const kinds = new Map<string, boolean | null>([
     ["array", limits ? limits.length === 0 : matches],
@@ -737,6 +746,31 @@ function projectCondition(context: WireContext, predicate: NodeRef) {
   );
 }
 
+function conditionalProjection(
+  { graph, node, schema }: WireContext,
+  positive: TypeExpr,
+  alternative: TypeExpr
+) {
+  if (
+    typeProjection(positive) === "unknown" ||
+    typeProjection(alternative) === "unknown"
+  ) {
+    const value = Object.fromEntries(
+      Object.entries(schema).filter(([key]) =>
+        ["if", "then", "else"].includes(key)
+      )
+    );
+
+    const lengths = projectedArrayLengths(graph, { ...node, value }, "include");
+
+    if (lengths && lengths.length > 0) {
+      return union(lengths);
+    }
+  }
+
+  return union([positive, alternative]);
+}
+
 function conditional(context: WireContext): TypeExpr {
   const { schema, graph, node } = context;
   const guard = schema["if"];
@@ -799,7 +833,7 @@ function conditional(context: WireContext): TypeExpr {
           intersect([selection.positive, positive]),
           intersect([selection.negative, alternative]),
         ])
-      : union([positive, alternative]),
+      : conditionalProjection(context, positive, alternative),
     constraint: {
       kind: "if",
       condition: syntheticThen ? matchOnly(test) : test,
