@@ -1009,13 +1009,11 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       mode
     );
 
-    await expect(
-      Promise.all(sent.map(async (request) => await request.json()))
-    ).resolves.toStrictEqual([
-      { toString: 1, a: "x" },
-      { toString: 1, a: "x" },
-      "x",
-    ]);
+    const expected = { toString: 1, a: "x" };
+
+    await expect(sent[0]?.json()).resolves.toStrictEqual(expected);
+    await expect(sent[1]?.json()).resolves.toStrictEqual(expected);
+    await expect(sent[2]?.json()).resolves.toBe("x");
   });
 
   it("infers inline toJSON methods when selecting a closed body by content type", async () => {

@@ -873,34 +873,37 @@ type PresentJsonValue =
   | (NonCallableObject & { toJSON?: never })
   | { toJSON(key: string): TextScalar | null | NonCallableObject };
 
-// Resolve omitted keys before the mapped type can contextually type toJSON.
+// Preserve the index signature of open models. Intersecting a subset of
+// fields can make TypeScript check extra names against Object.prototype.
 type PresentJsonFields<T, Keys extends keyof T, Omitted> = {
-  [K in Keys]: `${K & (string | number)}` extends Omitted
-    ? PresentJsonValue
+  [K in keyof T]: K extends Keys
+    ? `${K & (string | number)}` extends Omitted
+      ? PresentJsonValue
+      : T[K]
     : T[K];
 };
 
+// Resolve omitted keys before the mapped type can contextually type toJSON.
 type OmittedJsonKeys<T> = Exclude<FieldNames<T>, FieldNames<JsonFields<T>>>;
 
 type CheckedJsonFields<T, S, K extends PropertyKey = RequiredUnknown<T>> = [
   K,
 ] extends [never]
-  ? unknown
+  ? T
   : PresentJsonFields<T, K & keyof T, OmittedJsonKeys<DeclaredMembers<S>>>;
 
 type JsonAlternatives<T, Supplied, Mode, Keys> = T extends NonObject
   ? T
   : T extends object
     ? Mode extends ClosedJson
-      ? T &
-          CheckedJsonFields<T, Supplied> &
+      ? CheckedJsonFields<T, Supplied> &
           object &
           JsonMethods<T> &
           ForbiddenFields<
             | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
             | Exclude<typeof Symbol.hasInstance, Keys>
           >
-      : T & CheckedJsonFields<T, Supplied>
+      : CheckedJsonFields<T, Supplied>
     : T;
 
 type RequiredJsonMethods<T> = T extends NonObject
