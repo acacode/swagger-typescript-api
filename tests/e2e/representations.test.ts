@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 
 import { assert, describe, expect, it, vi } from "vitest";
 
+import { generate } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
 import { compileConsumer, consumerDiagnostics } from "../consumer.ts";
 import { mark } from "../diagnostics.ts";
@@ -11,6 +12,7 @@ import {
   fetchModes,
   generateForMode,
   pets,
+  success,
 } from "../support.ts";
 import type { FetchMode } from "../support.ts";
 
@@ -938,48 +940,121 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ).resolves.toStrictEqual([expected, expected, expected]);
   });
 
-  it("requires unknown JSON fields to survive serialisation", async () => {
-    const schema = {
+  it("checks required JSON fields independently across collection members", async () => {
+    const box = {
       type: "object",
-      properties: { tag: text, value: true, note: true },
-      required: ["tag", "value"],
+      properties: { value: true },
+      required: ["value"],
     };
+
+    const entries = {
+      type: "object",
+      additionalProperties: { type: "object", properties: { box } },
+    };
+
+    const variants = ["required", "optional"].map((kind) => ({
+      type: "object",
+      properties: { kind: { const: kind }, value: true },
+      required: kind === "required" ? ["kind", "value"] : ["kind"],
+    }));
 
     const sent = await exercise(
       document({
-        "/save": send("save", { [json]: { schema } }),
-        "/pick": send("pick", {
-          [json]: { schema: { ...schema, additionalProperties: false } },
-          [plain]: { schema: text },
+        "/entries": send("entries", { [json]: { schema: entries } }),
+        "/pairs": send("pairs", {
+          [json]: {
+            schema: { type: "array", items: entries.additionalProperties },
+          },
         }),
-        "/range": send("range", { "application/*": { schema } }),
+        "/rows": send("rows", {
+          [json]: { schema: { type: "array", items: box } },
+        }),
+        "/mixed": send("mixed", {
+          [json]: { schema: { type: "array", items: { oneOf: variants } } },
+        }),
       }),
       `
-      interface Box<T> { tag:string; value:T }
-      declare const unknownBox:Box<unknown>;
-      const contentType = "application/json";
-      function save<T extends string|number>(body:Box<T>) { return items.save({body}) }
-      function pick<T extends {toJSON():number[]}>(body:Box<T>) {
-        return items.pick({contentType,body});
-      }
-      function range<T extends number[]>(body:Box<T>) {
-        return items.range({contentType,body});
-      }
-      const dropped = {tag:"x",value:()=>1};
-      const omitted = {tag:"x",value:{toJSON:()=>undefined}};
+      const dropped = {value:undefined};
+      const entries = {first:{},second:{box:dropped}};
+      const opaque: {value:unknown} = {value:1};
+      const rows: [typeof opaque,typeof dropped] = [opaque,dropped];
       if(false) {
-        items.save({body:unknownBox});
-        items.save({body:{tag:"x",/*TS2322*/value/*end*/:undefined}});
-        items.save({body:{tag:"x",/*TS2322*/value/*end*/:Symbol()}});
-        items.pick({contentType,/*TS2322*/body/*end*/:dropped});
-        items.range({contentType,/*TS2322*/body/*end*/:omitted});
-        items.range({contentType,${mark(mode === "default" ? 2322 : 2739, "body")}:new Blob()});
+        items.entries({/*TS2322*/body/*end*/:entries});
+        items.pairs({/*TS2322*/body/*end*/:[entries.first,entries.second]});
+        items.rows({/*TS2322*/body/*end*/:rows});
       }
-      const callable = Object.assign(()=>0,{toJSON:()=>9});
-      await items.save({body:{tag:"x",value:callable,note:()=>1}});
-      await save({tag:"x",value:0});
-      await pick({tag:"x",value:{toJSON(){return [1]}}});
-      await range({tag:"x",value:[2]});
+      const optional = {kind:"optional" as const,value:undefined};
+      const required = {kind:"required" as const,value:{toJSON:"metadata"}};
+      const valid: [typeof opaque,typeof required] = [opaque,required];
+      await items.mixed({body:[optional,required]});
+      await items.rows({body:valid});
+      await items.pairs({body:[entries.first,{box:opaque}]});
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.json()).resolves.toStrictEqual([
+      { kind: "optional" },
+      { kind: "required", value: { toJSON: "metadata" } },
+    ]);
+    await expect(sent[1]?.json()).resolves.toStrictEqual([
+      { value: 1 },
+      { kind: "required", value: { toJSON: "metadata" } },
+    ]);
+    await expect(sent[2]?.json()).resolves.toStrictEqual([
+      {},
+      { box: { value: 1 } },
+    ]);
+  });
+
+  it("checks each untagged JSON item against its own alternative", async () => {
+    const properties = { toString: true, constructor: true };
+    const label = { type: "object", properties, required: ["toString"] };
+    const value = { type: "object", required: ["value"] };
+    const ctor = { type: "object", properties, required: ["constructor"] };
+
+    const rows = (other: Raw) => ({
+      type: "array",
+      items: { anyOf: [label, other] },
+    });
+
+    const sent = await exercise(
+      document({
+        "/values": send("values", {
+          [json]: {
+            schema: { type: "array", items: { anyOf: [value, record] } },
+          },
+        }),
+        "/both": send("both", { [json]: { schema: rows(ctor) } }),
+        "/labels": send("labels", {
+          [json]: {
+            schema: {
+              type: "object",
+              properties: { rows: rows(record) },
+              required: ["rows"],
+            },
+          },
+        }),
+      }),
+      `
+      const value: unknown = 1;
+      const other = {name:"ok"};
+      const empty = {rows:[{},other]};
+      const dropped = [{value:undefined},other];
+      const label = {toString:value};
+      const hidden = [label,{constructor:undefined,id:2}];
+      if(false) {
+        items.labels({/*TS2322*/body/*end*/:empty});
+        items.values({/*TS2322*/body/*end*/:dropped});
+        items.both({/*TS2322*/body/*end*/:hidden});
+      }
+      const mixed = [{value,id:1},{name:"ok",value:undefined}];
+      const first = {...label,id:1}, second = {constructor:value,label:2};
+      const pair = [first,second];
+      await items.values({body:mixed});
+      await items.labels({body:{rows:[label,other]}});
+      await items.both({body:[label,{constructor:{toJSON:"meta"}}]});
+      await items.both({body:pair});
     `,
       mode
     );
@@ -987,11 +1062,63 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     await expect(
       Promise.all(sent.map(async (request) => await request.text()))
     ).resolves.toStrictEqual([
-      '{"tag":"x","value":9}',
-      '{"tag":"x","value":0}',
-      '{"tag":"x","value":[1]}',
-      '{"tag":"x","value":[2]}',
+      '[{"value":1,"id":1},{"name":"ok"}]',
+      '{"rows":[{"toString":1},{"name":"ok"}]}',
+      '[{"toString":1},{"constructor":{"toJSON":"meta"}}]',
+      '[{"toString":1,"id":1},{"constructor":1,"label":2}]',
     ]);
+  });
+
+  it("accepts separately typed recursive JSON alternatives and lists", async () => {
+    const entry = ref("Entry");
+    const rows = ref("Rows");
+    const box = { type: "object", required: ["value"] };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          Entry: {
+            anyOf: ["value", "other"].map((key) => ({
+              type: "object",
+              properties: { [key]: true, next: entry },
+              required: [key],
+            })),
+          },
+          Rows: { type: "array", items: rows },
+        },
+      },
+      paths: {
+        "/entries": send("entries", {
+          [json]: { schema: { type: "array", items: entry } },
+        }),
+        "/lists": send("lists", {
+          [json]: {
+            schema: {
+              type: "object",
+              properties: { rows, box },
+              required: ["rows", "box"],
+            },
+          },
+        }),
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      type Left = {value:number,next?:Left};
+      type Right = {other:number,next?:Right};
+      type Rows = Rows[];
+      declare const items: api.Client["items"], left: Left, right: Right, rows: Rows;
+      items.entries({body:[left]});
+      items.entries({body:[right]});
+      items.lists({body:{rows,box:{value:1}}});
+      items.lists({body:{rows,box:{/*TS2322*/value/*end*/:undefined}}});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
   });
 
   it("checks required unknown JSON fields in unions, objects and arrays", async () => {
@@ -1033,6 +1160,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       `
       declare const maybe: string | undefined;
       declare const stored: {body:{box:{value:string}}} | {body:{box:{value:undefined}}};
+      type ByName<T> = {body:{box:{value:string}}} | {body:{box:{value:string},byName:{a:{value:T}}}};
+      declare const sparse: ByName<undefined>;
+      declare const present: ByName<number>;
       const valid = {value:"ok"};
       if(false) {
         items.save({body:{/*TS2322*/value/*end*/:undefined}});
@@ -1043,6 +1173,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.nested({body:{box:valid,byName:{a:{/*TS2322*/value/*end*/:Symbol()}}}});
         items.nested(/*TS2345*/stored/*end*/);
         items.optional(/*TS2345*/stored/*end*/);
+        items.optional(/*TS2345*/sparse/*end*/);
+        items.optional(present);
         items.optional();
         items.closed(/*TS2345*/stored/*end*/);
       }
@@ -1060,6 +1192,347 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       '{"box":{"value":null}}',
       '[{"value":0,"children":[{"value":"ok"}]}]',
     ]);
+  });
+
+  it("forwards generic JSON requests with union bodies", async () => {
+    const inner = {
+      type: "object",
+      properties: { value: true },
+      required: ["value"],
+    };
+
+    const packet = {
+      type: "object",
+      properties: {
+        inner: {
+          type: "object",
+          properties: { id: number, box: inner },
+          required: ["id"],
+        },
+      },
+      required: ["inner"],
+    };
+
+    const patch = {
+      type: "object",
+      properties: { source: text },
+      anyOf: [{ required: ["source"] }, { required: ["public"] }],
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", {
+          [json]: { schema: { anyOf: [text, packet] } },
+        }),
+        "/box": send("box", {
+          [json]: { schema: { anyOf: [inner, text] } },
+        }),
+        "/patch": send("patch", { [json]: { schema: patch } }),
+      }),
+      `
+      function save<T extends api.SaveInput>(input:T) { return items.save(input) }
+      function patch<T extends api.PatchInput>(input:T) { return items.patch(input) }
+      function box<T extends api.BoxInput>(input:T) { return items.box(input) }
+      const model: api.BoxInput = {body:{value:1}};
+      const callback: (input:api.BoxInput) => unknown = items.box;
+      type Boxed<T> = {body:{inner:{id:number,box:{value:T}}}};
+      type Sparse<T> = {body:{inner:{id:number}}} | Boxed<T>;
+      declare const sparse: Sparse<undefined>;
+      declare const valid: Sparse<string>;
+      declare const unknownBox: Boxed<unknown> | Boxed<undefined>;
+      declare const mixed: {body:string} | {body:{value:undefined}};
+      if(false) {
+        items.box(/*TS2345*/mixed/*end*/);
+        items.save(/*TS2345*/sparse/*end*/);
+        items.save(/*TS2345*/unknownBox/*end*/);
+        items.save(valid);
+      }
+      await items.box(model);
+      await callback(model);
+      await box(model);
+      await save({body:{inner:{id:1,box:{value:null}}}});
+      await patch({body:{source:"main"}});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map((request) => request.text()))
+    ).resolves.toStrictEqual([
+      '{"value":1}',
+      '{"value":1}',
+      '{"value":1}',
+      '{"inner":{"id":1,"box":{"value":null}}}',
+      '{"source":"main"}',
+    ]);
+  });
+
+  it("requires unknown JSON fields to survive serialisation", async () => {
+    const schema = {
+      type: "object",
+      properties: { tag: text, value: true, note: true },
+      required: ["tag", "value"],
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema } }),
+        "/pick": send("pick", {
+          [json]: { schema: { ...schema, additionalProperties: false } },
+          [plain]: { schema: text },
+        }),
+        "/range": send("range", { "application/*": { schema } }),
+      }),
+      `
+      interface Box<T> { tag:string; value:T }
+      declare const unknownBox:Box<unknown>;
+      const contentType = "application/json";
+      function save<T extends string|number>(body:Box<T>) { return items.save({body}) }
+      function saveProjected<T extends {toJSON():number}>(body:Box<T>) {
+        return items.save({body});
+      }
+      function saveOmitted<T extends {toJSON():undefined}>(body:Box<T>) {
+        return items.save({/*TS2322*/body/*end*/});
+      }
+      function saveFunction<T extends ()=>1>(body:Box<T>) {
+        return items.save({/*TS2322*/body/*end*/});
+      }
+      function pick<T extends {toJSON():number[]}>(body:Box<T>) {
+        return items.pick({contentType,body});
+      }
+      function range<T extends number[]>(body:Box<T>) {
+        return items.range({contentType,body});
+      }
+      const dropped = {tag:"x",value:()=>1};
+      const omitted = {tag:"x",value:{toJSON:()=>undefined}};
+      if(false) {
+        items.save({body:unknownBox});
+        items.save({body:{tag:"x",/*TS2322*/value/*end*/:undefined}});
+        items.save({body:{tag:"x",/*TS2322*/value/*end*/:Symbol()}});
+        items.pick({contentType,/*TS2322*/body/*end*/:dropped});
+        items.range({contentType,/*TS2322*/body/*end*/:omitted});
+        items.range({contentType,${mark(mode === "default" ? 2322 : 2739, "body")}:new Blob()});
+      }
+      const callable = Object.assign(()=>0,{toJSON:()=>9});
+      await items.save({body:{tag:"x",value:callable,note:()=>1}});
+      await save({tag:"x",value:0});
+      await saveProjected({tag:"x",value:{toJSON:()=>3}});
+      await pick({tag:"x",value:{toJSON(){return [1]}}});
+      await range({tag:"x",value:[2]});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"tag":"x","value":9}',
+      '{"tag":"x","value":0}',
+      '{"tag":"x","value":3}',
+      '{"tag":"x","value":[1]}',
+      '{"tag":"x","value":[2]}',
+    ]);
+  });
+
+  it("requires JSON fields to survive inside objects and array items", async () => {
+    const box = ref("Box");
+    const rows = { type: "array", items: box };
+
+    const schema = {
+      type: "object",
+      properties: { inner: box, rows },
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          Anything: {},
+          Box: {
+            type: "object",
+            properties: { value: ref("Anything"), child: box },
+            required: ["value"],
+          },
+        },
+      },
+      paths: {
+        "/save": send("save", {
+          [json]: { schema: { ...schema, additionalProperties: false } },
+        }),
+        "/rows": send("rows", { [json]: { schema: rows } }),
+        "/tree": send("tree", { [json]: { schema: box } }),
+        "/pick": send("pick", {
+          [json]: { schema: { ...schema, required: ["inner"] } },
+          [plain]: { schema: text },
+        }),
+        "/range": send("range", { "application/*": { schema: rows } }),
+        "/methods": send("methods", {
+          [json]: {
+            schema: {
+              ...rows,
+              items: {
+                anyOf: [
+                  { type: "object", required: ["toString"] },
+                  { type: "null" },
+                ],
+              },
+            },
+          },
+        }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const contentType = "application/json";
+      const omitted = {value:{toJSON(){return undefined}}};
+      const dropped = [omitted];
+      declare const stored: api.Box;
+      declare const maybe: ({toString:unknown} | null)[];
+      function pick<T extends {contentType:typeof contentType, body:{inner:{value:string}}}>(request:T) {
+        return items.pick(request);
+      }
+      function range<T extends {value:number}[]>(body:T) {
+        return items.range({contentType,body});
+      }
+      if(false) {
+        items.save({body:{/*TS2322*/inner/*end*/:{value:undefined}}});
+        items.save({body:{/*TS2322*/rows/*end*/:[{value:0,child:{value:Symbol()}}]}});
+        items.rows({/*TS2322*/body/*end*/:[{value:1},{value:()=>1}]});
+        items.rows({/*TS2322*/body/*end*/:[stored,{value:undefined}]});
+        items.rows({body:[stored,{value:1}]});
+        items.tree({body:{value:1,/*TS2322*/child/*end*/:{value:undefined}}});
+        items.pick({contentType,body:{/*TS2322*/inner/*end*/:omitted}});
+        items.range({contentType,/*TS2322*/body/*end*/:dropped});
+        items.methods({/*TS2322*/body/*end*/:[{}]});
+        items.methods({body:maybe});
+        items.save({body:{inner:stored}});
+      }
+      await items.save({body:{inner:{value:null},rows:[{value:[undefined]}]}});
+      await items.rows({body:[{value:{toJSON(){return 1}}}]});
+      await items.methods({body:[{toString:"own"}]});
+      await pick({contentType,body:{inner:{value:"ok"}}});
+      await range([{value:2}]);
+      await items.range({contentType,body:[{value:0,child:{value:{toJSON(){return 1}}}}]});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"inner":{"value":null},"rows":[{"value":[null]}]}',
+      '[{"value":1}]',
+      '[{"toString":"own"}]',
+      '{"inner":{"value":"ok"}}',
+      '[{"value":2}]',
+      '[{"value":0,"child":{"value":1}}]',
+    ]);
+  });
+
+  it("checks required prototype keys on the matching JSON array item", async () => {
+    const items: Raw = {
+      oneOf: [
+        {
+          type: "object",
+          properties: { kind: { const: "label" }, toString: true },
+          required: ["kind", "toString"],
+        },
+        {
+          type: "object",
+          properties: { kind: { const: "title" }, title: text },
+          required: ["kind", "title"],
+        },
+      ],
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema: { type: "array", items } } }),
+      }),
+      `
+      type Title = {kind:"title",title:string};
+      function save(body:{kind:"label",toString:unknown}[] | Title[]) {
+        return items.save({body});
+      }
+      declare const missing: ({kind:"label"} | (Title & {toString:number}))[];
+      if(false) {
+        items.save({/*TS2322*/body/*end*/:missing});
+      }
+      await save([{kind:"label",toString:"own"}]);
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.json()).resolves.toStrictEqual([
+      { kind: "label", toString: "own" },
+    ]);
+  });
+
+  it("checks required array item fields that resolve to unknown", async () => {
+    const fields = {
+      save: ref("Opaque"),
+      joined: { allOf: [ref("Empty"), ref("Anything")] },
+      imported: { ...number, format: "imported" },
+    };
+
+    const paths: Raw = {};
+
+    for (const [operation, value] of Object.entries(fields)) {
+      const items = {
+        type: "object",
+        properties: { value },
+        required: ["value"],
+      };
+
+      paths[`/${operation}`] = send(operation, {
+        [json]: { schema: { type: "array", items } },
+      });
+    }
+
+    const result = await generate({
+      source: doc({
+        openapi: "3.1.2",
+        components: {
+          schemas: {
+            Opaque: { ...number, format: "opaque" },
+            Empty: {},
+            Anything: {},
+          },
+        },
+        paths,
+      }),
+      ...(mode === "zod" && { validation: mode }),
+      plugins: [
+        {
+          name: "opaque",
+          mapScalar: ({ format }) => {
+            if (format === "imported") {
+              return { name: "Hidden", from: "domain" };
+            }
+
+            return format === "opaque" ? "unknown" : undefined;
+          },
+        },
+      ],
+    });
+
+    const issues = await consumerDiagnostics(
+      success(result),
+      `
+      declare const items: api.Client["items"], value: unknown;
+      items.save({body:[{value}]});
+      items.joined({body:[{value}]});
+      items.imported({body:[{value}]});
+      items.save({/*TS2322*/body/*end*/:[{value:undefined}]});
+      items.joined({/*TS2322*/body/*end*/:[{value:undefined}]});
+      items.imported({/*TS2322*/body/*end*/:[{value:undefined}]});
+    `,
+      'declare module "domain" {export type Hidden = unknown}'
+    );
+
+    expect(issues).toStrictEqual([]);
   });
 
   it("preserves extra keys when only an ordinary JSON field is required", async () => {
@@ -1123,6 +1596,42 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     await expect(
       Promise.all(sent.map(async (request) => await request.text()))
     ).resolves.toStrictEqual(['{"constructor":1}', '{"constructor":2}']);
+  });
+
+  it("checks required JSON methods on every request for the selected media type", async () => {
+    const media = {
+      schema: { ...closedObject({ toString: true }), required: ["toString"] },
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: media }),
+        "/pick": send("pick", { [json]: media, [plain]: { schema: text } }),
+        "/range": send("range", { "application/*": media }),
+      }),
+      `
+      const contentType = "application/json";
+      declare const maybe: {toJSON():number | undefined};
+      declare const stored: {body:{toString:string}} | {body:{toString:undefined}};
+      declare const missing:
+        | {contentType:"application/json",body:{toString:string}}
+        | {contentType:"application/json",body:{toString:undefined}};
+      declare const mixed:
+        | {contentType:"application/json",body:{toString:number}}
+        | {contentType:"text/plain",body:string};
+      if(false) {
+        items.save(/*TS2345*/stored/*end*/);
+        items.pick({contentType,body:{/*TS2322*/toString/*end*/:maybe}});
+        items.pick(/*TS2345*/missing/*end*/);
+        items.range(/*TS2345*/missing/*end*/);
+        items.pick(mixed);
+      }
+      await items.range({contentType,body:{toString:{toJSON(){return 1}}}});
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe('{"toString":1}');
   });
 
   it("checks required and forbidden JSON fields after applying their toJSON methods", async () => {
