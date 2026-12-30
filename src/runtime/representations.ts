@@ -1014,10 +1014,11 @@ type CheckedJsonFields<
   Mode,
   All = T,
   S = [All] extends [T] ? Values : MatchingJson<T, Values>,
+  Arrays = Extract<All, readonly unknown[]>,
   K =
     | RequiredUnknown<T>
     // A matching array can hide a missing method on the object alternative.
-    | ([Extract<All, readonly unknown[]>] extends [never]
+    | ([Arrays] extends [never]
         ? RequiredJsonMethods<T> & MemberKeys<JsonFields<Values>>
         : RequiredJsonMethods<T>),
 > = Mode extends {
@@ -1030,7 +1031,12 @@ type CheckedJsonFields<
         T,
         never,
         K & keyof T,
-        OmittedJsonKeys<DeclaredMembers<S>>
+        // An array's methods say nothing about the object's own JSON fields.
+        OmittedJsonKeys<
+          DeclaredMembers<
+            [Arrays] extends [never] ? S : Exclude<S, readonly unknown[]>
+          >
+        >
       >;
 
 type JsonAlternatives<
@@ -1108,19 +1114,20 @@ type JsonObjectBody = NonCallableObject &
   (
     | { append?: never; arrayBuffer?: never; [Symbol.iterator]?: never }
     | { getAll?: never; slice?: never }
+    | { get?: never; stream?: never; reduce?: never }
   );
 
 // Adding required fields to a transport, function or array doesn't make
 // it a JSON object. Check the original union before inference can narrow it.
-type JsonObjectCheck<T, S> = [RequiredJsonKeys<T>] extends [never]
+type JsonObjectCheck<T, S, Checked> = [RequiredJsonKeys<T>] extends [never]
   ? unknown
   : | JsonObjectBody
-    | Extract<T, NonObject | null | undefined>
+    | Extract<Checked, NonObject | null | undefined>
     | ([
         | Extract<S, Transport | Callable>
         | Exclude<
             Extract<S, readonly unknown[]>,
-            Readonly<Extract<T, readonly unknown[]>>
+            Readonly<Extract<Checked, readonly unknown[]>>
           >,
       ] extends [never]
         ? unknown
@@ -1155,7 +1162,11 @@ type JsonBody<
     Keys,
     JsonValues<T, Supplied, Original>
   >,
-> = JsonObjectCheck<T, Supplied | JsonChild<Original, "body">> &
+> = JsonObjectCheck<
+  T,
+  Supplied | JsonChild<Original, "body">,
+  Mode extends { nested: unknown } ? Model : T
+> &
   ([RequiredJsonMethods<T>] extends [never]
     ? Model
     : MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>);
@@ -1319,7 +1330,15 @@ type SelectedRequest<
   Keys extends PropertyKey = Mode extends ClosedJson
     ? JsonKeys<MediaKeys<Inferred, FieldAt<Input, "body">, Original>, Original>
     : never,
-  Bounded = BoundedJson<FieldAt<Input, "body">, Mode>,
+  // A second array-only branch for every name prevents TypeScript from
+  // matching an object when the caller supplies a union of media names.
+  Bounded = Mode extends JsonBound
+    ? [
+        Exclude<Submitted["contentType" & keyof Submitted], Name | undefined>,
+      ] extends [never]
+      ? BoundedJson<FieldAt<Input, "body">, Mode>
+      : never
+    : BoundedJson<FieldAt<Input, "body">, Mode>,
 > =
   MediaEssence<Name> extends JsonMedia
     ? | (Rule extends "range"
