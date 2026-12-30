@@ -940,6 +940,71 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ).resolves.toStrictEqual([expected, expected, expected]);
   });
 
+  it("forwards JSON bodies with bounded required prototype fields", async () => {
+    const schema = {
+      oneOf: [
+        {
+          type: "object",
+          properties: { kind: { const: "required" }, toString: true },
+          required: ["kind", "toString"],
+        },
+        {
+          type: "object",
+          properties: { kind: { const: "optional" }, toString: text },
+          required: ["kind"],
+        },
+      ],
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema } }),
+        "/pick": send("pick", {
+          [json]: { schema },
+          [plain]: { schema: text },
+        }),
+        "/range": send("range", { "application/*": { schema } }),
+      }),
+      `
+      const contentType = "application/json";
+      type Label<T> = {kind:"required",toString:T} | {kind:"optional",toString?:string};
+      type Json<T> = {contentType:typeof contentType,body:Label<T>};
+      function save<T extends {body:Label<number>}>(input:T) { return items.save(input) }
+      function pick<T extends Json<number>>(input:T) { return items.pick(input) }
+      async function field<T extends {toJSON():number}>(input:{body:Label<T>}) {
+        await items.save(input);
+        await items.pick({contentType,...input});
+      }
+      async function forward<T extends Label<string | number>>(body:T) {
+        await items.save({body});
+        await items.range({contentType,body});
+      }
+      function maybe<T extends number | undefined>(input:{body:Label<T>}) {
+        return items.save(/*TS2345*/input/*end*/);
+      }
+      function omitted<T extends {toJSON():undefined}>(input:Json<T>) {
+        return items.pick(/*TS2345*/input/*end*/);
+      }
+      await save({body:{kind:"required",toString:1}});
+      await pick({contentType,body:{kind:"optional",toString:"own"}});
+      await field({body:{kind:"required",toString:{toJSON:()=>2}}});
+      await forward({kind:"required",toString:"label"});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"kind":"required","toString":1}',
+      '{"kind":"optional","toString":"own"}',
+      '{"kind":"required","toString":2}',
+      '{"kind":"required","toString":2}',
+      '{"kind":"required","toString":"label"}',
+      '{"kind":"required","toString":"label"}',
+    ]);
+  });
+
   it("keeps optional JSON fields local to their body alternative", async () => {
     const schema = {
       oneOf: [
