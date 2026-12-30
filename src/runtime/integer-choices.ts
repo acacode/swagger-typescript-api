@@ -72,7 +72,6 @@ export class IntegerBranch {
       return;
     }
 
-    // Otherwise keep declaration order when several arms could work.
     const preferred =
       scalar ??
       options.findIndex((arm) =>
