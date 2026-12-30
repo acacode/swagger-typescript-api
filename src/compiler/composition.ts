@@ -1824,12 +1824,29 @@ function sharedPosition(
   return branch ? count > 0 : siblings.length > 0 && count > 1;
 }
 
+function inheritInteger(
+  scope: Composition,
+  choice: Composition["integerChoice"]
+): Composition {
+  if (!choice || scope.int64 || scope.integerChoice) {
+    return scope;
+  }
+
+  return {
+    ...scope,
+    key: `conditional\0${scope.key}`,
+    integerChoice: choice,
+    projections: new Map(),
+  };
+}
+
 export function sharedScope(
   graph: Graph,
   roots: NodeRef[],
   direction: Direction,
   mode: "composition" | "sequence" | "branch" = "composition",
-  visibility?: BranchVisibility
+  visibility?: BranchVisibility,
+  inheritedChoice?: Composition["integerChoice"]
 ) {
   const scopes = new Map<string, Composition>();
 
@@ -1901,6 +1918,28 @@ export function sharedScope(
     ) {
       needed.add(result);
     }
+  }
+
+  function projectedItem(
+    scope: Composition,
+    position: Position,
+    alternatives: NodeRef[],
+    branch: boolean,
+    matches: ArrayMatch[]
+  ) {
+    if (position !== remainingItems || !(branch || matches.length)) {
+      return scope;
+    }
+
+    if (scope.int64 || scope.integerChoice) {
+      return scope;
+    }
+
+    const choice = integerChoice(graph, [], [...scope.roots, ...alternatives]);
+    const item = inheritInteger(scope, choice);
+    retain(item, "local");
+
+    return item;
   }
 
   function project(
@@ -1996,7 +2035,14 @@ export function sharedScope(
         continue;
       }
 
-      const child = project(siblings, alternatives, depth + 1, position);
+      const child = projectedItem(
+        project(siblings, alternatives, depth + 1, position),
+        position,
+        alternatives,
+        branch,
+        matches
+      );
+
       const links = parents.get(child) ?? [];
       links.push({ parent: result, position });
       parents.set(child, links);
@@ -2039,7 +2085,9 @@ export function sharedScope(
   // unrelated constraints to the local item or branch validator.
   const selected = mode !== "composition" && !contextual ? numeric : needed;
 
-  return selected.has(initial) ? initial : undefined;
+  return selected.has(initial) || inheritedChoice
+    ? inheritInteger(initial, inheritedChoice)
+    : undefined;
 }
 
 function branchConstraints(
@@ -2074,7 +2122,15 @@ function branchConstraints(
     inherited.push(graph.child(node, "if"));
   }
 
-  if (!inherited.length && !Object.keys(own).length) {
+  const choice = rules?.integerChoice;
+  const alternative = keyword === "anyOf" || keyword === "oneOf";
+
+  const numeric =
+    alternative && choice?.conditional === true && !choice.types
+      ? choice
+      : undefined;
+
+  if (!numeric && !inherited.length && !Object.keys(own).length) {
     return undefined;
   }
 
@@ -2082,7 +2138,9 @@ function branchConstraints(
     graph,
     [{ ...node, value: own }, ...inherited, branch],
     direction,
-    "branch"
+    "branch",
+    undefined,
+    numeric
   );
 }
 
