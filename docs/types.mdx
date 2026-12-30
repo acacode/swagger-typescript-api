@@ -41,6 +41,10 @@ For a JSON body with `additionalProperties: false`, both Fetch clients check the
 
 A required JSON field of type `unknown` must still appear in the serialised body. For example, `{ box: { value: undefined } }` becomes `{ box: {} }`. Both clients check nested objects and array items at the call site when they can infer the field type. Narrow a value of type `string | undefined` before passing it as a required field. If a helper forwards `{ value: T }`, constrain `T` to the values you send, such as `T extends string | number`.
 
+When you store an array that mixes a model and an object literal, TypeScript can infer the model type for every item. Pass the array directly or use a tuple that preserves each item's type.
+
+An `undefined` array element keeps its position. For example, `[undefined]` becomes `[null]`.
+
 Assigning a value to a model or input type can hide extra keys. TypeScript can also see class methods and getters that JSON omits. Pass a plain object with the fields you intend to send. Enable [Zod validation](/requests#handle-invalid-input) to check the value and the serialised body at runtime.
 
 Some object shapes also match arrays or strings in TypeScript. For example, a string array has a numeric `length` and could pass as `{ length: number }` even when an API accepts only objects or arrays of numbers. The generator adds `[Symbol.iterator]?: never` to distinguish these shapes, including open models with only optional fields. This also excludes custom iterables. Use `Extract<keyof Model, string>` to get only the JSON field names.

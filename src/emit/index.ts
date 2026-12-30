@@ -94,6 +94,14 @@ function optionalChoice({ guard, required }: Method) {
   );
 }
 
+function argumentKeys(guard: RequestGuard | undefined) {
+  if (guard?.name === "CheckedJsonRequest") {
+    return ", Original";
+  }
+
+  return guard?.name === "CheckedRequest" ? ", Keys" : "";
+}
+
 function methodSignature(method: Method) {
   const { ranged, required, input, inferred, guard } = method;
 
@@ -111,18 +119,22 @@ function methodSignature(method: Method) {
 
   const types = ranged ? ["NoInfer<M>", ...supplied] : supplied;
   const args = types.length ? `<${types.join(", ")}>` : "";
+  const modifier = guard?.nestedJson === true ? "const " : "";
   let request = `Contracts.${input}${args}`;
 
   if (guard) {
-    parameters.push("Submitted = unknown");
-    const values = [request, "Submitted", ...guard.args];
+    parameters.push(`${modifier}Submitted = unknown`);
+    const values = [...guard.args];
 
     if (guard.inferKeys) {
       parameters.push("Keys extends PropertyKey = never", "Original = unknown");
       values.push("Keys", "Original");
+    } else if (guard.name === "CheckedJsonRequest") {
+      parameters.push("Original = unknown");
+      values.unshift("Original");
     }
 
-    request = `runtime.${guard.name}<${values.join(", ")}>`;
+    request = `runtime.${guard.name}<${[request, "Submitted", ...values].join(", ")}>`;
   }
 
   if (method.members.length) {
@@ -142,9 +154,7 @@ function methodSignature(method: Method) {
   }
 
   if (optionalChoice(method)) {
-    const keys = guard?.name === "CheckedRequest" ? ", Keys" : "";
-
-    return `${generics}(...[input, call]: RequestArguments<${request}${keys}>)`;
+    return `${generics}(...[input, call]: RequestArguments<${request}${argumentKeys(guard)}>)`;
   }
 
   if (ranged || method.members.length) {

@@ -550,52 +550,98 @@ function dependencies(
   }
 }
 
-// Only ask for the submitted request when a required property could be
-// unknown. An alias may appear both as an array item and as a required field.
-export function hasRequiredUnknown(
-  root: TypeExpr,
+function jsonParents(
+  roots: Iterable<TypeExpr>,
   lookup: (id: string) => TypeExpr | undefined
 ) {
-  const requiredFields = new Set<TypeExpr>();
-  const otherValues = new Set<TypeExpr>();
+  const pending = new Set(roots);
+  const parents = new Map<TypeExpr, Set<Exclude<TypeExpr, string>>>();
+  const unknowns = new Set<TypeExpr>(["unknown"]);
 
-  function visit(type: TypeExpr, required: boolean): boolean {
-    if (isString(type)) {
-      return required && type === "unknown";
+  for (const type of pending) {
+    const scalar = isString(type);
+
+    if (scalar || type.kind === "mapped") {
+      // Only the consumer can resolve an imported type to unknown.
+      if (!scalar && type.projection === undefined) {
+        unknowns.add(type);
+      }
+
+      continue;
     }
 
-    const seen = required ? requiredFields : otherValues;
+    const children =
+      type.kind === "ref" ? [lookup(type.id)] : dependencies(type, "types");
 
-    if (seen.has(type)) {
-      return false;
+    for (const child of children) {
+      if (child !== undefined && (!isString(child) || child === "unknown")) {
+        const set = parents.get(child) ?? new Set<Exclude<TypeExpr, string>>();
+        set.add(type);
+        parents.set(child, set);
+        pending.add(child);
+      }
     }
-
-    seen.add(type);
-
-    if (type.kind === "ref") {
-      return visit(lookup(type.id) ?? "never", required);
-    }
-
-    if (type.kind === "mapped") {
-      return (
-        required &&
-        (type.projection === undefined || type.projection === "unknown")
-      );
-    }
-
-    if (type.kind === "object") {
-      return (
-        type.fields.some((field) => visit(field.type, field.required)) ||
-        (type.index !== undefined && visit(type.index, false))
-      );
-    }
-
-    return dependencies(type, "types").some((child) =>
-      visit(child, required && type.kind !== "array")
-    );
   }
 
-  return visit(root, false);
+  return { parents: (type: TypeExpr) => parents.get(type) ?? [], unknowns };
+}
+
+export function nestedJsonFields(
+  roots: Iterable<TypeExpr>,
+  lookup: (id: string) => TypeExpr | undefined
+) {
+  const { parents, unknowns } = jsonParents(roots, lookup);
+  const unknownMembers = new Map<TypeExpr, number>();
+  const required = new Set<TypeExpr>();
+  const nested = new Set<TypeExpr>();
+
+  function propagateUnknown(parent: Exclude<TypeExpr, string>) {
+    if (parent.kind === "intersection") {
+      const count = (unknownMembers.get(parent) ?? 0) + 1;
+      unknownMembers.set(parent, count);
+
+      if (count === parent.members.length) {
+        unknowns.add(parent);
+      }
+    } else if (
+      parent.kind === "ref" ||
+      parent.kind === "checked" ||
+      "members" in parent
+    ) {
+      unknowns.add(parent);
+    }
+  }
+
+  for (const type of unknowns) {
+    for (const parent of parents(type)) {
+      if (
+        parent.kind === "object" &&
+        parent.fields.some((field) => field.required && field.type === type)
+      ) {
+        required.add(parent);
+      } else {
+        propagateUnknown(parent);
+      }
+    }
+  }
+
+  for (const type of required) {
+    for (const parent of parents(type)) {
+      if (parent.kind === "object" || parent.kind === "array") {
+        nested.add(parent);
+      } else {
+        required.add(parent);
+      }
+    }
+  }
+
+  for (const type of nested) {
+    for (const parent of parents(type)) {
+      nested.add(parent);
+    }
+  }
+
+  return { nested, required };
 }
 
 export function references(

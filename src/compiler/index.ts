@@ -30,7 +30,7 @@ import { predicates } from "./literals.ts";
 import type { Wire } from "./multipart.ts";
 import { allocate, bindTypes } from "./names.ts";
 import { allowsPlainText, TypeTranslator } from "./translate.ts";
-import { references } from "./types.ts";
+import { nestedJsonFields, references } from "./types.ts";
 import type { Enumeration, TypeExpr, TypeUse } from "./types.ts";
 import { emitValidators, RuntimeRef } from "./validators.ts";
 import type { ValidationRoot } from "./validators.ts";
@@ -70,6 +70,7 @@ export function collectSchemas<T>(
   const scoped = { ...model, graph };
   const translator = new TypeTranslator(scoped, options, report);
   const roots: ValidationRoot[] = [];
+  const jsonBodies = new Map<Media, TypeExpr>();
   const textScalars = new Map<Media, TextDecoding>();
   const textChecks = new Set<Media>();
   const stringDomain = kindAnalysis(graph, "string");
@@ -173,6 +174,19 @@ export function collectSchemas<T>(
     );
   }
 
+  function jsonRequest(
+    media: Media | undefined,
+    direction: Direction
+  ): media is Media {
+    if (!options.client || direction !== "input" || media?.kind !== "value") {
+      return false;
+    }
+
+    return (
+      bodyEncoding(media.type) === "json" || mediaSpecificity(media.type) < 2
+    );
+  }
+
   function inferBody(media: Media) {
     if (media.kind !== "value" && media.kind !== "urlEncodedRequest") {
       return null;
@@ -237,6 +251,10 @@ export function collectSchemas<T>(
             )
           : translator.translate(node, direction, hint, wire);
 
+      if (jsonRequest(media, direction)) {
+        jsonBodies.set(media, expr);
+      }
+
       if (needsValidator(expr, media, direction)) {
         const site = node === media?.itemSchema ? node : (media ?? node);
         roots.push({ site, direction, expr });
@@ -279,6 +297,7 @@ export function collectSchemas<T>(
       imported,
       options,
       roots,
+      jsonBodies,
       textScalars,
       textChecks,
       forms,
@@ -320,6 +339,7 @@ export function emitSchemas({
   env,
   options,
   roots,
+  jsonBodies,
   textScalars,
   textChecks,
   reserved,
@@ -334,8 +354,24 @@ export function emitSchemas({
     ])
   );
 
+  const declarations = emitDeclarations(env, options, unique);
+
+  const { nested, required } = nestedJsonFields(
+    jsonBodies.values(),
+    declarations.inputType
+  );
+
+  const mediaWith = (types: Set<TypeExpr>) =>
+    new Set(
+      [...jsonBodies].flatMap(([media, type]) =>
+        types.has(type) ? [media] : []
+      )
+    );
+
   return {
-    ...emitDeclarations(env, options, unique),
+    ...declarations,
+    nestedJson: mediaWith(nested),
+    requiredJson: mediaWith(required),
     textScalars,
     textMatchers,
     validators:

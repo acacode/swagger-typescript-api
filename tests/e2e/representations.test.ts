@@ -1168,9 +1168,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.save({body:{/*TS2322*/value/*end*/:undefined}});
         items.save({body:{/*TS2322*/value/*end*/:maybe}});
         items.nested({body:{box:{/*TS2322*/value/*end*/:undefined}}});
-        items.batch({body:[{value:1},{/*TS2322*/value/*end*/:undefined}]});
-        items.batch({body:[{value:0,children:[{/*TS2322*/value/*end*/:maybe}]}]});
-        items.nested({body:{box:valid,byName:{a:{/*TS2322*/value/*end*/:Symbol()}}}});
+        items.batch({/*TS2322*/body/*end*/:[{value:1},{value:undefined}]});
+        items.batch({/*TS2322*/body/*end*/:[{value:0,children:[{value:maybe}]}]});
+        items.nested({body:{box:valid,/*TS2322*/byName/*end*/:{a:{value:Symbol()}}}});
         items.nested(/*TS2345*/stored/*end*/);
         items.optional(/*TS2345*/stored/*end*/);
         items.optional(/*TS2345*/sparse/*end*/);
@@ -1257,7 +1257,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     );
 
     await expect(
-      Promise.all(sent.map((request) => request.text()))
+      Promise.all(sent.map(async (request) => await request.text()))
     ).resolves.toStrictEqual([
       '{"value":1}',
       '{"value":1}',

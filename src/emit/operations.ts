@@ -2,7 +2,6 @@ import * as ts from "typescript/ast";
 
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
 import { typeProjection } from "../compiler/names.ts";
-import { hasRequiredUnknown } from "../compiler/types.ts";
 import type { TypeExpr, TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import type { ValidationSite } from "../compiler/validators.ts";
@@ -1155,6 +1154,7 @@ export interface RequestGuard {
   name: string;
   args: string[];
   inferKeys: boolean;
+  nestedJson: boolean;
   fields?: FormArguments;
 }
 
@@ -1175,14 +1175,25 @@ function requestGuard(
   ranged: boolean,
   fields: FormArguments,
   closed: Map<string, string[] | "closed">,
+  nested: string[],
   checkPresence: boolean
 ): RequestGuard {
   const [single] = media;
   const inferKeys = closed.size > 0;
+  const nestedJson = nested.length > 0;
+
+  const modes = new Map<
+    string,
+    string[] | "closed" | { nested: string[] | "closed" | "json" }
+  >(closed);
+
+  for (const type of nested) {
+    modes.set(type, { nested: closed.get(type) ?? "json" });
+  }
 
   if (!ranged && media.length === 1 && single) {
     const args: string[] = [];
-    const keys = closed.get(single.type);
+    const keys = modes.get(single.type);
 
     if (bodyEncoding(single.type) === "form") {
       args.push(
@@ -1190,11 +1201,12 @@ function requestGuard(
       );
     } else if (keys !== undefined) {
       args.push(JSON.stringify(keys));
-    } else if (checkPresence) {
-      return { name: "CheckedJsonRequest", args, inferKeys };
     }
 
-    return { name: "CheckedRequest", args, inferKeys };
+    const name =
+      checkPresence && !inferKeys ? "CheckedJsonRequest" : "CheckedRequest";
+
+    return { name, args, inferKeys, nestedJson };
   }
 
   if (!ranged) {
@@ -1206,19 +1218,19 @@ function requestGuard(
 
     const args = forms.length ? [forms.join(" | ")] : [];
 
-    if (closed.size) {
+    if (modes.size) {
       args[0] ??= "never";
-      args.push(JSON.stringify(Object.fromEntries(closed)));
+      args.push(JSON.stringify(Object.fromEntries(modes)));
     }
 
-    return { name: "CheckedMediaRequest", args, fields, inferKeys };
+    return { name: "CheckedMediaRequest", args, fields, inferKeys, nestedJson };
   }
 
   const { choices, implicit } = orderedMedia(media);
 
   const rules = choices.map((choice) => {
     const rule = requestRule(choice);
-    const keys = closed.get(choice.type);
+    const keys = modes.get(choice.type);
 
     return [choice.type, keys === undefined ? rule : [rule, keys]];
   });
@@ -1233,7 +1245,7 @@ function requestGuard(
     field.matches = formMatches(choices, field.type);
   }
 
-  return { name: "CheckedRangeRequest", args, fields, inferKeys };
+  return { name: "CheckedRangeRequest", args, fields, inferKeys, nestedJson };
 }
 
 export function compileOperation(
@@ -1305,21 +1317,13 @@ export function compileOperation(
         compiler.client ? descriptor.body?.media : undefined
       );
 
+      const nested = choices.flatMap((choice) =>
+        schemas.nestedJson.has(choice) ? [choice.type] : []
+      );
+
       const checkPresence =
-        compiler.client &&
-        choices.some(({ kind, schema, type }) => {
-          if (kind !== "value" || !schema) {
-            return false;
-          }
-
-          const json =
-            bodyEncoding(type) === "json" || mediaSpecificity(type) < 2;
-
-          return (
-            json &&
-            hasRequiredUnknown(inputs.get(schema) ?? "never", schemas.inputType)
-          );
-        });
+        nested.length > 0 ||
+        choices.some((choice) => schemas.requiredJson.has(choice));
 
       return {
         method,
@@ -1334,6 +1338,7 @@ export function compileOperation(
                 ranged,
                 fields,
                 closed,
+                nested,
                 checkPresence
               )
             : undefined,
