@@ -1342,9 +1342,54 @@ components:
         type NoSiblingKey = Assert<{ content: "ok" } extends api.Local ? false : true>;
         const local: api.Local = {};
         const scalar: api.Identifier & api.IdWith = 1n;
-        const values: api.Implicit[] = [null, true, 1, "ok", [], {}];
-        const mixed: api.Mixed[] = [[], {}, "ok"];
+        const values: api.Implicit[] = [null, true, 1, "ok", [], [1], {}];
+        const mixed: api.Mixed[] = [[], [1], {}, "ok"];
         type NoObject = Assert<{ extra: 1 } extends api.Implicit | api.Mixed ? false : true>;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
+    "excludes only objects when minProperties exceeds maxProperties in %s clients",
+    async (mode) => {
+      const zero = { minProperties: 1, maxProperties: 0 };
+      const positive = { minProperties: 2, maxProperties: 1 };
+      const split = { allOf: [{ minProperties: 2 }, ref("AtMostOne")] };
+      const mixed = { type: ["array", "object", "string"] };
+
+      const source = schemaDocument("3.2.1", {
+        Impossible: { type: "object", ...zero },
+        Reversed: { type: "object", ...positive },
+        Implicit: zero,
+        Composed: { type: "object", allOf: [ref("Implicit")] },
+        Mixed: { ...mixed, ...positive },
+        Nullable: { type: ["object", "null"], ...zero },
+        AtMostOne: { maxProperties: 1 },
+        Split: { type: "object", ...split },
+        SplitMixed: { ...mixed, ...split },
+        SplitImplicit: split,
+        Choice: { anyOf: [ref("Impossible"), { type: "string" }] },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        type Impossible = Assert<Equal<api.Impossible, never>>;
+        type Reversed = Assert<Equal<api.Reversed, never>>;
+        type Composed = Assert<Equal<api.Composed, never>>;
+        type Nullable = Assert<Equal<api.Nullable, null>>;
+        type Mixed = Assert<Equal<api.Mixed, unknown[] | string>>;
+        type Split = Assert<Equal<api.Split, never>>;
+        type SplitMixed = Assert<Equal<api.SplitMixed, unknown[] | string>>;
+        type Choice = Assert<Equal<api.Choice, string>>;
+        const values: (api.Implicit & api.SplitImplicit)[] = [null, true, 1, "ok", [], [1]];
+        const valid: api.AtMostOne = { x: 1 };
+        const /*TS2322*/empty/*end*/: api.Implicit = {};
+        const /*TS2322*/populated/*end*/: api.Reversed = { x: 1 };
+        const invalid: api.SplitImplicit = { /*TS2353*/x/*end*/: 1 };
       `
       );
 
