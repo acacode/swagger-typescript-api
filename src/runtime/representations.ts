@@ -1016,7 +1016,10 @@ type CheckedJsonFields<
   S = [All] extends [T] ? Values : MatchingJson<T, Values>,
   K =
     | RequiredUnknown<T>
-    | (RequiredJsonMethods<T> & MemberKeys<JsonFields<Values>>),
+    // A matching array can hide a missing method on the object alternative.
+    | ([Extract<All, readonly unknown[]>] extends [never]
+        ? RequiredJsonMethods<T> & MemberKeys<JsonFields<Values>>
+        : RequiredJsonMethods<T>),
 > = Mode extends {
   nested: unknown;
 }
@@ -1104,7 +1107,7 @@ type JsonValues<
 type JsonObjectBody = NonCallableObject &
   (
     | { append?: never; arrayBuffer?: never; [Symbol.iterator]?: never }
-    | { delete?: never; stream?: never; reduce?: never }
+    | { getAll?: never; slice?: never }
   );
 
 // Adding required fields to a transport, function or array doesn't make
@@ -1113,21 +1116,31 @@ type JsonObjectCheck<T, S> = [RequiredJsonKeys<T>] extends [never]
   ? unknown
   : | JsonObjectBody
     | Extract<T, NonObject | null | undefined>
-    | ([Extract<S, Transport | Callable | readonly unknown[]>] extends [never]
+    | ([
+        | Extract<S, Transport | Callable>
+        | Exclude<
+            Extract<S, readonly unknown[]>,
+            Readonly<Extract<T, readonly unknown[]>>
+          >,
+      ] extends [never]
         ? unknown
         : never);
 
 // A generic bound can already guarantee every required value while the
 // submitted keys are still unresolved.
-type BoundedJson<T, Mode> = Mode extends "json"
-  ? [RequiredJsonKeys<T>] extends [never]
-    ? never
-    : T extends NonObject | Transport
-      ? never
-      : T &
-          JsonObjectBody &
-          PresentJsonFields<T, never, RequiredJsonKeys<T> & keyof T, string>
-  : never;
+type BoundedJson<T, Mode> = [RequiredJsonKeys<T>] extends [never]
+  ? never
+  : Mode extends "json"
+    ? T extends NonObject | null | undefined
+      ? T
+      : T extends Transport
+        ? never
+        : T &
+            JsonObjectBody &
+            PresentJsonFields<T, never, RequiredJsonKeys<T> & keyof T, string>
+    : Mode extends JsonBound
+      ? Extract<T, NonObject | null | undefined>
+      : never;
 
 type JsonBody<
   T,
