@@ -880,8 +880,10 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   }
 
   let allowed: Set<string> | undefined;
+  let objectOnly = false;
 
   for (const part of intersectionMembers(members, lookup)) {
+    objectOnly ||= isContainer(part) && part.kind === "object";
     const choices = objectChoices(part);
 
     if (choices.length !== 1 || choices[0] === undefined) {
@@ -930,6 +932,37 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
     return forbidden(type) ? "never" : part;
   }
 
+  function project(arm: TypeExpr, transform: (part: TypeExpr) => TypeExpr) {
+    const parts = intersectionMembers([typeProjection(arm)], lookup).toArray();
+    const projected = parts.map(transform);
+
+    return projected.some((part, index) => part !== parts[index])
+      ? intersect(projected)
+      : arm;
+  }
+
+  function withoutIndex(part: TypeExpr): TypeExpr {
+    const object = objectPart(part);
+
+    return object &&
+      implicitIndex(object) &&
+      object.fields.some((field) => field.required && !matchesBuiltIn(field))
+      ? { kind: "object", fields: object.fields }
+      : part;
+  }
+
+  function requiredFields(part: TypeExpr): TypeExpr {
+    const type = typeProjection(part);
+
+    if (!isString(type) && type.kind === "untyped") {
+      const object = project(type.object, withoutIndex);
+
+      return object === type.object ? part : { ...type, object };
+    }
+
+    return withoutIndex(part);
+  }
+
   return members.map((member) => {
     const choice = resolveReference(member, lookup);
 
@@ -940,37 +973,20 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
       return member;
     }
 
-    const arms = choice.members.map((arm) => {
-      const type = resolveReference(typeProjection(arm), lookup);
-      const parts = intersectionMembers([type], lookup).toArray();
-      const projected = parts.map(narrow);
-
-      const excluded = projected.some((item, index) => item !== parts[index]);
-
-      return { arm: excluded ? intersect(projected) : arm, type, excluded };
-    });
+    const arms = choice.members.map((arm) => project(arm, narrow));
 
     // A bare required keyword contributes field presence. Remove its implicit
     // index for interfaces only when exclusive alternatives cannot overlap.
     const overlap =
-      choice.kind === "oneOf" && arms.filter((arm) => !arm.excluded).length > 1;
+      choice.kind === "oneOf" &&
+      arms.filter((arm, index) => arm === choice.members[index]).length > 1;
 
-    const narrowed = arms.map(({ arm, type, excluded }): TypeExpr => {
-      const object = excluded || overlap ? undefined : objectPart(type);
-
-      if (
-        !object ||
-        !implicitIndex(object) ||
-        !object.fields.some((field) => field.required && !matchesBuiltIn(field))
-      ) {
-        return arm;
+    const narrowed = arms.map((arm, index): TypeExpr => {
+      if (arm !== choice.members[index]) {
+        return objectOnly ? "never" : arm;
       }
 
-      const projected: TypeExpr = { kind: "object", fields: object.fields };
-
-      return !isString(type) && type.kind === "untyped"
-        ? { ...type, object: projected }
-        : projected;
+      return overlap ? arm : project(arm, requiredFields);
     });
 
     return narrowed.some((arm, index) => arm !== choice.members[index])
