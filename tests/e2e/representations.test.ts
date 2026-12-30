@@ -1068,6 +1068,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       additionalProperties: { type: "object", properties: { box } },
     };
 
+    const pairs = { type: "array", items: entries.additionalProperties };
+
     const variants = ["required", "optional"].map((kind) => ({
       type: "object",
       properties: { kind: { const: kind }, value: true },
@@ -1077,11 +1079,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     const sent = await exercise(
       document({
         "/entries": send("entries", { [json]: { schema: entries } }),
-        "/pairs": send("pairs", {
-          [json]: {
-            schema: { type: "array", items: entries.additionalProperties },
-          },
-        }),
+        "/pairs": send("pairs", { [json]: { schema: pairs } }),
+        "/range": send("range", { "application/*": { schema: pairs } }),
         "/rows": send("rows", {
           [json]: { schema: { type: "array", items: box } },
         }),
@@ -1097,6 +1096,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       if(false) {
         items.entries({/*TS2322*/body/*end*/:entries});
         items.pairs({/*TS2322*/body/*end*/:[entries.first,entries.second]});
+        const {first,second} = entries;
+        items.range({contentType:"application/json",/*TS2322*/body/*end*/:[first,second]});
+        items.range({contentType:"application/json",body:[first,{box:opaque}]});
         items.rows({/*TS2322*/body/*end*/:rows});
       }
       const optional = {kind:"optional" as const,value:undefined};
