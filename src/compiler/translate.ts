@@ -96,6 +96,7 @@ import type {
 } from "./types.ts";
 import {
   arrayLengthChoices,
+  checkedArrayBounds,
   getString,
   intersect,
   literal,
@@ -336,7 +337,7 @@ function supportsFinite(graph: Graph, node: NodeRef, schema: Raw) {
 function projectedArrayLengths(
   graph: Graph,
   root: NodeRef,
-  mode: "include" | "exclude"
+  mode: "include" | "exclude" | "possible"
 ): TypeExpr[] | undefined {
   const starts = new Set([0, Infinity]);
   let visits = 0;
@@ -363,7 +364,7 @@ function projectedArrayLengths(
     }
   }
 
-  if (mode === "include" && starts.size === 2) {
+  if (mode !== "exclude" && starts.size === 2) {
     return undefined;
   }
 
@@ -378,6 +379,10 @@ function projectedArrayLengths(
         length <= bound(maxItems, Infinity) &&
         arrays.local(rest)
     );
+
+    if (mode === "possible") {
+      return match === false;
+    }
 
     return match === null || mode === "exclude" ? match : !match;
   });
@@ -751,9 +756,30 @@ function conditionalProjection(
   positive: TypeExpr,
   alternative: TypeExpr
 ) {
+  function namedLimit(arm: TypeExpr, key: string) {
+    if (isString(arm) || arm.kind !== "ref") {
+      return false;
+    }
+
+    const target = constraintTarget(graph, graph.child(node, key));
+
+    if (!isRecord(target.value)) {
+      return false;
+    }
+
+    const { minItems, maxItems, ...rest } = target.value;
+
+    return constantMatch(graph, { ...target, value: rest }) === true;
+  }
+
+  const untyped = [positive, alternative].filter(
+    (arm) => typeProjection(arm) === "unknown"
+  );
+
   if (
-    typeProjection(positive) === "unknown" ||
-    typeProjection(alternative) === "unknown"
+    untyped.length ||
+    namedLimit(positive, "then") ||
+    namedLimit(alternative, "else")
   ) {
     const value = Object.fromEntries(
       Object.entries(schema).filter(([key]) =>
@@ -761,7 +787,11 @@ function conditionalProjection(
       )
     );
 
-    const lengths = projectedArrayLengths(graph, { ...node, value }, "include");
+    const mode = untyped.some((arm) => !checkedArrayBounds(arm))
+      ? "possible"
+      : "include";
+
+    const lengths = projectedArrayLengths(graph, { ...node, value }, mode);
 
     if (lengths && lengths.length > 0) {
       return union(lengths);
