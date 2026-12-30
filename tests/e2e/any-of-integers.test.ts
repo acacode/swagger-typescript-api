@@ -552,6 +552,30 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("keeps ordinary numbers outside the matching integer branch", async () => {
+    const numeric = { type: "number" };
+    const counts = { anyOf: [{ ...integer, minimum: 1 }, numeric] };
+    const formats = { anyOf: [{ ...numeric, format: "int64" }, numeric] };
+
+    const { save } = await client(
+      {
+        ...listOf(formats),
+        anyOf: [listOf(counts), listOf({ type: "boolean" })],
+      },
+      `
+      const values: api.SaveInput["body"] = [-4, 3.5, 9007199254740993n];
+      type Item = Assert<Equal<api.Row[number], number | bigint>>;
+    `
+    );
+
+    const body = [-4, 3.5, 9_007_199_254_740_993n];
+    await expect(save(body)).resolves.toStrictEqual({
+      sent: "[-4,3.5,9007199254740993]",
+      data: body,
+    });
+    await expect(save(body, "[-9007199254740993]")).rejects.toThrow("invalid");
+  });
+
   it("applies the parent int64 format to integer array alternatives", async () => {
     const numeric = { type: "number", format: "int64" };
     const text = { type: "string" };
