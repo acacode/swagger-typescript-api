@@ -643,12 +643,18 @@ function onlyArrays(type: TypeExpr): boolean {
   );
 }
 
-function keepArrayChoicesSeparate(parts: TypeExpr[], variants: TypeExpr[]) {
+function keepArrayChoicesSeparate(
+  parts: TypeExpr[],
+  variants: TypeExpr[],
+  limit: TypeExpr
+) {
   if (variants.length < 2) {
     return parts.every(onlyArrays);
   }
 
-  return new Set(variants.map(typeKeys("binding"))).size > 1;
+  return (
+    limit === "unknown" || new Set(variants.map(typeKeys("binding"))).size > 1
+  );
 }
 
 function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
@@ -708,7 +714,7 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
       : members;
   }
 
-  if (keepArrayChoicesSeparate(parts, variants)) {
+  if (keepArrayChoicesSeparate(parts, variants, limit)) {
     return members;
   }
 
