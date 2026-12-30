@@ -414,6 +414,97 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     expect(data).toStrictEqual(body);
   });
 
+  it("prefers int64 for matching numeric alternatives in either order", async () => {
+    const number = { type: "number" };
+    const positive = { ...integer, minimum: 1 };
+
+    const { save } = await client(
+      record({
+        direct: listOf({ anyOf: [exact, number] }),
+        reverse: listOf({ anyOf: [number, exact] }),
+        positive: listOf({ anyOf: [{ ...exact, minimum: 1 }, number] }),
+        constrained: { ...positive, anyOf: [positive, ref("Id")] },
+        reversed: { ...positive, anyOf: [ref("Id"), positive] },
+        split: {
+          ...listOf({ anyOf: [integer, number] }),
+          anyOf: [listOf({ format: "int64" }), listOf({ type: "boolean" })],
+        },
+        tested: { anyOf: [{ if: exact }, number] },
+        count: integer,
+      }),
+      `
+      type Direct = Assert<Equal<api.Row["direct"][number], bigint | number>>;
+      type Split = Assert<Equal<api.Row["split"][number], bigint | number>>;
+      type Constrained = Assert<Equal<api.Row["constrained"], bigint | number>>;
+      type Count = Assert<Equal<api.Row["count"], number>>;
+    `,
+      { Id: exact }
+    );
+
+    const values = [3.5, 4n, 9_007_199_254_740_993n];
+
+    const body = {
+      direct: values,
+      reverse: values,
+      positive: [-4, 4n],
+      constrained: 42n,
+      reversed: 42n,
+      split: [3.5, 4n],
+      tested: 4,
+      count: 4,
+    };
+
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
+  it("keeps matching numeric literals distinct from broad alternatives", async () => {
+    const split = { ...integer, anyOf: [{ format: "int64" }, { const: 2 }] };
+    const literal = { anyOf: [integer, { const: 2 }] };
+    const number = { type: "number" };
+    const format = { anyOf: [{ ...number, format: "int64" }, number] };
+
+    const { save } = await client(
+      record({
+        split: listOf(split),
+        reverse: listOf({ anyOf: [ref("Two"), exact] }),
+        listed: listOf({ anyOf: [exact, ref("Small"), integer] }),
+        mixed: listOf({ anyOf: [exact, { enum: [2, true] }] }),
+        overlapping: {
+          anyOf: [{ ...exact, enum: [1, 2] }, ref("Two"), integer],
+        },
+        nested: { anyOf: [{ anyOf: [integer, ref("Two")] }, exact] },
+        guarded: { anyOf: [exact, bySign(ref("Two"), integer)] },
+        joined: { allOf: [literal, format] },
+        swapped: { allOf: [format, literal] },
+        forced: { allOf: [exact, split] },
+        ordinary: { const: 1, anyOf: [exact, integer] },
+      }),
+      `
+      type Split = Assert<Equal<api.Row["split"][number], bigint | 2>>;
+      type Ordinary = Assert<Equal<api.Row["ordinary"], 1>>;
+    `,
+      { Two: { const: 2 }, Small: { enum: [1, 2, "3"] } }
+    );
+
+    const body = {
+      split: [2, 3n],
+      reverse: [2, 3n],
+      listed: [1, 2, 3n, "3"],
+      mixed: [2, 3n, true],
+      overlapping: 2,
+      nested: 2n,
+      guarded: 2n,
+      joined: 2n,
+      swapped: 2n,
+      forced: 2n,
+      ordinary: 1,
+    };
+
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
   it("shares int64 between a single array choice and sibling items", async () => {
     const plain = listOf(integer);
     const text = listOf({ type: "string" });

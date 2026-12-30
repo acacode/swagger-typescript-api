@@ -434,7 +434,7 @@ describe("Signed int64 wire values (#687)", () => {
 
     const data = {
       ids: [],
-      constrained: 42,
+      constrained: 42n,
       records: [
         { id: 1, total: max },
         { id: 2, total: 3n },
