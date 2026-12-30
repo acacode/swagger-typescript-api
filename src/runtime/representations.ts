@@ -898,10 +898,10 @@ type BodyFields<T, Keys = string, Mode = unknown> = T extends NonObject
     ? AllowedNames<T, Mode>
     : FieldNames<T>;
 
-// An array index signature would reject interfaces with no index signature.
-// Keep numeric keys from objects and match 0 and "0" as one JSON field.
-type BodyKeyNames<Keys> = keyof (readonly unknown[]) extends Keys
-  ? Keys & string
+// An array's number index absorbs numeric keys from other union members.
+// Recover them from the original objects without requiring an index signature.
+type BodyKeyNames<Keys, Original> = keyof (readonly unknown[]) extends Keys
+  ? (Keys & string) | BodyFields<FieldAt<Original, "body">>
   : `${Keys & (string | number)}`;
 
 // Inferring a common body from {body: A} | {body: A & B} can drop B.
@@ -911,6 +911,7 @@ type CheckedBodyKeys<
   Supplied,
   Keys extends PropertyKey,
   Mode = unknown,
+  Original = unknown,
 > = [Keys] extends [never]
   ? unknown
   : | Extract<Model, NonObject>
@@ -924,7 +925,7 @@ type CheckedBodyKeys<
           }
         : ForbiddenFields<
             Exclude<
-              BodyKeyNames<Keys>,
+              BodyKeyNames<Keys, Original>,
               BodyFields<Model, Keys, Mode> | BodyFields<Supplied>
             >
           >);
@@ -935,7 +936,8 @@ export type CheckedRequest<
   Supplied,
   Mode = "json",
   Keys extends PropertyKey = never,
-> = {
+  Original = unknown,
+> = (PropertyKey extends Keys ? Original : unknown) & {
   [K in keyof Input]: K extends "body"
     ? CheckedBody<
         Input[K],
@@ -949,7 +951,7 @@ export type CheckedRequest<
         Mode,
         Keys
       > &
-        CheckedBodyKeys<Input[K], Supplied, Keys, Mode>
+        CheckedBodyKeys<Input[K], Supplied, Keys, Mode, Original>
     : Input[K];
 };
 

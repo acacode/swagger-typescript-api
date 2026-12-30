@@ -89,8 +89,8 @@ interface Group {
 function optionalChoice({ guard, required }: Method) {
   return (
     !required &&
-    (guard?.name === "CheckedMediaRequest" ||
-      guard?.name === "CheckedRangeRequest")
+    guard !== undefined &&
+    (guard.name !== "CheckedRequest" || guard.inferKeys)
   );
 }
 
@@ -118,13 +118,8 @@ function methodSignature(method: Method) {
     const values = [request, "Submitted", ...guard.args];
 
     if (guard.inferKeys) {
-      parameters.push("Keys extends PropertyKey = never");
-      values.push("Keys");
-
-      if (guard.name !== "CheckedRequest") {
-        parameters.push("Original = unknown");
-        values.push("Original");
-      }
+      parameters.push("Keys extends PropertyKey = never", "Original = unknown");
+      values.push("Keys", "Original");
     }
 
     request = `runtime.${guard.name}<${values.join(", ")}>`;
@@ -147,7 +142,9 @@ function methodSignature(method: Method) {
   }
 
   if (optionalChoice(method)) {
-    return `${generics}(...[input, call]: RequestArguments<${request}>)`;
+    const keys = guard?.name === "CheckedRequest" ? ", Keys" : "";
+
+    return `${generics}(...[input, call]: RequestArguments<${request}${keys}>)`;
   }
 
   if (ranged || method.members.length) {
@@ -175,10 +172,12 @@ async function groupFactory(group: Group) {
 
   // Infer the whole request from the required tuple. Inferring an
   // optional parameter instead can select just the first union member.
+  // For a single media type, check against the optional tuple after inference
+  // so errors on object literals still point to the offending field.
   const args = group.methods.some(optionalChoice)
     ? [
-        `type RequestArguments<Input> =
-          | [input: Input, call?: runtime.CallOptions | undefined]
+        `type RequestArguments<Input, Keys = PropertyKey> =
+          | (PropertyKey extends Keys ? [input: Input, call?: runtime.CallOptions | undefined] : never)
           | [input?: Input | undefined, call?: runtime.CallOptions | undefined];`,
       ]
     : [];
