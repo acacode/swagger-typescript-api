@@ -477,12 +477,7 @@ function choiceConstraints(
 
   for (const branch of branches) {
     const arm = projectedIntersection(branch);
-    const named = !isString(arm) && arm.kind === "ref";
-    const type = named ? lookup(arm.id) : arm;
-
-    if (type === undefined) {
-      return undefined;
-    }
+    const type = projectedTarget(arm, lookup);
 
     if (!isString(type) && type.kind === "untyped") {
       array.push(type.array);
@@ -491,10 +486,7 @@ function choiceConstraints(
       continue;
     }
 
-    const explicit = requiredArm(
-      named ? projectedIntersection(type) : type,
-      lookup
-    );
+    const explicit = requiredArm(type, lookup);
 
     if (isContainer(explicit)) {
       arms[explicit.kind].push(arm);
@@ -505,7 +497,9 @@ function choiceConstraints(
     }
   }
 
-  if (!requirements || !array.length) {
+  const mixedObject = object.length > 0 && scalar.length > 0;
+
+  if (!requirements || (!array.length && !mixedObject)) {
     return implicit
       ? { array: union(array), object: union(object) }
       : undefined;
