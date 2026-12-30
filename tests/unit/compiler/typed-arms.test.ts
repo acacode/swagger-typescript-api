@@ -195,6 +195,12 @@ describe("Disjunctions in typed containers", () => {
         Id: id,
         NumbersOrId: { anyOf: [ref("NonEmpty"), ref("Id")] },
         Named: { allOf: [bounded, ref("NumbersOrId")] },
+        Excluded: {
+          allOf: [
+            { ...bounded, not: { type: "array", maxItems: 2 } },
+            ref("NumbersOrId"),
+          ],
+        },
         Inline: { allOf: [{ anyOf: [numbers, id, ref("Row")] }, bounded] },
         RowOrId: rowOrId,
         Dictionary: { ...rowOrId, additionalProperties: true },
@@ -249,6 +255,10 @@ describe("Disjunctions in typed containers", () => {
         named.push(3);
         inline.push(/*TS2345*/false/*end*/);
         named.push(/*TS2345*/false/*end*/);
+        const longer: api.Excluded = [1, 2, 3];
+        longer.at(0) satisfies number | undefined;
+        longer.unshift(/*TS2345*/false/*end*/);
+        type Pair = Assert<[1, 2] extends api.Excluded ? false : true>;
         type ShortList = Assert<[1] extends api.Named ? false : true>;
         type Plain = Assert<number extends api.Inline ? false : true>;
         type Missing = Assert<{} extends api.Combined ? false : true>;
