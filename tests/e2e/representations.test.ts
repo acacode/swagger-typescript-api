@@ -1127,6 +1127,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         "/rows": send("rows", {
           [json]: { schema: { type: "array", items: box } },
         }),
+        "/batch": send("batch", {
+          [json]: { schema: { anyOf: [box, { type: "array", items: box }] } },
+        }),
         "/mixed": send("mixed", {
           [json]: { schema: { type: "array", items: { oneOf: variants } } },
         }),
@@ -1143,6 +1146,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.range({contentType:"application/json",/*TS2322*/body/*end*/:[first,second]});
         items.range({contentType:"application/json",body:[first,{box:opaque}]});
         items.rows({/*TS2322*/body/*end*/:rows});
+        const hidden = Object.assign([dropped],{value:1});
+        items.batch({/*TS2322*/body/*end*/:hidden});
       }
       const optional = {kind:"optional" as const,value:undefined};
       const required = {kind:"required" as const,value:{toJSON:"metadata"}};
@@ -1150,6 +1155,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       await items.mixed({body:[optional,required]});
       await items.rows({body:valid});
       await items.pairs({body:[entries.first,{box:opaque}]});
+      await items.batch({body:Object.assign([{value:2}],{value:1})});
     `,
       mode
     );
@@ -1166,6 +1172,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       {},
       { box: { value: 1 } },
     ]);
+    await expect(sent[3]?.json()).resolves.toStrictEqual([{ value: 2 }]);
   });
 
   it("checks each untagged JSON item against its own alternative", async () => {
@@ -1911,6 +1918,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
   });
 
   it("checks JSON object fields independently of valid array alternatives", async () => {
+    const closed = { ...closedObject({ value: true }), required: ["value"] };
+
     const sent = await exercise(
       document({
         "/update": send("update", {
@@ -1922,6 +1931,16 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
           }),
         }),
         "/label": send("label", { [json]: objectOrList({ toString: true }) }),
+        "/closed": send("closed", {
+          "application/*": { schema: { anyOf: [closed, list] } },
+        }),
+        "/fields": send("fields", {
+          "application/*": objectOrList({
+            append: text,
+            slice: text,
+            value: true,
+          }),
+        }),
         "/range": send("range", {
           "application/*": objectOrList({ value: true }),
         }),
@@ -1934,23 +1953,35 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       function save<T extends {contentType:"application/json",body:typeof data}>(input:T) {
         return items.range(input);
       }
+      const fields = {append:"a",slice:"b",value:1};
+      function saveFields<T extends {contentType:"application/json",body:typeof fields}>(input:T) {
+        return items.fields(input);
+      }
       type Vendor = "application/vnd.a+json" | "application/vnd.b+json";
       async function send(contentType:Vendor) {
         const rows = Object.assign([1],{value:1});
         const wrong = Object.assign(["x"],{value:1});
-        if(false) items.range({contentType,/*TS2322*/body/*end*/:wrong});
+        if(false) {
+          items.range({contentType,/*TS2322*/body/*end*/:wrong});
+          items.closed({contentType,/*TS2322*/body/*end*/:fields});
+        }
+        await items.closed({contentType,body:{value:2}});
+        await items.fields({contentType,body:fields});
         await items.range({contentType,body:rows});
         await items.range({contentType,body:[2]});
       }
       type Choice<T> = {body:number[]} | {body:{toString:T}};
       declare const missing: Choice<undefined>, valid: Choice<true>;
+      declare const stored: api.LabelInput;
       if(false) {
         items.label(/*TS2345*/missing/*end*/);
         items.label(valid);
+        items.label(stored);
       }
       await forward({body:{append:"a",delete:"b",slice:"c",value:1}});
       await forward({body:[3]});
       await save({contentType:"application/json",body:data});
+      await saveFields({contentType:"application/json",body:fields});
       await send("application/vnd.a+json");
     `,
       mode
@@ -1962,6 +1993,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       '{"append":"a","delete":"b","slice":"c","value":1}',
       "[3]",
       '{"value":1}',
+      '{"append":"a","slice":"b","value":1}',
+      '{"value":2}',
+      '{"append":"a","slice":"b","value":1}',
       "[1]",
       "[2]",
     ]);
