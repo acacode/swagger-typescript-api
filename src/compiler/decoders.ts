@@ -195,10 +195,10 @@ function choicePlan(
 
   if (kind === "anyOf") {
     for (const member of members) {
-      const others = numericLiteralGuards(member, resolve);
+      const guards = numericLiteralGuards(member, resolve);
 
-      if (others) {
-        literals[child(member)] = others.map(child);
+      if (guards) {
+        literals[child(member)] = guards.map(child);
       }
     }
   }

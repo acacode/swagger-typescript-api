@@ -676,8 +676,6 @@ function modelValidator(
   return `/* @__PURE__ */ ${helper}(${validator}, ${JSON.stringify(hint.property)}, ${JSON.stringify(mapping)}, ${fallback})`;
 }
 
-// Prefer a nested literal only when no ordinary numeric sibling matched.
-// The enclosing member has already passed all its own constraints.
 export function numericLiteralGuards(
   member: TypeExpr,
   resolve: (id: string) => TypeExpr | Enumeration
@@ -686,16 +684,16 @@ export function numericLiteralGuards(
 
   interface Choice {
     literal: boolean;
-    others: TypeExpr[];
+    competingBranches: TypeExpr[];
   }
 
-  const none: Choice = { literal: false, others: [] };
+  const none: Choice = { literal: false, competingBranches: [] };
   const seen = new Map<Part, Choice>();
 
   function visit(part: Part): Choice {
     if (isString(part)) {
       return part === "number" || part === "integer" || part === "unknown"
-        ? { literal: false, others: [part] }
+        ? { literal: false, competingBranches: [part] }
         : none;
     }
 
@@ -714,12 +712,12 @@ export function numericLiteralGuards(
     } else if (part.kind === "literal") {
       result = {
         literal: isNumber(part.value) && part.int64 === undefined,
-        others: [],
+        competingBranches: [],
       };
     } else if (part.kind === "enum") {
       result = {
         literal: part.members.some((m) => isNumber(m.value) && !m.int64),
-        others: [],
+        competingBranches: [],
       };
     } else if (
       part.kind === "anyOf" ||
@@ -731,18 +729,26 @@ export function numericLiteralGuards(
       const literal = arms.some((arm) => arm.literal);
 
       if (part.kind === "intersection") {
-        const guard = intersect(arms.map((arm) => union(arm.others)));
-        result = { literal, others: guard === "never" ? [] : [guard] };
+        const guard = intersect(
+          arms.map((arm) => union(arm.competingBranches))
+        );
+
+        result = {
+          literal,
+          competingBranches: guard === "never" ? [] : [guard],
+        };
       } else {
         result = {
           literal,
-          others: [...new Set(arms.flatMap((arm) => arm.others))],
+          competingBranches: [
+            ...new Set(arms.flatMap((arm) => arm.competingBranches)),
+          ],
         };
       }
     } else if (part.kind === "checked" && part.type === "int64") {
       result = none;
     } else {
-      result = { literal: false, others: [part] };
+      result = { literal: false, competingBranches: [part] };
     }
 
     seen.set(part, result);
@@ -750,9 +756,11 @@ export function numericLiteralGuards(
     return result;
   }
 
-  const { literal, others } = visit(member);
+  const { literal, competingBranches } = visit(member);
 
-  return literal && !others.some(isString) ? others : undefined;
+  return literal && !competingBranches.some(isString)
+    ? competingBranches
+    : undefined;
 }
 
 export function emitValidators(
@@ -863,13 +871,13 @@ export function emitValidators(
       binding(id, direction).declaration[direction];
 
     const literals = selected.flatMap((member, index) => {
-      const others = numericLiteralGuards(member, declaration);
+      const guards = numericLiteralGuards(member, declaration);
 
-      if (!others) {
+      if (!guards) {
         return [];
       }
 
-      return [`${index}:[${others.map(reference).join(",")}]`];
+      return [`${index}:[${guards.map(reference).join(",")}]`];
     });
 
     return {
