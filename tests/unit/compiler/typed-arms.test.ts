@@ -274,8 +274,8 @@ describe("Disjunctions in typed containers", () => {
     "respects conditional array bounds without widening item methods (%s)",
     async (mode) => {
       const id = { type: "integer", format: "int64" };
-      const type = ["array", "integer"];
-      const numbers = { anyOf: [list, id] };
+      const type = ["array", "object", "integer"];
+      const choice = { anyOf: [list, id] };
       const length = { minItems: 2 };
       const positive = { minimum: 1 };
 
@@ -287,16 +287,17 @@ describe("Disjunctions in typed containers", () => {
       };
 
       const source = schemaDocument("3.1.2", {
-        Choice: numbers,
+        Choice: choice,
+        Limit: length,
         Before: { allOf: [guarded, ref("Choice")] },
         After: {
           allOf: [
-            numbers,
-            { type, if: id, ...select("then", positive), else: length },
+            choice,
+            { type, if: id, ...select("then", positive), else: ref("Limit") },
           ],
         },
         Optional: {
-          ...numbers,
+          ...choice,
           ...guarded,
           if: { minItems: 1 },
         },
@@ -311,7 +312,7 @@ describe("Disjunctions in typed containers", () => {
         after.push("c");
         before.push(/*TS2345*/false/*end*/);
         after.unshift(/*TS2345*/false/*end*/);
-        type Short = Assert<["a"] extends api.Before | api.After ? false : true>;
+        type Short = Assert<["a"] extends api.Before | api.After | api.Optional ? false : true>;
         const empty: api.Optional = [];
         empty.push(/*TS2345*/false/*end*/);
       `
