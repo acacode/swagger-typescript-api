@@ -1014,6 +1014,10 @@ type RangeJsonBody<
 
 // Resolve a media alternative before using it to contextually type an
 // inline toJSON method. Its return type can decide whether the body is valid.
+type JsonSelection<Input, Checked> = Checked extends { body: infer Body }
+  ? Input & { body: Body }
+  : Checked;
+
 type SelectedRequest<
   Input,
   Supplied,
@@ -1028,13 +1032,12 @@ type SelectedRequest<
     : never,
 > =
   MediaEssence<Name> extends JsonMedia
-    ? (
-        Rule extends "range"
-          ? RangeJsonBody<Input, Supplied, Mode, Keys, Original>
-          : FieldAt<CheckedRequest<Input, Supplied, Mode, Keys>, "body">
-      ) extends infer Body
-      ? Input & { body: Body }
-      : never
+    ? Rule extends "range"
+      ? JsonSelection<
+          Input,
+          { body: RangeJsonBody<Input, Supplied, Mode, Keys, Original> }
+        >
+      : JsonSelection<Input, CheckedRequest<Input, Supplied, Mode, Keys>>
     : MediaEssence<Name> extends "application/x-www-form-urlencoded"
       ? Rule extends "range"
         ? CheckedRequest<Input, Supplied, "range">
