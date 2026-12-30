@@ -495,7 +495,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
           calls.push(`
             interface Own${id} { ${field}: ${property === true ? "unknown" : "string"} }
             declare const own${id}: Own${id};
+            declare const stored${id}: {body: Own${id}} | {body: Own${id} & Other};
             items.${name}({body:own${id}});
+            items.${name}(/*TS2345*/stored${id}/*end*/);
             items.${name}({/*TS2322*/body/*end*/:other});
             items.${name}({${required ? "/*TS2322*/body/*end*/" : "body"}:{}});
           `);
@@ -610,6 +612,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       const explicit = { id: 1, extra: undefined };
       declare const omitted: { id: number, extra?: never };
       declare const mixed: Label | typeof both;
+      declare const valid: {body: Label} | {body: string} | {body: number[]} | {body: null};
+      declare const stored: {body: Label} | {body: typeof both};
       declare const possible: typeof own | Other;
       declare const strict: api.StrictInput, pick: api.PickInput;
       items.save({/*TS2322*/body/*end*/:other});
@@ -617,6 +621,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.save({/*TS2322*/body/*end*/:maybe});
       items.save({/*TS2322*/body/*end*/:maybeOther});
       items.save({/*TS2322*/body/*end*/:either});
+      items.save(/*TS2345*/stored/*end*/);
       items.save({/*TS2322*/body/*end*/:true});
       items.id({/*TS2375*/body/*end*/:explicit});
       items.strict({/*TS2322*/body/*end*/:both});
@@ -633,6 +638,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.choose({body:choice});
       items.choose({body:{}});
       items.save(input);
+      items.save(valid);
       items.id({body:omitted});
       items.strict({body:label});
       items.strict(strict);
