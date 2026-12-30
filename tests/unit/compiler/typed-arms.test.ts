@@ -63,6 +63,23 @@ describe("Disjunctions in typed containers", () => {
           ],
         },
         Composed: { ...closed, oneOf: [code, ref("Hidden")] },
+        Name: { required: ["name"] },
+        Nested: {
+          ...closed,
+          oneOf: [{ allOf: [code, ref("Name")] }, secret],
+        },
+        Separate: { ...closed, anyOf: [{ allOf: options }, secret] },
+        Coexisting: {
+          ...closed,
+          oneOf: [
+            { allOf: [ref("Name"), { properties: { code: text } }] },
+            secret,
+          ],
+        },
+        ObjectOnly: {
+          ...closed,
+          anyOf: [typed(code), { ...mixed, ...secret }],
+        },
         Constrained: { ...fields, anyOf: [typed(code), ref("Hidden")] },
         WithText: {
           ...fields,
@@ -142,6 +159,9 @@ describe("Disjunctions in typed containers", () => {
         const other: api.Pattern = { secret: "ok" };
         interface Both extends Body { name: string }
         declare const both: Both;
+        const nested: api.Nested & api.Separate & api.Coexisting = both;
+        type WrongKind = Assert<Equal<Extract<[] | "a" | 1 | false, api.Nested | api.Coexisting | api.ObjectOnly>, never>>;
+        type MissingName = Assert<Body extends api.Nested | api.Separate | api.Coexisting ? false : true>;
         const either: api.Both = both;
         type Overlap = Assert<Both extends api.Exclusive ? false : true>;
         type Empty = Assert<Equal<api.Impossible, never>>;
