@@ -753,6 +753,61 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("shares int64 only when the positive array alternative matches", async () => {
+    const positive = listOf({ ...exact, minimum: 0 });
+    const negative = listOf({ ...integer, maximum: -1 });
+    const words = listOf({ type: "string" });
+
+    const { save } = await client(
+      {
+        type: "array",
+        minItems: 2,
+        allOf: [
+          { anyOf: [positive, negative, words] },
+          { anyOf: [listOf(integer), words] },
+        ],
+      },
+      `
+      const ids: api.SaveInput["body"] = [9007199254740993n, 1n];
+      const counts: api.SaveInput["body"] = [-2, -1];
+      const words: api.SaveInput["body"] = ["a", "b"];
+    `
+    );
+
+    const ids = [9_007_199_254_740_993n, 1n];
+    await expect(save(ids)).resolves.toStrictEqual({
+      sent: "[9007199254740993,1]",
+      data: ids,
+    });
+    await expect(save([-2, -1])).resolves.toStrictEqual({
+      sent: "[-2,-1]",
+      data: [-2, -1],
+    });
+    await expect(save(["a", "b"])).resolves.toStrictEqual({
+      sent: '["a","b"]',
+      data: ["a", "b"],
+    });
+  });
+
+  it("shares int64 across wide groups of numeric arrays", async () => {
+    const allOf = [exact, integer].map((items) => ({
+      anyOf: Array.from({ length: 128 }, (_, minimum) =>
+        listOf({ ...items, minimum })
+      ),
+    }));
+
+    const { save } = await client(
+      { type: "array", minItems: 2, allOf },
+      'const ids: api.SaveInput["body"] = [9007199254740993n, 128n];'
+    );
+
+    const ids = [9_007_199_254_740_993n, 128n];
+    await expect(save(ids)).resolves.toStrictEqual({
+      sent: "[9007199254740993,128]",
+      data: ids,
+    });
+  });
+
   it("keeps correlated fields in one compatible alternative", async () => {
     const first = record({ a: exact, b: integer });
     const second = record({ a: integer, b: exact });
