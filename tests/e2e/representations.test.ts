@@ -992,6 +992,32 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("preserves extra keys when only an ordinary JSON field is required", async () => {
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema: { required: ["a"] } } }),
+      }),
+      `
+      const dropped = {toString:1,a:undefined};
+      if(false) {
+        items.save({/*TS2322*/body/*end*/:dropped});
+      }
+      await items.save({body:{toString:1,a:"x"}});
+      await items.save({body:{toString:1,a:"x",extra:undefined}});
+      await items.save({body:"x"});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.json()))
+    ).resolves.toStrictEqual([
+      { toString: 1, a: "x" },
+      { toString: 1, a: "x" },
+      "x",
+    ]);
+  });
+
   it("infers inline toJSON methods when selecting a closed body by content type", async () => {
     const schema = {
       ...closedObject({ constructor: true }),
