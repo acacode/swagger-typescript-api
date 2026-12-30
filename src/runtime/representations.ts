@@ -1099,18 +1099,34 @@ type JsonValues<
   ? Supplied | JsonChild<Original, "body">
   : Supplied;
 
+// A transport or array has at least one member from each group.
+// A generic object can share a name like append and still be valid JSON.
+type JsonObjectBody = NonCallableObject &
+  (
+    | { append?: never; arrayBuffer?: never; [Symbol.iterator]?: never }
+    | { delete?: never; stream?: never; reduce?: never }
+  );
+
+// Adding required fields to a transport, function or array doesn't make
+// it a JSON object. Check the original union before inference can narrow it.
+type JsonObjectCheck<T, S> = [RequiredJsonKeys<T>] extends [never]
+  ? unknown
+  : | JsonObjectBody
+    | Extract<T, NonObject | null | undefined>
+    | ([Extract<S, Transport | Callable | readonly unknown[]>] extends [never]
+        ? unknown
+        : never);
+
 // A generic bound can already guarantee every required value while the
-// submitted keys are still unresolved. Keep native transports out of JSON.
+// submitted keys are still unresolved.
 type BoundedJson<T, Mode> = Mode extends "json"
   ? [RequiredJsonKeys<T>] extends [never]
     ? never
     : T extends NonObject | Transport
       ? never
       : T &
-          NonCallableObject & {
-            append?: never;
-            arrayBuffer?: never;
-          } & PresentJsonFields<T, never, RequiredJsonKeys<T> & keyof T, string>
+          JsonObjectBody &
+          PresentJsonFields<T, never, RequiredJsonKeys<T> & keyof T, string>
   : never;
 
 type JsonBody<
@@ -1126,10 +1142,10 @@ type JsonBody<
     Keys,
     JsonValues<T, Supplied, Original>
   >,
-> = [RequiredJsonMethods<T>] extends [never]
-  ? Model
-  : | MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>
-    | BoundedJson<T, Mode>;
+> = JsonObjectCheck<T, Supplied | JsonChild<Original, "body">> &
+  ([RequiredJsonMethods<T>] extends [never]
+    ? Model
+    : MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>);
 
 type JsonChecks<Model, Mode> = Mode extends "json"
   ? RequiredJsonMethods<Model> | RequiredUnknown<Model>
@@ -1147,13 +1163,14 @@ type CheckedBody<
   ? Model
   : unknown extends Supplied
     ? Supplied & Model
-    : [Native] extends [never]
-      ? JsonBody<Model, Supplied, Mode, Keys, Original>
-      : [Extract<Supplied, Invalid & Model>] extends [never]
-        ? Mode extends JsonMode
+    : | BoundedJson<Model, Mode>
+      | ([Native] extends [never]
           ? JsonBody<Model, Supplied, Mode, Keys, Original>
-          : Model
-        : never;
+          : [Extract<Supplied, Invalid & Model>] extends [never]
+            ? Mode extends JsonMode
+              ? JsonBody<Model, Supplied, Mode, Keys, Original>
+              : Model
+            : never);
 
 // An index signature on a constituent of a closed model does not allow
 // extra literal keys that disappeared from the inferred body.
@@ -1300,7 +1317,16 @@ type SelectedRequest<
           : JsonSelection<Input, CheckedRequest<Input, Json, Mode, Keys>>)
       | ([Bounded] extends [never]
           ? never
-          : JsonSelection<Input, { body: Bounded }>)
+          : JsonSelection<
+              Input,
+              {
+                body:
+                  | Bounded
+                  | (Rule extends "range"
+                      ? Blob & FieldAt<Input, "body">
+                      : never);
+              }
+            >)
     : MediaEssence<Name> extends "application/x-www-form-urlencoded"
       ? Rule extends "range"
         ? CheckedRequest<Input, Supplied, "range">
