@@ -816,12 +816,14 @@ type AllowedNames<T, Mode> = Mode extends string[]
   ? Mode[number] & FieldNames<T>
   : FieldNames<DeclaredMembers<T>>;
 
+type NonCallableObject = object & { [Symbol.hasInstance]?: never };
+
 // An own method can match an inherited signature but still emit a JSON
 // field. Its serialized value must match the declaration or be omitted.
 type JsonMethod<K extends keyof Prototype, Value = never> = Prototype[K] & {
   toJSON?:
     | ((key: string) => Value | OmittedJsonField)
-    | (object & { [Symbol.hasInstance]?: never })
+    | NonCallableObject
     | TextScalar
     | symbol
     | null
@@ -846,18 +848,59 @@ type JsonKeys<Keys, Original> = typeof Symbol.hasInstance extends Keys
     : never
   : Keys;
 
+// A required unknown property accepts values JSON.stringify silently drops.
+type RequiredUnknownKeys<T> = {
+  [K in keyof T]-?: unknown extends T[K]
+    ? Partial<Pick<T, K>> extends Pick<T, K>
+      ? never
+      : Exclude<K, keyof Prototype>
+    : never;
+}[keyof T];
+
+type RequiredUnknown<T> = T extends NonObject
+  ? never
+  : T extends object
+    ? unknown extends T[keyof T]
+      ? RequiredUnknownKeys<DeclaredMembers<T>>
+      : never
+    : never;
+
+// A generic field may already guarantee a serialisable value, even if
+// TypeScript cannot resolve its omitted keys until the caller supplies it.
+type PresentJsonValue =
+  | TextScalar
+  | null
+  | (NonCallableObject & { toJSON?: never })
+  | { toJSON(key: string): TextScalar | null | NonCallableObject };
+
+// Resolve omitted keys before the mapped type can contextually type toJSON.
+type PresentJsonFields<T, Keys extends keyof T, Omitted> = {
+  [K in Keys]: `${K & (string | number)}` extends Omitted
+    ? PresentJsonValue
+    : T[K];
+};
+
+type OmittedJsonKeys<T> = Exclude<FieldNames<T>, FieldNames<JsonFields<T>>>;
+
+type CheckedJsonFields<T, S, K extends PropertyKey = RequiredUnknown<T>> = [
+  K,
+] extends [never]
+  ? unknown
+  : PresentJsonFields<T, K & keyof T, OmittedJsonKeys<DeclaredMembers<S>>>;
+
 type JsonAlternatives<T, Supplied, Mode, Keys> = T extends NonObject
   ? T
   : T extends object
     ? Mode extends ClosedJson
       ? T &
+          CheckedJsonFields<T, Supplied> &
           object &
           JsonMethods<T> &
           ForbiddenFields<
             | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
             | Exclude<typeof Symbol.hasInstance, Keys>
           >
-      : T
+      : T & CheckedJsonFields<T, Supplied>
     : T;
 
 type RequiredJsonMethods<T> = T extends NonObject
@@ -899,7 +942,7 @@ type JsonBody<
   : MatchedBodies<Model, UnmatchedObjects<Supplied, Model>>;
 
 type JsonChecks<Model, Mode> = Mode extends "json"
-  ? RequiredJsonMethods<Model>
+  ? RequiredJsonMethods<Model> | RequiredUnknown<Model>
   : Extract<Mode, ClosedJson>;
 
 type CheckedBody<
