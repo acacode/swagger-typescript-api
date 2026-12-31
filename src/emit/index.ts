@@ -10,7 +10,7 @@ import type { ApiModel, Operation, Options, Report } from "../ir.ts";
 import * as compilerApi from "../typescript.ts";
 import { groupOperations } from "./names.ts";
 import { compileOperation, withReachableResponseMedia } from "./operations.ts";
-import type { MemberField, RequestGuard } from "./operations.ts";
+import type { JsonField, MemberField, RequestGuard } from "./operations.ts";
 import { modelViews, operationContract } from "./plugin-views.ts";
 import { contractTypes, loadRuntime } from "./resource.ts";
 
@@ -75,6 +75,7 @@ interface Method {
   jsonArray: boolean;
   guard: RequestGuard | undefined;
   members: MemberField[];
+  jsonFields: JsonField[];
   inferred: string[];
   comment: string;
   descriptor: Metadata;
@@ -100,11 +101,10 @@ function optionalInput(method: Method) {
     return false;
   }
 
+  const fields = method.members.length + method.jsonFields.length;
+
   return (
-    method.ranged ||
-    method.members.length > 0 ||
-    method.jsonArray ||
-    optionalChoice(method)
+    method.ranged || fields > 0 || method.jsonArray || optionalChoice(method)
   );
 }
 
@@ -193,6 +193,17 @@ function methodSignature(method: Method) {
     request = `runtime.CheckedMembers<${request}, Members, ${fields}${guard ? ", Submitted" : ""}>`;
   }
 
+  if (method.jsonFields.length) {
+    parameters.push("const Values = unknown");
+
+    const fields = method.jsonFields
+      .map((key) => JSON.stringify(key))
+      .join(" | ");
+
+    const values = `runtime.CheckedJsonValues<${model}, Values, ${fields}>`;
+    request = request === model ? values : `${request} & ${values}`;
+  }
+
   if (arraySource(method) === "ArrayInput") {
     parameters.push("ArrayInput = unknown");
     request = `runtime.ArrayRequest<${request}, ArrayInput>`;
@@ -215,6 +226,7 @@ function methodContracts(method: Method) {
     ...(source ? ["CheckedArrayArguments"] : []),
     ...(source === "ArrayInput" ? ["ArrayRequest"] : []),
     ...(members.length ? ["CheckedMembers"] : []),
+    ...(method.jsonFields.length ? ["CheckedJsonValues"] : []),
     ...(guard ? [guard.name] : []),
     ...(guard?.fields && guard.fields.size > 0 ? ["SubmittedField"] : []),
   ];

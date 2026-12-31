@@ -504,8 +504,10 @@ function requestChoices(
   const checkedForms = new Set(
     media
       ?.filter(
-        ({ type, validator }) =>
-          validator !== undefined && acceptsMedia(type, multipartType)
+        ({ type, validator, rawRange }) =>
+          validator !== undefined &&
+          !rawRange &&
+          acceptsMedia(type, multipartType)
       )
       .map((item) => item.type)
   );
@@ -595,6 +597,116 @@ function expandsMembers(encoding: FormEncodings[string] | undefined) {
   return "item" in encoding
     ? encoding.item === "json"
     : styleEncoding(encoding.style, encoding.itemStyles) === "style";
+}
+
+export type JsonField = [group: string] | [group: string, key: string];
+
+function jsonFields(
+  op: Operation,
+  schemas: EmittedSchemas,
+  inputs: Map<NodeRef, TypeExpr>
+): JsonField[] {
+  const { checkedJsonValues } = schemas;
+  const fields: JsonField[] = [];
+
+  function checked(node?: NodeRef) {
+    const expr = node && inputs.get(node);
+
+    return expr !== undefined && checkedJsonValues.has(expr);
+  }
+
+  function formKeys(node: NodeRef | undefined) {
+    const root = node && inputs.get(node);
+    const keys = new Set<string>();
+    const pending = new Set<TypeExpr>([root ?? "never"]);
+
+    for (const expr of pending) {
+      const type = typeProjection(expr);
+
+      if (isString(type)) {
+        continue;
+      }
+
+      if (type.kind === "object") {
+        for (const field of type.fields.filter((item) =>
+          checkedJsonValues.has(item.type)
+        )) {
+          keys.add(field.name);
+        }
+      } else if (type.kind === "ref") {
+        pending.add(schemas.inputType(type.id) ?? "never");
+      } else if ("members" in type) {
+        for (const member of type.members) {
+          pending.add(member);
+        }
+      } else if (type.kind === "untyped") {
+        pending.add(type.object);
+      }
+    }
+
+    return keys;
+  }
+
+  function encodedFields(
+    group: string,
+    node: NodeRef | undefined,
+    encodings: FormEncodings
+  ) {
+    const keys = formKeys(node);
+
+    for (const [key, codec] of Object.entries(encodings)) {
+      const encoding = !isString(codec) && "item" in codec ? codec.item : codec;
+
+      if (encoding === "json" && keys.has(key)) {
+        fields.push([group, key]);
+      }
+    }
+  }
+
+  for (const parameter of op.parameters) {
+    if (!checked(parameter.schema)) {
+      continue;
+    }
+
+    if (parameter.in === "querystring" && !isString(parameter.content)) {
+      encodedFields("query", parameter.schema, parameter.content.urlEncoded);
+    } else if (parameterEncoding(parameter) === "json") {
+      fields.push(
+        parameter.in === "querystring"
+          ? ["query"]
+          : [parameterGroups[parameter.in], parameter.name]
+      );
+    }
+  }
+
+  function bodyFields(entry: InputMedia) {
+    const form = schemas.forms.multipartDescriptors.get(entry);
+
+    if (form?.fields) {
+      const keys = formKeys(entry.schema);
+
+      for (const [key, part] of Object.entries(form.fields)) {
+        if (
+          keys.has(key) &&
+          ["json", "choice", "multipart"].includes(part.kind)
+        ) {
+          fields.push(["body", key]);
+        }
+      }
+    } else if (entry.urlEncoded) {
+      encodedFields("body", entry.schema, entry.urlEncoded);
+    } else if (form || entry.kind === "yaml" || entry.kind === "sequence") {
+      fields.push(["body"]);
+    }
+  }
+
+  for (const entry of op.body?.content ?? []) {
+    if (checked(entry.schema) || checked(entry.itemSchema)) {
+      bodyFields(entry);
+    }
+  }
+
+  return fields;
 }
 
 function memberFields(
@@ -742,7 +854,7 @@ function requestType(
 
       if (
         !compiler.client ||
-        media.kind !== "value" ||
+        (media.kind !== "value" && media.kind !== "binary") ||
         mediaSpecificity(type) === 2
       ) {
         return { type, build };
@@ -1344,6 +1456,7 @@ export function compileOperation(
         members: compiler.client
           ? memberFields(op, schemas, inputs, ranged)
           : [],
+        jsonFields: compiler.client ? jsonFields(op, schemas, inputs) : [],
         guard:
           (checked || checkPresence) && descriptor.body
             ? requestGuard(

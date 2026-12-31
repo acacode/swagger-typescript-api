@@ -656,7 +656,7 @@ type MediaBase<S extends string> = S extends `${infer Base};${string}`
   ? TrimMediaEnd<Base>
   : S;
 
-type MediaEssence<S extends string> = Lowercase<MediaBase<S>>;
+type MediaEssence<S extends string> = globalThis.Lowercase<MediaBase<S>>;
 
 type TokenCharacters<S extends string, Seen = never> = S extends ""
   ? Seen
@@ -733,7 +733,11 @@ type AddParameter<Seen, Name extends string, Parts> = Name extends keyof Seen
   : Parts extends [infer Value extends string, infer Tail extends string]
     ? MediaAttributes<
         Tail,
-        Seen & Record<Name, Name extends "charset" ? Lowercase<Value> : Value>
+        Seen &
+          Record<
+            Name,
+            Name extends "charset" ? globalThis.Lowercase<Value> : Value
+          >
       >
     : never;
 
@@ -743,7 +747,7 @@ type MediaAttributes<
 > = S extends `${string};${infer Params}`
   ? TrimMediaStart<Params> extends `${infer Key}=${infer Input}`
     ? ParameterToken<Key> extends true
-      ? AddParameter<Seen, Lowercase<Key>, ParameterParts<Input>>
+      ? AddParameter<Seen, globalThis.Lowercase<Key>, ParameterParts<Input>>
       : never
     : never
   : Seen;
@@ -1025,6 +1029,29 @@ type NestedJson<T, S, All = T> = [S] extends [never]
             ? unknown
             : NonArrayObject)
       : T;
+
+type SerialisedValue<T, S> = T & (NestedJson<T, S> | PresentJsonModel<T>);
+
+type SerialisedFields<T, S, Keys> = [Keys] extends [never]
+  ? T
+  : {
+      [K in keyof T]: K extends Keys
+        ? SerialisedValue<T[K], JsonChild<S, K>>
+        : T[K];
+    };
+
+/** @public */
+export type CheckedJsonValues<Input, Source, Fields> = unknown extends Source
+  ? Source & Input
+  : {
+      [K in keyof Input]: [K] extends Fields
+        ? SerialisedValue<Input[K], JsonChild<Source, K>>
+        : SerialisedFields<
+            Input[K],
+            JsonChild<Source, K>,
+            Fields extends [K, infer Key] ? Key : never
+          >;
+    };
 
 type OmittedJsonKey<K, Value> = Value extends OmittedJsonField
   ? `${K & (string | number)}`
@@ -1609,7 +1636,7 @@ type RangeBody<Mime extends string, Body, Binary> = Mime extends JsonMedia
     : Mime extends "multipart/form-data"
       ? unknown extends Body
         ? Blob
-        : never
+        : Extract<Body, Blob>
       : TextValue<BinaryMime<Mime> extends true ? Binary : Body, Blob>;
 
 type MatchedContent<

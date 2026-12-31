@@ -25,6 +25,7 @@ export const contractTypes = [
   "TextValue",
   "CheckedRequest",
   "CheckedJsonRequest",
+  "CheckedJsonValues",
   "ArrayRequest",
   "CheckedArrayArguments",
   "CheckedMediaRequest",
