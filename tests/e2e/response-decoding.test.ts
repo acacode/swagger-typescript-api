@@ -275,6 +275,14 @@ const source = doc({
             },
             "application/json"
           ),
+          243: response(
+            { ...list, oneOf: [{ items: wide }, { maxItems: 1 }] },
+            "application/json"
+          ),
+          244: response(
+            { type: "array", items: { anyOf: [wide, count] } },
+            "application/json"
+          ),
         },
       },
     },
@@ -783,6 +791,33 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
         data: { kind: Number(token), id: 3 },
       });
     }
+  });
+
+  it("skips an out-of-range int64 branch in oneOf", async () => {
+    const { read } = await consumer(mode);
+    const overflow = 2n ** 63n;
+
+    await expect(read(202, String(overflow))).resolves.toMatchObject(
+      mode === "default"
+        ? { kind: "decoded", data: overflow }
+        : { kind: "invalid" }
+    );
+    await expect(read(243, `[${overflow}]`)).resolves.toMatchObject({
+      kind: "decoded",
+      data: [2 ** 63],
+    });
+  });
+
+  it("checks both signed int64 limits before selecting an anyOf item", async () => {
+    const { read } = await consumer(mode);
+    const max = 9_223_372_036_854_775_807n;
+    const min = -9_223_372_036_854_775_808n;
+    const wire = `[${max},${max + 1n},${min},${min - 2048n}]`;
+
+    await expect(read(244, wire)).resolves.toMatchObject({
+      kind: "decoded",
+      data: [max, 2 ** 63, min, -(2 ** 63) - 2048],
+    });
   });
 
   it("checks array bounds before converting the items", async () => {
