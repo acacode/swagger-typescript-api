@@ -1481,13 +1481,11 @@ function acceptsMethod(expr: TypeExpr, lookup?: Lookup): boolean {
   return type.kind !== "array" && type.kind !== "literal";
 }
 
-function declaredObject(
+function requireDeclaredKeys(
+  object: ts.TypeNode,
   expr: ObjectExpr,
-  emit: (expr: TypeExpr) => ts.TypeNode,
-  { closedObject, lookup }: Projection
+  lookup: Lookup
 ) {
-  const object = objectType(expr, emit, closedObject);
-
   const keys = expr.fields
     .filter(
       ({ required, name, type }) =>
@@ -1696,7 +1694,11 @@ function expressionType(
     }
 
     case "object": {
-      return declaredObject(expr, emit, context);
+      return requireDeclaredKeys(
+        objectType(expr, emit, context.closedObject),
+        expr,
+        lookup
+      );
     }
 
     default: {
