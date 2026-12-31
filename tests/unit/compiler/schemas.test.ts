@@ -1603,6 +1603,85 @@ components:
     expect(issues).toStrictEqual([]);
   });
 
+  it.each([...fetchModes, "standalone"] as const)(
+    "requires declared prototype fields without narrowing their values (%s)",
+    async (mode) => {
+      const source = schemaDocument("3.1.2", {
+        DeclaredKeys: { type: "string" },
+        NoInfer: { type: "number" },
+        Anything: true,
+        Label: { type: "string" },
+        Alias: ref("Label"),
+        Named: {
+          type: "object",
+          properties: {
+            toString: ref("Alias"),
+            constructor: {
+              type: "object",
+              properties: { name: { type: "integer" } },
+              required: ["name"],
+            },
+          },
+          required: ["toString", "constructor"],
+        },
+        Typed: {
+          type: "object",
+          properties: {
+            constructor: { type: "array", items: true },
+            toString: { enum: ["a", "b"] },
+            valueOf: { type: "object", additionalProperties: true },
+          },
+          required: ["constructor", "toString", "valueOf"],
+        },
+        Entry: {
+          type: "object",
+          properties: { constructor: true, valueOf: ref("Anything") },
+          required: ["constructor", "valueOf"],
+        },
+        Tree: {
+          type: "object",
+          properties: {
+            toString: { anyOf: [ref("Anything"), { type: "string" }] },
+            child: ref("Tree"),
+          },
+          required: ["toString"],
+        },
+        Localised: {
+          type: "object",
+          properties: { toLocaleString: true },
+          required: ["toLocaleString"],
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        interface Entry { constructor: unknown; valueOf: unknown }
+        interface Extended extends api.Typed { id: number }
+        interface Labelled extends api.Named { id: number }
+        declare const own: Entry, input: unknown;
+        const entry: api.Entry = own;
+        entry.constructor = input;
+        entry.valueOf = input;
+        const copy: api.Entry = { ...entry };
+        type Value = Assert<Equal<api.Entry["valueOf"], unknown>>;
+        const /*TS2322*/empty/*end*/: api.Entry = {};
+        const /*TS2322*/missingConstructor/*end*/: api.Entry = { valueOf: 1 };
+        const /*TS2322*/missingValue/*end*/: api.Entry = { constructor: 1 };
+        declare const tree: api.Tree;
+        const nested: api.Tree = { toString: input, child: tree };
+        const /*TS2322*/missingMethod/*end*/: api.Tree = {};
+        const /*TS2322*/array/*end*/: api.Tree = [1];
+        const /*TS2322*/tuple/*end*/: api.Localised = [1] as const;
+        declare const iterable: Iterable<number> & { toLocaleString: string };
+        const localised: api.Localised = iterable;
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("prevents arrays from bypassing item constraints through an object alternative", async () => {
     const integer = { type: "integer" };
     const sized = { properties: { length: integer }, required: ["length"] };

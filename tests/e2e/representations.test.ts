@@ -508,6 +508,9 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
             declare const own${id}: Own${id};
             declare const stored${id}: {body: Own${id}} | {body: Own${id} & Other};
             declare const valid${id}: {body: number[]} | {body: Own${id}};
+            const input${id}: api.SaveField${id}Input = valid${id};
+            const unrelated${id}: api.SaveField${id}Input = {/*TS2322*/body/*end*/:other};
+            const empty${id}: api.SaveField${id}Input = {${required ? "/*TS2322*/body/*end*/" : "body"}:{}};
             items.${name}({body:own${id}});
             items.${name}(valid${id});
             items.${name}(/*TS2345*/stored${id}/*end*/);
@@ -751,6 +754,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
 
     const source = document({
       "/tag": send("tag", { [json]: { schema: tagged } }),
+      "/edit": send("edit", { [json]: { schema: tagged } }, false),
       "/save": send("save", { [json]: { schema: sameId } }),
       "/id": send("id", { [json]: { schema: id } }),
       "/mixed": send("mixed", { [json]: { schema: { anyOf: [id, list] } } }),
@@ -770,6 +774,10 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       declare const mixed: typeof iterable | number[];
       function forward<T extends api.TagInput>(value:T) { return items.tag(value) }
       if(false) {
+        type EditBody = NonNullable<Parameters<typeof items.edit>[0]>["body"];
+        const body: EditBody = choice;
+        const tagged: api.TagInput = {body:choice};
+        const incomplete: api.TagInput = {/*TS2322*/body/*end*/:missing};
         const handler: (value:api.TagInput)=>unknown = items.tag;
         items.tag(input);
         items.tag({body:choice});
@@ -1135,6 +1143,12 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         }),
         "/choice": send("choice", { [json]: { schema: choice } }),
         "/packet": send("packet", { "application/*": { schema: packet } }),
+        "/content": send("content", { "application/*": { schema: choice } }),
+        "/matrix": send("matrix", {
+          "application/*": {
+            schema: { type: "array", items: { type: "array", items: box } },
+          },
+        }),
         "/nested": send("nested", {
           [json]: {
             schema: {
@@ -1156,6 +1170,14 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       function packet<T extends {box:typeof good}>(body:T) {
         return items.packet({contentType:"application/json",body});
       }
+      const form = Object.assign(new FormData(),{box:good});
+      const params = Object.assign(new URLSearchParams(),{box:good});
+      function sendForm<T extends typeof form>(body:T) {
+        return items.content({contentType:"application/json",/*TS2322*/body/*end*/});
+      }
+      function sendParams<T extends typeof params>(body:T) {
+        return items.content({contentType:"application/json",/*TS2322*/body/*end*/});
+      }
       const entries = {first:{},second:{box:dropped}};
       const opaque: {value:unknown} = {value:1};
       const rows: [typeof opaque,typeof dropped] = [opaque,dropped];
@@ -1173,7 +1195,6 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.choice({/*TS2322*/body/*end*/:invalid});
         items.choice({/*TS2322*/body/*end*/:Object.assign([dropped],{box:dropped})});
         items.nested({body:{/*TS2322*/data/*end*/:invalid}});
-        const form = Object.assign(new FormData(),{box:good});
         items.packet({contentType:"application/json",/*TS2322*/body/*end*/:form});
       }
       const optional = {kind:"optional" as const,value:undefined};
@@ -1186,6 +1207,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       await items.choice({body:attached});
       await items.nested({body:{data:attached}});
       await packet(Object.assign(new Set<number>(),{box:good}));
+      await items.matrix({contentType:"application/json",body:[[{value:1}]]});
     `,
       mode
     );
@@ -1209,6 +1231,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       '[{"value":1}]',
       '{"data":[{"value":1}]}',
       '{"box":{"value":1}}',
+      '[[{"value":1}]]',
     ]);
   });
 
@@ -2072,6 +2095,340 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       "[1]",
       '{"toString":2}',
     ]);
+  });
+
+  it("checks a forwarded prototype field against the declared JSON keys", async () => {
+    const fields = {
+      constructor: true,
+      hasOwnProperty: true,
+      isPrototypeOf: true,
+      propertyIsEnumerable: true,
+      toLocaleString: true,
+      toString: true,
+      valueOf: true,
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          Closed: {
+            ...closedObject({ toString: true }),
+            required: ["toString"],
+          },
+          Entry: {
+            type: "object",
+            properties: { constructor: record },
+            required: ["constructor"],
+          },
+          Tree: {
+            type: "object",
+            properties: { toString: true, child: ref("Tree") },
+            required: ["toString"],
+          },
+          Fields: {
+            type: "object",
+            properties: fields,
+            required: Object.keys(fields),
+          },
+        },
+      },
+      paths: {
+        "/save": send("save", { [json]: { schema: ref("Closed") } }),
+        "/entry": send("entry", { [json]: { schema: ref("Entry") } }),
+        "/tree": send("tree", { [json]: { schema: ref("Tree") } }),
+        "/nest": send("nest", {
+          [json]: {
+            schema: {
+              type: "object",
+              properties: { fields: ref("Fields") },
+              required: ["fields"],
+            },
+          },
+        }),
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items:api.Client["items"], entry:Readonly<api.Entry>;
+      function save<T extends api.SaveInput>(input:T) { return items.save(input) }
+      function tree<T extends api.TreeInput>(input:T) { return items.tree(input) }
+      function extra<T extends {toString:number,extra:string}>(body:T) {
+        return items.save({/*TS2322*/body/*end*/});
+      }
+      function omitted<T extends {toString:string|undefined}>(body:T) {
+        return items.save({/*TS2322*/body/*end*/});
+      }
+      items.entry({body:entry});
+      items.entry({body:{...entry}});
+      declare const child: {toString:string|(()=>string)};
+      items.tree({body:{toString:1,/*TS2322*/child/*end*/}});
+      const fields = {
+        constructor:1,hasOwnProperty:2,isPrototypeOf:3,propertyIsEnumerable:4,
+        toLocaleString:5,toString:6,valueOf:7
+      };
+      items.nest({body:{fields}});
+      const { valueOf, ...missing } = fields;
+      const /*TS2322*/bad/*end*/: api.Fields = missing;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks array elements when a forwarded body shadows toString", async () => {
+    const choice = objectOrList({ toString: true });
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: choice }),
+        "/pick": send("pick", { [json]: choice, [plain]: { schema: text } }),
+      }),
+      `
+      const fields: {toString: unknown} = {toString: undefined};
+      const numbers = Object.assign([1], fields);
+      const words = Object.assign(["x"], fields);
+      type Json<T> = {contentType:"application/json", body:T};
+      function save<T extends number[]>(body:T) {
+        return items.save({body});
+      }
+      function pick<T extends Json<number[]>>(request:T) {
+        return items.pick(request);
+      }
+      function badBody<T extends number[] | typeof words>(body:T) {
+        return items.save({/*TS2322*/body/*end*/});
+      }
+      function badRequest<T extends Json<number[]> | Json<typeof words>>(request:T) {
+        return items.pick(/*TS2345*/request/*end*/);
+      }
+      if(false) {
+        items.save({/*TS2322*/body/*end*/:words});
+        items.pick({contentType:"application/json",/*TS2322*/body/*end*/:words});
+      }
+      await save(numbers);
+      await pick({contentType:"application/json",body:numbers});
+      `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual(["[1]", "[1]"]);
+  });
+
+  it("checks JSON array items after an intersection reduces the body to never", async () => {
+    const choice = objectOrList({ toString: true });
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema: ref("Ids") } }),
+        "/bulk": send("bulk", { "application/*": { schema: list } }),
+        "/pick": send("pick", { [json]: choice, [plain]: { schema: text } }),
+        "/range": send("range", { "application/*": choice }),
+        "/open": send("open", {
+          [json]: choice,
+          "application/vnd.any+json": {},
+        }),
+        "/select": send("select", {
+          [json]: { schema: list },
+          "application/vnd.words+json": {
+            schema: { type: "array", items: text },
+          },
+        }),
+        "/records": send("records", {
+          [json]: { schema: { type: "array", items: record } },
+        }),
+        "/pair": send("pair", {
+          [json]: {
+            schema: {
+              type: "array",
+              prefixItems: [number, text],
+              minItems: 2,
+              items: false,
+            },
+          },
+        }),
+        "/words": send(
+          "words",
+          {
+            [json]: { schema: { type: "array", items: text } },
+          },
+          false
+        ),
+      }),
+      `
+      const fields = {toString:undefined, append:"x", delete:"y"};
+      const numbers = Object.assign([1], fields);
+      const words = Object.assign(["x"], fields);
+      const empty = Object.assign([], fields);
+      const objects = Object.assign([{name:"x"}], fields);
+      const invalid = Object.assign([{name:1}], fields);
+      const pair: [number, number] = [1, 2];
+      const tuple = Object.assign(pair, {toString:undefined});
+      const ordered: [number, string] = [1, "x"];
+      const reversed: [string, number] = ["x", 1];
+      const noMap = Object.assign(["x"], {map:undefined});
+      type Json<T> = {contentType:"application/json", body:T};
+      function save<T extends number[]>(body:T) {
+        return items.save({body});
+      }
+      function pick<T extends Json<number[]> | Json<typeof numbers>>(input:T) {
+        return items.pick(input);
+      }
+      function range<T extends Json<number[]> | Json<typeof empty>>(input:T) {
+        return items.range(input);
+      }
+      function wrong<T extends Json<number[]> | Json<typeof words>>(input:T) {
+        /*TS2345*/items.pick(input)/*end*/;
+        /*TS2345*/items.range(input)/*end*/;
+        /*TS2345*/items.select(input)/*end*/;
+      }
+      function forward<T extends number[] | typeof numbers>(body:T, call?:api.CallOptions) {
+        return items.save({body}, call);
+      }
+      function bulk<T extends {body:number[]} | {body:typeof numbers}>(input:T) {
+        return items.bulk({contentType:"application/json", ...input});
+      }
+      function badBulk<T extends {body:number[]} | {body:typeof words}>(input:T) {
+        /*TS2345*/items.bulk({contentType:"application/json", ...input})/*end*/;
+      }
+      function badBody<T extends number[] | typeof words>(body:T) {
+        /*TS2345*/items.save({body})/*end*/;
+        /*TS2345*/items.pick({contentType:"application/json",body})/*end*/;
+      }
+      function badOnly<T extends typeof words>(body:T) {
+        /*TS2345*/items.range({contentType:"application/json",body})/*end*/;
+      }
+      function badRecords<T extends {name:string}[] | typeof invalid>(body:T) {
+        /*TS2345*/items.records({body})/*end*/;
+      }
+      declare const mixed: number[] | typeof words;
+      type Args = [api.SaveInput, (api.CallOptions | undefined)?];
+      type SaveInput = Assert<Equal<Parameters<typeof items.save>,Args>>;
+      declare const options: api.CallOptions[];
+      declare const replacement: (...args:Args) => ReturnType<typeof items.save>;
+      if(false) {
+        const saveMethod: typeof items.save = replacement;
+        /*TS2345*/items.save({body:words})/*end*/;
+        /*TS2345*/items.save({body:mixed})/*end*/;
+        /*TS2345*/items.save({body:objects})/*end*/;
+        /*TS2345*/items.save({body:noMap})/*end*/;
+        /*TS2345*/items.pair({body:Object.assign(reversed, fields)})/*end*/;
+        /*TS2345*/items.records({body:invalid})/*end*/;
+        /*TS2345*/items.select({contentType:"application/json",body:words})/*end*/;
+        /*TS2345*/items.select({contentType:"application/vnd.words+json",body:tuple})/*end*/;
+        /*TS2345*/items.words({body:numbers})/*end*/;
+        items.words();
+        items.save({body:numbers}, ...options);
+        items.save({body:Object.assign([], {toString:undefined})});
+      }
+      await save([1]);
+      await forward(numbers);
+      await range({contentType:"application/json",body:empty});
+      await items.save({body:numbers});
+      await pick({contentType:"application/json",body:numbers});
+      await items.words({body:words});
+      await items.open({contentType:"application/vnd.any+json",body:words});
+      await items.select({contentType:"application/vnd.words+json",body:words});
+      await items.select({contentType:"application/json",body:tuple});
+      await items.records({body:objects});
+      await items.pair({body:Object.assign(ordered, fields)});
+      await bulk({body:numbers});
+      `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      "[1]",
+      "[1]",
+      "[]",
+      "[1]",
+      "[1]",
+      '["x"]',
+      '["x"]',
+      '["x"]',
+      "[1,2]",
+      '[{"name":"x"}]',
+      '[1,"x"]',
+      "[1]",
+    ]);
+  });
+
+  it("keeps array bounds and literal choices when an array method conflicts", async () => {
+    const tuple = { type: "array", prefixItems: [number, text], items: false };
+
+    const source = document({
+      "/fixed": send("fixed", {
+        [json]: { schema: { type: "array", minItems: 1, maxItems: 1 } },
+      }),
+      "/limited": send("limited", { [json]: { schema: { maxItems: 1 } } }),
+      "/single": send("single", { [json]: { schema: { const: [1] } } }),
+      "/choices": send("choices", {
+        [json]: { schema: { enum: [[1], [2]] } },
+      }),
+      "/pair": send("pair", {
+        "application/*": { schema: { ...tuple, minItems: 2, maxItems: 2 } },
+      }),
+      "/tuple": send("tuple", { "application/*": { schema: tuple } }),
+      "/many": send("many", {
+        "application/*": { schema: { ...list, minItems: 1 } },
+      }),
+      "/bounds": send("bounds", { "*/*": { schema: { maxItems: 1 } } }),
+      "/alternative": send("alternative", {
+        "application/*": {
+          schema: {
+            anyOf: [
+              tuple,
+              {
+                type: "object",
+                properties: { toString: true },
+                required: ["toString"],
+              },
+            ],
+          },
+        },
+      }),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items:api.Client["items"];
+      const empty: [] = [];
+      const one: [1] = [1];
+      const two: [2] = [2];
+      const pair: [1, 2] = [1, 2];
+      const fields = {toString:undefined};
+      const first = Object.assign(one, fields);
+      const second = Object.assign(two, fields);
+      const both = Object.assign(pair, fields);
+      items.fixed({body:first});
+      items.limited({body:second});
+      items.limited({body:"text"});
+      items.single({body:first});
+      items.choices({body:second});
+      const contentType = "application/json";
+      items.pair({contentType,body:[1,"x"]});
+      items.tuple({contentType,body:[1,"x"]});
+      items.tuple({contentType,body:[]});
+      items.tuple({contentType,body:[1]});
+      items.many({contentType,body:[1]});
+      items.many({contentType,body:[1,2]});
+      items.bounds({contentType,body:[1]});
+      items.alternative({contentType,body:[1,"x"]});
+      /*TS2345*/items.fixed({body:Object.assign(empty, fields)})/*end*/;
+      /*TS2345*/items.fixed({body:both})/*end*/;
+      /*TS2345*/items.limited({body:both})/*end*/;
+      /*TS2345*/items.single({body:second})/*end*/;
+      /*TS2345*/items.choices({body:both})/*end*/;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
   });
 
   it("rejects transport objects that structurally match a declared body", async () => {
