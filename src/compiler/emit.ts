@@ -1427,69 +1427,173 @@ function objectType(
   return objectTypeNode(fields);
 }
 
-function matchesFunctionMember({ required, name, type }: Field) {
-  if (!required || name === "prototype" || name === "arguments") {
-    return true;
+const prototypes = {
+  function: Function.prototype,
+  number: Number.prototype,
+  string: String.prototype,
+};
+
+type InheritedValue = keyof typeof prototypes;
+
+function inheritedProperty(value: InheritedValue, name: string) {
+  if (value === "function") {
+    if (name === "prototype" || name === "arguments") {
+      return "any";
+    }
+
+    if (name === "name") {
+      return "string";
+    }
   }
 
-  const value = typeProjection(type);
-
-  if (!isString(value) || value === "unknown") {
-    return name in Function;
+  if (!(name in prototypes[value])) {
+    return null;
   }
 
-  return name === "name"
-    ? value === "string"
-    : name === "length" && (value === "number" || value === "integer");
+  return name === "length" ? "number" : "function";
 }
 
-// A union prevents an interface from extending the model. Only add one
-// when an inherited method could stand in for the required field.
-function acceptsMethod(expr: TypeExpr, lookup?: Lookup): boolean {
+function acceptsMethodLiteral(value: JsonValue): boolean {
+  if (!isRecord(value)) {
+    return false;
+  }
+
+  const entries = Object.entries(value);
+
+  return (
+    entries.length > 0 &&
+    entries.every(([name, item]) => {
+      const member = inheritedProperty("function", name);
+
+      return (
+        member === "any" ||
+        (member === "function" && acceptsMethodLiteral(item))
+      );
+    })
+  );
+}
+
+function matchesInherited(
+  expr: TypeExpr,
+  value: InheritedValue,
+  lookup: Lookup,
+  acceptsMethod: (type: TypeExpr) => boolean
+): boolean {
   const type = typeProjection(expr);
 
   if (isString(type)) {
-    return type === "unknown";
+    return (
+      type === "unknown" || (type === "integer" ? "number" : type) === value
+    );
   }
+
+  const matches = (arm: TypeExpr) =>
+    matchesInherited(arm, value, lookup, acceptsMethod);
 
   if (type.kind === "ref") {
-    if (!lookup) {
-      return true;
-    }
-
     const target = resolveReference(type, lookup);
 
-    return (isString(target) || target.kind !== "ref") && acceptsMethod(target);
+    return (isString(target) || target.kind !== "ref") && matches(target);
   }
 
-  if (type.kind === "mapped" && type.projection !== undefined) {
-    return type.projection === "unknown" || type.projection === "object";
+  if (type.kind === "mapped") {
+    return type.projection === "object"
+      ? value === "function"
+      : matches(type.projection ?? "unknown");
   }
 
   if ("members" in type) {
-    const matches = (member: TypeExpr) => acceptsMethod(member, lookup);
-
     return type.kind === "intersection"
       ? type.members.every(matches)
       : type.members.some(matches);
   }
 
-  if (type.kind === "object") {
-    return type.index === undefined && type.fields.every(matchesFunctionMember);
+  if (type.kind === "untyped") {
+    return alternatives(type).some(matches);
   }
 
-  return type.kind !== "array" && type.kind !== "literal";
+  if (type.kind === "literal") {
+    return value === "function" && acceptsMethodLiteral(type.value);
+  }
+
+  if (type.kind !== "object" || type.index !== undefined) {
+    return false;
+  }
+
+  if (value !== "function" && (!type.fields.length || objectGuard(type))) {
+    return false;
+  }
+
+  return type.fields.every(({ required, name, type: field }) => {
+    const member = inheritedProperty(value, name);
+
+    if (member === "any" || (!required && objectMethods.has(name))) {
+      return true;
+    }
+
+    if (!member) {
+      return !required;
+    }
+
+    return member === "function"
+      ? acceptsMethod(field)
+      : matchesInherited(field, member, lookup, acceptsMethod);
+  });
+}
+
+function methodMatcher(lookup: Lookup) {
+  const parents = new Map<TypeExpr, Set<TypeExpr>>();
+  const excluded = new Set<TypeExpr>();
+  const pending = new Set<TypeExpr>();
+
+  function registerType(type: TypeExpr) {
+    let set = parents.get(type);
+
+    if (!set) {
+      set = new Set();
+      parents.set(type, set);
+      pending.add(type);
+    }
+
+    return set;
+  }
+
+  return (root: TypeExpr) => {
+    registerType(root);
+
+    for (const type of pending) {
+      pending.delete(type);
+
+      const matches = matchesInherited(type, "function", lookup, (field) => {
+        registerType(field).add(type);
+
+        return !excluded.has(field);
+      });
+
+      if (!matches) {
+        excluded.add(type);
+
+        for (const parent of parents.get(type) ?? []) {
+          if (!excluded.has(parent)) {
+            pending.add(parent);
+          }
+        }
+      }
+    }
+
+    return !excluded.has(root);
+  };
 }
 
 function requireDeclaredKeys(
   object: ts.TypeNode,
   expr: ObjectExpr,
-  lookup: Lookup
+  acceptsMethod: (type: TypeExpr) => boolean
 ) {
   const keys = expr.fields
     .filter(
       ({ required, name, type }) =>
-        required && objectMethods.has(name) && acceptsMethod(type, lookup)
+        required && objectMethods.has(name) && acceptsMethod(type)
     )
     .map(({ name }) => literalType(name));
 
@@ -1578,7 +1682,13 @@ function projection(env: TypeEnvironment, direction: Direction) {
     return excluded(root);
   }
 
-  return { names, lookup, impossibleItem, expanding: new Set<ArrayTypeExpr>() };
+  return {
+    names,
+    lookup,
+    impossibleItem,
+    acceptsMethod: methodMatcher(lookup),
+    expanding: new Set<ArrayTypeExpr>(),
+  };
 }
 
 type Projection = ReturnType<typeof projection> & {
@@ -1697,7 +1807,7 @@ function expressionType(
       return requireDeclaredKeys(
         objectType(expr, emit, context.closedObject),
         expr,
-        lookup
+        context.acceptsMethod
       );
     }
 
