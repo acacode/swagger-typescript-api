@@ -272,7 +272,7 @@ function scalarChecks(
     const base = constraint.kind;
 
     const validator = reference({ kind: "checked", type: base, constraint });
-    const guard = `typeof value !== "${base}" || z.validate(${validator}, value)`;
+    const guard = `typeof value !== "${base}" || z.validate(${validator}, input)`;
 
     const condition =
       constraint.kind === "number"

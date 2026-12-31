@@ -1,4 +1,6 @@
+import { schemaLayers } from "../dialects/positions.ts";
 import {
+  kindAnalysis,
   legacyNullable,
   schemaPredicate,
   typesOf,
@@ -352,13 +354,27 @@ function localPredicate(
   };
 }
 
-export function predicates(graph: Graph) {
+export function predicates(
+  graph: Graph,
+  exclude?: (schema: Raw) => boolean
+): (node: NodeRef) => Predicate<JsonValue> {
+  const test = exclude && predicates(graph);
+
   return foldLiterals<Predicate<JsonValue>>((node, visit) => {
+    const exclusive =
+      isRecord(node.value) && Array.isArray(node.value["oneOf"])
+        ? test?.(node)
+        : undefined;
+
     const check = schemaPredicate(
       graph,
       node,
-      (schema) => localPredicate(graph, node, schema),
-      (child) => visit(constraintTarget(graph, child))
+      (schema) =>
+        exclude?.(schema) === true
+          ? () => false
+          : localPredicate(graph, node, schema),
+      (child) => visit(constraintTarget(graph, child)),
+      test
     );
 
     // Every call in one traversal tests the same candidate. Remember just
@@ -368,13 +384,69 @@ export function predicates(graph: Graph) {
 
     return (value) => {
       if (!Object.is(last, value)) {
-        result = check(value);
+        result = exclusive?.(value) === false ? false : check(value);
         last = value;
       }
 
       return result;
     };
   });
+}
+
+const int64Format = (schema: Raw) => schema["format"] === "int64";
+
+export function integerLiterals({ graph, rules }: TranslationContext) {
+  const values = new Set<number>();
+
+  if (rules?.literals !== true) {
+    return values;
+  }
+
+  const ordinary = predicates(graph, int64Format);
+
+  const fallback = predicates(
+    graph,
+    (schema) =>
+      int64Format(schema) ||
+      schema["const"] !== undefined ||
+      Array.isArray(schema["enum"])
+  );
+
+  const layers = schemaLayers(graph, rules.roots, "allOf", constraintTarget);
+
+  const integer = kindAnalysis(graph, "integer").evaluate;
+
+  const alternatives = (nodes: NodeRef | NodeRef[]) =>
+    schemaLayers(graph, nodes, "alternatives", constraintTarget, integer);
+
+  for (const group of branchGroups(graph, layers)) {
+    if (
+      !Array.isArray(group) ||
+      !alternatives(group).some(({ schema }) => int64Format(schema))
+    ) {
+      continue;
+    }
+
+    for (const branch of group) {
+      const declared = alternatives(branch).flatMap(({ schema }) => [
+        schema["const"],
+        ...list(schema["enum"]),
+      ]);
+
+      for (const value of declared) {
+        if (
+          isNumber(value) &&
+          Number.isInteger(value) &&
+          ordinary(branch)(value) === true &&
+          fallback(branch)(value) === false
+        ) {
+          values.add(value);
+        }
+      }
+    }
+  }
+
+  return values;
 }
 
 const impreciseLiteral = (node: NodeRef) =>
@@ -403,8 +475,9 @@ function literalInt64(
   graph: Graph,
   roots: NodeRef[],
   cache: Map<string, ReturnType<typeof integerConstraints>>,
-  matches: (node: NodeRef) => boolean | null
-) {
+  matches: Predicate<NodeRef>,
+  alternatives?: NodeRef[]
+): Member["int64"] {
   const declaration = foldLiterals<ReturnType<typeof integerDeclaration>>(
     (node, visit) => {
       let constraints = cache.get(node.id);
@@ -431,10 +504,24 @@ function literalInt64(
 
   const declarations = roots.map(declaration);
 
-  return (
-    declarations.some(({ integer }) => integer) &&
-    declarations.some(({ format }) => format)
-  );
+  const integer = declarations.some((part) => part.integer);
+  const format = declarations.some((part) => part.format);
+
+  if (integer && format) {
+    return true;
+  }
+
+  for (const arm of alternatives ?? []) {
+    if (matches(arm) !== false) {
+      const other = declaration(arm);
+
+      if ((integer || other.integer) && (format || other.format)) {
+        return "conditional";
+      }
+    }
+  }
+
+  return undefined;
 }
 
 function filterMembers(
@@ -459,6 +546,7 @@ function filterMembers(
   const predicate = predicates(graph);
   const accepts = predicate(node);
   const roots = scope?.roots ?? [node];
+  const alternatives = scope?.integerChoice?.literalAlternatives;
   const siblingChecks = scope?.roots.map(predicate) ?? [];
   const cache = new Map<string, ReturnType<typeof integerConstraints>>();
   const allowed: Member[] = [];
@@ -479,9 +567,13 @@ function filterMembers(
       const matches = (branch: NodeRef) =>
         predicate(constraintTarget(graph, branch))(value);
 
-      if (scope?.int64 === true || literalInt64(graph, roots, cache, matches)) {
+      const projection =
+        scope?.int64 === true ||
+        literalInt64(graph, roots, cache, matches, alternatives);
+
+      if (projection !== undefined) {
         checkInt64(node, value);
-        member.int64 = true;
+        member.int64 = projection;
       }
     }
   }
@@ -570,7 +662,7 @@ export function projectLiteral(
 
       const exact =
         int64Type(literalLayers(graph, required, "unconditional")) ||
-        literalInt64(graph, required, cache, matches);
+        literalInt64(graph, required, cache, matches) === true;
 
       if (
         !exact &&

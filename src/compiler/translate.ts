@@ -69,6 +69,7 @@ import {
   finite,
   finiteChoice,
   inferredType,
+  integerLiterals,
   literals,
   predicates,
   projectLiteral,
@@ -119,7 +120,8 @@ interface PendingDeclaration {
 }
 
 const isEnumMember = (member: Member): member is EnumMember =>
-  isNumber(member.value) || isString(member.value);
+  member.int64 !== "conditional" &&
+  (isNumber(member.value) || isString(member.value));
 
 function enumerationOf(graph: Graph, node: NodeRef): Enumeration | undefined {
   const schema = node.value;
@@ -154,12 +156,14 @@ const literalUnion = (
     members.map(({ value, int64, description, label }): TypeExpr => {
       const projection = int64 ?? (context && projectLiteral(context, value));
 
-      return {
+      const result: TypeExpr = {
         value,
         ...(projection !== undefined && { int64: projection }),
         kind: "literal",
         docs: [label, description].filter(Boolean).join(" "),
       };
+
+      return int64 === "conditional" ? matchOnly(result, result) : result;
     })
   );
 
@@ -597,12 +601,27 @@ function numericProjection(
   const choice = rules?.integerChoice;
   const widen = numeric && choice?.canEmitBigInt === true;
 
-  const conditionalNumbers = widen && choice.conditional;
+  return { exact, widen };
+}
 
-  const sharedNumbers =
-    widen && !conditionalNumbers && (!integer || rules?.literals !== true);
+function numericChoice(
+  context: WireContext,
+  numbers: TypeExpr[],
+  wide: TypeExpr
+): TypeExpr {
+  if (context.rules?.integerChoice?.conditional === true) {
+    const allowed = union([...numbers, wide]);
 
-  return { exact, widen, conditionalNumbers, sharedNumbers };
+    return matchOnly(allowed, allowed);
+  }
+
+  const preferred = [...integerLiterals(context)].map(literal);
+
+  if (preferred.length) {
+    numbers.push(intersect([union(numbers), union(preferred)]));
+  }
+
+  return { kind: "anyOf", members: [...numbers, wide] };
 }
 
 function addScalar(parts: TypeExpr[], scalar: TypeExpr) {
@@ -1280,8 +1299,7 @@ export class TypeTranslator {
     types: string[],
     parent = context
   ): TypeExpr {
-    const { exact, widen, conditionalNumbers, sharedNumbers } =
-      numericProjection(context, types);
+    const { exact, widen } = numericProjection(context, types);
 
     const alternatives: TypeExpr[] = [];
 
@@ -1289,8 +1307,7 @@ export class TypeTranslator {
       alternatives.push(this.scalar(context, "integer", true));
     }
 
-    const numbers: TypeExpr[] =
-      conditionalNumbers || sharedNumbers ? [] : alternatives;
+    const numbers: TypeExpr[] = widen ? [] : alternatives;
 
     // A scalar frame per container exceeds the Node 22 stack at the supported depth.
     for (const type of types) {
@@ -1312,14 +1329,8 @@ export class TypeTranslator {
     }
 
     if (widen) {
-      numbers.push(this.scalar(context, "integer", true));
-    }
-
-    if (conditionalNumbers) {
-      const allowed = union(numbers);
-      alternatives.push(matchOnly(allowed, allowed));
-    } else if (sharedNumbers) {
-      alternatives.push({ kind: "anyOf", members: numbers });
+      const wide = this.scalar(context, "integer", true);
+      alternatives.push(numericChoice(context, numbers, wide));
     }
 
     return nullable(context, union(alternatives), "local");

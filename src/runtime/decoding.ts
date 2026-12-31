@@ -64,6 +64,8 @@ export interface IntegerPlan {
   max?: number;
   item?: number;
   alternatives?: readonly number[];
+  apply?: number;
+  keys?: ReadonlySet<string>;
 }
 
 export interface BranchPlan<Guard = BranchGuard> extends IntegerPlan {
@@ -97,7 +99,11 @@ function integerValue(value: DecodedBody["data"]) {
 
 type Plans = Readonly<Record<number, IntegerPlan>>;
 
-type Match = (index: number, value: DecodedBody["data"]) => boolean;
+type Match = (
+  index: number,
+  value: DecodedBody["data"],
+  selected?: Set<string>
+) => boolean;
 
 function matchesNumber(
   rules: NonNullable<IntegerPlan["numeric"]>,
@@ -196,12 +202,14 @@ function childPlans(selected: IntegerPlan[], key: string) {
   const children = new Set<number>();
 
   for (const plan of selected) {
-    const field = plan.fields?.find(([name]) => name === key);
-    let matched = field !== undefined;
+    const fieldWithPatterns = plan.fields?.find(([name]) => name === key);
 
-    if (field) {
-      children.add(field[1]);
+    if (fieldWithPatterns) {
+      children.add(fieldWithPatterns[1]);
+      continue;
     }
+
+    let matched = false;
 
     for (const [pattern, child] of plan.patterns ?? []) {
       if (new RegExp(pattern, "u").test(key)) {
@@ -210,7 +218,7 @@ function childPlans(selected: IntegerPlan[], key: string) {
       }
     }
 
-    if (!matched && plan.item !== undefined) {
+    if (!matched && plan.item !== undefined && plan.keys?.has(key) !== false) {
       children.add(plan.item);
     }
   }
@@ -230,7 +238,8 @@ type BranchCheck = Generator<
 
 type BranchGuard = (
   value: DecodedBody["data"],
-  evaluated?: Set<string>
+  evaluated?: Set<string>,
+  selected?: Set<string>
 ) => BranchCheck | boolean;
 
 /** @public */
@@ -282,17 +291,6 @@ export function guardRequired(name: string, required: string[]): BranchGuard {
 }
 
 /** @public */
-export function guardDependency(schema: number, name: string): BranchGuard {
-  return function* dependency(value, evaluated) {
-    return (
-      !isJsonObject(value) ||
-      !Object.hasOwn(value, name) ||
-      (yield [schema, value, evaluated])
-    );
-  };
-}
-
-/** @public */
 export function guardNames(schema: number): BranchGuard {
   return function* names(value) {
     return !isJsonObject(value) || (yield [schema, Object.keys(value)]);
@@ -305,7 +303,7 @@ export function guardContains(
   min: number,
   max = Infinity
 ): BranchGuard {
-  return function* contains(value, evaluated) {
+  return function* contains(value, evaluated, selected) {
     if (!Array.isArray(value)) {
       return true;
     }
@@ -315,6 +313,7 @@ export function guardContains(
     for (const [index, item] of value.entries()) {
       if (yield [schema, item]) {
         evaluated?.add(String(index));
+        selected?.add(String(index));
         count += 1;
       }
     }
@@ -330,17 +329,18 @@ export function guardRemaining(
 ): BranchGuard {
   const applies = kind === "unevaluatedItems" ? Array.isArray : isJsonObject;
 
-  return function* remaining(value, evaluated) {
+  return function* remaining(value, evaluated, selected) {
     if (!applies(value)) {
       return true;
     }
 
     for (const key of Object.keys(value)) {
-      if (
-        evaluated?.has(key) !== true &&
-        !(yield [schema, ownValue(value, key)])
-      ) {
-        return false;
+      if (evaluated?.has(key) !== true) {
+        if (!(yield [schema, ownValue(value, key)])) {
+          return false;
+        }
+
+        selected?.add(key);
       }
 
       evaluated?.add(key);
@@ -495,7 +495,8 @@ export function branchMatcher(
   function* check(
     index: number,
     value: DecodedBody["data"],
-    evaluated?: Set<string>
+    evaluated?: Set<string>,
+    selected?: Set<string>
   ): BranchCheck {
     const plan = plans[index];
 
@@ -514,7 +515,7 @@ export function branchMatcher(
     const cache: Matches = results.get(value) ?? new Map();
     const known = cache.get(index);
 
-    if (known !== undefined && (known !== true || !evaluated)) {
+    if (!selected && known !== undefined && (known !== true || !evaluated)) {
       return includeKeys(evaluated, known);
     }
 
@@ -526,7 +527,7 @@ export function branchMatcher(
     let result = yield* matchesChildren(plan, value, keys);
 
     if (result && plan.guard) {
-      const guard = plan.guard(value, keys);
+      const guard = plan.guard(value, keys, selected);
       result = isRecord(guard) ? yield* guard : guard;
     }
 
@@ -536,8 +537,8 @@ export function branchMatcher(
     return includeKeys(evaluated, entry);
   }
 
-  return (index, value) => {
-    const checks = [check(index, value)];
+  return (index, value, selected) => {
+    const checks = [check(index, value, undefined, selected)];
     let result = false;
 
     for (let top = checks.at(-1); top; top = checks.at(-1)) {
@@ -596,6 +597,14 @@ function integerPlans(
 
     if (!plan.alternatives) {
       result.push(plan);
+    }
+
+    if (plan.apply !== undefined && matches) {
+      const keys = new Set<string>();
+
+      if (matches(index, value, keys) && keys.size) {
+        result.push({ item: plan.apply, keys });
+      }
     }
 
     const children = matchingMembers(plan, value, matches);

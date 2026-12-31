@@ -24,7 +24,7 @@ interface PropertyPattern {
 
 export interface Member {
   value: JsonValue;
-  int64?: true;
+  int64?: true | "conditional";
   index: number;
   label: string;
   description: string;
@@ -32,6 +32,7 @@ export interface Member {
 
 export interface EnumMember extends Member {
   value: string | number;
+  int64?: true;
 }
 
 export interface Enumeration {

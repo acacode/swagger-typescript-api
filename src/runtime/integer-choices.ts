@@ -49,8 +49,13 @@ interface IntegerDecision {
 // groups. Paths are shared across branches, assignments live only in solve.
 export class IntegerBranch {
   private readonly requirements: [IntegerPath, IntegerRepresentation][] = [];
-  private readonly choices: { path: IntegerPath; options: IntegerBranch[] }[] =
-    [];
+  private readonly choices: {
+    path: IntegerPath;
+    options: IntegerBranch[];
+    scalar: number | undefined;
+    optional?: boolean;
+  }[] = [];
+  private preferredBigInts?: Set<IntegerPath>;
 
   requireBigInt(path: IntegerPath, value: bigint) {
     path.exact = value;
@@ -62,29 +67,46 @@ export class IntegerBranch {
     this.requirements.push([path, "number"]);
   }
 
+  private includePreferences(arm: IntegerBranch) {
+    this.preferredBigInts ??= new Set();
+
+    for (const [path, type] of arm.requirements) {
+      if (type === "bigint") {
+        this.preferredBigInts.add(path);
+      }
+    }
+
+    for (const path of arm.preferredBigInts ?? []) {
+      this.preferredBigInts.add(path);
+    }
+
+    for (const choice of arm.choices) {
+      const { path, options, scalar } = choice;
+      const selected = scalar === undefined ? undefined : options[scalar];
+
+      if (
+        selected?.requirements.some(([, type]) => type === "bigint") === true
+      ) {
+        this.preferredBigInts.add(path);
+      } else {
+        this.choices.push({ ...choice, optional: true });
+      }
+    }
+  }
+
   anyOf(path: IntegerPath, options: IntegerBranch[], scalar?: number) {
-    // An unrestricted match contributes no constraints. Its siblings have
-    // already supplied their possible conversions to the shared paths.
     if (
       scalar === undefined &&
       options.some((arm) => !arm.requirements.length && !arm.choices.length)
     ) {
+      for (const arm of options) {
+        this.includePreferences(arm);
+      }
+
       return;
     }
 
-    const preferred =
-      scalar ??
-      options.findIndex((arm) =>
-        arm.requirements.every(
-          ([field, type]) => type === "bigint" || field.exact === undefined
-        )
-      );
-
-    if (preferred > 0) {
-      options.unshift(...options.splice(preferred, 1));
-    }
-
-    this.choices.push({ path, options });
+    this.choices.push({ path, options, scalar });
   }
 
   // An enclosing choice can constrain many items at once. Group by path,
@@ -94,16 +116,42 @@ export class IntegerBranch {
       [root, [{ owner: null, options: [this], end: 0 }]],
     ]);
 
-    function collect(owner: IntegerBranch) {
-      for (const { path, options } of owner.choices) {
+    function collect(owner: IntegerBranch): boolean {
+      let exact = owner.requirements.every(
+        ([path, type]) => type === "bigint" || path.exact === undefined
+      );
+
+      for (const { path, options, scalar, optional = false } of owner.choices) {
         const group = groups.get(path) ?? [];
-        group.push({ owner, options, end: 0 });
+        const choice = { owner, options, end: 0 };
+        group.push(choice);
         groups.set(path, group);
 
-        for (const option of options) {
-          collect(option);
+        const exactOptions = options.map(collect);
+
+        const preferred =
+          scalar === undefined || owner.preferredBigInts?.has(path) === true
+            ? exactOptions.indexOf(true)
+            : scalar;
+
+        exact &&= exactOptions[preferred] === true;
+
+        if (preferred <= 0 && !optional) {
+          continue;
+        }
+
+        choice.options = [...options];
+
+        if (preferred > 0) {
+          choice.options.unshift(...choice.options.splice(preferred, 1));
+        }
+
+        if (optional) {
+          choice.options.push(new IntegerBranch());
         }
       }
+
+      return exact;
     }
 
     const result: IntegerChoice[] = [];

@@ -1,4 +1,5 @@
 import {
+  arrayBounds,
   arrayPositions,
   arrayPrefix,
   fallbackKeyword,
@@ -187,6 +188,7 @@ export interface Composition {
         types: string[] | undefined;
         canEmitBigInt: boolean;
         conditional: boolean;
+        literalAlternatives?: NodeRef[];
       }
     | undefined;
   selectedInteger: string[] | undefined;
@@ -256,21 +258,30 @@ export function literalLayers(
 const declaresLiteral = ({ schema }: Layer) =>
   schema["enum"] !== undefined || schema["const"] !== undefined;
 
+const declaresIntegerLiteral = ({ schema }: Layer) =>
+  Number.isInteger(schema["const"]) ||
+  list(schema["enum"]).some(Number.isInteger);
+
 function literalScope(
   graph: Graph,
   roots: NodeRef[],
-  int64 = false,
+  rules?: Pick<Composition, "int64" | "integerChoice">,
   atBranchRoot = false
 ) {
+  if (rules?.integerChoice?.literalAlternatives) {
+    return { literals: true, integerLiterals: true };
+  }
+
   const declarations = literalLayers(graph, roots, "declarations");
 
   const literals = declarations.some(({ schema }) =>
     hasProjectableLiteral(schema)
   );
 
-  const integerLiterals = int64
-    ? !atBranchRoot || declarations.some(declaresLiteral)
-    : literals && int64Type(declarations);
+  const integerLiterals =
+    rules?.int64 === true
+      ? !atBranchRoot || declarations.some(declaresLiteral)
+      : literals && int64Type(declarations);
 
   return { literals, integerLiterals };
 }
@@ -977,13 +988,19 @@ function integerChoice(
   conditional: NodeRef[]
 ): Composition["integerChoice"] {
   const types = numericTypes(layers);
+  const literal = conditional.length > 0 && layers.some(declaresIntegerLiteral);
 
   // An untyped container also accepts scalars, but has no numeric
   // declaration to distribute into the selected alternatives.
   if (
     !types &&
+    !literal &&
     layers.length &&
-    !layers.some(({ schema }) => hasUntypedContainer(schema))
+    !layers.some(
+      ({ schema }) =>
+        hasUntypedContainer(schema) ||
+        (conditional.length > 0 && hasAlternatives(schema))
+    )
   ) {
     return undefined;
   }
@@ -1017,6 +1034,7 @@ function integerChoice(
   return {
     types,
     canEmitBigInt,
+    ...(literal && canEmitBigInt && { literalAlternatives: conditional }),
     conditional:
       conditional.length > 0 ||
       layers.some(({ schema }) => schema["if"] !== undefined),
@@ -1480,6 +1498,15 @@ function branchRequirements(
       };
 }
 
+const hasInt64Format = (
+  graph: Graph,
+  nodes: NodeRef[],
+  traversal: "validation" | "declarations" = "validation"
+) =>
+  schemaLayers(graph, nodes, traversal, constraintTarget).some(
+    ({ schema }) => schema["format"] === "int64"
+  );
+
 function conditionalChildren(
   graph: Graph,
   layers: Layer[],
@@ -1491,25 +1518,40 @@ function conditionalChildren(
   const conditions = new Map<string, boolean | null>();
   const guards = new Map<NodeRef, NodeRef>();
 
+  function reachable(test: NodeRef, positive: boolean) {
+    return ["object", "array"].some((kind) => {
+      const { local, evaluate } = kindAnalysis(graph, kind);
+
+      if (layers.some(({ schema }) => local(schema) === false)) {
+        return false;
+      }
+
+      const result = evaluate(test);
+
+      return result === null || result === positive;
+    });
+  }
+
   for (const { node, schema } of layers) {
     for (const child of conditionalBranches(graph, node, schema, conditions)) {
-      roots.push(child);
+      if (isRecord(schema["if"])) {
+        const test = graph.child(node, "if");
+        const positive = child.id === graph.child(node, "then").id;
 
-      if (isRecord(schema["if"]) && child.id === graph.child(node, "then").id) {
-        guards.set(child, graph.child(node, "if"));
+        if (!reachable(test, positive)) {
+          continue;
+        }
+
+        if (positive) {
+          guards.set(child, test);
+        }
       }
+
+      roots.push(child);
     }
   }
 
-  if (
-    !roots.length ||
-    !schemaLayers(
-      graph,
-      [...roots, ...guards.values()],
-      "validation",
-      constraintTarget
-    ).some(({ schema }) => schema["format"] === "int64")
-  ) {
+  if (!roots.length || !hasInt64Format(graph, [...roots, ...guards.values()])) {
     return { selected, prefixLength: minimum };
   }
 
@@ -1583,6 +1625,133 @@ function conditionalChildren(
   }
 
   return { selected, prefixLength: prefix.length };
+}
+
+function branchProperties(
+  graph: Graph,
+  layers: Layer[],
+  properties: Map<string, NodeRef[]>,
+  selected: Map<Position, NodeRef[]>,
+  {
+    declared,
+    required: visible,
+    directional,
+  }: Pick<ObjectKeys, "declared" | "required" | "directional">
+) {
+  if (!layers.some(({ schema }) => hasAlternatives(schema))) {
+    return;
+  }
+
+  const hasDictionary = layers.some(
+    ({ schema }) =>
+      hasPatterns(schema) || isRecord(schema["additionalProperties"])
+  );
+
+  if (!properties.size && !hasDictionary) {
+    return;
+  }
+
+  function select(name: string, group: NodeRef[]) {
+    const eligible = selected.get(name) ?? [];
+    eligible.push(...group);
+    selected.set(name, eligible);
+  }
+
+  function dependency(branch: NodeRef, trigger: string) {
+    const parts = [...conjuncts(graph, branch)];
+    const active = directional?.active.has(trigger) === true;
+
+    for (const [name, group] of declaredPositions(graph, parts).properties) {
+      let siblings = properties.get(name);
+
+      if (
+        !siblings &&
+        hasDictionary &&
+        hasInt64Format(graph, group, "declarations")
+      ) {
+        declared.add(name);
+        siblings = [];
+        properties.set(name, siblings);
+      }
+
+      if (!siblings) {
+        continue;
+      }
+
+      if (active) {
+        if (hasInt64Format(graph, [...siblings, ...group])) {
+          siblings.push(...group);
+        }
+      } else if (hasInt64Format(graph, group)) {
+        select(name, group);
+      }
+    }
+  }
+
+  const integers = kindAnalysis(graph, "integer");
+
+  function include(branches: NodeRef[]) {
+    let common: Set<string> | undefined;
+    const declarations = [];
+
+    for (const branch of branches) {
+      const parts = [...conjuncts(graph, branch)];
+
+      const keys = new Set(
+        parts.flatMap(({ schema }) => strings(schema["required"]))
+      );
+
+      common = common?.intersection(keys) ?? keys;
+
+      for (const [name, group] of declaredPositions(graph, parts).properties) {
+        if (properties.has(name)) {
+          declarations.push({
+            name,
+            group,
+            keys,
+            formatted: hasInt64Format(graph, group),
+          });
+        }
+      }
+    }
+
+    const guaranteed = common?.union(visible) ?? visible;
+
+    for (const [name, arms] of Map.groupBy(declarations, (arm) => arm.name)) {
+      const unrestricted = arms.some(
+        ({ formatted, keys, group }) =>
+          !formatted &&
+          keys.isSubsetOf(guaranteed) &&
+          group.every((node) => integers.evaluate(node) === true)
+      );
+
+      if (!unrestricted) {
+        for (const arm of arms) {
+          if (arm.formatted) {
+            select(name, arm.group);
+          }
+        }
+      }
+    }
+  }
+
+  for (const { trigger, branch } of selectors(graph, layers)) {
+    if (trigger !== undefined && graph.dialect.jsonSchema2020) {
+      dependency(branch, trigger);
+    }
+  }
+
+  const groups = branchGroups(graph, layers).filter(Array.isArray);
+  const objects = kindAnalysis(graph, "object");
+
+  for (const arms of matchingBranches(groups, objects.evaluate)) {
+    if (
+      arms.length > 1 &&
+      !arms.some((arm) => objects.evaluate(arm) === true)
+    ) {
+      include(arms);
+    }
+  }
 }
 
 function collect(
@@ -1678,6 +1847,12 @@ function collect(
     length
   );
 
+  branchProperties(graph, layers, properties, selected, {
+    declared,
+    required: visible,
+    directional,
+  });
+
   return {
     deferred: branchContext(graph, layers),
     selected,
@@ -1712,7 +1887,7 @@ interface ArrayMatch {
   items?: NodeRef[];
   reuse?: boolean;
   branches: NodeRef[];
-  required: NodeRef[];
+  required?: NodeRef[];
   alternatives: NodeRef[];
 }
 
@@ -1756,7 +1931,12 @@ function integerArrayBranches(
       }
 
       array ||= types.length > 0;
-      const { at, count, tail } = arrayPositions(graph, node, schema);
+      const { at, count, max, tail } = arrayPositions(graph, node, schema);
+
+      if (max === 0) {
+        return null;
+      }
+
       prefixed ||= count > 0;
 
       if (count || tail) {
@@ -1803,17 +1983,33 @@ function integerArrayBranches(
       schemaLayers(graph, nodes, "alternatives", constraintTarget, numeric)
     );
 
-  function splitFormat(): ArrayMatch[] {
+  function boundedOrUntyped(): ArrayMatch[] | undefined {
     const [choice] = choices;
 
     if (parent !== "number" || prefixed || !choice) {
-      return [];
+      const ambiguous =
+        (mixed && prefixed) || choices.some((group) => group.has(undefined));
+
+      return ambiguous ? [] : undefined;
     }
 
     const branches = choice.get(undefined);
+    const candidates = [...(choice.get("number") ?? []), ...(branches ?? [])];
 
-    if (branches?.length !== 1) {
-      return [];
+    if (
+      candidates.length > 1 &&
+      candidates.some((arm) =>
+        conjuncts(graph, arm).some(
+          ({ schema }) => arrayBounds(schema).max !== Infinity
+        )
+      ) &&
+      hasInt64Format(graph, candidates)
+    ) {
+      return [{ branches: candidates, alternatives: [] }];
+    }
+
+    if (!branches) {
+      return undefined;
     }
 
     // A format alone accepts every kind. Share its items only if no
@@ -1825,7 +2021,7 @@ function integerArrayBranches(
         choice.has(kind) && parents.every((node) => evaluate(node) !== false)
     );
 
-    if (compatible) {
+    if (compatible || branches.length !== 1) {
       return [];
     }
 
@@ -1840,16 +2036,13 @@ function integerArrayBranches(
       : [];
   }
 
-  if ((mixed && prefixed) || choices.some((choice) => choice.has(undefined))) {
-    return splitFormat();
+  const projection = boundedOrUntyped();
+
+  if (projection) {
+    return projection;
   }
 
   const matched: ArrayMatch[] = [];
-
-  const hasFormat = (nodes: NodeRef[]) =>
-    schemaLayers(graph, nodes, "validation", constraintTarget).some(
-      ({ schema }) => schema["format"] === "int64"
-    );
 
   function itemProjection(arm: NodeRef | undefined) {
     if (!arm || prefixed || parent !== "number") {
@@ -1869,9 +2062,16 @@ function integerArrayBranches(
       return types.length === 1 && types[0] === "integer";
     });
 
-    const formatted = hasFormat(parents);
+    const formatted = hasInt64Format(graph, parents);
 
-    if (integer && isString(fields(arm)["$ref"]) && !formatted) {
+    const literal = schemaLayers(
+      graph,
+      parents,
+      "allOf",
+      constraintTarget
+    ).some(declaresIntegerLiteral);
+
+    if (integer && isString(fields(arm)["$ref"]) && !formatted && !literal) {
       return { reuse: true };
     }
 
@@ -1881,7 +2081,9 @@ function integerArrayBranches(
     const split =
       (own.format && other.integer) || (own.integer && other.format);
 
-    return split ? { items } : {};
+    const exactLiteral = literal && other.integer && other.format;
+
+    return split || exactLiteral ? { items } : {};
   }
 
   const singleTarget = (arms: NodeRef[]) =>
@@ -1902,7 +2104,7 @@ function integerArrayBranches(
     if (
       outsideParent ||
       matching.some((arms) => !arms.length) ||
-      !hasFormat(sources)
+      !hasInt64Format(graph, sources)
     ) {
       continue;
     }
@@ -2137,7 +2339,7 @@ export function sharedScope(
       ...literalScope(
         graph,
         layers.size > 1 ? nodes : [],
-        rules.int64,
+        rules,
         nodes === branchRoot
       ),
       keys: { ...rules.keys, forcedBranches },
@@ -2156,6 +2358,10 @@ export function sharedScope(
     if (matches.length) {
       result.arrayBranches = new Map(
         matches.flatMap(({ branches, required, alternatives, reuse }) => {
+          if (!required) {
+            return [];
+          }
+
           const sibling =
             reuse === true
               ? undefined
@@ -2378,6 +2584,7 @@ export function branchScope(
   }
 
   if (
+    keyword !== "if" &&
     rules?.projectKeys === true &&
     rules.keys?.forcedBranches?.has(branch.id) === true
   ) {
@@ -2387,7 +2594,7 @@ export function branchScope(
   const scope = branchConstraints(context, branch, keyword);
   const directional = rules?.keys?.directional;
 
-  const choice = keyword === "anyOf" || keyword === "oneOf";
+  const choice = ["anyOf", "oneOf"].includes(keyword);
 
   const inheritObjectScope =
     choice && directional?.object === true && directional.siblings.size > 0;

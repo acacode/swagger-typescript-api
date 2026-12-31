@@ -487,7 +487,7 @@ class JsonNumber {
       ? JsonNumber.checkedInteger
       : JsonNumber.number;
 
-    if (!validation.int64 || !(validation.sharedInt64 || exact)) {
+    if (!exact && !(validation.int64 && validation.sharedInt64)) {
       return z.pipe(z.transform(unwrap), ordinary);
     }
 
@@ -507,7 +507,7 @@ class JsonNumber {
         value instanceof JsonNumber &&
         !Number.isSafeInteger(number)
       ) {
-        const integer = value.integer();
+        const integer = decimalInteger(value.source, 309);
 
         if (integer !== null) {
           parseValue(exact, integer, context);

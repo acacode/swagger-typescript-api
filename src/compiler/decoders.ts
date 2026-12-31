@@ -1,6 +1,7 @@
 import { isNumber, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue } from "../ir.ts";
 import type { BranchPlan, IntegerPlan } from "../runtime/decoding.ts";
+import { requireBranchFields } from "./containers.ts";
 import type { TypeEnvironment } from "./names.ts";
 import { childInt64 } from "./types.ts";
 import type { ArrayTypeExpr, Enumeration, TypeExpr } from "./types.ts";
@@ -82,7 +83,7 @@ const scalarPlans: Record<Extract<TypeExpr, string>, IntegerPlan> = {
 };
 
 function checkedPlan(
-  { constraint, projection, type }: Extract<TypeExpr, { kind: "checked" }>,
+  { constraint, type }: Extract<TypeExpr, { kind: "checked" }>,
   child: (expr: Expression) => number
 ): Plan {
   if (constraint.kind === "array") {
@@ -100,7 +101,7 @@ function checkedPlan(
     };
   }
 
-  const alternatives = [child(projection ?? type)];
+  const alternatives = [child(type)];
 
   function guard(name: string, ...args: JsonValue[]): Plan {
     const schema =
@@ -149,9 +150,17 @@ function checkedPlan(
     }
 
     case "contains": {
-      const { min, max } = constraint;
+      const { min, max, schema } = constraint;
 
-      return guard("guardContains", min, ...(max === undefined ? [] : [max]));
+      const matchOrOriginal = child({
+        kind: "union",
+        members: [schema, "unknown"],
+      });
+
+      return {
+        ...guard("guardContains", min, ...(max === undefined ? [] : [max])),
+        apply: matchOrOriginal,
+      };
     }
 
     case "not": {
@@ -163,12 +172,22 @@ function checkedPlan(
     }
 
     case "dependent": {
-      return guard("guardDependency", constraint.name);
+      const trigger = requireBranchFields([constraint.name], undefined);
+
+      return {
+        kind: "choice",
+        condition: child(trigger.object),
+        alternatives: [child(constraint.schema), child("unknown")],
+      };
     }
 
     case "unevaluatedProperties":
     case "unevaluatedItems": {
-      return { ...guard("guardRemaining", constraint.kind), collect: true };
+      return {
+        ...guard("guardRemaining", constraint.kind),
+        collect: true,
+        apply: child(constraint.schema),
+      };
     }
 
     case "binary":
@@ -297,6 +316,7 @@ function children(plan: Plan) {
     ...(plan.fields ?? []).map(([, child]) => child),
     ...(plan.patterns ?? []).map(([, child]) => child),
     ...(plan.item === undefined ? [] : [plan.item]),
+    ...(plan.apply === undefined ? [] : [plan.apply]),
   ];
 }
 
@@ -347,13 +367,21 @@ function integerPaths(plans: Plan[], outputs: Iterable<number>) {
     (index) => plans[index]?.kind === "choice"
   );
 
-  const matching = ancestors(branches);
+  const guards = new Set(branches);
+
+  for (const index of needed) {
+    const apply = plans[index]?.apply;
+
+    if (apply !== undefined && needed.has(apply)) {
+      guards.add(index);
+    }
+  }
+
+  const matching = ancestors(guards);
 
   const choices = ancestors(
     branches.filter((index) => plans[index]?.condition === undefined)
   ).intersection(ancestors(plain));
-
-  const guards = new Set(branches);
 
   for (const index of choices) {
     const plan = plans[index];
@@ -483,6 +511,31 @@ function decoderTable(
   return { data, needed, decoder, type };
 }
 
+function combineSequenceSchemas(
+  plans: Plan[],
+  outputs: Map<ValidationSite, number>
+) {
+  const items = new Set<ValidationSite>();
+
+  for (const [site, whole] of outputs) {
+    if ("itemSchema" in site) {
+      const item = outputs.get(site.itemSchema);
+
+      if (item !== undefined) {
+        const array = plans.length;
+        plans.push({ kind: "array", fields: [], item });
+        outputs.set(site, plans.length);
+        plans.push({ alternatives: [whole, array] });
+        items.add(site.itemSchema);
+      }
+    }
+  }
+
+  for (const item of items) {
+    outputs.delete(item);
+  }
+}
+
 export function emitDecoders(
   roots: ValidationRoot[],
   env: TypeEnvironment,
@@ -536,6 +589,8 @@ export function emitDecoders(
   for (const expr of entries.keys()) {
     plans.push(integerPlan(expr, register, resolve));
   }
+
+  combineSequenceSchemas(plans, outputs);
 
   const { data, needed, decoder, type } = decoderTable(
     plans,
