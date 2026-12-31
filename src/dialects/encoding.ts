@@ -455,14 +455,14 @@ export function formEncodings(
   return Object.fromEntries(entries);
 }
 
-function contentTypes(node: NodeRef, value: string) {
+function contentTypes(node: NodeRef, value: string, blob: boolean) {
   // Blob discards a type containing anything outside printable ASCII.
-  if (/[^\u0020-\u007E]/u.test(value)) {
+  if (blob && /[^\u0020-\u007E]/u.test(value)) {
     invalidMultipart(node, "Invalid multipart content type.");
   }
 
   const choices = [];
-  let representable = false;
+  let representable = !blob;
 
   for (const type of mediaChoices(value)) {
     try {
@@ -491,9 +491,14 @@ function contentTypes(node: NodeRef, value: string) {
 function withContentType(
   source: NodeRef,
   part: Part,
-  contentType: string
+  contentType: string,
+  response: boolean
 ): Part {
-  const choices = contentTypes(source, contentType);
+  const choices = contentTypes(
+    source,
+    contentType,
+    !response || part.kind === "binary"
+  );
 
   if (part.kind === "binary") {
     return { ...part, contentTypes: choices };
@@ -521,7 +526,7 @@ function withContentType(
 
   const charset = new MIMEType(type).params.get("charset");
 
-  if ((charset ?? "utf-8").toLowerCase() !== "utf-8") {
+  if (!response && (charset ?? "utf-8").toLowerCase() !== "utf-8") {
     invalidMultipart(source, "Multipart text and JSON requests use UTF-8.");
   }
 
@@ -581,9 +586,14 @@ export function encodingMode(graph: Graph, node: NodeRef) {
   return first && graph.child(node, first[0]);
 }
 
-function nestedEncoding(graph: Graph, node: NodeRef, contentType: string) {
+function nestedEncoding(
+  graph: Graph,
+  node: NodeRef,
+  contentType: string,
+  request: boolean
+) {
   const source = graph.child(node, "contentType");
-  const choices = contentTypes(source, contentType);
+  const choices = contentTypes(source, contentType, request);
   const [type] = choices;
 
   if (
@@ -601,8 +611,12 @@ function nestedEncoding(graph: Graph, node: NodeRef, contentType: string) {
   return { source, contentType: type, nested: node };
 }
 
-export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
-  if (node?.value === undefined) {
+export function multipartEncoding(
+  graph: Graph,
+  node: NodeRef,
+  { form, request }: { form: boolean; request: boolean }
+) {
+  if (node.value === undefined) {
     return null;
   }
 
@@ -633,7 +647,7 @@ export function multipartEncoding(graph: Graph, node?: NodeRef, form = true) {
     isString(contentType) &&
     mediaType(contentType).startsWith("multipart/")
   ) {
-    return nestedEncoding(graph, node, contentType);
+    return nestedEncoding(graph, node, contentType, request);
   }
 
   if (children) {
@@ -688,5 +702,5 @@ export function encoded(
 
   return contentType === undefined
     ? part
-    : withContentType(source, part, contentType);
+    : withContentType(source, part, contentType, response);
 }

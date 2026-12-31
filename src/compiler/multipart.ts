@@ -1096,7 +1096,7 @@ function compileNamedForm(
         invalid(entry, "A multipart encoding must name a declared property.");
       }
 
-      const options = multipartEncoding(graph, entry);
+      const options = multipartEncoding(graph, entry, { form: true, request });
 
       if (options) {
         encodings.set(key, options);
@@ -1562,7 +1562,11 @@ function compileOrderedParts(
         ? graph.child(entry, "prefixEncoding", index)
         : graph.child(entry, "itemEncoding");
 
-    const options = multipartEncoding(graph, source, form);
+    const options = multipartEncoding(graph, source, {
+      form,
+      request: context.request,
+    });
+
     const metadata = form ? {} : partHeaders(graph, source, headers);
     const declarations = fieldLayers(graph, values);
     let name: string | undefined;
@@ -1618,11 +1622,11 @@ function compileOrderedParts(
       requireTyped(wire, roots);
     }
 
-    return encoded(options, {
-      kind,
-      ...metadata,
-      ...(name !== undefined && { name }),
-    });
+    return encoded(
+      options,
+      { kind, ...metadata, ...(name !== undefined && { name }) },
+      !context.request
+    );
   }
 
   const prefix = [];

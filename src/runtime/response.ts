@@ -3,7 +3,6 @@ import {
   contentTypeHeader,
   eventParser,
   headerParameters,
-  httpParameter,
   isBinaryMediaType,
   isJsonMediaType,
   isOrdered,
@@ -19,6 +18,7 @@ import {
   qdtext,
   quotedPair,
   recordLimit,
+  responseMedia,
   sequenceByteLimit,
   sequenceItemLimit,
   sequenceProjection,
@@ -44,13 +44,7 @@ import {
   sequenceBuffer,
 } from "./validation.ts";
 
-// RFC 9110 §5.6.6 permits empty parameters. RFC 2046 §5.1.1 also
-// constrains the boundary itself after removing quotes and escapes.
-const multipartHeader = new RegExp(
-  `^multipart/form-data(?:[ \\t]*;(?:[ \\t]*${httpParameter})?)*$`,
-  "iu"
-);
-
+// RFC 2046 §5.1.1 constrains the boundary after removing quotes and escapes.
 const boundaryValue = /^[\dA-Za-z'()+_,./:=? -]{0,69}[\dA-Za-z'()+_,./:=?-]$/u;
 
 // RFC 2045 §5.1 and RFC 7578 §4.2. The parser has already decoded
@@ -132,14 +126,13 @@ function decodePart(
 function multipartParts(
   response: Response,
   parse: MultipartParser,
-  ordered: boolean
+  ordered: boolean,
+  parameters = multipartParameters(
+    response.headers.get(contentTypeHeader) ?? "",
+    responseMedia
+  )
 ) {
-  const header = response.headers.get(contentTypeHeader) ?? "";
-
-  const boundary = multipartParameters(
-    header,
-    ordered ? partMedia : multipartHeader
-  ).get("boundary");
+  const boundary = parameters.get("boundary");
 
   if (
     !response.body ||
@@ -570,7 +563,11 @@ export function decodeUrlForm(
   header: string,
   descriptor: MultipartDescriptor
 ) {
-  const parameters = mediaParameters(header, "request");
+  if (!responseMedia.test(header)) {
+    throw new TypeError("Invalid URL-encoded form content type");
+  }
+
+  const parameters = headerParameters(header, "content type");
 
   if ((parameters.get("charset") ?? "utf-8") !== "utf-8") {
     throw new TypeError("Expected a UTF-8 URL-encoded form");
@@ -734,11 +731,18 @@ function partParameters(type: string, field: Part | undefined) {
 async function* decodedParts(
   response: Response,
   descriptor: MultipartDescriptor | MultipartSequence,
-  reader: MultipartReader
+  reader: MultipartReader,
+  messageParameters?: Map<string, string>
 ): AsyncGenerator<DecodedPart> {
   let index = 0;
   const ordered = isOrdered(descriptor);
-  const stream = multipartParts(response, reader.parse, ordered);
+
+  const stream = multipartParts(
+    response,
+    reader.parse,
+    ordered,
+    messageParameters
+  );
 
   const { descriptor: active, parts } =
     !ordered && descriptor.tagged
@@ -758,16 +762,16 @@ async function* decodedParts(
     let value: WireField[1];
 
     if (nested) {
-      const source = new Response(part.arrayBuffer, {
-        headers: { [contentTypeHeader]: type },
-      });
+      const source = new Response(part.arrayBuffer);
 
       value = await collectMultipart(
-        decodedParts(source, nested, reader),
+        decodedParts(source, nested, reader, parameters),
         true
       );
     } else {
-      const formField = !ordered && filename === undefined;
+      const formField =
+        (name ?? field?.name) !== undefined && filename === undefined;
+
       value = decodePart(part, filename, field, type, parameters, formField);
     }
 

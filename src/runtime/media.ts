@@ -98,7 +98,13 @@ export const qdtext = /[\t !\u0023-\u005B\u005D-\u007E\u0080-\u00FF]/u.source;
 export const quotedPair = /\\[\t\u0020-\u007E\u0080-\u00FF]/u.source;
 const quotedValue = `"(?:${qdtext}|${quotedPair})*"`;
 
-export const httpParameter = `${mediaToken}=(?:${mediaToken}|${quotedValue})`;
+const httpParameter = `${mediaToken}=(?:${mediaToken}|${quotedValue})`;
+
+// RFC 9110 §5.6.6 permits empty parameters on incoming HTTP fields.
+export const responseMedia = new RegExp(
+  `^${mediaToken}/${mediaToken}(?:[ \\t]*;(?:[ \\t]*${httpParameter})?)*$`,
+  "u"
+);
 
 const requestMedia = new RegExp(
   `^${mediaToken}/${mediaToken}(?:[ \\t]*;[ \\t]*${httpParameter})*$`,
