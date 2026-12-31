@@ -570,6 +570,22 @@ function replyPart(name: string, value: string, type?: string) {
 }
 
 describe("OpenAPI 3.2 named form responses", () => {
+  it("accepts empty HTTP parameters and rejects duplicate charsets", async () => {
+    const download = await responseClient({
+      schema: { type: "object", properties: { value: text } },
+    });
+
+    const header = `${form}; ; charset=UTF-8;`;
+    await expect(download("value=x", header)).resolves.toMatchObject({
+      body: { kind: "decoded", data: { value: "x" } },
+    });
+    await expect(
+      download("value=x", `${header} charset=UTF-8`)
+    ).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+  });
+
   it("collapses same-name fields in order and decodes each declared value once", async () => {
     const media = {
       schema: {

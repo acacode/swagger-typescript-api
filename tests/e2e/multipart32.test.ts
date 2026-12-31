@@ -15,7 +15,8 @@ import type {
 } from "../../src/runtime/types.ts";
 import { parts as formParts } from "../conformance/transport.ts";
 import { consumerDiagnostics } from "../consumer.ts";
-import { doc, pets } from "../support.ts";
+import type { FetchMode } from "../support.ts";
+import { doc, fetchModes, generateForMode, pets } from "../support.ts";
 import { temporaryClientDirectory } from "../temporary.ts";
 import { execute, runExample } from "./process.ts";
 
@@ -79,12 +80,16 @@ type Exchange<Data> = (
 async function client<Data = unknown>(
   media: JsonValue,
   type = mixed,
-  options?: { responseOnly?: boolean }
+  options?: { responseOnly?: boolean; mode?: FetchMode }
 ) {
   const directory = await temporaryClientDirectory();
-  await Sta.write(await pets({ source: source(media, type, options) }), {
-    directory,
-  });
+
+  const generated = await generateForMode(
+    source(media, type, options),
+    options?.mode ?? "zod"
+  );
+
+  await Sta.write(generated, { directory });
 
   const { createClient } = await vi.importActual<{
     createClient: (options: ClientOptions) => {
@@ -439,6 +444,133 @@ function openStream(textValue = "") {
 
   return { stream, cancel };
 }
+
+describe.each(fetchModes)("Multipart responses (%s)", (mode) => {
+  const options = { responseOnly: true, mode };
+
+  it("preserves leading U+FEFF in complete and streamed ordered form fields", async () => {
+    const value = "\uFEFFx";
+
+    const itemSchema = {
+      type: "object",
+      properties: { tag: { ...text, const: value } },
+      required: ["tag"],
+    };
+
+    for (const media of [
+      { schema: { type: "array", items: itemSchema } },
+      { itemSchema },
+    ]) {
+      const { exchange, respond } = await client<
+        unknown[] | AsyncIterable<unknown>
+      >(media, form, options);
+
+      respond(
+        message(
+          "inner",
+          frame(
+            "text/plain",
+            value,
+            'Content-Disposition: form-data; name="tag"\r\n'
+          )
+        )
+      );
+      const { body } = await exchange({});
+      assert(body.kind === "decoded");
+      await expect(Array.fromAsync(body.data)).resolves.toStrictEqual([
+        { tag: value },
+      ]);
+    }
+  });
+
+  it.each([form, mixed])(
+    "decodes %s text with its declared charset and profile",
+    async (type) => {
+      const contentType = "text/plain; charset=iso-8859-1; profile=V2";
+
+      const media =
+        type === form
+          ? {
+              schema: { type: "object", properties: { tag: text } },
+              encoding: { tag: { contentType } },
+            }
+          : {
+              schema: { type: "array", items: text },
+              itemEncoding: { contentType },
+            };
+
+      const disposition =
+        type === form ? 'Content-Disposition: form-data; name="tag"\r\n' : "";
+
+      const { exchange, respond } = await client(media, type, options);
+
+      const part = (mime: string) =>
+        message("inner", frame(mime, Uint8Array.of(0xe9), disposition));
+
+      respond(part(contentType));
+      await expect(exchange({})).resolves.toMatchObject({
+        body: { kind: "decoded", data: type === form ? { tag: "é" } : ["é"] },
+      });
+      respond(part(contentType.toLowerCase()));
+      await expect(exchange({})).resolves.toMatchObject({
+        body: { kind: "invalid" },
+      });
+
+      await expect(
+        Sta.generate({ source: source(media, type) })
+      ).resolves.toMatchObject({
+        ok: false,
+        diagnostics: [{ code: "INPUT_MULTIPART" }],
+      });
+    }
+  );
+
+  it("preserves a case-sensitive profile on a nested response", async () => {
+    const contentType = "multipart/mixed; profile=V2";
+
+    const media = {
+      schema: { type: "array", items: { type: "array", items: text } },
+      itemEncoding: { contentType },
+    };
+
+    const { exchange, respond } = await client(media, mixed, options);
+    const inner = message("nested", frame("text/plain", "value"));
+    respond(message("inner", frame(`${contentType}; boundary=nested`, inner)));
+    await expect(exchange({})).resolves.toMatchObject({
+      body: { kind: "decoded", data: [["value"]] },
+    });
+  });
+
+  it("allows empty HTTP parameters without relaxing MIME part syntax", async () => {
+    const { exchange, fetch } = await client(
+      { schema: { type: "array", items: text } },
+      mixed,
+      options
+    );
+
+    const read = async (header: string, type = "text/plain") => {
+      fetch.mockResolvedValueOnce(
+        new Response(message("inner", frame(type, "x")), {
+          status: 201,
+          headers: { "content-type": header },
+        })
+      );
+
+      return await exchange({});
+    };
+
+    const header = "multipart/mixed; ; boundary=inner;";
+    await expect(read(header)).resolves.toMatchObject({
+      body: { kind: "decoded", data: ["x"] },
+    });
+    await expect(read(header, "text/plain;")).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+    await expect(read(`${header} boundary=x`)).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+  });
+});
 
 describe("Multipart sequences", () => {
   it("rejects inherited sequence items before validating or sending multipart data", async () => {

@@ -124,6 +124,21 @@ const cases: ConstraintCase[] = [
     invalid: {},
   },
   {
+    name: "an array with an untyped property guard and an object-only then branch",
+    schema: {
+      oneOf: [
+        {
+          type: "array",
+          if: { properties: { x: true } },
+          ...conditional("then", { type: "object" }),
+        },
+        { type: "array", minItems: 1 },
+      ],
+    },
+    valid: [1],
+    invalid: [],
+  },
+  {
     name: "a required conditional property",
     schema: {
       properties: {

@@ -658,6 +658,27 @@ describe("OpenAPI 3.2 sequential media", () => {
     }
   );
 
+  it.each(fetchModes)(
+    "keeps the number required by either sequence schema (%s)",
+    async (mode) => {
+      const choice = { anyOf: [ordinary, row({ a: int64 })] };
+
+      for (const [items, itemSchema] of [
+        [choice, ordinary],
+        [ordinary, choice],
+      ] as const) {
+        const media = { schema: { type: "array", items }, itemSchema };
+        const { exchange } = await client(lines, media, '{"a":42}\n', mode);
+        const reply = await exchange({});
+        expect(reply.body).toStrictEqual({
+          kind: "decoded",
+          contentType: lines,
+          data: [{ a: 42 }],
+        });
+      }
+    }
+  );
+
   it("rejects conflicting item choices before sending or returning a complete sequence", async () => {
     const items = {
       anyOf: [row({ a: integer, b: integer }), row({ a: int64, b: int64 })],

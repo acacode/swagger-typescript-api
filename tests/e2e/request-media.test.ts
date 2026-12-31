@@ -24,6 +24,7 @@ const generate = async (openapi: string, client = true) =>
     source: doc({
       openapi,
       components: {
+        schemas: { Lowercase: { type: "string" } },
         securitySchemes: {
           key: { type: "apiKey", in: "header", name: "X-Key" },
         },
@@ -72,6 +73,7 @@ describe("Request media ranges", () => {
       const issues = await consumerDiagnostics(
         await generate("3.1.2", client),
         `
+          type Model = Assert<Equal<api.Lowercase, string>>;
           type Unspecified = /*TS2314*/api.FileInput/*end*/;
           type UnspecifiedGroup = /*TS2314*/api.ImageInput/*end*/;
           type Widened = Assert<Equal<api.FileInput<string>, never>>;

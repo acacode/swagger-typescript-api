@@ -201,6 +201,80 @@ const source = doc({
             },
             "application/json"
           ),
+          232: response(
+            { type: "array", contains: { ...wide, minimum: 0 } },
+            "application/json"
+          ),
+          233: response(
+            {
+              type: "object",
+              dependentSchemas: { flag: { properties: { id: wide } } },
+            },
+            "application/json"
+          ),
+          234: response(
+            {
+              type: "array",
+              allOf: [{ prefixItems: [count] }],
+              contains: { const: 2 },
+              unevaluatedItems: wide,
+            },
+            "application/json"
+          ),
+          235: response(
+            {
+              type: "object",
+              allOf: [record],
+              unevaluatedProperties: wide,
+            },
+            "application/json"
+          ),
+          236: response(
+            {
+              type: "object",
+              properties: { id: wide },
+              required: ["id"],
+              patternProperties: { "^id": { type: "number" } },
+            },
+            "application/json"
+          ),
+          237: taggedIds(
+            { enum: ["b", "abc"] },
+            { type: "string", pattern: "^a", not: { const: "abc" } }
+          ),
+          238: response(
+            { anyOf: [wide, { const: 1 }], not: { const: 0 } },
+            "application/json"
+          ),
+          239: response({ ...list, contains: wide }, "application/json"),
+          240: response(
+            { type: "array", contains: { anyOf: [wide, { const: 1 }] } },
+            "application/json"
+          ),
+          241: response(
+            {
+              type: "array",
+              contains: {
+                type: "object",
+                required: ["a", "b"],
+                anyOf: [
+                  { properties: { a: count, b: wide } },
+                  { properties: { a: wide, b: count } },
+                ],
+              },
+            },
+            "application/json"
+          ),
+          242: response(
+            {
+              type: "object",
+              patternProperties: { "^id": { type: "number" } },
+              dependentSchemas: {
+                flag: { properties: { id: { anyOf: [wide, { const: 1 }] } } },
+              },
+            },
+            "application/json"
+          ),
         },
       },
     },
@@ -549,6 +623,83 @@ describe.each(fetchModes)("Fetch response decoding (%s)", (mode) => {
         ? { kind: "decoded", data: { id: 7n } }
         : { kind: "invalid" }
     );
+  });
+
+  it("applies nested integer conversions only at the matching positions", async () => {
+    const { read } = await consumer(mode);
+
+    for (const [status, value, data] of [
+      [232, "[-1,1,9.007199254740993e15]", [-1, 1n, 9_007_199_254_740_993n]],
+      [233, '{"id":1}', { id: 1 }],
+      [
+        233,
+        '{"id":9007199254740993,"flag":false}',
+        { id: 9_007_199_254_740_993n, flag: false },
+      ],
+      [234, "[1,2,3]", [1, 2, 3n]],
+      [235, '{"id":1,"extra":2}', { id: 1, extra: 2n }],
+      [239, "[1]", [1]],
+    ] as const) {
+      await expect(read(status, value)).resolves.toMatchObject({
+        kind: "decoded",
+        data,
+      });
+    }
+  });
+
+  it("combines a named int64 with the number pattern covering it", async () => {
+    const { read } = await consumer(mode);
+
+    await expect(read(236, '{"id":1,"id2":2}')).resolves.toMatchObject({
+      kind: "decoded",
+      data: { id: 1n, id2: 2 },
+    });
+  });
+
+  it("keeps literal and correlated choices within contains", async () => {
+    const { read } = await consumer(mode);
+
+    for (const [status, wire, data] of [
+      [240, "[1,2]", [1, 2n]],
+      [241, '[{"a":1,"b":2}]', [{ a: 1, b: 2n }]],
+    ] as const) {
+      await expect(read(status, wire)).resolves.toMatchObject({
+        kind: "decoded",
+        data,
+      });
+    }
+  });
+
+  it("shares dictionary constraints with fields declared only in a dependency", async () => {
+    const { read } = await consumer(mode);
+
+    for (const [wire, data] of [
+      ['{"id":2}', { id: 2 }],
+      ['{"flag":true,"id":2,"id2":3}', { flag: true, id: 2n, id2: 3 }],
+      ['{"flag":true,"id":1}', { flag: true, id: 1 }],
+    ] as const) {
+      await expect(read(242, wire)).resolves.toMatchObject({
+        kind: "decoded",
+        data,
+      });
+    }
+  });
+
+  it("retains sibling patterns and literal priorities alongside not", async () => {
+    const { read } = await consumer(mode);
+
+    for (const [status, value, data] of [
+      [237, '{"kind":"a","id":1}', { kind: "a", id: 1n }],
+      [237, '{"kind":"b","id":1}', { kind: "b", id: 1 }],
+      [237, '{"kind":"abc","id":1}', { kind: "abc", id: 1 }],
+      [238, "1", 1],
+      [238, "2", 2n],
+    ] as const) {
+      await expect(read(status, value)).resolves.toMatchObject({
+        kind: "decoded",
+        data,
+      });
+    }
   });
 
   it("checks nested required keys before converting any fields of a oneOf branch", async () => {

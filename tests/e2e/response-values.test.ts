@@ -59,6 +59,44 @@ async function consumer(
     );
 }
 
+describe.each([false, true])("Zod with int64 enabled (%s)", (wide) => {
+  it("checks multipleOf against the original integer digits", async () => {
+    const json = "application/json";
+    const integer = { type: "integer" };
+
+    const get = await consumer(
+      "zod",
+      {
+        200: reply(json, { ...integer, multipleOf: 2 }),
+        201: reply(json, integer),
+        ...(wide && { 202: reply(json, { ...integer, format: "int64" }) }),
+        203: reply(json, { allOf: [integer, { multipleOf: 2 }] }),
+      },
+      `
+        type Count = Assert<Equal<Data<"200">, number>>;
+        return result.body.data;
+      `
+    );
+
+    for (const status of [200, 203]) {
+      for (const [wire, expected] of [
+        ["3", "invalid"],
+        ["9007199254740992.0", 2 ** 53],
+        ["10000000000000000001.0", "invalid"],
+        ["10000000000000000002.0", 1e19],
+        ["9007199254740993.0", "invalid"],
+        ["9.007199254740993e15", "invalid"],
+      ] as const) {
+        await expect(get(status, json, wire)).resolves.toBe(expected);
+      }
+    }
+
+    for (const wire of ["9007199254740993.0", "9.007199254740993e15"]) {
+      await expect(get(201, json, wire)).resolves.toBe(2 ** 53);
+    }
+  });
+});
+
 describe.each(fetchModes)("decoded response values (%s)", (mode) => {
   it("preserves leading U+FEFF in multipart form text and decodes JSON parts", async () => {
     const text = { type: "string" };

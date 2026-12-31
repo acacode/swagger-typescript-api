@@ -127,6 +127,17 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
           wrap(["unevaluatedItems"], exact),
           {
             oneOf: [
+              { minItems: 2 },
+              { ...wrap(["items"], integer), maxItems: 1 },
+            ],
+          },
+        ],
+      },
+      EmptyAlternative: {
+        allOf: [
+          wrap(["unevaluatedItems"], exact),
+          {
+            oneOf: [
               { maxItems: 0 },
               { ...wrap(["items"], integer), minItems: 1 },
             ],
@@ -164,6 +175,7 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
       OptionalObject: row,
       SeparateObject: row,
       SeparateArray: [id],
+      EmptyAlternative: [id],
       LocalObject: { n: 7, extra: id },
       LocalArray: [7],
       Dynamic: keys,
@@ -200,10 +212,13 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
       models["SeparateObjectSchema"]?.safeParse({ other: id }).data,
       { other: id }
     );
-    assert.deepStrictEqual(
-      models["SeparateArraySchema"]?.safeParse([]).data,
-      []
-    );
+
+    for (const name of ["SeparateArray", "EmptyAlternative"]) {
+      const model = models[`${name}Schema`];
+      assert.isDefined(model);
+      assert.deepStrictEqual(model.safeParse([]).data, [], name);
+      assert.deepStrictEqual(model.safeParse([id, id]).data, [id, id], name);
+    }
   });
 
   it.each(["unevaluatedProperties", "unevaluatedItems"] as const)(
