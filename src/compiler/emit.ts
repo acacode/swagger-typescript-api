@@ -1427,6 +1427,84 @@ function objectType(
   return objectTypeNode(fields);
 }
 
+function matchesFunctionMember({ required, name, type }: Field) {
+  if (!required || name === "prototype" || name === "arguments") {
+    return true;
+  }
+
+  const value = typeProjection(type);
+
+  if (!isString(value) || value === "unknown") {
+    return name in Function;
+  }
+
+  return name === "name"
+    ? value === "string"
+    : name === "length" && (value === "number" || value === "integer");
+}
+
+// A union prevents an interface from extending the model. Only add one
+// when an inherited method could stand in for the required field.
+function acceptsMethod(expr: TypeExpr, lookup?: Lookup): boolean {
+  const type = typeProjection(expr);
+
+  if (isString(type)) {
+    return type === "unknown";
+  }
+
+  if (type.kind === "ref") {
+    if (!lookup) {
+      return true;
+    }
+
+    const target = resolveReference(type, lookup);
+
+    return (isString(target) || target.kind !== "ref") && acceptsMethod(target);
+  }
+
+  if (type.kind === "mapped" && type.projection !== undefined) {
+    return type.projection === "unknown" || type.projection === "object";
+  }
+
+  if ("members" in type) {
+    const matches = (member: TypeExpr) => acceptsMethod(member, lookup);
+
+    return type.kind === "intersection"
+      ? type.members.every(matches)
+      : type.members.some(matches);
+  }
+
+  if (type.kind === "object") {
+    return type.index === undefined && type.fields.every(matchesFunctionMember);
+  }
+
+  return type.kind !== "array" && type.kind !== "literal";
+}
+
+function declaredObject(
+  expr: ObjectExpr,
+  emit: (expr: TypeExpr) => ts.TypeNode,
+  { closedObject, lookup }: Projection
+) {
+  const object = objectType(expr, emit, closedObject);
+
+  const keys = expr.fields
+    .filter(
+      ({ required, name, type }) =>
+        required && objectMethods.has(name) && acceptsMethod(type, lookup)
+    )
+    .map(({ name }) => literalType(name));
+
+  return keys.length
+    ? f.createIntersectionTypeNode([
+        object,
+        f.createTypeReferenceNode("DeclaredKeys", [
+          f.createTupleTypeNode(keys),
+        ]),
+      ])
+    : object;
+}
+
 function itemRequirements(type: Exclude<TypeExpr, string>, lookup: Lookup) {
   if (type.kind === "ref") {
     const target = lookup(type.id);
@@ -1618,7 +1696,7 @@ function expressionType(
     }
 
     case "object": {
-      return objectType(expr, emit, context.closedObject);
+      return declaredObject(expr, emit, context);
     }
 
     default: {

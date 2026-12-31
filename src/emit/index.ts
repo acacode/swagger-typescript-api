@@ -72,6 +72,7 @@ interface Method {
   result: string;
   required: boolean;
   ranged: boolean;
+  jsonArray: boolean;
   guard: RequestGuard | undefined;
   members: MemberField[];
   inferred: string[];
@@ -94,6 +95,19 @@ function optionalChoice({ guard, required }: Method) {
   );
 }
 
+function optionalInput(method: Method) {
+  if (method.required) {
+    return false;
+  }
+
+  return (
+    method.ranged ||
+    method.members.length > 0 ||
+    method.jsonArray ||
+    optionalChoice(method)
+  );
+}
+
 function argumentKeys(guard: RequestGuard | undefined) {
   if (guard?.name === "CheckedJsonRequest") {
     return ", Original";
@@ -102,8 +116,39 @@ function argumentKeys(guard: RequestGuard | undefined) {
   return guard?.name === "CheckedRequest" ? ", Keys" : "";
 }
 
+function arraySource({ jsonArray, guard }: Method) {
+  if (!jsonArray) {
+    return null;
+  }
+
+  if (guard?.inferKeys === true || guard?.name === "CheckedJsonRequest") {
+    return "Original";
+  }
+
+  return guard && guard.name !== "CheckedRequest" ? "Submitted" : "ArrayInput";
+}
+
+function methodArguments(method: Method, request: string, model: string) {
+  const source = arraySource(method);
+
+  const check = (...args: string[]) =>
+    `runtime.CheckedArrayArguments<${[source, model, ...args].join(", ")}>`;
+
+  if (optionalChoice(method)) {
+    const args = `RequestArguments<${request}${argumentKeys(method.guard)}>`;
+
+    return `(...[input, call]: ${source ? check(args) : args})`;
+  }
+
+  const optional = optionalInput(method);
+  const fallback = optional || method.required ? "" : " = {}";
+  const call = source ? `...[call]: ${check()}` : "call?: runtime.CallOptions";
+
+  return `(input${optional ? "?" : ""}: ${request}${fallback}, ${call})`;
+}
+
 function methodSignature(method: Method) {
-  const { ranged, required, input, inferred, guard } = method;
+  const { ranged, input, inferred, guard } = method;
 
   const parameters = ranged
     ? ["const M extends string", ...inferred.map((name) => `${name} = unknown`)]
@@ -120,7 +165,8 @@ function methodSignature(method: Method) {
   const types = ranged ? ["NoInfer<M>", ...supplied] : supplied;
   const args = types.length ? `<${types.join(", ")}>` : "";
   const modifier = guard?.preserveLiterals === true ? "const " : "";
-  let request = `Contracts.${input}${args}`;
+  const model = `Contracts.${input}${args}`;
+  let request = model;
 
   if (guard) {
     parameters.push(`${modifier}Submitted = unknown`);
@@ -147,31 +193,39 @@ function methodSignature(method: Method) {
     request = `runtime.CheckedMembers<${request}, Members, ${fields}${guard ? ", Submitted" : ""}>`;
   }
 
-  const generics = parameters.length ? `<${parameters.join(", ")}>` : "";
+  if (arraySource(method) === "ArrayInput") {
+    parameters.push("ArrayInput = unknown");
+    request = `runtime.ArrayRequest<${request}, ArrayInput>`;
+  }
 
   if (ranged) {
     request = `{contentType?: M} & ${request}`;
   }
 
-  if (optionalChoice(method)) {
-    return `${generics}(...[input, call]: RequestArguments<${request}${argumentKeys(guard)}>)`;
-  }
+  const generics = parameters.length ? `<${parameters.join(", ")}>` : "";
 
-  if (ranged || method.members.length) {
-    return `${generics}(input${required ? "" : "?"}: ${request}, call?: runtime.CallOptions)`;
-  }
+  return generics + methodArguments(method, request, model);
+}
 
-  return `${generics}(input: ${request}${required ? "" : " = {}"}, call?: runtime.CallOptions)`;
+function methodContracts(method: Method) {
+  const { guard, members } = method;
+  const source = arraySource(method);
+
+  return [
+    ...(source ? ["CheckedArrayArguments"] : []),
+    ...(source === "ArrayInput" ? ["ArrayRequest"] : []),
+    ...(members.length ? ["CheckedMembers"] : []),
+    ...(guard ? [guard.name] : []),
+    ...(guard?.fields && guard.fields.size > 0 ? ["SubmittedField"] : []),
+  ];
 }
 
 async function groupFactory(group: Group) {
   const members = await Promise.all(
     group.methods.map(async (entry) => {
-      const { method, result, required, descriptor, comment } = entry;
+      const { method, result, descriptor, comment } = entry;
       const signature = methodSignature(entry);
-
-      const optional = !required && (entry.ranged || entry.members.length > 0);
-      const value = optional || optionalChoice(entry) ? "input ?? {}" : "input";
+      const value = optionalInput(entry) ? "input ?? {}" : "input";
 
       const response = `Contracts.${result}`;
       const argument = await print(literal(descriptor));
@@ -362,8 +416,8 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
   const used = usedContractTypes(simplified);
 
   if (!options.client) {
-    if (groups.length) {
-      contracts.push(runtime.standalone(used));
+    if (groups.length || used.length) {
+      contracts.push(runtime.standalone(used, groups.length > 0));
     }
 
     contracts.push(...types);
@@ -372,7 +426,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     return program;
   }
 
-  if (groups.length) {
+  if (used.length) {
     contracts.push(`import type { ${used.join(", ")} } from "./runtime.ts";`);
   }
 
@@ -415,15 +469,7 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
       validators,
       [
         ...used,
-        ...groups.flatMap((group) =>
-          group.methods.flatMap(({ guard, members }) => [
-            ...(members.length ? ["CheckedMembers"] : []),
-            ...(guard ? [guard.name] : []),
-            ...(guard?.fields && guard.fields.size > 0
-              ? ["SubmittedField"]
-              : []),
-          ])
-        ),
+        ...groups.flatMap((group) => group.methods.flatMap(methodContracts)),
       ]
     ),
     validators,

@@ -1340,6 +1340,7 @@ export function compileOperation(
       return {
         method,
         ranged,
+        jsonArray: choices.some((choice) => schemas.jsonArrays.has(choice)),
         members: compiler.client
           ? memberFields(op, schemas, inputs, ranged)
           : [],

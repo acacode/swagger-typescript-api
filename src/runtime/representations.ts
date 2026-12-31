@@ -1,6 +1,6 @@
 import { isJsonMediaType, mediaType, multipart } from "./media.ts";
 import type { BinaryMime } from "./media.ts";
-import type { ParameterDescriptor } from "./types.ts";
+import type { CallOptions, ParameterDescriptor } from "./types.ts";
 
 export function forbidsRequestBody(method: string) {
   return method === "GET" || method === "HEAD";
@@ -826,6 +826,42 @@ type AllowedNames<
 
 type NonCallableObject = object & { [Symbol.hasInstance]?: never };
 
+type DeclaredValue =
+  | NonCallableObject
+  | (object & { bind?: never })
+  | PresentJsonValue
+  | symbol
+  | undefined;
+
+// TypeScript checks a discriminated union against the source's declared
+// keys. Keep the unknown branch so callers can read and write any value.
+type DeclaredField<
+  K extends keyof Prototype,
+  Value = unknown,
+> = globalThis.NoInfer<
+  | Record<K, null>
+  | (Record<K, Value> &
+      globalThis.NoInfer<
+        Record<K, Value & DeclaredValue> | { [Symbol.iterator]: never }
+      >)
+>;
+
+type DeclaredFields<Keys> = Keys extends [
+  infer K extends keyof Prototype,
+  ...infer Rest,
+]
+  ? DeclaredField<K> & DeclaredFields<Rest>
+  : unknown;
+
+// Keep a single alternative for the entire object. One per field would
+// multiply the branches checked for requests with several such names.
+/** @public */
+export type DeclaredKeys<Keys extends (keyof Prototype)[]> = object &
+  (Keys[number] extends keyof (readonly unknown[])
+    ? globalThis.NoInfer<NonArrayObject>
+    : unknown) &
+  (DeclaredFields<Keys> | { [Symbol.iterator]: never });
+
 // An own method can match an inherited signature but still emit a JSON
 // field. Its serialized value must match the declaration or be omitted.
 type JsonMethod<K extends keyof Prototype, Value = never> = Prototype[K] & {
@@ -955,9 +991,12 @@ type RemainingJson<T, All, S> = S extends unknown
   : never;
 
 type NestedJsonObject<T, S> =
-  RequiredJsonMethods<T> extends keyof Extract<S, T>
+  RequiredJsonMethods<T> extends keyof DeclaredMembers<MatchingJson<T, S>>
     ? [T] extends [S]
-      ? NestedJsonFields<T, NarrowJsonMembers<T, MatchingJson<T, S>>>
+      ? NestedJsonFields<
+          T,
+          NarrowJsonMembers<DeclaredMembers<T>, MatchingJson<T, S>>
+        >
       : NestedJsonFields<T, MatchingJson<T, S>>
     : never;
 
@@ -1009,6 +1048,14 @@ type PresentJsonModel<T> = T extends object
       } & (T extends readonly unknown[] ? unknown : NonArrayObject)
   : T;
 
+type NestedRequestFields<T> = T extends object
+  ? IsRecursiveArray<T> extends true
+    ? T
+    : RequestFields<{
+        [K in keyof T]: NestedRequestFields<RequestFields<T[K]>>;
+      }>
+  : T;
+
 type CheckedNestedJson<
   T,
   S,
@@ -1040,7 +1087,7 @@ type CheckedJsonFields<
 > = Mode extends {
   nested: unknown;
 }
-  ? CheckedNestedJson<T, Source, K>
+  ? CheckedNestedJson<NestedRequestFields<T>, Source, K>
   : [K] extends [never]
     ? T
     : PresentJsonFields<
@@ -1184,6 +1231,12 @@ type JsonChecks<Model, Mode> = Mode extends "json"
   ? RequiredJsonMethods<Model> | RequiredUnknown<Model>
   : Extract<Mode, JsonMode>;
 
+type RequestFields<T> = T extends object
+  ? [RequiredJsonMethods<T>] extends [never]
+    ? T
+    : NoInfer<object & { [K in keyof T]: T[K] }>
+  : T;
+
 type CheckedBody<
   Model,
   Supplied,
@@ -1255,7 +1308,7 @@ export type CheckedRequest<
 > = (PropertyKey extends Keys ? Original : unknown) & {
   [K in keyof Input]: K extends "body"
     ? CheckedBody<
-        Input[K],
+        RequestFields<Input[K]>,
         Supplied,
         | InvalidBody<Input>
         | (Mode extends "range" ? never : Blob)
@@ -1279,6 +1332,52 @@ export type CheckedJsonRequest<
   Mode = "json",
 > = (unknown extends Original ? Original : unknown) &
   CheckedRequest<Input, Submitted, Mode, never, Original>;
+
+// An array that collapsed to never can make the request look identical
+// to Input. Keep the submitted request as an inference candidate too.
+/** @public */
+export type ArrayRequest<Input, Submitted> = unknown extends Submitted
+  ? Submitted & (Input | NoInfer<Input>)
+  : Input;
+
+type ArrayModel<Submitted, Input> = [Input] extends [{ contentType: unknown }]
+  ? Extract<Input, { contentType: FieldAt<Submitted, "contentType"> }>
+  : Input;
+
+type AllowedArrays<Input, Body = FieldAt<Input, "body">> = unknown extends Body
+  ? unknown
+  : Extract<Body, readonly unknown[]>;
+
+type ArrayMethods =
+  | keyof Prototype
+  | Exclude<keyof unknown[], number | "length">;
+
+// A conflicting method such as toString: undefined reduces an array
+// intersection to never. TypeScript preserves its elements when the
+// conflicting property is explicitly declared as never.
+type ArrayMatch<Actual, Allowed> = Actual extends Allowed
+  ? [Actual & Record<ArrayMethods, never>] extends [Allowed]
+    ? unknown[]
+    : object
+  : unknown[];
+
+type SubmittedArray<T, Input> = T extends { body: infer Body }
+  ? ArrayMatch<Body, AllowedArrays<ArrayModel<T, Input>>>
+  : unknown[];
+
+// Check the argument tuple, since a body reduced to never is assignable to
+// any field type. Only an array remainder admits numeric indices.
+/** @public */
+export type CheckedArrayArguments<
+  Submitted,
+  Input,
+  Args extends unknown[] = [call?: CallOptions | undefined],
+  Indices = keyof SubmittedArray<Submitted, Input>,
+> = unknown extends Submitted
+  ? Args
+  : [Indices & number] extends [never]
+    ? Args & { length: Indices }
+    : Args;
 
 // A dictionary on a different media type can widen the inferred keys
 // to string. Recover the keys of just this media type from the original.
@@ -1523,7 +1622,7 @@ type MatchedContent<
 ]
   ? MediaEssence<First[0]> extends MatchingRanges<MediaEssence<Name>>
     ? Attributes extends MediaAttributes<First[0]>
-      ? { contentType: Name; body: First[1] }
+      ? { contentType: Name } & { body: First[1] }
       : MatchedContent<Name, Rest, Attributes>
     : MatchedContent<Name, Rest, Attributes>
   : never;

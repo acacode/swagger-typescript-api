@@ -550,6 +550,39 @@ function dependencies(
   }
 }
 
+function constrainsArray(type: Exclude<TypeExpr, string>) {
+  if (type.kind === "literal") {
+    return Array.isArray(type.value);
+  }
+
+  if (
+    type.kind === "array" &&
+    (type.prefix.length > 0 || type.item !== "unknown")
+  ) {
+    return true;
+  }
+
+  const bounds = type.kind === "array" ? type : checkedArrayBounds(type);
+
+  return (
+    bounds !== undefined &&
+    (bounds.min > 0 || (bounds.max ?? Infinity) <= tupleLimit)
+  );
+}
+
+function includeArrayAliases(
+  arrays: Set<TypeExpr>,
+  parents: Map<TypeExpr, Set<Exclude<TypeExpr, string>>>
+) {
+  for (const type of arrays) {
+    for (const parent of parents.get(type) ?? []) {
+      if (parent.kind !== "object" && parent.kind !== "array") {
+        arrays.add(parent);
+      }
+    }
+  }
+}
+
 function jsonParents(
   roots: Iterable<TypeExpr>,
   lookup: (id: string) => TypeExpr | undefined
@@ -557,6 +590,7 @@ function jsonParents(
   const pending = new Set(roots);
   const parents = new Map<TypeExpr, Set<Exclude<TypeExpr, string>>>();
   const unknowns = new Set<TypeExpr>(["unknown"]);
+  const arrays = new Set<TypeExpr>();
 
   for (const type of pending) {
     const scalar = isString(type);
@@ -568,6 +602,10 @@ function jsonParents(
       }
 
       continue;
+    }
+
+    if (constrainsArray(type)) {
+      arrays.add(type);
     }
 
     const children =
@@ -583,14 +621,20 @@ function jsonParents(
     }
   }
 
-  return { parents: (type: TypeExpr) => parents.get(type) ?? [], unknowns };
+  includeArrayAliases(arrays, parents);
+
+  return {
+    parents: (type: TypeExpr) => parents.get(type) ?? [],
+    arrays,
+    unknowns,
+  };
 }
 
 export function nestedJsonFields(
   roots: Iterable<TypeExpr>,
   lookup: (id: string) => TypeExpr | undefined
 ) {
-  const { parents, unknowns } = jsonParents(roots, lookup);
+  const { parents, arrays, unknowns } = jsonParents(roots, lookup);
   const unknownMembers = new Map<TypeExpr, number>();
   const required = new Set<TypeExpr>();
   const nested = new Set<TypeExpr>();
@@ -641,7 +685,7 @@ export function nestedJsonFields(
     }
   }
 
-  return { nested, required };
+  return { arrays, nested, required };
 }
 
 export function references(

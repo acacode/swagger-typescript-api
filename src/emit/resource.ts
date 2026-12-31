@@ -21,9 +21,12 @@ const caseTypes = [
 
 export const contractTypes = [
   ...caseTypes,
+  "DeclaredKeys",
   "TextValue",
   "CheckedRequest",
   "CheckedJsonRequest",
+  "ArrayRequest",
+  "CheckedArrayArguments",
   "CheckedMediaRequest",
   "CheckedRangeRequest",
   "CheckedMembers",
@@ -264,8 +267,11 @@ async function extract(file: ts.SourceFile, decoding?: ts.SourceFile) {
     }
   }
 
-  function standalone(contracts: string[]) {
-    const used = new Set([...caseTypes, ...contracts]);
+  function standalone(contracts: string[], hasOperations: boolean) {
+    const used = new Set(
+      hasOperations ? [...caseTypes, ...contracts] : contracts
+    );
+
     includeDependencies(used);
 
     return statements

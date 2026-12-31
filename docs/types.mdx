@@ -19,7 +19,9 @@ The Fetch client and [standalone contracts](/cli#choose-the-output) share the sa
 
 The same rules apply inside objects and arrays. An array of `int64` integers has type `bigint[]`. An optional property may be omitted. Pass `null` only when the schema allows it.
 
-If a response omits a property such as `constructor` or `toString`, reading it can return a method inherited from `Object.prototype`. For an optional string field, check `typeof order.constructor === "string"` before using it as a string. When you assign a value to a model with a required `toString` field of type `unknown`, TypeScript can count the inherited method as that field.
+If a response omits a property such as `constructor` or `toString`, reading it can return a method inherited from `Object.prototype`. For an optional string field, check `typeof order.constructor === "string"` before using it as a string.
+
+If a model requires `toString` with type `unknown`, the source type must declare that field. Both `{}` and a variable of type `{ other: number }` fail the assignment. The generator uses a union for fields that could otherwise match an inherited method. To extend such a model, use an intersection like `type Extended = Order & { id: number }`. If TypeScript cannot check a generic field with many alternatives, give the source a type such as `{ toString: unknown }` before assigning it to the model.
 
 In a [Swagger 2.0 Schema Object](https://spec.openapis.org/oas/v2.0.html#schema-object), a single schema in `items` applies to every element. [A list of schemas applies by position](https://datatracker.ietf.org/doc/html/draft-fge-json-schema-validation-00#section-8.2.3.2). For example, `items: [{ type: string }]` allows `[]`, `["a"]` and `["a", 42]` but rejects `[42]`. Use `minItems` and `maxItems` to set the length.
 
@@ -42,6 +44,8 @@ For a JSON body with `additionalProperties: false`, both Fetch clients check the
 A required JSON field of type `unknown` must still appear in the serialised body. For example, `{ box: { value: undefined } }` becomes `{ box: {} }`. Both clients check nested objects and array items at the call site when they can infer the field type. Narrow a value of type `string | undefined` before passing it as a required field. If a helper forwards `{ value: T }`, constrain `T` to the values you send, such as `T extends string | number`.
 
 When you store an array that mixes a model and an object literal, TypeScript can infer the model type for every item. Pass the array directly or use a tuple that preserves each item's type.
+
+Avoid attaching properties to arrays. For example, TypeScript can reduce the type of `Object.assign(["x"], { toString: undefined })` to `never` because the property conflicts with the array method. The Fetch client checks the original element type when TypeScript can still infer it. If you store the result as `never` or `number[]`, the client sees only that type. Pass a plain array or enable [Zod validation](/requests#handle-invalid-input) to check the actual items before sending.
 
 An `undefined` array element keeps its position. For example, `[undefined]` becomes `[null]`.
 

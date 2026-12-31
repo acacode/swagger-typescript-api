@@ -356,7 +356,7 @@ export function emitSchemas({
 
   const declarations = emitDeclarations(env, options, unique);
 
-  const { nested, required } = nestedJsonFields(
+  const { arrays, nested, required } = nestedJsonFields(
     jsonBodies.values(),
     declarations.inputType
   );
@@ -370,6 +370,7 @@ export function emitSchemas({
 
   return {
     ...declarations,
+    jsonArrays: mediaWith(arrays),
     nestedJson: mediaWith(nested),
     requiredJson: mediaWith(required),
     textScalars,
