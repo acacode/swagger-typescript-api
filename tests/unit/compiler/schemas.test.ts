@@ -42,6 +42,12 @@ const responseTypes = `
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
+const requiredField = (name: string, type: Raw) => ({
+  type: "object",
+  properties: { [name]: type },
+  required: [name],
+});
+
 const select = (keyword: "then" | "else", schema: Raw) => ({
   [keyword]: schema,
 });
@@ -1612,13 +1618,17 @@ components:
         Anything: true,
         Label: { type: "string" },
         Alias: ref("Label"),
+        Count: { type: "integer" },
+        Choice: { anyOf: [ref("Alias"), ref("Count")] },
+        OpenChoice: { anyOf: [ref("Alias"), ref("Anything")] },
+        Selected: requiredField("valueOf", ref("Choice")),
         Named: {
           type: "object",
           properties: {
             toString: ref("Alias"),
             constructor: {
               type: "object",
-              properties: { name: { type: "integer" } },
+              properties: { name: ref("Count") },
               required: ["name"],
             },
           },
@@ -1635,7 +1645,7 @@ components:
         },
         Entry: {
           type: "object",
-          properties: { constructor: true, valueOf: ref("Anything") },
+          properties: { constructor: true, valueOf: ref("OpenChoice") },
           required: ["constructor", "valueOf"],
         },
         Tree: {
@@ -1659,6 +1669,9 @@ components:
         interface Entry { constructor: unknown; valueOf: unknown }
         interface Extended extends api.Typed { id: number }
         interface Labelled extends api.Named { id: number }
+        interface Chosen extends api.Selected { id: number }
+        const selected: Chosen = { id: 1, valueOf: "text" };
+        const numeric: Chosen = { id: 2, valueOf: 42 };
         declare const own: Entry, input: unknown;
         const entry: api.Entry = own;
         entry.constructor = input;
@@ -1681,6 +1694,40 @@ components:
       expect(issues).toStrictEqual([]);
     }
   );
+
+  it("follows the types of inherited function properties through recursive models", async () => {
+    const result = await contracts(
+      {
+        Count: { type: "integer" },
+        Leaf: requiredField("name", ref("Count")),
+        Link: requiredField("caller", ref("Leaf")),
+        Label: requiredField("valueOf", ref("Link")),
+        Recursive: requiredField("constructor", ref("Recursive")),
+        Constant: requiredField("constructor", { const: { prototype: 1 } }),
+        Method: requiredField(
+          "constructor",
+          requiredField("name", requiredField("toUpperCase", {}))
+        ),
+      },
+      {},
+      "3.1.2"
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      interface Labelled extends api.Label { id: number }
+      const label: Labelled = { id: 1, valueOf: { caller: { name: 2 } } };
+      const constant: api.Constant = { constructor: { prototype: 1 } };
+      const method: api.Method = { constructor: { name: { toUpperCase: 1 } } };
+      const /*TS2322*/missingRecursive/*end*/: api.Recursive = {};
+      const /*TS2322*/missingConstant/*end*/: api.Constant = {};
+      const /*TS2322*/missingMethod/*end*/: api.Method = {};
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
 
   it("prevents arrays from bypassing item constraints through an object alternative", async () => {
     const integer = { type: "integer" };
