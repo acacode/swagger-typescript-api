@@ -72,7 +72,14 @@ function objectPlan(
 }
 
 const scalarPlans: Record<Extract<TypeExpr, string>, IntegerPlan> = {
-  int64: { kind: "integer", integer: true },
+  int64: {
+    kind: "integer",
+    integer: true,
+    numeric: [
+      ["gte", "-9223372036854775808"],
+      ["lte", "9223372036854775807"],
+    ],
+  },
   integer: { kind: "integer" },
   number: { kind: "number" },
   boolean: { kind: "boolean" },
