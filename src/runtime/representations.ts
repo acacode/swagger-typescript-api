@@ -2538,11 +2538,21 @@ type IntegerFieldResult<S, Fallback = S> = S extends {
     : unknown
   : Fallback;
 
-// Integer fields can include mixed unions. Only constrain the value type
-// on numeric fields, where JSON also accepts boxed numbers.
-type ProjectedIntegerType<T> = [T] extends [number | undefined]
-  ? globalThis.Number | (undefined extends T ? OmittedJsonField : never)
-  : unknown;
+// A field can allow other JSON kinds alongside integers. JSON unboxes
+// primitive wrappers and serialises readonly arrays like mutable ones.
+type ProjectedIntegerType<T, Value> = T extends number
+  ? globalThis.Number
+  : T extends string
+    ? globalThis.String
+    : T extends boolean
+      ? globalThis.Boolean
+      : T extends undefined
+        ? OmittedJsonField
+        : T extends readonly unknown[]
+          ? readonly unknown[]
+          : T extends object
+            ? object & Exclude<Value, readonly unknown[]>
+            : T;
 
 type InvalidIntegerProjection<
   Model,
@@ -2559,7 +2569,9 @@ type InvalidIntegerProjection<
       >
       ? | FractionalNumber<Fields[Name]>
         | (Fields[Name] extends infer Value extends NumericMember<never>
-            ? [Value] extends [ProjectedIntegerType<JsonChild<Model, Name>>]
+            ? [Value] extends [
+                ProjectedIntegerType<JsonChild<Model, Name>, Value>,
+              ]
               ? never
               : Value
             : never)
