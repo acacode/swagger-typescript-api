@@ -4,6 +4,7 @@ import { assert, describe, expect, it, vi } from "vitest";
 
 import { generate } from "../../src/index.ts";
 import type { JsonValue, Raw } from "../../src/ir.ts";
+import { parts as formParts } from "../conformance/transport.ts";
 import { compileConsumer, consumerDiagnostics } from "../consumer.ts";
 import {
   contents,
@@ -2874,6 +2875,241 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     await expect(sent[1]?.text()).resolves.toBe("v=1");
   });
 
+  it("encodes fields declared by successful multipart branches", async () => {
+    const multipart = "multipart/form-data";
+
+    const variants = {
+      type: "object",
+      oneOf: [
+        {
+          required: ["kind", "x"],
+          properties: { kind: { const: "many" }, x: list },
+        },
+        {
+          required: ["kind", "x"],
+          properties: { kind: { const: "one" }, x: ref("RecordItem") },
+        },
+      ],
+    };
+
+    const counts = {
+      type: "object",
+      anyOf: [
+        { required: ["count"], properties: { count: number, note: text } },
+        { required: ["name"], properties: { name: text } },
+        { required: ["name"], properties: { name: {} } },
+        { required: ["name"], properties: { name: { maxLength: 1 }, x: list } },
+      ],
+    };
+
+    const guarded = {
+      type: "object",
+      properties: { kind: text },
+      if: { properties: { kind: { const: "other" } } },
+      else: { properties: { x: list } },
+    };
+
+    const source = document({
+      "/counts": send("counts", { [multipart]: { schema: counts } }),
+      "/variants": send("variants", { [multipart]: { schema: variants } }),
+      "/nested": send("nested", {
+        "multipart/mixed": {
+          schema: { type: "array", items: guarded },
+          itemEncoding: { contentType: multipart },
+        },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+        await items.counts({body:{count:42}});
+        await items.counts({body:{count:1,name:"ok",note:undefined}});
+        await items.variants({body:{kind:"one",x:{name:"ok"}}});
+        await items.variants({body:{kind:"many",x:[1,2]}});
+        await items.nested({body:[{kind:"many",x:[3,4]},{kind:"other",x:"plain"}]});
+        for (const submit of [
+          () => items.nested({body:[{kind:"other",x:[5]}]}),
+          () => items.counts({body:{name:new Blob(["long"]),x:[6]}}),
+        ]) {
+          try {
+            await submit();
+            throw new Error("Sent an inactive multipart field");
+          } catch (error) {
+            if (!(error instanceof TypeError) || error.message !== "No multipart representation for x") throw error;
+          }
+        }
+      `,
+      mode
+    );
+
+    expect(sent).toHaveLength(5);
+
+    const fields = [];
+
+    for (const request of sent.slice(0, 4)) {
+      const entries = await formParts(request);
+      fields.push(
+        entries.map(({ name, headers, text: value }) => [
+          name,
+          headers["content-type"],
+          value,
+        ])
+      );
+    }
+
+    expect(fields).toStrictEqual([
+      [["count", undefined, "42"]],
+      [
+        ["count", undefined, "1"],
+        ["name", undefined, "ok"],
+      ],
+      [
+        ["kind", undefined, "one"],
+        ["x", json, '{"name":"ok"}'],
+      ],
+      [
+        ["kind", undefined, "many"],
+        ["x", undefined, "1"],
+        ["x", undefined, "2"],
+      ],
+    ]);
+
+    const nested = await sent[4]?.text();
+    assert.isDefined(nested);
+
+    const pattern =
+      /name="x"\r\nContent-Type: text\/plain\r\n\r\n(?<value>[^\r]+)/gu;
+
+    expect(
+      [...nested.matchAll(pattern)].map((match) => match.groups?.["value"])
+    ).toStrictEqual(["3", "4", "plain"]);
+  });
+
+  it("reads multipart JSON getters in serialization order", async () => {
+    const schema = {
+      type: "object",
+      properties: { kind: text, info: { type: "object" } },
+      if: { properties: { kind: { const: "one" } } },
+      else: { properties: { x: list } },
+    };
+
+    const source = document({
+      "/submit": send("submit", { "multipart/form-data": { schema } }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+        const custom = {
+          nested: { get ignored() { throw new Error("Read a hidden property"); } },
+          toJSON() { return { a: "ok" }; },
+        };
+        const info = { id: 1, get note() { this.id = 2; return "ok"; } };
+        await items.submit({body:{kind:"one",info:custom}});
+        await items.submit({body:{kind:"one",info}});
+      `,
+      mode
+    );
+
+    const fields = await Promise.all(sent.map(formParts));
+    expect(fields.map((parts) => parts.map((part) => part.text))).toStrictEqual(
+      [
+        ["one", '{"a":"ok"}'],
+        ["one", '{"id":1,"note":"ok"}'],
+      ]
+    );
+  });
+
+  it("omits undefined JSON fields when selecting multipart branches", async () => {
+    const info = {
+      type: "object",
+      required: ["id"],
+      properties: { id: number, note: text },
+    };
+
+    const schema = {
+      type: "object",
+      properties: { meta: { type: "object" }, info: { type: "object" } },
+      if: { not: { properties: { info } } },
+      else: { properties: { x: list } },
+    };
+
+    const source = document({
+      "/submit": send("submit", {
+        "multipart/form-data": {
+          schema,
+          encoding: { info: { contentType: json } },
+        },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+        let id = 1, reads = 0;
+        const meta = { toJSON() { return { id: id++ }; } };
+        const info = { get id() { reads++; return id; }, note: undefined };
+        await items.submit({body:{meta,info,x:[1,2]}});
+        if (${mode === "default"} && reads !== 1) throw new Error("Read id twice");
+        const projected = { id: 3, get note() { return undefined; }, toJSON() { return { id: this.id + 1 }; } };
+        await items.submit({body:{info:projected,x:[3]}});
+      `,
+      mode
+    );
+
+    const [request, projected] = sent;
+    assert.isDefined(request);
+    assert.isDefined(projected);
+    const fields = await formParts(request);
+    expect(fields.map((part) => [part.name, part.text])).toStrictEqual([
+      ["meta", '{"id":1}'],
+      ["info", '{"id":2}'],
+      ["x", "1"],
+      ["x", "2"],
+    ]);
+    const custom = await formParts(projected);
+    expect(custom.map((part) => [part.name, part.text])).toStrictEqual([
+      ["info", '{"id":4}'],
+      ["x", "3"],
+    ]);
+  });
+
+  it("keeps exact int64 values when rechecking multipart JSON branches", async () => {
+    const int64 = { type: "integer", format: "int64" };
+
+    const info = {
+      type: "object",
+      required: ["id", "count"],
+      properties: { id: int64, count: { ...int64, multipleOf: 3 } },
+    };
+
+    const schema = {
+      type: "object",
+      oneOf: [
+        { required: ["info"], properties: { info } },
+        { required: ["name"], properties: { name: text } },
+      ],
+    };
+
+    const source = document({
+      "/submit": send("submit", { "multipart/form-data": { schema } }),
+    });
+
+    const sent = await exercise(
+      source,
+      `await items.submit({body:{info:{id:9223372036854775807n,count:9007199254740993n}}});`,
+      mode
+    );
+
+    const [request] = sent;
+    assert.isDefined(request);
+    const fields = await formParts(request);
+    expect(fields.map((part) => [part.name, part.text])).toStrictEqual([
+      ["info", '{"id":9223372036854775807,"count":9007199254740993}'],
+    ]);
+  });
+
   it("distinguishes raw, URL-encoded and styled multipart fields", async () => {
     const multipart = "multipart/form-data";
 
@@ -3457,6 +3693,145 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
 
     expect(issues).toStrictEqual([]);
   });
+});
+
+describe("Multipart branch selection in the default client", () => {
+  const multipart = "multipart/form-data";
+
+  it("captures a file before a later JSON part changes its name", async () => {
+    const file = { type: "string", contentEncoding: "binary" };
+
+    const schema = {
+      type: "object",
+      properties: { file, info: { type: "object" } },
+      if: { properties: { info: { properties: { id: number } } } },
+      else: { properties: { x: list } },
+    };
+
+    const source = document({
+      "/submit": send("submit", { [multipart]: { schema } }),
+    });
+
+    const [request] = await exercise(
+      source,
+      `
+        let id = 1;
+        class Upload extends File {
+          override get name() { return "item-" + id + ".txt"; }
+        }
+        const file = new Upload(["data"], "item-1.txt");
+        const info = { toJSON() { return { id: id++ }; } };
+        await items.submit({body:{file,info}});
+      `,
+      "default"
+    );
+
+    assert.isDefined(request);
+    const [upload, info] = await formParts(request);
+    expect(upload?.filename).toBe("item-1.txt");
+    expect(info?.text).toBe('{"id":1}');
+  });
+
+  it("packs the array items read by the branch condition", async () => {
+    const schema = {
+      type: "object",
+      properties: { values: list },
+      if: { not: { properties: { values: list } } },
+      else: { properties: { x: list } },
+    };
+
+    const encoding = { values: { style: "form", explode: false } };
+
+    const source = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/submit": send("submit", { [multipart]: { schema, encoding } }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+        let reads = 0;
+        const values: [number, number] = [0, 3];
+        Object.defineProperty(values, "0", { get() { return ++reads; } });
+        await items.submit({body:{values,x:[4]}});
+      `,
+      "default"
+    );
+
+    const [request] = sent;
+    assert.isDefined(request);
+    const fields = await formParts(request);
+    expect(fields.map((part) => part.text)).toStrictEqual(["1,3", "4"]);
+  });
+
+  it.each([multipart, "multipart/mixed"])(
+    "selects outer branches from the JSON sent in each nested %s message",
+    async (contentType) => {
+      const forms = (item: Raw) => ({
+        type: "array",
+        items:
+          contentType === multipart
+            ? { type: "object", properties: { item } }
+            : { type: "array", items: item },
+      });
+
+      const check = forms({
+        type: "object",
+        required: ["id"],
+        properties: { id: number, note: text },
+      });
+
+      const schema = {
+        type: "object",
+        properties: { inner: forms({ type: "object" }) },
+        if: { not: { properties: { inner: check } } },
+        else: { properties: { x: list } },
+      };
+
+      const encoding = { inner: { contentType } };
+
+      const source = document({
+        "/submit": send("submit", { [multipart]: { schema, encoding } }),
+      });
+
+      const sent = await exercise(
+        source,
+        `
+        let id = 0;
+        const row = { get id() { return ++id; }, note: undefined };
+        const custom = {
+          get note() { throw new Error("Read a hidden property"); },
+          toJSON() { return { id: ++id }; },
+        };
+        await items.submit({body:{
+          inner: ${contentType === multipart ? "[{item:row},{item:custom},{item:row}]" : "[[row],[custom],[row]]"},
+          x:[4]
+        }});
+      `,
+        "default"
+      );
+
+      const [request] = sent;
+      assert.isDefined(request);
+      const fields = await formParts(request);
+      expect(fields.map((part) => part.name)).toStrictEqual([
+        "inner",
+        "inner",
+        "inner",
+        "x",
+      ]);
+
+      for (const [index, part] of fields.slice(0, 3).entries()) {
+        expect(part.text).toContain(
+          `Content-Type: application/json\r\n\r\n{"id":${index + 1}}\r\n`
+        );
+      }
+
+      expect(fields[3]?.text).toBe("4");
+    }
+  );
 });
 
 describe("Fetch representation types", () => {
