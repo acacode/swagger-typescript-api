@@ -2660,6 +2660,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
               properties: {
                 child,
                 count: number,
+                quantity: { type: ["integer", "string", "null"] },
+                summary: { anyOf: [number, record] },
                 alternate: {
                   anyOf: [number, { type: "array", items: number }],
                 },
@@ -2701,11 +2703,17 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.counts({ /*TS2322*/body/*end*/: { child: whole, toJSON() { return { child: whole, count: false }; } } });
         items.counts({ /*TS2322*/body/*end*/: { child: whole, toJSON() { return { child: whole, count: { toJSON() { return "x"; } } }; } } });
         items.counts({ /*TS2322*/body/*end*/: { child: whole, toJSON() { return { child: whole, count: { toJSON() { return 1.5 as const; } } }; } } });
+        items.counts({ /*TS2322*/body/*end*/: { child: whole, toJSON() { return { quantity: { toJSON() { return false; } } }; } } });
+        items.counts({ /*TS2322*/body/*end*/: { child: whole, toJSON() { return { alternate: "x" }; } } });
+        items.counts({ /*TS2322*/body/*end*/: { child: whole, toJSON() { return { summary: [1] }; } } });
         items.total({ /*TS2322*/body/*end*/: { count: 1, toJSON() { return { count: Symbol() }; } } });
         items.total({ /*TS2322*/body/*end*/: { count: 1, toJSON() { return { count: 1.5 } as const; } } });
       }
       function forward<T extends api.SaveInput>(input: T) { items.save(input); }
       function forwardCounts<T extends api.CountsInput>(input: T) { items.counts(input); }
+      function forwardQuantity<T extends string>(quantity: T) {
+        items.counts({ body: { child: whole, toJSON() { return { quantity }; } } });
+      }
       function send<T extends number>(count: T) {
         items.named({ body: { child: { value: 1.5, count } } });
         items.total({ body: { count: 1, toJSON() { return { count }; } } });
@@ -2734,7 +2742,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       await items.total({ body: { count: 1, toJSON: bodyFor } });
       await items.counts({ body: { child: whole, toJSON() { return { child: whole, count: { toJSON: countFor } }; } } });
       await items.counts({ body: { child: whole, toJSON() { return { child: whole, count: Symbol() }; } } });
-      await items.counts({ body: { child: whole, toJSON() { return { alternate: [1] } as const; } } });
+      await items.counts({ body: { child: whole, toJSON() { return { alternate: [1], quantity: null } as const; } } });
+      await items.counts({ body: { child: whole, toJSON() { return { quantity: new String("none"), summary: { name: "ok" } }; } } });
       await projected(items.save({ ${body}: { child: fixed } }));
       await projected(items.save({ ${body}: replaced }));
     `,
@@ -2752,7 +2761,8 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       '{"count":2}',
       '{"child":{"value":1.5,"count":1},"count":2}',
       whole,
-      '{"alternate":[1]}',
+      '{"alternate":[1],"quantity":null}',
+      '{"quantity":"none","summary":{"name":"ok"}}',
       ...(mode === "default" ? [whole, whole] : []),
     ]);
   });
