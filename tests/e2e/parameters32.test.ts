@@ -163,6 +163,34 @@ describe("OpenAPI 3.2 parameters", () => {
     expect(rejected.hooks).toBe("");
   });
 
+  it("percent-encodes JSON cookie content once and preserves text escapes", async () => {
+    const array = { type: "array", items: int64 };
+    const data = { "application/json": { schema: { type: "object" } } };
+    const ids = { "application/vnd.api+json": { schema: array } };
+    const raw = { "text/plain": { schema: text } };
+
+    const parameters = [
+      { in: "cookie", name: "data", content: data },
+      { in: "cookie", name: "ids", content: ids },
+      { in: "cookie", name: "raw", content: raw },
+    ];
+
+    const send = await transport("3.2.1", [{ parameters }]);
+
+    const { cookieHeader, cookies } = await send(0, {
+      cookies: {
+        data: { label: "a; %2F" },
+        ids: [9_007_199_254_740_993n, 1n],
+        raw: "%2F",
+      },
+    });
+
+    const encoded = "%7B%22label%22%3A%22a%3B%20%252F%22%7D";
+    const list = "%5B9007199254740993%2C1%5D";
+    expect(cookies).toStrictEqual({ data: encoded, ids: list, raw: "%2F" });
+    expect(cookieHeader).toBe(`data=${encoded}; ids=${list}; raw=%2F`);
+  });
+
   it("keeps exploded pairs interleaved and rejects forbidden cookie bytes before authorisation", async () => {
     const raw = {
       ...cookie,
