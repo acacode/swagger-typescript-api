@@ -1,7 +1,8 @@
 import { fields, schemaLayers } from "../dialects/positions.ts";
-import { isRecord, isString } from "../input/values.ts";
-import type { Graph, NodeRef, Raw } from "../ir.ts";
-import { branchGroups, conjuncts, hidden } from "./composition.ts";
+import { evaluateSchema } from "../dialects/predicate.ts";
+import { isRecord, isString, strings } from "../input/values.ts";
+import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
+import { branchGroups, conjuncts, hidden, isTagValue } from "./composition.ts";
 import type { TranslationContext } from "./containers.ts";
 import { discriminatorTarget, sourceName } from "./discriminator.ts";
 import { finite, predicates } from "./literals.ts";
@@ -88,14 +89,19 @@ export function taggedAlternatives({
   };
 }
 
-function tagDomain(graph: Graph, roots: NodeRef[], name: string) {
+function tagDomain(
+  graph: Graph,
+  roots: NodeRef[],
+  name: string,
+  allowed: (tag: JsonValue) => boolean
+) {
   const layers = [...schemaLayers(graph, roots, "allOf")];
 
   function values(node: NodeRef) {
     const field = graph.child(node, "properties", name);
     const tags = finite(graph, field)?.map(({ value }) => value);
 
-    return tags?.every(isString) === true ? tags : undefined;
+    return tags?.every(allowed) === true ? tags : undefined;
   }
 
   for (const { node } of layers) {
@@ -123,51 +129,118 @@ function tagDomain(graph: Graph, roots: NodeRef[], name: string) {
   return null;
 }
 
+function tagPredicate(
+  { graph, direction, rules }: TranslationContext,
+  condition: NodeRef,
+  restricted: boolean
+) {
+  const keywords = ["properties"];
+
+  if (!restricted) {
+    keywords.push("required", "$ref");
+
+    // A guard with type or not can send non-objects to the other branch.
+    if (rules?.keys?.directional?.object === true) {
+      keywords.push("type", "not", "allOf");
+    }
+  }
+
+  const names = new Set<string>();
+  const checks = new Map<string, NodeRef>();
+
+  for (const { node, schema } of schemaLayers(graph, condition, "predicates")) {
+    if (
+      Object.keys(schema).some((key) => !keywords.includes(key)) ||
+      (schema["type"] !== undefined && schema["type"] !== "object")
+    ) {
+      return null;
+    }
+
+    for (const name of strings(schema["required"])) {
+      names.add(name);
+    }
+
+    const properties = graph.child(node, "properties");
+
+    for (const name of Object.keys(fields(properties))) {
+      const field = graph.child(properties, name);
+
+      if (hidden(field, graph, direction)) {
+        return null;
+      }
+
+      names.add(name);
+      checks.set(node.id, field);
+    }
+  }
+
+  const [name, other] = names;
+
+  if (name === undefined || other !== undefined || !checks.size) {
+    return null;
+  }
+
+  const predicate = predicates(graph);
+
+  function matches(value?: JsonValue) {
+    return evaluateSchema(graph, condition, (schema, node) => {
+      if (value === undefined) {
+        return strings(schema["required"]).length === 0;
+      }
+
+      const check = checks.get(node.id);
+
+      return check ? predicate(check)(value) : true;
+    });
+  }
+
+  return { name, matches };
+}
+
 export function conditionTags(
-  { graph, rules, direction }: TranslationContext,
+  context: TranslationContext,
   condition: NodeRef
 ): { positive: TypeExpr; negative: TypeExpr } | null {
-  const guard = condition.value;
+  const { graph, rules } = context;
 
-  if (
-    !rules?.keys?.directional ||
-    !isRecord(guard) ||
-    Object.keys(guard).length !== 1 ||
-    !isRecord(guard["properties"])
-  ) {
+  if (!rules?.keys?.directional) {
     return null;
   }
 
-  const [name, other] = Object.keys(guard["properties"]);
-
-  if (name === undefined || other !== undefined) {
-    return null;
-  }
-
-  const field = graph.child(condition, "properties", name);
-  let tags: string[] | null = null;
+  const scopes = [];
 
   for (
     let scope: TranslationContext["rules"] = rules;
     scope;
     scope = scope.keys?.directional?.parent
   ) {
-    if (scope.keys?.required.has(name) === true) {
-      tags = tagDomain(graph, scope.roots, name);
-
-      if (tags) {
-        break;
-      }
-    }
+    scopes.push(scope);
   }
 
-  if (hidden(field, graph, direction)) {
+  // With an independent key bound, an extra branch can reintroduce a
+  // forbidden name or an open index. Keep the existing string selectors.
+  const restricted = scopes.some((scope) => scope.keys?.restricted === true);
+  const test = tagPredicate(context, condition, restricted);
+
+  if (!test) {
     return null;
   }
 
+  const { name, matches } = test;
+  const missing = matches();
+  const always = rules.keys.required.has(name);
+
+  const tags = scopes
+    .values()
+    .filter((scope) => !restricted || scope.keys?.required.has(name) === true)
+    .map((scope) =>
+      tagDomain(graph, scope.roots, name, restricted ? isString : isTagValue)
+    )
+    .find((choice) => choice !== null);
+
   // A single properties check succeeds when its field is absent.
   if (!tags) {
-    return rules.keys.required.has(name)
+    return missing !== true || always
       ? null
       : {
           positive: "unknown",
@@ -178,14 +251,24 @@ export function conditionTags(
         };
   }
 
-  const matches = predicates(graph)(field);
+  const members = tags.map((value) => ({ value, match: matches(value) }));
 
   const select = (exclude: boolean): TypeExpr => {
+    // The enclosing declaration determines how an integer is represented.
     const type = union(
-      tags.filter((tag) => matches(tag) !== exclude).map(literal)
+      members
+        .filter(({ match }) => match !== exclude)
+        .map(({ value }): TypeExpr =>
+          Number.isSafeInteger(value)
+            ? { kind: "literal", value, int64: "conditional" }
+            : literal(value)
+        )
     );
 
-    return { kind: "object", fields: [{ name, type, required: true }] };
+    // Missing tags pass properties alone and fail a matching required check.
+    const present = always || missing === exclude;
+
+    return { kind: "object", fields: [{ name, type, required: present }] };
   };
 
   return { positive: select(false), negative: select(true) };

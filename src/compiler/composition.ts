@@ -321,6 +321,7 @@ interface ConditionalPositions {
 
 interface ObjectKeys {
   declared: Set<string>;
+  restricted: boolean;
   required: Set<string>;
   hidden: Set<string>;
   exclusive: { id: string; name: string; required: boolean } | undefined;
@@ -1867,7 +1868,7 @@ export interface IntegerFallback {
 
 type TagValue = string | number | boolean | null;
 
-const isTagValue = (value: JsonValue): value is TagValue =>
+export const isTagValue = (value: JsonValue): value is TagValue =>
   value === null || (typeof value !== "object" && !unsafeInteger(value));
 
 function selectorDeclaration(graph: Graph, field: NodeRef, composed: boolean) {
@@ -3883,6 +3884,7 @@ function collect(
       prefixLength,
       keys: {
         declared,
+        restricted,
         exclusive,
         required: visible,
         hidden: excluded,
