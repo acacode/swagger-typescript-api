@@ -417,6 +417,62 @@ function savePaths(names: string[]) {
 }
 
 describe.each(fetchModes)("Intersected request fields (%s)", (mode) => {
+  it("checks integers projected from a closed pattern onto a sibling key", async () => {
+    const number = { type: "number" };
+    const closed = { type: "object", additionalProperties: false };
+    const row = { ...closed, properties: { a: text, b: number } };
+
+    const counts = {
+      ...closed,
+      patternProperties: { "^a": text, "^b": integer, "^c": text },
+    };
+
+    const schemas = {
+      Count: { allOf: [row, counts] },
+      Measure: {
+        allOf: [
+          {
+            ...closed,
+            patternProperties: { "^b": { anyOf: [integer, number] } },
+          },
+          row,
+        ],
+      },
+      Identifier: {
+        allOf: [
+          counts,
+          { ...closed, properties: { b: { ...integer, format: "int64" } } },
+        ],
+      },
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: { schemas },
+      paths: savePaths(Object.keys(schemas)),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+        declare const items: api.Client["items"];
+        interface Row<N> { b: N }
+        declare const count: Row<2>, fraction: Row<1.5>, saved: {body: Row<1.5>};
+        const row: api.Count = count;
+        items.saveCount({body: count});
+        items.saveCount({body: row});
+        items.saveCount({body: {a: "ok"}});
+        items.saveCount({/*TS2322*/body/*end*/: fraction});
+        items.saveCount(/*TS2345*/saved/*end*/);
+        items.saveCount({/*TS2322*/body/*end*/: {b: 1.5}});
+        items.saveMeasure({body: fraction});
+        items.saveIdentifier({body: {b: 3n}});
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("keeps integer and dictionary checks alongside nested fields", async () => {
     const child = {
       type: "object",
