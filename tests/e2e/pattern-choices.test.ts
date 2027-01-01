@@ -25,11 +25,38 @@ const optional = (name: string, type: string) => ({
 
 const alternatives = [{ required: ["x"] }, { required: ["t"] }];
 
+const keyed = {
+  type: "object",
+  patternProperties: { "^x$": integer },
+  unevaluatedProperties: false,
+};
+
+const labelled = { properties: { t: { type: "string" } } };
+
 const source = doc({
   openapi: "3.1.2",
   info: { title: "Pattern choices", version: "1" },
   components: {
     schemas: {
+      Evaluated: {
+        ...keyed,
+        allOf: [
+          { properties: { ...labelled.properties, n: integer, value: true } },
+        ],
+      },
+      Exclusive: { ...keyed, ...labelled, oneOf: alternatives },
+      Inclusive: { ...keyed, ...labelled, anyOf: alternatives },
+      Mixed: {
+        ...keyed,
+        patternProperties: { "^x$": { anyOf: [integer, { type: "string" }] } },
+        allOf: [labelled],
+      },
+      Dependent: { ...keyed, dependentSchemas: { x: labelled } },
+      Broad: {
+        ...keyed,
+        patternProperties: { "^x": integer },
+        allOf: [labelled],
+      },
       Joined: {
         allOf: [{ type: "object", additionalProperties: true }, prefix],
       },
@@ -87,6 +114,12 @@ const source = doc({
   },
   paths: Object.fromEntries(
     [
+      "Evaluated",
+      "Exclusive",
+      "Inclusive",
+      "Mixed",
+      "Dependent",
+      "Broad",
       "Either",
       "Numbers",
       "Joined",
@@ -116,6 +149,42 @@ const source = doc({
 });
 
 describe.each(fetchModes)("Pattern choices (%s)", (mode) => {
+  it("checks unevaluated keys beside exact patterns and required alternatives", async () => {
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+        interface Row { t: string; x?: number; n: number; value: boolean }
+        interface Extra { t: string; other: number }
+        declare const items: api.Client["items"], row: Row, extra: Extra;
+        declare const saved: {body: Extra};
+        declare const valid: {body: Row}, fraction: {body: {n: 1.5}};
+        items.saveEvaluated({body: row});
+        items.saveEvaluated(valid);
+        items.saveEvaluated({body: {value: 1.5, n: 1}});
+        items.saveEvaluated(/*TS2345*/fraction/*end*/);
+        items.saveEvaluated({body: {t: "ok", x: 1}});
+        items.saveEvaluated({/*TS2322*/body/*end*/: extra});
+        items.saveEvaluated(/*TS2345*/saved/*end*/);
+        items.saveEvaluated({/*TS2322*/body/*end*/: {t: "ok", other: 2}});
+        items.saveEvaluated({/*TS2322*/body/*end*/: {x: 1.5}});
+        items.saveExclusive({body: {x: 1}});
+        items.saveExclusive({/*TS2322*/body/*end*/: {t: "ok", x: 1}});
+        items.saveExclusive(/*TS2345*/saved/*end*/);
+        items.saveInclusive({body: {t: "ok", x: 1}});
+        items.saveInclusive({/*TS2322*/body/*end*/: extra});
+        items.saveMixed({body: {x: "ok"}});
+        items.saveMixed({/*TS2322*/body/*end*/: {x: 1.5}});
+        items.saveDependent({body: {t: "ok", x: 1}});
+        items.saveBroad({body: {t: "ok", x1: 1}});
+        function forward<T extends api.Evaluated>(body: T) {
+          return items.saveEvaluated({body});
+        }
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("retains closed patterns and counts optional alternatives in allOf", async () => {
     const issues = await consumerDiagnostics(
       await generateForMode(source, mode),
