@@ -97,6 +97,53 @@ const source = doc({
       NestedChoice: literalSibling({
         anyOf: [{ anyOf: [integer, exact] }, integer],
       }),
+      NestedGuard: literalSibling(
+        conditional({ anyOf: [integer, integer] }, conditional(integer))
+      ),
+      BoundedGuard: literalSibling(
+        conditional({ minimum: 1, ...conditional(exact, integer) }, exact)
+      ),
+      GuardedInteger: literalSibling(
+        conditional(
+          { ...integer, ...conditional({ maximum: 1 }) },
+          { minimum: 1 }
+        )
+      ),
+      DisjointInteger: literalSibling(
+        conditional(
+          { ...integer, ...conditional({ maximum: 1 }) },
+          { minimum: 2 }
+        )
+      ),
+      NestedArm: literalSibling({
+        anyOf: [conditional(integer), integer, format],
+      }),
+      NestedFormat: literalSibling(
+        conditional({ anyOf: [integer, conditional({ maximum: 1 })] }, integer)
+      ),
+      NestedInteger: literalSibling(
+        conditional({ anyOf: [integer, conditional(format, integer)] }, integer)
+      ),
+      SiblingChoice: literalSibling({
+        ...splitGuard,
+        ...conditional(splitGuard),
+      }),
+      SiblingFormats: literalSibling({
+        anyOf: [format, format],
+        ...conditional(splitGuard),
+      }),
+      ExclusiveKey: literalSibling({
+        oneOf: [conditional(integer), format],
+        ...conditional({ maximum: 1 }, exact),
+      }),
+      RequiredKey: literalSibling({
+        anyOf: [integer, false],
+        ...conditional(format, { properties: { x: integer } }),
+      }),
+      UnrelatedProperty: literalSibling({
+        properties: { x: integer },
+        ...conditional({ anyOf: [{ type: "number" }, format] }),
+      }),
       PlainChoice: literalSibling(splitGuard),
       SplitKey: literalSibling(splitKey),
       LocalSplit: {
@@ -142,6 +189,16 @@ const source = doc({
     "/split": save("split", "SplitKey"),
     "/nested": save("nested", "NestedChoice"),
     "/range": save("range", "InheritedFormat"),
+    "/convert": save("convert", "NestedGuard"),
+    "/bounded": save("bounded", "BoundedGuard"),
+    "/guardedInteger": save("guardedInteger", "GuardedInteger"),
+    "/disjoint": save("disjoint", "DisjointInteger"),
+    "/format": save("format", "NestedFormat"),
+    "/integer": save("integer", "NestedInteger"),
+    "/siblings": save("siblings", "SiblingChoice"),
+    "/formats": save("formats", "SiblingFormats"),
+    "/required": save("required", "RequiredKey"),
+    "/exclusive": save("exclusive", "ExclusiveKey"),
   },
 });
 
@@ -182,6 +239,20 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         const isolated: api.LocalSplit = {/*TS2322*/xb/*end*/: 2n};
         const nestedWide: api.NestedChoice = {xb: 2n};
         const nestedNarrow: api.NestedChoice = {xb: 2};
+        type Converted = Assert<Equal<api.NestedGuard["xb"], bigint | undefined>>;
+        const belowMinimum: api.BoundedGuard = {xb: 0};
+        const aboveMinimum: api.BoundedGuard = {xb: 2n};
+        const selectedInteger: api.GuardedInteger = {xb: 1n};
+        const rejectedInteger: api.DisjointInteger = {/*TS2322*/xb/*end*/: 1n};
+        type Exclusive = Assert<Equal<api.ExclusiveKey["xb"], number | undefined>>;
+        type Required = Assert<Equal<api.RequiredKey["xb"], bigint | undefined>>;
+        type Ordinary = Assert<Equal<api.UnrelatedProperty["xb"], number | undefined>>;
+        const arm: api.NestedArm = {xb: 0n};
+        const wide: api.NestedFormat = {xb: 1n};
+        const narrow: api.NestedFormat = {xb: 1};
+        const precise: api.NestedInteger = {xb: 1n};
+        const largeKey: api.SiblingChoice = {xb: 2 ** 63};
+        const smallKey: api.SiblingFormats = {xb: 1n};
         const nonNumeric: api.Variable = {/*TS2322*/xb/*end*/: "2"};
         const declared: api.Declared = {xa: 1n, xb: 2};
         const exception: api.Exception = {x: 1, xa: 2n};
@@ -193,6 +264,20 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         items.split({body: {/*TS2322*/xb/*end*/: 2n}});
         items.nested({body: {xb: 2}});
         items.nested({body: {/*TS2322*/xb/*end*/: 2n}});
+        items.convert({body: {xb: 2}});
+        items.convert({body: {xb: 2n}});
+        items.bounded({body: {xb: 0}});
+        items.bounded({body: {xb: 2n}});
+        items.guardedInteger({body: {xb: 1n}});
+        items.disjoint({body: {/*TS2322*/xb/*end*/: 1n}});
+        items.format({body: {xb: 1}});
+        items.format({body: {/*TS2322*/xb/*end*/: 1n}});
+        items.integer({body: {xb: 1n}});
+        items.siblings({body: {xb: 2 ** 63}});
+        items.formats({body: {xb: 1n}});
+        items.required({body: {xb: 2n}});
+        items.exclusive({body: {xb: 2 ** 63}});
+        items.exclusive({body: {/*TS2322*/xb/*end*/: 1n}});
         items.extra({body: exception});
         items.extra({body: {x: 1, xa: 2n}});
         items.extra({body: {x: 1, /*TS2322*/xa/*end*/: 2}});
@@ -226,8 +311,27 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         assert.equal((await items.guard({body})).body.data.xb, 2);
         assert.equal((await items.split({body})).body.data.xb, ${mode === "zod" ? "2" : "2n"});
         assert.equal((await items.range({body})).body.data.xb, 2n);
+        assert.equal((await items.convert({body})).body.data.xb, 2n);
+        assert.equal((await items.required({body: {xb: 2n}})).body.data.xb, 2n);
+        assert.equal((await items.integer({body: {xb: 1n}})).body.data.xb, 2n);
+        assert.equal((await items.formats({body: {xb: 2n}})).body.data.xb, ${mode === "zod" ? "2n" : "2"});
+        assert.equal((await items.format({body})).body.data.xb, ${mode === "zod" ? "2" : "2n"});
+        if (${mode === "zod"}) {
+          await assert.rejects(items.format({body: {xb: 1n}}));
+        }
+        assert.equal((await items.bounded({body})).body.data.xb, 2n);
+        wire = '{"xb":0}';
+        assert.equal((await items.bounded({body})).body.data.xb, 0);
+        wire = '{"xb":1}';
+        assert.equal((await items.guardedInteger({body: {xb: 1n}})).body.data.xb, ${mode === "zod" ? "1n" : "1"});
+        if (${mode === "zod"}) {
+          await assert.rejects(items.disjoint({body: {xb: 1n}}));
+        }
         wire = '{"xb":9223372036854775808}';
         assert.equal((await items.range({body})).body.data.xb, 2 ** 63);
+        const large = {xb: 2 ** 63};
+        assert.equal((await items.siblings({body: large})).body.data.xb, 2 ** 63);
+        assert.equal((await items.exclusive({body: large})).body.data.xb, 2 ** 63);
       `
     );
 
