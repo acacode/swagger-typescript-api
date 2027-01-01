@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { consumerDiagnostics } from "../consumer.ts";
 import { schemaDocument, validators } from "../schema.ts";
-import { fetchModes, generateForMode } from "../support.ts";
+import { doc, fetchModes, generateForMode } from "../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const optional = { properties: { x: { const: 1 } } };
@@ -93,6 +93,103 @@ describe("Necessary conditions for oneOf alternatives", () => {
       const /*TS2322*/invalidArray/*end*/: api.Three = [];
       type Blocked = Assert<Equal<api.Blocked, never>>;
       `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
+    "accepts named inputs when a rival can fail on a value in %s",
+    async (mode) => {
+      const needsA = { required: ["a"] };
+      const integer = { type: "integer" };
+
+      const bounded = {
+        ...required,
+        properties: { x: { ...integer, maximum: 0 } },
+      };
+
+      const closed = {
+        type: "object",
+        properties: { a: { type: "string" }, x: integer },
+        additionalProperties: false,
+      };
+
+      function save(operationId: string, model: string) {
+        return {
+          post: {
+            operationId,
+            tags: ["items"],
+            requestBody: {
+              required: true,
+              content: { "application/json": { schema: ref(model) } },
+            },
+            responses: { 204: { description: "Saved" } },
+          },
+        };
+      }
+
+      const source = doc({
+        openapi: "3.1.2",
+        components: {
+          schemas: {
+            Choice: { oneOf: [needsA, bounded] },
+            Bound: bounded,
+            Directed: {
+              ...closed,
+              properties: {
+                ...closed.properties,
+                id: { ...integer, readOnly: true },
+              },
+              required: ["id"],
+              oneOf: [needsA, bounded],
+            },
+            Named: { ...closed, oneOf: [needsA, ref("Bound")] },
+            Negated: {
+              ...closed,
+              oneOf: [needsA, { ...required, not: needsA }],
+            },
+            Count: { ...required, properties: { x: integer } },
+            Counted: { oneOf: [needsA, ref("Count")] },
+          },
+        },
+        paths: {
+          "/items": save("save", "Choice"),
+          "/counted": save("counted", "Counted"),
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        interface Row { a: "x"; x: 1 }
+        declare const row: Row, saved: { body: Row }, items: api.Client["items"];
+        const model: api.Choice = row;
+        const closed: api.Named = row;
+        const directed: api.DirectedInput = row;
+        const /*TS2322*/noId/*end*/: api.Directed = row;
+        const output: api.Directed = { a: "x", x: 1, id: 1 };
+        const closedExtra: api.Named = { a: "x", /*TS2353*/extra/*end*/: true };
+        const boundExtra: api.Named = { x: 0, /*TS2353*/extra/*end*/: true };
+        const extra: api.Choice = { a: "x", x: 1, extra: true };
+        items.save({ body: row });
+        items.save(saved);
+        function forward<T extends Row>(body: T) { return items.save({ body }); }
+        items.save({ body: { a: "x", x: 1 } });
+        interface Fraction { a: "x"; x: 1.5 }
+        declare const fraction: Fraction;
+        items.counted({ body: fraction });
+        items.counted({ body: { x: 1 } });
+        items.counted({ /*TS2322*/body/*end*/: row });
+        items.counted(/*TS2345*/saved/*end*/);
+        const array: never[] = [];
+        const /*TS2322*/wrongKind/*end*/: api.Negated = array;
+        const /*TS2322*/missing/*end*/: api.Choice = {};
+        const wrong = { a: "x", x: "bad" };
+        const /*TS2322*/badField/*end*/: api.Named = wrong;
+        items.save({ /*TS2322*/body/*end*/: { x: "bad" } });
+        `
       );
 
       expect(issues).toStrictEqual([]);
