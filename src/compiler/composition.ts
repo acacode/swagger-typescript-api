@@ -50,7 +50,7 @@ import type { AnnotationKeys, TypeExpr } from "./types.ts";
 export const conjuncts = (graph: Graph, root: NodeRef) =>
   schemaLayers(graph, root, "allOf", constraintTarget);
 
-const hasPatterns = (schema: Raw) =>
+export const hasPatterns = (schema: Raw) =>
   isRecord(schema["patternProperties"]) &&
   Object.keys(schema["patternProperties"]).length > 0;
 
@@ -3691,6 +3691,36 @@ function dictionaryFields(
     : null;
 }
 
+// A sibling can convert an unevaluated number to bigint. Retain the
+// shared scope so a reference does not reuse its local numeric index.
+function sharedPatternFallback(
+  graph: Graph,
+  roots: NodeRef[],
+  layers: Layer[]
+) {
+  const shared = layers.some(({ node, schema }) => {
+    const extra = schema["unevaluatedProperties"];
+
+    if (!isRecord(extra) || extra["format"] === "int64") {
+      return false;
+    }
+
+    const numeric = typesOf(extra).some(
+      (type) => type === "integer" || type === "number"
+    );
+
+    return (
+      numeric &&
+      (roots.length > 1 || roots[0]?.id !== node.id) &&
+      schemaLayers(graph, node, "annotations", constraintTarget).some((layer) =>
+        hasPatterns(layer.schema)
+      )
+    );
+  });
+
+  return shared && hasInt64Format(graph, roots);
+}
+
 function collect(
   graph: Graph,
   layers: Layer[],
@@ -5526,6 +5556,11 @@ export function sharedScope(
       children: new Map(),
       projections: new Map(),
     };
+
+    if (sharedPatternFallback(graph, nodes, parts)) {
+      result.projectKeys = true;
+      contextual = true;
+    }
 
     scopes.set(key, result);
     retain(result, deferred);

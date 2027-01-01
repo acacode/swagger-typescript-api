@@ -34,6 +34,7 @@ import {
   dependencyAnnotations,
   evaluatedKeys,
   hasChoice,
+  hasPatterns,
   hidden,
   groupPatterns,
   matchingProperties,
@@ -882,6 +883,7 @@ function taggedIntegerProjections({ node, rules }: TranslationContext) {
 }
 
 interface RemainingFields {
+  index?: TypeExpr;
   known: Map<string, TypeExpr>;
   split?: RemainingKeys;
   recursive?: string;
@@ -1077,7 +1079,15 @@ function projectRemaining(
 
   if (extra === undefined) {
     return openProjection(value)
-      ? { ...value, fields: withKnownFields(value.fields, bounds) }
+      ? {
+          ...value,
+          fields: withKnownFields(value.fields, bounds),
+          ...(value.index === "unknown" &&
+            bounds?.index !== undefined && {
+              index: bounds.index,
+              additional: bounds.index,
+            }),
+        }
       : type;
   }
 
@@ -1435,21 +1445,23 @@ function presenceAlternative(
   );
 }
 
+function localFallback(rules: Composition, node: NodeRef) {
+  return (
+    rules.roots.length === 1 &&
+    rules.roots[0]?.id === node.id &&
+    rules.children.size === 0
+  );
+}
+
 function remainingArms(
   { schema, node, graph, rules }: WireContext,
   closed: boolean
 ): NodeRef[] | undefined {
-  if (rules) {
-    const local = rules.roots.length === 1 && rules.roots[0]?.id === node.id;
-
-    if (
-      closed ||
-      schema["type"] !== undefined ||
-      !local ||
-      rules.children.size
-    ) {
-      return undefined;
-    }
+  if (
+    rules &&
+    (closed || schema["type"] !== undefined || !localFallback(rules, node))
+  ) {
+    return undefined;
   }
 
   const keyword = ["anyOf", "oneOf", "allOf", "$ref"].find(
@@ -1626,6 +1638,123 @@ function unmatchedMethods(
   return methods;
 }
 
+function addScalarAnnotations(
+  schema: Raw,
+  values: Set<TypeExpr>,
+  methods: Map<string, Set<TypeExpr>>
+) {
+  const matched = new Set<string>();
+
+  function add(raw: JsonValue, names: Iterable<string>) {
+    const type = annotationValue(raw);
+
+    if (type !== "string" && type !== "boolean") {
+      return false;
+    }
+
+    values.add(type);
+
+    for (const name of names) {
+      methods.get(name)?.add(type);
+      matched.add(name);
+    }
+
+    return true;
+  }
+
+  const { properties, patternProperties, additionalProperties } = schema;
+
+  if (isRecord(properties)) {
+    for (const [key, raw] of Object.entries(properties)) {
+      if (!add(raw, [key])) {
+        return false;
+      }
+    }
+  }
+
+  if (isRecord(patternProperties)) {
+    for (const [key, raw] of Object.entries(patternProperties)) {
+      const pattern = unicodePattern(key);
+
+      if (
+        !pattern ||
+        !add(
+          raw,
+          objectMethods.values().filter((name) => pattern.test(name))
+        )
+      ) {
+        return false;
+      }
+    }
+  }
+
+  return (
+    additionalProperties === undefined ||
+    additionalProperties === false ||
+    add(additionalProperties, objectMethods.difference(matched))
+  );
+}
+
+// An annotation can belong to a failing arm. Keep the fallback as a
+// possibility at every key, even when its name matches a known pattern.
+function patternValues(
+  { native, graph, node, rules }: WireContext,
+  extra: TypeExpr,
+  unmatched: Map<string, TypeExpr>
+): RemainingFields | undefined {
+  if (!native || !scalarFallback(extra) || rules?.container === "mixed") {
+    return undefined;
+  }
+
+  if (rules && !localFallback(rules, node)) {
+    return undefined;
+  }
+
+  const values = new Set([extra]);
+
+  const methods = new Map(
+    [...objectMethods].map((name) => [name, new Set([extra])])
+  );
+
+  let patterned = false;
+  let choice = false;
+  let covered = false;
+
+  for (const { schema, node: owner } of schemaLayers(
+    graph,
+    node,
+    "annotations",
+    constraintTarget
+  )) {
+    const nested =
+      owner !== node &&
+      schema["unevaluatedProperties"] !== undefined &&
+      schema["unevaluatedProperties"] !== false;
+
+    if (
+      schema["$dynamicRef"] !== undefined ||
+      nested ||
+      !addScalarAnnotations(schema, values, methods)
+    ) {
+      return undefined;
+    }
+
+    choice ||= hasChoice(schema);
+    patterned ||= hasPatterns(schema);
+    covered ||= schema["additionalProperties"] !== undefined;
+  }
+
+  if (!patterned || (covered && !choice)) {
+    return undefined;
+  }
+
+  const known = choice
+    ? new Map([...methods].map(([name, types]) => [name, union([...types])]))
+    : unmatched;
+
+  return { index: union([...values]), known };
+}
+
 function remainingProjection(
   context: WireContext,
   type: TypeExpr,
@@ -1657,9 +1786,17 @@ function remainingProjection(
     return { extra, ...choice };
   }
 
-  const projection = methods.size
-    ? projectRemaining(type, undefined, { known: methods })
-    : type;
+  // A request object can contain methods and fields omitted by toJSON.
+  // Only the resulting JSON must satisfy the scalar index.
+  const bounds =
+    context.direction === "input" || annotations?.patterns.size === 0
+      ? undefined
+      : patternValues(context, extra, methods);
+
+  const projection =
+    bounds || methods.size
+      ? projectRemaining(type, undefined, bounds ?? { known: methods })
+      : type;
 
   return {
     extra,
