@@ -18,6 +18,7 @@ import {
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
 import { typeProjection } from "../compiler/names.ts";
 import { untypedObject } from "../compiler/property-choices.ts";
+import { typeProductLimit } from "../compiler/type-products.ts";
 import type { RemainingKeys, TypeExpr, TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import type { ValidationSite } from "../compiler/validators.ts";
@@ -1553,6 +1554,61 @@ function requestPattern(source: string) {
     : undefined;
 }
 
+function dictionaryScalar(type: TypeExpr): PatternValue | undefined {
+  if (!isString(type)) {
+    return undefined;
+  }
+
+  return type === "Blob" || type === "unknown" || type === "never"
+    ? undefined
+    : [type];
+}
+
+function isolatedPattern(entry: InputDictionary) {
+  if (entry.fields.length || entry.sharedNumbers || entry.projection) {
+    return false;
+  }
+
+  return entry.patterns?.length === 1;
+}
+
+const literalGroup = /^(?<start>\^)?\(\?:(?<arms>[^()\\^$]+)\)(?<end>\$)?$/u;
+
+function literalAlternatives(
+  entry: InputDictionary,
+  source: string,
+  type: TypeExpr
+): Omit<KeyPattern, "value">[] | undefined {
+  // Open indexes may accept omitted fields or a callable toJSON.
+  if (
+    !isolatedPattern(entry) ||
+    !dictionaryScalar(type) ||
+    !dictionaryScalar(entry.additional ?? "unknown")
+  ) {
+    return undefined;
+  }
+
+  const group = literalGroup.exec(source)?.groups;
+  const arms = group?.["arms"];
+
+  if (arms?.includes("|") !== true) {
+    return undefined;
+  }
+
+  const names = new Set(arms.split("|"));
+
+  // A request supplying all names can compare each against every arm.
+  if (names.size ** 2 > typeProductLimit) {
+    return undefined;
+  }
+
+  const keys = [...names].map((name) =>
+    patternKey((group?.["start"] ?? "") + name + (group?.["end"] ?? ""))
+  );
+
+  return keys.every((key) => key !== undefined) ? keys : undefined;
+}
+
 function patternRule(
   entry: InputDictionary,
   schemas: EmittedSchemas,
@@ -1566,16 +1622,35 @@ function patternRule(
   }
 
   const patterns = [];
+  let { checkOnly } = entry;
 
   for (const { source, type } of entry.patterns) {
-    const key = isString(source) ? requestPattern(source) : undefined;
     const value = project(type, schemas, entry.checkOnly);
 
-    if (!key || !value) {
+    if (!isString(source) || !value) {
       return undefined;
     }
 
-    patterns.push({ ...key, value });
+    const key = requestPattern(source);
+
+    if (key) {
+      patterns.push({ ...key, value });
+
+      continue;
+    }
+
+    const alternatives = literalAlternatives(entry, source, type);
+
+    if (!alternatives) {
+      return undefined;
+    }
+
+    // Infer the known fields of a generic submission independently.
+    checkOnly = true;
+
+    for (const alternative of alternatives) {
+      patterns.push({ ...alternative, value });
+    }
   }
 
   const declared = new Map(
@@ -1587,7 +1662,7 @@ function patternRule(
 
   return {
     patterns,
-    ...(entry.checkOnly && { checkOnly: true }),
+    ...(checkOnly && { checkOnly: true }),
     ...(entry.finite && { finite: true }),
     ...(entry.integerPrefix !== undefined && {
       integerPrefix: entry.integerPrefix,
@@ -1600,16 +1675,6 @@ function patternRule(
     ),
     additional: evaluated ? ["never"] : additional,
   };
-}
-
-function childScalar(type: TypeExpr): PatternValue | undefined {
-  if (!isString(type)) {
-    return undefined;
-  }
-
-  return type === "Blob" || type === "unknown" || type === "never"
-    ? undefined
-    : [type];
 }
 
 function fieldPatterns(
@@ -1628,18 +1693,11 @@ function fieldPatterns(
     const child = resolveReference(type, schemas.inputType);
 
     // Overlapping patterns can share a numeric value represented as bigint.
-    if (
-      isString(child) ||
-      child.kind !== "object" ||
-      child.patterns?.length !== 1
-    ) {
+    if (isString(child) || child.kind !== "object" || !isolatedPattern(child)) {
       continue;
     }
 
-    const rule =
-      child.fields.length || child.sharedNumbers || child.projection
-        ? undefined
-        : patternRule(child, schemas, undefined, childScalar);
+    const rule = patternRule(child, schemas, undefined, dictionaryScalar);
 
     if (rule) {
       fields.set(name, rule);
