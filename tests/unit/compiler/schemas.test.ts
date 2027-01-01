@@ -1616,6 +1616,53 @@ components:
     expect(issues).toStrictEqual([]);
   });
 
+  it("keeps optional closed fields visible through an allOf object constraint", async () => {
+    const properties = { tag: { type: "string" } };
+    const closed = { properties, additionalProperties: false };
+    const object = { type: "object" };
+
+    const result = await contracts({
+      Tag: { ...object, allOf: [closed] },
+      Split: { ...object, allOf: [{ items: true }, closed] },
+      ObjectOnly: object,
+      Base: { ...object, ...closed },
+      Referenced: { ...object, allOf: [ref("Base")] },
+      Reversed: { allOf: [ref("ObjectOnly"), ref("Base")] },
+      Method: {
+        ...object,
+        allOf: [{ ...closed, properties: { valueOf: true } }],
+      },
+      Open: { ...object, allOf: [{ properties }] },
+      Narrowed: {
+        ...object,
+        allOf: [ref("Base"), { properties: { tag: { const: "ok" } } }],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      interface Named { tag: string }
+      interface Other { other: number }
+      interface Value { valueOf: unknown }
+      declare const named: Named, other: Other, value: Value;
+      const tags: (api.Tag & api.Split & api.Referenced & api.Reversed)[] = [{}, named];
+      const methods: api.Method[] = [{}, value];
+      const open: api.Open = other;
+      const narrowed: api.Narrowed[] = [{}, { tag: "ok" }];
+      type Closed = api.Tag | api.Split | api.Referenced | api.Reversed | api.Method | api.Narrowed;
+      type Narrow = Assert<Equal<api.Narrowed["tag"], "ok" | undefined>>;
+      type NoOther = Assert<Other extends Closed ? false : true>;
+      type NoArray = Assert<number[] extends Closed ? false : true>;
+      type NoIndex = Assert<string extends keyof api.Referenced ? false : true>;
+      type NoReversedIndex = Assert<string extends keyof api.Reversed ? false : true>;
+      type NoPrimitive = Assert<number extends api.Method ? false : true>;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("rejects disjoint variables and primitives for closed objects with optional method names", async () => {
     const text = { type: "string" };
     const open = { type: "object", properties: { valueOf: true } };

@@ -708,6 +708,46 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  it.each(["direct", "named"])(
+    "recognises a %s alternative already required by the intersection",
+    async (variant) => {
+      const allOf = choices.map((choice) => ({
+        anyOf: [
+          ref(variant === "direct" ? "Required" : "Optional"),
+          ...choice.anyOf,
+        ],
+      }));
+
+      const source = schemaDocument("3.1.2", {
+        Required: {
+          allOf: [
+            child({ type: "number" }),
+            {
+              type: "object",
+              required: ["flag"],
+              properties: { flag: { type: "boolean" } },
+            },
+          ],
+        },
+        Optional: { anyOf: [ref("Required"), child({ type: "string" })] },
+        Row: { allOf: [...allOf, ref("Required")] },
+      });
+
+      const result = await generateForMode(source, "standalone");
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+        const valid: api.Row = { child: 1, a0: 2, flag: true };
+        const /*TS2322*/wrong/*end*/: api.Row["child"] = "one";
+        const /*TS2322*/missing/*end*/: api.Row = {};
+      `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
   it("applies nested reductions inside a generated field alias", async () => {
     const allOf = [
       ...colours.slice(1, 18).map(child),
@@ -825,6 +865,81 @@ describe("Single-field intersection choices", () => {
     );
 
     expect(diagnostics).toStrictEqual([]);
+  });
+
+  const ownKey = {
+    type: "object",
+    required: ["toString"],
+    properties: { toString: {} },
+  };
+
+  it("shares one required prototype key across object constraints", async () => {
+    const schemas: Record<string, Raw> = {};
+
+    const allOf = choices.map((_, i) => {
+      const name = `Item${i}`;
+      const key = `x${i}`;
+      schemas[name] = {
+        ...ownKey,
+        properties: { toString: {}, [key]: { type: "number" } },
+        required: ["toString", key],
+      };
+
+      return ref(name);
+    });
+
+    const source = schemaDocument("3.1.2", { ...schemas, Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      declare const fields:Record<${choices.map((_, i) => `"x${i}"`).join(" | ")},number>;
+      const valid:api.Row={...fields,toString:42};
+      const /*TS2322*/missing/*end*/:api.Row=fields;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("counts the own-key check when compacting sixteen independent fields", async () => {
+    const allOf = [ownKey, ...colours.slice(1, 17)];
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      declare const fields:Record<${colours
+        .slice(1, 17)
+        .map((_, i) => `"x${i + 1}"`)
+        .join(" | ")},"blue">;
+      const valid:api.Row = {...fields, toString: null};
+      const /*TS2322*/missing/*end*/:api.Row = fields;
+      const /*TS2322*/wrong/*end*/:api.Row["x16"]="yellow";
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("locates the excess product of tag pairs and an own-key check", async () => {
+    const pairs = [0, 1, 2].map((i) => ({
+      anyOf: Array.from({ length: 38 }, (_, k) => ({
+        type: "object",
+        properties: { [`f${i}`]: { const: k }, [`g${i}`]: { const: `x${k}` } },
+        required: [`f${i}`, `g${i}`],
+      })),
+    }));
+
+    const source = schemaDocument("3.1.2", {
+      Row: { allOf: [...pairs, ownKey] },
+    });
+
+    expect(
+      failure(await Sta.generate({ source, client: false }))
+    ).toMatchObject(expansion("/components/schemas/Row"));
   });
 
   it("bounds alternatives that would still distribute inside the same key", async () => {
@@ -1449,6 +1564,41 @@ describe("Tagged projection limits", () => {
 });
 
 describe("Nested tagged products", () => {
+  it("preserves nominal enums that occur on different tags of a shared field", async () => {
+    const anyOf = taggedArms("a").map((arm, index) => ({
+      ...arm,
+      required: [...arm.required, "state"],
+      properties: {
+        ...arm.properties,
+        state: ref(index % 2 === 0 ? "Left" : "Right"),
+      },
+    }));
+
+    const source = schemaDocument("3.1.2", {
+      Left: { enum: ["left", "both"] },
+      Right: { enum: ["right", "both"] },
+      A: { anyOf },
+      B: { anyOf: taggedArms("b") },
+      C: { anyOf: taggedArms("c") },
+      Row: { allOf: ["A", "B", "C"].map((name) => child(ref(name))) },
+    });
+
+    const result = await pets({ source, client: false, enumStyle: "enum" });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type State = api.Row["child"]["state"];
+      const left:State = api.Left.Left;
+      const right:State = api.Right.Right;
+      const /*TS2322*/shared/*end*/:State = "both";
+      const /*TS2322*/raw/*end*/:State = "left";
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it.each(["named", "inline"])(
     "joins %s alternatives across an intermediate intersection alias",
     async (kind) => {

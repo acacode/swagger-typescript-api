@@ -319,7 +319,7 @@ describe("recursive validation work", () => {
       const choose = ref("Choose");
       const change = ref("Change");
 
-      const { directory } = await client({
+      const { directory, result } = await client({
         Tree: {
           allOf: [change, choose],
           patternProperties: { "^n": tree },
@@ -337,6 +337,16 @@ describe("recursive validation work", () => {
         },
         Choose: { properties: { n: { anyOf: [tree, check] } } },
       });
+
+      await expect(
+        consumerDiagnostics(
+          result,
+          `
+          const value: api.Tree = { n: { n: { n: { n: { n: null } } } } };
+          const parsed: api.Tree = api.TreeSchema.parse(value);
+        `
+        )
+      ).resolves.toStrictEqual([]);
 
       const { stdout } = await runExample(
         directory,

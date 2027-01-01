@@ -37,6 +37,24 @@ const tuple = (first: Raw) => ({ type: "array", prefixItems: [first] });
 const idField = (id: Raw) => ({ properties: { id } });
 const rows = (items: Raw) => record({ rows: listOf(items) });
 
+function nestedDependencies(name: string, width: number, depth: number): Raw {
+  const properties = { [name]: exact };
+
+  if (!depth) {
+    return { properties };
+  }
+
+  return {
+    properties,
+    dependentSchemas: Object.fromEntries(
+      Array.from({ length: width }, (_, index) => [
+        `${name}Flag${index}`,
+        nestedDependencies(`${name}Id${index}`, width, depth - 1),
+      ])
+    ),
+  };
+}
+
 const batch = () =>
   Array.from({ length: 500 }, (_, a) => ({ a, b: 2, c: 3, d: 4, e: 5 }));
 
@@ -1830,6 +1848,137 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     }
   });
 
+  it("keeps integers ordinary when every int64 trigger is inactive", async () => {
+    const base = { type: "object", ...idField(integer) };
+    const flag = { required: ["flag"] };
+    const rule = idField(ref("Wide"));
+    const dependency = { dependentSchemas: { flag: rule } };
+
+    const { save } = await client(
+      record({
+        direct: { ...base, ...dependency },
+        positive: { ...base, if: ref("Guard"), ...branch("then", rule) },
+        negative: { ...base, if: flag, else: rule },
+        either: {
+          ...base,
+          dependentSchemas: { flag: ref("Rule"), other: ref("Rule") },
+        },
+        dictionary: {
+          type: "object",
+          additionalProperties: integer,
+          properties: { flag: { type: "boolean" } },
+          ...dependency,
+        },
+      }),
+      `
+      const plain = { id: 1 };
+      const wide = { id: 1n };
+      const selected = { ...wide, flag: false };
+      const direct: api.Row["direct"] = plain;
+      const positive: api.Row["positive"] = selected;
+      const negative: api.Row["negative"] = wide;
+      const other: api.Row["either"] = { ...wide, other: 0 };
+      const both: api.Row["either"] = { ...selected, other: 0 };
+      const /*TS2322*/missing/*end*/: api.Row["direct"] = wide;
+      const /*TS2322*/inactive/*end*/: api.Row["positive"] = wide;
+      const /*TS2322*/present/*end*/: api.Row["negative"] = selected;
+      const /*TS2322*/neither/*end*/: api.Row["either"] = wide;
+      const /*TS2322*/unselected/*end*/: api.Row["dictionary"] = wide;
+    `,
+      { Guard: flag, Rule: rule, Wide: exact }
+    );
+
+    const plain = { id: 1 };
+    const wide = { id: 9_007_199_254_740_993n };
+    const selected = { ...wide, flag: false };
+
+    for (const body of [
+      {
+        direct: plain,
+        positive: plain,
+        negative: wide,
+        either: plain,
+        dictionary: plain,
+      },
+      {
+        direct: selected,
+        positive: selected,
+        negative: { ...plain, flag: false },
+        either: { ...wide, other: 0 },
+        dictionary: selected,
+      },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("requires a visible source for a conditional bigint", async () => {
+    const base = { type: "object", ...idField(integer) };
+    const flag = { type: "boolean" };
+
+    const dependent = (field: Raw) => ({
+      ...base,
+      dependentSchemas: { flag: field },
+    });
+
+    const split = idField({ format: "int64" });
+    const rule = idField(exact);
+
+    const { save } = await client(
+      record({
+        split: {
+          ...base,
+          if: { required: ["flag"] },
+          ...branch("then", split),
+        },
+        nested: dependent({ dependentSchemas: { other: rule } }),
+        fallback: {
+          ...dependent(rule),
+          if: { required: ["other"] },
+          ...branch("then", {
+            properties: { flag, other: flag },
+            additionalProperties: exact,
+          }),
+        },
+        read: dependent(idField({ ...exact, readOnly: true })),
+        write: dependent(idField({ ...exact, writeOnly: true })),
+      }),
+      `
+      type Input = api.SaveInput["body"];
+      const wide = { id: 1n };
+      const selected = { ...wide, flag: false };
+      const other = { ...wide, other: false };
+      const split: Input["split"] = { flag: false, id: 1 };
+      const nested: api.Row["nested"] = { ...selected, other: false };
+      const dictionary: api.Row["fallback"] = other;
+      const read: api.Row["read"] = selected;
+      const write: Input["write"] = selected;
+      const /*TS2322*/plain/*end*/: Input["split"] = wide;
+      const /*TS2322*/outer/*end*/: api.Row["nested"] = selected;
+      const /*TS2322*/inner/*end*/: Input["nested"] = other;
+      const /*TS2322*/neither/*end*/: api.Row["fallback"] = wide;
+      const /*TS2322*/hiddenInput/*end*/: Input["read"] = selected;
+      const /*TS2322*/hiddenOutput/*end*/: api.Row["write"] = wide;
+    `
+    );
+
+    const plain = { id: 1 };
+    const wide = { id: 9_007_199_254_740_993n };
+    const selected = { ...wide, flag: false };
+
+    const body = {
+      split: selected,
+      nested: { ...selected, other: false },
+      fallback: { ...wide, other: false },
+      read: plain,
+      write: plain,
+    };
+
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
   it("widens only the numeric arm when a dependency can require int64", async () => {
     const { save } = await client(
       {
@@ -1844,6 +1993,11 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       `
       type Nullable = Assert<Equal<api.Row["nullable"], number | bigint | null>>;
       type Labelled = Assert<Equal<api.Row["labelled"], number | bigint | string>>;
+      const ordinary: api.Row = { nullable: null, labelled: "x" };
+      const plain = { nullable: 1n, labelled: "x" };
+      const labelled = { nullable: null, labelled: 2n };
+      const /*TS2322*/absent/*end*/: api.Row = plain;
+      const /*TS2322*/missing/*end*/: api.Row = labelled;
       const body: api.SaveInput["body"] = { nullable: 2n, labelled: 1n, flag: true };
     `
     );
@@ -1859,6 +2013,54 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       expect(data).toStrictEqual(body);
     }
   });
+
+  it.each([
+    [8, 1],
+    [2, 3],
+  ])(
+    "keeps active int64 fields across large nested dependencies (%i by %i)",
+    async (width, depth) => {
+      const { save } = await client(
+        {
+          type: "object",
+          properties: { left: integer, right: integer },
+          dependentSchemas: {
+            a: nestedDependencies("left", width, depth),
+            b: nestedDependencies("right", width, depth),
+          },
+        },
+        `
+          const ordinary: api.Row = { left: 1, right: 2 };
+          const active = { a: false, left: 1n, leftFlag0: true };
+          const selected: api.SaveInput["body"] = { ...active, leftId0: 2n, right: 3 };
+          const plain = { a: false, left: 1 };
+          const nested = { ...active, leftId0: 2 };
+          const sibling = { b: false, rightFlag0: true, rightId0: 2 };
+          const wide = { right: 1n };
+          const /*TS2322*/wrongOuter/*end*/: api.Row = plain;
+          const /*TS2322*/wrongInner/*end*/: api.SaveInput["body"] = nested;
+          const /*TS2322*/wrongSibling/*end*/: api.Row = sibling;
+          const /*TS2322*/inactive/*end*/: api.Row = wide;
+        `
+      );
+
+      const id = 9_007_199_254_740_993n;
+      const last = width - 1;
+
+      const body = {
+        a: false,
+        left: id,
+        [`leftFlag${last}`]: true,
+        [`leftId${last}`]: id,
+        right: 2,
+      };
+
+      await expect(save(body)).resolves.toStrictEqual({
+        sent: `{"a":false,"left":${id},"leftFlag${last}":true,"leftId${last}":${id},"right":2}`,
+        data: body,
+      });
+    }
+  );
 
   it("keeps nested integer choices conditional when their trigger is required", async () => {
     const trigger = { required: ["flag"] };
@@ -2468,13 +2670,27 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     for (const allOf of [
       [{ anyOf: [first, second] }, dependency],
       [dependency, conditional],
+      [ref("Dependency"), { anyOf: [second, first] }],
+      [
+        { anyOf: [first, second] },
+        {
+          if: { required: ["flag"] },
+          ...branch("then", dependency.dependentSchemas.flag),
+        },
+      ],
     ]) {
       const { save } = await client(
         { type: "object", required: ["a", "b"], allOf },
         `
         const wrong = { a: 2n, b: 3n, kind: 0, flag: true } as const;
         const /*TS2322*/invalid/*end*/: api.Row = wrong;
-      `
+        const plain = { a: 2, b: 3n, kind: 0 } as const;
+        const valid: api.Row = plain;
+        const selected: api.SaveInput["body"] = { a: 2n, b: 3, kind: 1, flag: false };
+        const conflict = { ...plain, flag: true };
+        const /*TS2322*/rejected/*end*/: api.SaveInput["body"] = conflict;
+      `,
+        { Dependency: dependency }
       );
 
       const plain = { a: 2, b: 3n, kind: 0 };
@@ -2489,6 +2705,42 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
         save(plain, '{"a":2,"b":3,"kind":0,"flag":true}')
       ).rejects.toThrow("invalid");
     }
+  });
+
+  it("uses the positive branch when its only tag is absent", async () => {
+    const guarded = {
+      if: { properties: { kind: { const: 1 } } },
+      ...branch("then", {
+        properties: { a: exact, b: integer, kind: { const: 1 } },
+      }),
+      else: { properties: { a: integer, b: exact, kind: { const: 0 } } },
+    };
+
+    const dependency = {
+      dependentSchemas: { flag: { properties: { b: exact } } },
+    };
+
+    const { save } = await client(
+      { type: "object", required: ["a", "b"], allOf: [guarded, dependency] },
+      `
+      const absent: api.Row = { a: 2n, b: 3 };
+      const other: api.Row = { a: 2, b: 3n, kind: 0, flag: false };
+      const conflict = { a: 2, b: 3n, flag: false };
+      const /*TS2322*/invalid/*end*/: api.Row = conflict;
+    `
+    );
+
+    const plain = { a: 2n, b: 3 };
+    const flagged = { a: 2, b: 3n, kind: 0, flag: false };
+
+    for (const body of [plain, flagged]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+
+    await expect(save(plain, '{"a":2,"b":3,"flag":false}')).rejects.toThrow(
+      "invalid"
+    );
   });
 
   const wideRow = (tag: Value) => ({ tag, id: 9_007_199_254_740_993n });
@@ -3311,6 +3563,52 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
 
     for (const body of [[{ kind: "small", id: 1 }], ["ok"], [true]]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("matches tagged array choices at different depths", async () => {
+    const tagged = (id: Raw) => ({
+      oneOf: [
+        listOf(record({ tag: { const: 0 }, id })),
+        listOf(record({ tag: { const: 1 }, id: integer })),
+      ],
+    });
+
+    const words = listOf({ type: "string" });
+    const wrap = (choice: Raw) => ({ anyOf: [words, choice] });
+    const plain = tagged(integer);
+    const mixed = tagged(exact);
+
+    const { save } = await client(
+      record({
+        nested: { allOf: [wrap(wrap(plain)), wrap(mixed)] },
+        split: { allOf: [wrap(tagged({ format: "int64" })), plain] },
+        overlap: { allOf: [plain, wrap({ anyOf: [mixed, plain] })] },
+      }),
+      `
+      const big = { tag: 0, id: 9007199254740993n } as const;
+      const small = { tag: 1, id: 2 } as const;
+      const body: api.SaveInput["body"] = { nested: [big], split: [big], overlap: [small] };
+      const words: api.Row["nested"] = ["ok"];
+      type Wide = Assert<[{ tag: 0; id: number }] extends api.Row["split"] ? false : true>;
+      type Plain = Assert<[{ tag: 1; id: bigint }] extends api.Row["nested" | "overlap"] ? false : true>;
+      `
+    );
+
+    const id = 9_007_199_254_740_993n;
+    const big = [{ tag: 0, id }];
+    const small = [{ tag: 1, id: 2 }];
+
+    const wide = { nested: big, split: big, overlap: small };
+    await expect(save(wide)).resolves.toStrictEqual({
+      sent: `{"nested":[{"tag":0,"id":${id}}],"split":[{"tag":0,"id":${id}}],"overlap":[{"tag":1,"id":2}]}`,
+      data: wide,
+    });
+
+    for (const nested of [small, ["ok"]]) {
+      const body = { nested, split: small, overlap: small };
       const { data } = await save(body);
       expect(data).toStrictEqual(body);
     }
