@@ -479,6 +479,73 @@ describe.each(fetchModes)("Nested JSON properties (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("checks named interfaces with implicit and typed extra keys", async () => {
+    const parent = { type: "object", properties: { name, child } };
+    const required = [{ required: ["name"] }, { required: ["count"] }];
+
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/one": save("one", "One"),
+        "/some": save("some", "Some"),
+        "/text": save("text", "Text"),
+      },
+      components: {
+        schemas: {
+          One: { ...parent, oneOf: required },
+          Some: { ...parent, anyOf: required },
+          Text: { ...parent, oneOf: alternatives, additionalProperties: name },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+      declare const items: api.Client["items"];
+      interface Named { name: string; child: { value: null } }
+      interface Extra extends Named { count: string; other: string }
+      interface Wrong extends Named { other: { value: 1 } }
+      interface Missing extends Named { toJSON(): { name: string; child: {} } }
+      interface Project<T> extends Named { toJSON(): T }
+      declare const dropped: Project<undefined>, empty: Project<null>, valid: Project<Named>;
+      interface Projected { name: string; child: { value: 1; toJSON(): { value: undefined } } }
+      interface Only<T> { count: T }
+      declare const named: Named, saved: { body: Named }, extra: Extra;
+      declare const wrong: Wrong, missing: Missing, projected: Projected;
+      declare const count: Only<null>, omitted: Only<{ toJSON(): undefined }>;
+      items.one({ body: named });
+      items.one({ body: valid });
+      items.one({ /*TS2322*/body/*end*/: dropped });
+      items.some({ /*TS2322*/body/*end*/: empty });
+      items.one(saved);
+      items.one({ body: count });
+      items.one({ /*TS2322*/body/*end*/: extra });
+      items.one({ /*TS2322*/body/*end*/: omitted });
+      items.one({ /*TS2322*/body/*end*/: projected });
+      items.one({ /*TS2322*/body/*end*/: missing });
+      items.some({ body: extra });
+      items.some(saved);
+      items.some({ /*TS2322*/body/*end*/: omitted });
+      items.some({ /*TS2322*/body/*end*/: projected });
+      items.some({ /*TS2322*/body/*end*/: missing });
+      items.text({ body: named });
+      items.text(saved);
+      items.text({ body: extra });
+      items.text({ body: { name: "tea", count: "large", other: "tag" } });
+      items.text({ /*TS2322*/body/*end*/: wrong });
+      items.text({ /*TS2322*/body/*end*/: projected });
+      items.text({ /*TS2322*/body/*end*/: missing });
+      items.text({ body: { name: "tea", /*TS2322*/count/*end*/: 1 } });
+      function one<T extends { count: 1 }>(body: T) { return items.one({ body }); }
+      function some<T extends { count: 1 }>(body: T) { return items.some({ body }); }
+      function text<T extends { name: string }>(body: T) { return items.text({ body }); }
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks the root and child together for single, mixed and wildcard bodies", async () => {
     const issues = await consumerDiagnostics(
       await generateForMode(nestedSource, mode),
