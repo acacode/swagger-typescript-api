@@ -425,8 +425,8 @@ const faults = [
   [
     "conformance/branches",
     "src/compiler/emit.ts",
-    "expr.conditionalNames ?? []",
-    "[]",
+    "for (const name of conditionalNames)",
+    "for (const name of [])",
     "Multipart defaults in 3.2.1 > observes evaluated properties, fallbacks and the order of repeated parts",
     'TS2353 in client.wire.op0({body: {["flag"]: true, ["x"]: [1, 2]}})',
   ],

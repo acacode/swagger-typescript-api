@@ -205,7 +205,8 @@ describe("Schema types", () => {
       // A known key cannot change type.
       const invalid: api.Dependency = {/*TS2322*/known/*end*/: "bad", flag: true, label: "ok"};
       // The unconditional key is still required.
-      const /*TS2741*/missing/*end*/: api.Guarded = {label: "ok"};
+      const /*TS2322*/missing/*end*/: api.Guarded = {label: "ok"};
+      const /*TS2322*/badLabel/*end*/: api.Guarded = {known: 1, flag: true, label: 3};
       // A conditional property does not open every key.
       const unknown: api.Guarded = {known: 1, /*TS2353*/typo/*end*/: "bad"};
       // A literal condition keeps the selected branch required.
