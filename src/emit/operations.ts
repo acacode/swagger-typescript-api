@@ -19,6 +19,7 @@ import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
 import { typeProjection } from "../compiler/names.ts";
 import { untypedObject } from "../compiler/property-choices.ts";
 import { typeProductLimit } from "../compiler/type-products.ts";
+import { objectProjection } from "../compiler/types.ts";
 import type { RemainingKeys, TypeExpr, TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import type { ValidationSite } from "../compiler/validators.ts";
@@ -1565,11 +1566,37 @@ function dictionaryScalar(type: TypeExpr): PatternValue | undefined {
 }
 
 function isolatedPattern(entry: InputDictionary) {
-  if (entry.fields.length || entry.sharedNumbers || entry.projection) {
+  const pattern = entry.patterns?.[0];
+
+  if (!pattern || entry.patterns?.length !== 1 || entry.sharedNumbers) {
     return false;
   }
 
-  return entry.patterns?.length === 1;
+  if (!entry.fields.length && !entry.projection) {
+    return true;
+  }
+
+  // An exact pattern projects one optional field. A reference may already
+  // point at that projection rather than the original dictionary.
+  const projected = objectProjection(entry);
+
+  if (
+    projected.fields.length !== 1 ||
+    projected.sharedNumbers ||
+    projected.additional !== entry.additional
+  ) {
+    return false;
+  }
+
+  const [field] = projected.fields;
+
+  if (!field || field.required || field.type !== pattern.type) {
+    return false;
+  }
+
+  const key = isString(pattern.source) ? patternKey(pattern.source) : undefined;
+
+  return key?.prefix === false && !key.suffix && key.name === field.name;
 }
 
 const literalGroup = /^(?<start>\^)?\(\?:(?<arms>[^()\\^$]+)\)(?<end>\$)?$/u;
