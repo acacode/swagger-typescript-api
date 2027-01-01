@@ -78,6 +78,65 @@ describe("Repeated inline unions", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  it.each(["items", "items and patterns"])(
+    "accepts reversed allOf with recursion through %s",
+    async (mode) => {
+      function tree(
+        name: string,
+        reverse: boolean,
+        constraint?: { type: string; format?: string }
+      ) {
+        const node = `${name}Node`;
+        const branch = `${name}Branch`;
+        const $ref = `#/components/schemas/${node}`;
+        const choice = { $ref: `#/components/schemas/${branch}` };
+        const parts = [{ $ref, properties: { x: { const: 1 } } }, choice];
+        const pattern = constraint ?? (mode === "items" ? undefined : choice);
+
+        return {
+          [node]: {
+            items: { $ref: `#/components/schemas/${name}` },
+            ...(pattern && { patternProperties: { "^x": pattern } }),
+          },
+          [branch]: {
+            $ref,
+            if: { required: ["n"] },
+            else: { required: ["x"] },
+          },
+          [name]: { allOf: reverse ? parts.toReversed() : parts },
+        };
+      }
+
+      const source = schemaDocument("3.1.2", {
+        ...tree("Forward", false),
+        ...tree("Reversed", true),
+        ...tree("Conflict", false, { type: "string" }),
+        ...tree("Converted", false, { type: "integer", format: "int64" }),
+      });
+
+      const result = await generateForMode(source, "standalone");
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+          declare const a: api.Forward, b: api.Reversed;
+          const forward: api.Forward = b;
+          const reversed: api.Reversed = a;
+          const ok: api.Forward = [[{ x: 1 }, { n: "ok" }]];
+          const branch: api.ForwardBranch = { x: 2 };
+          const converted: api.Converted = { x: 1n };
+          const one: { x: 1 } = { x: 1 };
+          const /*TS2322*/conflict/*end*/: api.Conflict = one;
+          const /*TS2322*/unconverted/*end*/: api.Converted = one;
+          const /*TS2322*/wrong/*end*/: api.Reversed = [{ x: 2 }];
+          const /*TS2322*/missing/*end*/: api.Forward = {};
+        `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
   it.each([2, 4, 10])(
     "keeps a repeated inline union usable across %i independent tag groups",
     async (groups) => {
