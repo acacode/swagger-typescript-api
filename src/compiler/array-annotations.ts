@@ -68,9 +68,34 @@ function itemKinds(schema: Raw) {
   return [...kinds];
 }
 
-export function containsBounds(
+// An item requires the predicate when assuming it failed rules out
+// every way to satisfy the item. Evaluate only the same JSON value.
+function requiresMatch(
   graph: Graph,
+  node: NodeRef,
   schema: Raw,
+  predicate: NodeRef
+) {
+  const prefix = list(schema["prefixItems"]);
+
+  if (
+    !isRecord(predicate.value) ||
+    !isRecord(prefix.length ? prefix[0] : schema["items"])
+  ) {
+    return false;
+  }
+
+  const first = prefix.length
+    ? graph.child(node, "prefixItems", 0)
+    : graph.child(node, "items");
+
+  const target = constraintTarget(graph, predicate);
+
+  return constantMatch(graph, first, new Map([[target.id, false]])) === false;
+}
+
+export function containsBounds(
+  { graph, node, schema }: TranslationContext,
   child: NodeRef,
   min: number,
   max: number
@@ -83,6 +108,20 @@ export function containsBounds(
 
   if (match === true || max === Infinity) {
     return untypedArrayBounds(min, max);
+  }
+
+  const required = requiresMatch(graph, node, schema, child);
+
+  if (required && (!list(schema["prefixItems"]).length || max === 0)) {
+    // All items count, or the first item alone would exceed the limit.
+    // Keep one array arm instead of distributing a check over item choices.
+    return arrayOrOther({
+      kind: "array",
+      prefix: [],
+      item: "unknown",
+      min,
+      max,
+    });
   }
 
   const kinds = itemKinds(schema);
@@ -100,6 +139,15 @@ export function containsBounds(
   }
 
   const other = union(rest.map(kindType));
+
+  if (required && max === 1) {
+    return arrayOrOther({
+      kind: "array",
+      prefix: ["unknown"],
+      item: other,
+      min,
+    });
+  }
 
   // With at most one match, at least one of the first two slots (if
   // present) must have a kind for which the predicate can fail.
@@ -119,11 +167,22 @@ function* tails(graph: Graph, node: NodeRef, schema: Raw) {
       continue;
     }
 
-    const max =
+    const child = graph.child(node, key);
+
+    let max =
       key === "contains" ? bound(schema["maxContains"], Infinity) : Infinity;
 
+    if (
+      max > 0 &&
+      max !== Infinity &&
+      list(schema["prefixItems"]).length &&
+      requiresMatch(graph, node, schema, child)
+    ) {
+      max -= 1;
+    }
+
     if (max > 0) {
-      yield { node: graph.child(node, key), max };
+      yield { node: child, max };
     }
   }
 }

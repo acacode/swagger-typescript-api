@@ -1327,7 +1327,7 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
       kind: "checked",
       type: "unknown",
       ...(context.native && {
-        projection: containsBounds(graph, schema, child, min, max),
+        projection: containsBounds(context, child, min, max),
       }),
       constraint: {
         kind: "contains",
