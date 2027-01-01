@@ -4051,16 +4051,47 @@ function conditionalMethods(
   ];
 }
 
-function intersectionType(
+type Emission = Generator<Emission, ts.TypeNode, ts.TypeNode>;
+
+type Emit = (expr: TypeExpr) => Emission;
+
+// A single schema level can add several type expressions. Resume each
+// parent with the emitted child without recursing through the schema.
+function typeNode(root: Emission) {
+  let current = root;
+  const parents: Emission[] = [];
+  let step = current.next();
+
+  for (;;) {
+    if (step.done === true) {
+      const parent = parents.pop();
+
+      if (!parent) {
+        return step.value;
+      }
+
+      current = parent;
+      step = current.next(step.value);
+    } else {
+      parents.push(current);
+      current = step.value;
+      step = current.next();
+    }
+  }
+}
+
+function* intersectionType(
   expr: TypeExpr,
-  emit: (member: TypeExpr) => ts.TypeNode,
+  child: Emit,
   context: Projection
-) {
+): Emission {
   const type = projectedIntersection(expr);
 
   if (isString(type) || type.kind !== "intersection") {
-    return emit(type);
+    return yield child(type);
   }
+
+  const emit = (member: TypeExpr) => typeNode(child(member));
 
   const first = type.members.find(
     (part) =>
@@ -4989,12 +5020,12 @@ function separateIndex(expr: ObjectExpr, declarations: Field[]) {
   );
 }
 
-function objectType(
+function* objectType(
   expr: ObjectExpr,
-  ordinary: (expr: TypeExpr) => ts.TypeNode,
-  repeated: (expr: TypeExpr) => ts.TypeNode,
+  ordinary: Emit,
+  repeated: Emit,
   context: Projection
-) {
+): Emission {
   // A bare never index also rejects named interfaces with no fields.
   if (expr.guard === "empty") {
     return f.createTypeReferenceNode("Partial", [literalType({})]);
@@ -5002,8 +5033,10 @@ function objectType(
 
   const indexValue = expr.fields.find((field) => field.fromIndex)?.type;
 
-  const emit = (type: TypeExpr) =>
+  const child = (type: TypeExpr) =>
     expr.sharedFields || type === indexValue ? repeated(type) : ordinary(type);
+
+  const emit = (member: TypeExpr) => typeNode(child(member));
 
   const declarations = objectDeclarations(expr, context);
 
@@ -5064,7 +5097,7 @@ function objectType(
   if (expr.index !== undefined) {
     const signatures = [
       ...inlinePatternIndexes(expr, context, emit),
-      objectIndex(expr, context, emit(expr.index)),
+      objectIndex(expr, context, yield child(expr.index)),
     ];
 
     const indexes = patternIndexes(expr, context, emit);
@@ -5387,12 +5420,12 @@ type Projection = ReturnType<typeof projection> & {
   declaredKeys: (keys: string[], guarded: boolean) => ts.TypeNode;
 };
 
-function arrayTypeNode(
+function* arrayTypeNode(
   expr: ArrayTypeExpr,
   impossibleItem: Projection["impossibleItem"],
-  emit: (expr: TypeExpr) => ts.TypeNode,
-  repeated: (expr: TypeExpr) => ts.TypeNode
-) {
+  emit: Emit,
+  repeated: Emit
+): Emission {
   const end = expr.prefix.findIndex(impossibleItem);
   let length = tupleLength(expr);
   let rest = length !== expr.max;
@@ -5402,36 +5435,50 @@ function arrayTypeNode(
     rest = false;
 
     if (expr.min > length) {
-      return emit("never");
+      return yield emit("never");
     }
   }
 
   if (length === 0 && rest) {
-    return f.createArrayTypeNode(emit(expr.item));
+    return f.createArrayTypeNode(yield emit(expr.item));
   }
 
   const item = length - expr.prefix.length > 1 ? repeated : emit;
 
-  const items = Array.from({ length }, (_, index) => {
-    const prefix = expr.prefix[index];
-    const type = prefix === undefined ? item(expr.item) : emit(prefix);
+  const items = [];
 
-    return index < expr.min ? type : f.createOptionalTypeNode(type);
-  });
+  for (let index = 0; index < length; index += 1) {
+    const prefix = expr.prefix[index];
+    const type = yield prefix === undefined ? item(expr.item) : emit(prefix);
+
+    items.push(index < expr.min ? type : f.createOptionalTypeNode(type));
+  }
 
   if (rest) {
-    items.push(f.createRestTypeNode(f.createArrayTypeNode(item(expr.item))));
+    items.push(
+      f.createRestTypeNode(f.createArrayTypeNode(yield item(expr.item)))
+    );
   }
 
   return f.createTupleTypeNode(items);
 }
 
-function expressionType(
+function* unionType(members: TypeExpr[], emit: Emit): Emission {
+  const nodes = [];
+
+  for (const member of members) {
+    nodes.push(yield emit(member));
+  }
+
+  return f.createUnionTypeNode(nodes);
+}
+
+function* expressionType(
   source: TypeExpr,
   context: Projection,
-  emit: (expr: TypeExpr) => ts.TypeNode,
-  repeated: (expr: TypeExpr) => ts.TypeNode
-): ts.TypeNode {
+  emit: Emit,
+  repeated: Emit
+): Emission {
   const { names, lookup, impossibleItem } = context;
   const expr = literalPropertyChoice(source);
 
@@ -5453,7 +5500,7 @@ function expressionType(
 
       return expr.projection === undefined
         ? referenceType(expr.id, names)
-        : emit(expr.projection);
+        : yield emit(expr.projection);
     }
 
     case "literal": {
@@ -5463,7 +5510,7 @@ function expressionType(
     case "checked": {
       const bounds = checkedArrayBounds(expr);
 
-      return emit(
+      return yield emit(
         bounds === undefined
           ? (expr.projection ?? expr.type)
           : arrayOrOther(arrayLimit(bounds.min, bounds.max))
@@ -5484,34 +5531,34 @@ function expressionType(
         (part) => part !== "never"
       );
 
-      return f.createUnionTypeNode(members.map(emit));
+      return yield* unionType(members, emit);
     }
 
     case "anyOf": {
-      return emit(anyOfType(expr.members));
+      return yield emit(anyOfType(expr.members));
     }
 
     case "oneOf": {
-      return emit(exclusiveChoice(expr, lookup));
+      return yield emit(exclusiveChoice(expr, lookup));
     }
 
     case "union": {
-      return f.createUnionTypeNode(expr.members.map(emit));
+      return yield* unionType(expr.members, emit);
     }
 
     case "intersection": {
-      return intersectionType(expr, emit, context);
+      return yield* intersectionType(expr, emit, context);
     }
 
     case "array": {
-      return arrayTypeNode(expr, impossibleItem, emit, repeated);
+      return yield* arrayTypeNode(expr, impossibleItem, emit, repeated);
     }
 
     case "object": {
       const object = objectProjection(expr);
 
       return requireDeclaredKeys(
-        objectType(object, emit, repeated, context),
+        yield* objectType(object, emit, repeated, context),
         object,
         context
       );
@@ -5548,7 +5595,7 @@ function typeEmitter(
     }
   }
 
-  function render(expr: TypeExpr, repeat: boolean): ts.TypeNode {
+  function* render(expr: TypeExpr, repeat: boolean): Emission {
     count();
 
     const type = repeat ? typeProjection(expr) : expr;
@@ -5568,8 +5615,8 @@ function typeEmitter(
       return render(item, true);
     }
 
-    function emitWithOrigin() {
-      const result = expressionType(member, context, emit, repeated);
+    function* emitWithOrigin(): Emission {
+      const result = yield* expressionType(member, context, emit, repeated);
 
       if (
         runtimeCheck(expr) ||
@@ -5586,7 +5633,7 @@ function typeEmitter(
     }
 
     if (!share && (isString(member) || member.kind !== "intersection")) {
-      return emitWithOrigin();
+      return yield* emitWithOrigin();
     }
 
     const product =
@@ -5609,7 +5656,7 @@ function typeEmitter(
     }
 
     items.set(id, undefined);
-    const body = emitWithOrigin();
+    const body = yield* emitWithOrigin();
 
     if (ts.isIntersectionTypeNode(body)) {
       context.budgets.set(body, count);
@@ -5629,7 +5676,7 @@ function typeEmitter(
     return item.reference;
   }
 
-  return (member: TypeExpr) => render(member, false);
+  return (member: TypeExpr) => typeNode(render(member, false));
 }
 
 const nativeEnum = (style: TypeBinding["enumStyle"]) =>
