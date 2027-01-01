@@ -590,6 +590,43 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  it("retains the declared union for a projected child, its sibling and the index", async () => {
+    const Group = {
+      anyOf: ["string", "number"].map((type) => requiredRow({ x0: { type } })),
+    };
+
+    const group = ref("Group");
+
+    const first = {
+      ...requiredRow({ child: group, other: group }),
+      additionalProperties: group,
+    };
+
+    const allOf = [first, ...colours.slice(1, 17).map(child)];
+    const source = schemaDocument("3.1.2", { Group, Row: { allOf } });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      declare const row: api.Row;
+      declare const entry: api.Row[string];
+      const childGroup: api.Group = row.child;
+      const otherGroup: api.Group = row.other;
+      const indexGroup: api.Group = entry;
+      const copy: api.Row = { child: row.child, other: row.child, extra: row.child };
+      const other: Extract<api.Row["other"], { x0: string }> = { x0: "ok" };
+      const indexed: Extract<api.Row[string], { x0: number }> = { x0: 1 };
+      type Text = Extract<api.Row["child"], { x0: string }>;
+      type Choice = Assert<Equal<Text["x16"], "red" | "blue">>;
+      const /*TS2322*/incomplete/*end*/: api.Row["child"] = row.other;
+      const wrong: api.Row["other"] = { /*TS2322*/x0/*end*/: false };
+      const invalid: api.Row[string] = { /*TS2322*/x0/*end*/: false };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("applies each dictionary only to keys declared by other factors", async () => {
     const numeric = { type: "integer" };
     const entry = requiredRow({ a: numeric });
