@@ -493,7 +493,6 @@ export function typeKeys(mode: "binding" | "index") {
       }
     }
 
-    // Patterns and their fallback can introduce declarations for Object methods.
     const ignored = Object.hasOwn(value, "patterns") ? metadata : plainMetadata;
 
     const parts: [string, number][] = [];

@@ -8,8 +8,6 @@ import { typeProductLimit } from "./type-products.ts";
 import type { TypeExpr } from "./types.ts";
 import { arrayOrOther, literal, union, untypedArrayBounds } from "./types.ts";
 
-// An if guard can mark a slot without converting it. An overlapping branch
-// can also select bigint for the same integer. Keep both representations.
 const domains = new Map<string, TypeExpr>([
   ["string", "string"],
   ["number", union(["number", "int64"])],
@@ -68,8 +66,6 @@ function itemKinds(schema: Raw) {
   return [...kinds];
 }
 
-// An item requires the predicate when assuming it failed rules out
-// every way to satisfy the item. Evaluate only the same JSON value.
 function requiresMatch(
   graph: Graph,
   node: NodeRef,
@@ -113,8 +109,6 @@ export function containsBounds(
   const required = requiresMatch(graph, node, schema, child);
 
   if (required && (!list(schema["prefixItems"]).length || max === 0)) {
-    // All items count, or the first item alone would exceed the limit.
-    // Keep one array arm instead of distributing a check over item choices.
     return arrayOrOther({
       kind: "array",
       prefix: [],
@@ -149,8 +143,6 @@ export function containsBounds(
     });
   }
 
-  // With at most one match, at least one of the first two slots (if
-  // present) must have a kind for which the predicate can fail.
   return arrayOrOther(
     max === 0
       ? { kind: "array", prefix: [], item: other, min }

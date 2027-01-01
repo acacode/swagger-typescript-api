@@ -456,7 +456,6 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
     return intersect(terms);
   }
 
-  // Discard disjoint alternatives before multiplying the choices in allOf.
   function compatible(arm: TypeExpr) {
     const projected = typeProjection(arm);
 
@@ -633,8 +632,6 @@ function compatibleArray(
   requirements: ArrayRequirements,
   lookup: Lookup
 ) {
-  // A oneOf guard can add a length bound alongside a named array. Compare
-  // the item types at positions required by either the bound or the parent.
   const parts = intersectionMembers([arm], lookup)
     .map((part) => (checkedArrayBounds(part) ? part : typeProjection(part)))
     .toArray();
@@ -933,8 +930,6 @@ function sharedArrayChoices(
   );
 }
 
-// Keep a reference or literal intact unless the surrounding kinds prove
-// the intersection impossible. A recursive alias can itself be a large union.
 function intersectScalars(terms: TypeExpr[]) {
   if (terms.length < 2) {
     return intersect(terms);
@@ -1630,7 +1625,6 @@ function checkAlternatives(
     const { item, min, max } = check.schema;
 
     if (min === 1 && max === undefined && item === "unknown") {
-      // The other arm can fail only on a present key.
       const empty: ObjectExpr = { kind: "object", fields: [], guard: "empty" };
 
       return { pass: "unknown", fail: empty };
@@ -1695,8 +1689,6 @@ function checkedRow(
     : undefined;
 }
 
-// The parent already enforces matching optional fields. A rival constrained
-// only by those fields can lose only through its extra check.
 function openChoice(
   choice: Extract<TypeExpr, { kind: "oneOf" }>,
   parent?: TypeExpr
@@ -2795,8 +2787,6 @@ export function inputDictionary(
   return object;
 }
 
-// A negation can expand an anyOf arm into a union of JSON kinds. Once
-// an object sibling rules out the other kinds, keep each arm's own fields.
 function nestedObjectArms(member: TypeExpr, lookup: Lookup) {
   const source = resolveReference(member, lookup);
 
@@ -3205,8 +3195,6 @@ function untypedObjectChoices(
     objects.push(object);
   }
 
-  // A guarded structural alternative can no longer admit an interface
-  // through a rival's key. The bare required arm must admit it itself.
   const rows = objects.map((row) => objectRow(resolveReference(row, lookup)));
 
   const guarded = choice.domains?.map(objectRow).find((domain, index) => {
@@ -3351,11 +3339,6 @@ function requiredLiterals(members: TypeExpr[], lookup: Lookup) {
     : members;
 }
 
-// Keep each JSON kind separate across choices, bounds and named intersections.
-// A non-object matches every object-only oneOf arm, so it cannot match oneOf.
-// A condition can still require a forbidden key in one of its alternatives.
-// Remove that alternative before an array bound or recursive alias can
-// distribute it into the rest of the intersection.
 function conditionalWinner(
   choice: TypeExpr,
   lookup: Lookup
@@ -3420,8 +3403,6 @@ function sharedNonObjects(
     lookup
   );
 
-  // A typed tuple can rule out item alternatives once its minimum length
-  // is known. Keep them separate until their required slots are compared.
   if (requirements) {
     return undefined;
   }
@@ -3866,8 +3847,6 @@ function acceptsScalars(part: TypeExpr) {
     : checksObjectsOnly(part);
 }
 
-// A pattern can project a recursive field already fixed by an allOf sibling.
-// Keep the sibling literal in the object arm and leave the named model intact.
 function projectLiteralPatterns(
   members: TypeExpr[],
   lookup: Lookup
@@ -4727,7 +4706,6 @@ function inlinePatternIndexes(
   for (const { source, type } of expr.patterns) {
     const match = isString(source) ? patternIndexKey(source) : null;
 
-    // A prefix and suffix can overlap without one index subsuming the other.
     if (!match || match.prefix === match.suffix || indexes.has(match.prefix)) {
       continue;
     }
@@ -5611,8 +5589,6 @@ function typeEmitter(
       return emitWithOrigin();
     }
 
-    // A recursive field can project the same references in several models.
-    // Give that intersection one alias per direction, even across fresh nodes.
     const product =
       !isString(member) &&
       member.kind === "intersection" &&

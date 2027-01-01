@@ -592,7 +592,6 @@ export interface AnnotationGroup<T> {
   owners: T[];
 }
 
-// Keys declared by the same set of branches need only one presence test.
 export function annotationGroups<T>(
   declarations: { name: string; owner: T; index: number }[]
 ) {

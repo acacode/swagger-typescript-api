@@ -218,8 +218,6 @@ export function conditionTags(
     scopes.push(scope);
   }
 
-  // With an independent key bound, an extra branch can reintroduce a
-  // forbidden name or an open index. Keep the existing string selectors.
   const restricted =
     !closed && scopes.some((scope) => scope.keys?.restricted === true);
 
@@ -257,7 +255,6 @@ export function conditionTags(
   const members = tags.map((value) => ({ value, match: matches(value) }));
 
   const select = (exclude: boolean): TypeExpr => {
-    // The enclosing declaration determines how an integer is represented.
     const type = union(
       members
         .filter(({ match }) => match !== exclude)

@@ -432,7 +432,6 @@ function projectDomains(
   // can lack that index signature, but must still exclude arrays.
   const row: TypeExpr = { kind: "object", fields: [], conditionalNames: [] };
 
-  // Keep the untyped shape so sibling choices can intersect each kind once.
   if (
     removed.every((value) => value === source.text || value === source.number)
   ) {
@@ -1022,8 +1021,6 @@ function conditionalProjection(
   return union([positive, alternative]);
 }
 
-// Projected fields already combine all their matching patterns. Dropping
-// the index is safe only if no other permitted name needs those checks.
 function coversPatterns({ fields, patterns }: ObjectTypeExpr, properties: Raw) {
   if (!patterns) {
     return true;
@@ -1045,8 +1042,6 @@ function coversPatterns({ fields, patterns }: ObjectTypeExpr, properties: Raw) {
   });
 }
 
-// A bare required branch can carry an implicit string index. The enclosing
-// object already fixes the permitted names, so project just its fields.
 function closedArm(arm: TypeExpr, properties: Raw): TypeExpr | undefined {
   const type = typeProjection(arm);
 
@@ -1222,14 +1217,10 @@ function projectItemLimit(type: TypeExpr, max: number, items?: TypeExpr) {
       ? projected.members
       : [projected];
 
-  // No array can win such a choice. Adding the item bound would distribute
-  // every JSON kind through an already object-only intersection.
   if (parts.some(objectOnlyChoice)) {
     return type;
   }
 
-  // Reuse the existing union of JSON kinds. A second union multiplies
-  // the alternatives in each intersection that refers to this type.
   for (const [index, part] of parts.entries()) {
     if (!isString(part) && part.kind === "untyped") {
       const array = intersect([

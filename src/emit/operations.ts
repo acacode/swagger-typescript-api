@@ -1376,8 +1376,6 @@ function guardType(value: GuardValue): string {
   }
 
   if (finiteFields in value) {
-    // A required extra key forces the dictionary arm for every property.
-    // The union of all submitted names also includes optional and omitted keys.
     const names = Object.keys(value[finiteFields])
       .flatMap(propertyNames)
       .join(" | ");
@@ -1481,7 +1479,6 @@ function digitIntersection(root: TypeExpr, presence: boolean) {
     return pattern !== undefined;
   }
 
-  // The model checks exclusive presence. Method keys need their own inference.
   return (
     pattern.fields.every(
       ({ required, name }) => !required && !(name in Object.prototype)
@@ -1576,8 +1573,6 @@ function isolatedPattern(entry: InputDictionary) {
     return true;
   }
 
-  // An exact pattern projects one optional field. A reference may already
-  // point at that projection rather than the original dictionary.
   const projected = objectProjection(entry);
 
   if (
@@ -1624,7 +1619,6 @@ function literalAlternatives(
 
   const names = new Set(arms.split("|"));
 
-  // A request supplying all names can compare each against every arm.
   if (names.size ** 2 > typeProductLimit) {
     return undefined;
   }
@@ -1672,7 +1666,6 @@ function patternRule(
       return undefined;
     }
 
-    // Infer the known fields of a generic submission independently.
     checkOnly = true;
 
     for (const alternative of alternatives) {
@@ -1727,7 +1720,6 @@ function childPattern(
     return undefined;
   }
 
-  // An exact pattern may project a referenced scalar as a named field.
   const projected = objectProjection(child);
 
   if (
@@ -1751,7 +1743,6 @@ function childPattern(
   const except = [];
 
   for (const { name, type } of projected.fields) {
-    // The input model already excludes read-only fields.
     if (type === "never") {
       continue;
     }

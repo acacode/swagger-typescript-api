@@ -181,8 +181,6 @@ const objectIndex = (
   const extraKey = indexKey(extra);
   const types = new Map<number, TypeExpr>([[extraKey, extra]]);
 
-  // A pattern can narrow an open object without widening its string index.
-  // Keep the fallback itself so its other keys do not acquire the pattern.
   function coveredByFallback(type: TypeExpr) {
     if (
       isString(extra) ||
@@ -927,8 +925,6 @@ function absentDictionary(name: string, additional: Scalar): ObjectTypeExpr {
   };
 }
 
-// A declaration on the same object already checks the recursive value.
-// Repeating its union on this required key expands recursive intersections.
 function presentProperty(name: string): ObjectTypeExpr {
   const type = union([
     literal(null),
@@ -942,8 +938,6 @@ function presentProperty(name: string): ObjectTypeExpr {
   return { kind: "object", fields: [{ name, required: true, type }] };
 }
 
-// Without the only exceptional name every entry uses the fallback.
-// Explicit absence lets a value with an optional name match either side.
 function remainingDictionary(
   object: ObjectTypeExpr,
   fields: Field[],
@@ -1047,7 +1041,6 @@ function projectRemaining(
     return object === value.object ? type : { ...value, object };
   }
 
-  // Apply the dictionary split once, outside the sibling alternatives.
   function remainingMembers(
     expression: Extract<TypeExpr, { members: TypeExpr[] }>
   ) {
@@ -1368,8 +1361,6 @@ function remainingKeys(
     fields,
     (field) => field.name
   )) {
-    // Only exempt a named property if it can exceed the caller's fallback.
-    // In a closed choice its name still belongs to the finite alternative.
     if (!closed && objectIndex(annotations, additional) === additional) {
       continue;
     }
@@ -1394,8 +1385,6 @@ interface RemainingProjection {
   projection: TypeExpr;
 }
 
-// A presence-only name cannot borrow an exceptional value from another key.
-// The same holds for declarations already covered by the fallback.
 function remainingFields(
   fields: Field[],
   required: Set<string>,
@@ -1874,7 +1863,6 @@ function remainingProjection(
   const keys = child.value === false ? null : (annotations?.keys ?? null);
   const uniform = keys?.possible.length === 0 && !keys.patterns.length;
 
-  // A required field and the index can repeat the same child at every level.
   const extra = context.translate(
     child,
     "Remaining",
@@ -2056,8 +2044,6 @@ export function inactiveIntegers(
   return intersect(ordinary);
 }
 
-// A condition tests the JSON value, while only a selected declaration
-// converts it. Either representation can therefore satisfy an integer test.
 function numericPredicate(source: TypeExpr): TypeExpr | undefined {
   const type = typeProjection(source);
 

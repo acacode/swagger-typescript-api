@@ -16,8 +16,6 @@ import { typeProductLimit } from "./type-products.ts";
 import type { Field, TypeExpr } from "./types.ts";
 import { literal, union } from "./types.ts";
 
-// A local assertion shared by all alternatives must hold for any winner.
-// Leave references and allOf to the graph, which knows their binding.
 function assertionKey(
   graph: Graph,
   node: NodeRef,
@@ -136,8 +134,6 @@ function objectDomain(fields: Field[]): TypeExpr {
   return { kind: "object", fields, conditionalNames: "dynamic" };
 }
 
-// Prove each key independently. Building a union for every way a rival
-// could fail would multiply the alternatives of unrelated allOf siblings.
 function objectFailure(
   names: Set<string>,
   evaluate: Evaluate,
@@ -178,8 +174,6 @@ function objectFailure(
     }
   }
 
-  // Check omissions together. A conditional can require x only if n is
-  // missing, even when neither key alone is mandatory for the winner.
   const missing = new Set(
     fields.flatMap((field) => (field.required ? [] : [field.name]))
   );
@@ -234,8 +228,6 @@ function arrayFailure(
     : undefined;
 }
 
-// Directional fields can turn the same required assertion into a
-// prohibition in one alternative while another still requires the key.
 function objectKeys(
   { graph, rules, direction }: TranslationContext,
   layers: { node: NodeRef; schema: Raw }[],
@@ -275,7 +267,6 @@ function objectKeys(
     }
   }
 
-  // A projected condition on an untyped sibling already selects its keys.
   if (
     (!finite && keys?.directional?.object === false) ||
     names.size * size > typeProductLimit
@@ -298,8 +289,6 @@ function winnerDomains(
       return "never";
     }
 
-    // A guard on one arm need not constrain its siblings. Intersecting a
-    // sibling with every JSON kind obscures its own item types.
     const unrestricted =
       domain.length === kinds.length &&
       domain.every((value, position) => value === kinds[position]?.[1]);

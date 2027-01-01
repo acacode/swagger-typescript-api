@@ -1771,8 +1771,6 @@ export function typeProducts(unique: (name: string) => string) {
       return;
     }
 
-    // A single constrained array contributes no competing field group,
-    // but its items can still refer back to this product.
     const { direct, arrays } = collect(asUses(emittedTerms(root)), true);
 
     const recursive = (type: ts.TypeNode) =>

@@ -3692,8 +3692,6 @@ function dictionaryFields(
     : null;
 }
 
-// A sibling can convert an unevaluated number to bigint. Retain the
-// shared scope so a reference does not reuse its local numeric index.
 function sharedPatternFallback(
   graph: Graph,
   roots: NodeRef[],

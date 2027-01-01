@@ -1006,7 +1006,6 @@ type PresentJsonFields<
   Keys extends keyof T,
   Omitted = OmittedJsonKeys<DeclaredMembers<S>>,
 > = {
-  // Bind the child union once before expanding recursive alternatives.
   readonly [K in keyof T]: K extends Keys
     ? `${K & (string | number)}` extends Omitted
       ? PresentJsonValue
@@ -1269,7 +1268,6 @@ type CheckedJsonFields<
     : [Arrays] extends [never]
       ? S
       : Exclude<S, readonly unknown[]>,
-  // Bind the submitted union before projecting recursive array alternatives.
   Recursive =
     | HasRecursiveArray<T>
     | HasRecursiveArray<DeclaredMembers<T>[keyof DeclaredMembers<T>]>,
@@ -1589,8 +1587,6 @@ type DictionaryMember<
     : never
   : never;
 
-// A bare choice has no index. Preserve its extra fields when the submitted
-// object satisfies the model directly and toJSON cannot replace the body.
 type DictionaryArgument<
   T,
   Values,
@@ -1631,8 +1627,6 @@ type ChoiceIntegerNames<
   Arm = Mode extends PropertyChoice ? Mode["alternatives"][number] : never,
 > = Arm extends PropertyArm ? IntegerNames<Arm> : never;
 
-// Keep a literal return type for an inline toJSON before checking its
-// integer alternative. Other fields still use the submitted object.
 type ChoiceProjections<
   Rule,
   Keys extends PropertyKey,
@@ -1877,8 +1871,6 @@ type InvalidEntries<S, Rule> = S extends object
     }[keyof S]
   : never;
 
-// The child model already limits values to scalars. Intersect with the
-// disallowed kinds so a generic string or boolean can still be forwarded.
 type InvalidChildEntries<T, Rule extends PatternRule> = T extends object
   ? {
       [K in keyof T]-?: Exclude<
@@ -2316,8 +2308,6 @@ type CheckedRequestFields<
         CheckIntegers<
           FieldAt<Original, "body">,
           Rule,
-          // Nested patterns already infer each entry. Intersecting the model
-          // again here distributes every recursive choice over itself.
           Mode extends PatternRule & { nested: "json" }
             ? unknown
             : Supplied | NoInfer<Input[K]>
@@ -2333,8 +2323,6 @@ type NumericMember<N> =
   | Exclude<TextScalar | object | OmittedJsonField | null, number>
   | N;
 
-// Check each candidate separately so a generic number in a matched field
-// cannot exclude an integer literal in an unrelated fallback field.
 type WholeValues<V> = V extends unknown
   ? [FractionalNumber<V>] extends [never]
     ? V
@@ -2506,8 +2494,6 @@ type InferredJsonBody<Input, Submitted, Original, Mode> =
       ? { body?: Submitted | FieldAt<Input, "body"> }
       : unknown;
 
-// When only patterns require integers, keep the original request model
-// for contextual typing of methods and reject fractions on the body.
 /** @public */
 export type CheckedJsonRequest<
   Input,
