@@ -69,6 +69,7 @@ import type {
 import {
   annotation,
   anyObject,
+  checkedArrayBounds,
   intersect,
   literal,
   objectProjection,
@@ -177,7 +178,35 @@ const objectIndex = (
   }
 
   const indexKey = typeKeys("index");
-  const types = new Map<number, TypeExpr>([[indexKey(extra), extra]]);
+  const extraKey = indexKey(extra);
+  const types = new Map<number, TypeExpr>([[extraKey, extra]]);
+
+  // A pattern can narrow an open object without widening its string index.
+  // Keep the fallback itself so its other keys do not acquire the pattern.
+  function coveredByFallback(type: TypeExpr) {
+    if (
+      isString(extra) ||
+      extra.kind !== "object" ||
+      extra.index !== "unknown" ||
+      extra.patterns
+    ) {
+      return false;
+    }
+
+    const field = typeProjection(type);
+
+    if (
+      isString(field) ||
+      field.kind !== "object" ||
+      checkedArrayBounds(type)
+    ) {
+      return false;
+    }
+
+    const { patterns, ...plain } = field;
+
+    return patterns !== undefined && indexKey(plain) === extraKey;
+  }
 
   const members =
     !isString(extra) && extra.kind === "union" ? extra.members : [extra];
@@ -202,7 +231,7 @@ const objectIndex = (
       continue;
     }
 
-    if (type !== "never") {
+    if (type !== "never" && !coveredByFallback(type)) {
       types.set(indexKey(type), type);
     }
   }
