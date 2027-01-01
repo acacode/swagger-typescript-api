@@ -13,6 +13,7 @@ import {
 } from "../compiler/emit.ts";
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
 import { typeProjection } from "../compiler/names.ts";
+import { untypedObject } from "../compiler/property-choices.ts";
 import type { RemainingKeys, TypeExpr, TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import type { ValidationSite } from "../compiler/validators.ts";
@@ -1437,15 +1438,56 @@ function patternValue(
   return values;
 }
 
+function exclusivePresence(choice: TypeExpr) {
+  if (isString(choice) || choice.kind !== "oneOf" || !choice.domains) {
+    return false;
+  }
+
+  return choice.members.every((member) => {
+    const arm = untypedObject(member) ?? member;
+
+    return (
+      !isString(arm) &&
+      arm.kind === "object" &&
+      arm.fields.length > 0 &&
+      arm.fields.every(
+        ({ name, required, type }) =>
+          required && type === "unknown" && !(name in Object.prototype)
+      )
+    );
+  });
+}
+
+function digitIntersection(root: TypeExpr, presence: boolean) {
+  if (isString(root) || root.kind !== "intersection") {
+    return false;
+  }
+
+  const pattern = root.members.find(
+    (part): part is InputDictionary =>
+      !isString(part) && part.kind === "object" && part.patterns !== undefined
+  );
+
+  // An unconditional object excludes arrays even when a sibling accepts them.
+  if (!pattern || !presence) {
+    return pattern !== undefined;
+  }
+
+  // The model checks exclusive presence. Method keys need their own inference.
+  return (
+    pattern.fields.every(
+      ({ required, name }) => !required && !(name in Object.prototype)
+    ) &&
+    root.members.every((part) => part === pattern || exclusivePresence(part))
+  );
+}
+
 function digitPrefixes(
   entry: InputDictionary,
   schemas: EmittedSchemas,
-  media: Media
+  media: Media,
+  requiredBody: TypeExpr | undefined
 ): InputDictionary {
-  if (schemas.requiredJson.has(media) || schemas.jsonArrays.has(media)) {
-    return entry;
-  }
-
   const [pattern, other] = entry.patterns ?? [];
 
   if (
@@ -1460,6 +1502,19 @@ function digitPrefixes(
   const { source, type } = pattern;
 
   if (!isString(type) || !isString(source) || !source.endsWith("[0-9]")) {
+    return entry;
+  }
+
+  const presence = schemas.requiredJson.has(media);
+
+  if (
+    (presence || schemas.jsonArrays.has(media)) &&
+    (requiredBody === undefined ||
+      !digitIntersection(
+        resolveReference(requiredBody, schemas.inputType),
+        presence
+      ))
+  ) {
     return entry;
   }
 
@@ -1631,7 +1686,7 @@ function dictionaryInput(
   dictionaries: Map<string, DictionaryRule>,
   use: TypeUse,
   media: Media,
-  direct: boolean,
+  direct: Operation["body"],
   evaluated?: string[]
 ) {
   const model = schemas.inline(use);
@@ -1645,7 +1700,7 @@ function dictionaryInput(
   const remaining = remainingRule(
     use.expr,
     schemas,
-    direct,
+    direct !== undefined,
     dictionary,
     evaluated
   );
@@ -1666,7 +1721,12 @@ function dictionaryInput(
 
   const entry =
     direct && !evaluated
-      ? digitPrefixes(dictionary, schemas, media)
+      ? digitPrefixes(
+          dictionary,
+          schemas,
+          media,
+          direct.required ? use.expr : undefined
+        )
       : dictionary;
 
   const rule =
@@ -1998,7 +2058,7 @@ export function compileOperation(
               dictionaries,
               use,
               media,
-              direct,
+              direct ? op.body : undefined,
               patternFields.get(media.type)
             );
           }
