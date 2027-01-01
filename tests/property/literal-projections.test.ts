@@ -157,6 +157,10 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
       Ordinary: { ...guard, anyOf: [true, record] },
       OptionalPattern: { ...suffix, anyOf: [true, dynamic] },
       RequiredPattern: { ...suffix, oneOf: [nil, dynamic] },
+      PatternChoice: {
+        type: "object",
+        patternProperties: { "^n": { oneOf: [nil, exact] }, n$: integer },
+      },
       OtherKind: integer,
       Reference: { ...guard, anyOf: [ref("OtherKind"), record] },
       Composed: { ...integer, oneOf: [{ allOf: [nil] }, exact] },
@@ -183,6 +187,7 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
       Ordinary: { n: 7 },
       OptionalPattern: { n: 7 },
       RequiredPattern: keys,
+      PatternChoice: keys,
       Reference: row,
       Composed: id,
       NumericArm: keys,
@@ -195,7 +200,7 @@ describe.each(schemaVersions)("OpenAPI %s literal projection", (openapi) => {
       assert.deepStrictEqual(model.safeParse(value).data, value, name);
     }
 
-    for (const name of ["Dynamic", "Regrouped"]) {
+    for (const name of ["Dynamic", "Regrouped", "PatternChoice"]) {
       const model = models[`${name}Schema`];
       assert.isDefined(model);
       assert.isFalse(model.safeParse({ ...keys, son: 3n }).success, name);

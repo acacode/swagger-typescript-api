@@ -33,6 +33,7 @@ const record = (properties: Raw) => ({
 });
 
 const listOf = (items: Raw) => ({ type: "array", items });
+const tuple = (first: Raw) => ({ type: "array", prefixItems: [first] });
 const idField = (id: Raw) => ({ properties: { id } });
 const rows = (items: Raw) => record({ rows: listOf(items) });
 
@@ -271,6 +272,33 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
 
     const { data } = await save({ id: 2 });
     expect(data).toStrictEqual({ id: 2 });
+  });
+
+  it("preserves int64 digits when a dependency also accepts ordinary integers", async () => {
+    const { save } = await client({
+      ...record({ id: integer }),
+      dependentSchemas: { legacy: idField({ anyOf: [exact, integer] }) },
+    });
+
+    for (const token of ["9007199254740993", "9.007199254740993e15"]) {
+      const { data } = await save(
+        { id: 1, legacy: true },
+        `{"id":${token},"legacy":true}`
+      );
+
+      expect(data).toStrictEqual({ id: 9_007_199_254_740_993n, legacy: true });
+    }
+  });
+
+  it("keeps a matching literal ordinary when the guard accepts int64", async () => {
+    const { save } = await client({
+      ...record({ id: integer }),
+      if: idField({ anyOf: [exact, integer] }),
+      ...branch("then", record({ id: { anyOf: [exact, { const: 1 }] } })),
+    });
+
+    const { data } = await save({ id: 1 });
+    expect(data).toStrictEqual({ id: 1 });
   });
 
   it.each(["integer", "number"])(
@@ -942,6 +970,461 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     expect(data).toStrictEqual({ id: 2n });
   });
 
+  it.each(["anyOf", "oneOf"])(
+    "uses a sibling tag to choose an int64 field in %s",
+    async (keyword) => {
+      const { save } = await client(
+        {
+          ...record({ kind: integer, id: integer }),
+          [keyword]: [
+            record({ kind: { const: 1 }, id: exact }),
+            record({ kind: { const: 0 }, id: integer }),
+          ],
+        },
+        `
+        type Wide = Extract<api.Row, { kind: 1 }>;
+        type Plain = Extract<api.Row, { kind: 0 }>;
+        type WideId = Assert<Equal<Wide["id"], bigint>>;
+        type PlainId = Assert<Equal<Plain["id"], number>>;
+        const wide: api.SaveInput["body"] = { kind: 1, id: 2n };
+        const plain: api.SaveInput["body"] = { kind: 0, id: 2 };
+      `
+      );
+
+      for (const body of [
+        { kind: 1, id: 2n },
+        { kind: 0, id: 2 },
+      ]) {
+        const { data } = await save(body);
+        expect(data).toStrictEqual(body);
+      }
+    }
+  );
+
+  it("checks sibling types and negated requirements before choosing an integer", async () => {
+    const parent = record({ id: integer });
+    const flag = { required: ["flag"] };
+
+    const { save } = await client(
+      record({
+        typed: {
+          ...parent,
+          anyOf: [
+            record({ kind: { type: "string" }, id: exact }),
+            record({ kind: integer, id: integer }),
+          ],
+        },
+        negated: {
+          ...parent,
+          oneOf: [
+            { ...flag, ...idField(exact) },
+            { not: flag, ...idField(integer) },
+          ],
+        },
+      })
+    );
+
+    for (const body of [
+      { typed: { kind: "wide", id: 2n }, negated: { flag: true, id: 2n } },
+      { typed: { kind: 0, id: 2 }, negated: { id: 2 } },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("shares an integer across independent branches of open objects", async () => {
+    const choice = (id: Raw) => ({
+      anyOf: [
+        record({ kind: { const: 1 }, id }),
+        record({ kind: { const: 0 } }),
+      ],
+    });
+
+    const { save } = await client(
+      record({
+        implicit: { type: "object", allOf: [choice(integer), choice(exact)] },
+        explicit: {
+          type: "object",
+          additionalProperties: true,
+          allOf: [integer, exact].map((id) => ({
+            dependentSchemas: { flag: idField(id) },
+          })),
+        },
+        peers: {
+          type: "object",
+          dependentSchemas: { left: idField(integer), right: idField(exact) },
+        },
+      }),
+      `
+      const row: api.Row["implicit"] = { kind: 1, id: 2n };
+      const plain: api.Row["implicit"] = { kind: 0 };
+    `
+    );
+
+    for (const body of [
+      {
+        implicit: { kind: 1, id: 2n },
+        explicit: { flag: true, id: 2n },
+        peers: { left: true, right: true, id: 2n },
+      },
+      {
+        implicit: { kind: 0 },
+        explicit: { id: 2 },
+        peers: { left: true, id: 2 },
+      },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("shares a typed dictionary with a nested integer declared by a branch", async () => {
+    const dictionary = {
+      type: "object",
+      properties: { flag: { type: "boolean" } },
+      additionalProperties: record({ id: integer }),
+    };
+
+    const field = { properties: { row: record({ id: exact }) } };
+
+    const { save } = await client(
+      record({
+        conditional: {
+          ...dictionary,
+          if: { required: ["flag"] },
+          ...branch("then", field),
+        },
+        dependent: { ...dictionary, dependentSchemas: { flag: field } },
+        pattern: {
+          type: "object",
+          patternProperties: { "^row": record({ id: integer }) },
+          if: { required: ["flag"] },
+          ...branch("then", {
+            patternProperties: {
+              "^row": { anyOf: [record({ id: exact }), { type: "null" }] },
+            },
+          }),
+        },
+        choice: {
+          ...dictionary,
+          anyOf: [
+            { ...field, required: ["flag"] },
+            { not: { required: ["flag"] } },
+          ],
+        },
+      }),
+      `
+      const row = { flag: true, row: { id: 2n }, other: { id: 3 } };
+      const body: api.SaveInput["body"] = { conditional: row, dependent: row, choice: row, pattern: row };
+      const plain: api.Row["conditional"] = { row: { id: 2 } };
+    `
+    );
+
+    for (const value of [
+      { flag: true, row: { id: 9_007_199_254_740_993n }, other: { id: 3 } },
+      { row: { id: 2 } },
+    ]) {
+      const body = {
+        conditional: value,
+        dependent: value,
+        choice: value,
+        pattern: value,
+      };
+
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("converts only dictionary entries matched by a selected branch", async () => {
+    const pattern = { patternProperties: { "^item": exact } };
+    const flag = { type: "boolean" };
+
+    const { save } = await client(
+      record({
+        named: {
+          ...record({ item: integer, other: integer }),
+          dependentSchemas: { flag: pattern },
+        },
+        dynamic: {
+          type: "object",
+          properties: { flag },
+          additionalProperties: integer,
+          if: { required: ["flag"] },
+          ...branch("then", pattern),
+        },
+        referenced: {
+          type: "object",
+          ...ref("Items"),
+          dependentSchemas: { flag: pattern },
+        },
+        split: {
+          type: "object",
+          properties: { flag },
+          patternProperties: { "^item": integer, "^other": integer },
+          dependentSchemas: {
+            flag: { patternProperties: { "^item": { format: "int64" } } },
+          },
+        },
+        patterned: {
+          type: "object",
+          properties: { flag },
+          patternProperties: { "^item": integer },
+          additionalProperties: false,
+          oneOf: [
+            {
+              required: ["flag"],
+              properties: { flag },
+              additionalProperties: exact,
+            },
+            { not: { required: ["flag"] } },
+          ],
+        },
+      }),
+      `
+      type Item = Assert<Equal<api.Row["named"]["item"], number | bigint>>;
+      type Other = Assert<Equal<api.Row["named"]["other"], number>>;
+      const wide: api.Row["dynamic"] = { flag: true, item: 1n, other: 2 };
+      const plain: api.Row["patterned"] = { item: 1 };
+    `,
+      { Items: { patternProperties: { "^item": integer } } }
+    );
+
+    for (const row of [{ flag: true, item: 7n }, { item: 7 }]) {
+      const value = { ...row, other: 3 };
+
+      const body = {
+        named: value,
+        dynamic: value,
+        patterned: row,
+        split: value,
+        referenced: value,
+      };
+
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("combines integer and int64 only on keys covered by both dictionaries", async () => {
+    const flag = { type: "boolean" };
+    const format = { format: "int64" };
+    const base = { type: "object", properties: { flag } };
+    const suffix = { patternProperties: { d$: format } };
+
+    const { save } = await client(
+      record({
+        overlap: {
+          ...base,
+          patternProperties: {
+            "^i": integer,
+            "^n": { type: ["integer", "null"] },
+          },
+          if: { required: ["flag"] },
+          ...branch("then", suffix),
+        },
+        fallback: {
+          ...base,
+          patternProperties: { "^i": integer },
+          dependentSchemas: {
+            flag: {
+              properties: { flag, item: integer },
+              patternProperties: { x$: integer },
+              additionalProperties: { ...format, minimum: 0 },
+            },
+          },
+        },
+        excluded: {
+          type: "object",
+          properties: { flag, named: { type: "string" } },
+          patternProperties: { "^z": { type: "number" } },
+          additionalProperties: integer,
+          anyOf: [
+            { required: ["flag"], ...suffix },
+            { not: { required: ["flag"] } },
+          ],
+        },
+      }),
+      `
+      const active: api.Row["excluded"] = { flag: true, named: "a", id: 2n, zd: 1.5 };
+      const inactive: api.Row["excluded"] = { named: "a", id: 2, zd: 1.5 };
+    `
+    );
+
+    for (const row of [
+      { id: 2 },
+      { id: 2n, flag: false },
+      { id: 9_007_199_254_740_993n, flag: true },
+    ]) {
+      const body = {
+        overlap: { ...row, idx: 3, zd: 1.5, named: null, other: 4 },
+        fallback: { ...row, idx: 3, item: 4, other: "ok" },
+        excluded: { ...row, idx: 3, named: "ok", zd: 1.5 },
+      };
+
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+
+    const empty = { overlap: {}, fallback: {}, excluded: {} };
+
+    const token = JSON.stringify({
+      ...empty,
+      fallback: { id: -1, flag: true },
+    });
+
+    const [check] = await Promise.allSettled([save(empty, token)]);
+
+    expect(check).toMatchObject(
+      mode === "zod"
+        ? { status: "rejected", reason: { message: "invalid" } }
+        : { status: "fulfilled" }
+    );
+  });
+
+  it("combines only independently selected key declarations", async () => {
+    const typed = { patternProperties: { "^i": integer } };
+    const format = { patternProperties: { d$: { format: "int64" } } };
+    const wide = { patternProperties: { d$: exact } };
+    const enabled = { required: ["on"] };
+
+    const when = (schema: Raw) => ({
+      if: enabled,
+      ...branch("then", schema),
+    });
+
+    const object = { type: "object" };
+
+    const { save } = await client(
+      record({
+        reverse: { ...object, ...format, ...when(typed) },
+        parent: { ...object, ...typed, ...when(wide) },
+        pair: {
+          ...object,
+          allOf: [when(typed), { dependentSchemas: { flag: format } }],
+        },
+        named: {
+          ...object,
+          dependentSchemas: { flag: idField(integer), on: format },
+        },
+        same: {
+          ...object,
+          ...when({ patternProperties: { "^i": integer, d$: exact } }),
+        },
+        all: { ...object, ...when({ allOf: [typed, wide] }) },
+      }),
+      `
+      const active: api.Row["pair"] = { flag: true, on: true, id: 2n, idx: 3 };
+      const inactive: api.Row["pair"] = { flag: true, id: "ok", zd: 1.5 };
+    `
+    );
+
+    for (const row of [
+      { id: 2 },
+      { on: true, id: 2 },
+      { flag: true, id: 2 },
+      { on: true, flag: true, id: 2n },
+      { on: true, flag: true, id: 9_007_199_254_740_993n },
+    ]) {
+      const selected = {
+        ...row,
+        id: row.on === true ? BigInt(row.id) : row.id,
+        idx: 3,
+      };
+
+      const body = {
+        reverse: { ...selected, zd: "ok" },
+        parent: selected,
+        pair: { ...row, idx: 3, zd: 1.5 },
+        named: { ...row, zd: 4 },
+        same: selected,
+        all: selected,
+      };
+
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+
+    const rest = {
+      reverse: {},
+      parent: {},
+      pair: {},
+      named: {},
+      same: {},
+      all: {},
+    };
+
+    const unsafe = 9_007_199_254_740_993n;
+
+    for (const input of [
+      { pair: { on: true, id: unsafe } },
+      { pair: { on: true, flag: true, idx: unsafe } },
+      { parent: { id: unsafe } },
+      { parent: { on: true, id: 2n, idx: unsafe } },
+    ]) {
+      const [check] = await Promise.allSettled([
+        save({ ...rest, ...input }, JSON.stringify(rest)),
+      ]);
+
+      expect(check).toMatchObject(
+        mode === "zod"
+          ? { status: "rejected", reason: { message: "Invalid request body" } }
+          : { status: "fulfilled" }
+      );
+    }
+  });
+
+  it("preserves required dictionary keys in either branch order", async () => {
+    const required = { type: "object", required: ["id"] };
+
+    const dictionary = {
+      ...required,
+      patternProperties: { "^id$": integer },
+      additionalProperties: false,
+    };
+
+    const arms = [idField(exact), idField(integer)];
+
+    const { save } = await client(
+      record({
+        first: { ...dictionary, anyOf: arms },
+        last: { ...dictionary, anyOf: arms.toReversed() },
+        unrelated: {
+          ...required,
+          propertyNames: { minLength: 1 },
+          patternProperties: { "^other": integer },
+          if: { required: ["flag"] },
+          ...branch("then", idField(exact)),
+        },
+      }),
+      `
+      type First = Assert<Equal<api.Row["first"]["id"], number>>;
+      type Last = Assert<Equal<api.Row["last"]["id"], number>>;
+      type Required = Assert<api.Row["unrelated"] extends {id: unknown} ? true : false>;
+    `
+    );
+
+    const body = { first: { id: 2 }, last: { id: 2 }, unrelated: { id: 2 } };
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+
+    const missing = Object.keys(body).map(
+      async (key) => await save(body, JSON.stringify({ ...body, [key]: {} }))
+    );
+
+    const outcomes = await Promise.allSettled(missing);
+
+    const expected =
+      mode === "zod"
+        ? { status: "rejected", reason: { message: "invalid" } }
+        : { status: "fulfilled" };
+
+    for (const outcome of outcomes) {
+      expect(outcome).toMatchObject(expected);
+    }
+  });
+
   it("uses distinct required keys to select an integer representation", async () => {
     const { save } = await client(
       {
@@ -1049,6 +1532,170 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     }
   });
 
+  it("keeps conditional fields when entering a nullable object arm", async () => {
+    const nullable = (id: Raw) => ({
+      anyOf: [record({ id, ordinary: integer }), { type: "null" }],
+    });
+
+    const { save } = await client(
+      {
+        ...record({ row: nullable(integer) }),
+        if: { required: ["flag"] },
+        ...branch("then", { properties: { row: nullable(exact) } }),
+      },
+      `
+      type Entry = Exclude<api.Row["row"], null>;
+      type Id = Assert<Equal<Entry["id"], bigint | number>>;
+      type Ordinary = Assert<Equal<Entry["ordinary"], number>>;
+      const wide: api.SaveInput["body"] = { flag: false, row: { id: 2n, ordinary: 3 } };
+      const plain: api.SaveInput["body"] = { row: { id: 2, ordinary: 3 } };
+      const empty: api.SaveInput["body"] = { row: null };
+    `
+    );
+
+    for (const body of [
+      { flag: false, row: { id: 9_007_199_254_740_993n, ordinary: 3 } },
+      { row: { id: 2, ordinary: 3 } },
+      { flag: false, row: null },
+      { row: null },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it.each([exact, { format: "int64" }])(
+    "matches reordered object arms by a required tag with %j",
+    async (id) => {
+      const arm = (kind: string, field: Raw) =>
+        record({ kind: { const: kind }, id: field });
+
+      const plain = arm("plain", integer);
+
+      const nullable = (field: Raw, reverse: boolean) => {
+        const wide = arm("wide", field);
+        const oneOf = reverse ? [plain, wide] : [wide, plain];
+
+        return { anyOf: [{ oneOf }, { type: "null" }] };
+      };
+
+      const { save } = await client(
+        {
+          ...record({ row: nullable(integer, false) }),
+          if: { required: ["flag"] },
+          ...branch("then", {
+            properties: { row: nullable(id, true) },
+          }),
+        },
+        `
+      type Wide = Extract<api.Row["row"], { kind: "wide" }>;
+      type Plain = Extract<api.Row["row"], { kind: "plain" }>;
+      type WideId = Assert<Equal<Wide["id"], number | bigint>>;
+      type PlainId = Assert<Equal<Plain["id"], number>>;
+      const wide: api.SaveInput["body"] = { flag: false, row: { kind: "wide", id: 2n } };
+      const wrong: api.SaveInput["body"] = { row: { kind: "plain", /*TS2322*/id/*end*/: 2n } };
+    `
+      );
+
+      for (const body of [
+        { flag: false, row: { kind: "wide", id: 9_007_199_254_740_993n } },
+        { flag: true, row: { kind: "plain", id: 3 } },
+        { row: { kind: "wide", id: 4 } },
+        { flag: false, row: null },
+        { row: null },
+      ]) {
+        const { data } = await save(body);
+        expect(data).toStrictEqual(body);
+      }
+    }
+  );
+
+  it("distinguishes required scalar tags from their string forms", async () => {
+    const plain = record({
+      kind: { enum: ["1", "true", "null"] },
+      id: integer,
+    });
+
+    const wide = (id: Raw) => record({ kind: { enum: [1, true, null] }, id });
+
+    const { save } = await client(
+      {
+        ...record({ row: { oneOf: [wide(integer), plain] } }),
+        if: { required: ["flag"] },
+        ...branch("then", {
+          properties: { row: { oneOf: [plain, wide(exact)] } },
+        }),
+      },
+      `
+      type Row = api.Row["row"];
+      type Wide = Assert<Equal<Extract<Row, { kind: 1 | true | null }>["id"], number | bigint>>;
+      type Plain = Assert<Equal<Extract<Row, { kind: string }>["id"], number>>;
+      `
+    );
+
+    for (const kind of [1, true, null]) {
+      for (const body of [
+        { flag: true, row: { kind, id: 9_007_199_254_740_993n } },
+        { flag: true, row: { kind: String(kind), id: 2 } },
+        { row: { kind, id: 3 } },
+      ]) {
+        const { data } = await save(body);
+        expect(data).toStrictEqual(body);
+      }
+    }
+  });
+
+  it("shares split int64 declarations across matching tagged arms", async () => {
+    const arm = (kind: string, id: Raw) =>
+      record({ kind: { const: kind }, id });
+
+    const format = { format: "int64" };
+    const plain = arm("b", integer);
+    const ordinary = { oneOf: [arm("a", integer), plain] };
+
+    const { save } = await client({
+      ...record({
+        across: {
+          oneOf: [arm("a", integer), plain, arm("c", { type: "number" })],
+        },
+        reverse: { oneOf: [arm("a", format), plain] },
+      }),
+      dependentSchemas: {
+        flag: {
+          properties: {
+            across: {
+              anyOf: [
+                arm("other", integer),
+                record({ kind: { enum: ["a", "b", "c"] }, id: format }),
+              ],
+            },
+            reverse: ordinary,
+          },
+        },
+      },
+    });
+
+    const id = 9_007_199_254_740_993n;
+
+    for (const body of [
+      { flag: true, across: { kind: "a", id }, reverse: { kind: "a", id } },
+      {
+        flag: true,
+        across: { kind: "b", id: 2n },
+        reverse: { kind: "b", id: 3 },
+      },
+      {
+        flag: true,
+        across: { kind: "c", id: 2 },
+        reverse: { kind: "a", id: 3n },
+      },
+      { across: { kind: "a", id: 2 }, reverse: { kind: "a", id: 3 } },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
   it("widens only the numeric arm when a dependency can require int64", async () => {
     const { save } = await client(
       {
@@ -1073,6 +1720,149 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       { nullable: 1, labelled: 2 },
       { nullable: null, labelled: "x" },
       { nullable: id, labelled: id, flag: true },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("keeps nested integer choices conditional when their trigger is required", async () => {
+    const trigger = { required: ["flag"] };
+
+    const { save } = await client(
+      record({
+        dependent: {
+          ...record({ flag: { type: "boolean" }, id: integer, count: integer }),
+          dependentSchemas: {
+            flag: {
+              properties: { count: { format: "int64" } },
+              oneOf: [
+                record({ kind: { const: "wide" }, id: { format: "int64" } }),
+                record({ kind: { const: "plain" }, id: integer }),
+              ],
+            },
+          },
+        },
+        conditional: {
+          ...record({ id: integer }),
+          oneOf: [
+            { ...trigger, if: trigger, ...branch("then", idField(exact)) },
+            { not: trigger },
+          ],
+        },
+      }),
+      `
+      type Dependent = api.Row["dependent"];
+      type Wide = Extract<Dependent, { kind: "wide" }>;
+      type Plain = Extract<Dependent, { kind: "plain" }>;
+      type WideId = Assert<Equal<Wide["id"], bigint>>;
+      type PlainId = Assert<Equal<Plain["id"], number>>;
+      type Count = Assert<Equal<Dependent["count"], bigint>>;
+      const /*TS2322*/missing/*end*/: Dependent = { kind: "wide", id: 2n, count: 1n };
+      const body: api.SaveInput["body"] = {
+        dependent: { flag: false, kind: "wide", id: 2n, count: 1n },
+        conditional: { flag: false, id: 2n },
+      };
+    `
+    );
+
+    const id = 9_007_199_254_740_993n;
+
+    const wide = {
+      dependent: { flag: false, kind: "wide", id, count: 1n },
+      conditional: { flag: false, id },
+    };
+
+    await expect(save(wide)).resolves.toStrictEqual({
+      sent: '{"dependent":{"flag":false,"kind":"wide","id":9007199254740993,"count":1},"conditional":{"flag":false,"id":9007199254740993}}',
+      data: wide,
+    });
+
+    const plain = {
+      dependent: { flag: true, kind: "plain", id: 2, count: 1n },
+      conditional: { id: 2 },
+    };
+
+    const { data } = await save(plain);
+    expect(data).toStrictEqual(plain);
+  });
+
+  it("shares a tagged int64 choice with nested integer guards", async () => {
+    const arm = (kind: string, id: Raw) =>
+      record({ kind: { const: kind }, id });
+
+    const plain = arm("plain", integer);
+    const tagged = { oneOf: [arm("wide", integer), plain] };
+    const choice = { oneOf: [plain, arm("wide", exact)] };
+
+    const { save } = await client(
+      {
+        ...record({
+          direct: tagged,
+          conditional: {
+            ...tagged,
+            if: { properties: { kind: { const: "wide" } } },
+            ...branch("then", idField(integer)),
+          },
+          dependent: {
+            ...record({ id: integer }),
+            dependentSchemas: { kind: idField(integer) },
+          },
+          guarded: {
+            oneOf: [
+              { required: ["kind"], ...idField(integer) },
+              { not: { required: ["kind"] } },
+            ],
+          },
+        }),
+        if: { required: ["flag"] },
+        ...branch("then", {
+          properties: {
+            direct: idField(exact),
+            conditional: choice,
+            dependent: choice,
+            guarded: choice,
+          },
+        }),
+      },
+      `
+      type Plain = Extract<api.Row["conditional"], { kind: "plain" }>;
+      type PlainId = Assert<Equal<Plain["id"], number>>;
+      const row = { kind: "wide", id: 2n } as const;
+      const body: api.SaveInput["body"] = {
+        flag: true, conditional: row, dependent: row, guarded: row, direct: row,
+      };
+    `
+    );
+
+    const ordinary = { kind: "plain", id: 3 };
+    const inactive = { kind: "wide", id: 4 };
+
+    for (const body of [
+      ...[2n, 9_007_199_254_740_993n].map((id) => {
+        const row = { kind: "wide", id };
+
+        return {
+          flag: true,
+          conditional: row,
+          dependent: row,
+          guarded: row,
+          direct: row,
+        };
+      }),
+      {
+        flag: true,
+        conditional: ordinary,
+        dependent: ordinary,
+        guarded: ordinary,
+        direct: { kind: "plain", id: 3n },
+      },
+      {
+        conditional: inactive,
+        dependent: inactive,
+        guarded: {},
+        direct: inactive,
+      },
     ]) {
       const { data } = await save(body);
       expect(data).toStrictEqual(body);
@@ -1410,6 +2200,46 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       });
 
       await expect(save("ok", '{"a":1,"b":2}')).rejects.toThrow("invalid");
+    }
+  });
+
+  it("rejects a dependency that conflicts with the only matching integer branch", async () => {
+    const first = { properties: { a: exact, b: integer, kind: { const: 1 } } };
+    const second = { properties: { a: integer, b: exact, kind: { const: 0 } } };
+
+    const dependency = {
+      dependentSchemas: { flag: { properties: { a: exact } } },
+    };
+
+    const conditional = {
+      if: { properties: { kind: { const: 1 } } },
+      ...branch("then", first),
+      else: second,
+    };
+
+    for (const allOf of [
+      [{ anyOf: [first, second] }, dependency],
+      [dependency, conditional],
+    ]) {
+      const { save } = await client(
+        { type: "object", required: ["a", "b"], allOf },
+        `
+        const wrong = { a: 2n, b: 3n, kind: 0, flag: true } as const;
+        const /*TS2322*/invalid/*end*/: api.Row = wrong;
+      `
+      );
+
+      const plain = { a: 2, b: 3n, kind: 0 };
+      const flagged = { a: 2n, b: 3, kind: 1, flag: true };
+
+      for (const body of [plain, flagged]) {
+        const { data } = await save(body);
+        expect(data).toStrictEqual(body);
+      }
+
+      await expect(
+        save(plain, '{"a":2,"b":3,"kind":0,"flag":true}')
+      ).rejects.toThrow("invalid");
     }
   });
 
@@ -2034,6 +2864,188 @@ describe.each(["2.0", "3.0.4"])("%s nullable integers", (version) => {
 });
 
 describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
+  it("checks conditional int64 requests started by a model getter", async () => {
+    const Row = {
+      ...record({ id: integer }),
+      if: { required: ["flag"] },
+      ...branch("then", idField(exact)),
+    };
+
+    const directory = await writeClient(await rowClient(openapi, { Row }));
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { RowSchema, createClient } from "./index.ts";
+      const sent = [];
+      const { rows } = createClient({
+        baseUrl: "https://example.test",
+        fetch: async request => {
+          const text = await request.text();
+          sent.push(text);
+          return new Response(text, { headers: { "content-type": "application/json" } });
+        },
+      });
+      const id = 9007199254740993n;
+      const active = { flag: false, id };
+      const inactive = { id };
+      function parseWhileSending(outer, body) {
+        let request;
+        const result = RowSchema.safeParse({
+          ...outer,
+          get id() {
+            request = rows.save({ body });
+            return id;
+          },
+        });
+        return { result, request };
+      }
+      const rejected = parseWhileSending(active, inactive);
+      assert.deepEqual(rejected.result.data, active);
+      await assert.rejects(rejected.request, TypeError);
+      assert.equal(sent.length, 0);
+      const accepted = parseWhileSending(inactive, active);
+      assert.equal(accepted.result.success, false);
+      assert.deepEqual((await accepted.request).body.data, active);
+      assert.equal(sent.length, 1);
+    `
+    );
+
+    expect(stdout).toBe("");
+  });
+
+  it("rejects bigint items before sending when the int64 branch is inactive", async () => {
+    const Row = {
+      ...record({ ids: listOf(integer), pair: tuple(integer) }),
+      if: { required: ["flag"] },
+      ...branch("then", { properties: { ids: listOf(exact) } }),
+      dependentSchemas: { legacy: { properties: { pair: tuple(exact) } } },
+    };
+
+    const directory = await writeClient(await rowClient(openapi, { Row }));
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { RowSchema, createClient } from "./index.ts";
+      let calls = 0;
+      const { rows } = createClient({
+        baseUrl: "https://example.test",
+        fetch: async request => {
+          calls++;
+          return new Response(await request.text(), { headers: { "content-type": "application/json" } });
+        },
+      });
+      const large = 9007199254740993n;
+      for (const body of [
+        { ids: [large], pair: [1] },
+        { ids: [2], pair: [large] },
+      ]) {
+        assert.equal(RowSchema.safeParse(body).success, false);
+        await assert.rejects(rows.save({ body }), TypeError);
+      }
+      assert.equal(calls, 0);
+      for (const body of [
+        { ids: [2], pair: [1] },
+        { flag: false, ids: [large], pair: [1] },
+        { legacy: false, ids: [2], pair: [large] },
+      ]) {
+        assert.deepEqual(RowSchema.parse(body), body);
+        assert.deepEqual((await rows.save({ body })).body.data, body);
+      }
+    `
+    );
+
+    expect(stdout).toBe("");
+  });
+
+  it("rejects bigint before sending when the tagged int64 branch is inactive", async () => {
+    const arm = (id: Raw) => record({ kind: { const: "wide" }, id });
+    const plain = record({ kind: { const: "plain" }, id: integer });
+
+    const wide = {
+      properties: { row: { anyOf: [plain, arm({ format: "int64" })] } },
+    };
+
+    const Row = {
+      ...record({ row: { oneOf: [arm(integer), plain] } }),
+      if: { required: ["flag"] },
+      ...branch("then", wide),
+      dependentSchemas: { legacy: wide },
+    };
+
+    const directory = await writeClient(await rowClient(openapi, { Row }));
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { RowSchema, createClient } from "./index.ts";
+      let calls = 0;
+      const { rows } = createClient({
+        baseUrl: "https://example.test",
+        fetch: async request => {
+          calls++;
+          return new Response(await request.text(), { headers: { "content-type": "application/json" } });
+        },
+      });
+      for (const id of [2n, 9007199254740993n]) {
+        const body = { row: { kind: "wide", id } };
+        assert.equal(RowSchema.safeParse(body).success, false);
+        await assert.rejects(rows.save({ body }), TypeError);
+      }
+      assert.equal(calls, 0);
+      for (const body of [
+        { row: { kind: "wide", id: 2 } },
+        { flag: false, row: { kind: "wide", id: 9007199254740993n } },
+        { legacy: false, row: { kind: "wide", id: 9007199254740993n } },
+      ]) {
+        assert.deepEqual(RowSchema.parse(body), body);
+        assert.deepEqual((await rows.save({ body })).body.data, body);
+      }
+    `
+    );
+
+    expect(stdout).toBe("");
+  });
+
+  it("ignores integer constraints from a failed anyOf branch", async () => {
+    const guarded = {
+      ...idField(integer),
+      required: ["tag"],
+      if: { required: ["on"] },
+      ...branch("then", idField(exact)),
+    };
+
+    const loose = idField({});
+
+    const { RowSchema } = await modelSchemas(openapi, {
+      Row: record({
+        first: { type: "object", anyOf: [guarded, loose] },
+        last: { type: "object", anyOf: [loose, guarded] },
+        strict: { type: "object", ...guarded },
+        literal: { anyOf: [exact, { const: 1 }] },
+      }),
+    });
+
+    assert.isDefined(RowSchema);
+
+    const row = {
+      first: { id: 2n },
+      last: { id: 2n },
+      strict: { tag: "t", id: 2 },
+      literal: 1n,
+    };
+
+    expect(RowSchema.parse(row)).toStrictEqual(row);
+    const wide = { ...row, strict: { tag: "t", on: true, id: 2n } };
+    expect(RowSchema.parse(wide)).toStrictEqual(wide);
+    const invalid = { ...row, strict: { tag: "t", id: 2n } };
+    expect(RowSchema.safeParse(invalid).success).toBeFalsy();
+  });
+
   it("reports the null alternative when an int64 overflows", async () => {
     const { AmountSchema } = await modelSchemas(openapi, {
       Amount: { ...exact, anyOf: [integer, { type: "null" }] },

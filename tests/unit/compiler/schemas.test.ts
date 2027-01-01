@@ -506,6 +506,52 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("projects reordered tagged choices within the schema expansion budget", async () => {
+    const integer = { type: "integer" };
+    const format = { format: "int64" };
+
+    const variants = (conditional: boolean) =>
+      Array.from({ length: 240 }, (_, index) => {
+        const wide = conditional && index % 2 === 0;
+
+        return {
+          type: "object",
+          required: ["tag", "id", "count"],
+          properties: {
+            tag: { const: `v${index}` },
+            id: wide ? { ...integer, ...format } : integer,
+            count: wide ? format : integer,
+          },
+        };
+      });
+
+    const result = await contracts({
+      Envelope: {
+        type: "object",
+        required: ["row"],
+        properties: { row: { oneOf: variants(false) } },
+        if: { required: ["flag"] },
+        ...select("then", {
+          properties: { row: { anyOf: variants(true).toReversed() } },
+        }),
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Row = api.Envelope["row"];
+      type Wide = Extract<Row, { tag: "v0" }>;
+      type Ordinary = Extract<Row, { tag: "v239" }>;
+      type Id = Assert<Equal<Wide["id"], number | bigint>>;
+      type Count = Assert<Equal<Wide["count"], number | bigint>>;
+      type Plain = Assert<Equal<Ordinary["id" | "count"], number>>;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("emits a shared int64 projection once per model in a branching reference graph", async () => {
     const result = await contracts({
       Entity: { properties: { id: { type: "integer", format: "int64" } } },
