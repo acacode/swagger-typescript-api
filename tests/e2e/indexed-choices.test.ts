@@ -156,6 +156,53 @@ describe("Intersections with two different string indexes", () => {
     expect(accepts("Nullable", { ...nil, x0: -2, extra: "bad" })).toBeFalsy();
   });
 
+  it("widens an index for null only when the index excludes null", async () => {
+    const allOf = names.map((name) => ({
+      anyOf: [null, 2].map((value) => ({
+        type: "object",
+        properties: { [name]: { const: value } },
+        required: [name],
+        additionalProperties: {
+          type:
+            value === null ? ["number", "null", "string"] : ["number", "null"],
+        },
+      })),
+    }));
+
+    const source = schemaDocument("3.1.2", {
+      Row: { type: "object", allOf },
+      Narrow: {
+        type: "object",
+        properties: { x: { const: null } },
+        additionalProperties: { type: "number" },
+      },
+    });
+
+    const result = await generateForMode(source, "standalone");
+    expect(result.diagnostics).toMatchObject([
+      {
+        code: "SCHEMA_APPROXIMATION",
+        source: { pointer: "/components/schemas/Narrow" },
+      },
+    ]);
+
+    const nil = Object.fromEntries(names.map((name) => [name, null]));
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const nil = ${JSON.stringify(nil)} as const;
+      const valid: api.Row = { ...nil, extra: "ok" };
+      const mixed: api.Row = { ...nil, x0: 2, extra: null };
+      const /*TS2322*/invalid/*end*/: api.Row = { ...nil, x0: 2, extra: "bad" };
+      type Index = Assert<Equal<api.Row[string], number | string | null>>;
+      type Narrow = Assert<Equal<api.Narrow[string], number | null>>;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("retains incompatible and int64 indexes on named property reads", async () => {
     const fields = {
       type: "object",
