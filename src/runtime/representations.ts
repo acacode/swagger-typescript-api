@@ -1478,6 +1478,28 @@ type DictionaryChildren<T, S> = {
   [K in keyof T]: DictionaryChild<T[K], JsonField<JsonChild<S, K>, unknown>>;
 };
 
+// Object aliases can match the index directly. Check their toJSON
+// results on that path too, including methods on declared child objects.
+interface JsonProjection<T> {
+  toJSON?:
+    | undefined
+    | symbol
+    | ProjectedMember
+    | (NonCallableObject & Record<string, TriggerMember>)
+    | ((key: string) => PresentJsonModel<T>);
+}
+
+type DictionaryProjections<
+  T,
+  Fields = DeclaredMembers<Exclude<T, undefined>>,
+> =
+  | Extract<T, NonObject | null | undefined>
+  | (JsonProjection<Fields> & {
+      [K in keyof Fields]: Fields[K] extends object | undefined
+        ? Fields[K] & JsonProjection<Fields[K]>
+        : unknown;
+    });
+
 type DictionaryMember<
   T,
   S,
@@ -1958,7 +1980,11 @@ type CheckedBody<
                 ] extends [never]
               ? unknown
               : never
-          : unknown));
+          : Mode extends NestedDictionary
+            ? unknown extends Supplied
+              ? unknown
+              : DictionaryProjections<Model>
+            : unknown));
 
 // An index signature on a constituent of a closed model does not allow
 // extra literal keys that disappeared from the inferred body.
