@@ -48,6 +48,7 @@ import {
   remainingItems,
   sharedScope,
   singleReference,
+  unicodePattern,
 } from "./composition.ts";
 import { invalidPattern, withBinaryLimit, withChecks } from "./constraints.ts";
 import type { TranslationContext } from "./containers.ts";
@@ -98,6 +99,7 @@ import type {
   DiscriminatorHint,
   Enumeration,
   EnumMember,
+  ObjectTypeExpr,
   TypeExpr,
   TypeImport,
   Member,
@@ -1020,6 +1022,29 @@ function conditionalProjection(
   return union([positive, alternative]);
 }
 
+// Projected fields already combine all their matching patterns. Dropping
+// the index is safe only if no other permitted name needs those checks.
+function coversPatterns({ fields, patterns }: ObjectTypeExpr, properties: Raw) {
+  if (!patterns) {
+    return true;
+  }
+
+  const names = Object.keys(properties);
+
+  if (names.length * patterns.length > typeProductLimit) {
+    return false;
+  }
+
+  const projected = new Set(fields.map(({ name }) => name));
+  const others = names.filter((name) => !projected.has(name));
+
+  return patterns.every(({ source }) => {
+    const pattern = isString(source) ? unicodePattern(source) : null;
+
+    return pattern !== null && !others.some((name) => pattern.test(name));
+  });
+}
+
 // A bare required branch can carry an implicit string index. The enclosing
 // object already fixes the permitted names, so project just its fields.
 function closedArm(arm: TypeExpr, properties: Raw): TypeExpr | undefined {
@@ -1038,7 +1063,7 @@ function closedArm(arm: TypeExpr, properties: Raw): TypeExpr | undefined {
     return undefined;
   }
 
-  if (body.patterns || body.conditionalNames !== undefined || body.guard) {
+  if (body.conditionalNames !== undefined || body.guard) {
     return undefined;
   }
 
@@ -1048,7 +1073,8 @@ function closedArm(arm: TypeExpr, properties: Raw): TypeExpr | undefined {
 
   const { fields } = body;
 
-  return fields.every(({ name }) => Object.hasOwn(properties, name))
+  return fields.every(({ name }) => Object.hasOwn(properties, name)) &&
+    coversPatterns(body, properties)
     ? { kind: "object", fields }
     : undefined;
 }
