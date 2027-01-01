@@ -109,6 +109,72 @@ describe.each(fetchModes)("Optional literal choices (%s)", (mode) => {
     expect(sent).toBe('{"shade":"blue"}');
   });
 
+  it("checks the sole key of a closed oneOf sibling", async () => {
+    const text = { type: "string", description: "Selected shade" };
+    const closed = { type, additionalProperties: false };
+    const named = { ...closed, properties: { shade: text } };
+    const pattern = { ...closed, patternProperties: { "^shade$": text } };
+    const first = { type, properties: { size: text } };
+    const other = { type, properties: { tone: text } };
+
+    const present = {
+      oneOf: [{ ...first, not: { required: ["shade"] } }, other],
+    };
+
+    const absent = { oneOf: [{ ...first, minProperties: 1 }, other] };
+
+    const schemas = {
+      Row: { allOf: [pattern, present] },
+      Named: { allOf: [present, named] },
+      Typed: { allOf: [pattern, { type, ...present }] },
+      Empty: { allOf: [pattern, absent] },
+      CheckedValue: {
+        allOf: [
+          named,
+          {
+            oneOf: [
+              { type, minProperties: 1, properties: { shade: false } },
+              other,
+            ],
+          },
+        ],
+      },
+      Conditional: {
+        allOf: [named, { if: { not: { required: ["shade"] } }, else: present }],
+      },
+      Either: { allOf: [named, { anyOf: present.oneOf }] },
+    };
+
+    const directory = await writeClient(
+      await generateForMode(source(schemas), mode)
+    );
+
+    await compileExample(
+      directory,
+      `
+      declare const rows: api.Client["rows"];
+      interface Shade { shade: string }
+      declare const shade: Shade;
+      const row: api.Row = shade;
+      const named: api.Named & api.CheckedValue = {shade:"red"};
+      const empty: api.Empty & api.Conditional & api.Either = {};
+      const stored = {body: {}};
+      rows.save({body: {shade:"blue"}});
+      rows.save({body: shade});
+      rows.save({/*TS2322*/body/*end*/: {}});
+      rows.save(/*TS2345*/stored/*end*/);
+      const /*TS2322*/missing/*end*/: api.Row = {};
+      const /*TS2322*/saved/*end*/: api.Named = stored.body;
+      type Omitted = Assert<{} extends api.Typed ? false : true>;
+      type Shared = Assert<Shade extends api.Empty ? false : true>;
+      `
+    );
+
+    await expect(send(directory, { shade: "red" }, {})).resolves.toBe(
+      '{"shade":"red"}'
+    );
+  });
+
   it.each(["oneOf", "anyOf"])(
     "keeps mixed %s fields independent across 17 object choices",
     async (choice) => {
