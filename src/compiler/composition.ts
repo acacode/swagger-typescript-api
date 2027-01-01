@@ -4236,6 +4236,7 @@ function patternNumber(
       result,
       test: test.condition,
       positive: test.positive,
+      negative: test.negative,
       siblings,
       exact: int64Type([...condition, ...result]),
     };
@@ -4347,6 +4348,16 @@ function patternNumber(
     }
 
     if (nested?.exact === true) {
+      const fallback = nested.negative;
+
+      if (
+        fallback &&
+        (integer(fallback) === false ||
+          int64Type([...predicate, ...conjuncts(graph, fallback)]))
+      ) {
+        return false;
+      }
+
       return (
         inRange(test) === true && int64Type([...predicate, ...nested.condition])
       );
@@ -4498,7 +4509,10 @@ function patternNumber(
   }
 
   if (forced) {
-    return int64Type(active) && matches(test) && nested?.exact !== true
+    const checkedInteger =
+      integerDeclaration(condition).integer || nested?.exact === true;
+
+    return int64Type(active) && matches(test) && !checkedInteger
       ? "int64"
       : "converted";
   }
