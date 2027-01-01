@@ -2935,7 +2935,16 @@ function projectLiteralPatterns(
   members: TypeExpr[],
   lookup: Lookup
 ): TypeExpr | undefined {
-  const objects = members.flatMap((member) => untypedObject(member) ?? []);
+  const objects = members.flatMap((member) => {
+    const bounded =
+      !isString(member) &&
+      member.kind === "untyped" &&
+      isArrayLimit(member.array);
+
+    return (
+      untypedObject(bounded ? { ...member, array: "unknown" } : member) ?? []
+    );
+  });
 
   const keys = new Set(
     intersectionMembers(objects, lookup)
