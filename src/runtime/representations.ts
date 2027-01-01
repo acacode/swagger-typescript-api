@@ -1562,6 +1562,14 @@ type DictionaryProjections<
         : unknown;
     });
 
+// A type without string keys satisfies an index signature (including a
+// template pattern), but cannot supply a required literal key.
+type IndexKey<K> = K extends string
+  ? Record<symbol, never> extends Record<K, never>
+    ? true
+    : false
+  : false;
+
 type DictionaryMember<
   T,
   S,
@@ -1570,7 +1578,7 @@ type DictionaryMember<
     ? keyof JsonFields<DeclaredMembers<S>>
     : never,
 > = T extends object
-  ? string extends keyof T
+  ? true extends IndexKey<keyof T>
     ? [RequiredJsonMethods<T>] extends [Names]
       ? CheckedJsonFields<T, S, Rule> &
           (Rule extends { nested: "json" } ? DictionaryChildren<T, S> : unknown)

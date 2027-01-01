@@ -4235,6 +4235,43 @@ function requiredPatternIndexes(
   );
 }
 
+// A typed string index also checks extra values on named variables.
+// An unknown index has no such constraint, so it can use the exact key set.
+function objectIndex(
+  expr: ObjectExpr,
+  context: Projection,
+  value: ts.TypeNode
+) {
+  const { patterns = [] } = expr;
+
+  if (
+    expr.additional !== "never" ||
+    expr.index !== "unknown" ||
+    patterns.length === 0 ||
+    context.patternBranches().has(patterns)
+  ) {
+    return indexSignature(value);
+  }
+
+  const keys = [];
+
+  for (const { source, type } of patterns) {
+    const match =
+      type === "unknown" && isString(source) ? patternIndexKey(source) : null;
+
+    if (!match) {
+      return indexSignature(value);
+    }
+
+    keys.push(patternIndex(match));
+  }
+
+  return indexSignature(
+    value,
+    keys.length === 1 ? keys[0] : f.createUnionTypeNode(keys)
+  );
+}
+
 function patternIndexes(
   expr: ObjectExpr,
   context: Projection,
@@ -4456,7 +4493,7 @@ function objectType(
   }
 
   if (expr.index !== undefined) {
-    const signature = indexSignature(emit(expr.index));
+    const signature = objectIndex(expr, context, emit(expr.index));
     const indexes = patternIndexes(expr, context, emit);
 
     if (separateIndex(expr, declarations)) {
