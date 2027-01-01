@@ -8,6 +8,7 @@ import {
   list,
 } from "../input/values.ts";
 import type { Direction, JsonValue, NodeRef, Raw } from "../ir.ts";
+import type { KeyPattern } from "../runtime/representations.ts";
 import type { PatternSource } from "../runtime/types.ts";
 
 export interface Field {
@@ -64,6 +65,11 @@ export interface NumberRule {
   exact?: string;
 }
 
+export interface AnnotationKeys {
+  possible: string[];
+  patterns: Omit<KeyPattern, "value">[];
+}
+
 export type Constraint =
   | { kind: "binary"; max: number }
   | { kind: "string"; rules: StringRule[] }
@@ -84,7 +90,12 @@ export type Constraint =
       consequent?: TypeExpr;
       alternative: TypeExpr;
     }
-  | { kind: "unevaluatedProperties"; schema: TypeExpr; id?: string };
+  | {
+      kind: "unevaluatedProperties";
+      schema: TypeExpr;
+      id?: string;
+      keys?: AnnotationKeys & { objectOnly: boolean };
+    };
 
 export interface ArrayBounds {
   kind: "array";

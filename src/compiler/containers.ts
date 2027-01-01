@@ -24,6 +24,7 @@ import type {
   PatternNumber,
 } from "./composition.ts";
 import {
+  annotationKeys,
   branchPaths,
   branchScope,
   conditionalAnnotations,
@@ -48,6 +49,7 @@ import { constraintTarget } from "./limits.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries, typeProjection } from "./names.ts";
 import { checkPatternBounds, integerDeclaration } from "./numbers.ts";
+import type { WireContext } from "./scalars.ts";
 import { conditionTags } from "./tagged-alternatives.ts";
 import type {
   ArrayTypeExpr,
@@ -819,9 +821,51 @@ function taggedIntegerProjections({ node, rules }: TranslationContext) {
   );
 }
 
+// A presence test does not evaluate the property's value. Keep the existing
+// JSON alternatives and refine only the object that carries the fallback.
+function projectRemaining(type: TypeExpr, extra: TypeExpr): TypeExpr {
+  const value = typeProjection(type);
+
+  if (isString(value)) {
+    return type;
+  }
+
+  if (value.kind === "untyped") {
+    const object = projectRemaining(value.object, extra);
+
+    return object === value.object ? type : { ...value, object };
+  }
+
+  if (value.kind === "intersection" || value.kind === "union") {
+    const members = value.members.map((part) => projectRemaining(part, extra));
+
+    return members.some((part, i) => part !== value.members[i])
+      ? { ...value, members }
+      : type;
+  }
+
+  if (value.kind !== "object" || value.patterns || value.index === "never") {
+    return type;
+  }
+
+  const fields = value.fields.map((field) =>
+    field.evaluated === false && field.type === "unknown"
+      ? { ...field, type: extra }
+      : field
+  );
+
+  if (value.index === "unknown") {
+    return { ...value, fields, index: extra, additional: extra };
+  }
+
+  return fields.some((field, i) => field !== value.fields[i])
+    ? { ...value, fields }
+    : type;
+}
+
 export function remainingProperties(
   base: TypeExpr,
-  context: TranslationContext,
+  context: WireContext,
   branches?: ReadonlyMap<string, string>
 ): TypeExpr {
   const { schema, graph, node } = context;
@@ -853,13 +897,29 @@ export function remainingProperties(
 
   const child = graph.child(node, "unevaluatedProperties");
   const id = branches?.get(child.id);
+  const extra = context.translate(child, "Remaining");
+
+  const keys =
+    context.wire === "json" &&
+    isRecord(child.value) &&
+    typeProjection(extra) !== "unknown"
+      ? annotationKeys(graph, node)
+      : null;
 
   return {
     kind: "checked",
     type,
+    ...(keys &&
+      !keys.possible.length &&
+      !keys.patterns.length && {
+        projection: projectRemaining(type, extra),
+      }),
     constraint: {
       kind: "unevaluatedProperties",
-      schema: context.translate(child, "Remaining"),
+      schema: extra,
+      ...(keys && {
+        keys: { ...keys, objectOnly: schema["type"] === "object" },
+      }),
       ...(id !== undefined && { id }),
     },
   };

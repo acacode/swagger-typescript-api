@@ -13,7 +13,7 @@ import {
 } from "../compiler/emit.ts";
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
 import { typeProjection } from "../compiler/names.ts";
-import type { TypeExpr, TypeUse } from "../compiler/types.ts";
+import type { AnnotationKeys, TypeExpr, TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import type { ValidationSite } from "../compiler/validators.ts";
 import { isBoolean, isNumber, isString } from "../input/values.ts";
@@ -1524,6 +1524,66 @@ function dictionaryRule(entry: InputDictionary): DictionaryRule {
   };
 }
 
+function annotationRule(
+  { possible, patterns }: AnnotationKeys,
+  additional: PatternValue
+) {
+  return {
+    patterns: patterns.map((key) => ({ ...key, value: ["unknown"] })),
+    declared: Object.fromEntries(possible.map((name) => [name, false])),
+    additional,
+    integerItems: false,
+  } satisfies DictionaryRule;
+}
+
+function remainingRule(
+  expr: TypeExpr,
+  schemas: EmittedSchemas,
+  direct: boolean,
+  dictionary?: InputDictionary,
+  evaluated?: string[]
+): DictionaryRule | undefined {
+  if (evaluated || dictionary?.choice || dictionary?.patterns) {
+    return undefined;
+  }
+
+  const root = resolveReference(expr, (id) =>
+    schemas.inputType(id, "constraints")
+  );
+
+  if (isString(root) || root.kind !== "checked") {
+    return undefined;
+  }
+
+  const { constraint } = root;
+
+  if (constraint.kind !== "unevaluatedProperties" || !constraint.keys) {
+    return undefined;
+  }
+
+  // Named models can already accept interfaces without a string index.
+  // Infer the submitted keys separately to retain generic forwarding.
+  const { keys } = constraint;
+
+  const checkOnly =
+    direct &&
+    keys.objectOnly &&
+    keys.possible.length > 0 &&
+    !keys.patterns.length;
+
+  const value = patternValue(constraint.schema, schemas, checkOnly);
+
+  if (!value || value.includes("unknown")) {
+    return undefined;
+  }
+
+  return {
+    ...annotationRule(keys, value),
+    ...(checkOnly && { checkOnly }),
+    integerItems: dictionary?.integerItems ?? false,
+  };
+}
+
 function dictionaryInput(
   schemas: EmittedSchemas,
   inferred: string[],
@@ -1540,6 +1600,20 @@ function dictionaryInput(
     schemas.inputType,
     evaluated !== undefined && mediaSpecificity(media.type) === 2
   );
+
+  const remaining = remainingRule(
+    use.expr,
+    schemas,
+    direct,
+    dictionary,
+    evaluated
+  );
+
+  if (remaining !== undefined) {
+    dictionaries.set(media.type, remaining);
+
+    return model;
+  }
 
   if (
     !dictionary ||
@@ -1786,17 +1860,7 @@ export function compileOperation(
         if (mode.patterns.length || !mode.possible.length) {
           // A branch pattern restricts names without requiring its value
           // schema on every outcome. An empty rule admits empty interfaces.
-          patternBounds.set(choice.type, {
-            patterns: mode.patterns.map((key) => ({
-              ...key,
-              value: ["unknown"],
-            })),
-            declared: Object.fromEntries(
-              mode.possible.map((name) => [name, false])
-            ),
-            additional: ["never"],
-            integerItems: false,
-          });
+          patternBounds.set(choice.type, annotationRule(mode, ["never"]));
         } else {
           closed.set(choice.type, mode.possible);
         }

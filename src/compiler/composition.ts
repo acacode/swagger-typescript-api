@@ -42,7 +42,7 @@ import {
 } from "./numbers.ts";
 import type { PatternScope } from "./numbers.ts";
 import { typeProductLimit } from "./type-products.ts";
-import type { TypeExpr } from "./types.ts";
+import type { AnnotationKeys, TypeExpr } from "./types.ts";
 
 // Only references and allOf constrain the same value unconditionally.
 export const conjuncts = (graph: Graph, root: NodeRef) =>
@@ -1103,9 +1103,7 @@ const hasAlternatives = (schema: Raw) =>
 export const hasChoice = (schema: Raw) =>
   schema["if"] !== undefined || hasAlternatives(schema);
 
-interface ChoiceKeys {
-  possible: string[];
-  patterns: NonNullable<ReturnType<typeof patternKey>>[];
+interface ChoiceKeys extends AnnotationKeys {
   direct: boolean;
 }
 
@@ -1140,19 +1138,22 @@ function directChoice(parent: Raw) {
 
 // Several successful branches can evaluate keys together. Bound their
 // union without treating a presence test as a property annotation.
-function annotationKeys(graph: Graph, scope: NodeRef | NodeRef[]) {
+export function annotationKeys(graph: Graph, scope: NodeRef | NodeRef[]) {
   const names = new Set<string>();
   const patterns = new Set<string>();
   let choice: "presence" | "conditional" | undefined;
 
-  for (const { schema } of schemaLayers(
+  for (const { node, schema } of schemaLayers(
     graph,
     scope,
     "annotations",
     constraintTarget
   )) {
     const catchall = ["additionalProperties", "unevaluatedProperties"].some(
-      (keyword) => schema[keyword] !== undefined && schema[keyword] !== false
+      (keyword) =>
+        (keyword !== "unevaluatedProperties" || node !== scope) &&
+        schema[keyword] !== undefined &&
+        schema[keyword] !== false
     );
 
     if (catchall || schema["$dynamicRef"] !== undefined) {
@@ -1179,7 +1180,7 @@ function annotationKeys(graph: Graph, scope: NodeRef | NodeRef[]) {
   const matches = [...patterns].toSorted().map(patternKey);
 
   return matches.every((key) => key !== undefined)
-    ? { properties: [...names].toSorted(), matches, choice }
+    ? { possible: [...names].toSorted(), patterns: matches, choice }
     : null;
 }
 
@@ -1203,12 +1204,12 @@ export function conditionalAnnotations({
   const yes = annotationKeys(graph, [common, child("if"), child("then")]);
   const no = annotationKeys(graph, [common, child("else")]);
 
-  if (!yes || !no || yes.matches.length || no.matches.length) {
+  if (!yes || !no || yes.patterns.length || no.patterns.length) {
     return null;
   }
 
-  const positive = new Set(yes.properties);
-  const negative = new Set(no.properties);
+  const positive = new Set(yes.possible);
+  const negative = new Set(no.possible);
 
   return {
     positive: [...negative.difference(positive)],
@@ -1227,7 +1228,7 @@ export function evaluatedKeys(graph: Graph, root: NodeRef): EvaluatedKeys {
     return "open";
   }
 
-  const { properties, matches, choice } = keys;
+  const { possible: properties, patterns: matches, choice } = keys;
   const { schema: parent } = scope;
 
   if (choice === "conditional" || (!properties.length && !matches.length)) {
