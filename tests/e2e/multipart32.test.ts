@@ -448,6 +448,109 @@ function openStream(textValue = "") {
 describe.each(fetchModes)("Multipart responses (%s)", (mode) => {
   const options = { responseOnly: true, mode };
 
+  it("keeps parts with empty headers in wire order", async () => {
+    const { exchange, respond } = await client(
+      { schema: { type: "array", items: text } },
+      mixed,
+      options
+    );
+
+    respond(message("inner", "\r\none", frame("text/plain", "two")));
+    await expect(exchange({})).resolves.toMatchObject({
+      body: { kind: "decoded", data: ["one", "two"] },
+    });
+
+    const value = "--inner\r\n\r\ntwo";
+    respond(message("inner", frame("text/plain", value), "\r\n"));
+    await expect(exchange({})).resolves.toMatchObject({
+      body: { kind: "decoded", data: [value, ""] },
+    });
+  });
+
+  it("streams empty headers across reads without changing blank lines in the body", async () => {
+    const { exchange, respond } = await client<AsyncIterable<string>>(
+      { itemSchema: text },
+      mixed,
+      options
+    );
+
+    const value = "猫\r\n\r\nx--inner\r\n\r\nend";
+
+    const { stream, cancel } = openStream(
+      `preamble\r\n--inner \t\r\n\r\n${value}\r\n--inner\r\n\r\ntwo\r\n--inner--`
+    );
+
+    respond(stream);
+    const reader = iterator(await exchange({}));
+    await expect(reader.next()).resolves.toStrictEqual({ value, done: false });
+    await expect(reader.next()).resolves.toStrictEqual({
+      value: "two",
+      done: false,
+    });
+    await reader.return?.();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a form part with empty headers before a named part", async () => {
+    const schema = { type: "object", properties: { title: text } };
+    const { exchange, respond } = await client({ schema }, form, options);
+    respond(
+      message(
+        "inner",
+        "\r\nmissing name",
+        'Content-Disposition: form-data; name="title"\r\n\r\nx'
+      )
+    );
+    await expect(exchange({})).resolves.toMatchObject({
+      body: { kind: "invalid" },
+    });
+  });
+
+  it("preserves leading U+FEFF in declared text with an empty filename", async () => {
+    const media = {
+      schema: { type: "object", properties: { title: text } },
+      encoding: { title: { contentType: "text/markdown" } },
+    };
+
+    const { exchange, respond } = await client(media, form, options);
+
+    const disposition =
+      'Content-Disposition: form-data; name="title"; filename=""\r\n';
+
+    respond(message("inner", frame("text/markdown", "\uFEFFx", disposition)));
+    await expect(exchange({})).resolves.toMatchObject({
+      body: { kind: "decoded", data: { title: "\uFEFFx" } },
+    });
+  });
+
+  it("uses leading U+FEFF to select the tagged form with an empty filename", async () => {
+    const schema = {
+      type: "object",
+      required: ["kind"],
+      oneOf: [
+        { properties: { kind: { const: "x" }, tags: text } },
+        {
+          properties: {
+            kind: { const: "\uFEFFx" },
+            tags: { type: "array", items: text },
+          },
+        },
+      ],
+    };
+
+    const { exchange, respond } = await client({ schema }, form, options);
+    respond(
+      message(
+        "inner",
+        'Content-Disposition: form-data; name="tags"\r\n\r\none',
+        'Content-Disposition: form-data; name="kind"; filename=""\r\n\r\n\uFEFFx'
+      )
+    );
+    await expect(exchange({})).resolves.toMatchObject({
+      body: { kind: "decoded", data: { kind: "\uFEFFx", tags: ["one"] } },
+    });
+  });
+
   it("preserves leading U+FEFF in complete and streamed ordered form fields", async () => {
     const value = "\uFEFFx";
 
@@ -534,10 +637,10 @@ describe.each(fetchModes)("Multipart responses (%s)", (mode) => {
     };
 
     const { exchange, respond } = await client(media, mixed, options);
-    const inner = message("nested", frame("text/plain", "value"));
+    const inner = message("nested", "\r\nfirst", frame("text/plain", "value"));
     respond(message("inner", frame(`${contentType}; boundary=nested`, inner)));
     await expect(exchange({})).resolves.toMatchObject({
-      body: { kind: "decoded", data: [["value"]] },
+      body: { kind: "decoded", data: [["first", "value"]] },
     });
   });
 
