@@ -69,6 +69,7 @@ describe.each([...fetchModes, "standalone"] as const)(
   (mode) => {
     it("checks required positions after combining allOf length bounds", async () => {
       const items = { items: integer };
+
       const pair = {
         type: ["array", "string"],
         prefixItems: [true, integer],

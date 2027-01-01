@@ -240,6 +240,7 @@ describe("Generated event streams (#1819)", () => {
       'data: {"id":1}\n\ndata: [1]\n\ndata: []\n\n',
       item
     );
+
     const iterator = stream[Symbol.asyncIterator]();
 
     await expect(iterator.next()).resolves.toHaveProperty("value.data", {
