@@ -1772,6 +1772,11 @@ type NegativeNumber<V> = V extends number
     : never
   : never;
 
+type PatternName<P> =
+  P extends Omit<KeyPattern, "value">
+    ? `${P["suffix"] extends true ? string : ""}${P["name"]}${P["prefix"] extends true ? string : ""}`
+    : never;
+
 type MatchingValue<K extends string, P> = P extends KeyPattern
   ? P extends { tail: infer Quantifier }
     ? Partial<Record<K, undefined>> extends Record<K, undefined>
@@ -1783,7 +1788,7 @@ type MatchingValue<K extends string, P> = P extends KeyPattern
             ? never
             : P["value"]
         : never
-    : K extends `${P["suffix"] extends true ? string : ""}${P["name"]}${P["prefix"] extends true ? string : ""}`
+    : K extends PatternName<P>
       ? P["value"]
       : never
   : never;
@@ -1875,6 +1880,7 @@ type InvalidDictionaryValues<S, Rule extends CheckedDictionary> = Rule extends {
 
 export interface IntegerFields<Mode = unknown> {
   integerFields: string[];
+  integerPatterns?: Omit<KeyPattern, "value">[];
   mode: Mode;
 }
 
@@ -1892,16 +1898,33 @@ type FractionalFields<S, Names extends string> = S extends NonObject
     ? { [K in Names]: FractionalNumber<Values[K]> }[Names]
     : never;
 
+type FractionalPatterns<S, Names extends string> = S extends NonObject
+  ? never
+  : S extends infer Values extends Partial<
+        Record<Names, ProjectedMember | OmittedJsonField>
+      >
+    ? {
+        [K in keyof Values]-?: K extends string | number
+          ? `${K}` extends Names
+            ? FractionalNumber<JsonField<Values[K]>>
+            : never
+          : never;
+      }[keyof Values]
+    : never;
+
 type DictionaryValues<S, Rule> = Rule extends { nested: "json" }
   ? S | JsonField<S, unknown>
   : S;
 
 type CheckIntegers<S, M, Supplied = unknown> = M extends IntegerFields
   ? [
-      FractionalFields<
-        DictionaryValues<S, M["mode"]>,
-        M["integerFields"][number]
-      >,
+      | FractionalFields<
+          DictionaryValues<S, M["mode"]>,
+          M["integerFields"][number]
+        >
+      | (M extends { integerPatterns: infer P extends unknown[] }
+          ? FractionalPatterns<JsonField<S>, PatternName<P[number]>>
+          : never),
     ] extends [never]
     ? Supplied
     : never
@@ -2345,6 +2368,8 @@ type InferredJsonBody<Input, Submitted, Original, Mode> =
       ? { body?: Submitted | FieldAt<Input, "body"> }
       : unknown;
 
+// When only patterns require integers, keep the original request model
+// for contextual typing of methods and reject fractions on the body.
 /** @public */
 export type CheckedJsonRequest<
   Input,
@@ -2359,7 +2384,16 @@ export type CheckedJsonRequest<
     BaseMode<Mode> extends JsonMode ? [Original, Submitted] : never
   )
     ? Input
-    : CheckedRequestFields<Input, Submitted, Mode, never, Original>);
+    : Mode extends {
+          mode: "json";
+          integerFields: [];
+          integerPatterns: unknown[];
+        }
+      ? CheckedRequest<Input, Submitted> &
+          ([CheckIntegers<FieldAt<Original, "body">, Mode>] extends [never]
+            ? { body: never }
+            : unknown)
+      : CheckedRequestFields<Input, Submitted, Mode, never, Original>);
 
 // An array that collapsed to never can make the request look identical
 // to Input. Keep the submitted request as an inference candidate too.

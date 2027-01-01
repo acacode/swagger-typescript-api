@@ -2,11 +2,15 @@ import * as ts from "typescript/ast";
 
 import type { ClosedBound } from "../compiler/composition.ts";
 import { patternKey } from "../compiler/composition.ts";
-import type { InputDictionary, StringOverlap } from "../compiler/emit.ts";
+import type {
+  InputDictionary,
+  InputIntegers,
+  StringOverlap,
+} from "../compiler/emit.ts";
 import {
   inputDictionary,
   inputIntegerItems,
-  inputProperties,
+  inputIntegers,
   integerValues,
   isScalarChoice,
   resolveReference,
@@ -1812,7 +1816,7 @@ function requestModes(
   closed: Map<string, ClosedBound>,
   nested: string[],
   dictionaries: Map<string, DictionaryRule>,
-  integers: Map<string, Set<string>>,
+  integers: Map<string, InputIntegers>,
   ranged: boolean,
   checkPresence: boolean
 ) {
@@ -1841,10 +1845,10 @@ function requestModes(
     });
   }
 
-  for (const [type, names] of integers) {
+  for (const [type, { names, patterns }] of integers) {
     const mode = modes.get(type) ?? "json";
 
-    if (!isString(mode) && "integerValuesExcept" in mode) {
+    if (!isString(mode) && "integerValuesExcept" in mode && !patterns.length) {
       modes.set(type, {
         ...mode,
         integerValuesExcept: mode.integerValuesExcept.filter(
@@ -1852,7 +1856,11 @@ function requestModes(
         ),
       });
     } else {
-      modes.set(type, { mode, integerFields: [...names] });
+      modes.set(type, {
+        mode,
+        integerFields: [...names],
+        ...(patterns.length && { integerPatterns: patterns }),
+      });
     }
   }
 
@@ -1869,7 +1877,7 @@ function requestGuard(
   nested: string[],
   checkPresence: boolean,
   dictionaries: Map<string, DictionaryRule>,
-  integers: Map<string, Set<string>>
+  integers: Map<string, InputIntegers>
 ): RequestGuard {
   const [single] = media;
 
@@ -2028,7 +2036,7 @@ export function compileOperation(
       const inputs = new Map<NodeRef, TypeExpr>();
 
       const dictionaries = new Map(patternBounds);
-      const integers = new Map<string, Set<string>>();
+      const integers = new Map<string, InputIntegers>();
       const arrayItems = new Map<string, IntegerItems>();
 
       let choiceGuard: RequestGuard | undefined;
@@ -2057,14 +2065,10 @@ export function compileOperation(
             }
           }
 
-          const names = new Set(
-            inputProperties(use.expr, schemas.inputType)
-              .filter(({ type }) => integerValues(type))
-              .map(({ name }) => name)
-          );
+          const numeric = inputIntegers(use.expr, schemas.inputType);
 
-          if (names.size) {
-            integers.set(media.type, names);
+          if (numeric.names.size || numeric.patterns.length) {
+            integers.set(media.type, numeric);
           }
 
           const direct =
@@ -2091,7 +2095,7 @@ export function compileOperation(
           if (direct && isScalarChoice(use.expr, schemas.inputType)) {
             choiceGuard = {
               name: "CheckedChoiceRequest",
-              args: [JSON.stringify([...names])],
+              args: [JSON.stringify([...numeric.names])],
               inferKeys: true,
               preserveLiterals: true,
             };

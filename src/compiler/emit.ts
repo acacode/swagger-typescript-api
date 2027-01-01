@@ -12,6 +12,7 @@ import type { Direction, JsonValue, NodeRef, Options } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import type {
   IntegerItems,
+  KeyPattern,
   PropertyArm,
   PropertyChoice,
 } from "../runtime/representations.ts";
@@ -2107,60 +2108,6 @@ function typedDictionary(
   return rule && { ...dictionary, choice: rule };
 }
 
-export function* inputProperties(expr: TypeExpr, lookup: Lookup) {
-  function project(member: TypeExpr): TypeExpr {
-    const value = typeProjection(member);
-
-    if (
-      isString(value) ||
-      !("members" in value) ||
-      value.kind === "intersection"
-    ) {
-      return value;
-    }
-
-    return {
-      ...value,
-      members: value.members.map((type) =>
-        typeProjection(resolveReference(type, lookup))
-      ),
-    };
-  }
-
-  const parts = intersectionMembers([expr], lookup).toArray();
-  const pattern = parts.length === 2 ? parts.find(closedPattern) : undefined;
-  const projected = pattern?.projection && patternFields(pattern);
-
-  for (const part of parts) {
-    const parent = presenceObject(
-      !isString(part) && part.kind === "untyped"
-        ? resolveReference(part.object, lookup)
-        : part
-    );
-
-    const matching = parent?.additional === "never" ? projected : undefined;
-
-    for (const { name, type } of parent?.fields ?? []) {
-      const constraint = type === "number" ? matching?.get(name) : undefined;
-      const terms = constraint === undefined ? [type] : [type, constraint];
-
-      for (const member of intersectionMembers(terms, lookup)) {
-        yield { name, type: project(member) };
-      }
-    }
-  }
-}
-
-export function isScalarChoice(expr: TypeExpr, lookup: Lookup) {
-  const root = resolveReference(expr, lookup);
-
-  return (
-    !isString(root) &&
-    root.kind === "intersection" &&
-    projectKeyChoices(root.members, lookup)?.scalarChoice === true
-  );
-}
-
 export function integerValues(type: TypeExpr) {
   if (type === "integer") {
     return true;
@@ -2181,6 +2128,102 @@ export function integerValues(type: TypeExpr) {
         isContainer(part) || (part.kind === "literal" && !isNumber(part.value))
       );
     })
+  );
+}
+
+export interface InputIntegers {
+  names: Set<string>;
+  patterns: Omit<KeyPattern, "value">[];
+}
+
+export function inputIntegers(expr: TypeExpr, lookup: Lookup): InputIntegers {
+  function project(member: TypeExpr): TypeExpr {
+    const value = typeProjection(member);
+
+    if (
+      isString(value) ||
+      !("members" in value) ||
+      value.kind === "intersection"
+    ) {
+      return value;
+    }
+
+    return {
+      ...value,
+      members: value.members.map((type) =>
+        typeProjection(resolveReference(type, lookup))
+      ),
+    };
+  }
+
+  const names = new Set<string>();
+  const patterns: InputIntegers["patterns"] = [];
+  const parts = intersectionMembers([expr], lookup).toArray();
+
+  // Intersected dictionaries have separate fallback rules. Their integer
+  // patterns still constrain every matching key on the object arm.
+  function collectPatterns(part: TypeExpr) {
+    const input = typeProjection(part);
+
+    if (isString(input) || input.kind !== "untyped") {
+      return;
+    }
+
+    const object = resolveReference(input.object, lookup);
+
+    if (part === input && parts.length === 1 && isContainer(object)) {
+      return;
+    }
+
+    for (const term of intersectionMembers([object], lookup)) {
+      if (!isContainer(term) || term.kind !== "object") {
+        continue;
+      }
+
+      for (const { source, type } of term.patterns ?? []) {
+        const match = isString(source) ? patternKey(source) : undefined;
+
+        if (match && integerValues(project(resolveReference(type, lookup)))) {
+          patterns.push(match);
+        }
+      }
+    }
+  }
+
+  const pattern = parts.length === 2 ? parts.find(closedPattern) : undefined;
+  const projected = pattern?.projection && patternFields(pattern);
+
+  for (const part of parts) {
+    collectPatterns(part);
+
+    const parent = presenceObject(
+      !isString(part) && part.kind === "untyped"
+        ? resolveReference(part.object, lookup)
+        : part
+    );
+
+    const matching = parent?.additional === "never" ? projected : undefined;
+
+    for (const { name, type } of parent?.fields ?? []) {
+      const constraint = type === "number" ? matching?.get(name) : undefined;
+      const terms = constraint === undefined ? [type] : [type, constraint];
+
+      if (intersectionMembers(terms, lookup).map(project).some(integerValues)) {
+        names.add(name);
+      }
+    }
+  }
+
+  return { names, patterns };
+}
+
+export function isScalarChoice(expr: TypeExpr, lookup: Lookup) {
+  const root = resolveReference(expr, lookup);
+
+  return (
+    !isString(root) &&
+    root.kind === "intersection" &&
+    projectKeyChoices(root.members, lookup)?.scalarChoice === true
   );
 }
 
