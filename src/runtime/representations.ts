@@ -1042,10 +1042,35 @@ type MatchingJson<T, S, Match = Extract<S, T>> = [Match] extends [never]
 
 type RequiredJsonKeys<T> = RequiredUnknown<T> | RequiredJsonMethods<T>;
 
-// Compare the projected model only at the root so recursive children stay lazy.
+// Array and tuple maps expand their elements eagerly. A repeated array or
+// an open item type can bring the same array back into the projection.
+type HasRecursiveArray<T, Seen = never> = T extends readonly unknown[]
+  ? [T] extends [Seen | T[number]]
+    ? true
+    : HasRecursiveArray<T[number], Seen | T>
+  : false;
+
+type JsonIndex = number | `${number}`;
+
+// Key remapping keeps recursion lazy. Preserve the original array methods,
+// length and tuple bounds while checking the submitted slots.
+type CheckedJsonArray<
+  T,
+  S,
+  Check extends "nested" | "alternative",
+> = Readonly<T> & {
+  readonly [
+    K in keyof T as K extends JsonIndex ? K : never
+  ]: Check extends "nested"
+    ? NestedJson<T[K], JsonChild<S, K>>
+    : JsonAlternative<T[K], JsonChild<S, K>>;
+};
+
 type NestedJsonFields<T, S> = [S] extends [never]
   ? T
-  : PresentJsonFields<T, S, RequiredJsonKeys<T> & keyof T>;
+  : true extends HasRecursiveArray<T>
+    ? CheckedJsonArray<T, S, "nested">
+    : PresentJsonFields<T, S, RequiredJsonKeys<T> & keyof T>;
 
 // Check one submitted member at a time. Comparing the whole union lets
 // an inherited method on one member hide an own key on another.
@@ -1056,7 +1081,11 @@ type JsonAlternative<T, S> = [S] extends [never]
       ? IsRecursiveContainer<T> extends true
         ? T
         : RequiredJsonKeys<T> extends keyof JsonFields<S>
-          ? { readonly [K in keyof T]: JsonAlternative<T[K], JsonChild<S, K>> }
+          ? true extends HasRecursiveArray<T>
+            ? CheckedJsonArray<T, S, "alternative">
+            : {
+                readonly [K in keyof T]: JsonAlternative<T[K], JsonChild<S, K>>;
+              }
           : never
       : T
     : never;
@@ -1159,16 +1188,29 @@ type OmittedJsonKeys<T> = T extends object
 type PresentJsonModel<T> = T extends object
   ? IsRecursiveContainer<T> extends true
     ? T
-    : {
-        [K in keyof T]: K extends RequiredJsonKeys<T>
-          ? PresentJsonValue
-          : PresentJsonModel<T[K]>;
-      } & (T extends readonly unknown[] ? unknown : NonArrayObject)
+    : true extends HasRecursiveArray<T>
+      ? {
+          [K in keyof T as K]: K extends JsonIndex
+            ? PresentJsonModel<T[K]>
+            : T[K];
+        }
+      : {
+          [K in keyof T]: K extends RequiredJsonKeys<T>
+            ? PresentJsonValue
+            : PresentJsonModel<T[K]>;
+        } & (T extends readonly unknown[] ? unknown : NonArrayObject)
   : T;
 
-type NestedRequestMembers<T> = RequestFields<{
-  [K in keyof T]: NestedRequestFields<RequestFields<T[K]>>;
-}>;
+type NestedRequestMembers<T> =
+  true extends HasRecursiveArray<T>
+    ? {
+        [K in keyof T as K]: K extends JsonIndex
+          ? NestedRequestFields<RequestFields<T[K]>>
+          : T[K];
+      }
+    : RequestFields<{
+        [K in keyof T]: NestedRequestFields<RequestFields<T[K]>>;
+      }>;
 
 // Mapping a scalar or array intersection can replace its methods with
 // object fields. Project array members only for a narrower submission.
@@ -1214,6 +1256,10 @@ type CheckedJsonFields<
     : [Arrays] extends [never]
       ? S
       : Exclude<S, readonly unknown[]>,
+  // Bind the submitted union before projecting recursive array alternatives.
+  Recursive =
+    | HasRecursiveArray<T>
+    | HasRecursiveArray<DeclaredMembers<T>[keyof DeclaredMembers<T>]>,
   K =
     | RequiredUnknown<T>
     // A matching array can hide a missing method on the object alternative.
@@ -1223,7 +1269,11 @@ type CheckedJsonFields<
 > = Mode extends {
   nested: unknown;
 }
-  ? CheckedNestedJson<NestedRequestFields<T>, Source, K>
+  ? true extends Recursive
+    ? [Source] extends [infer Submitted]
+      ? CheckedNestedJson<NestedRequestFields<T>, Submitted, K>
+      : never
+    : CheckedNestedJson<NestedRequestFields<T>, Source, K>
   : [K] extends [never]
     ? T
     : [OmittedMethods<Source, K & keyof Prototype>] extends [never]
@@ -1309,7 +1359,9 @@ type MatchedBodies<Model, Unmatched> = Model extends unknown
 type DeclaredJsonFields<T> = T extends object
   ? string extends keyof T
     ? unknown
-    : { [K in keyof T]-?: DeclaredJsonFields<T[K]> }
+    : T extends readonly unknown[]
+      ? { [K in keyof T as K]-?: DeclaredJsonFields<T[K]> }
+      : { [K in keyof T]-?: DeclaredJsonFields<T[K]> }
   : unknown;
 
 // A bounded helper can supply the model itself. A narrower body can lose
