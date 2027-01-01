@@ -2740,8 +2740,7 @@ describe("Tagged projection limits", () => {
     }
   );
 
-  it("charges optional keys of implied choices to the owning projection", async () => {
-    // The tuple leaves 225 expressions for the product and its projected fields.
+  it("charges optional keys of implied choices against the last 225 expressions", async () => {
     const padding = tuple(tuple(tuple({ type: "integer" }, 105), 44), 14);
     const base = requiredRow({ kind: { const: "k" } });
 

@@ -1667,7 +1667,6 @@ type MatchingValue<K extends string, P> = P extends KeyPattern
       : never
   : never;
 
-// A matching native enum can supply a member of another enum with the same value.
 type SharedMember<V, Candidates, Target> = V extends Candidates
   ? V extends string | number
     ? `${V}` extends `${Target & (V extends string ? string : number)}`

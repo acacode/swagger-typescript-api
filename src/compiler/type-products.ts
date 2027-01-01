@@ -756,12 +756,12 @@ export function typeProducts(unique: (name: string) => string) {
       indexes.add(first).add(second);
       fixedIndex ||= first === second;
 
+      const coversBothLiterals = (index: ts.TypeNode) =>
+        coversLiteral(index, a.value) && coversLiteral(index, b.value);
+
       if (
         indexes.size > (fixedIndex ? 1 : 2) ||
-        ![a.domain, b.domain].every(
-          (index) =>
-            coversLiteral(index, a.value) && coversLiteral(index, b.value)
-        )
+        ![a.domain, b.domain].every(coversBothLiterals)
       ) {
         return null;
       }
@@ -776,8 +776,6 @@ export function typeProducts(unique: (name: string) => string) {
     return pair ? { pairs, ...pair, fixedIndex } : null;
   }
 
-  // Pick one index throughout, or mix choices and satisfy both indexes.
-  // Every declared literal must therefore fit both index value types.
   function compactIndexed(
     parts: ts.TypeNode[],
     count: (amount: number) => void
@@ -1858,7 +1856,7 @@ export function typeProducts(unique: (name: string) => string) {
     function* enumFields(
       type: ts.TypeLiteralNode,
       scope: Projection | undefined,
-      nested: boolean
+      compareTemplateIndexes: boolean
     ) {
       for (const field of properties(type)) {
         yield {
@@ -1866,12 +1864,10 @@ export function typeProducts(unique: (name: string) => string) {
         };
       }
 
-      // The emitter reconciles indexes within one object. Only compare
-      // template keys here when crossing into another object in a product.
       const [index] = type.members;
 
       if (
-        nested &&
+        compareTemplateIndexes &&
         index &&
         ts.isIndexSignatureDeclaration(index) &&
         index.type

@@ -1310,8 +1310,6 @@ class EnumReference {
   }
 }
 
-// Only compiler-allocated enum names are type references. Schema strings
-// (including keys and literal values) always use JSON escaping.
 type GuardValue =
   | string
   | boolean

@@ -560,12 +560,10 @@ function projectPatternNumber(
   number: PatternNumber,
   { rules, direction }: TranslationContext
 ): TypeExpr {
-  // The default decoder can select the wider arm only if the other
-  // dictionary constraints do not require a number of their own.
-  if (
-    number === "response" &&
-    (direction === "input" || !sharedNumbers(rules))
-  ) {
+  const skipResponseWidening =
+    number === "response" && (direction === "input" || !sharedNumbers(rules));
+
+  if (skipResponseWidening) {
     return type;
   }
 

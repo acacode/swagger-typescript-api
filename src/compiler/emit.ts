@@ -1323,9 +1323,7 @@ function optionalPatternChoice(
   const fields = arms.flatMap((arm) => arm.fields);
   const same = fields[0]?.name === fields[1]?.name;
 
-  // For different keys a mapped input must always match or always fail
-  // each test when that key is present.
-  function exact({ name, type }: Field) {
+  function canCheckPresentField({ name, type }: Field) {
     const value = known.get(name) ?? "never";
     const fixed = same || value === "never" || plainValues.has(value);
 
@@ -1335,7 +1333,7 @@ function optionalPatternChoice(
     );
   }
 
-  if (request && !fields.every(exact)) {
+  if (request && !fields.every(canCheckPresentField)) {
     return undefined;
   }
 
@@ -1812,8 +1810,6 @@ function patternCatchall(members: TypeExpr[]): InputDictionary | undefined {
   );
 }
 
-// Keep the entire model intersection. The pattern rule can check the
-// submitted keys only if the sibling needs no separate dictionary rule.
 function patternDictionary(
   members: TypeExpr[],
   lookup: Lookup
@@ -1833,7 +1829,7 @@ function patternDictionary(
   const known = patternFields(entry);
   const fallback = entry.index;
 
-  function supported(type: TypeExpr, branch = false): boolean {
+  function canUsePatternRule(type: TypeExpr, inChoice = false): boolean {
     if (
       isString(type) ||
       type.kind === "array" ||
@@ -1843,11 +1839,11 @@ function patternDictionary(
     }
 
     if ("members" in type) {
-      const conditional = branch || type.kind !== "intersection";
+      const conditional = inChoice || type.kind !== "intersection";
 
       return (
         type.kind !== "oneOf" &&
-        type.members.every((part) => supported(part, conditional))
+        type.members.every((part) => canUsePatternRule(part, conditional))
       );
     }
 
@@ -1877,9 +1873,8 @@ function patternDictionary(
       return false;
     }
 
-    // Branch-local integers do not get an unconditional request guard.
     return object.fields.every(({ name, type: value }) => {
-      if (!branch || value !== "integer") {
+      if (!inChoice || value !== "integer") {
         return value !== "int64";
       }
 
@@ -1894,7 +1889,7 @@ function patternDictionary(
     });
   }
 
-  return supported(sibling) ? entry : undefined;
+  return canUsePatternRule(sibling) ? entry : undefined;
 }
 
 function checkedDictionary(
@@ -1906,14 +1901,12 @@ function checkedDictionary(
     return entry;
   }
 
-  // The request rule only needs the integer constraint of each declared
-  // field. A matching pattern can bury it in an intersection with number.
   const fields = entry.fields.map((field) => {
-    const type = intersectionMembers([field.type], lookup)
+    const integerType = intersectionMembers([field.type], lookup)
       .map(typeProjection)
       .find(integerValues);
 
-    return type === undefined ? field : { ...field, type };
+    return integerType === undefined ? field : { ...field, type: integerType };
   });
 
   return {
@@ -2025,6 +2018,7 @@ export function inputDictionary(
       const dictionary =
         typedDictionary(root.members, lookup) ??
         mixedDictionary(root.members, lookup);
+
       const entry =
         dictionary ??
         patternCatchall(root.members) ??
@@ -2358,7 +2352,6 @@ function untypedObjectChoices(
   const constraints = (id: string) => lookup(id, "constraints");
 
   for (const member of choice.members) {
-    // Check the original predicates before resolving a projected alias.
     const source = resolveReference(member, constraints);
     let object = untypedObject(source);
 
@@ -3209,13 +3202,13 @@ function patternIndexes(
     peers.push(...fieldEnums(expr.fields, context));
   }
 
-  // An overlapping pattern or declared property can promote an integer to bigint.
-  const exact = entries.filter(
+  const bigintPatterns = entries.filter(
     ({ scalars }) => !scalars || scalars.values.some(permitsBigint)
   );
 
   const bounded =
-    entries.length * (expr.fields.length + exact.length) <= typeProductLimit;
+    entries.length * (expr.fields.length + bigintPatterns.length) <=
+    typeProductLimit;
 
   const fields = bounded
     ? expr.fields.filter(({ type }) => {
@@ -3249,7 +3242,7 @@ function patternIndexes(
         external ||
         !bounded ||
         fields.some(({ name }) => pattern.test(name)) ||
-        exact.some((other) => canOverlap(pattern, other.pattern));
+        bigintPatterns.some((other) => canOverlap(pattern, other.pattern));
 
       const value =
         shared && scalars.values.some(permitsNumber)
@@ -3890,9 +3883,7 @@ function typeEmitter(
       return render(item, true);
     }
 
-    // The projection can erase a constraint or turn oneOf into a union.
-    // Keep that distinction when inferring keys from a satisfied anyOf.
-    function project() {
+    function emitWithOrigin() {
       const result = expressionType(member, context, emit, repeated);
 
       if (
@@ -3910,7 +3901,7 @@ function typeEmitter(
     }
 
     if (!share && (isString(member) || member.kind !== "intersection")) {
-      return project();
+      return emitWithOrigin();
     }
 
     if (items.has(member)) {
@@ -3918,7 +3909,7 @@ function typeEmitter(
     }
 
     items.set(member, undefined);
-    const body = project();
+    const body = emitWithOrigin();
 
     if (ts.isIntersectionTypeNode(body)) {
       context.budgets.set(body, count);

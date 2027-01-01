@@ -887,8 +887,6 @@ function projectedProperties(
       : undefined;
 }
 
-// A format can combine with an integer at the same pattern or catchall.
-// Collect the complete scope here, including siblings in other parent fields.
 function plainNumberPatterns(
   graph: Graph,
   sources: PatternScope[],
@@ -896,7 +894,7 @@ function plainNumberPatterns(
 ) {
   let remaining = typeProductLimit;
   const groups = Map.groupBy(sources, ({ pattern }) => pattern?.source);
-  const exact: PatternScope[] = [];
+  const int64Sources: PatternScope[] = [];
 
   for (const group of groups.values()) {
     const nodes = group.map(({ child }) => child);
@@ -912,16 +910,19 @@ function plainNumberPatterns(
     }
 
     if (int64Type(layers)) {
-      exact.push(...group);
+      int64Sources.push(...group);
     }
   }
 
-  if (sources.length * exact.length > remaining) {
+  if (sources.length * int64Sources.length > remaining) {
     return;
   }
 
   for (const { child, pattern } of sources) {
-    if (pattern && !exact.some((other) => canOverlap(pattern, other.pattern))) {
+    if (
+      pattern &&
+      !int64Sources.some((other) => canOverlap(pattern, other.pattern))
+    ) {
       plain.add(child.id);
     }
   }
@@ -3271,8 +3272,6 @@ function dictionaryExceptions(schema: Raw) {
   return !direct && exceptions.size === declared.size ? null : exceptions;
 }
 
-// Within a direct allOf the first applicable copy of each scalar fallback
-// suffices. Names declared locally stay pending until a sibling covers them.
 function dictionaryAssignments(
   layers: Layer[],
   indexes: Map<string, boolean> | null,
@@ -3289,7 +3288,7 @@ function dictionaryAssignments(
   }
 
   const assignments: DictionaryAssignments = new Map();
-  const remaining = new Map<string, Map<string, boolean>>();
+  const pendingByFallback = new Map<string, Map<string, boolean>>();
 
   for (const { node, schema } of layers) {
     const { additionalProperties: extra, properties } = schema;
@@ -3300,15 +3299,14 @@ function dictionaryAssignments(
 
     const types = typesOf(extra);
 
-    // Preserve union order, but bound the keys to distinct scalar kinds.
     if (new Set(types).size !== types.length) {
       return undefined;
     }
 
     const key = types.join(",");
-    const pending = remaining.get(key) ?? new Map(indexes);
+    const pending = pendingByFallback.get(key) ?? new Map(indexes);
     const local = new Map<string, boolean>();
-    remaining.set(key, pending);
+    pendingByFallback.set(key, pending);
     assignments.set(node.id, local);
 
     for (const [name, required] of pending) {
@@ -4296,8 +4294,6 @@ function outerRange(parts: Layer[], inherited?: IntegerRange): IntegerRange {
   };
 }
 
-// A pattern-only key is probed before its constraints are merged. A
-// selected guard can supply a conversion. Two matching arms cannot.
 function patternNumber(
   graph: Graph,
   choice: NodeRef,
@@ -4449,7 +4445,7 @@ function patternNumber(
     if (group.filter(matches).length > 1) {
       const common = integerDeclaration(layers);
 
-      const decoded = alternatives(group, integer).some(
+      const decodesInt64 = alternatives(group, integer).some(
         ({ schema }) =>
           (common.format || schema["format"] === "int64") &&
           (common.integer || typesOf(schema).includes("integer"))
@@ -4457,7 +4453,7 @@ function patternNumber(
 
       const anyOf = layers.some(({ schema }) => schema["anyOf"] !== undefined);
 
-      return anyOf && (decoded || group.some((arm) => decodedGuard(arm)))
+      return anyOf && (decodesInt64 || group.some((arm) => decodedGuard(arm)))
         ? "response"
         : "integer";
     }
@@ -4733,9 +4729,7 @@ function patternNumber(
     );
   }
 
-  function independentGuard() {
-    // A format confined to a conditional branch of the predicate is not
-    // shared by the consequent's alternatives. An unconditional one is.
+  function lacksSharedInt64() {
     if (consequent.some(({ schema }) => hasChoice(schema))) {
       if (
         !nested ||
@@ -4813,7 +4807,7 @@ function patternNumber(
   }
 
   function guardProjection(then: NodeRef): PatternNumber | undefined {
-    if (independentGuard()) {
+    if (lacksSharedInt64()) {
       return "integer";
     }
 
