@@ -2528,6 +2528,45 @@ export type CheckedChoiceRequest<
     : Input[K];
 };
 
+// Inference uses the last overload. A key-specific overload can return
+// something else at the root or at the property being serialised.
+type IntegerFieldResult<S, Fallback = S> = S extends {
+  toJSON(key: string): infer R;
+}
+  ? (() => R) extends S["toJSON"]
+    ? R
+    : unknown
+  : Fallback;
+
+// Integer fields can include mixed unions. Only constrain the value type
+// on numeric fields, where JSON also accepts boxed numbers.
+type ProjectedIntegerType<T> = [T] extends [number | undefined]
+  ? globalThis.Number | (undefined extends T ? OmittedJsonField : never)
+  : unknown;
+
+type InvalidIntegerProjection<
+  Model,
+  S,
+  Name,
+  Result = IntegerFieldResult<S, never>,
+> = Name extends string
+  ? Result extends object
+    ? {
+        [K in keyof Result]: IntegerFieldResult<Result[K]>;
+      } extends infer Fields extends Record<
+        Name,
+        ProjectedMember | OmittedJsonField
+      >
+      ? | FractionalNumber<Fields[Name]>
+        | (Fields[Name] extends infer Value extends NumericMember<never>
+            ? [Value] extends [ProjectedIntegerType<JsonChild<Model, Name>>]
+              ? never
+              : Value
+            : never)
+      : never
+    : never
+  : never;
+
 type FractionalChild<S, Path, Mode> = Path extends [
   infer Child,
   infer Name extends string,
@@ -2556,6 +2595,17 @@ export type CheckedJsonRequest<
   Original,
   Mode = "json",
 > = (unknown extends Original ? Original : unknown) &
+  (Mode extends IntegerFields<"json" | { nested: "json" }>
+    ? [
+        InvalidIntegerProjection<
+          FieldAt<Input, "body">,
+          Submitted,
+          Mode["integerFields"][number]
+        >,
+      ] extends [never]
+      ? unknown
+      : { body: never }
+    : unknown) &
   InferredJsonBody<Input, Submitted, Original, Mode> &
   // Parameters supplies neither a request nor a body. Keep the declared
   // keys without expanding the transport checks until a value is inferred.
