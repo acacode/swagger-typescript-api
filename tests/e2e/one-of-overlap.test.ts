@@ -99,7 +99,8 @@ describe("Overlapping oneOf alternatives", () => {
       const reversed: api.Reversed = a;
       const valid: api.Forward = { x: 2, n: {} };
       const /*TS2322*/scalar/*end*/: api.Reversed = 1;
-      const wrong: api.Forward = { /*TS2322*/n/*end*/: { x: 2 } };
+      const child = { x: 2 } as const;
+      const wrong: api.Forward = { /*TS2322*/n/*end*/: child };
       const /*TS2322*/missing/*end*/: api.ReversedRight = {};
       `
     );
