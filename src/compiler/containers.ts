@@ -28,6 +28,7 @@ import {
   branchScope,
   conditionRoots,
   conjuncts,
+  evaluatedKeys,
   hasChoice,
   hidden,
   groupPatterns,
@@ -1561,10 +1562,28 @@ function conditionalKeys(
   return extra.size ? { conditionalNames: [...extra].toSorted() } : {};
 }
 
-// A sibling can declare all the fields and still accept non-objects.
-function objectConstraint(context: TranslationContext): TypeExpr | undefined {
-  const { rules } = context;
+function objectConstraint(
+  context: TranslationContext,
+  fields: Field[]
+): TypeExpr | undefined {
+  const { graph, node, rules, schema } = context;
 
+  if (fields.length) {
+    if (
+      schema["unevaluatedProperties"] === false &&
+      graph.dialect.jsonSchema2020 &&
+      hasChoice(schema) &&
+      Array.isArray(evaluatedKeys(graph, node))
+    ) {
+      const object: ObjectTypeExpr = { kind: "object", fields };
+
+      return { ...object, projection: { ...object, additional: "never" } };
+    }
+
+    return { kind: "object", fields, ...conditionalKeys(context, fields) };
+  }
+
+  // A sibling can declare all the fields and still accept non-objects.
   if ((rules?.keys?.directional?.parent?.declared.size ?? 0) > 0) {
     return sharedObject;
   }
@@ -1745,11 +1764,7 @@ export const objectType = (context: TranslationContext): TypeExpr => {
   }
 
   if (!empty && !keys.catchall && (rules || Object.keys(properties).length)) {
-    if (fields.length) {
-      return { kind: "object", fields, ...conditionalKeys(context, fields) };
-    }
-
-    const constraint = objectConstraint(context);
+    const constraint = objectConstraint(context, fields);
 
     if (constraint !== undefined) {
       return constraint;

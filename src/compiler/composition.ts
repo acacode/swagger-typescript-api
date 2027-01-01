@@ -1108,8 +1108,9 @@ export const hasChoice = (schema: Raw) =>
 // alternatives can contribute names only when their branch succeeds.
 export function evaluatedKeys(graph: Graph, root: NodeRef) {
   const bound = constraintTarget(graph, root);
+  const parent = fields(bound);
 
-  if (fields(bound)["unevaluatedProperties"] !== false) {
+  if (parent["unevaluatedProperties"] !== false) {
     return "open";
   }
 
@@ -1157,7 +1158,10 @@ export function evaluatedKeys(graph: Graph, root: NodeRef) {
     return { patternFields: properties };
   }
 
-  return presence ? "open" : properties;
+  const choiceNeedsFullModel =
+    presence && (parent["allOf"] !== undefined || parent["$ref"] !== undefined);
+
+  return choiceNeedsFullModel ? "open" : properties;
 }
 
 const introducesKeys = (schema: Raw) =>
