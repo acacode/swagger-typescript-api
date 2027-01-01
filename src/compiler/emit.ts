@@ -3991,6 +3991,48 @@ function indexedPatternChoice(
   return indexed ? choice : undefined;
 }
 
+// A conditional union makes a fresh literal check Object's inherited
+// methods before the string index. Offer the own JSON values separately
+// so spreading the parent does not copy method signatures into its index.
+function conditionalMethods(
+  members: TypeExpr[],
+  emit: (member: TypeExpr) => ts.TypeNode
+) {
+  if (members.length !== 2 || !members.some(isUnion)) {
+    return [];
+  }
+
+  const parent = members.find(isContainer);
+
+  if (parent?.kind !== "object" || parent.patterns || parent.sharedNumbers) {
+    return [];
+  }
+
+  const { additional, fields } = parent;
+
+  if (
+    additional === undefined ||
+    !scalarFallback(additional) ||
+    fields.some(({ name }) => objectMethods.has(name))
+  ) {
+    return [];
+  }
+
+  const keys = f.createTypeOperatorNode(
+    ts.SyntaxKind.KeyOfKeyword,
+    f.createTypeReferenceNode("Object")
+  );
+
+  const methods = f.createTypeReferenceNode("Record", [keys, emit(additional)]);
+
+  return [
+    f.createUnionTypeNode([
+      objectTypeNode([]),
+      f.createTypeReferenceNode("Partial", [methods]),
+    ]),
+  ];
+}
+
 function intersectionType(
   expr: TypeExpr,
   emit: (member: TypeExpr) => ts.TypeNode,
@@ -4088,9 +4130,10 @@ function intersectionType(
 
   const objects = optionalObjectIntersection(members, context.lookup);
 
-  return f.createIntersectionTypeNode(
-    distinctDictionaryFields(objects ?? members).map(emit)
-  );
+  return f.createIntersectionTypeNode([
+    ...distinctDictionaryFields(objects ?? members).map(emit),
+    ...conditionalMethods(members, emit),
+  ]);
 }
 
 // An empty type literal also accepts primitives. An index signature excludes interfaces.
