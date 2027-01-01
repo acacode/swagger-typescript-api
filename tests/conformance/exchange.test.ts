@@ -387,7 +387,7 @@ function consumer(format: Format) {
   const calls = [
     "type Amount = Assert<Equal<Reply<typeof client.totals.save>, bigint>>;",
     call("totals.save", "{}", [
-      format.name === "application/*" ? 2345 : 2741,
+      format.name === "application/*" || format.name === "toJSON" ? 2345 : 2741,
       "{}",
     ]),
   ];

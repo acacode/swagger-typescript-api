@@ -16,15 +16,12 @@ const open = {
 
 const counted = { ...open, additionalProperties: integer };
 
-function operation(operationId: string, content: Raw) {
+function operation(operationId: string, content: Raw, required = true) {
   return {
     post: {
       operationId,
       tags: ["items"],
-      requestBody: {
-        required: true,
-        content,
-      },
+      requestBody: { required, content },
       responses: { 204: { description: "Saved" } },
     },
   };
@@ -128,9 +125,20 @@ describe.each(fetchModes)("JSON dictionary inputs (%s)", (mode) => {
       interface Counts { count: number }
       interface Label { label: string }
       declare const counts: Counts, label: Label;
+      declare const either: Counts | number[];
+      declare const nullable: Counts | null;
+      declare const request: {body: Counts} | {body: number[]};
+      declare const invalid: Counts | (Counts & Label);
+      declare const invalidArray: Counts | string[];
       const saved = { body: counts };
       const fraction = { x: 1.5 } as const;
       items.outer(saved);
+      items.outer(request);
+      items.inner({body:either});
+      items.either({body:nullable});
+      items.inner({/*TS2322*/body/*end*/:nullable});
+      items.inner({/*TS2322*/body/*end*/:invalid});
+      items.outer({/*TS2322*/body/*end*/:invalidArray});
       items.inner({body:counts});
       items.open({body:label});
       items.outer({body:"ok"});
@@ -146,6 +154,196 @@ describe.each(fetchModes)("JSON dictionary inputs (%s)", (mode) => {
       items.outer({/*TS2322*/body/*end*/:false});
       function saveInput<T extends api.OuterInput>(input:T) { return items.outer(input); }
       function saveBody<T extends api.InnerInput["body"]>(body:T) { return items.inner({body}); }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps integer dictionaries independent of checked and enum array items", async () => {
+    const values = { additionalProperties: integer };
+    const mixed = { ...values, type: ["object", "array"] };
+    const checked = { ...integer, minimum: 0 };
+    const options = { enum: [0, 1, 1.5] };
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        paths: {
+          "/checked": save("checked", { ...mixed, items: checked }),
+          "/nested": save("nested", {
+            ...mixed,
+            items: { type: "array", items: integer },
+          }),
+          "/options": save("options", { ...mixed, items: options }),
+          "/implicit": save("implicit", { ...values, items: checked }),
+          "/choices": save("choices", { ...values, items: options }),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      interface Counts { qty: number }
+      declare const counts: Counts;
+      items.checked({body:[1]});
+      items.nested({body:counts});
+      items.nested({body:[[1]]});
+      items.nested({/*TS2322*/body/*end*/:{qty:1.5}});
+      items.nested({body:[[/*TS2322*/"bad"/*end*/]]});
+      items.options({body:[1.5]});
+      items.implicit({body:[0,1]});
+      items.choices({body:[1,1.5]});
+      items.checked({/*TS2322*/body/*end*/:[1.5]});
+      items.checked({/*TS2322*/body/*end*/:[-1]});
+      items.implicit({/*TS2322*/body/*end*/:[-1]});
+      items.implicit({/*TS2322*/body/*end*/:[1.5]});
+      items.checked({/*TS2322*/body/*end*/:{x:1.5}});
+      items.options({/*TS2322*/body/*end*/:{x:1.5}});
+      items.choices({body:[/*TS2322*/2/*end*/]});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks integer items even when a dictionary allows fractional values", async () => {
+    const mixed = { type: ["object", "array"], additionalProperties: true };
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        paths: {
+          "/open": save("open", { ...mixed, items: integer }),
+          "/tuple": save("tuple", {
+            ...mixed,
+            prefixItems: [integer],
+            items: label,
+          }),
+          "/either": save("either", {
+            additionalProperties: integer,
+            items: { anyOf: [integer, label] },
+          }),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      items.open({body:{x:1.5}});
+      items.open({body:[1]});
+      items.tuple({body:[1,"ok"]});
+      items.either({body:["ok",1]});
+      items.open({/*TS2322*/body/*end*/:[1.5]});
+      items.tuple({/*TS2322*/body/*end*/:[1.5,"ok"]});
+      items.either({/*TS2322*/body/*end*/:["ok",1.5]});
+      function forward<T extends api.OpenInput>(request:T) { return items.open(request); }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("intersects the permitted fractional literals of integer item choices", async () => {
+    const counts = { additionalProperties: integer };
+    const items = { anyOf: [integer, { const: 1.5 }, { const: -0.25 }] };
+    const other = { items: { anyOf: [integer, { const: -0.25 }] } };
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        paths: {
+          "/implicit": save("implicit", { ...counts, items }),
+          "/mixed": save("mixed", {
+            ...counts,
+            type: ["object", "array"],
+            items,
+            allOf: [other],
+          }),
+          "/both": save("both", { ...counts, items, allOf: [other] }),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      items.implicit({body:[1,1.5,-0.25]});
+      items.mixed({body:[1,-0.25]});
+      items.both({body:[1,-0.25]});
+      items.implicit({/*TS2322*/body/*end*/:[2.5]});
+      items.mixed({/*TS2322*/body/*end*/:[1.5]});
+      items.both({/*TS2322*/body/*end*/:[1.5]});
+      items.mixed({/*TS2322*/body/*end*/:{x:-0.25}});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("matches declared interface keys against an open dictionary prefix", async () => {
+    const mixed = { type: ["object", "array", "string"], items: integer };
+    const names = { patternProperties: { "^x\\.": label } };
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        paths: {
+          "/names": save("names", { ...mixed, allOf: [names] }),
+          "/many": save("many", {
+            ...mixed,
+            patternProperties: { "^x": label, "^count$": integer },
+          }),
+          "/tagged": save("tagged", {
+            ...open,
+            ...mixed,
+          }),
+          "/counts": save("counts", {
+            ...mixed,
+            patternProperties: { "^x": integer },
+          }),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      interface Labels { "x.label"?: string; x0: number }
+      interface Wrong { "x.label": number }
+      interface Counts { xyz: 1; title: string }
+      declare const labels: Labels, wrong: Wrong, counts: Counts;
+      interface Extra { count: 1; counters: string; xyz: string }
+      interface Tagged { label: string; other: boolean }
+      declare const extra: Extra, tagged: Tagged;
+      items.many({body:extra});
+      items.many({/*TS2322*/body/*end*/:{count:1.5}});
+      items.many({/*TS2322*/body/*end*/:{xyz:1}});
+      items.tagged({body:tagged});
+      items.tagged({/*TS2322*/body/*end*/:[1.5]});
+      items.tagged({/*TS2322*/body/*end*/:{other:true}});
+      items.names({body:labels});
+      items.names({body:"ok"});
+      items.names({body:[1]});
+      items.names({body:{"x.label":"ok",x0:1}});
+      items.counts({body:counts});
+      items.names({/*TS2322*/body/*end*/:wrong});
+      items.names({/*TS2322*/body/*end*/:{"x.label":1}});
+      items.names({/*TS2322*/body/*end*/:{"x.label":undefined}});
+      items.names({/*TS2322*/body/*end*/:{"x.label":{toJSON:()=>"ok"}}});
+      items.names({/*TS2322*/body/*end*/:[1.5]});
+      items.counts({/*TS2322*/body/*end*/:{xyz:1.5}});
+      function forward<T extends api.NamesInput>(input:T) { return items.names(input); }
     `
     );
 
@@ -169,6 +367,55 @@ describe.each(fetchModes)("JSON dictionary inputs (%s)", (mode) => {
       items.saveCounts({/*TS2322*/body/*end*/:variable});
       items.saveCounts({/*TS2322*/body/*end*/:wrong});
       items.saveCounts({body:{label:"x",/*TS2322*/recognised/*end*/:"wrong"}});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks dictionary interfaces when an alternative requires an extra key", async () => {
+    const dictionary = {
+      type: "object",
+      properties: { name: label, description: label },
+      additionalProperties: integer,
+    };
+
+    const branches = [
+      { required: ["name"], properties: { name: label } },
+      { required: ["count"], properties: { count: integer } },
+    ];
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        info: { title: "Counts", version: "1" },
+        paths: {
+          "/either": save("either", { ...dictionary, oneOf: branches }),
+          "/both": save("both", { ...dictionary, anyOf: branches }),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      interface Named { name: string }
+      interface Counts { count: number; sum: number }
+      interface Both extends Named, Counts {}
+      interface Invalid extends Named { sum: string }
+      declare const named: Named, counts: Counts, both: Both, invalid: Invalid;
+      items.either({ body: named });
+      items.either({ body: counts });
+      items.both({ body: named });
+      items.both({ body: counts });
+      items.both({ body: both });
+      items.either({ /*TS2322*/body/*end*/: both });
+      items.both({ /*TS2322*/body/*end*/: invalid });
+      items.either({ /*TS2322*/body/*end*/: { count: 1.5 } });
+      items.both({ /*TS2322*/body/*end*/: { name: "one", sum: 2.5 } });
+      items.both({ body: { name: "one", /*TS2322*/sum/*end*/: "no" } });
     `
     );
 
@@ -241,6 +488,50 @@ describe.each(fetchModes)("JSON dictionary inputs (%s)", (mode) => {
       items.saveNamed({ body: { label: "boxes", n: 3 } });
       items.saveNamed({ /*TS2322*/body/*end*/: "wrong" });
       items.saveNamed({ body: { /*TS2322*/label/*end*/: 1 } });
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks optional dictionaries alongside a text body", async () => {
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        paths: {
+          "/items": operation(
+            "save",
+            {
+              "application/json": { schema: counted },
+              "text/plain": { schema: label },
+            },
+            false
+          ),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const { save } = api.createClient().items;
+      const contentType = "application/json";
+      interface Count { label: string; total: number }
+      declare const body: Count, request: api.SaveInput;
+      const input: Parameters<typeof save>[0] = request;
+      save();
+      save(undefined, {});
+      save(input);
+      save({ contentType, body });
+      save({ contentType, body: { label: "stock", total: 3 } });
+      save({ contentType: "text/plain", body: "stock" });
+      function forward<T extends api.SaveInput>(value: T) { return save(value); }
+      save(/*TS2345*/{ contentType, body: { total: 3 } }/*end*/);
+      save(/*TS2345*/{ contentType, body: { label: "stock", total: "3" } }/*end*/);
+      save(/*TS2345*/{ contentType, body: { label: "stock", total: 1.5 } }/*end*/);
+      save(/*TS2345*/{ contentType: "text/plain", body }/*end*/);
+      save(/*TS2345*/{ contentType, body: "stock" }/*end*/);
     `
     );
 

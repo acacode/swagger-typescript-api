@@ -453,3 +453,37 @@ describe.each(fetchModes)("Declared scalar choices (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 });
+
+describe.each(fetchModes)("Wide property choices (%s)", (mode) => {
+  it("checks integer matches on both sides of a 257-way choice", async () => {
+    const oneOf = Array.from({ length: 257 }, (_, index) => {
+      const key = `p${index}`;
+
+      return { required: [key], properties: { [key]: count } };
+    });
+
+    const wideSource = doc({
+      openapi: "3.1.2",
+      info: { title: "Wide", version: "1" },
+      paths: { "/wide": save("wide", "Wide") },
+      components: { schemas: { Wide: { ...open, oneOf } } },
+    });
+
+    const result = await generateForMode(wideSource, mode);
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      interface First { p0: 1; p256: 0.5 }
+      declare const first: First;
+      items.wide({ body: first });
+      items.wide({ body: { p256: 1, p0: 1.5 } });
+      items.wide({ /*TS2322*/body/*end*/: { p0: 1, p256: 2 } });
+      items.wide({ /*TS2322*/body/*end*/: { p256: 0.5 } });
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+});

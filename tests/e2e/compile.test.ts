@@ -14,7 +14,14 @@ import {
 } from "../corpus.ts";
 import { checkProject } from "../diagnostics.ts";
 import { schemaDocument } from "../schema.ts";
-import { doc, petApi, pets, success } from "../support.ts";
+import {
+  doc,
+  fetchModes,
+  generateForMode,
+  petApi,
+  pets,
+  success,
+} from "../support.ts";
 import { temporaryClientDirectory, temporaryDirectory } from "../temporary.ts";
 import { execute, runExample } from "./process.ts";
 
@@ -157,6 +164,67 @@ async function corpusSource(path: string) {
 }
 
 describe("Generated TypeScript", () => {
+  it.each(fetchModes)(
+    "emits callable declarations for exported dictionary methods (%s)",
+    async (mode) => {
+      const schema = {
+        type: "object",
+        properties: { name: { type: "string" } },
+        required: ["name"],
+        additionalProperties: { type: "integer" },
+      };
+
+      const source = doc({
+        openapi: "3.1.2",
+        paths: {
+          "/items": {
+            post: {
+              operationId: "save",
+              requestBody: { content: { "application/json": { schema } } },
+              responses: { 204: { description: "Saved" } },
+            },
+          },
+        },
+      });
+
+      const cwd = await writeClient(await generateForMode(source, mode));
+
+      await writeFile(
+        join(cwd, "consumer.ts"),
+        `
+        import { createClient } from "./index.ts";
+        export const items = createClient().items;
+        export const save = items.save;
+        `
+      );
+
+      await check(cwd, {
+        noEmit: false,
+        declaration: true,
+        emitDeclarationOnly: true,
+        outDir: "types",
+      });
+
+      await expect(
+        check(
+          join(cwd, "types"),
+          {},
+          `
+        import { items, save } from "./consumer.ts";
+        import type { SaveInput } from "./index.ts";
+        declare const input: SaveInput;
+        const request: Parameters<typeof save>[0] = input;
+        items.save();
+        save(request);
+        save({ body: { name: "stock", count: 3 } });
+        save({ /*TS2322*/body/*end*/: { name: "stock", count: 1.5 } });
+        items.save({ body: { name: "stock", /*TS2322*/count/*end*/: "bad" } });
+        `
+        )
+      ).resolves.toBeUndefined();
+    }
+  );
+
   it("emits declarations for exported copies of closed objects", async () => {
     const source = schemaDocument("3.1.0", {
       Item: {

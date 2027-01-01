@@ -899,7 +899,21 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
           anyOf: [{ properties: { id } }, { required: ["legacy"] }],
         },
         values: { ...listOf(integer), anyOf: [{ maxItems: 1 }, { items: id }] },
-      })
+      }),
+      `
+      function check(rows: api.Client["rows"]) {
+        const values: [1] = [1];
+        const project = {toJSON:()=>undefined};
+        const callback = ()=>true;
+        rows.save({body:{row:{id:1}, values}});
+        rows.save({body:{row:{id:2, legacy:null}, values}});
+        rows.save({body:{/*TS2322*/row/*end*/:{id:2}, values}});
+        rows.save({body:{/*TS2322*/row/*end*/:{id:2, legacy:undefined}, values}});
+        rows.save({body:{/*TS2322*/row/*end*/:{id:2, legacy:Symbol()}, values}});
+        rows.save({body:{/*TS2322*/row/*end*/:{id:2, legacy:callback}, values}});
+        rows.save({body:{/*TS2322*/row/*end*/:{id:2, legacy:project}, values}});
+      }
+      `
     );
 
     for (const value of [1, 2n]) {
@@ -2274,6 +2288,11 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       const body: api.SaveInput["body"] = {
         flag: true, conditional: row, dependent: row, guarded: row, direct: row, referenced: row,
       };
+      function check(rows: api.Client["rows"]) {
+        const attached = Object.assign([], row);
+        rows.save({ body: { ...body, conditional: row } });
+        rows.save({ body: { ...body, /*TS2322*/conditional/*end*/: attached } });
+      }
     `,
       { Tagged: { ...tagged, additionalProperties: true } }
     );

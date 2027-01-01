@@ -1,8 +1,11 @@
+import { join } from "node:path";
+
 import { assert, describe, expect, it } from "vitest";
 
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
-import { consumerDiagnostics } from "../consumer.ts";
+import { consumerDiagnostics, writeClient } from "../consumer.ts";
+import { checkSource } from "../diagnostics.ts";
 import { schemaDocument, validators } from "../schema.ts";
 import {
   contents,
@@ -163,6 +166,18 @@ const enumTag = (i: number) =>
   i < 2 ? ref("EmptyKind") : { enum: [Math.floor(i / 2)] };
 
 const namedTag = (i: number) => ({ enum: [`kind${Math.floor(i / 2)}`] });
+
+function dictionary(additionalProperties: Raw | boolean) {
+  return { type: "object", additionalProperties };
+}
+
+function patternChild(value: Raw) {
+  return { type: "object", patternProperties: { "^child$": value } };
+}
+
+function requiredRow(properties: Raw) {
+  return { type: "object", properties, required: Object.keys(properties) };
+}
 
 describe("Single-field intersection choices", () => {
   const colours = Array.from({ length: 64 }, (_, index) => ({
@@ -344,6 +359,9 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  const dictionaryField = (value: Raw, i: number) =>
+    i < 8 ? dictionary(value) : requiredRow({ x: value });
+
   const layers = [
     { name: "objects", wrap: child, index: '["child"]' },
     {
@@ -373,13 +391,283 @@ describe("Single-field intersection choices", () => {
     },
     {
       name: "dictionaries",
-      wrap: (additionalProperties: Raw) => ({
-        type: "object",
-        additionalProperties,
-      }),
+      wrap: dictionary,
       index: "[string]",
     },
+    {
+      name: "dictionary values with named keys",
+      wrap: dictionaryField,
+      index: '["x"]',
+    },
   ];
+
+  it("accepts a projected field through the dictionary index", async () => {
+    const allOf = colours
+      .slice(1, 18)
+      .map((value, i) => child(dictionaryField(value, i)));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      type Entry = api.Row["child"];
+      declare const x: Entry["x"];
+      const other: Entry[string] = {
+        x1:"red", x2:"blue", x3:"red", x4:"blue",
+        x5:"red", x6:"blue", x7:"red", x8:"blue"
+      };
+      const valid: Entry = {x, other};
+      const /*TS2322*/incomplete/*end*/: Entry["x"] = other;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("applies each dictionary only to keys declared by other factors", async () => {
+    const numeric = { type: "integer" };
+    const entry = requiredRow({ a: numeric });
+    const field = requiredRow({ b: numeric });
+    const same = { ...dictionary(entry), properties: { own: field } };
+
+    const source = schemaDocument("3.1.2", {
+      Dictionary: same,
+      Tree: {
+        ...entry,
+        properties: { a: numeric, next: ref("Tree") },
+      },
+      Nested: { allOf: [dictionary(ref("Tree")), child(field)] },
+      Row: {
+        allOf: [
+          child(ref("Dictionary")),
+          child({
+            type: "object",
+            properties: { x: field, "0": field, own: {} },
+            required: ["x"],
+          }),
+        ],
+      },
+      Empty: {
+        allOf: [
+          child(dictionary(false)),
+          child({ type: "object", properties: { x: field } }),
+        ],
+      },
+      Zero: {
+        allOf: [
+          child({ ...dictionary(numeric), maxProperties: 0 }),
+          child({ type: "object", properties: { x: {} } }),
+        ],
+      },
+      Loose: { allOf: [dictionary(true), child(field)] },
+      Conflict: {
+        allOf: [dictionary(numeric), child({ type: "string" })],
+      },
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Row = api.Row["child"];
+      const full: Row["x"] = {a:1,b:2};
+      const nested: api.Nested["child"] = {a:1,b:2,next:{a:3}};
+      const /*TS2322*/incomplete/*end*/: api.Nested["child"] = {b:2};
+      const ok: Row = {x:full, own:{b:3}};
+      const optional: Row[0] = full;
+      const omitted: Row[0] = undefined;
+      const /*TS2322*/missingIndex/*end*/: Row["x"] = {b:1};
+      const /*TS2322*/missingOptional/*end*/: Row[0] = {b:1};
+      const /*TS2322*/missingNamed/*end*/: Row[0] = {a:1};
+      const unmodified: api.Dictionary = {own:{b:1}, other:{a:1}};
+      const loose: api.Loose["child"] = {b:1};
+      type Conflict = Assert<Equal<api.Conflict["child"], never>>;
+      type Absent = Assert<Equal<api.Empty["child"]["x"], undefined>>;
+      type Zero = Assert<Equal<api.Zero["child"]["x"], undefined>>;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("applies dictionary values to literal pattern keys on indexed reads", async () => {
+    const integer = { type: "integer" };
+    const counts = dictionary(integer);
+    const key = patternChild({ type: ["integer", "string"] });
+
+    const schemas = {
+      Labels: patternChild(requiredRow({ label: { type: "string" } })),
+      Records: dictionary(requiredRow({ id: integer })),
+      Combined: { allOf: [ref("Records"), ref("Labels")] },
+      Quantity: { allOf: [counts, key] },
+      Closed: { allOf: [counts, { ...key, additionalProperties: false }] },
+      RequiredKey: { allOf: [counts, { ...key, required: ["child"] }] },
+      Loose: { allOf: [dictionary(true), key] },
+      Forbidden: { allOf: [dictionary(false), key] },
+      Prefix: {
+        allOf: [{ type: "object", patternProperties: { "^ch": integer } }, key],
+      },
+      Overlap: {
+        allOf: [
+          { ...counts, patternProperties: { "^ch": { const: "ok" } } },
+          key,
+        ],
+      },
+      Values: {
+        allOf: [
+          { anyOf: [dictionary({ const: 1 }), dictionary({ const: 2 })] },
+          key,
+        ],
+      },
+      Fields: {
+        allOf: [counts, { anyOf: [key, patternChild({ const: "other" })] }],
+      },
+    };
+
+    const source = schemaDocument("3.1.2", schemas);
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "zod"),
+      `
+      const parsed = api.CombinedSchema.parse({child:{id:1,label:"ok"}});
+      const id: number = parsed.child!.id;
+      const label: string = parsed.child!.label;
+      const full: api.Combined["child"] = {id:1,label:"ok"};
+      const /*TS2322*/incomplete/*end*/: api.Combined["child"] = {label:"ok"};
+      const open: api.Quantity = {child:1, other:2};
+      const closed: api.Closed = {};
+      const /*TS2322*/badOpen/*end*/: api.Quantity["child"] = "x";
+      const /*TS2322*/badClosed/*end*/: api.Closed["child"] = "x";
+      type RequiredKey = Assert<Equal<api.RequiredKey["child"], number>>;
+      type Loose = Assert<Equal<api.Loose["child"], string | number | undefined>>;
+      type Absent = Assert<Equal<api.Forbidden["child"], undefined>>;
+      type Prefix = Assert<Equal<api.Prefix["child"], number | undefined>>;
+      type Overlap = Assert<Equal<api.Overlap["child"], "ok" | undefined>>;
+      type Values = Assert<Equal<api.Values["child"], 1 | 2 | undefined>>;
+      type Fields = Assert<Equal<api.Fields["child"], number | undefined>>;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+    const accepts = await validators("3.1.2", schemas);
+    expect(accepts("Combined", { child: { id: 1, label: "ok" } })).toBeTruthy();
+    expect(accepts("Combined", { child: { label: "ok" } })).toBeFalsy();
+    expect(accepts("Quantity", { child: "x" })).toBeFalsy();
+    expect(accepts("Overlap", { child: "ok", other: 1 })).toBeTruthy();
+  });
+
+  it.each(["standalone", "default", "zod"] as const)(
+    "preserves nested dictionary choices under a literal pattern in %s",
+    async (mode) => {
+      const allOf = colours
+        .slice(1, 18)
+        .map((value, i) => (i < 8 ? dictionary(value) : patternChild(value)));
+
+      const source = schemaDocument("3.1.2", {
+        Row: { allOf },
+        Mandatory: { allOf, required: ["child"] },
+        Typed: {
+          allOf: [
+            ...allOf,
+            {
+              ...dictionary({ type: "object" }),
+              properties: { other: { type: "object" } },
+            },
+          ],
+        },
+      });
+
+      const directory = await writeClient(await generateForMode(source, mode));
+
+      const diagnostics = await checkSource(
+        join(directory, "consumer.ts"),
+        `
+        import type * as api from "./index.ts";
+        type Item = NonNullable<api.Row["child"]>;
+        declare const item: Item;
+        const first: "red" | "blue" = item.x1;
+        const last: "red" | "blue" = item.x17;
+        const /*TS2322*/wrong/*end*/: Item["x8"] = "green";
+        const valid: api.Row = {child:item};
+        const empty: api.Row = {};
+        const typed: api.Typed = {child:item, other:item};
+        const /*TS2322*/badField/*end*/: api.Typed["other"] = {};
+        const /*TS2322*/wrongIndex/*end*/: api.Typed[string] = {};
+        declare const value: api.Mandatory["child"];
+        const required: api.Mandatory = {child:value};
+        `,
+        {
+          noEmit: true,
+          strict: true,
+          rewriteRelativeImportExtensions: true,
+          exactOptionalPropertyTypes: mode !== "standalone",
+        }
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
+  it("keeps dictionary constraints in their own alternatives", async () => {
+    const field = requiredRow({ key: {} });
+
+    const choice = {
+      anyOf: [dictionary({ const: 1 }), dictionary({ const: 2 })],
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Values: {
+        allOf: [
+          child(choice),
+          child({ ...field, additionalProperties: { type: "string" } }),
+        ],
+      },
+      Both: {
+        allOf: [
+          child(choice),
+          child({
+            anyOf: [
+              requiredRow({ key: { type: "integer" } }),
+              requiredRow({ key: { type: "boolean" } }),
+            ],
+          }),
+        ],
+      },
+      Fields: {
+        allOf: [
+          child(dictionary({ type: "integer" })),
+          child({ anyOf: [field, requiredRow({ key: { const: 2 } })] }),
+        ],
+      },
+      Either: {
+        allOf: [
+          child({
+            anyOf: [
+              dictionary({ const: 1 }),
+              requiredRow({ key: { const: "free" } }),
+            ],
+          }),
+          child(field),
+        ],
+      },
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const valid: api.Values = { child: { key: 1 } };
+      const free: api.Either = { child: { key: "free" } };
+      type Keys = Assert<Equal<api.Values["child"]["key"], 1 | 2>>;
+      type Field = Assert<Equal<api.Fields["child"]["key"], number>>;
+      type Both = Assert<Equal<api.Both["child"]["key"], 1 | 2>>;
+      const /*TS2322*/invalid/*end*/: api.Either["child"]["key"] = 2;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
 
   it.each(layers)("bounds products inside $name", async ({ wrap }) => {
     const allOf = choices.map((value, i) => child(wrap(value, i)));
@@ -872,6 +1160,62 @@ describe("Single-field intersection choices", () => {
     required: ["toString"],
     properties: { toString: {} },
   };
+
+  it("keeps the names of optional keys when one open anyOf arm covers the others", async () => {
+    const common = { id: { type: "string" }, toString: {} };
+
+    const allOf = choices.map((_, i) => ({
+      anyOf: [
+        requiredRow({ ...common, [`a${i}`]: { type: "number" } }),
+        requiredRow(common),
+      ],
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const minimal:api.Row={id:"a",toString:1};
+      const other:api.Row={id:"b",toString:true,a0:false,a16:3};
+      const wrong:api.Row={/*TS2322*/id/*end*/:1,toString:"x"};
+      const /*TS2322*/missing/*end*/:api.Row={id:"a"};
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("retains distinct value constraints on overlapping object alternatives", async () => {
+    const object = requiredRow({
+      id: { type: "number" },
+      extra: { type: "string" },
+    });
+
+    const closed = {
+      ...requiredRow({ id: { type: "number" } }),
+      additionalProperties: false,
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Row: { anyOf: [requiredRow({ id: { type: "string" } }), object] },
+      Closed: { anyOf: [closed, { ...object, additionalProperties: false }] },
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const valid:api.Row={id:1,extra:"x"};
+      const /*TS2322*/missing/*end*/:api.Row={id:1};
+      const bad:api.Closed={id:1,/*TS2322*/extra/*end*/:2};
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
 
   it("shares one required prototype key across object constraints", async () => {
     const schemas: Record<string, Raw> = {};
