@@ -4614,6 +4614,21 @@ function patternRequirements(type: TypeExpr, lookup: Lookup) {
   return [...names];
 }
 
+function patternPrimitives(
+  emit: (expr: TypeExpr) => ts.TypeNode,
+  part?: Untyped
+) {
+  // Optional fields may include undefined. A neighbouring schema may
+  // represent a number as bigint even if this pattern uses number.
+  return [
+    f.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword),
+    emit(literal(null)),
+    emit("boolean"),
+    ...(part?.text === "never" ? [] : [emit("string")]),
+    ...(part?.number === "never" ? [] : [emit("number"), emit("int64")]),
+  ];
+}
+
 function requiredPatternValue(
   names: string[],
   overlap: boolean,
@@ -4629,14 +4644,8 @@ function requiredPatternValue(
     f.createPropertySignature(undefined, key(name), optional(), emit("unknown"))
   );
 
-  // Without exactOptionalPropertyTypes, declared optional fields include undefined.
   return f.createUnionTypeNode([
-    f.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword),
-    emit(literal(null)),
-    emit("boolean"),
-    emit("string"),
-    emit("number"),
-    emit("int64"),
+    ...patternPrimitives(emit),
     f.createTypeReferenceNode("ReadonlyArray", [emit("unknown")]),
     objectTypeNode(fields),
     objectTypeNode([...fields, ...methods, indexSignature(emit("unknown"))]),
@@ -4667,6 +4676,33 @@ function directScalarPattern(expr: ObjectExpr, context: Projection) {
   }
 
   return context.patternBranches().get(expr.patterns) === "direct";
+}
+
+// A primitive exclusion still admits arrays and inherited methods. Keep
+// the object arm open instead of following the recursive reference.
+function primitivePattern(
+  type: TypeExpr,
+  lookup: Lookup,
+  emit: (expr: TypeExpr) => ts.TypeNode
+): ts.TypeNode | undefined {
+  if (isString(type) || type.kind !== "ref") {
+    return undefined;
+  }
+
+  for (const part of intersectionMembers([type], lookup).map(typeProjection)) {
+    if (
+      !isString(part) &&
+      part.kind === "untyped" &&
+      (part.text === "never" || part.number === "never")
+    ) {
+      return f.createUnionTypeNode([
+        ...patternPrimitives(emit, part),
+        objectTypeNode([]),
+      ]);
+    }
+  }
+
+  return undefined;
 }
 
 function inlinePatternIndexes(
@@ -4707,9 +4743,36 @@ function inlinePatternIndexes(
     }
   }
 
-  return [...indexes.values()].map(({ names, keyType }) =>
-    indexSignature(context.patternValue(names, indexes.size > 1, emit), keyType)
+  const signatures = new Map(
+    [...indexes].map(([prefix, { names, keyType }]) => [
+      prefix,
+      indexSignature(
+        context.patternValue(names, indexes.size > 1, emit),
+        keyType
+      ),
+    ])
   );
+
+  for (const { source, type } of expr.patterns) {
+    const match = isString(source) ? patternKey(source) : undefined;
+
+    if (
+      !match ||
+      !match.name ||
+      match.prefix === match.suffix ||
+      signatures.has(match.prefix)
+    ) {
+      continue;
+    }
+
+    const value = primitivePattern(type, context.lookup, emit);
+
+    if (value) {
+      signatures.set(match.prefix, indexSignature(value, patternIndex(match)));
+    }
+  }
+
+  return [...signatures.values()];
 }
 
 // A typed string index also checks extra values on named variables.
