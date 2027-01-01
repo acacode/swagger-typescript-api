@@ -575,7 +575,7 @@ describe("Signed int64 wire values (#687)", () => {
       // int64 parameters require bigint
       save({ path: { /*TS2322*/id/*end*/: 1 }, body: { ids: [] } });
       // int64 arrays require bigint
-      save({ path: { id: 1n }, body: { ids: [/*TS2322*/2/*end*/] } });
+      save({ path: { id: 1n }, body: { /*TS2322*/ids/*end*/: [2] } });
     `
     );
 

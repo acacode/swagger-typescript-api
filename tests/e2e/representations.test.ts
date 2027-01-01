@@ -609,6 +609,142 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("checks named interfaces against the fields of closed JSON bodies", async () => {
+    const shared = {
+      type: "object",
+      allOf: [
+        { type: "object", properties: { constructor: text } },
+        ref("RecordItem"),
+      ],
+      unevaluatedProperties: false,
+    };
+
+    const own = {
+      ...closedObject({ toString: true, a: text }),
+      oneOf: [{ required: ["toString"] }, { required: ["other"] }],
+    };
+
+    const labelled = {
+      allOf: [
+        { ...closedObject({ name: text }), required: ["name"] },
+        { type: "object", additionalProperties: true },
+      ],
+    };
+
+    const dictionary = {
+      allOf: [
+        { ...closedObject({ name: text, age: number }), required: ["name"] },
+        { type: "object", additionalProperties: text },
+      ],
+    };
+
+    const sent = await exercise(
+      document({
+        "/shared": send("shared", { [json]: { schema: shared } }),
+        "/empty": send("empty", { [json]: { schema: closedObject({}) } }),
+        "/own": send("own", { [json]: { schema: own } }),
+        "/dict": send("dict", { [json]: { schema: dictionary } }),
+        "/branch": send("branch", {
+          [json]: { schema: { anyOf: [labelled, dictionary] } },
+        }),
+      }),
+      `
+      interface Empty {}
+      interface Factory {
+        new(): object;
+        [Symbol.hasInstance](value: unknown): boolean;
+      }
+      interface RecordBody { name: string }
+      interface Own { toString: number }
+      interface Wrong extends RecordBody { age: number }
+      type EmptyIndex = Assert<Equal<api.EmptyInput["body"][string], never>>;
+      type SharedIndex = Assert<Equal<api.SharedInput["body"][string], unknown>>;
+      const empty: Empty = {};
+      const body: RecordBody = {name:"book"};
+      const own: Own = {toString: 42};
+      const stored = {body: own};
+      declare const maybe: RecordBody & {age?: number};
+      declare const branded: {body: RecordBody} | {body: RecordBody & symbol};
+      declare const missing: {body: Own} | {body: {a: string}};
+      if(false) {
+        const factory: Factory = class {};
+        const extra: Wrong = { ...body, age: 1 };
+        const absent = {a:"x"};
+        items.shared({/*TS2322*/body/*end*/:extra});
+        items.shared({/*TS2322*/body/*end*/:empty});
+        items.shared({/*TS2322*/body/*end*/:maybe});
+        items.shared(/*TS2345*/branded/*end*/);
+        items.own(/*TS2345*/missing/*end*/);
+        items.dict({/*TS2322*/body/*end*/:extra});
+        items.branch({/*TS2322*/body/*end*/:extra});
+        items.branch({body});
+        items.empty({/*TS2322*/body/*end*/:body});
+        items.empty({/*TS2322*/body/*end*/:[]});
+        items.empty({/*TS2322*/body/*end*/:new Blob()});
+        items.empty({/*TS2322*/body/*end*/:()=>1});
+        items.empty({/*TS2322*/body/*end*/:factory});
+        items.own({/*TS2322*/body/*end*/:absent});
+      }
+      await items.shared({body});
+      await items.empty({body:empty});
+      await items.own(stored);
+      await items.dict({body});
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe('{"name":"book"}');
+    await expect(sent[1]?.text()).resolves.toBe("{}");
+    await expect(sent[2]?.text()).resolves.toBe('{"toString":42}');
+    await expect(sent[3]?.text()).resolves.toBe('{"name":"book"}');
+  });
+
+  it("keeps overlapping closed choices strict for named request bodies", async () => {
+    const named = { required: ["name"] };
+
+    const choice = (guard: Raw) => ({
+      [json]: {
+        schema: {
+          ...closedObject({ name: text, id: number }),
+          oneOf: [named, { required: ["id"], ...guard }],
+        },
+      },
+    });
+
+    const sent = await exercise(
+      document({
+        "/minimum": send("minimum", choice({ minProperties: 2 })),
+        "/maximum": send("maximum", choice({ maxProperties: 1 })),
+        "/guard": send("guard", choice({ not: { required: ["other"] } })),
+        "/repeat": send("repeat", choice({ ...named, minProperties: 1 })),
+      }),
+      `
+      interface Name { name: string }
+      interface Pair extends Name { id: number }
+      interface Fraction extends Name { id: 1.5 }
+      interface Identifier { id: number }
+      const pair: Pair = { name: "n", id: 1 };
+      const saved = {body:pair};
+      const id: Identifier = {id: 1};
+      const name: Name = {name:"n"};
+      const fraction: Fraction = {name:"n",id:1.5};
+      if (false) {
+        items.minimum({/*TS2322*/body/*end*/:id});
+        items.minimum(/*TS2345*/saved/*end*/);
+        items.guard({/*TS2322*/body/*end*/:pair});
+        items.maximum({/*TS2322*/body/*end*/:fraction});
+        items.repeat({/*TS2322*/body/*end*/:name});
+      }
+      await items.minimum({body:{name:"n"}});
+      await items.maximum({body:{name:"n",id:1}});
+    `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe('{"name":"n"}');
+    await expect(sent[1]?.text()).resolves.toBe('{"name":"n","id":1}');
+  });
+
   it("checks the declared keys of stored JSON bodies against closed schemas", async () => {
     const closed = {
       schema: {
@@ -835,7 +971,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.tag({/*TS2322*/body/*end*/:extra});
         items.save(sameId);
         items.mixed({body:mixed});
-        items.optional({/*TS2322*/body/*end*/:[1]});
+        items.optional({body:[/*TS2322*/1/*end*/]});
       }
       await items.id({body:iterable});
       const data = {id:1,[Symbol.hasInstance](){return false}};
@@ -919,6 +1055,175 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     );
 
     expect(issues).toStrictEqual([]);
+  });
+
+  it("accepts unrelated saved keys on open objects with optional fields", async () => {
+    const schema = { type: "object", properties: { toString: text } };
+
+    const source = document({
+      "/save": send("save", { [json]: { schema } }),
+      "/range": send("range", { "application/*": { schema } }),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items:api.Client["items"];
+      interface Other { other:number }
+      declare const other:Other;
+      items.save({body:other});
+      items.save({body:{toString:"hi"}});
+      items.range({contentType:"application/json",body:other});
+      items.save({body:{/*TS2322*/toString/*end*/:4}});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps optional JSON fields when another alternative requires the same key", async () => {
+    const optional = { type: "object", properties: { toString: text } };
+
+    const source = document({
+      "/array": send("array", {
+        [json]: { schema: { anyOf: [optional, list] } },
+      }),
+      "/object": send("object", {
+        [json]: {
+          schema: { anyOf: [optional, requiredField("toString", number)] },
+        },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      interface Other { other: number }
+      const other: Other = { other: 1 };
+      function relay<T extends api.ArrayInput>(input:T) { return items.array(input); }
+      function save<T extends api.ObjectInput["body"]>(body:T) { return items.object({body}); }
+      const wrong = ["wrong"];
+      if (false) {
+        items.array({/*TS2322*/body/*end*/:1});
+        items.object({/*TS2322*/body/*end*/:1});
+        items.array({/*TS2322*/body/*end*/:wrong});
+        items.array({/*TS2375*/body/*end*/:{toString:undefined}});
+        items.array({body:{/*TS2322*/toString/*end*/:1}});
+      }
+      await items.array({body:other});
+      await items.object({body:other});
+      await relay({body:[1]});
+      await save({toString:"ok"});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"other":1}',
+      '{"other":1}',
+      "[1]",
+      '{"toString":"ok"}',
+    ]);
+  });
+
+  it("accepts a dictionary with a named field alongside other media types", async () => {
+    const schema = {
+      type: "object",
+      properties: { note: text },
+      additionalProperties: number,
+    };
+
+    const source = document({
+      "/save": send("save", {
+        [json]: { schema },
+        "application/alt+json": { schema: text },
+        "text/plain": { schema: text },
+      }),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"];
+      declare const input: api.SaveInput;
+      items.save(input);
+      items.save({contentType:"application/json",body:{note:"ok", id: 1}});
+      items.save({contentType:"application/json",body:{note:"ok", /*TS2322*/id/*end*/: "no"}});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("omits undefined keys when choosing a JSON request alternative", async () => {
+    const oneOf = [{ required: ["id"] }, { required: ["slug"] }];
+    const dynamic = { schema: ref("Lookup") };
+
+    const closed = {
+      schema: {
+        ...closedObject({
+          id: number,
+          slug: text,
+          child: requiredField("value"),
+        }),
+        oneOf,
+      },
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      info: { title: "Lookup", version: "1" },
+      components: {
+        schemas: {
+          Lookup: { type: "object", additionalProperties: true, oneOf },
+        },
+      },
+      paths: {
+        "/save": send("save", { [json]: dynamic }),
+        "/either": send("either", {
+          [json]: closed,
+          [plain]: { schema: text },
+        }),
+        "/range": send("range", { "application/*": { schema: { oneOf } } }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const contentType = "application/json";
+      const saved = {body:{id:1,slug:undefined}};
+      type StrictModel = Assert<typeof saved.body extends api.Lookup ? false : true>;
+      const extra = {id:1,slug:undefined,other:1};
+      const missing = {body:{id:undefined,slug:undefined}};
+      const callback = {body:{id:()=>1,slug:undefined}};
+      const missingChild = {id:1,slug:undefined,child:{value:undefined}};
+      declare const flag: boolean;
+      if (false) {
+        items.save({/*TS2322*/body/*end*/:{id:1,slug:"s"}});
+        items.save(/*TS2345*/missing/*end*/);
+        items.save(/*TS2345*/callback/*end*/);
+        items.save(/*TS2345*/flag ? missing : {body:{id:1}}/*end*/);
+        items.range({contentType,/*TS2322*/body/*end*/:{id:undefined,slug:Symbol()}});
+        items.either({contentType,/*TS2322*/body/*end*/:extra});
+        items.either({contentType,/*TS2322*/body/*end*/:missingChild});
+      }
+      await items.save(saved);
+      await items.either({contentType,body:{id:undefined,slug:"s",child:{value:0}}});
+      await items.range({contentType,body:saved.body});
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"id":1}',
+      '{"slug":"s","child":{"value":0}}',
+      '{"id":1}',
+    ]);
   });
 
   it("checks the serialized value of methods that shadow optional JSON fields", async () => {
@@ -1050,6 +1355,171 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       '{"kind":"optional"}',
       '{"kind":"required","toString":5}',
       '{"kind":"optional"}',
+    ]);
+  });
+
+  it("checks optional wildcard requests with a closed object or an array", async () => {
+    const request = send(
+      "save",
+      {
+        "application/*": {
+          schema: {
+            type: ["object", "array", "string", "null"],
+            allOf: [
+              { properties: { toString: text }, additionalProperties: false },
+              { items: number },
+            ],
+          },
+        },
+      },
+      false
+    );
+
+    const source = document({
+      "/save": {
+        post: {
+          ...request.post,
+          parameters: [{ in: "query", name: "filter", schema: true }],
+        },
+      },
+    });
+
+    const result = await generateForMode(source, mode);
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      const contentType = "application/json";
+      items.save();
+      items.save({ contentType, body: { toString: "label" } });
+      items.save({ contentType, body: [1, 2] });
+      items.save(/*TS2345*/{ contentType, body: true }/*end*/);
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("forwards a closed body with a declared prototype field", async () => {
+    const schema = {
+      ...closedObject({ toString: true }),
+      type: ["object", "array", "string"],
+      required: ["toString"],
+      allOf: [{ items: number }],
+    };
+
+    const sent = await exercise(
+      document({ "/save": send("save", { [json]: { schema } }) }),
+      `
+      interface Own { toString: unknown }
+      function save<T extends api.SaveInput["body"]>(body:T) {
+        return items.save({body});
+      }
+      function own<T extends Own>(body:T) {
+        return items.save({body});
+      }
+      function omitted<T extends Own | {toString:undefined}>(body:T) {
+        return items.save({/*TS2322*/body/*end*/});
+      }
+      function extra<T extends Own & {other:number}>(body:T) {
+        return items.save({/*TS2322*/body/*end*/});
+      }
+      function projected<T extends {toString:number} & {toString:{toJSON():undefined}}>(body:T) {
+        return items.save({/*TS2322*/body/*end*/});
+      }
+      const meta: { [Symbol.hasInstance]?:never; tag:string } = {tag:"ok"};
+      const callback = {toString:Object.assign(()=>1,meta)};
+      const choose = (value:Own | typeof callback) => value;
+      const field = (toString:string | typeof callback.toString) => ({toString});
+      declare const mixed: Own | {toString:symbol};
+      if (false) {
+        items.save({/*TS2322*/body/*end*/:mixed});
+        items.save({/*TS2322*/body/*end*/:choose(callback)});
+        items.save({/*TS2322*/body/*end*/:callback});
+        items.save({/*TS2322*/body/*end*/:field(callback.toString)});
+        const projected = Object.assign(()=>1,meta,{toJSON:()=>"ok"});
+        items.save({body:{toString:projected}});
+      }
+      await save({toString:"label"});
+      await own({toString:42});
+      await save([1]);
+      await save("plain");
+      `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"toString":"label"}',
+      '{"toString":42}',
+      "[1]",
+      '"plain"',
+    ]);
+  });
+
+  it("forwards a closed request with a required scalar prototype field", async () => {
+    const sent = await exercise(
+      document({
+        "/save": send("save", {
+          [json]: {
+            schema: {
+              ...closedObject({ toString: true, constructor: text }),
+              required: ["toString"],
+            },
+          },
+        }),
+        "/either": send("either", {
+          [json]: {
+            schema: {
+              anyOf: [
+                {
+                  ...closedObject({ constructor: true }),
+                  required: ["constructor"],
+                },
+                { ...closedObject({ tag: number }), required: ["tag"] },
+              ],
+            },
+          },
+        }),
+      }),
+      `
+      type Input<T> = {body:{toString:T}};
+      function save<T extends Input<string | null>>(input:T) {
+        return items.save(input);
+      }
+      function either<T extends {body:{tag:number}}>(input:T) {
+        return items.either(input);
+      }
+      function omitted<T extends Input<string | undefined>>(input:T) {
+        return items.save(/*TS2345*/input/*end*/);
+      }
+      function hidden<T extends Input<string> | {body:{other:number}}>(input:T) {
+        return items.save(/*TS2345*/input/*end*/);
+      }
+      function extra<T extends {body:{toString:string,other:number}}>(input:T) {
+        return items.save(/*TS2345*/input/*end*/);
+      }
+      function invalid<T extends Input<number> & Input<()=>number>>(input:T) {
+        return items.save(/*TS2345*/input/*end*/);
+      }
+      const wrong = Object.assign(()=>"label",{toJSON(){return 2}});
+      const mismatch = {toString:"ok",constructor:wrong};
+      if(false) items.save({/*TS2322*/body/*end*/:mismatch});
+      await save({body:{toString:"marker"}});
+      await save({body:{toString:null}});
+      await either({body:{tag:1}});
+      `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"toString":"marker"}',
+      '{"toString":null}',
+      '{"tag":1}',
     ]);
   });
 
@@ -2890,6 +3360,92 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     );
 
     expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps the array element check when spreading a generic JSON alternative", async () => {
+    const sent = await exercise(
+      document({
+        "/save": send("save", {
+          "application/*": objectOrList({ value: true }),
+        }),
+      }),
+      `
+      const contentType = "application/json";
+      const fields = {toString:undefined};
+      const numbers = Object.assign([1], fields);
+      const words = Object.assign(["x"], fields);
+      function save<T extends {body:number[]} | {body:typeof numbers}>(input:T) {
+        return items.save({contentType, ...input});
+      }
+      function invalid<T extends {body:number[]} | {body:typeof words}>(input:T) {
+        items.save(/*TS2345*/{contentType, ...input}/*end*/);
+      }
+      type Json<T> = {contentType:typeof contentType, body:T};
+      declare const stored: Json<number[]> | Json<typeof words>;
+      if (false) {
+        /*TS2345*/items.save(stored)/*end*/;
+      }
+      await save({body:numbers});
+      `,
+      mode
+    );
+
+    await expect(sent[0]?.text()).resolves.toBe("[1]");
+  });
+
+  it("forwards open objects across JSON, form and wildcard media", async () => {
+    const fields = {
+      schema: { type: "object", properties: { name: text } },
+    };
+
+    const sent = await exercise(
+      document({
+        "/edit": send("edit", { [json]: fields, [form]: fields }),
+        "/patch": send("patch", { "*/*": fields }, false),
+        "/raw": send("raw", { [json]: {}, [plain]: { schema: text } }),
+      }),
+      `
+      type Patch = api.PatchInput<"application/json">;
+      const contentType = "application/json";
+      function edit<T extends api.EditInput>(input:T) {
+        return items.edit(input);
+      }
+      function patch<T extends Patch>(input:T) {
+        return items.patch(input);
+      }
+      function update<T extends Extract<Patch, {contentType:string}>["body"]>(body:T) {
+        return items.patch({contentType, body});
+      }
+      function invalid<T extends {contentType:"application/json", body:Blob}>(input:T) {
+        return items.edit(/*TS2345*/input/*end*/);
+      }
+      type Json<Body> = {contentType:"application/json", body:Body};
+      declare const callback: Json<() => number>;
+      declare const encoded: Json<URLSearchParams>;
+      declare const branded: Json<symbol & {name:string}>;
+      if (false) {
+        items.edit(/*TS2345*/callback/*end*/);
+        items.patch(/*TS2345*/encoded/*end*/);
+        items.raw(/*TS2345*/branded/*end*/);
+      }
+      const stored: api.EditInput = {contentType, body:{name:"Joe"}};
+      const handler: (input:api.EditInput) => Promise<api.EditResult> = items.edit;
+      await edit(stored);
+      await handler({contentType:"application/x-www-form-urlencoded", body:{name:"Sue"}});
+      await patch({contentType, body:{name:"Tom"}});
+      await update({});
+      `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"name":"Joe"}',
+      "name=Sue",
+      '{"name":"Tom"}',
+      "{}",
+    ]);
   });
 
   it("rejects transport objects that structurally match a declared body", async () => {

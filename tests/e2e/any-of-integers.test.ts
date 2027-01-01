@@ -1913,6 +1913,108 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     }
   });
 
+  it("selects int64 only when the trigger survives JSON encoding", async () => {
+    const base = {
+      type: "object",
+      properties: { id: integer, flag: { type: "boolean" } },
+    };
+
+    const rule = idField(exact);
+    const when = { if: { required: ["flag"] } };
+    const dependent = { ...base, dependentSchemas: { flag: rule } };
+
+    const { save } = await client(
+      {
+        ...base,
+        properties: { ...base.properties, child: dependent },
+        ...when,
+        ...branch("then", rule),
+      },
+      `
+      function check(rows: api.Client["rows"]) {
+        const wide = { id: 9007199254740993n, flag: undefined };
+        const plain = { id: 2, flag: undefined };
+        const active = { ...wide, flag: false };
+        const selected: api.Row = active;
+        const /*TS2375*/inactive/*end*/: api.SaveInput["body"] = wide;
+        rows.save({ body: active });
+        rows.save({ body: plain });
+        rows.save({ body: { child: {} } });
+        rows.save({ /*TS2322*/body/*end*/: wide });
+        const /*TS2375*/dependent/*end*/: api.Dependent = wide;
+        const /*TS2375*/negative/*end*/: api.Negative = plain;
+        const /*TS2375*/nested/*end*/: api.Nested = { ...active, other: undefined };
+        const omitted = { flag: undefined };
+        const /*TS2375*/hidden/*end*/: api.HiddenInput = omitted;
+        const open: api.Open = { ...wide, flag: { other: { key: 1 } } };
+        const inert: api.Open = { ...wide, flag: { toJSON: "metadata" } };
+        const nullable: api.Open = { ...wide, flag: null };
+        const dropped = { ...wide, flag: { toJSON: () => undefined } };
+        const /*TS2322*/missing/*end*/: api.Open = dropped;
+        const callable = { ...wide, flag: () => 1 };
+        const /*TS2322*/ignored/*end*/: api.Open = callable;
+      }
+    `,
+      {
+        Dependent: dependent,
+        Negative: { ...base, ...when, else: rule },
+        Nested: {
+          ...base,
+          properties: { ...base.properties, other: { type: "boolean" } },
+          dependentSchemas: { flag: { dependentSchemas: { other: rule } } },
+        },
+        Hidden: {
+          ...base,
+          ...when,
+          required: ["id"],
+          ...branch("then", idField({ readOnly: true })),
+        },
+        Open: {
+          type: "object",
+          ...idField(integer),
+          ...when,
+          ...branch("then", rule),
+        },
+      }
+    );
+
+    for (const body of [
+      { id: 2 },
+      { id: 9_007_199_254_740_993n, flag: false },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("omits undefined flags in a nested integer dependency", async () => {
+    const flag = { type: "boolean" };
+
+    const { save } = await client(
+      {
+        type: "object",
+        properties: { id: integer, flag, other: flag },
+        dependentSchemas: {
+          flag: { dependentSchemas: { other: idField(exact) } },
+        },
+      },
+      `
+      function check(rows: api.Client["rows"]) {
+        const outer = { flag: undefined, other: false };
+        const inner = { flag: false, other: undefined };
+        rows.save({ body: { id: 2, ...outer } });
+        rows.save({ body: { id: 2, ...inner } });
+        rows.save({ /*TS2322*/body/*end*/: { id: 2n, ...outer } });
+        rows.save({ /*TS2322*/body/*end*/: { id: 2n, ...inner } });
+      }
+    `
+    );
+
+    const body = { id: 2, other: false };
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
   it("requires a visible source for a conditional bigint", async () => {
     const base = { type: "object", ...idField(integer) };
     const flag = { type: "boolean" };

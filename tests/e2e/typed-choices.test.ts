@@ -1,0 +1,455 @@
+import { describe, expect, it } from "vitest";
+
+import { consumerDiagnostics } from "../consumer.ts";
+import { doc, fetchModes, generateForMode, pets } from "../support.ts";
+
+const name = { type: "string" };
+const count = { type: "integer" };
+const counted = { required: ["count"], properties: { count } };
+const alternatives = [{ required: ["name"], properties: { name } }, counted];
+
+const open = {
+  type: "object",
+  properties: { name, label: name },
+  additionalProperties: true,
+};
+
+const declared = {
+  type: "object",
+  properties: {
+    name,
+    count,
+    total: { type: ["integer", "null"] },
+    tags: { type: "array", items: name },
+  },
+  oneOf: [{ required: ["name"] }, { required: ["count"] }],
+};
+
+function save(operationId: string, model: string, required = true) {
+  return {
+    post: {
+      operationId,
+      tags: ["items"],
+      requestBody: {
+        required,
+        content: {
+          "application/json": {
+            schema: { $ref: `#/components/schemas/${model}` },
+          },
+        },
+      },
+      responses: { 204: { description: "Saved" } },
+    },
+  };
+}
+
+const source = doc({
+  openapi: "3.1.2",
+  info: { title: "Typed alternatives", version: "1" },
+  paths: {
+    "/single": save("single", "Single"),
+    "/both": save("both", "Both"),
+    "/tagged": save("tagged", "Tagged"),
+    "/extra": save("extra", "Extra"),
+    "/counts": save("counts", "Counts"),
+    "/pair": save("pair", "Pair"),
+    "/declared": save("declared", "Declared"),
+    "/closed": save("closed", "Closed"),
+    "/implicit": save("implicit", "Implicit"),
+  },
+  components: {
+    schemas: {
+      Single: { ...open, oneOf: alternatives },
+      Declared: { ...declared, additionalProperties: true },
+      Closed: { ...declared, additionalProperties: false },
+      Implicit: declared,
+      Both: { ...open, anyOf: alternatives },
+      Counts: { type: "object", additionalProperties: count },
+      Pair: {
+        ...open,
+        anyOf: [
+          { required: ["name"] },
+          { required: ["count", "total"], properties: { count, total: count } },
+        ],
+      },
+      Tag: { enum: ["one", "two"] },
+      Tagged: {
+        ...open,
+        properties: { label: { $ref: "#/components/schemas/Tag" } },
+        oneOf: alternatives,
+      },
+      Extra: {
+        ...open,
+        oneOf: [{ required: ["extra"] }, counted],
+      },
+    },
+  },
+});
+
+describe.each(fetchModes)("Open object alternatives (%s)", (mode) => {
+  it("checks each integer when another key is omitted", async () => {
+    const properties = { first: count, second: count, label: name };
+
+    const oneOf = Object.keys(properties).map((field) => ({
+      required: [field],
+    }));
+
+    const numbers = {
+      type: "object",
+      properties,
+      additionalProperties: false,
+      oneOf,
+    };
+
+    const choices = doc({
+      openapi: "3.1.2",
+      info: { title: "Omitted fields", version: "1" },
+      paths: { "/pick": save("pick", "Numbers") },
+      components: { schemas: { Numbers: numbers } },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+      declare const items: api.Client["items"];
+      const bad = { first: 0.5, second: undefined } as const;
+      items.pick({body: { first: 1, second: undefined }});
+      items.pick({/*TS2322*/body/*end*/: bad});
+      items.pick({/*TS2322*/body/*end*/: {first:undefined,second:1.5}});
+      items.pick({/*TS2322*/body/*end*/: {first:1,second:1.5}});
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("requires a defined member when selecting a non-scalar field", async () => {
+    const properties = {
+      count,
+      name,
+      flags: { type: "array", items: name },
+      id: { $ref: "#/components/schemas/Tag" },
+      active: { type: "boolean" },
+      note: { type: ["string", "null"] },
+      code: { enum: ["yes", "no"] },
+      point: { type: "object", required: ["x"], properties: { x: count } },
+    };
+
+    const required = Object.keys(properties).map((field) => ({
+      required: [field],
+    }));
+
+    const common = { type: "object", properties, additionalProperties: false };
+
+    const choices = doc({
+      openapi: "3.1.2",
+      info: { title: "Structured choices", version: "1" },
+      paths: {
+        "/pick": save("pick", "Pick"),
+        "/accept": save("accept", "Accept"),
+      },
+      components: {
+        schemas: {
+          Tag: { enum: ["first", "last"] },
+          Pick: { ...common, oneOf: required },
+          Accept: { ...common, anyOf: required },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+      declare const items: api.Client["items"];
+      declare const id:api.Tag;
+      const iterable = { id, *[Symbol.iterator](){ yield 1; } };
+      const array = Object.assign([], { id });
+      items.pick({body:iterable});
+      items.pick({/*TS2322*/body/*end*/:array});
+      items.pick({body:{id,flags:undefined}});
+      items.pick({body:{note:null}});
+      items.accept({body:{point:{x:1},flags:["go"]}});
+      items.pick({/*TS2322*/body/*end*/:{id:undefined}});
+      items.pick({/*TS2322*/body/*end*/:{code:undefined}});
+      items.pick({/*TS2322*/body/*end*/:{point:undefined}});
+      items.pick({/*TS2322*/body/*end*/:{flags:undefined}});
+      items.pick({/*TS2322*/body/*end*/:{note:undefined}});
+      items.accept({/*TS2322*/body/*end*/:{flags:undefined, point:undefined}});
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks the parent's integer fields independently of the selected branch", async () => {
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"];
+      interface Count { count: 1.5; tags: string[] }
+      declare const count: Count, saved: { body: Count };
+      declare const branded: number & { readonly unit: unique symbol };
+      enum Quantity { One = 1, Half = 0.5 }
+      items.declared({ /*TS2322*/body/*end*/: count });
+      items.closed(/*TS2345*/saved/*end*/);
+      items.declared({ /*TS2322*/body/*end*/: { name: "x", total: 1e-7 } });
+      items.closed({ /*TS2322*/body/*end*/: { count: 1.5 } });
+      items.implicit({ /*TS2322*/body/*end*/: { count: 1.5 } });
+      items.implicit({ /*TS2322*/body/*end*/: { count: Quantity.Half } });
+      items.implicit({ body: { count: Quantity.One } });
+      items.declared({ body: { count: branded, total: null, price: 1.5 } });
+      items.closed({ body: { name: "x", total: 1.234e21 } });
+      function value<T extends number>(count: T) { return items.declared({ body: { count } }); }
+      function relay<T extends api.DeclaredInput>(request: T) { return items.declared(request); }
+      function forward<T extends api.Declared>(body: T) { return items.declared({ body }); }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks competing property values on inline and stored requests", async () => {
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"];
+      interface Named { name: string; count: string }
+      interface Count { count: 1 }
+      interface Overlap extends Count { name: string }
+      declare const named: Named, saved: { body: Count }, overlap: { body: Overlap };
+      declare const dynamic: number, extra: unknown;
+      declare const branded: number & { readonly unit: unique symbol };
+      declare const either: { body: Named } | { body: Overlap };
+      enum Amount { Full = 1, Half = 0.5 }
+      items.single({ body: named });
+      items.single(saved);
+      items.single({ body: { name: "x", count: "one" } });
+      items.single({ body: { name: "x", count: 1.5 } });
+      items.single({ body: { name: "x", count: dynamic } });
+      items.single({ body: { name: "x", count: extra } });
+      items.single({ body: { count: branded } });
+      items.counts({ body: { total: 1.234e21, estimate: branded } });
+      items.counts({ /*TS2322*/body/*end*/: { total: Amount.Half } });
+      items.single({ body: { name: "x", count: Amount.Half } });
+      items.extra({ body: { extra, count: 1 } });
+      items.extra({ body: { extra: undefined, count: 1 } });
+      items.extra({ /*TS2322*/body/*end*/: { extra: null, count: 1 } });
+      items.extra({ /*TS2322*/body/*end*/: { extra: undefined, count: 1.5 } });
+      items.extra({ /*TS2322*/body/*end*/: { extra: () => 1, count: 1.5 } });
+      items.extra({ /*TS2322*/body/*end*/: { extra: { toJSON: () => undefined }, count: 1.5 } });
+      items.both(overlap);
+      items.both({ body: { name: "x", count: 1 } });
+      items.single(/*TS2345*/overlap/*end*/);
+      items.single(/*TS2345*/either/*end*/);
+      items.single({ /*TS2322*/body/*end*/: { name: "x", count: Amount.Full } });
+      items.single({ /*TS2322*/body/*end*/: { count: Amount.Half } });
+      items.single({ /*TS2322*/body/*end*/: { name: "x", count: 1 } });
+      items.single({ /*TS2322*/body/*end*/: { count: 1.5 } });
+      items.both({ /*TS2322*/body/*end*/: { count: 1.5 } });
+      items.pair({ body: { count: dynamic, total: 1 } });
+      items.pair({ body: { name: "one", count: dynamic, total: 1.5 } });
+      items.pair({ /*TS2322*/body/*end*/: { count: dynamic, total: 1.5 } });
+      function pair<T extends number>(total: T) { return items.pair({ body: { count: 1, total } }); }
+      items.single({ body: { count: 1, /*TS2322*/label/*end*/: 1 } });
+      function namedBody<T extends { name: string }>(body: T) { return items.single({ body }); }
+      function count<T extends number>(count: T) { return items.single({ body: { count } }); }
+      function both<T extends number>(count: T) { return items.single({ body: { name: "x", count } }); }
+      function forward<T extends api.Single>(body: T) { return items.single({ body }); }
+      function relay<T extends api.SingleInput>(request: T) { return items.single(request); }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+});
+
+describe("Properties shared with typed alternatives", () => {
+  it("preserves a named enum declared by the parent object", async () => {
+    const result = await pets({ source, enumStyle: "enum" });
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+    declare const items: api.Client["items"];
+    interface Named { name: string; label: api.Tag }
+    interface Raw { name: string; label: "one" }
+    declare const good: Named, raw: Raw;
+    items.tagged({ body: good });
+    items.tagged({ /*TS2322*/body/*end*/: raw });
+    items.tagged({ body: { name: "val", /*TS2322*/label/*end*/: "one" } });
+  `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+});
+
+const child = {
+  type: "object",
+  properties: { value: true },
+  required: ["value"],
+};
+
+function nestedOperation(model: string, kind: string) {
+  const schema = { $ref: `#/components/schemas/${model}` };
+  const type = kind === "Range" ? "application/*" : "application/json";
+
+  return {
+    post: {
+      operationId: model + kind,
+      tags: ["items"],
+      requestBody: {
+        required: true,
+        content: {
+          [type]: { schema },
+          ...(kind === "Mixed" && { "text/plain": { schema: name } }),
+        },
+      },
+      responses: { 204: { description: "Saved" } },
+    },
+  };
+}
+
+const nestedSource = doc({
+  openapi: "3.1.2",
+  info: { title: "Nested", version: "1" },
+  paths: Object.fromEntries(
+    ["Choice", "Dictionary"].flatMap((model) =>
+      ["Json", "Mixed", "Range"].map((kind) => [
+        `/${model}${kind}`,
+        nestedOperation(model, kind),
+      ])
+    )
+  ),
+  components: {
+    schemas: {
+      Choice: { ...open, properties: { name, child }, oneOf: alternatives },
+      Dictionary: {
+        type: "object",
+        properties: { name, child, total: count },
+        additionalProperties: count,
+      },
+    },
+  },
+});
+
+describe.each(fetchModes)("Nested JSON properties (%s)", (mode) => {
+  it("checks the root and child together for single, mixed and wildcard bodies", async () => {
+    const issues = await consumerDiagnostics(
+      await generateForMode(nestedSource, mode),
+      `
+      declare const items: api.Client["items"];
+      interface Via {name:string; child:{value:number}}
+      declare const via: Via;
+      const conflict = { body: { name:"foo", count:1, child:{value:"a"} } } as const;
+      const omitted = { body: { count:1, child:{value:undefined} } } as const;
+      const fraction = { body: { count:0.5, child:{value:"a"} } } as const;
+      const contentType = "application/json";
+      ${["Json", "Mixed", "Range"]
+        .map((kind) => {
+          const type = kind === "Json" ? "" : "contentType, ";
+
+          return `
+          items.choice${kind}({${type}body:via});
+          items.dictionary${kind}({${type}body:via});
+          items.choice${kind}({${type}body:{name:"foo",count:0.5,child:{value:0}}});
+          items.choice${kind}({${type}body:{count:1,child:{value:0}}});
+          items.dictionary${kind}({${type}body:{name:"foo",count:1,child:{value:0}}});
+          items.choice${kind}({${type}/*TS2322*/body/*end*/:{name:"foo",count:1,child:{value:0}}});
+          items.choice${kind}({${type}/*TS2322*/body/*end*/:{count:1.5}});
+          items.dictionary${kind}({${type}/*TS2322*/body/*end*/:{count:0.5}});
+          items.choice${kind}({${type}/*TS2322*/body/*end*/:omitted.body});
+          items.dictionary${kind}({${type}/*TS2322*/body/*end*/:omitted.body});
+        `;
+        })
+        .join("\n")}
+      function generic<T extends { name:string }>(body:T) { return items.choiceJson({ body }); }
+      items.choiceJson(/*TS2345*/conflict/*end*/);
+      items.dictionaryJson(/*TS2345*/fraction/*end*/);
+      items.choiceMixed({contentType:"text/plain",body:"ok"});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+});
+
+describe.each(fetchModes)("Declared scalar choices (%s)", (mode) => {
+  it("checks the selected field after omitting undefined alternatives", async () => {
+    const names = Array.from({ length: 12 }, (_, index) => `p${index}`);
+    const required = names.map((key) => ({ required: [key] }));
+
+    const common = {
+      type: "object",
+      properties: {
+        ...Object.fromEntries(names.map((key) => [key, name])),
+        p0: { type: "integer", format: "int64" },
+        p1: count,
+      },
+      additionalProperties: false,
+    };
+
+    const choices = doc({
+      openapi: "3.1.2",
+      info: { title: "Scalar choices", version: "1" },
+      paths: {
+        "/single": save("single", "Single"),
+        "/both": save("both", "Both"),
+        "/optional": save("optional", "Single", false),
+      },
+      components: {
+        schemas: {
+          Single: { ...common, oneOf: required },
+          Both: { ...common, anyOf: required },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+      declare const items: api.Client["items"];
+      const last = { p11: "last", p1: undefined };
+      const two = { p0: 1n, p11: "last" };
+      declare const stored: { body: typeof last } | { body: { p1: 2 } };
+      declare const conflict: { body: typeof last } | { body: typeof two };
+      declare const extra: { body: typeof last & { extra: true } };
+      const callable = Object.assign(() => 0, { p1: 1 });
+      declare const construct: { new(): object; p1: 1 };
+      declare const hidden: { body: { p1: number } } | { body: typeof callable };
+      declare const symbolic: { p1: 1; [Symbol.hasInstance]: 7 };
+      items.optional();
+      items.optional({});
+      items.optional({ body: { p1: 2 } });
+      items.optional({ body: last });
+      items.optional({ /*TS2322*/body/*end*/: two });
+      items.optional({ /*TS2322*/body/*end*/: { p1: 1.5 } });
+      items.single({ body: symbolic });
+      items.single({ /*TS2322*/body/*end*/: construct });
+      items.single(/*TS2345*/hidden/*end*/);
+      items.single({ body: { p0: 9007199254740993n } });
+      items.single({ body: { p1: 2 } });
+      items.single({ body: last });
+      items.single(stored);
+      items.both({ body: last });
+      items.both({ body: two });
+      items.single(/*TS2345*/conflict/*end*/);
+      items.single(/*TS2345*/extra/*end*/);
+      items.single({ /*TS2322*/body/*end*/: callable });
+      items.single({ /*TS2322*/body/*end*/: two });
+      items.single({ /*TS2322*/body/*end*/: { p1: 1.5 } });
+      items.single({ /*TS2322*/body/*end*/: { p1: 1.5, p0: undefined } });
+      items.both({ /*TS2322*/body/*end*/: { p0: 1n, p1: 1.5 } });
+      items.both({ /*TS2322*/body/*end*/: {} });
+      items.single({ /*TS2375*/body/*end*/: { p0: undefined } });
+      items.single({ /*TS2375*/body/*end*/: { p11: undefined } });
+      items.single({ body: { p1: 2, /*TS2322*/extra/*end*/: true } });
+      function value<N extends number>(p1: N) { return items.single({ body: { p1 } }); }
+      function forward<T extends api.Single>(body: T) { return items.single({ body }); }
+      function relay<T extends api.SingleInput>(request: T) { return items.single(request); }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+});
