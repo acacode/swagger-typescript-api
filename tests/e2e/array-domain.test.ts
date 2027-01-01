@@ -63,3 +63,41 @@ describe.each([...fetchModes, "standalone"] as const)(
     });
   }
 );
+
+describe.each([...fetchModes, "standalone"] as const)(
+  "Tuple constraints (%s)",
+  (mode) => {
+    it("checks required positions after combining allOf length bounds", async () => {
+      const items = { items: integer };
+      const pair = {
+        type: ["array", "string"],
+        prefixItems: [true, integer],
+        minItems: 1,
+        maxItems: 3,
+        anyOf: [items, { items: { type: "boolean" } }],
+      };
+
+      const source = schemaDocument("3.1.2", {
+        Pair: { ...pair, allOf: [{ minItems: 2 }] },
+        Optional: pair,
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        declare const pair: api.Pair;
+        if (typeof pair !== "string") {
+          pair.at(0) satisfies number | undefined;
+          pair.push(1);
+          pair.push(/*TS2345*/false/*end*/);
+        }
+        const rows: api.Pair[] = ["", [1, 2], [1, 2, 3]];
+        const single: api.Optional = [true];
+        const /*TS2322*/short/*end*/: api.Pair = [1];
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    });
+  }
+);
