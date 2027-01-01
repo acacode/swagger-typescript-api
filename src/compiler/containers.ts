@@ -26,6 +26,7 @@ import type {
 import {
   branchPaths,
   branchScope,
+  conditionalAnnotations,
   conditionRoots,
   conjuncts,
   evaluatedKeys,
@@ -950,6 +951,27 @@ export function inactiveIntegers(
   return intersect(ordinary);
 }
 
+export function annotationGuard(context: TranslationContext) {
+  const excluded = conditionalAnnotations(context);
+
+  if (!excluded || (!excluded.positive.length && !excluded.negative.length)) {
+    return null;
+  }
+
+  function guard(names: string[]): TypeExpr {
+    const object = absent(names);
+
+    return context.schema["type"] === "object"
+      ? object
+      : { ...requireBranchFields([], context.rules), object };
+  }
+
+  return {
+    positive: guard(excluded.positive),
+    negative: guard(excluded.negative),
+  };
+}
+
 // Non-objects satisfy both properties and required. Only the positive arm
 // admits them, even if the object cases are fully partitioned by a tag.
 export function guardProjection(
@@ -1562,24 +1584,77 @@ function conditionalKeys(
   return extra.size ? { conditionalNames: [...extra].toSorted() } : {};
 }
 
+function evaluatedObject(
+  { graph, node, schema }: TranslationContext,
+  fields: Field[]
+): ObjectTypeExpr | undefined {
+  const keys = evaluatedKeys(graph, node);
+  const object: ObjectTypeExpr = { kind: "object", fields };
+
+  if (Array.isArray(keys)) {
+    return fields.length && hasChoice(schema)
+      ? { ...object, projection: { ...object, additional: "never" } }
+      : undefined;
+  }
+
+  if (keys === "open" || !("possible" in keys) || keys.patterns.length) {
+    return undefined;
+  }
+
+  if (!keys.possible.length) {
+    return {
+      ...object,
+      projection: {
+        kind: "object",
+        fields: fields.map((field) => ({ ...field, type: "never" })),
+        additional: "never",
+        index: "never",
+      },
+    };
+  }
+
+  const own = new Set(fields.map(({ name }) => name));
+  const conditionalNames = keys.possible.filter((name) => !own.has(name));
+
+  if (!keys.direct) {
+    return { ...object, projection: { ...object, conditionalNames } };
+  }
+
+  const optional = conditionalNames.map<Field>((name) => ({
+    name,
+    type: "unknown",
+    required: false,
+    evaluated: false,
+  }));
+
+  return {
+    ...object,
+    projection: {
+      ...object,
+      fields: [...fields, ...optional],
+      additional: "never",
+    },
+  };
+}
+
 function objectConstraint(
   context: TranslationContext,
   fields: Field[]
 ): TypeExpr | undefined {
-  const { graph, node, rules, schema } = context;
+  const { graph, rules, schema } = context;
+
+  if (
+    schema["unevaluatedProperties"] === false &&
+    graph.dialect.jsonSchema2020
+  ) {
+    const bounded = evaluatedObject(context, fields);
+
+    if (bounded) {
+      return bounded;
+    }
+  }
 
   if (fields.length) {
-    if (
-      schema["unevaluatedProperties"] === false &&
-      graph.dialect.jsonSchema2020 &&
-      hasChoice(schema) &&
-      Array.isArray(evaluatedKeys(graph, node))
-    ) {
-      const object: ObjectTypeExpr = { kind: "object", fields };
-
-      return { ...object, projection: { ...object, additional: "never" } };
-    }
-
     return { kind: "object", fields, ...conditionalKeys(context, fields) };
   }
 
@@ -1763,7 +1838,12 @@ export const objectType = (context: TranslationContext): TypeExpr => {
     );
   }
 
-  if (!empty && !keys.catchall && (rules || Object.keys(properties).length)) {
+  const constrained =
+    rules !== undefined ||
+    Object.keys(properties).length > 0 ||
+    context.schema["unevaluatedProperties"] === false;
+
+  if (!empty && !keys.catchall && constrained) {
     const constraint = objectConstraint(context, fields);
 
     if (constraint !== undefined) {

@@ -413,6 +413,12 @@ const schemaPositions = {
     ...alternatives,
     ...positions.schemas.filter(([key]) => key === "if"),
   ],
+  annotations: [
+    ...alternatives,
+    ...positions.schemas.filter(([key]) =>
+      ["if", "dependentSchemas"].includes(key)
+    ),
+  ],
   predicates: [
     ...alternatives,
     ...positions.schemas.filter(([key]) =>
@@ -516,7 +522,9 @@ export function* schemaLayers(
 
   const conditions =
     required ||
-    ["declarations", "predicates", "itemAnnotations"].includes(scope)
+    ["declarations", "predicates", "itemAnnotations", "annotations"].includes(
+      scope
+    )
       ? new Map<string, boolean | null>()
       : null;
 

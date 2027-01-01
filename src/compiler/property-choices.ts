@@ -675,11 +675,48 @@ function closedChoice(
   return { type: intersect([parent, positive, needed]) };
 }
 
+// A name introduced solely by a choice must be evaluated by one of its
+// successful arms. Reuse the translated field types, including references.
+function choiceFields(arms: ObjectExpr[], parent?: ObjectExpr) {
+  if (
+    parent?.additional !== "never" ||
+    !parent.fields.some(
+      ({ evaluated, required }) => !required && evaluated === false
+    )
+  ) {
+    return parent;
+  }
+
+  const declared = Map.groupBy(
+    arms
+      .flatMap((arm) => arm.fields)
+      .filter((field) => field.evaluated !== false),
+    (field) => field.name
+  );
+
+  const fields = parent.fields.map((field) => {
+    const values = declared.get(field.name);
+
+    if (field.evaluated !== false || field.required || !values) {
+      return field;
+    }
+
+    const docs = values[0]?.docs;
+    const type = union(values.map((value) => value.type));
+
+    return docs === undefined ? { ...field, type } : { ...field, type, docs };
+  });
+
+  return { ...parent, fields };
+}
+
 export function propertyChoices(
   arms: ObjectExpr[],
   exclusive: boolean,
-  parent?: ObjectExpr
+  source?: ObjectExpr
 ): PropertyProjection | undefined {
+  const parent = choiceFields(arms, source);
+
   if (
     arms.every(
       (arm) =>

@@ -1103,63 +1103,150 @@ const hasAlternatives = (schema: Raw) =>
 export const hasChoice = (schema: Raw) =>
   schema["if"] !== undefined || hasAlternatives(schema);
 
-// JSON Schema Core §11.3 collects properties across references and allOf.
-// A required test checks presence without evaluating a property. Other
-// alternatives can contribute names only when their branch succeeds.
-export function evaluatedKeys(graph: Graph, root: NodeRef) {
-  const bound = constraintTarget(graph, root);
-  const parent = fields(bound);
+interface ChoiceKeys {
+  possible: string[];
+  patterns: NonNullable<ReturnType<typeof patternKey>>[];
+  direct: boolean;
+}
 
-  if (parent["unevaluatedProperties"] !== false) {
-    return "open";
+type EvaluatedKeys =
+  | "open"
+  | string[]
+  | { patternFields: string[] }
+  | ChoiceKeys;
+
+function presenceOnly(schema: Raw) {
+  if (schema["if"] !== undefined || schema["dependentSchemas"] !== undefined) {
+    return false;
   }
 
+  return ["oneOf", "anyOf"].every((keyword) =>
+    list(schema[keyword]).every(
+      (arm) => isRecord(arm) && onlyKeywords(arm, ["required"])
+    )
+  );
+}
+
+function directChoice(parent: Raw) {
+  const keys = ["type", "properties", "required", "unevaluatedProperties"];
+
+  return (
+    parent["type"] === "object" &&
+    ["anyOf", "oneOf"].some((keyword) =>
+      onlyKeywords(parent, [...keys, keyword])
+    )
+  );
+}
+
+// Several successful branches can evaluate keys together. Bound their
+// union without treating a presence test as a property annotation.
+function annotationKeys(graph: Graph, scope: NodeRef | NodeRef[]) {
   const names = new Set<string>();
-  let patterned = false;
-  let presence = false;
+  const patterns = new Set<string>();
+  let choice: "presence" | "conditional" | undefined;
 
-  for (const { node, schema } of conjuncts(graph, bound)) {
-    const patterns = patternNames(schema);
+  for (const { schema } of schemaLayers(
+    graph,
+    scope,
+    "annotations",
+    constraintTarget
+  )) {
+    const catchall = ["additionalProperties", "unevaluatedProperties"].some(
+      (keyword) => schema[keyword] !== undefined && schema[keyword] !== false
+    );
 
-    const catchall =
-      !patterns.every(isString) ||
-      schema["additionalProperties"] !== undefined ||
-      (node.id !== bound.id && schema["unevaluatedProperties"] !== undefined);
-
-    if (
-      catchall ||
-      schema["if"] !== undefined ||
-      schema["dependentSchemas"] !== undefined ||
-      schema["$dynamicRef"] !== undefined
-    ) {
-      return "open";
+    if (catchall || schema["$dynamicRef"] !== undefined) {
+      return null;
     }
 
-    for (const keyword of ["oneOf", "anyOf"]) {
-      for (const arm of list(schema[keyword])) {
-        if (!isRecord(arm) || !onlyKeywords(arm, ["required"])) {
-          return "open";
-        }
+    if (choice !== "conditional" && hasChoice(schema)) {
+      choice = presenceOnly(schema) ? "presence" : "conditional";
+    }
 
-        presence = true;
+    const declared = schema["patternProperties"];
+
+    if (isRecord(declared)) {
+      for (const source of Object.keys(declared)) {
+        patterns.add(source);
       }
     }
-
-    patterned ||= patterns.length > 0;
 
     for (const name of propertyNames(schema)) {
       names.add(name);
     }
   }
 
-  const properties = [...names].toSorted();
+  const matches = [...patterns].toSorted().map(patternKey);
 
-  if (patterned) {
-    return { patternFields: properties };
+  return matches.every((key) => key !== undefined)
+    ? { properties: [...names].toSorted(), matches, choice }
+    : null;
+}
+
+// A successful if contributes its own annotations alongside then. Only
+// names absent from every sibling and the selected outcome are forbidden.
+export function conditionalAnnotations({
+  graph,
+  schema,
+  node,
+}: TranslationContext) {
+  if (
+    schema["unevaluatedProperties"] !== false ||
+    !graph.dialect.jsonSchema2020
+  ) {
+    return null;
+  }
+
+  const { if: test, then: consequent, else: alternative, ...value } = schema;
+  const common = { ...node, value };
+  const child = (key: string) => graph.child(node, key);
+  const yes = annotationKeys(graph, [common, child("if"), child("then")]);
+  const no = annotationKeys(graph, [common, child("else")]);
+
+  if (!yes || !no || yes.matches.length || no.matches.length) {
+    return null;
+  }
+
+  const positive = new Set(yes.properties);
+  const negative = new Set(no.properties);
+
+  return {
+    positive: [...negative.difference(positive)],
+    negative: [...positive.difference(negative)],
+  };
+}
+
+export function evaluatedKeys(graph: Graph, root: NodeRef): EvaluatedKeys {
+  const scope = conjuncts(graph, constraintTarget(graph, root)).find(
+    ({ schema }) => schema["unevaluatedProperties"] === false
+  );
+
+  const keys = scope && annotationKeys(graph, scope.node);
+
+  if (!scope || !keys) {
+    return "open";
+  }
+
+  const { properties, matches, choice } = keys;
+  const { schema: parent } = scope;
+
+  if (choice === "conditional" || (!properties.length && !matches.length)) {
+    return {
+      possible: properties,
+      patterns: matches,
+      direct: directChoice(parent),
+    };
+  }
+
+  if (matches.length) {
+    return matches.some((key) => key.prefix || key.suffix)
+      ? "open"
+      : { patternFields: properties };
   }
 
   const choiceNeedsFullModel =
-    presence && (parent["allOf"] !== undefined || parent["$ref"] !== undefined);
+    choice === "presence" &&
+    (parent["allOf"] !== undefined || parent["$ref"] !== undefined);
 
   return choiceNeedsFullModel ? "open" : properties;
 }

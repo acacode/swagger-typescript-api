@@ -1770,6 +1770,7 @@ export function compileOperation(
 
   const closed = new Map<string, ClosedBound>();
   const patternFields = new Map<string, string[]>();
+  const patternBounds = new Map<string, DictionaryRule>();
   let checked = false;
 
   if (compiler.client) {
@@ -1781,7 +1782,25 @@ export function compileOperation(
         continue;
       }
 
-      if (!isString(mode) && "patternFields" in mode) {
+      if (!isString(mode) && "possible" in mode) {
+        if (mode.patterns.length || !mode.possible.length) {
+          // A branch pattern restricts names without requiring its value
+          // schema on every outcome. An empty rule admits empty interfaces.
+          patternBounds.set(choice.type, {
+            patterns: mode.patterns.map((key) => ({
+              ...key,
+              value: ["unknown"],
+            })),
+            declared: Object.fromEntries(
+              mode.possible.map((name) => [name, false])
+            ),
+            additional: ["never"],
+            integerItems: false,
+          });
+        } else {
+          closed.set(choice.type, mode.possible);
+        }
+      } else if (!isString(mode) && "patternFields" in mode) {
         patternFields.set(choice.type, mode.patternFields);
       } else {
         closed.set(choice.type, mode);
@@ -1825,7 +1844,7 @@ export function compileOperation(
       const descriptor = operationDescriptor(op, method, schemas);
       const inputs = new Map<NodeRef, TypeExpr>();
 
-      const dictionaries = new Map<string, DictionaryRule>();
+      const dictionaries = new Map(patternBounds);
       const integers = new Map<string, Set<string>>();
       const arrayItems = new Map<string, IntegerItems>();
 

@@ -51,6 +51,7 @@ import {
 import { invalidPattern, withBinaryLimit, withChecks } from "./constraints.ts";
 import type { TranslationContext } from "./containers.ts";
 import {
+  annotationGuard,
   arrayType,
   containerChecks,
   matchOnly,
@@ -954,12 +955,16 @@ function conditionalProjection(
   const untypedThen = typeProjection(positive) === "unknown";
   const untypedElse = typeProjection(alternative) === "unknown";
 
+  const guard =
+    selection ??
+    (!untypedThen && !untypedElse ? annotationGuard(context) : null);
+
   // Field presence partitions objects only when the outcomes distinguish
   // their shapes. Non-objects satisfy an untyped required guard.
-  if (selection && !(untypedThen && untypedElse)) {
+  if (guard && !(untypedThen && untypedElse)) {
     return union([
-      intersect([selection.positive, positive]),
-      intersect([selection.negative, alternative]),
+      intersect([guard.positive, positive]),
+      intersect([guard.negative, alternative]),
     ]);
   }
 
