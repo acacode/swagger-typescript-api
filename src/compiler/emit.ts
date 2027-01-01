@@ -1146,9 +1146,79 @@ function projectPresence(
     : undefined;
 }
 
+const plainValues = new Set<TypeExpr>(["string", "number", "boolean"]);
+
+function closedPattern(type: TypeExpr | undefined): type is ObjectExpr {
+  if (type === undefined || !isContainer(type) || type.kind !== "object") {
+    return false;
+  }
+
+  return !!type.patterns && type.additional === "never" && !type.sharedNumbers;
+}
+
+function patternFields(parent: ObjectExpr) {
+  return new Map(
+    objectProjection(parent).fields.map(({ name, type }) => [name, type])
+  );
+}
+
+// Missing keys satisfy both optional tests. Only count direct tests with
+// known constraints, since an unlisted name may still match a pattern.
+function optionalPatternChoice(
+  choice: Extract<TypeExpr, { members: TypeExpr[] }>,
+  parent: ObjectExpr,
+  lookup: Lookup,
+  request: boolean
+): PropertyProjection | undefined {
+  const arms: ObjectExpr[] = [];
+  const known = patternFields(parent);
+
+  for (const member of choice.members) {
+    if (isString(member) || member.kind !== "object" || member.projection) {
+      return undefined;
+    }
+
+    const [field, other] = member.fields;
+
+    if (!field || other || field.required || field.trigger) {
+      return undefined;
+    }
+
+    if (!known.has(field.name) || !presenceBranch(member, lookup, true)) {
+      return undefined;
+    }
+
+    arms.push(member);
+  }
+
+  const fields = arms.flatMap((arm) => arm.fields);
+  const same = fields[0]?.name === fields[1]?.name;
+
+  // For different keys a mapped input must always match or always fail
+  // each test when that key is present.
+  function exact({ name, type }: Field) {
+    const value = known.get(name) ?? "never";
+    const fixed = same || value === "never" || plainValues.has(value);
+
+    return (
+      plainValues.has(type) &&
+      (fixed || (value === "integer" && type !== "number"))
+    );
+  }
+
+  if (request && !fields.every(exact)) {
+    return undefined;
+  }
+
+  const projected = propertyChoices(arms, true, objectProjection(parent));
+
+  return projected && { type: intersect([choice, projected.type]) };
+}
+
 function projectKeyChoices(
   members: TypeExpr[],
-  lookup: Lookup
+  lookup: Lookup,
+  request = false
 ): PropertyProjection | undefined {
   if (members.length !== 2) {
     return undefined;
@@ -1161,7 +1231,16 @@ function projectKeyChoices(
       !isString(choice) &&
       (choice.kind === "oneOf" || choice.kind === "anyOf")
     ) {
-      return projectPresence(choice, lookup, members[1 - index]);
+      const parent = members[1 - index];
+      const projected = projectPresence(choice, lookup, parent);
+
+      if (projected || choice.kind !== "oneOf" || choice.members.length !== 2) {
+        return projected;
+      }
+
+      return closedPattern(parent)
+        ? optionalPatternChoice(choice, parent, lookup, request)
+        : undefined;
     }
   }
 
@@ -1431,7 +1510,10 @@ export function inputIntegerItems(expr: TypeExpr, lookup: Lookup) {
   return integerItems([root], lookup);
 }
 
-function dictionaryObject(type: TypeExpr): ObjectExpr | undefined {
+function dictionaryObject(
+  type: TypeExpr,
+  pattern?: ObjectExpr
+): ObjectExpr | undefined {
   const object =
     isContainer(type) && type.kind === "object" && type.index === "unknown"
       ? type
@@ -1445,7 +1527,10 @@ function dictionaryObject(type: TypeExpr): ObjectExpr | undefined {
     return undefined;
   }
 
+  const covered = pattern !== undefined && pattern.index === object.additional;
+
   if (
+    !covered &&
     object.index !== undefined &&
     !isString(object.index) &&
     !integerValues(object.index)
@@ -1557,11 +1642,92 @@ function patternCatchall(members: TypeExpr[]): InputDictionary | undefined {
   );
 }
 
-function choiceDictionary(members: TypeExpr[], lookup: Lookup) {
-  const entry = members
-    .map(choiceParent)
-    .find((part) => part?.index !== undefined);
+// Keep the entire model intersection. The pattern rule can check the
+// submitted keys only if the sibling needs no separate dictionary rule.
+function patternDictionary(
+  members: TypeExpr[],
+  lookup: Lookup
+): ObjectExpr | undefined {
+  if (members.length !== 2) {
+    return undefined;
+  }
 
+  const parts = members.map((part) => resolveReference(part, lookup));
+  const entry = parts.find(closedPattern);
+  const sibling = parts.find((part) => part !== entry);
+
+  if (!entry || sibling === undefined) {
+    return undefined;
+  }
+
+  const known = patternFields(entry);
+  const fallback = entry.index;
+
+  function supported(type: TypeExpr, branch = false): boolean {
+    if (
+      isString(type) ||
+      type.kind === "array" ||
+      (type.kind === "literal" && type.value === null)
+    ) {
+      return true;
+    }
+
+    if ("members" in type) {
+      const conditional = branch || type.kind !== "intersection";
+
+      return (
+        type.kind !== "oneOf" &&
+        type.members.every((part) => supported(part, conditional))
+      );
+    }
+
+    if (type.kind !== "object" && type.kind !== "untyped") {
+      return false;
+    }
+
+    const object = dictionaryObject(type, entry);
+
+    if (!object || object.patterns) {
+      return false;
+    }
+
+    const { additional, index } = object;
+
+    const uniform =
+      additional !== undefined &&
+      additional === index &&
+      plainValues.has(additional);
+
+    if (
+      !uniform &&
+      additional !== undefined &&
+      additional !== "unknown" &&
+      additional !== fallback
+    ) {
+      return false;
+    }
+
+    // Branch-local integers do not get an unconditional request guard.
+    return object.fields.every(({ name, type: value }) => {
+      if (!branch || value !== "integer") {
+        return value !== "int64";
+      }
+
+      const field = known.get(name);
+
+      return (
+        field === "integer" ||
+        field === "never" ||
+        field === "string" ||
+        field === "boolean"
+      );
+    });
+  }
+
+  return supported(sibling) ? entry : undefined;
+}
+
+function checkedDictionary(entry: ObjectExpr | undefined, lookup: Lookup) {
   if (!entry?.patterns) {
     return entry;
   }
@@ -1590,15 +1756,20 @@ export function inputDictionary(
   }
 
   if (root.kind === "intersection") {
-    if (projectKeyChoices(root.members, lookup) === undefined) {
+    if (projectKeyChoices(root.members, lookup, true) === undefined) {
       return (
         typedDictionary(root.members, lookup) ??
         mixedDictionary(root.members, lookup) ??
-        patternCatchall(root.members)
+        patternCatchall(root.members) ??
+        checkedDictionary(patternDictionary(root.members, lookup), lookup)
       );
     }
 
-    return choiceDictionary(root.members, lookup);
+    const entry = root.members
+      .map(choiceParent)
+      .find((part) => part?.index !== undefined);
+
+    return checkedDictionary(entry, lookup);
   }
 
   if (root.kind === "union") {
