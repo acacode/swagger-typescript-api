@@ -1442,7 +1442,7 @@ export function evaluatedKeys(graph: Graph, root: NodeRef): EvaluatedKeys {
 
   if (matches.length) {
     return matches.some((key) => key.prefix || key.suffix)
-      ? "open"
+      ? { possible: properties, patterns: matches, direct: false }
       : { patternFields: properties };
   }
 
