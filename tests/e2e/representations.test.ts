@@ -2657,7 +2657,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       if (false) {
         items.put({ body: { extra: 1, child: { /*TS2322*/value/*end*/: undefined } } });
         items.put({ body: { child: projected, /*TS2353*/extra/*end*/: 1 } });
-        items.save({ body: { label: "tea", /*TS2353*/toJSON/*end*/() { return null; } } });
+        items.save({ body: { label: "tea", /*TS2322*/toJSON/*end*/() { return null; } } });
         items.closed({ body: { child: { value: null }, /*TS2322*/extra/*end*/: 1 } });
         items.strict({ body: { child: extraChild, /*TS2353*/extra/*end*/: 1 } });
         items.choice({ body: { child: { value: null }, /*TS2353*/extra/*end*/: 1 } });
@@ -2675,6 +2675,46 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       '{"label":"tea","extra":1}',
       '{"child":{"value":null},"constructor":3}',
       '{"child":{"value":2},"length":5}',
+    ]);
+  });
+
+  it("checks the JSON object returned by a named body or child", async () => {
+    const schema = {
+      type: "object",
+      properties: { label: text, child: requiredField("value") },
+    };
+
+    const required = { ...schema, required: ["child"] };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema } }),
+        "/put": send("put", { [json]: { schema: required } }),
+      }),
+      `
+      const changed = { label: "tea", child: { value: 1 }, toJSON() { return 0; } };
+      const dropped = { label: "tea", child: { value: 1, toJSON() { return null; } } };
+      const omitted = { label: "tea", child: { value: 1, toJSON() { return undefined; } } };
+      if (false) {
+        items.save({ /*TS2322*/body/*end*/: changed });
+        items.save({ /*TS2322*/body/*end*/: dropped });
+        items.put({ /*TS2322*/body/*end*/: omitted });
+      }
+      const kept = { child: { value: 1, toJSON() { return { value: 2 }; } } };
+      const replaced = { ...dropped, toJSON() { return { label: "mint" }; } };
+      await items.save({ body: omitted });
+      await items.put({ body: kept });
+      await items.save({ body: replaced });
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"label":"tea"}',
+      '{"child":{"value":2}}',
+      '{"label":"mint"}',
     ]);
   });
 
