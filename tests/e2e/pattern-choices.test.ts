@@ -112,6 +112,35 @@ const source = doc({
           { type: "object", additionalProperties: true },
         ],
       },
+      Paired: {
+        allOf: [
+          {
+            oneOf: [
+              { ...optional("a", "string"), required: ["a"] },
+              optional("b", "integer"),
+            ],
+          },
+          { ...prefix, patternProperties: { "^": { type: "string" } } },
+        ],
+      },
+      Inherited: {
+        allOf: [
+          {
+            oneOf: [
+              optional("constructor", "integer"),
+              optional("a", "string"),
+            ],
+          },
+          {
+            ...prefix,
+            patternProperties: {
+              "^a": integer,
+              "^con": { type: "number" },
+              "^to": { type: "string" },
+            },
+          },
+        ],
+      },
       Integral: {
         allOf: [
           { oneOf: numeric },
@@ -203,6 +232,8 @@ const source = doc({
       "Joined",
       "Selected",
       "Overlapping",
+      "Paired",
+      "Inherited",
       "Integral",
       "Decimal",
       "Restricted",
@@ -345,6 +376,43 @@ describe.each(fetchModes)("Pattern choices (%s)", (mode) => {
         }
         items.saveRefined({body: {a: 1}});
         items.saveRefined({/*TS2322*/body/*end*/: fraction});
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("requires distinguishing keys when pattern choices overlap", async () => {
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+        declare const items: api.Client["items"];
+        type A = Assert<Equal<api.Paired["a"], string | undefined>>;
+        type B = Assert<Equal<api.Paired["b"], string | undefined>>;
+        type Own = Assert<Equal<
+          api.Inherited["constructor"], number | Object["constructor"] | undefined
+        >>;
+        const pair: api.Paired = {a: "s", b: "s"};
+        const /*TS2322*/missing/*end*/: api.Paired = {a: "s"};
+        const /*TS2322*/empty/*end*/: api.Inherited = {};
+        items.savePaired({body: pair});
+        items.savePaired({body: {toString: "s"}});
+        items.savePaired({body: {a: "s", b: "s"}});
+        items.savePaired({/*TS2322*/body/*end*/: {a: "s"}});
+        items.savePaired({body: {a: "s", /*TS2322*/toString/*end*/: "s"}});
+        items.saveInherited({body: {constructor: 1.5}});
+        items.saveInherited({body: {a: 1}});
+        items.saveInherited({/*TS2322*/body/*end*/: {}});
+        items.saveInherited({body: {/*TS2322*/toString/*end*/: "s"}});
+        items.saveInherited({/*TS2322*/body/*end*/: {a: 1.5}});
+        declare const saved: api.SaveInheritedInput;
+        items.saveInherited(saved);
+        function send<T extends api.Paired>(body: T) {
+          return items.savePaired({body});
+        }
+        function forward<T extends api.Inherited>(body: T) {
+          return items.saveInherited({body});
+        }
       `
     );
 
