@@ -2,7 +2,7 @@ import * as ts from "typescript/ast";
 
 import type { GeneratedFile, OperationContract } from "../api/contracts.ts";
 import { proposeName, selectValidation } from "../api/plugins.ts";
-import { scalarLiteral } from "../compiler/emit.ts";
+import { emitImports, scalarLiteral } from "../compiler/emit.ts";
 import { bindSchemas, collectSchemas, emitSchemas } from "../compiler/index.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import { isBoolean, isNumber, isString } from "../input/values.ts";
@@ -282,7 +282,7 @@ function client(groups: Group[], publicTypes: string[]) {
   ].join("\n");
 }
 
-function usedContractTypes(declarations: ts.Node[]) {
+function referencedTypes(declarations: ts.Node[]) {
   const referenced = new Set<string>();
 
   for (const declaration of declarations) {
@@ -293,7 +293,7 @@ function usedContractTypes(declarations: ts.Node[]) {
     }
   }
 
-  return contractTypes.filter((name) => referenced.has(name));
+  return referenced;
 }
 
 export async function emit(model: ApiModel, options: Options, report: Report) {
@@ -421,11 +421,12 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     });
   };
 
-  const contracts = await Promise.all(schema.imports.map(print));
-
   const simplified = schema.simplify(declarations);
+  const referenced = referencedTypes(simplified);
+  const imports = emitImports(bound.env, referenced);
+  const contracts = await Promise.all(imports.map(print));
   const types = await Promise.all(simplified.map(print));
-  const used = usedContractTypes(simplified);
+  const used = contractTypes.filter((name) => referenced.has(name));
 
   if (!options.client) {
     if (groups.length || used.length) {

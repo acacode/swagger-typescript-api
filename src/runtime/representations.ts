@@ -76,7 +76,13 @@ type OpenFields<T> = typeof Symbol.iterator extends keyof T
     : false
   : false;
 
-type ObjectBase<T> = OpenFields<T> extends true ? object : unknown;
+// Models that forbid Symbol.unscopables also need their object intersection
+// or inherited methods on primitives can satisfy the mapped fields.
+type ObjectBase<T> = typeof Symbol.unscopables extends keyof T
+  ? object
+  : OpenFields<T> extends true
+    ? object
+    : unknown;
 
 type ParameterMembers<T, Style extends ParameterStyleKind, Omitted = never> = {
   [Key in keyof T]: Style extends "style"
@@ -1025,6 +1031,7 @@ type NestedJson<T, S, All = T> = [S] extends [never]
       : NestedJsonFields<T, S>
     : T extends object
       ? NestedJsonObject<T, RemainingJson<T, All, S>> &
+          ObjectBase<T> &
           ([Extract<S, readonly unknown[]>] extends [never]
             ? unknown
             : NonArrayObject)
@@ -1078,9 +1085,10 @@ type PresentJsonModel<T> = T extends object
 type NestedRequestFields<T> = T extends object
   ? IsRecursiveArray<T> extends true
     ? T
-    : RequestFields<{
-        [K in keyof T]: NestedRequestFields<RequestFields<T[K]>>;
-      }>
+    : (T extends readonly unknown[] ? unknown : ObjectBase<T>) &
+        RequestFields<{
+          [K in keyof T]: NestedRequestFields<RequestFields<T[K]>>;
+        }>
   : T;
 
 type CheckedNestedJson<
@@ -1142,7 +1150,7 @@ type JsonAlternatives<
             | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
             | Exclude<typeof Symbol.hasInstance, Keys>
           >
-      : CheckedJsonFields<T, Values, Mode, All>
+      : CheckedJsonFields<T, Values, Mode, All> & ObjectBase<T>
     : T;
 
 type RequiredJsonMethods<T> = T extends NonObject

@@ -384,7 +384,7 @@ export const bindTypes = (
   external: Map<string, TypeImport>,
   reserved: readonly string[],
   options: Options
-): TypeEnvironment => {
+) => {
   const separate = separateInputs(declarations);
   resolveAliases(declarations, "input");
   resolveAliases(declarations, "output");
@@ -482,5 +482,5 @@ export const bindTypes = (
 
   bindContainerTypes(env, unique);
 
-  return env;
+  return { env, unique };
 };

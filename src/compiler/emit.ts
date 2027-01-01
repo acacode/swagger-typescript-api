@@ -89,19 +89,17 @@ function indexSignature(type: ts.TypeNode) {
 const arrayProperty = (name: string) =>
   name === "length" || arrayIndex.test(name);
 
-// Strings, arrays and tuples can satisfy object shapes consisting of length
-// and indices. Exclude them without reserving a JSON property name.
-function excludeIterables() {
-  const iterator = f.createPropertyAccessExpression(
+function forbidSymbol(name: "iterator" | "unscopables") {
+  const symbol = f.createPropertyAccessExpression(
     f.createIdentifier("Symbol"),
     undefined,
-    f.createIdentifier("iterator"),
+    f.createIdentifier(name),
     ts.NodeFlags.None
   );
 
   return f.createPropertySignature(
     undefined,
-    f.createComputedPropertyName(iterator),
+    f.createComputedPropertyName(symbol),
     optional(),
     f.createKeywordTypeNode(ts.SyntaxKind.NeverKeyword)
   );
@@ -115,7 +113,7 @@ function closedObjectNamespace(name: string) {
     undefined,
     f.createIntersectionTypeNode([
       objectTypeNode([]),
-      objectTypeNode([excludeIterables()]),
+      objectTypeNode([forbidSymbol("iterator")]),
     ])
   );
 
@@ -160,7 +158,7 @@ const literalType = (value: JsonValue, int64?: LiteralInt64): ts.TypeNode => {
     );
 
     if (entries.every(([name]) => arrayProperty(name))) {
-      fields.push(excludeIterables());
+      fields.push(forbidSymbol("iterator"));
     }
 
     return f.createTypeLiteralNode(fields);
@@ -214,7 +212,7 @@ const isContainer = (
 type Lookup = (id: string) => TypeExpr | undefined;
 
 type ObjectExpr = Extract<TypeExpr, { kind: "object" }> & {
-  guard?: "excludeIterables" | "open" | "closed";
+  guard?: "excludeIterables" | "open" | "closed" | "methods";
 };
 
 function isScalarArm(type: TypeExpr): boolean {
@@ -258,8 +256,16 @@ function objectGuard(expr: ObjectExpr) {
       return "excludeIterables";
     }
 
-    return expr.additional === "never" && required.every(matchesBuiltIn)
-      ? "open"
+    if (!required.every(matchesBuiltIn)) {
+      return null;
+    }
+
+    if (expr.additional === "never") {
+      return "open";
+    }
+
+    return required.some(({ name }) => !objectMethods.has(name))
+      ? "methods"
       : null;
   }
 
@@ -276,22 +282,25 @@ function objectGuard(expr: ObjectExpr) {
   return expr.fields.some(matchesBuiltIn) ? "excludeIterables" : null;
 }
 
-// Keep interfaces assignable when the object already excludes iterables.
-// Adding a string index signature here would rule out those interfaces.
+// Omit the index signature for interfaces only when the object already
+// excludes iterables. The methods guard still allows Map.prototype.entries.
+function guardExcludesIterables(object: ObjectExpr) {
+  const guard = objectGuard(object);
+
+  return guard !== null && guard !== "methods";
+}
+
 function objectAlternative(member: TypeExpr, lookup: Lookup) {
   const arm = typeProjection(member);
   const type = !isString(arm) && arm.kind === "ref" ? lookup(arm.id) : arm;
 
-  if (
+  const guarded =
     type !== undefined &&
     !isString(type) &&
     type.kind === "object" &&
-    objectGuard(type)
-  ) {
-    return member;
-  }
+    guardExcludesIterables(type);
 
-  return intersect([member, anyObject]);
+  return guarded ? member : intersect([member, anyObject]);
 }
 
 type Constraints = Pick<
@@ -1212,7 +1221,7 @@ function nullableObject(type: TypeExpr): ObjectExpr | undefined {
 
 function excludesArrays(object: ObjectExpr) {
   return (
-    objectGuard(object) !== null ||
+    guardExcludesIterables(object) ||
     object.index !== undefined ||
     object.fields.some(
       ({ required, name, type }) =>
@@ -1352,7 +1361,7 @@ function fieldType(
 function objectType(
   expr: ObjectExpr,
   emit: (expr: TypeExpr) => ts.TypeNode,
-  closedObject: () => ts.TypeNode
+  context: Projection
 ) {
   const fields: ts.TypeElement[] = expr.fields.map((field) =>
     documented(
@@ -1368,8 +1377,18 @@ function objectType(
 
   const guard = objectGuard(expr);
 
-  if (guard && guard !== "closed") {
-    fields.push(excludeIterables());
+  const methods =
+    guard === "methods" &&
+    expr.fields.every(
+      ({ required, name, type }) =>
+        !required || arrayProperty(name) || context.acceptsMethod(type)
+    );
+
+  if (methods) {
+    // Arrays have unscopables. An iterable can still have its own JSON fields.
+    fields.push(forbidSymbol("unscopables"));
+  } else if (guard === "open" || guard === "excludeIterables") {
+    fields.push(forbidSymbol("iterator"));
   }
 
   // A conditional pattern can introduce arbitrary keys in an object literal.
@@ -1413,11 +1432,11 @@ function objectType(
   if (guard === "closed") {
     return f.createIntersectionTypeNode([
       objectTypeNode(fields),
-      closedObject(),
+      context.closedObject(),
     ]);
   }
 
-  if (guard === "open") {
+  if (guard === "open" || methods) {
     return f.createIntersectionTypeNode([
       objectTypeNode([]),
       objectTypeNode(fields),
@@ -1805,7 +1824,7 @@ function expressionType(
 
     case "object": {
       return requireDeclaredKeys(
-        objectType(expr, emit, context.closedObject),
+        objectType(expr, emit, context),
         expr,
         context.acceptsMethod
       );
@@ -2125,8 +2144,13 @@ export function emitDeclarations(
   return { statements, inline, simplify, inputType: projections.input.lookup };
 }
 
-export const emitImports = (env: TypeEnvironment): ts.ImportDeclaration[] =>
-  env.imports.map(({ name, local, from }) => {
+export function emitImports(
+  env: TypeEnvironment,
+  referenced: ReadonlySet<string>
+): ts.ImportDeclaration[] {
+  const imports = env.imports.filter(({ local }) => referenced.has(local));
+
+  return imports.map(({ name, local, from }) => {
     const specifier = f.createImportSpecifier(
       false,
       name === local ? undefined : f.createIdentifier(name),
@@ -2145,3 +2169,4 @@ export const emitImports = (env: TypeEnvironment): ts.ImportDeclaration[] =>
       f.createStringLiteral(from)
     );
   });
+}

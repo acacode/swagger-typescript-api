@@ -23,12 +23,12 @@ import type {
 } from "../runtime/types.ts";
 import { evaluatedKeys, parameterObjects } from "./composition.ts";
 import { emitDecoders } from "./decoders.ts";
-import { emitDeclarations, emitImports } from "./emit.ts";
+import { emitDeclarations } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
 import { compilerGraph } from "./limits.ts";
 import { predicates } from "./literals.ts";
 import type { Wire } from "./multipart.ts";
-import { allocate, bindTypes } from "./names.ts";
+import { bindTypes } from "./names.ts";
 import { allowsPlainText, TypeTranslator } from "./translate.ts";
 import { nestedJsonFields, references } from "./types.ts";
 import type { Enumeration, TypeExpr, TypeUse } from "./types.ts";
@@ -324,17 +324,14 @@ export function bindSchemas(
   }: ReturnType<typeof collectSchemas>["schemas"],
   reserved: readonly string[]
 ) {
-  const env = bindTypes(declarations, imported, reserved, context.options);
-  const names = env.models.map(({ identifier }) => identifier);
+  const { env, unique } = bindTypes(
+    declarations,
+    imported,
+    reserved,
+    context.options
+  );
 
-  const unique = allocate([
-    ...reserved,
-    ...names,
-    ...env.imports.map(({ local }) => local),
-    ...env.models.flatMap(({ containers }) =>
-      containers.map(({ name }) => name)
-    ),
-  ]);
+  const names = env.models.map(({ identifier }) => identifier);
 
   return {
     ...context,
@@ -403,7 +400,6 @@ export function emitSchemas({
       options.validation === "zod"
         ? emitValidators(roots, env, options.client, reserved)
         : emitDecoders(roots, env, unique, textMatchers, branchForms(forms)),
-    imports: emitImports(env),
     forms,
     usesMultipartParser,
   };
