@@ -1,0 +1,115 @@
+import { describe, expect, it } from "vitest";
+
+import type { Raw } from "../../src/ir.ts";
+import { consumerDiagnostics } from "../consumer.ts";
+import { schemaDocument } from "../schema.ts";
+import { fetchModes, generateForMode } from "../support.ts";
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const branch = (key: "then" | "else", arm: Raw) => ({ [key]: arm });
+const required = ["flag"];
+const flag = { type: "boolean" };
+
+const base = {
+  type: "object",
+  properties: { known: { type: "integer" }, flag },
+  required: ["known"],
+};
+
+const positive = {
+  required: ["label"],
+  properties: { label: { type: "string" } },
+};
+
+const active = { required, properties: { flag: { const: true } } };
+const closed = { unevaluatedProperties: false };
+
+const source = schemaDocument("3.1.2", {
+  Extra: positive,
+  Guarded: { ...base, ...closed, if: active, ...branch("then", ref("Extra")) },
+  Limited: {
+    ...base,
+    propertyNames: { enum: ["known", "flag"] },
+    if: active,
+    ...branch("then", positive),
+  },
+  Closed: {
+    ...base,
+    additionalProperties: false,
+    if: active,
+    ...branch("then", { required: ["known"] }),
+  },
+  Optional: {
+    ...closed,
+    properties: { flag },
+    if: { properties: { flag: { not: { const: true } } } },
+    ...branch("then", positive),
+    else: { required: ["other"], properties: { other: { type: "number" } } },
+  },
+  Negated: {
+    ...base,
+    ...closed,
+    if: { not: active },
+    ...branch("then", positive),
+  },
+  Test: {
+    type: "object",
+    allOf: [{ required }, { properties: { flag: { const: "on" } } }],
+  },
+  Split: {
+    allOf: [
+      {
+        type: "object",
+        required,
+        properties: { flag: { enum: ["on", "off"] } },
+      },
+      { if: ref("Test"), ...branch("then", positive) },
+    ],
+  },
+  Exact: {
+    type: "object",
+    properties: { flag: { type: "integer", format: "int64", enum: [0, 1] } },
+    if: { required, properties: { flag: { const: 1 } } },
+    ...branch("then", positive),
+  },
+});
+
+describe("Conditional tags", () => {
+  it.each([...fetchModes, "standalone"] as const)(
+    "selects the branch for a present or absent tag in %s",
+    async (mode) => {
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const active: api.Guarded = { known: 1, flag: true, label: "ok" };
+        const inactive: api.Guarded = { known: 1, flag: false };
+        const absent: api.Guarded = { known: 1 };
+        const /*TS2322*/missing/*end*/: api.Guarded = { known: 1, flag: true };
+        const /*TS2322*/disabled/*end*/: api.Guarded = { known: 1, flag: false, label: "no" };
+        const /*TS2322*/extra/*end*/: api.Guarded = { known: 1, label: "no" };
+        const quiet: api.Limited = { known: 1, flag: false };
+        const invalid: api.Limited = { known: 1, /*TS2353*/label/*end*/: "no" };
+        const constrained: api.Closed = { known: 1, flag: true };
+        const typo: api.Closed = { known: 1, flag: true, /*TS2561*/unknown/*end*/: 0 };
+        const positive: api.Optional = { flag: false, label: "yes" };
+        const implicit: api.Optional = { label: "yes" };
+        const negative: api.Optional = { flag: true, other: 1 };
+        const scalar: api.Optional = null;
+        const /*TS2322*/wrong/*end*/: api.Optional = { flag: true, label: "no" };
+        const /*TS2322*/omitted/*end*/: api.Optional = { other: 1 };
+        const present: api.Negated = { known: 1, flag: true };
+        const implicitNegative: api.Negated = { known: 1, label: "ok" };
+        const /*TS2322*/inverted/*end*/: api.Negated = { known: 1 };
+        const on: api.Split = { flag: "on", label: "yes" };
+        const off: api.Split = { flag: "off" };
+        const /*TS2322*/incomplete/*end*/: api.Split = { flag: "on" };
+        const one: api.Exact = { flag: 1n, label: "yes" };
+        const zero: api.Exact = { flag: 0n };
+        const /*TS2322*/unlabelled/*end*/: api.Exact = { flag: 1n };
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+});
