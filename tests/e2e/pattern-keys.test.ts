@@ -114,6 +114,206 @@ describe.each(fetchModes)("Closed pattern keys (%s)", (mode) => {
 });
 
 describe.each(fetchModes)("Open pattern keys (%s)", (mode) => {
+  it("narrows each literal part of a pattern without losing the string index", async () => {
+    const dictionary = {
+      type: "object",
+      patternProperties: {
+        "^item-": integer,
+        "-label$": text,
+        "-ready-": { type: "boolean" },
+      },
+    };
+
+    const entries = {
+      type: "object",
+      properties: {
+        left: { type: "object", patternProperties: { "^x-": text } },
+        right: { type: "object", patternProperties: { "^y-": text } },
+      },
+      required: ["left", "right"],
+      additionalProperties: integer,
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      info: { title: "Patterns", version: "1" },
+      paths: {
+        "/save": {
+          post: {
+            operationId: "save",
+            tags: ["items"],
+            requestBody: {
+              required: true,
+              content: { "application/json": { schema: entries } },
+            },
+            responses: { 204: { description: "Done" } },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Values: dictionary,
+          Counts: {
+            ...dictionary,
+            properties: { "item-pinned": { const: 2 } },
+            additionalProperties: false,
+          },
+          Nested: {
+            type: "object",
+            patternProperties: { "^item-": integer, "^item-id": text },
+          },
+          Escaped: {
+            type: "object",
+            patternProperties: { "^x\\.`\\$\\{\\\\😀": text },
+          },
+          Entries: entries,
+          Alternatives: {
+            type: "object",
+            anyOf: [
+              { patternProperties: { "^x-": integer } },
+              { patternProperties: { "^y-": text } },
+            ],
+          },
+          Mixed: {
+            type: "object",
+            patternProperties: {
+              "^item-": integer,
+              id$: { ...integer, format: "int64" },
+            },
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      const values: api.Values = {"item-a": 1, "a-label": "ok", "a-ready-b": true, extra: null};
+      const count: number | undefined = values["item-a"];
+      const label: string | undefined = values["a-label"];
+      const state: boolean | undefined = values["a-ready-b"];
+      const prefix: api.Values = {/*TS2322*/"item-"/*end*/: "wrong"};
+      const suffix: api.Values = {/*TS2322*/"x-label"/*end*/: 0};
+      const anywhere: api.Values = {/*TS2322*/"-ready-"/*end*/: 0};
+      const conflict: api.Values = {/*TS2322*/"item-label"/*end*/: "wrong"};
+      const nested: api.Nested = {/*TS2322*/"item-id"/*end*/: 3};
+      const typed: api.Counts = {"item-pinned": 2, "a-label": "ok"};
+      const pinned: api.Counts = {/*TS2322*/"item-pinned"/*end*/: 3};
+      const extra: api.Counts = {/*TS2322*/other/*end*/: null};
+      const escaped: api.Escaped = {"x.\`\${\\\\😀-id": "ok", "xy": true};
+      const wrong: api.Escaped = {/*TS2322*/"x.\`\${\\\\😀-id"/*end*/: true};
+      const entries: api.Entries = {left: {"y-a": 1}, right: {"x-a": 2}};
+      const inline: api.SaveInput["body"] = entries;
+      const spread: api.Counts = {...typed, "item-more": 1};
+      const own: api.Alternatives = {toString: "label", constructor: 1};
+      const mixed: api.Mixed = {"item-id": 1n, "item-a": 1};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("distinguishes line separators from literal backslashes in keys", async () => {
+    const lines = {
+      type: "object",
+      patternProperties: {
+        "^row\n": text,
+        "^row\\\\n": integer,
+        "end\r$": integer,
+        "x\u2028": text,
+        "y\u2029": text,
+      },
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      info: { title: "Patterns", version: "1" },
+      components: { schemas: { Lines: lines } },
+      paths: {
+        "/save": {
+          post: {
+            operationId: "save",
+            tags: ["items"],
+            requestBody: {
+              required: true,
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Lines" },
+                },
+              },
+            },
+            responses: { 204: { description: "Done" } },
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      String.raw`
+        declare const items: api.Client["items"];
+        interface Rows { "row\na": string; "row\\na": number }
+        declare const rows: Rows;
+        items.save({body: rows});
+        items.save({/*TS2322*/body/*end*/: {"row\na": 1}});
+        const valid: api.Lines = {"row\na": "ok", "row\\na": 1, "end\r": 2};
+        const lf: api.Lines = {/*TS2322*/"row\na"/*end*/: 1};
+        const slash: api.Lines = {/*TS2322*/"row\\na"/*end*/: "no"};
+        const cr: api.Lines = {/*TS2322*/"the-end\r"/*end*/: "no"};
+        const line: api.Lines = {/*TS2322*/"a-x\u2028b"/*end*/: 1};
+        const paragraph: api.Lines = {/*TS2322*/"a-y\u2029b"/*end*/: 1};
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps pattern keys separate when compacting intersected dictionaries", async () => {
+    const values = Array.from({ length: 17 }, (_, index) => ({
+      type: "object",
+      additionalProperties: {
+        anyOf: ["red", "blue"].map((colour) => ({
+          type: "object",
+          required: [`f${index}`],
+          properties: { [`f${index}`]: { const: colour } },
+        })),
+      },
+    }));
+
+    const schemas = {
+      Labels: { type: "object", patternProperties: { "^label-": text } },
+      Counts: { type: "object", patternProperties: { "-count$": integer } },
+      Row: {
+        allOf: [
+          { $ref: "#/components/schemas/Labels" },
+          { $ref: "#/components/schemas/Counts" },
+          ...values,
+        ],
+      },
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      info: { title: "Patterns", version: "1" },
+      paths: {},
+      components: { schemas },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+        const child: api.Row[string] = {
+          ${values.map((_, index) => `f${index}: "red"`).join(",")}
+        };
+        const row: api.Row = {child};
+        const /*TS2322*/bad/*end*/: api.Row[string]["f16"] = "green";
+        const wrong: api.Row = {/*TS2322*/"label-key"/*end*/: child};
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks named literal patterns without closing the rest of the dictionary", async () => {
     const open = {
       type: "object",

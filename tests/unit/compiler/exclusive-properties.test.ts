@@ -130,6 +130,56 @@ describe("Exclusive object requirements", () => {
   });
 
   it.each([...fetchModes, "standalone"] as const)(
+    "checks named values against a closed sibling when anyOf is redundant (%s)",
+    async (mode) => {
+      const text = { type: "string" };
+      const slug = { type: "object", properties: { slug: text } };
+      const other = { type: "object", properties: { other: text } };
+      const parent = { ...keys, type: "object" };
+      const typedId = { type: "object", properties: { id: text } };
+
+      const source = schemaDocument("3.1.2", {
+        BySlug: slug,
+        Literal: {
+          allOf: [
+            { anyOf: [reference, other] },
+            {
+              type: "object",
+              patternProperties: { "^name$": text },
+              additionalProperties: false,
+            },
+          ],
+        },
+        Known: { ...parent, anyOf: [typedId, slug] },
+        Mandatory: { ...parent, ...byId, anyOf: [other, slug] },
+        Restricted: { ...parent, anyOf: [typedId, { ...other, ...bySlug }] },
+        Indexed: {
+          ...parent,
+          anyOf: [typedId, { type: "object", additionalProperties: text }],
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        interface Extra { extra: string }
+        declare const unrelated: Extra;
+        const /*TS2559*/literal/*end*/: api.Literal = unrelated;
+        const /*TS2559*/known/*end*/: api.Known = unrelated;
+        const name: api.Literal = { name: "n" };
+        const empty: api.Known = {};
+        const id: api.Known = { id: 1 };
+        const slug: api.Restricted = { slug: "s", id: 1 };
+        type RequiredId = Assert<{} extends api.Mandatory ? false : true>;
+        type Restricted = Assert<{id: 1} extends api.Restricted | api.Indexed ? false : true>;
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each([...fetchModes, "standalone"] as const)(
     "requires an optional property that distinguishes object alternatives (%s)",
     async (mode) => {
       const text = { type: "string" };
@@ -219,6 +269,14 @@ describe("Exclusive object requirements", () => {
     const source = schemaDocument("3.1.2", {
       Restricted: { ...slug, not: byId },
       Alias: { $ref: "#/components/schemas/Restricted" },
+      Repeated: { type: "object", oneOf: [slug, slug] },
+      Mixed: { oneOf: [slug, { properties: slug.properties }] },
+      Numeric: {
+        oneOf: [
+          { type: "object", properties: { n: { type: "integer" } } },
+          { type: "object", properties: { n: { type: "number" } } },
+        ],
+      },
       Negated: {
         ...parent,
         oneOf: [slug, { $ref: "#/components/schemas/Alias" }],
@@ -252,6 +310,9 @@ describe("Exclusive object requirements", () => {
     const issues = await consumerDiagnostics(
       await generateForMode(source, "standalone"),
       `
+      type NoUniqueMatch = Assert<Equal<api.Repeated, never>>;
+      const scalar: api.Mixed = 1;
+      const decimal: api.Numeric = { n: 1.5 };
       const id: api.Negated = { id: 1 };
       const slug: api.Checked = { slug: "other" };
       const empty: api.Empty = {};

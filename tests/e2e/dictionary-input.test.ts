@@ -4,6 +4,7 @@ import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, fetchModes, generateForMode } from "../support.ts";
 
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 const integer = { type: "integer" };
 const label = { type: "string" };
 
@@ -344,6 +345,161 @@ describe.each(fetchModes)("JSON dictionary inputs (%s)", (mode) => {
       items.names({/*TS2322*/body/*end*/:[1.5]});
       items.counts({/*TS2322*/body/*end*/:{xyz:1.5}});
       function forward<T extends api.NamesInput>(input:T) { return items.names(input); }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks matching keys before applying the dictionary fallback", async () => {
+    const patterns = {
+      type: "object",
+      properties: { label, xCount: integer, total: integer },
+      patternProperties: { "^x": integer, Count$: integer, "a\\$": label },
+    };
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        paths: {
+          "/closed": save("closed", {
+            ...patterns,
+            additionalProperties: false,
+          }),
+          "/open": save("open", { ...patterns, additionalProperties: integer }),
+          "/overlap": save("overlap", {
+            type: "object",
+            patternProperties: { "^a": label, b$: integer },
+            additionalProperties: false,
+          }),
+          "/numeric": save("numeric", {
+            type: "object",
+            patternProperties: { "^1": label },
+            additionalProperties: integer,
+          }),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      interface Counts { label: string; xCount?: number; unitCount: number; "ra$e": string }
+      interface Extra extends Counts { other: number }
+      interface Wrong extends Counts { xName: string }
+      declare const counts: Counts, extra: Extra, wrong: Wrong;
+      declare const saved: { body: Counts }, invalid: { body: Wrong };
+      items.closed({body:counts});
+      items.closed(saved);
+      items.open({body:extra});
+      items.closed({body:{label:"ok",unitCount:1,"ra$e":"ok"}});
+      items.closed({/*TS2322*/body/*end*/:extra});
+      items.closed({/*TS2322*/body/*end*/:wrong});
+      items.closed(/*TS2345*/invalid/*end*/);
+      items.closed({/*TS2322*/body/*end*/:{unitCount:1.5}});
+      items.closed({/*TS2322*/body/*end*/:{xCount:1.5}});
+      interface Fraction { total: 1.5 }
+      declare const fraction: Fraction;
+      items.closed({/*TS2322*/body/*end*/:fraction});
+      items.closed({/*TS2322*/body/*end*/:{total:1.5}});
+      items.closed({/*TS2322*/body/*end*/:{"ra$e":1}});
+      items.open({/*TS2322*/body/*end*/:{other:1.5}});
+      items.open({/*TS2322*/body/*end*/:{other:"bad"}});
+      items.overlap({body:{a:"ok",b:2}});
+      items.overlap({/*TS2322*/body/*end*/:{ab:"bad"}});
+      items.overlap({/*TS2322*/body/*end*/:{ab:1}});
+      items.numeric({body:{1:"ok",2:2}});
+      items.numeric({/*TS2322*/body/*end*/:{1:1}});
+      items.numeric({/*TS2322*/body/*end*/:{2:"bad"}});
+      const broad: Record<string,string|number> = {1:1};
+      const labels: Record<\`1\${string}\`,string> = {"1":"ok","1a":"ok"};
+      const model: api.NumericInput["body"] = labels;
+      const /*TS2322*/invalidModel/*end*/: api.NumericInput["body"] = broad;
+      const invalidKey: api.NumericInput["body"] = {/*TS2322*/"1"/*end*/:1};
+      declare const indices: Record<number,string|number>;
+      declare const union: {1:string} | {1:string,2:string};
+      declare const uncertain: Record<string,unknown>;
+      items.numeric({/*TS2322*/body/*end*/:broad});
+      items.numeric({/*TS2322*/body/*end*/:{...broad}});
+      items.numeric({/*TS2322*/body/*end*/:uncertain});
+      items.numeric({body:labels});
+      items.numeric({body:{...model,2:2}});
+      items.numeric({/*TS2322*/body/*end*/:{...model,1:1}});
+      items.numeric({/*TS2322*/body/*end*/:{...model,2:"bad"}});
+      items.numeric({body:indices});
+      items.numeric({/*TS2322*/body/*end*/:union});
+      function submit(body: typeof labels) { return items.numeric({body}); }
+      function relay<T extends api.NumericInput>(input:T) { return items.numeric(input); }
+      function forward<T extends api.ClosedInput>(input:T) { return items.closed(input); }
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks scalar alternatives and referenced field types on submitted keys", async () => {
+    const closed = { type: "object", additionalProperties: false };
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        components: {
+          schemas: { Count: integer, Text: label, Alias: ref("Text") },
+        },
+        paths: {
+          "/mapped": save("mapped", {
+            ...closed,
+            patternProperties: {
+              "^a": ref("Alias"),
+              "^b": { type: ["integer", "null"] },
+              "^c": { oneOf: [integer, label] },
+            },
+            additionalProperties: ref("Count"),
+          }),
+          "/aliases": save("aliases", {
+            ...closed,
+            patternProperties: { "^a/": label, "^a\\/": integer },
+          }),
+          "/format": save("format", {
+            type: "object",
+            patternProperties: { "^a": integer, "^ab": { format: "int64" } },
+          }),
+          "/numbers": save("numbers", {
+            ...closed,
+            properties: { "item-id": { ...integer, format: "int64" } },
+            patternProperties: { "^item": { type: "number" } },
+          }),
+          "/own": save("own", {
+            ...closed,
+            properties: { toString: true },
+            required: ["toString"],
+            patternProperties: { x$: label },
+          }),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      items.mapped({body:{a:"ok",b:null,c:2,other:1}});
+      items.mapped({body:{c:"ok",b:2}});
+      items.mapped({/*TS2322*/body/*end*/:{a:1}});
+      items.mapped({/*TS2322*/body/*end*/:{b:1.5}});
+      items.mapped({/*TS2322*/body/*end*/:{c:1.5}});
+      items.mapped({/*TS2322*/body/*end*/:{other:1.5}});
+      items.aliases({body:{}});
+      items.aliases({/*TS2322*/body/*end*/:{"a/b":1}});
+      items.aliases({/*TS2322*/body/*end*/:{"a/b":"wrong"}});
+      items.numbers({body:{"item-id":1n,item:1.5}});
+      items.format({body:{ab:1}});
+      items.format({/*TS2322*/body/*end*/:{ab:1n}});
+      items.own({body:{toString:"own",x:"ok"}});
+      items.own({/*TS2322*/body/*end*/:{x:"missing"}});
     `
     );
 
