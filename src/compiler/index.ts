@@ -21,7 +21,12 @@ import type {
   MultipartSequence,
   TextDecoding,
 } from "../runtime/types.ts";
-import { evaluatedKeys, parameterObjects } from "./composition.ts";
+import type { ClosedBound } from "./composition.ts";
+import {
+  closedBodyKeys,
+  evaluatedKeys,
+  parameterObjects,
+} from "./composition.ts";
 import { emitDecoders } from "./decoders.ts";
 import { emitDeclarations } from "./emit.ts";
 import { urlFormReplies } from "./form-fields.ts";
@@ -49,7 +54,7 @@ export interface SchemaCollector {
   readonly client: boolean;
   readonly forms: Forms;
   parameterObject: ReturnType<typeof parameterObjects>;
-  inferBody: (media: Media) => ReturnType<SchemaCollector["parameterObject"]>;
+  inferBody: (media: Media) => ClosedBound | "open" | null;
   usesText: (media: Media, direction: Direction) => boolean;
   checkText: (site: Media | Parameter, omitNull?: boolean) => void;
   type: (
@@ -224,7 +229,13 @@ export function collectSchemas<T>(
       return evaluatedKeys(graph, media.schema);
     }
 
-    return mode !== null && encoding === "form" ? "open" : mode;
+    if (mode === null || mode === "open" || !media.schema) {
+      return mode;
+    }
+
+    return encoding === "form"
+      ? "open"
+      : closedBodyKeys(graph, media.schema, mode);
   }
 
   const operations = collect({

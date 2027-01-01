@@ -794,11 +794,13 @@ type RequiredMethods<
       : never;
 }[K];
 
-type JsonBound = string[] | "closed";
+type JsonNames = string[] | "closed";
+
+type JsonBound = JsonNames | { exclusive: JsonNames };
 
 type ClosedJson = JsonBound | { nested: JsonBound };
 
-type JsonMode = "json" | { nested: "json" } | ClosedJson;
+type JsonMode = "json" | DictionaryRule | { nested: "json" } | ClosedJson;
 
 type NonObject = TextScalar | readonly unknown[];
 
@@ -829,38 +831,64 @@ type OtherKeys<S, Model, Names> = S extends readonly unknown[]
 type AllowedNames<
   T,
   Mode,
-  Bound = Mode extends { nested: infer B } ? B : Mode,
+  Base = Mode extends { nested: infer B } ? B : Mode,
+  Bound = Base extends { exclusive: infer K } ? K : Base,
 > = Bound extends string[]
   ? Bound[number] & FieldNames<T>
   : FieldNames<DeclaredMembers<T>>;
 
 type NonCallableObject = object & { [Symbol.hasInstance]?: never };
 
+// A trigger must survive JSON encoding. Its own members may be omitted.
+type TriggerMember =
+  | TextScalar
+  | null
+  | OmittedJsonField
+  | TriggerMember[]
+  | { [name: string]: TriggerMember };
+
+type TriggerObject = object | Record<string, TriggerMember>;
+
+type TriggerResult = TextScalar | null | (NonCallableObject & TriggerObject);
+
+/** @public */
+export type JsonTriggerValue =
+  | TextScalar
+  | null
+  | (TriggerObject &
+      (
+        | { toJSON(key: string): TriggerResult }
+        | (NonCallableObject & { toJSON?: TriggerResult | symbol | undefined })
+      ));
+
+// A wide property union can exceed TypeScript's discriminant limit.
+// Keep a direct alternative for declared JSON values in a model.
 type DeclaredValue =
   | NonCallableObject
   | (object & { bind?: never })
-  | PresentJsonValue
-  | symbol
-  | undefined;
+  | TextScalar
+  | null;
 
 // TypeScript checks a discriminated union against the source's declared
 // keys. Keep the unknown branch so callers can read and write any value.
+// A known omitted value must also match the impossible iterator branch.
 type DeclaredField<
   K extends keyof Prototype,
+  Present,
+  Omitted = never,
   Value = unknown,
 > = globalThis.NoInfer<
   | Record<K, null>
+  | (Omitted & { [Symbol.iterator]: never })
   | (Record<K, Value> &
-      globalThis.NoInfer<
-        Record<K, Value & DeclaredValue> | { [Symbol.iterator]: never }
-      >)
+      globalThis.NoInfer<Record<K, Present> | { [Symbol.iterator]: never }>)
 >;
 
 type DeclaredFields<Keys> = Keys extends [
   infer K extends keyof Prototype,
   ...infer Rest,
 ]
-  ? DeclaredField<K> & DeclaredFields<Rest>
+  ? DeclaredField<K, DeclaredValue> & DeclaredFields<Rest>
   : unknown;
 
 // Keep a single alternative for the entire object. One per field would
@@ -982,9 +1010,11 @@ type JsonAlternative<T, S> = [S] extends [never]
   ? T
   : S extends unknown
     ? T extends object
-      ? RequiredJsonKeys<T> extends keyof JsonFields<S>
-        ? { readonly [K in keyof T]: JsonAlternative<T[K], JsonChild<S, K>> }
-        : never
+      ? IsRecursiveContainer<T> extends true
+        ? T
+        : RequiredJsonKeys<T> extends keyof JsonFields<S>
+          ? { readonly [K in keyof T]: JsonAlternative<T[K], JsonChild<S, K>> }
+          : never
       : T
     : never;
 
@@ -1010,11 +1040,15 @@ type NestedJsonObject<T, S> =
       : NestedJsonFields<T, MatchingJson<T, S>>
     : never;
 
-type IsRecursiveArray<T> = T extends readonly (infer Item)[]
+type IsRecursiveContainer<T> = T extends readonly (infer Item)[]
   ? [Item] extends [T]
     ? true
     : false
-  : false;
+  : string extends keyof T
+    ? [T[string], TriggerMember] extends [TriggerMember, T[string]]
+      ? true
+      : false
+    : false;
 
 // Arrays and tuples have all three members. An object can still declare
 // a length or an iterator without serializing as an array.
@@ -1025,17 +1059,17 @@ type NonArrayObject =
 
 type NestedJson<T, S, All = T> = [S] extends [never]
   ? T
-  : T extends readonly unknown[]
-    ? IsRecursiveArray<T> extends true
+  : T extends object
+    ? IsRecursiveContainer<T> extends true
       ? T
-      : NestedJsonFields<T, S>
-    : T extends object
-      ? NestedJsonObject<T, RemainingJson<T, All, S>> &
-          ObjectBase<T> &
-          ([Extract<S, readonly unknown[]>] extends [never]
-            ? unknown
-            : NonArrayObject)
-      : T;
+      : T extends readonly unknown[]
+        ? NestedJsonFields<T, S>
+        : NestedJsonObject<T, RemainingJson<T, All, S>> &
+            ObjectBase<T> &
+            ([Extract<S, readonly unknown[]>] extends [never]
+              ? unknown
+              : NonArrayObject)
+    : T;
 
 type SerialisedValue<T, S> = T & (NestedJson<T, S> | PresentJsonModel<T>);
 
@@ -1073,7 +1107,7 @@ type OmittedJsonKeys<T> = T extends object
 
 // An unresolved generic body may already guarantee all required values.
 type PresentJsonModel<T> = T extends object
-  ? IsRecursiveArray<T> extends true
+  ? IsRecursiveContainer<T> extends true
     ? T
     : {
         [K in keyof T]: K extends RequiredJsonKeys<T>
@@ -1083,7 +1117,7 @@ type PresentJsonModel<T> = T extends object
   : T;
 
 type NestedRequestFields<T> = T extends object
-  ? IsRecursiveArray<T> extends true
+  ? IsRecursiveContainer<T> extends true
     ? T
     : (T extends readonly unknown[] ? unknown : ObjectBase<T>) &
         RequestFields<{
@@ -1099,6 +1133,14 @@ type CheckedNestedJson<
 > = [S] extends [Model]
   ? T
   : (Extract<S, T | JsonAlternative<T, S>> & Model) | PresentJsonModel<T>;
+
+// A callable with attached metadata can also match a non-callable object.
+// Check its projection before combining object or property alternatives.
+type OmittedMethods<T, K> = T extends NonObject
+  ? never
+  : K extends keyof T
+    ? OmittedJsonKey<K, JsonField<Extract<T[K], Callable>>>
+    : never;
 
 type CheckedJsonFields<
   T,
@@ -1125,12 +1167,29 @@ type CheckedJsonFields<
   ? CheckedNestedJson<NestedRequestFields<T>, Source, K>
   : [K] extends [never]
     ? T
-    : PresentJsonFields<
-        T,
-        never,
-        K & keyof T,
-        OmittedJsonKeys<DeclaredMembers<Source>>
-      >;
+    : [OmittedMethods<Source, K & keyof Prototype>] extends [never]
+      ? PresentJsonFields<
+          T,
+          never,
+          K & keyof T,
+          OmittedJsonKeys<DeclaredMembers<Source>>
+        >
+      : never;
+
+type ClosedJsonFields<
+  T,
+  Supplied,
+  Mode,
+  Keys,
+  Values = Supplied,
+  All = T,
+> = CheckedJsonFields<T, Values, Mode, All> &
+  object &
+  JsonMethods<T> &
+  ForbiddenFields<
+    | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
+    | Exclude<typeof Symbol.hasInstance, Keys>
+  >;
 
 type JsonAlternatives<
   T,
@@ -1143,13 +1202,7 @@ type JsonAlternatives<
   ? CheckedJsonFields<T, Values, Mode>
   : T extends object
     ? Mode extends ClosedJson
-      ? CheckedJsonFields<T, Values, Mode, All> &
-          object &
-          JsonMethods<T> &
-          ForbiddenFields<
-            | OtherKeys<Supplied, T, AllowedNames<T, Mode>>
-            | Exclude<typeof Symbol.hasInstance, Keys>
-          >
+      ? ClosedJsonFields<T, Supplied, Mode, Keys, Values, All>
       : CheckedJsonFields<T, Values, Mode, All> & ObjectBase<T>
     : T;
 
@@ -1231,7 +1284,7 @@ type JsonObjectCheck<Required, S, Checked> = [Required] extends [never]
 // submitted keys are still unresolved.
 type BoundedJson<T, Mode> = [RequiredJsonKeys<T>] extends [never]
   ? never
-  : Mode extends "json"
+  : Mode extends "json" | DictionaryRule
     ? T extends NonObject | null | undefined
       ? T
       : T extends Transport
@@ -1243,13 +1296,35 @@ type BoundedJson<T, Mode> = [RequiredJsonKeys<T>] extends [never]
       ? Extract<T, NonObject | null | undefined>
       : never;
 
+// The original request can be generic even when its body bound is known.
+// Check the inferred fields directly, including both sides of an intersection.
+type BoundedMethods<T, S, Mode, Keys> = Mode extends JsonBound
+  ? [RequiredJsonMethods<T>, Extract<S, NonJsonObject>] extends [keyof T, never]
+    ? (T extends object ? ClosedJsonFields<T, S, Mode, Keys, S> : never) & {
+        [K in RequiredJsonKeys<T>]: K extends keyof S
+          ? S[K] &
+              (
+                | null
+                | (TextScalar & {
+                    [Symbol.hasInstance]?: never;
+                    [Symbol.toPrimitive]?: never;
+                    toJSON?: never;
+                  })
+              )
+          : never;
+      }
+    : never
+  : never;
+
 type JsonBody<
   T,
   Supplied,
   Mode,
   Keys,
   Original = unknown,
-  Values = JsonValues<T, Supplied, Original>,
+  Values = Mode extends [keyof Prototype]
+    ? Supplied | JsonChild<Original, "body">
+    : JsonValues<T, Supplied, Original>,
   Model = JsonAlternatives<T, Supplied, Mode, Keys, Values>,
 > = JsonObjectCheck<
   Mode extends { nested: unknown }
@@ -1260,11 +1335,14 @@ type JsonBody<
 > &
   ([RequiredJsonMethods<T>] extends [never]
     ? Model
-    : MatchedBodies<Model, UnmatchedObjects<Values, Model>>);
+    : | MatchedBodies<Model, UnmatchedObjects<Values, Model>>
+      | BoundedMethods<T, Supplied, Mode, Keys>);
 
-type JsonChecks<Model, Mode> = Mode extends "json"
-  ? RequiredJsonMethods<Model> | RequiredUnknown<Model>
-  : Extract<Mode, JsonMode>;
+type JsonChecks<Model, Mode> = Mode extends { nested: unknown }
+  ? Mode
+  : Mode extends "json" | DictionaryRule
+    ? RequiredJsonMethods<Model> | RequiredUnknown<Model>
+    : Extract<Mode, JsonMode>;
 
 type RequestFields<T> = T extends object
   ? [RequiredJsonMethods<T>] extends [never]
@@ -1272,26 +1350,289 @@ type RequestFields<T> = T extends object
     : NoInfer<object & { [K in keyof T]: T[K] }>
   : T;
 
+// A generic bound cannot resolve Extract against an invalid transport.
+// Branded symbols also satisfy object but retain their conversion method.
+type BoundedObject<T> = Extract<T, object> & { [Symbol.toPrimitive]?: never };
+
+type NonJsonObject =
+  | NonObject
+  | Transport
+  | symbol
+  | Callable
+  | (abstract new (...args: never[]) => void);
+
+// Check a mapped copy of the interface against each index signature.
+// The same alternative must allow the submitted keys and their values.
+type ClosedJsonInterface<T, S, Mode, Keys> = Mode extends
+  | JsonNames
+  | { nested: JsonNames }
+  ? string extends keyof T
+    ? [S] extends [T]
+      ? never
+      : [Extract<S, NonJsonObject>] extends [never]
+        ? T extends object
+          ? { [K in keyof S]: S[K] } extends T
+            ? JsonBody<DeclaredMembers<T>, S, Mode, Keys>
+            : never
+          : never
+        : never
+    : never
+  : never;
+
+// Infer finite keys separately. A dictionary bound may also include the
+// value types of its named fields, which do not apply to additional keys.
+/** @public */
+export type DictionaryFields<Keys, Names, Value> = {
+  [K in Keys & (string | number)]?: string extends Keys
+    ? unknown
+    : `${K}` extends Names
+      ? unknown
+      : Value;
+};
+
+type DictionaryArgument<T, S, Rule> = T extends object
+  ? string extends keyof T
+    ? [RequiredJsonMethods<T>] extends [never]
+      ? [S] extends [object]
+        ? [Extract<S, NonJsonObject>] extends [never]
+          ? { [P in keyof S]: S[P] } extends CheckedJsonFields<T, S, Rule>
+            ? S & JsonObjectBody
+            : never
+          : never
+        : never
+      : never
+    : never
+  : never;
+
+interface PropertyTypes {
+  string: string;
+  boolean: boolean;
+  number: number;
+  integer: number;
+  unknown: unknown;
+}
+
+export type PropertyArm = Record<string, keyof PropertyTypes>;
+
+export interface PropertyChoice {
+  alternatives: PropertyArm[];
+  exclusive: boolean;
+}
+
+type IntegerNames<Arm> = {
+  [K in keyof Arm]: Arm[K] extends "integer" ? K : never;
+}[keyof Arm];
+
+// A widened number may match. Only a literal can prove or exclude an integer.
+type CheckArm<
+  S,
+  Arm extends PropertyArm,
+  Match,
+  Fraction,
+  Uncertain = never,
+  Integers extends PropertyKey = IntegerNames<Arm>,
+> = S extends {
+  [K in keyof Arm]: PropertyTypes[Arm[K]];
+} & (infer Values extends Record<Integers, number>)
+  ? [S[keyof S & keyof Arm]] extends [PresentJsonValue]
+    ? [Integers] extends [never]
+      ? Match
+      : `${Values[Integers]}` extends IntegerText
+        ? Match
+        : [{ [K in Integers]: FractionalNumber<Values[K]> }[Integers]] extends [
+              never,
+            ]
+          ? Uncertain
+          : Fraction
+    : Uncertain
+  : never;
+
+type OtherMatches<S, Arms extends PropertyArm[], Index> = {
+  [I in keyof Arms]: I extends Index
+    ? never
+    : CheckArm<S, Arms[I], true, never>;
+}[number];
+
+type PossibleMatches<S, Arms extends PropertyArm[]> = {
+  [I in keyof Arms]: keyof Arms[I] extends keyof DefinedFields<
+    S,
+    OmittedJsonField
+  >
+    ? CheckArm<S, Arms[I], true, never, true>
+    : never;
+}[number];
+
+// Compare indices so duplicate alternatives still count twice.
+type InvalidAlternatives<S, Arms extends PropertyArm[], Exclusive> = {
+  [I in keyof Arms]: CheckArm<
+    S,
+    Arms[I],
+    Exclusive extends true ? OtherMatches<S, Arms, I> : never,
+    [PossibleMatches<S, Arms>] extends [never] ? true : never
+  >;
+}[number];
+
+type InvalidChoices<S, Rule extends PropertyChoice> = S extends object
+  ? InvalidAlternatives<
+      { [K in keyof S]: JsonField<S[K]> },
+      Rule["alternatives"],
+      Rule["exclusive"]
+    >
+  : never;
+
+interface IntegerDictionary {
+  integerValuesExcept: string[];
+  integerItems?: boolean;
+}
+
+export type DictionaryRule = "dictionary" | IntegerDictionary | PropertyChoice;
+
+type IntegerText = `${bigint}` | `${number}e+${number}`;
+
+type FractionalNumber<V> = V extends number
+  ? `${V}` extends IntegerText
+    ? never
+    : `${V}` extends `${number}.${number}` | `${number}e-${number}`
+      ? V
+      : never
+  : never;
+
+type FractionalEntries<S, Names> = S extends object
+  ? {
+      [K in keyof S]-?: `${K & (string | number)}` extends Names
+        ? never
+        : FractionalNumber<S[K]>;
+    }[keyof S]
+  : never;
+
+type FractionalValues<
+  S,
+  Rule extends IntegerDictionary,
+  Names = Rule["integerValuesExcept"][number],
+> = Rule extends { integerItems: boolean }
+  ? S extends readonly unknown[]
+    ? Rule["integerItems"] extends true
+      ? FractionalNumber<S[number]>
+      : never
+    : FractionalEntries<S, Names>
+  : FractionalEntries<S, Names>;
+
+export interface IntegerFields {
+  integerFields: string[];
+  mode: unknown;
+}
+
+type KeyedRule = ClosedJson | IntegerDictionary | PropertyChoice;
+
+type KeyedMode = KeyedRule | { mode: KeyedRule };
+
+type BaseMode<M> = M extends IntegerFields ? M["mode"] : M;
+
+// A submitted union can have different integer fields on each member.
+type FractionalFields<S, Names extends string> = S extends NonObject
+  ? never
+  : S extends infer Values extends Partial<
+        Record<Names, number | null | undefined>
+      >
+    ? { [K in Names]: FractionalNumber<Values[K]> }[Names]
+    : never;
+
+// Infer fresh literals but keep the whole model available to a generic relay.
+type CheckIntegers<S, M, Supplied = unknown> = M extends IntegerFields
+  ? [FractionalFields<S, M["integerFields"][number]>] extends [never]
+    ? Supplied
+    : never
+  : unknown;
+
+type DictionaryBody<T, S, Rule> = Rule extends PropertyChoice
+  ? [InvalidChoices<S, Rule>] extends [never]
+    ? DictionaryArgument<T, S, Rule>
+    : never
+  : Rule extends IntegerDictionary
+    ? [FractionalValues<S, Rule>] extends [never]
+      ? DictionaryArgument<T, S, Rule>
+      : never
+    : DictionaryArgument<T, S, Rule>;
+
+type SubmittedDictionary<Original, Supplied, S = FieldAt<Original, "body">> = [
+  S,
+] extends [never]
+  ? Supplied
+  : S;
+
+// A generic body can already declare the required method while its field
+// checks remain unresolved. Only accept a single closed key here. An object
+// with a projection method needs the ordinary value check.
+type ForwardedBody<T, Mode, Keys, Input> = Mode extends [
+  infer K extends keyof Prototype,
+]
+  ? "contentType" extends keyof Input
+    ? never
+    : K extends RequiredJsonMethods<T> & Keys
+      ? | Extract<T, NonObject | null | undefined>
+        | (BoundedObject<T> &
+            JsonObjectBody &
+            (K extends "valueOf" ? unknown : { valueOf?: () => object }) &
+            DeclaredField<
+              K,
+              never,
+              | Record<K, void>
+              | Record<K, globalThis.Symbol | Callable | { toJSON?: unknown }>
+            > &
+            ForbiddenFields<Exclude<Keys, K | symbol> & PropertyKey>)
+      : never
+  : never;
+
 type CheckedBody<
   Model,
   Supplied,
-  Invalid,
+  Input,
   Mode,
   Keys,
   Original,
+  Invalid =
+    | InvalidBody<Input>
+    | (Mode extends "range" ? never : Blob)
+    | (Mode extends "form" | "range" ? never : URLSearchParams)
+    | (Mode extends JsonMode ? never : null | readonly unknown[]),
   Native = Extract<Transport, Model>,
-> = [Native | JsonChecks<Model, Mode>] extends [never]
-  ? Model
-  : unknown extends Supplied
-    ? Supplied & Model
-    : | BoundedJson<Model, Mode>
-      | ([Native] extends [never]
-          ? JsonBody<Model, Supplied, Mode, Keys, Original>
-          : [Extract<Supplied, Invalid & Model>] extends [never]
-            ? Mode extends JsonMode
-              ? JsonBody<Model, Supplied, Mode, Keys, Original>
-              : Model
-            : never);
+  Checks = JsonChecks<Model, Mode>,
+> =
+  | (Mode extends DictionaryRule
+      ? unknown extends Supplied
+        ? Supplied & Model
+        : DictionaryBody<Model, SubmittedDictionary<Original, Supplied>, Mode>
+      : never)
+  | (([Native | Checks] extends [never]
+      ? Model
+      : | ([Checks] extends [never]
+            ? BoundedObject<Model> & JsonObjectBody
+            : never)
+        | ForwardedBody<Model, Mode, Keys, Input>
+        | ClosedJsonInterface<Model, FieldAt<Original, "body">, Mode, Keys>
+        | (unknown extends Supplied
+            ? Supplied & Model
+            : | BoundedJson<Model, Mode>
+              | ([Native] extends [never]
+                  ? JsonBody<Model, Supplied, Mode, Keys, Original>
+                  : [Extract<Supplied, Invalid & Model>] extends [never]
+                    ? Mode extends JsonMode
+                      ? JsonBody<Model, Supplied, Mode, Keys, Original>
+                      : Model
+                    : never))) &
+      (Mode extends PropertyChoice
+        ? [InvalidChoices<FieldAt<Original, "body">, Mode>] extends [never]
+          ? unknown
+          : never
+        : Mode extends IntegerDictionary
+          ? string extends Keys
+            ? unknown
+            : [FractionalValues<FieldAt<Original, "body">, Mode>] extends [
+                  never,
+                ]
+              ? unknown
+              : never
+          : unknown));
 
 // An index signature on a constituent of a closed model does not allow
 // extra literal keys that disappeared from the inferred body.
@@ -1326,34 +1667,129 @@ type CheckedBodyKeys<
         ? object & {
             [K in Keys]?: K extends keyof Supplied ? Supplied[K] : unknown;
           }
-        : ForbiddenFields<
-            Exclude<
-              BodyKeyNames<Keys, Original>,
-              BodyFields<Model, Keys, Mode> | BodyFields<Supplied>
-            >
-          >);
+        : Mode extends DictionaryRule
+          ? unknown
+          : ForbiddenFields<
+              Exclude<
+                BodyKeyNames<Keys, Original>,
+                BodyFields<Model, Keys, Mode> | BodyFields<Supplied>
+              >
+            >);
+
+type RequiredJsonNames<T> = T extends object
+  ? keyof {
+      [K in keyof T as Partial<Pick<T, K>> extends Pick<T, K> ? never : K]: K;
+    }
+  : never;
+
+// Only relax a key that selects another alternative. A read-only key
+// excluded from the entire request still has its original model type.
+type OmissibleJsonKey<T, K extends keyof T, Names> = [K, undefined] extends [
+  Names & (string | number),
+  T[K],
+]
+  ? [Required<T>[K]] extends [never]
+    ? K
+    : string extends keyof T
+      ? never
+      : K
+  : never;
+
+type OmissibleJsonKeys<T, Names> = keyof {
+  [K in keyof T as OmissibleJsonKey<T, K, Names>]: K;
+};
+
+// Preserve intersections on open models. A mapped copy can turn an open
+// object with optional fields into a weak type with no shared keys.
+type JsonRequestModel<
+  T,
+  Names = RequiredJsonNames<Exclude<T, NonJsonObject>>,
+> = T extends object
+  ? T extends NonJsonObject
+    ? T
+    : [OmissibleJsonKeys<T, Names>] extends [never]
+      ? T
+      : ObjectBase<T> & {
+          [K in keyof T]: [OmissibleJsonKey<T, K, Names>] extends [never]
+            ? T[K]
+            : T[K] | undefined;
+        }
+  : T;
 
 /** @public */
 export type CheckedRequest<
   Input,
   Supplied,
-  Mode = "json",
+  Rule = "json",
   Keys extends PropertyKey = never,
   Original = unknown,
+  Mode = BaseMode<Rule>,
 > = (PropertyKey extends Keys ? Original : unknown) & {
   [K in keyof Input]: K extends "body"
     ? CheckedBody<
-        RequestFields<Input[K]>,
+        RequestFields<
+          Mode extends JsonMode ? JsonRequestModel<Input[K]> : Input[K]
+        >,
         Supplied,
-        | InvalidBody<Input>
-        | (Mode extends "range" ? never : Blob)
-        | (Mode extends "form" | "range" ? never : URLSearchParams)
-        | (Mode extends JsonMode ? never : null | readonly unknown[]),
+        Input,
         Mode,
         JsonKeys<Keys, FieldAt<Original, "body">>,
         Original
       > &
-        CheckedBodyKeys<Input[K], Supplied, Keys, Mode, Original>
+        CheckedBodyKeys<Input[K], Supplied, Keys, Mode, Original> &
+        CheckIntegers<
+          FieldAt<Original, "body">,
+          Rule,
+          Supplied | NoInfer<Input[K]>
+        >
+    : Input[K];
+};
+
+// Check the submitted keys once. Mapping the entire model for each arm
+// would visit every other alternative's excluded fields.
+type WithoutUndefined<S> = {
+  [
+    K in keyof S as [K, S[K]] extends [string | number, undefined] ? never : K
+  ]: S[K];
+};
+
+type ScalarChoiceBody<
+  Model,
+  Supplied,
+  Keys extends PropertyKey,
+  Original,
+  Body = SubmittedDictionary<Original, Supplied>,
+  Names = FieldNames<NonNullable<Model>>,
+  Extra extends PropertyKey =
+    | OtherKeys<Supplied, Model, Names>
+    | Exclude<BodyKeyNames<Keys, Original>, Names>,
+> = (unknown extends Supplied
+  ? Supplied & Model
+  : (Model | ([WithoutUndefined<Body>] extends [Model] ? Body : never)) &
+      ([Extract<Supplied | Body, NonJsonObject>] extends [never]
+        ? unknown
+        : NonCallableObject) &
+      ([Extra] extends [never] ? unknown : ForbiddenFields<Extra>)) &
+  (PropertyKey extends Keys
+    ? object & {
+        [K in Keys]?: K extends keyof Supplied ? Supplied[K] : unknown;
+      }
+    : unknown);
+
+/** @public */
+export type CheckedChoiceRequest<
+  Input,
+  Supplied,
+  Integers extends string[],
+  Keys extends PropertyKey,
+  Original,
+> = (PropertyKey extends Keys ? Original : unknown) & {
+  [K in keyof Input]: K extends "body"
+    ? ScalarChoiceBody<Input[K], Supplied, Keys, Original> &
+        CheckIntegers<
+          FieldAt<Original, "body">,
+          { mode: "json"; integerFields: Integers }
+        >
     : Input[K];
 };
 
@@ -1423,11 +1859,25 @@ type MediaKeys<Inferred extends PropertyKey, Body, Original> =
       ? Inferred & string
       : Inferred;
 
-// Exclude cannot simplify a generic array. Arrays without a callable
-// signature or the append method of either form transport are JSON inputs.
-type RangeJsonArray<Body, Mode> = Mode extends { nested: unknown }
-  ? Extract<Body, readonly unknown[]> & NonCallableObject & { append?: never }
-  : never;
+// A closed model can include the implicit Blob arm in its generic bound.
+// Keep the detailed check for required values and for branded scalars,
+// which also satisfy object but have a valueOf key.
+type BoundedRangeJson<
+  Body,
+  Mode,
+  Keys,
+  Names = Mode extends string[] ? Mode[number] : MemberKeys<Body>,
+> = [JsonChecks<Body, Mode>] extends [never]
+  ? BoundedObject<Body> & NonCallableObject & { append?: never }
+  : Mode extends { nested: unknown }
+    ? Extract<Body, readonly unknown[]> & NonCallableObject & { append?: never }
+    : [RequiredJsonKeys<Body> | Extract<"valueOf", Keys>] extends [never]
+      ? [Keys, Names] extends [Names | keyof Blob | symbol, Keys]
+        ? | (BoundedObject<Body> &
+              NonCallableObject & { append?: never; [Symbol.iterator]?: never })
+          | Extract<Body, null>
+        : never
+      : never;
 
 type RangeJsonBody<
   Input,
@@ -1435,13 +1885,13 @@ type RangeJsonBody<
   Mode,
   Keys extends PropertyKey,
   Original,
-  Body = FieldAt<Input, "body">,
+  Body = JsonRequestModel<FieldAt<Input, "body">>,
   // A mapped request can infer only the implicit Blob arm of a range.
   // Retain the other submitted bodies when filtering invalid values.
   Values = Original | ([Supplied] extends [never] ? Body : Supplied),
 > = (
   | Exclude<Values, InvalidBody<Input> | URLSearchParams>
-  | RangeJsonArray<Body, Mode>
+  | BoundedRangeJson<Body, Mode, Keys>
   | (Mode extends { nested: "json" }
       ? Exclude<Body, NonObject | null | undefined>
       : never)
@@ -1456,11 +1906,31 @@ type RangeJsonBody<
 // inline toJSON method. Its return type can decide whether the body is valid.
 // Keep bounded bodies on the same request so a union of media names
 // can still select the object and array alternatives together.
-type JsonSelection<Input, Checked, Additional> = Checked extends {
+type JsonSelection<Input, Checked, Additional, Guard> = Checked extends {
   body: infer Body;
 }
-  ? { [K in keyof Input]: K extends "body" ? Body | Additional : Input[K] }
+  ? {
+      [K in keyof Input]: K extends "body"
+        ? Guard & (Body | Additional)
+        : Input[K];
+    }
   : Checked;
+
+// A spread can keep a generic union on the request instead of on its body.
+// Preserve its array bound only when the entire request selects one media type.
+type BoundedArrayRequest<Input, Submitted, Body> = [Submitted] extends [
+  { contentType: FieldAt<Input, "contentType"> },
+]
+  ? Body extends readonly unknown[]
+    ? Input & {
+        body: Body &
+          NonCallableObject & {
+            append?: never;
+            length: keyof SubmittedArray<Submitted, Input>;
+          };
+      }
+    : never
+  : never;
 
 type SelectedRequest<
   Input,
@@ -1470,27 +1940,48 @@ type SelectedRequest<
   Inferred extends PropertyKey,
   Original,
   Rule = Selection extends [infer Kind, unknown] ? Kind : Selection,
-  Mode = Selection extends [unknown, infer Bound] ? Bound : "json",
+  Bound = Selection extends [unknown, infer B] ? B : "json",
+  Mode = BaseMode<Bound>,
   Supplied = SubmittedBody<Submitted, Name>,
   Json = Mode extends { nested: unknown }
     ? NestedBody<Submitted, Name> | Original
     : [RequiredJsonKeys<FieldAt<Input, "body">>] extends [never]
       ? Supplied
       : Supplied | Original,
-  Keys extends PropertyKey = Mode extends ClosedJson
+  Keys extends PropertyKey = Mode extends ClosedJson | DictionaryRule
     ? JsonKeys<MediaKeys<Inferred, FieldAt<Input, "body">, Original>, Original>
     : never,
+  Guard = CheckIntegers<
+    [Original] extends [never] ? Supplied : Original,
+    Bound
+  >,
   Bounded = BoundedJson<FieldAt<Input, "body">, Mode>,
 > =
   MediaEssence<Name> extends JsonMedia
-    ? Rule extends "range"
-      ? JsonSelection<
-          Input,
-          { body: RangeJsonBody<Input, Json, Mode, Keys, Original> },
-          | Bounded
-          | ([Bounded] extends [never] ? never : Blob & FieldAt<Input, "body">)
-        >
-      : JsonSelection<Input, CheckedRequest<Input, Json, Mode, Keys>, Bounded>
+    ? | BoundedArrayRequest<Input, Submitted, Bounded>
+      | (Mode extends DictionaryRule
+          ? JsonSelection<
+              Input,
+              CheckedRequest<Input, Json, Mode, Keys, { body: Original }>,
+              Rule extends "range" ? Blob & FieldAt<Input, "body"> : Bounded,
+              Guard
+            >
+          : Rule extends "range"
+            ? JsonSelection<
+                Input,
+                { body: RangeJsonBody<Input, Json, Mode, Keys, Original> },
+                | Bounded
+                | ([Bounded] extends [never]
+                    ? never
+                    : Blob & FieldAt<Input, "body">),
+                Guard
+              >
+            : JsonSelection<
+                Input,
+                CheckedRequest<Input, Json, Mode, Keys>,
+                Bounded,
+                Guard
+              >)
     : MediaEssence<Name> extends "application/x-www-form-urlencoded"
       ? Rule extends "range"
         ? CheckedRequest<Input, Supplied, "range">
@@ -1587,7 +2078,7 @@ export type CheckedMediaRequest<
   unknown extends RequestView<Supplied, Original>
     ? InferRequestFields<
         Supplied,
-        Extract<Closed[keyof Closed], ClosedJson>,
+        Extract<Closed[keyof Closed], KeyedMode>,
         Keys,
         FieldAt<Input, "body">
       > &
@@ -1620,7 +2111,7 @@ export type CheckedRangeRequest<
   unknown extends RequestView<Supplied, Original>
     ? InferRequestFields<
         Supplied,
-        Extract<Rules[number][1], [string, ClosedJson]>,
+        Extract<Rules[number][1], [string, KeyedMode]>,
         Keys,
         FieldAt<Input, "body"> | string | unknown[]
       > &

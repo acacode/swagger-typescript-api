@@ -1,5 +1,13 @@
 import * as ts from "typescript/ast";
 
+import type { ClosedBound } from "../compiler/composition.ts";
+import type { InputDictionary } from "../compiler/emit.ts";
+import {
+  inputDictionary,
+  inputProperties,
+  integerValues,
+  isScalarChoice,
+} from "../compiler/emit.ts";
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
 import { typeProjection } from "../compiler/names.ts";
 import type { TypeExpr, TypeUse } from "../compiler/types.ts";
@@ -25,6 +33,10 @@ import {
   mediaSpecificity,
   multipart as multipartType,
 } from "../runtime/media.ts";
+import type {
+  DictionaryRule,
+  IntegerFields,
+} from "../runtime/representations.ts";
 import {
   bodyEncoding,
   parameterEncoding,
@@ -43,12 +55,12 @@ import * as compilerApi from "../typescript.ts";
 
 const f = compilerApi.factory;
 
-type Inline = EmittedSchemas["inline"];
+type Inline = (use: TypeUse, media?: Media) => ts.TypeNode;
 
 type Deferred<T = ts.TypeNode> = (inline: Inline) => T;
 
-function defer(use: TypeUse): Deferred {
-  return (inline) => inline(use);
+function defer(use: TypeUse, media?: Media): Deferred {
+  return (inline) => inline(use, media);
 }
 
 const literal = (s: string) =>
@@ -326,7 +338,7 @@ function payload(
     return defer(body);
   }
 
-  const build = body && defer(body);
+  const build = body && defer(body, media);
 
   const item =
     media.itemSchema &&
@@ -1282,26 +1294,141 @@ function requestRule(media: RequestMedia<RuntimeRef>) {
   return mediaSpecificity(media.type) < 2 ? "range" : "open";
 }
 
+function dictionaryRule(entry: InputDictionary) {
+  return integerValues(entry.additional ?? entry.index ?? "unknown")
+    ? {
+        ...(entry.integerItems !== undefined && {
+          integerItems: entry.integerItems,
+        }),
+        integerValuesExcept: entry.fields.flatMap(({ name, type }) =>
+          integerValues(type) ? [] : [name]
+        ),
+      }
+    : "dictionary";
+}
+
+function dictionaryInput(
+  schemas: EmittedSchemas,
+  inferred: string[],
+  dictionaries: Map<string, DictionaryRule>,
+  use: TypeUse,
+  media: Media
+) {
+  const model = schemas.inline(use);
+
+  const entry = inputDictionary(use.expr, schemas.inputType);
+
+  if (
+    !entry ||
+    entry.index === undefined ||
+    entry.index === "never" ||
+    entry.patterns
+  ) {
+    return model;
+  }
+
+  dictionaries.set(media.type, entry.choice ?? dictionaryRule(entry));
+
+  if (
+    !entry.fields.length ||
+    entry.additional === undefined ||
+    entry.additional === entry.index
+  ) {
+    return model;
+  }
+
+  const { dictionaryKeys } = schemas;
+
+  if (!inferred.includes(dictionaryKeys)) {
+    inferred.push(dictionaryKeys);
+  }
+
+  const names = f.createUnionTypeNode(
+    entry.fields.map((field) => literal(field.name))
+  );
+
+  const extra = f.createTypeReferenceNode("DictionaryFields", [
+    f.createTypeReferenceNode(dictionaryKeys),
+    names,
+    schemas.inline({ ...use, expr: entry.additional }),
+  ]);
+
+  return f.createIntersectionTypeNode([model, extra]);
+}
+
+function requestModes(
+  closed: Map<string, ClosedBound>,
+  nested: string[],
+  dictionaries: Map<string, DictionaryRule>,
+  integers: Map<string, Set<string>>,
+  ranged: boolean,
+  checkPresence: boolean
+) {
+  const exact = dictionaries.values().some((rule) => rule !== "dictionary");
+  const inferKeys = closed.size > 0 || exact;
+
+  const literals = exact || integers.size > 0;
+
+  const preserveLiterals =
+    literals || nested.length > 0 || (ranged && checkPresence);
+
+  type Mode =
+    | ClosedBound
+    | DictionaryRule
+    | { nested: ClosedBound | "json" }
+    | IntegerFields;
+
+  const modes = new Map<string, Mode>([...closed, ...dictionaries]);
+
+  for (const type of nested) {
+    const dictionary = dictionaries.get(type);
+
+    modes.set(type, {
+      nested: closed.get(type) ?? "json",
+      ...(dictionary !== "dictionary" && dictionary),
+    });
+  }
+
+  for (const [type, names] of integers) {
+    const mode = modes.get(type) ?? "json";
+
+    if (!isString(mode) && "integerValuesExcept" in mode) {
+      modes.set(type, {
+        ...mode,
+        integerValuesExcept: mode.integerValuesExcept.filter(
+          (name) => !names.has(name)
+        ),
+      });
+    } else {
+      modes.set(type, { mode, integerFields: [...names] });
+    }
+  }
+
+  const captureRequest = (checkPresence || modes.size > 0) && !inferKeys;
+
+  return { modes, inferKeys, preserveLiterals, captureRequest };
+}
+
 function requestGuard(
   media: readonly RequestMedia<RuntimeRef>[],
   ranged: boolean,
   fields: FormArguments,
-  closed: Map<string, string[] | "closed">,
+  closed: Map<string, ClosedBound>,
   nested: string[],
-  checkPresence: boolean
+  checkPresence: boolean,
+  dictionaries: Map<string, DictionaryRule>,
+  integers: Map<string, Set<string>>
 ): RequestGuard {
   const [single] = media;
-  const inferKeys = closed.size > 0;
-  const preserveLiterals = nested.length > 0 || (ranged && checkPresence);
 
-  const modes = new Map<
-    string,
-    string[] | "closed" | { nested: string[] | "closed" | "json" }
-  >(closed);
-
-  for (const type of nested) {
-    modes.set(type, { nested: closed.get(type) ?? "json" });
-  }
+  const { modes, inferKeys, preserveLiterals, captureRequest } = requestModes(
+    closed,
+    nested,
+    dictionaries,
+    integers,
+    ranged,
+    checkPresence
+  );
 
   if (!ranged && media.length === 1 && single) {
     const args: string[] = [];
@@ -1315,8 +1442,7 @@ function requestGuard(
       args.push(JSON.stringify(keys));
     }
 
-    const name =
-      checkPresence && !inferKeys ? "CheckedJsonRequest" : "CheckedRequest";
+    const name = captureRequest ? "CheckedJsonRequest" : "CheckedRequest";
 
     return { name, args, inferKeys, preserveLiterals };
   }
@@ -1382,7 +1508,7 @@ export function compileOperation(
 
   const ranged = choices.some(({ type }) => mediaSpecificity(type) < 2);
 
-  const closed = new Map<string, string[] | "closed">();
+  const closed = new Map<string, ClosedBound>();
   let checked = false;
 
   if (compiler.client) {
@@ -1432,9 +1558,53 @@ export function compileOperation(
       const descriptor = operationDescriptor(op, method, schemas);
       const inputs = new Map<NodeRef, TypeExpr>();
 
+      const dictionaries = new Map<string, DictionaryRule>();
+      const integers = new Map<string, Set<string>>();
+
+      let choiceGuard: RequestGuard | undefined;
+
       const model = input(
-        (use) => {
+        (use, media) => {
           inputs.set(use.node, use.expr);
+
+          if (!compiler.client || !media) {
+            return inline(use);
+          }
+
+          if (
+            mediaSpecificity(media.type) === 2 &&
+            bodyEncoding(media.type) !== "json"
+          ) {
+            return inline(use);
+          }
+
+          const names = new Set(
+            inputProperties(use.expr, schemas.inputType)
+              .filter(({ type }) => integerValues(type))
+              .map(({ name }) => name)
+          );
+
+          if (names.size) {
+            integers.set(media.type, names);
+          }
+
+          if (!closed.has(media.type)) {
+            return dictionaryInput(schemas, inferred, dictionaries, use, media);
+          }
+
+          if (
+            !ranged &&
+            choices.length === 1 &&
+            !schemas.nestedJson.has(media) &&
+            isScalarChoice(use.expr, schemas.inputType)
+          ) {
+            choiceGuard = {
+              name: "CheckedChoiceRequest",
+              args: [JSON.stringify([...names])],
+              inferKeys: true,
+              preserveLiterals: true,
+            };
+          }
 
           return inline(use);
         },
@@ -1449,6 +1619,9 @@ export function compileOperation(
         nested.length > 0 ||
         choices.some((choice) => schemas.requiredJson.has(choice));
 
+      const guardedBody =
+        checked || checkPresence ? descriptor.body : undefined;
+
       return {
         method,
         ranged,
@@ -1458,16 +1631,19 @@ export function compileOperation(
           : [],
         jsonFields: compiler.client ? jsonFields(op, schemas, inputs) : [],
         guard:
-          (checked || checkPresence) && descriptor.body
+          choiceGuard ??
+          (guardedBody
             ? requestGuard(
-                descriptor.body.media,
+                guardedBody.media,
                 ranged,
                 fields,
                 closed,
                 nested,
-                checkPresence
+                checkPresence,
+                dictionaries,
+                integers
               )
-            : undefined,
+            : undefined),
         inferred,
         input: inputName,
         result: resultName,

@@ -788,6 +788,7 @@ export function requireBranchFields(
         required: true,
         type: "unknown",
         evaluated: false,
+        trigger: true,
       })),
     },
   };

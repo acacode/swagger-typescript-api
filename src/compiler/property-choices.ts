@@ -1,3 +1,4 @@
+import { isString } from "../input/values.ts";
 import { typeProductLimit } from "./type-products.ts";
 import type { Field, TypeExpr } from "./types.ts";
 import { intersect, union } from "./types.ts";
@@ -17,6 +18,11 @@ type ObjectExpr = Extract<TypeExpr, { kind: "object" }>;
 interface Alternative {
   names: Set<string>;
   indexed: boolean;
+}
+
+export interface PropertyProjection {
+  type: TypeExpr;
+  scalarChoice?: true;
 }
 
 function requirements(
@@ -154,22 +160,28 @@ function projectedBranch(
   };
 }
 
-function keyTest(names: string[], required: boolean): ObjectExpr {
+function keyTest(names: string[], declared?: Map<string, Field>): ObjectExpr {
   return {
     kind: "object",
+    // A group of excluded keys constrains just those names. The parent
+    // already decides whether a custom iterable is a valid object.
+    ...(declared === undefined && { additional: "never" }),
+    sharedFields: true,
+    // A required unknown intersected with an optional field can still
+    // yield undefined in a mapped request. Use the declared type here too.
     fields: names.map((name) => ({
       name,
-      required,
-      type: required ? "unknown" : "never",
+      required: declared !== undefined,
+      type: declared?.get(name)?.type ?? "never",
     })),
   };
 }
 
 // Exactly one key is present when it is in one half and all the
 // keys in the other half are absent. Emit each key once per level.
-function oneKey(names: string[]): TypeExpr {
+function oneKey(names: string[], declared: Map<string, Field>): TypeExpr {
   if (names.length < 2) {
-    return keyTest(names, true);
+    return keyTest(names, declared);
   }
 
   const mid = Math.floor(names.length / 2);
@@ -177,31 +189,29 @@ function oneKey(names: string[]): TypeExpr {
   const right = names.slice(mid);
 
   return union([
-    intersect([oneKey(left), keyTest(right, false)]),
-    intersect([oneKey(right), keyTest(left, false)]),
+    intersect([oneKey(left, declared), keyTest(right)]),
+    intersect([oneKey(right, declared), keyTest(left)]),
   ]);
 }
 
 function compactChoice(
   parent: ObjectExpr | undefined,
-  fields: Field[],
+  declared: Map<string, Field>,
   branches: Alternative[],
   exclusive: boolean
-): TypeExpr | undefined {
+): PropertyProjection | undefined {
   const keys = branches.flatMap((branch) => [...branch.names]);
   const count = keys.length;
+  const unique = new Set(keys).size;
 
-  if (
-    exclusive &&
-    (count !== branches.length || new Set(keys).size !== count)
-  ) {
+  if (exclusive && (count !== branches.length || unique !== count)) {
     return undefined;
   }
 
   const levels = exclusive ? Math.ceil(Math.log2(count)) : 0;
-  const cost = fields.length + count * (levels + 2);
+  const cost = declared.size + count * (levels + 2);
 
-  if (cost >= fields.length * branches.length || cost > typeProductLimit) {
+  if (cost >= declared.size * branches.length || cost > typeProductLimit) {
     return undefined;
   }
 
@@ -213,7 +223,7 @@ function compactChoice(
 
   const base = projectedBranch(
     parent,
-    fields,
+    [...declared.values()],
     { names: new Set(), indexed: open },
     new Set(),
     open
@@ -222,23 +232,39 @@ function compactChoice(
   // In an intersection, TypeScript consults Object.prototype before an
   // index signature even when the object has its own key of the same name.
   if (base.index === "unknown") {
-    base.conditionalNames = [
-      ...objectMethods.difference(new Set(fields.map((field) => field.name))),
-    ];
+    base.conditionalNames = [...objectMethods.difference(declared)];
   }
 
   const active = exclusive
-    ? oneKey(keys)
-    : union(branches.map(({ names }) => keyTest([...names], true)));
+    ? oneKey(keys, declared)
+    : union(branches.map(({ names }) => keyTest([...names], declared)));
 
-  return intersect([base, active]);
+  const type = intersect([base, active]);
+
+  // The request can omit undefined fields only when every name is
+  // required in at least one alternative.
+  if (
+    base.additional === "never" &&
+    base.index === undefined &&
+    unique === declared.size &&
+    base.fields.every(
+      ({ name, type: value }) =>
+        isString(value) &&
+        ["boolean", "string", "number", "integer", "int64"].includes(value) &&
+        !Object.hasOwn(Object.prototype, name)
+    )
+  ) {
+    return { type, scalarChoice: true };
+  }
+
+  return { type };
 }
 
 export function propertyChoices(
   arms: ObjectExpr[],
   exclusive: boolean,
   parent?: ObjectExpr
-): TypeExpr | undefined {
+): PropertyProjection | undefined {
   const requirementsByName = requirements(arms, parent);
 
   if (!requirementsByName || parent?.conditionalNames === "dynamic") {
@@ -253,18 +279,19 @@ export function propertyChoices(
     return undefined;
   }
 
-  const fields = [...requirementsByName.fields.values()];
-  const { branches } = requirementsByName;
+  const { fields: declared, branches } = requirementsByName;
 
   if (parent?.index === "never" || !branches.length) {
-    return "never";
+    return { type: "never" };
   }
 
-  const compact = compactChoice(parent, fields, branches, exclusive);
+  const compact = compactChoice(parent, declared, branches, exclusive);
 
   if (compact !== undefined) {
     return compact;
   }
+
+  const fields = [...declared.values()];
 
   let limit = Math.floor(
     (typeProductLimit - 1) / Math.max(branches.length, fields.length + 3)
@@ -299,5 +326,5 @@ export function propertyChoices(
     }
   }
 
-  return union(variants);
+  return { type: union(variants) };
 }

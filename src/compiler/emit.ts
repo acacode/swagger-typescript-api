@@ -4,11 +4,16 @@ import { proposeName } from "../api/plugins.ts";
 import { arrayIndex, isBoolean, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue, NodeRef, Options } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
+import type {
+  PropertyArm,
+  PropertyChoice,
+} from "../runtime/representations.ts";
 import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
+import type { PropertyProjection } from "./property-choices.ts";
 import { objectMethods, propertyChoices } from "./property-choices.ts";
-import { typeProducts } from "./type-products.ts";
+import { typeProductLimit, typeProducts } from "./type-products.ts";
 import type {
   ArrayBounds,
   ArrayTypeExpr,
@@ -955,7 +960,7 @@ function projectPresence(
   choice: Extract<TypeExpr, { members: TypeExpr[] }>,
   lookup: Lookup,
   parent?: TypeExpr
-): TypeExpr | undefined {
+): PropertyProjection | undefined {
   const object = parent === undefined ? undefined : presenceObject(parent);
 
   if (parent !== undefined && object === undefined) {
@@ -1000,18 +1005,22 @@ function projectPresence(
   }
 
   if (type.kind === "untyped") {
-    return { ...type, object: projected };
+    return { type: { ...type, object: projected.type } };
   }
 
   return type.kind === "union"
-    ? union(type.members.map((part) => (part === object ? projected : part)))
+    ? {
+        type: union(
+          type.members.map((part) => (part === object ? projected.type : part))
+        ),
+      }
     : undefined;
 }
 
-export function projectKeyChoices(
+function projectKeyChoices(
   members: TypeExpr[],
   lookup: Lookup
-): TypeExpr | undefined {
+): PropertyProjection | undefined {
   if (members.length !== 2) {
     return undefined;
   }
@@ -1030,11 +1039,297 @@ export function projectKeyChoices(
   return undefined;
 }
 
+export type InputDictionary = ObjectExpr & {
+  choice?: PropertyChoice;
+  integerItems?: boolean;
+};
+
+function scalarRequirements(fields: Field[]): PropertyArm | undefined {
+  const required: [string, PropertyArm[string]][] = [];
+
+  for (const { name, type } of fields) {
+    if (
+      !isString(type) ||
+      type === "never" ||
+      type === "Blob" ||
+      type === "int64"
+    ) {
+      return undefined;
+    }
+
+    required.push([name, type]);
+  }
+
+  return Object.fromEntries(required);
+}
+
+function typedDictionary(
+  members: TypeExpr[],
+  lookup: Lookup
+): InputDictionary | undefined {
+  if (members.length !== 2) {
+    return undefined;
+  }
+
+  const dictionary = members.find(
+    (part): part is ObjectExpr => isContainer(part) && part.kind === "object"
+  );
+
+  const choice = members.find((part) => part !== dictionary);
+
+  if (
+    dictionary?.index !== "unknown" ||
+    dictionary.additional !== "unknown" ||
+    dictionary.patterns
+  ) {
+    return undefined;
+  }
+
+  if (
+    choice === undefined ||
+    isString(choice) ||
+    (choice.kind !== "oneOf" && choice.kind !== "anyOf")
+  ) {
+    return undefined;
+  }
+
+  const arms: PropertyArm[] = [];
+  let budget = typeProductLimit;
+
+  for (const item of choice.members) {
+    // A reference projection can hide a constraint that determines membership.
+    if (!isString(item) && item.kind === "ref") {
+      return undefined;
+    }
+
+    const branch = presenceBranch(item, lookup);
+    const arm = branch && scalarRequirements(branch.object.fields);
+
+    if (!arm) {
+      return undefined;
+    }
+
+    budget -= Object.keys(arm).length * choice.members.length;
+
+    if (budget < 0) {
+      return undefined;
+    }
+
+    arms.push(arm);
+  }
+
+  return {
+    ...dictionary,
+    choice: { alternatives: arms, exclusive: choice.kind === "oneOf" },
+  };
+}
+
+export function* inputProperties(expr: TypeExpr, lookup: Lookup) {
+  for (const part of intersectionMembers([expr], lookup)) {
+    const parent = presenceObject(
+      !isString(part) && part.kind === "untyped"
+        ? resolveReference(part.object, lookup)
+        : part
+    );
+
+    for (const { name, type } of parent?.fields ?? []) {
+      yield { name, type: typeProjection(resolveReference(type, lookup)) };
+    }
+  }
+}
+
+export function isScalarChoice(expr: TypeExpr, lookup: Lookup) {
+  const root = resolveReference(expr, lookup);
+
+  return (
+    !isString(root) &&
+    root.kind === "intersection" &&
+    projectKeyChoices(root.members, lookup)?.scalarChoice === true
+  );
+}
+
+export function integerValues(type: TypeExpr) {
+  if (type === "integer") {
+    return true;
+  }
+
+  if (isString(type) || !("members" in type) || type.kind === "intersection") {
+    return false;
+  }
+
+  return (
+    type.members.includes("integer") &&
+    type.members.every(
+      (part) =>
+        part === "integer" ||
+        (!isString(part) && part.kind === "literal" && part.value === null)
+    )
+  );
+}
+
+function integerItems(type: TypeExpr, lookup: Lookup): boolean | undefined {
+  const array = resolveReference(type, lookup);
+
+  if (!isContainer(array) || array.kind !== "array" || array.prefix.length) {
+    return undefined;
+  }
+
+  const item = resolveReference(array.item, (id) => lookup(id, "constraints"));
+
+  const integer = integerValues(item);
+
+  return integer || isString(item) ? integer : undefined;
+}
+
+function dictionaryObject(type: TypeExpr): ObjectExpr | undefined {
+  const object = presenceObject(type);
+
+  if (
+    !object ||
+    object.conditionalNames !== undefined ||
+    object.additional === "never"
+  ) {
+    return undefined;
+  }
+
+  if (
+    object.index !== undefined &&
+    !isString(object.index) &&
+    !integerValues(object.index)
+  ) {
+    return undefined;
+  }
+
+  return object.fields.some(
+    ({ required, type: field }) => required || !isString(field)
+  )
+    ? undefined
+    : object;
+}
+
+function dictionaryParts(
+  member: TypeExpr,
+  lookup: Lookup
+): Constraints | undefined {
+  if (isString(member)) {
+    return undefined;
+  }
+
+  if (member.kind === "union") {
+    return choiceConstraints(member.members, lookup, {
+      arrays: [],
+      min: 0,
+      max: Infinity,
+    });
+  }
+
+  if (member.kind === "object") {
+    return { object: member, array: "never" };
+  }
+
+  return member.kind === "untyped" ? member : undefined;
+}
+
+// A dictionary applies to the object arm of a mixed schema. Array items
+// can have their own integer constraint, independent of the string index.
+function mixedDictionary(
+  members: TypeExpr[],
+  lookup: Lookup
+): InputDictionary | undefined {
+  const records: ObjectExpr[] = [];
+  let integers = false;
+
+  for (const member of members) {
+    const parts = dictionaryParts(member, lookup);
+
+    if (!parts) {
+      return undefined;
+    }
+
+    if (parts.object !== "unknown") {
+      const object = dictionaryObject(parts.object);
+
+      if (!object) {
+        return undefined;
+      }
+
+      records.push(object);
+    }
+
+    if (parts.array !== "unknown" && parts.array !== "never") {
+      const check = integerItems(parts.array, lookup);
+
+      if (check === undefined) {
+        return undefined;
+      }
+
+      integers ||= check;
+    }
+  }
+
+  const explicit = records.filter((object) => !implicitDictionary(object));
+
+  const [entry, other] = explicit.filter(
+    (object) => object.index !== undefined
+  );
+
+  const dictionary = explicit.length ? entry : records[0];
+
+  return dictionary && !other && !dictionary.fields.length
+    ? { ...dictionary, integerItems: integers }
+    : undefined;
+}
+
+export function inputDictionary(
+  expr: TypeExpr,
+  lookup: Lookup
+): InputDictionary | undefined {
+  const root = resolveReference(expr, lookup);
+
+  if (isString(root)) {
+    return undefined;
+  }
+
+  if (root.kind === "intersection") {
+    if (projectKeyChoices(root.members, lookup) === undefined) {
+      return (
+        typedDictionary(root.members, lookup) ??
+        mixedDictionary(root.members, lookup)
+      );
+    }
+
+    return root.members
+      .map(presenceObject)
+      .find((part) => part?.index !== undefined);
+  }
+
+  if (root.kind === "union") {
+    return mixedDictionary([root], lookup);
+  }
+
+  const object =
+    root.kind === "untyped" ? resolveReference(root.object, lookup) : root;
+
+  if (!isContainer(object) || object.kind !== "object") {
+    return undefined;
+  }
+
+  if (root.kind === "untyped") {
+    const check = integerItems(root.array, lookup);
+
+    if (check !== undefined) {
+      return { ...object, integerItems: check };
+    }
+  }
+
+  return object;
+}
+
 function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   const projectedKeys = projectKeyChoices(members, lookup);
 
   if (projectedKeys !== undefined) {
-    return [projectedKeys];
+    return [projectedKeys.type];
   }
 
   function objectPart(type: TypeExpr) {
@@ -1590,9 +1885,13 @@ function prototypeType() {
 // A missing property can still read through Object.prototype. TypeScript
 // includes its methods when checking assignments from ordinary objects.
 function fieldType(
-  { name, required, type }: Field,
+  { name, required, type, trigger }: Field,
   emit: (expr: TypeExpr) => ts.TypeNode
 ) {
+  if (trigger) {
+    return f.createTypeReferenceNode("JsonTriggerValue");
+  }
+
   const declared = emit(type);
 
   // The legacy accessor and getter/setter helpers are absent from keyof Object.
@@ -2020,7 +2319,7 @@ function exclusiveChoice(
   choice: Extract<TypeExpr, { members: TypeExpr[] }>,
   lookup: Lookup
 ) {
-  return projectPresence(choice, lookup) ?? union(choice.members);
+  return projectPresence(choice, lookup)?.type ?? union(choice.members);
 }
 
 function expressionType(
@@ -2448,7 +2747,13 @@ export function emitDeclarations(
     return products.simplify([...helpers, ...declarations]);
   }
 
-  return { statements, inline, simplify, inputType: projections.input.lookup };
+  return {
+    statements,
+    inline,
+    simplify,
+    inputType: projections.input.lookup,
+    dictionaryKeys: unique("DictionaryKeys"),
+  };
 }
 
 export function emitImports(

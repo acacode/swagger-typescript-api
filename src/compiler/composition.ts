@@ -108,6 +108,34 @@ export function parameterObjects(graph: Graph) {
   };
 }
 
+type ClosedKeys = string[] | "closed";
+
+export type ClosedBound = ClosedKeys | { exclusive: ClosedKeys };
+
+export function closedBodyKeys(
+  graph: Graph,
+  node: NodeRef,
+  bound: ClosedKeys
+): ClosedBound {
+  const names = bound === "closed" ? undefined : new Set(bound);
+
+  const possible = (arm: JsonValue) =>
+    arm !== false &&
+    (!names ||
+      !isRecord(arm) ||
+      strings(arm["required"]).every((key) => names.has(key)));
+
+  // A union cannot check the match count of oneOf. A required key
+  // forbidden by the enclosing object can rule out an entire branch.
+  const layers = schemaLayers(graph, node, "declarations", constraintTarget);
+
+  const exclusive = layers.some(
+    ({ schema }) => list(schema["oneOf"]).filter(possible).length > 1
+  );
+
+  return exclusive ? { exclusive: bound } : bound;
+}
+
 export function hidden(node: NodeRef, graph: Graph, direction: Direction) {
   const key = direction === "input" ? "readOnly" : "writeOnly";
 

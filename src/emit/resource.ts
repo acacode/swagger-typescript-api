@@ -22,8 +22,11 @@ const caseTypes = [
 export const contractTypes = [
   ...caseTypes,
   "DeclaredKeys",
+  "JsonTriggerValue",
+  "DictionaryFields",
   "TextValue",
   "CheckedRequest",
+  "CheckedChoiceRequest",
   "CheckedJsonRequest",
   "CheckedJsonValues",
   "ArrayRequest",

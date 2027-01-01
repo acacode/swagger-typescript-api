@@ -16,6 +16,7 @@ export interface Field {
   type: TypeExpr;
   docs?: string;
   evaluated?: false;
+  trigger?: true;
 }
 
 interface PropertyPattern {

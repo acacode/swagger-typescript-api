@@ -113,7 +113,10 @@ function argumentKeys(guard: RequestGuard | undefined) {
     return ", Original";
   }
 
-  return guard?.name === "CheckedRequest" ? ", Keys" : "";
+  return guard?.name === "CheckedRequest" ||
+    guard?.name === "CheckedChoiceRequest"
+    ? ", Keys"
+    : "";
 }
 
 function arraySource({ jsonArray, guard }: Method) {
@@ -173,10 +176,13 @@ function methodSignature(method: Method) {
     const values = [...guard.args];
 
     if (guard.inferKeys) {
-      parameters.push("Keys extends PropertyKey = never", "Original = unknown");
+      parameters.push(
+        "Keys extends PropertyKey = never",
+        `${modifier}Original = unknown`
+      );
       values.push("Keys", "Original");
     } else if (guard.name === "CheckedJsonRequest") {
-      parameters.push("Original = unknown");
+      parameters.push(`${modifier}Original = unknown`);
       values.unshift("Original");
     }
 

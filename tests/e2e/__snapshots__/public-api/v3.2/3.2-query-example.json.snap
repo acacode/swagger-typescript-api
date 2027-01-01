@@ -82,8 +82,13 @@ export const createGroup0 = (config: runtime.ClientOptions) => ({
   /** Search flights with complex criteria
    * Uses the HTTP QUERY method to perform a safe, idempotent flight search with filters that are too complex for a URL query string.
    * @request QUERY:/flights/search */
-  searchFlights: <Submitted = unknown>(
-    input: runtime.CheckedRequest<Contracts.SearchFlightsInput, Submitted>,
+  searchFlights: <const Submitted = unknown, const Original = unknown>(
+    input: runtime.CheckedJsonRequest<
+      Contracts.SearchFlightsInput,
+      Submitted,
+      Original,
+      { mode: "json"; integerFields: ["passengers"] }
+    >,
     call?: runtime.CallOptions,
   ): Promise<Contracts.SearchFlightsResult> => QUERY /flights/search
     operationId: "searchFlights"
