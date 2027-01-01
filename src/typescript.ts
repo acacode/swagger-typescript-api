@@ -5,7 +5,7 @@ import * as nodes from "typescript/ast/factory";
 import { API } from "typescript/async";
 import type { EmitContext } from "typescript/async";
 
-import { scalarText } from "./runtime/validation.ts";
+import { isString, scalarText } from "./runtime/validation.ts";
 
 // Each generation owns the compiler process and its synthetic comments until emission finishes.
 const scope = new AsyncLocalStorage<{ api: API; emitContext: EmitContext }>();
@@ -84,8 +84,10 @@ export const factory = {
     nodes.createStringLiteral(value, ts.TokenFlags.None),
   createNumericLiteral: (value: number) =>
     nodes.createNumericLiteral(scalarText(value), ts.TokenFlags.None),
-  createTypeReferenceNode: (name: string, params?: ts.TypeNode[]) =>
-    nodes.createTypeReferenceNode(id(name), params),
+  createTypeReferenceNode: (
+    name: string | ts.QualifiedName,
+    params?: ts.TypeNode[]
+  ) => nodes.createTypeReferenceNode(isString(name) ? id(name) : name, params),
   createPropertyAssignment: (name: ts.PropertyName, value: ts.Expression) =>
     nodes.createPropertyAssignment(
       undefined,

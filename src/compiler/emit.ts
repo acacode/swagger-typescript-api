@@ -4050,9 +4050,23 @@ function fieldType(
         literalType(method)
       );
 
-  return type === "never"
-    ? inherited
-    : f.createUnionTypeNode([declared, inherited]);
+  if (type === "never") {
+    return inherited;
+  }
+
+  // Inferring a recursive method while checking an unrelated array arm
+  // can re-enter the same mapped property before its type is available.
+  const value = ts.isTypeReferenceNode(declared)
+    ? f.createTypeReferenceNode(
+        f.createQualifiedName(
+          f.createIdentifier("globalThis"),
+          f.createIdentifier("NoInfer")
+        ),
+        [declared]
+      )
+    : declared;
+
+  return f.createUnionTypeNode([value, inherited]);
 }
 
 function patternIndex(match: NonNullable<ReturnType<typeof patternIndexKey>>) {
@@ -4623,6 +4637,25 @@ function patternIndexes(
   return indexes;
 }
 
+function integerVariants(part: PatternScalar): TypeExpr[] {
+  if (!permitsNumber(part)) {
+    return [];
+  }
+
+  if (isString(part)) {
+    return ["int64"];
+  }
+
+  const values =
+    "literal" in part ? [part.literal] : part.members.map(({ value }) => value);
+
+  return values.flatMap((value): TypeExpr[] =>
+    isNumber(value) && Number.isSafeInteger(value)
+      ? [{ kind: "literal", value, int64: true }]
+      : []
+  );
+}
+
 // A projected choice keeps its string index separate. TypeScript then
 // consults inherited methods first, even for a matching own JSON key.
 function objectDeclarations(expr: ObjectExpr, context: Projection) {
@@ -4630,34 +4663,54 @@ function objectDeclarations(expr: ObjectExpr, context: Projection) {
   const { patterns } = expr;
 
   if (
-    !expr.sharedFields ||
     !patterns ||
-    context.patternBranches().has(patterns)
+    (expr.index !== "unknown" &&
+      (!expr.sharedFields || context.patternBranches().has(patterns)))
   ) {
     return fields;
   }
 
   const rules = [];
 
-  for (const { source, type } of patterns) {
+  for (const { source, type, plainNumber } of patterns) {
     if (!isString(source)) {
       return fields;
     }
 
-    rules.push({ pattern: new RegExp(source, "u"), type });
+    rules.push({
+      pattern: new RegExp(source, "u"),
+      type,
+      plainNumber,
+      values: patternScalars(type, context)?.values,
+    });
   }
 
   const declared = new Set(fields.map(({ name }) => name));
   const result = [...fields];
 
   for (const name of objectMethods.difference(declared)) {
-    const types = rules.flatMap(({ pattern, type }) =>
-      pattern.test(name) ? [type] : []
-    );
+    const matching = rules.filter(({ pattern }) => pattern.test(name));
 
-    if (types.length && types.every(isString)) {
-      result.push({ name, required: false, type: intersect(types) });
+    if (
+      !matching.length ||
+      (expr.index !== "unknown" && matching.some(({ type }) => !isString(type)))
+    ) {
+      continue;
     }
+
+    const overlap =
+      matching.length > 1 &&
+      matching.some(({ values }) => !values || values.some(permitsBigint));
+
+    const types = matching.map(({ type, plainNumber, values }) => {
+      const shared = overlap || (expr.sharedNumbers === true && !plainNumber);
+
+      return shared && values
+        ? union([type, ...values.flatMap(integerVariants)])
+        : type;
+    });
+
+    result.push({ name, required: false, type: intersect(types) });
   }
 
   return result;
