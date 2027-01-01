@@ -1,10 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import * as Sta from "../../src/index.ts";
 import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { schemaDocument, validators } from "../schema.ts";
-import { doc, pets, schemaVersions } from "../support.ts";
+import {
+  contents,
+  doc,
+  generateForMode,
+  pets,
+  schemaVersions,
+} from "../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
@@ -29,6 +35,1136 @@ const expansion = (pointer: string) => ({
   code: "SCHEMA_EXPANSION",
   severity: "error",
   source: { uri: "memory:/openapi", pointer },
+});
+
+function rows(exact: boolean) {
+  const oneOf = Array.from({ length: 256 }, (_, index) => ({
+    type: "array",
+    items: {
+      type: "object",
+      required: ["tag", "id"],
+      properties: {
+        tag: { const: index },
+        id: {
+          type: "integer",
+          ...(exact && index % 2 === 0 && { format: "int64" }),
+          ...(!exact && { description: "Record identifier" }),
+        },
+      },
+    },
+  }));
+
+  return { oneOf: exact ? oneOf.toReversed() : oneOf };
+}
+
+describe("Projected intersection factors", () => {
+  it("keeps enum members nominal after removing a duplicate union", async () => {
+    const group = { anyOf: [ref("Left"), ref("Right")] };
+    const reversed = { anyOf: group.anyOf.toReversed() };
+
+    const source = schemaDocument("3.1.2", {
+      Left: { enum: ["left", "both"] },
+      Right: { enum: ["right", "both"] },
+      Either: { allOf: [group, reversed] },
+    });
+
+    const result = await pets({ source, client: false, enumStyle: "enum" });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+        type Either = Assert<Equal<api.Either, api.Left | api.Right>>;
+        const /*TS2322*/raw/*end*/: api.Either = "both";
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("retains field documentation and exact integers across reordered nested unions", async () => {
+    const strings = { type: "array", items: { type: "string" } };
+
+    const left = { anyOf: [strings, { anyOf: [strings, rows(false)] }] };
+    const right = { anyOf: [{ anyOf: [rows(true), strings] }, strings] };
+    const source = schemaDocument("3.1.2", { Row: { allOf: [left, right] } });
+    const result = await generateForMode(source, "standalone");
+    expect(contents(result)).toContain("@format int64");
+    expect(contents(result)).toContain("Record identifier");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const exact: api.Row = [{ tag: 0, id: 1n }];
+      const ordinary: api.Row = [{ tag: 255, id: 1 }];
+      const labels: api.Row = ["first", "second"];
+      type Entry = api.Row[number];
+      type Exact = Assert<Equal<Extract<Entry, { tag: 0 }>["id"], bigint>>;
+      type Ordinary = Assert<Equal<Extract<Entry, { tag: 255 }>["id"], number>>;
+      type UnknownTag = Assert<Equal<Extract<Entry, { tag: 256 }>, never>>;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("counts independent factors that differ only in a required property", async () => {
+    const field = {
+      type: "object",
+      properties: { key: { const: "a" }, value: { type: "integer" } },
+    };
+
+    const other = { type: "object", properties: { key: { const: "b" } } };
+
+    const source = schemaDocument("3.1.2", {
+      Filter: {
+        allOf: [
+          ...choices.slice(0, 15),
+          { anyOf: [{ ...field, required: ["key"] }, other] },
+          { anyOf: [{ ...field, required: ["key", "value"] }, other] },
+        ],
+      },
+    });
+
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
+      expansion("/components/schemas/Filter")
+    );
+  });
+});
+
+function taggedArms(
+  name: string,
+  offset = 0,
+  tag: (index: number) => Raw = (index) => ({ const: index })
+) {
+  return Array.from({ length: 41 }, (_, index) => ({
+    type: "object",
+    required: ["kind", name],
+    properties: {
+      kind: tag(index + offset),
+      [name]: {
+        const: name + (index + offset),
+        description: `${name} field`,
+      },
+    },
+  }));
+}
+
+const child = (value: Raw) => ({
+  type: "object",
+  properties: { child: value },
+  required: ["child"],
+});
+
+const repeatedTag = (i: number) => ({
+  const: i < 2 ? null : Math.floor(i / 2),
+});
+
+const enumTag = (i: number) =>
+  i < 2 ? ref("EmptyKind") : { enum: [Math.floor(i / 2)] };
+
+const namedTag = (i: number) => ({ enum: [`kind${Math.floor(i / 2)}`] });
+
+describe("Single-field intersection choices", () => {
+  const colours = Array.from({ length: 64 }, (_, index) => ({
+    anyOf: ["red", "blue"].map((colour) => ({
+      type: "object",
+      required: [`x${index}`],
+      properties: {
+        [`x${index}`]: { const: colour, description: `Choose ${colour}` },
+        ...(index === 0 && {
+          meta: {
+            type: "object",
+            properties: {
+              id: { type: "integer", description: `${colour} id` },
+            },
+          },
+        }),
+      },
+    })),
+  }));
+
+  it("preserves nested descriptions alongside named alternatives", async () => {
+    const [first] = colours;
+    assert.isDefined(first);
+
+    const [red, blue] = first.anyOf;
+    assert.isDefined(red);
+    assert.isDefined(blue);
+
+    const source = schemaDocument("3.1.2", {
+      Row: {
+        allOf: [{ anyOf: [red, ref("Blue")] }, ...colours.slice(1, 17)],
+      },
+      Blue: blue,
+    });
+
+    const result = await generateForMode(source, "standalone");
+    expect(contents(result)).toContain("red id");
+    expect(contents(result)).toContain("blue id");
+  });
+
+  it("counts the product of unions in a shared field", async () => {
+    const allOf = choices.map(({ anyOf }, i) => ({
+      anyOf: anyOf.map((value, index) => ({
+        type: "object",
+        required: i === 0 ? ["x"] : ["x", `field${i}`],
+        properties: {
+          x: i === 0 ? value : { anyOf },
+          ...(i > 0 && { [`field${i}`]: { const: index } }),
+        },
+      })),
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
+      expansion("/components/schemas/Row")
+    );
+  });
+
+  it("shares repeated inline choices inside overlapping fields", async () => {
+    const source = schemaDocument("3.1.2", {
+      Row: {
+        allOf: colours.slice(1, 18).map(({ anyOf }) => ({
+          anyOf: anyOf.map(({ required, properties }) => ({
+            type: "object",
+            required: [...required, "choice", "answer"],
+            properties: {
+              ...properties,
+              answer: { type: ["string", "null"] },
+              choice: { anyOf: alternatives(0) },
+            },
+          })),
+        })),
+      },
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const good: api.Row["choice"] = { b0: 1 };
+      const /*TS2322*/wrong/*end*/: api.Row["choice"] = {};
+      type Text = Assert<Equal<api.Row["answer"], string | null>>;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("compacts independent choices in a repeated field", async () => {
+    const allOf = colours.slice(1, 18).map((colour) => child(colour));
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Value = Assert<Equal<api.Row["child"]["x17"], "red" | "blue">>;
+      const /*TS2322*/wrong/*end*/: api.Row["child"] = { x1: "red" };
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps independent options at a second level of shared fields", async () => {
+    const allOf = colours.slice(1, 18).map(({ anyOf }) => ({
+      anyOf: anyOf.map((item) => child(child(item))),
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Fields = api.Row["child"]["child"];
+      declare const values: Record<${colours
+        .slice(1, 18)
+        .map((_, i) => `"x${i + 1}"`)
+        .join(" | ")},"red" | "blue">;
+      const valid:api.Row = {child:{child:values}};
+      const /*TS2322*/invalid/*end*/: Fields["x1"] = "green";
+      const /*TS2322*/missing/*end*/: Fields = {x1:"red"};
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it.each(["const", "union"] as const)(
+    "recognises equivalent nullable %s aliases in fixed columns",
+    async (enumStyle) => {
+      const allOf = colours.slice(1, 18).map(({ anyOf }, index) => ({
+        anyOf: anyOf.map(({ required, properties }) => ({
+          type: "object",
+          required: [...required, "state"],
+          properties: {
+            ...properties,
+            state: { enum: ["common", `state${index}`, null] },
+          },
+        })),
+      }));
+
+      const source = schemaDocument("3.1.2", { Row: { allOf } });
+      const result = await pets({ source, client: false, enumStyle });
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+      const valid: api.Row["state"] = "common";
+      const empty: api.Row["state"] = null;
+      const /*TS2322*/invalid/*end*/: api.Row["state"] = "state0";
+      const /*TS2322*/wrong/*end*/: api.Row["x17"] = "green";
+    `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
+  it("factors independent fields sharing a fixed tag", async () => {
+    const allOf = ["name", "sku", "key"].map((name) => ({
+      anyOf: taggedArms(name, 0, () => ({ const: 0 })),
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const row: api.Row = {kind:0,name:"name40",sku:"sku6",key:"key2"};
+      const /*TS2322*/wrong/*end*/: api.Row["sku"] = "invalid";
+      const /*TS2322*/other/*end*/: api.Row["kind"] = 1;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  const layers = [
+    { name: "objects", wrap: child, index: '["child"]' },
+    {
+      name: "intersections",
+      wrap: (value: Raw, i: number) => ({
+        allOf: [
+          child(value),
+          { type: "object", properties: { [`extra${i}`]: { type: "string" } } },
+        ],
+      }),
+      index: '["child"]',
+    },
+    {
+      name: "arrays",
+      wrap: (items: Raw) => ({ type: "array", items }),
+      index: "[number]",
+    },
+    {
+      name: "tuples",
+      wrap: (item: Raw) => ({
+        type: "array",
+        prefixItems: [item],
+        items: false,
+        minItems: 1,
+      }),
+      index: "[0]",
+    },
+    {
+      name: "dictionaries",
+      wrap: (additionalProperties: Raw) => ({
+        type: "object",
+        additionalProperties,
+      }),
+      index: "[string]",
+    },
+  ];
+
+  it.each(layers)("bounds products inside $name", async ({ wrap }) => {
+    const allOf = choices.map((value, i) => child(wrap(value, i)));
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
+      expansion("/components/schemas/Row")
+    );
+  });
+
+  it.each(layers)(
+    "preserves independent choices inside $name",
+    async ({ wrap, index }) => {
+      const allOf = colours
+        .slice(1, 18)
+        .map((value, i) => child(wrap(value, i)));
+
+      const source = schemaDocument("3.1.2", { Row: { allOf } });
+      const result = await generateForMode(source, "standalone");
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+      type Item = api.Row["child"]${index};
+      type Value = Assert<Equal<Item["x17"], "red" | "blue">>;
+      const /*TS2322*/wrong/*end*/: Item["x1"] = "green";
+      const /*TS2322*/missing/*end*/: Item = { x17: "blue" };
+    `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
+  it.each(["const", "enum", "const-enum", "union"] as const)(
+    "intersects literal domains with %s declarations",
+    async (enumStyle) => {
+      const enums = choices.map((_, i) => ({ enum: ["common", `item${i}`] }));
+
+      const values = choices.map((_, i) => ({
+        anyOf: [{ type: "boolean" }, { const: "common" }, { const: i }],
+      }));
+
+      const source = schemaDocument("3.1.2", {
+        Shared: { allOf: enums },
+        Choice: { allOf: values },
+        List: { allOf: enums.map((items) => ({ type: "array", items })) },
+      });
+
+      const result = await pets({ source, client: false, enumStyle });
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+        const same: api.Shared = "common";
+        const list: api.List = ["common"];
+        const flag: api.Choice = false;
+        const shared: api.Choice = "common";
+        const /*TS2322*/wrong/*end*/: api.Shared = "item1";
+        const /*TS2322*/partial/*end*/: api.Choice = 0;
+        const /*TS2322*/item/*end*/: api.List[number] = "item2";
+      `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
+  it("keeps a repeated boolean column when aligning tuples", async () => {
+    const allOf = colours.slice(1, 18).map((value) =>
+      child({
+        type: "array",
+        prefixItems: [value, { type: "boolean" }],
+        items: false,
+        minItems: 2,
+      })
+    );
+
+    const result = await generateForMode(
+      schemaDocument("3.1.2", { Row: { allOf } }),
+      "standalone"
+    );
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Pair = api.Row["child"];
+      type Flag = Assert<Equal<Pair[1], boolean>>;
+      const /*TS2322*/wrong/*end*/: Pair[0]["x1"] = "green";
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("aligns tuple positions before reading a union of all items", async () => {
+    const allOf = choices.map(({ anyOf }) =>
+      child({ type: "array", prefixItems: anyOf, minItems: 2, items: false })
+    );
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Pair = api.Row["child"];
+      type Item = Pair[number];
+      declare const left: Record<${choices.map((_, i) => `"a${i}"`).join(" | ")}, number>;
+      declare const right: Record<${choices.map((_, i) => `"b${i}"`).join(" | ")}, number>;
+      const pair: Pair = [left, right];
+      const first: Item = left;
+      const last: Item = right;
+      const /*TS2322*/wrong/*end*/: Pair[0] = right;
+      const /*TS2322*/missing/*end*/: Item = {};
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("counts array elements alongside tuple rest items", async () => {
+    const allOf = choices.map((items, i) =>
+      child({
+        type: "array",
+        items,
+        ...(i > 0 && { prefixItems: [{ type: "object" }] }),
+      })
+    );
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
+      expansion("/components/schemas/Row")
+    );
+  });
+
+  it("keeps the prefix independent when it overlaps an unbounded rest", async () => {
+    const allOf = colours.slice(1, 18).map((items, i) =>
+      child({
+        type: "array",
+        items,
+        ...(i > 0 && {
+          prefixItems: [
+            { type: "object", properties: { flag: { type: "boolean" } } },
+          ],
+          minItems: 1,
+        }),
+      })
+    );
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Sequence = api.Row["child"];
+      const first: Sequence[0] = { x1: "blue", flag: true };
+      type Tail = Assert<Equal<Sequence[1]["x17"], "red" | "blue">>;
+      const /*TS2322*/missing/*end*/: Sequence[1] = { x1: "blue" };
+      const /*TS2322*/empty/*end*/: Sequence = [];
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it.each(["correlated", "joined", "nested", "fully joined"])(
+    "counts choices below %s union arms",
+    async (condition) => {
+      const allOf = choices.map((value, i) => {
+        const nested = condition === "nested";
+
+        const matched =
+          condition === "fully joined" || i < (condition === "joined" ? 2 : 1);
+
+        const anyOf = [0, 1].map((n) => ({
+          type: "object",
+          properties: {
+            child: value,
+            [`field${i}`]: { const: n },
+            ...(matched && { tag: { const: n } }),
+          },
+          required: ["child", `field${i}`, ...(matched ? ["tag"] : [])],
+        }));
+
+        return nested ? child(i === 0 ? { anyOf } : child(value)) : { anyOf };
+      });
+
+      const source = schemaDocument("3.1.2", { Row: { allOf } });
+      expect(failure(await Sta.generate({ source }))).toMatchObject(
+        expansion("/components/schemas/Row")
+      );
+    }
+  );
+
+  it("retains the field requirements of each alternative while reducing its child", async () => {
+    const first = colours.at(1);
+    const second = colours.at(18);
+    assert.isDefined(first);
+    assert.isDefined(second);
+
+    const arms = {
+      anyOf: [
+        {
+          type: "object",
+          required: ["kind", "child"],
+          properties: { kind: { const: "first" }, child: first },
+        },
+        {
+          type: "object",
+          required: ["kind", "child"],
+          properties: { kind: { const: "second" }, child: second },
+        },
+      ],
+    };
+
+    const allOf = [ref("Either"), ...colours.slice(2, 18).map(child)];
+    const source = schemaDocument("3.1.2", { Row: { allOf }, Either: arms });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      declare const fields:Record<${colours
+        .slice(2, 18)
+        .map((_, i) => `"x${i + 2}"`)
+        .join(" | ")}, "blue">;
+      declare const first:typeof fields & {x1:"red"};
+      declare const second:typeof fields & {x18:"red"};
+      const left:api.Row = {kind:"first",child:first};
+      const right:api.Row = {kind:"second",child:second};
+      type Check = Assert<Equal<api.Row["child"]["x11"],"red"|"blue">>;
+      const /*TS2322*/bad/*end*/: api.Row = {kind:"second",child:first};
+      const /*TS2322*/missing/*end*/:api.Row["child"] = fields;
+      const original:api.Either={kind:"first",child:{x1:"blue"}};
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it.each(["root", "nested"])(
+    "keeps enum intersections structural after splitting a %s choice",
+    async (location) => {
+      const anyOf = ["first", "last"].map((kind, i) => {
+        const variant = colours.at(i === 0 ? 1 : 18);
+        assert.isDefined(variant);
+
+        return {
+          type: "object",
+          properties: {
+            kind: { const: kind },
+            state: ref("Left"),
+            child: variant,
+          },
+          required: ["kind", "state", "child"],
+        };
+      });
+
+      const parts = [
+        ref("Either"),
+        ...colours.slice(2, 18).map(child),
+        {
+          type: "object",
+          properties: { state: ref("Right") },
+          required: ["state"],
+        },
+      ];
+
+      const source = schemaDocument("3.1.2", {
+        Row: { allOf: location === "root" ? parts : parts.map(child) },
+        Either: { anyOf },
+        Left: { enum: ["left", "both"] },
+        Right: { enum: ["right", "both"] },
+      });
+
+      const result = await pets({ source, client: false, enumStyle: "enum" });
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+        type Row = api.Row${location === "root" ? "" : '["child"]'};
+        const shared: Row["state"] = "both";
+        const value: Row["child"]["x2"] = "blue";
+        const /*TS2322*/left/*end*/: Row["state"] = "left";
+        const /*TS2322*/right/*end*/: Row["state"] = "right";
+        const /*TS2322*/wrong/*end*/: Row["child"]["x2"] = "green";
+        const /*TS2322*/raw/*end*/: api.Either["state"] = "both";
+      `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
+  it("compacts nested choices after joining every tag", async () => {
+    const allOf = colours.slice(1, 18).map((value, i) => ({
+      anyOf: [0, 1].map((n) => ({
+        type: "object",
+        required: ["tag", "child", `field${i}`],
+        properties: {
+          tag: { const: n },
+          child: value,
+          [`field${i}`]: { const: n },
+        },
+      })),
+    }));
+
+    const result = await generateForMode(
+      schemaDocument("3.1.2", { Row: { allOf } }),
+      "standalone"
+    );
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Item = api.Row["child"];
+      const colour: Item["x17"] = "red";
+      const /*TS2322*/wrong/*end*/: Item["x17"] = "green";
+      const /*TS2322*/missing/*end*/: Item = {};
+      type First = Extract<api.Row, {tag:0}>;
+      const /*TS2322*/mixed/*end*/: First["field1"] = 1;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("applies nested reductions inside a generated field alias", async () => {
+    const allOf = [
+      ...colours.slice(1, 18).map(child),
+      child(child({ allOf: colours.slice(18, 35) })),
+    ];
+
+    const result = await generateForMode(
+      schemaDocument("3.1.2", { Row: { allOf } }),
+      "standalone"
+    );
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Nested = api.Row["child"]["child"];
+      const valid: Nested["x34"] = "red";
+      const /*TS2322*/invalid/*end*/: Nested["x34"] = "green";
+      const /*TS2322*/missing/*end*/: Nested = { x18: "blue" };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps independent values precise alongside matching tags", async () => {
+    const source = schemaDocument("3.1.2", {
+      Row: {
+        type: "object",
+        allOf: [
+          ...colours,
+          { anyOf: taggedArms("name").slice(0, 2) },
+          { anyOf: taggedArms("sku").slice(0, 2) },
+        ],
+      },
+    });
+
+    const result = await generateForMode(source, "standalone");
+    expect(contents(result)).toContain("Choose red");
+    expect(contents(result)).toContain("Choose blue");
+    expect(contents(result)).toContain("red id");
+    expect(contents(result)).toContain("blue id");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      declare const fields: Record<${colours.map((_, i) => `"x${i}"`).join(" | ")}, "red" | "blue">;
+      const row: api.Row = { ...fields, kind: 0, name: "name0", sku: "sku0" };
+      type Last = Assert<Equal<api.Row["x63"], "red" | "blue">>;
+      const /*TS2322*/wrong/*end*/: api.Row["x0"] = "green";
+      const /*TS2322*/missing/*end*/: api.Row = { kind: 0, name: "name0", sku: "sku0" };
+      declare const crossed: { kind: 0, name: "name0", sku: "sku1" };
+      const /*TS2322*/bad/*end*/: api.Row = { ...fields, ...crossed };
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("preserves optional keys, nulls and object guards", async () => {
+    const allOf = colours.slice(0, 17).map(({ anyOf }, i) => ({
+      anyOf: [
+        ...anyOf.map(({ properties }) => ({ type: "object", properties })),
+        { type: "object", properties: { [`x${i}`]: { const: null } } },
+      ],
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const empty: api.Row = {};
+      const row: api.Row = { x0: "red", x8: null, x16: "blue" };
+      type Last = Assert<Equal<api.Row["x16"], "red" | "blue" | null | undefined>>;
+      type NoArray = Assert<Equal<Extract<[], api.Row>, never>>;
+      type NoUndefined = Assert<Equal<Extract<{ x0: undefined }, api.Row>, never>>;
+      const /*TS2322*/wrong/*end*/: api.Row["x0"] = "green";
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps recursive aliases and enum projections local to the product", async () => {
+    const arm = (state: Raw) => ({
+      type: "object",
+      required: ["state"],
+      properties: { state, previous: ref("Row") },
+    });
+
+    const source = schemaDocument("3.1.2", {
+      Row: {
+        allOf: [ref("Either"), ...colours.slice(0, 16), arm(ref("Right"))],
+      },
+      Either: { anyOf: [ref("First"), ref("Second")] },
+      First: arm(ref("Left")),
+      Second: arm({ const: null }),
+      Left: { enum: ["left", "both"] },
+      Right: { enum: ["right", "both"] },
+    });
+
+    const result = await pets({ source, client: false, enumStyle: "enum" });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      declare const row: api.Row;
+      const field: api.Row["state"] = "both";
+      const previous: api.Either = { state: api.Left.Left, previous: row };
+      const empty: api.Either = { state: null };
+      const /*TS2322*/raw/*end*/: api.First["state"] = "both";
+      const /*TS2322*/invalid/*end*/: api.Row["state"] = "left";
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("bounds alternatives that would still distribute inside the same key", async () => {
+    const allOf = choices.map(({ anyOf }) => ({ anyOf: anyOf.map(child) }));
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
+      expansion("/components/schemas/Row")
+    );
+  });
+
+  it.each(["paired", "optional"])(
+    "keeps the limit for independent %s differences",
+    async (kind) => {
+      const allOf = colours.slice(0, 17).map(({ anyOf }, i) => ({
+        anyOf: anyOf.map(({ properties }, j) => ({
+          type: "object",
+          required: kind === "paired" || j ? [`x${i}`, `y${i}`] : [`y${i}`],
+          properties: {
+            ...properties,
+            [`y${i}`]: kind === "paired" ? { const: j } : { type: "integer" },
+          },
+        })),
+      }));
+
+      const source = schemaDocument("3.1.2", { Row: { allOf } });
+      expect(failure(await Sta.generate({ source }))).toMatchObject(
+        expansion("/components/schemas/Row")
+      );
+    }
+  );
+});
+
+function taggedEnum(name: string, state?: string) {
+  const arms = [...taggedArms(name), ...taggedArms(name, 41).slice(0, 6)];
+
+  return {
+    anyOf: arms.map((arm) =>
+      state === undefined
+        ? arm
+        : {
+            ...arm,
+            required: [...arm.required, "state"],
+            properties: { ...arm.properties, state: ref(state) },
+          }
+    ),
+  };
+}
+
+describe("Tagged intersection products", () => {
+  it.each(["field", "array"])(
+    "reuses the same tagged enum projection in each %s",
+    async (container) => {
+      const allOf = ["Name", "Sku", "Key"].map((name) =>
+        child(
+          container === "field"
+            ? ref(name)
+            : { type: "array", items: ref(name) }
+        )
+      );
+
+      const source = schemaDocument("3.1.2", {
+        Left: { enum: ["left", "both"] },
+        Right: { enum: ["right", "both"] },
+        Name: taggedEnum("name", "Left"),
+        Sku: taggedEnum("sku", "Right"),
+        Key: taggedEnum("key"),
+        Row: { allOf },
+      });
+
+      const result = await pets({ source, client: false, enumStyle: "enum" });
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+        type Item = api.Row["child"]${container === "field" ? "" : "[number]"};
+        const item: Item = { kind: 1, name: "name1", sku: "sku1", key: "key1", state: "both" };
+        const /*TS2322*/wrong/*end*/: Item["state"] = "left";
+        const /*TS2322*/raw/*end*/: api.Name["state"] = "both";
+        declare const crossed: { kind: 1, name: "name1", sku: "sku2", key: "key1", state: "both" };
+        const /*TS2322*/mismatch/*end*/: Item = crossed;
+        `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
+  it("keeps a named intersection's enum when removing a shared factor", async () => {
+    const tagged = (name: string, state: string) => ({
+      anyOf: taggedArms(name)
+        .slice(0, 2)
+        .map((arm) => ({
+          ...arm,
+          required: [...arm.required, "state"],
+          properties: { ...arm.properties, state: ref(state) },
+        })),
+    });
+
+    const source = schemaDocument("3.1.2", {
+      Left: { enum: ["left", "both"] },
+      Right: { enum: ["right", "both"] },
+      Flag: { anyOf: alternatives(0) },
+      Pair: { allOf: [ref("Flag"), tagged("name", "Left")] },
+      Sku: tagged("sku", "Right"),
+      Row: { allOf: [ref("Flag"), ref("Pair"), ref("Sku")] },
+    });
+
+    const result = await pets({ source, client: false, enumStyle: "enum" });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const shared: api.Row["state"] = "both";
+      const named: api.Pair["state"] = api.Left.Left;
+      const /*TS2322*/raw/*end*/: api.Pair["state"] = "both";
+      const /*TS2322*/wrong/*end*/: api.Row["state"] = "right";
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("shares recursive named arms without changing the original enum fields", async () => {
+    const withState = (name: string, state: string) => ({
+      anyOf: taggedArms(name).map((arm) => ({
+        ...arm,
+        required: [...arm.required, "state"],
+        properties: {
+          ...arm.properties,
+          state: ref(state),
+          ...(name === "name" && { previous: ref("Row") }),
+        },
+      })),
+    });
+
+    const source = schemaDocument("3.1.2", {
+      Row: { allOf: [ref("Name"), ref("Sku"), ref("Key")] },
+      Name: withState("name", "Left"),
+      Sku: withState("sku", "Right"),
+      Key: { anyOf: taggedArms("key") },
+      Left: { enum: ["both", "left"] },
+      Right: { enum: ["both", "right"] },
+    });
+
+    const result = await pets({ source, client: false, enumStyle: "enum" });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const row: api.Row = { kind: 1, name: "name1", sku: "sku1", key: "key1", state: "both" };
+      const recursive: api.Name = { kind: 1, name: "name1", previous: row, state: api.Left.Both };
+      const /*TS2322*/raw/*end*/: api.Name["state"] = "both";
+      const /*TS2322*/wrong/*end*/: api.Row["state"] = "right";
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("narrows enum fields only in the enclosing intersection", async () => {
+    const source = schemaDocument("3.1.2", {
+      Left: { enum: ["left", "both"] },
+      Right: { enum: ["right", "both"] },
+      Name: {
+        anyOf: taggedArms("name").map((arm) => ({
+          ...arm,
+          required: [...arm.required, "state"],
+          properties: { ...arm.properties, state: ref("Left") },
+        })),
+      },
+      Sku: { anyOf: taggedArms("sku") },
+      Key: { anyOf: taggedArms("key") },
+      Row: { allOf: [ref("Name"), ref("Sku"), ref("Key")] },
+      Outer: {
+        allOf: [
+          child(ref("Row")),
+          child({ type: "object", properties: { state: ref("Right") } }),
+        ],
+      },
+    });
+
+    const result = await pets({ source, client: false, enumStyle: "enum" });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const outer: api.Outer = { child: { kind: 1, name: "name1", sku: "sku1", key: "key1", state: "both" } };
+      const row: api.Row = { ...outer.child, state: api.Left.Left };
+      const /*TS2322*/raw/*end*/: api.Row["state"] = "both";
+      const /*TS2322*/invalid/*end*/: api.Outer["child"]["state"] = "left";
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps only matching payloads across reordered and partially overlapping tags", async () => {
+    const left = { anyOf: taggedArms("name") };
+    const right = { oneOf: taggedArms("sku", 1).toReversed() };
+
+    const source = schemaDocument("3.1.2", {
+      Envelope: { allOf: [...choices.slice(0, 2), ref("Row")] },
+      Row: { allOf: [left, right, { anyOf: taggedArms("key") }] },
+      Empty: { allOf: [left, right, { anyOf: taggedArms("key", 42) }] },
+    });
+
+    const result = await generateForMode(source, "standalone");
+    expect(contents(result)).toContain("sku field");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const row: api.Row = { kind: 1, name: "name1", sku: "sku1", key: "key1" };
+      const envelope: api.Envelope = { ...row, a0: 1, b1: 2 };
+      declare const mixed: { kind: 1, name: "name1", sku: "sku2", key: "key1" };
+      const /*TS2322*/invalid/*end*/: api.Row = mixed;
+      type Missing = Assert<Equal<Extract<api.Row, { kind: 0 }>, never>>;
+      type Disjoint = Assert<Equal<api.Empty, never>>;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps every matching arm of a repeated required tag", async () => {
+    const source = schemaDocument("3.1.2", {
+      EmptyKind: { const: null },
+      A: { anyOf: taggedArms("a", 0, enumTag) },
+      B: { anyOf: taggedArms("b", 1, repeatedTag).toReversed() },
+      C: { anyOf: taggedArms("c", 0, enumTag) },
+      Row: { allOf: [ref("A"), ref("B"), ref("C")] },
+      Empty: {
+        allOf: [
+          ref("A"),
+          ref("B"),
+          { anyOf: taggedArms("c", 42, repeatedTag) },
+        ],
+      },
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const row: api.Row = { kind: 1, a: "a2", b: "b3", c: "c2" };
+      const other: api.Row = { kind: 1, a: "a3", b: "b2", c: "c3" };
+      const emptyTag: api.Row = { kind: null, a: "a0", b: "b1", c: "c1" };
+      declare const mixed: { kind: 1, a: "a2", b: "b4", c: "c2" };
+      const /*TS2322*/invalid/*end*/: api.Row = mixed;
+      type Disjoint = Assert<Equal<api.Empty, never>>;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("matches singleton enums without changing the public enum fields", async () => {
+    const source = schemaDocument("3.1.2", {
+      A: { anyOf: taggedArms("a", 0, namedTag) },
+      B: { anyOf: taggedArms("b", 0, namedTag) },
+      C: { anyOf: taggedArms("c", 0, namedTag) },
+      Row: { allOf: [ref("A"), ref("B"), ref("C")] },
+    });
+
+    const result = await pets({ source, client: false, enumStyle: "enum" });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const row: api.Row = { kind: "kind1", a: "a2", b: "b3", c: "c2" };
+      type Nominal = Assert<Equal<Extract<"kind1", api.A["kind"]>, never>>;
+      declare const mixed: { kind: "kind1", a: "a2", b: "b4", c: "c2" };
+      const /*TS2322*/invalid/*end*/: api.Row = mixed;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("uses all shared required fields to distinguish repeated tags", async () => {
+    const groups = ["a", "b", "c"].map((field) => ({
+      anyOf: taggedArms(field, 0, repeatedTag).map((arm, index) => ({
+        ...arm,
+        required: [...arm.required, "wire"],
+        properties: { ...arm.properties, wire: { const: index % 2 } },
+      })),
+    }));
+
+    const source = schemaDocument("3.1.2", {
+      Row: { allOf: [...groups, ...choices.slice(0, 9)] },
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      declare const flags: { a0: 1, a1: 1, a2: 1, a3: 1, a4: 1, a5: 1, a6: 1, a7: 1, a8: 1 };
+      const row: api.Row = { ...flags, kind: 1, wire: 1, a: "a3", b: "b3", c: "c3" };
+      declare const mixed: { kind: 1, wire: 1, a: "a3", b: "b2", c: "c3" };
+      const /*TS2322*/invalid/*end*/: api.Row = { ...flags, ...mixed };
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it.each(["optional", "common", "independent"])(
+    "still bounds products with %s choices",
+    async (kind) => {
+      const constant = kind === "common" ? () => ({ const: 0 }) : undefined;
+
+      function options(name: string) {
+        return taggedArms(name, 0, constant).map((arm, index) => ({
+          ...arm,
+          ...(kind === "optional" && name === "name" && { required: [name] }),
+          ...(kind === "common" && {
+            required: [...arm.required, `${name}Id`],
+            properties: { ...arm.properties, [`${name}Id`]: { const: index } },
+          }),
+        }));
+      }
+
+      const source = schemaDocument("3.1.2", {
+        Row: {
+          allOf: [
+            { anyOf: options("name") },
+            { anyOf: options("sku") },
+            ...choices.slice(0, kind === "independent" ? 11 : 8),
+          ],
+        },
+      });
+
+      expect(failure(await Sta.generate({ source }))).toMatchObject(
+        expansion("/components/schemas/Row")
+      );
+    }
+  );
 });
 
 describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
@@ -91,37 +1227,44 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
     );
   });
 
-  it("counts a shared group of alternatives once across nested intersections", async () => {
-    const filter = { allOf: [ref("Left"), ref("Right")] };
+  it.each(["named", "reordered"])(
+    "counts %s shared alternatives once across nested intersections",
+    async (kind) => {
+      const filter = { allOf: [ref("Left"), ref("Right")] };
 
-    const source = schemaDocument(openapi, {
-      Filter: filter,
-      Left: { allOf: [ref("Shared"), { anyOf: alternatives(8) }] },
-      Right: {
-        allOf: [
-          ref("Shared"),
-          { anyOf: alternatives(9) },
-          { type: "object", properties: { next: filter } },
-        ],
-      },
-      Shared: { allOf: choices.slice(0, 8) },
-    });
+      const source = schemaDocument(openapi, {
+        Filter: filter,
+        Left: { allOf: [ref("Shared"), { anyOf: alternatives(8) }] },
+        Right: {
+          allOf: [
+            ...(kind === "named"
+              ? [ref("Shared")]
+              : choices
+                  .slice(0, 8)
+                  .map(({ anyOf }) => ({ anyOf: anyOf.toReversed() }))),
+            { anyOf: alternatives(9) },
+            { type: "object", properties: { next: filter } },
+          ],
+        },
+        Shared: { allOf: choices.slice(0, 8) },
+      });
 
-    const result = await pets({ source });
+      const result = await pets({ source });
 
-    const diagnostics = await consumerDiagnostics(
-      result,
-      `
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
         declare const shared: api.Shared;
         const filter: api.Filter = { ...shared, a8: 1, b9: 2 };
         const nested: api.Filter = { ...filter, next: filter };
         const /*TS2322*/noShared/*end*/: api.Filter = { a8: 1, b9: 2 };
         const /*TS2322*/partial/*end*/: api.Filter = { ...shared, a8: 1 };
       `
-    );
+      );
 
-    expect(diagnostics).toStrictEqual([]);
-  });
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
 
   it("still bounds the independent choices after removing a shared factor", async () => {
     const source = schemaDocument(openapi, {
@@ -225,4 +1368,126 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
     expect(accepts("Filter", { a0: 0, b1: 1, a2: 2 })).toBeTruthy();
     expect(accepts("Filter", { a0: 0, b1: 1 })).toBeFalsy();
   });
+});
+
+const tuple = (items: Raw, size: number) => ({
+  type: "array",
+  items,
+  minItems: size,
+  maxItems: size,
+});
+
+describe("Tagged projection limits", () => {
+  const parts = {
+    A: { anyOf: taggedArms("a") },
+    B: { anyOf: taggedArms("b") },
+    C: { anyOf: taggedArms("c") },
+  };
+
+  const row = { allOf: [ref("A"), ref("B"), ref("C")] };
+
+  it("shares tagged intersections in the prefix of repeated tuples", async () => {
+    const item = {
+      type: "array",
+      prefixItems: [row],
+      minItems: 1,
+      items: false,
+    };
+
+    const Rows = tuple(tuple(item, 21), 41);
+    const source = schemaDocument("3.1.2", { ...parts, Rows });
+    const result = await generateForMode(source, "standalone");
+    expect(contents(result).match(/&/gu)?.length ?? 0).toBeLessThan(65_536);
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Row = api.Rows[40][20][0];
+      const valid: Row = { kind: 1, a: "a1", b: "b1", c: "c1" };
+      declare const mixed: { kind: 1, a: "a1", b: "b2", c: "c1" };
+      const /*TS2322*/invalid/*end*/: Row = mixed;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it.each([0, 41])(
+    "charges all 123 candidate arms to the projection before matching offset %i",
+    async (offset) => {
+      // The tuple consumes 1 + 7 + 7 * 73 + 7 * 73 * 127 expressions.
+      const padding = tuple(tuple(tuple({ type: "integer" }, 127), 73), 7);
+
+      const source = schemaDocument("3.1.2", {
+        ...parts,
+        C: { anyOf: taggedArms("c", offset) },
+        Rows: { type: "object", properties: { padding, row } },
+      });
+
+      expect(
+        failure(await Sta.generate({ source, client: false }))
+      ).toMatchObject(expansion("/components/schemas/Rows"));
+    }
+  );
+
+  it("charges unions of repeated arms to the owning projection", async () => {
+    // The 65,350 tuple expressions leave room for the candidates and
+    // matches, but not the 60 unions that retain pairs of repeated arms.
+    const padding = tuple(tuple(tuple({ type: "integer" }, 109), 66), 9);
+
+    const source = schemaDocument("3.1.2", {
+      A: { anyOf: taggedArms("a", 0, repeatedTag) },
+      B: { anyOf: taggedArms("b", 0, repeatedTag) },
+      C: { anyOf: taggedArms("c", 0, repeatedTag) },
+      Rows: { type: "object", properties: { padding, row } },
+    });
+
+    expect(
+      failure(await Sta.generate({ source, client: false }))
+    ).toMatchObject(expansion("/components/schemas/Rows"));
+  });
+});
+
+describe("Nested tagged products", () => {
+  it.each(["named", "inline"])(
+    "joins %s alternatives across an intermediate intersection alias",
+    async (kind) => {
+      const withState = (name: string, state: string) => ({
+        anyOf: taggedArms(name).map((arm) => ({
+          ...arm,
+          required: [...arm.required, "state"],
+          properties: { ...arm.properties, state: ref(state) },
+        })),
+      });
+
+      const A = withState("a", "Left");
+      const B = { anyOf: taggedArms("b") };
+
+      const source = schemaDocument("3.1.2", {
+        Row: { allOf: [ref("Pair"), ref("C")] },
+        Pair: { allOf: kind === "named" ? [ref("A"), ref("B")] : [A, B] },
+        A,
+        B,
+        C: withState("c", "Right"),
+        Left: { enum: ["both", "left"] },
+        Right: { enum: ["both", "right"] },
+      });
+
+      const result = await pets({ source, client: false, enumStyle: "enum" });
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+        const row: api.Row = { kind: 1, a: "a1", b: "b1", c: "c1", state: "both" };
+        const pair: api.Pair = { kind: 1, a: "a1", b: "b1", state: api.Left.Left };
+        const /*TS2322*/raw/*end*/: api.Pair["state"] = "both";
+        const /*TS2322*/wrong/*end*/: api.Row["state"] = "right";
+        declare const mixed: { kind: 1, a: "a1", b: "b2", c: "c1", state: "both" };
+        const /*TS2322*/invalid/*end*/: api.Row = mixed;
+      `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
 });

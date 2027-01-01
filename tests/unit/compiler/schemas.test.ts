@@ -584,8 +584,25 @@ describe("Schema types", () => {
 
     const result = await contracts({ A: rows, B: rows, C: rows, D: rows });
 
-    expect(contents(result).match(/id: bigint/gu)).toHaveLength(512);
-    expect(contents(result).match(/id: number/gu)).toHaveLength(512);
+    expect(contents(result).match(/id: bigint/gu)).toHaveLength(256);
+    expect(contents(result).match(/id: number/gu)).toHaveLength(256);
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      type Elements = (api.A | api.B | api.C | api.D)[number];
+      type Wide = Extract<Elements, { tag: "v0" }>;
+      type Ordinary = Extract<Elements, { tag: "v127" }>;
+      type Exact = Assert<Equal<Wide["id"], bigint>>;
+      type Plain = Assert<Equal<Ordinary["id"], number>>;
+      const a: api.A = [{ tag: "v0", id: 1n }];
+      const b: api.B = [{ tag: "v127", id: 1 }];
+      const c: api.C = [{ tag: "v126", id: 1n }];
+      const d: api.D = ["text"];
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
   });
 
   it("emits a shared int64 projection once per model in a branching reference graph", async () => {

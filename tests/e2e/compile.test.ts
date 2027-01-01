@@ -471,6 +471,43 @@ describe("Generated TypeScript", () => {
     }
   );
 
+  it("keeps only the tuple helpers used by matching union arms", async () => {
+    const allOf = [0, 1, 2].map((start) => ({
+      anyOf: Array.from({ length: 41 }, (_, index) => ({
+        type: "object",
+        required: ["kind"],
+        properties: {
+          kind: { const: start + index },
+          ...(start === 0 && {
+            rows: {
+              type: "array",
+              minItems: 2,
+              items: {
+                type: "object",
+                required: ["id"],
+                properties: { id: { const: index } },
+              },
+            },
+          }),
+        },
+      })),
+    }));
+
+    const source = schemaDocument("3.1.2", { Batch: { allOf } });
+
+    const cwd = await writeClient(await pets({ source, client: false }));
+
+    await expect(
+      check(
+        cwd,
+        { strict: true, noUnusedLocals: true },
+        `import type { Batch } from "./index.ts";
+         export const valid: Batch = { kind: 2, rows: [{ id: 2 }, { id: 2 }] };
+         export const invalid: Batch = { /*TS2322*/kind/*end*/: 0 };`
+      )
+    ).resolves.toBeUndefined();
+  });
+
   it("imports only mapped scalars referenced by final models and operations", async () => {
     const schemas = {
       Id: { type: "string", format: "Id" },
