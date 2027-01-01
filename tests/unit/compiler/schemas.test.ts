@@ -2139,6 +2139,52 @@ components:
       },
     ]);
     expect(result.diagnostics[0]?.message).toContain("patternProperties");
+    expect(contents(result).match(/name\?: string;/gu)).toHaveLength(2);
+  });
+
+  it("keeps an open dictionary index when a field narrows its methods", async () => {
+    const value = {
+      type: "object",
+      properties: { name: { type: "string" } },
+      additionalProperties: true,
+    };
+
+    const narrowed = {
+      ...value,
+      patternProperties: { "^to": { type: "string" } },
+    };
+
+    const result = await contracts({
+      Open: {
+        type: "object",
+        properties: { first: narrowed },
+        additionalProperties: value,
+      },
+      Constrained: {
+        type: "object",
+        properties: { first: value },
+        additionalProperties: narrowed,
+      },
+    });
+
+    const widened = result.diagnostics.filter(({ message }) =>
+      message.includes("dictionary index")
+    );
+
+    expect(widened.map(({ source }) => source?.pointer)).toStrictEqual([
+      "/components/schemas/Constrained",
+    ]);
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+        const open: api.Open = { first: { toString: "ok" }, other: { toString: 1 } };
+        const wrong: api.Open = { first: { /*TS2322*/toString/*end*/: 1 } };
+        const reverse: api.Constrained = { first: { toString: 1 } };
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
   });
 
   it("keeps discriminator hints separate from the constraints on each branch", async () => {
