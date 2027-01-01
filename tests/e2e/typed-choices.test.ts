@@ -87,6 +87,73 @@ const source = doc({
 });
 
 describe.each(fetchModes)("Open object alternatives (%s)", (mode) => {
+  it("excludes unevaluated keys tested only by required", async () => {
+    const required = [{ required: ["name"] }, { required: ["extra"] }];
+
+    const parent = {
+      type: "object",
+      properties: { name, label: name },
+      patternProperties: {},
+      unevaluatedProperties: false,
+    };
+
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/one": save("one", "One"),
+        "/some": save("some", "Some"),
+        "/open": save("open", "Open"),
+        "/joined": save("joined", "Joined"),
+      },
+      components: {
+        schemas: {
+          One: { ...parent, oneOf: required },
+          Some: { ...parent, anyOf: required },
+          Open: { ...parent, oneOf: required, additionalProperties: true },
+          Joined: {
+            type: "object",
+            allOf: [
+              { properties: parent.properties },
+              { oneOf: [{ required: ["name"] }, { required: ["label"] }] },
+            ],
+            unevaluatedProperties: false,
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+      declare const items: api.Client["items"];
+      interface Named { name: string; label: string }
+      interface Extra { extra: number }
+      declare const named: Named, saved: { body: Named };
+      declare const extra: Extra, request: { body: Extra };
+      declare const typed: api.OneInput;
+      const model: api.One = named;
+      const surplus = { body: { name: "tea", other: true } };
+      items.one({ body: named });
+      items.some(saved);
+      items.one(typed);
+      items.one({ /*TS2322*/body/*end*/: extra });
+      items.some(/*TS2345*/request/*end*/);
+      items.one(/*TS2345*/surplus/*end*/);
+      items.one({ body: { name: "tea", /*TS2322*/other/*end*/: true } });
+      items.some({ body: { name: "tea", /*TS2322*/extra/*end*/: 1 } });
+      items.open({ body: extra });
+      items.open(request);
+      items.open(surplus);
+      items.joined({ body: { name: "tea" } });
+      items.joined(/*TS2345*/saved/*end*/);
+      function forward<T extends api.One>(body: T) { return items.one({ body }); }
+      function relay<T extends api.SomeInput>(input: T) { return items.some(input); }
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("accepts an interface when a closed alternative forbids its required key", async () => {
     const named = { required: ["name"] };
     const onlyCount = { ...counted, additionalProperties: false };
