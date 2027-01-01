@@ -1238,6 +1238,31 @@ type NestedRequestFields<T> = T extends TextScalar
         : ObjectBase<T> & NestedRequestMembers<T>
     : T;
 
+// Named values skip excess-property checks. Reject a visible toJSON result
+// that cannot be an object, allowing omission only on optional children.
+type ObjectProjection<
+  T,
+  S,
+  Result = ReturnType<Extract<JsonChild<S, "toJSON">, Callable>>,
+  Checked = undefined extends T
+    ? Extract<Result, NonObject | null>
+    : unknown extends Result
+      ? never
+      : Result,
+> = [DictionaryChild<object, Checked>] extends [never]
+  ? { toJSON?: never }
+  : unknown;
+
+type ImplicitJsonProjections<
+  T,
+  S,
+  Unprojected = Exclude<S, { toJSON: Callable }>,
+> = ObjectProjection<T, S> & {
+  [K in keyof T]: T[K] extends object | undefined
+    ? ObjectProjection<T[K], JsonChild<Unprojected, K>>
+    : unknown;
+};
+
 type ImplicitJsonFields<T, S, Extra = Exclude<MemberKeys<S>, keyof T>> = [
   Extra,
 ] extends [never]
@@ -1257,7 +1282,10 @@ type CheckedNestedJson<
   Mode,
   Model = PresentJsonFields<T, S, K & keyof T>,
 > = [S] extends [Model]
-  ? T & (Mode extends { implicit: true } ? ImplicitJsonFields<T, S> : unknown)
+  ? T &
+      (Mode extends { implicit: true }
+        ? ImplicitJsonProjections<T, S> & ImplicitJsonFields<T, S>
+        : unknown)
   : (Extract<S, T | JsonAlternative<T, S>> & Model) | PresentJsonModel<T>;
 
 // A callable with attached metadata can also match a non-callable object.
