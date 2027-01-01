@@ -7,7 +7,7 @@ import {
   fields as schemaFields,
   schemaLayers,
 } from "../dialects/positions.ts";
-import { typesOf } from "../dialects/predicate.ts";
+import { typesOf, valueMatches } from "../dialects/predicate.ts";
 import {
   isBoolean,
   isRecord,
@@ -159,9 +159,23 @@ const objectIndex = (
   const indexKey = typeKeys("index");
   const types = new Map<number, TypeExpr>([[indexKey(extra), extra]]);
 
-  for (const field of fields) {
-    if (field.type !== "never") {
-      types.set(indexKey(field.type), field.type);
+  const members =
+    !isString(extra) && extra.kind === "union" ? extra.members : [extra];
+
+  const scalars = new Set(members.filter((member) => isString(member)));
+
+  for (const { type } of fields) {
+    if (
+      !isString(type) &&
+      type.kind === "literal" &&
+      type.int64 === undefined &&
+      scalars.values().some((scalar) => valueMatches(type.value, scalar))
+    ) {
+      continue;
+    }
+
+    if (type !== "never") {
+      types.set(indexKey(type), type);
     }
   }
 

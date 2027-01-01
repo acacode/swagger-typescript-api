@@ -169,6 +169,12 @@ const literalUnion = (
     })
   );
 
+const nativeJsonScalars = (wire: Wire, { plugins }: Options) =>
+  wire === "json" &&
+  !plugins.some(
+    (plugin) => plugin.mapScalar !== undefined || plugin.mapSchema !== undefined
+  );
+
 const binaryWire = (wire: Wire) =>
   wire === "binary" || wire === "opaque" || wire === "file";
 
@@ -1639,7 +1645,14 @@ export class TypeTranslator {
     const rules =
       wire === "opaque"
         ? undefined
-        : composition(graph, node, schema, direction, inheritedRules);
+        : composition(
+            graph,
+            node,
+            schema,
+            direction,
+            inheritedRules,
+            nativeJsonScalars(wire, this.options)
+          );
 
     const reference = isString(ref)
       ? this.reference(node, ref, parent, wire, direction, rules, depth)

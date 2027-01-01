@@ -1,4 +1,4 @@
-import { isString } from "../input/values.ts";
+import { isRecord, isString } from "../input/values.ts";
 import { typeProductLimit } from "./type-products.ts";
 import type { Field, TypeExpr } from "./types.ts";
 import { intersect, union } from "./types.ts";
@@ -25,6 +25,136 @@ export interface PropertyProjection {
   scalarChoice?: true;
 }
 
+export function untypedObject(type: TypeExpr): TypeExpr | undefined {
+  if (isString(type) || type.kind !== "untyped" || type.object === "unknown") {
+    return undefined;
+  }
+
+  return type.text === "string" &&
+    type.number === "number" &&
+    type.array === "unknown"
+    ? type.object
+    : undefined;
+}
+
+function directObject(row: TypeExpr): row is ObjectExpr {
+  return (
+    !isString(row) && row.kind === "object" && !row.projection && !row.patterns
+  );
+}
+
+function literalArm(member: TypeExpr) {
+  const row = untypedObject(member) ?? member;
+
+  if (
+    !directObject(row) ||
+    row.fields.length !== 1 ||
+    row.conditionalNames !== undefined
+  ) {
+    return null;
+  }
+
+  const additional = row.additional ?? "unknown";
+
+  if (
+    (row.index ?? "unknown") !== "unknown" ||
+    (additional !== "unknown" && additional !== "never")
+  ) {
+    return null;
+  }
+
+  const [field] = row.fields;
+
+  if (!field || field.trigger || Object.hasOwn(Object.prototype, field.name)) {
+    return null;
+  }
+
+  const { type } = field;
+
+  if (isString(type) || type.kind !== "literal" || type.int64 !== undefined) {
+    return null;
+  }
+
+  const { value } = type;
+
+  return isRecord(value) || Array.isArray(value) ? null : { row, field, value };
+}
+
+// Omission matches every optional arm. A present key matches every arm
+// with that literal, regardless of whether it was required.
+function literalObject(members: TypeExpr[], exclusive: boolean) {
+  const values = new Map<string | number | boolean | null, TypeExpr>();
+  const descriptions = new Set<string>();
+  let first: ReturnType<typeof literalArm> = null;
+  let optional = 0;
+
+  for (const member of members) {
+    const arm = literalArm(member);
+
+    if (!arm) {
+      return null;
+    }
+
+    first ??= arm;
+    const { row, field, value } = arm;
+
+    if (
+      field.name !== first.field.name ||
+      row.index !== first.row.index ||
+      row.additional !== first.row.additional
+    ) {
+      return null;
+    }
+
+    if (field.docs !== undefined && field.docs !== "") {
+      descriptions.add(field.docs);
+    }
+
+    optional += Number(!field.required);
+    values.set(value, exclusive && values.has(value) ? "never" : field.type);
+  }
+
+  if (!first || (!optional && values.size === members.length)) {
+    return null;
+  }
+
+  const required = exclusive ? optional !== 1 : optional === 0;
+  const type = union([...values.values()]);
+
+  if (required && type === "never") {
+    return "never";
+  }
+
+  const docs = [...descriptions].join("\n");
+
+  return { ...first.row, fields: [{ ...first.field, required, type, docs }] };
+}
+
+export function literalPropertyChoice(choice: TypeExpr): TypeExpr {
+  if (
+    isString(choice) ||
+    (choice.kind !== "oneOf" && choice.kind !== "anyOf") ||
+    choice.members.length * 2 > typeProductLimit
+  ) {
+    return choice;
+  }
+
+  const exclusive = choice.kind === "oneOf";
+  const object = literalObject(choice.members, exclusive);
+
+  if (object === null) {
+    return choice;
+  }
+
+  const untyped = choice.members.flatMap((member) =>
+    !isString(member) && member.kind === "untyped" ? [member] : []
+  );
+
+  return untyped[0] && (!exclusive || untyped.length === 1)
+    ? { ...untyped[0], object }
+    : object;
+}
+
 function openObjectArms(
   members: TypeExpr[]
 ): { common: ObjectExpr; rows: ObjectExpr[] } | undefined {
@@ -32,12 +162,7 @@ function openObjectArms(
   let common: ObjectExpr | undefined;
 
   for (const row of members) {
-    if (
-      isString(row) ||
-      row.kind !== "object" ||
-      row.projection ||
-      row.patterns
-    ) {
+    if (!directObject(row)) {
       return undefined;
     }
 

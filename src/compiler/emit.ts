@@ -22,8 +22,10 @@ import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import type { PropertyProjection } from "./property-choices.ts";
 import {
   anyOfType,
+  literalPropertyChoice,
   objectMethods,
   propertyChoices,
+  untypedObject,
 } from "./property-choices.ts";
 import { typeProductLimit, typeProducts } from "./type-products.ts";
 import type {
@@ -45,6 +47,7 @@ import {
   childInt64,
   intersect,
   isEnumeration,
+  literal,
   objectProjection,
   patternBranches,
   tupleLength,
@@ -900,18 +903,6 @@ function objectChoices(type: TypeExpr) {
           !isScalarArm(item) && !(isContainer(item) && item.kind === "array")
       )
     : [type];
-}
-
-function untypedObject(type: TypeExpr): TypeExpr | undefined {
-  if (isString(type) || type.kind !== "untyped" || type.object === "unknown") {
-    return undefined;
-  }
-
-  return type.text === "string" &&
-    type.number === "number" &&
-    type.array === "unknown"
-    ? type.object
-    : undefined;
 }
 
 function patternMayNarrow(
@@ -2105,6 +2096,73 @@ function nullableObject(type: TypeExpr): ObjectExpr | undefined {
     : undefined;
 }
 
+// Intersect the object choices separately. A null must match every factor,
+// including exactly one original arm of each oneOf.
+function nullableChoices(
+  members: TypeExpr[],
+  lookup: Lookup
+): TypeExpr | undefined {
+  const constraints = (id: string) => lookup(id, "constraints");
+  const objects: TypeExpr[] = [];
+  let acceptsNull = true;
+  let changed = false;
+
+  function objectArm(arm: TypeExpr) {
+    const source = resolveReference(arm, constraints);
+    const object = nullableObject(source);
+
+    if (object) {
+      return { object, nullable: true };
+    }
+
+    return isContainer(source) && source.kind === "object"
+      ? { object: arm, nullable: false }
+      : undefined;
+  }
+
+  for (const member of members) {
+    const part = resolveReference(member, constraints);
+
+    const choice =
+      !isString(part) && (part.kind === "anyOf" || part.kind === "oneOf")
+        ? part
+        : undefined;
+
+    const arms: TypeExpr[] = [];
+    let matches = 0;
+
+    for (const arm of choice?.members ?? [member]) {
+      const projected = objectArm(arm);
+
+      if (!projected) {
+        return undefined;
+      }
+
+      matches += Number(projected.nullable);
+      arms.push(projected.object);
+    }
+
+    acceptsNull &&= choice?.kind === "oneOf" ? matches === 1 : matches > 0;
+
+    if (!matches) {
+      objects.push(member);
+    } else if (choice) {
+      objects.push({ ...choice, members: arms });
+      changed = true;
+    } else {
+      objects.push(...arms);
+    }
+  }
+
+  if (!changed) {
+    return undefined;
+  }
+
+  const object = intersect(objects);
+
+  return acceptsNull ? union([object, literal(null)]) : object;
+}
+
 function excludesArrays(object: ObjectExpr) {
   return (
     guardExcludesIterables(object) ||
@@ -2284,7 +2342,17 @@ function intersectionType(
     return emit(lengths);
   }
 
-  const narrowed = projectClosedChoices(type.members, context.lookup);
+  const nullable = nullableChoices(type.members, context.lookup);
+
+  if (nullable !== undefined) {
+    return emit(nullable);
+  }
+
+  const narrowed = projectClosedChoices(
+    type.members.map(literalPropertyChoice),
+    context.lookup
+  );
+
   const combined = sharedNonObjects(narrowed, context.lookup);
 
   if (combined !== undefined) {
@@ -2864,12 +2932,13 @@ function exclusiveChoice(
 }
 
 function expressionType(
-  expr: TypeExpr,
+  source: TypeExpr,
   context: Projection,
   emit: (expr: TypeExpr) => ts.TypeNode,
   repeated: (expr: TypeExpr) => ts.TypeNode
 ): ts.TypeNode {
   const { names, lookup, impossibleItem } = context;
+  const expr = literalPropertyChoice(source);
 
   if (isString(expr)) {
     return expr === "Blob"

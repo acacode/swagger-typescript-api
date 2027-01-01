@@ -17,6 +17,7 @@ import {
 import type { Predicate } from "../dialects/predicate.ts";
 import {
   inheritIntegerDigits,
+  isBoolean,
   isNumber,
   isRecord,
   isString,
@@ -878,12 +879,13 @@ function* childGroups(
   layers: Layer[],
   properties: Map<string, NodeRef[]>,
   prefix: NodeRef[][],
-  conditional?: ConditionalPositions
+  conditional?: ConditionalPositions,
+  coveredFields = false
 ): Generator<[Position, NodeRef[]]> {
   const { extras, dynamic, dictionaries } = groupProperties(
     graph,
     layers,
-    properties
+    coveredFields ? new Map<string, NodeRef[]>() : properties
   );
 
   if (
@@ -2930,12 +2932,123 @@ const hasDictionaryIndex = ({ schema }: Layer) =>
   schema["additionalProperties"] === false ||
   schema["maxProperties"] === 0;
 
+const scalarTypes = new Set(["string", "boolean", "integer", "number", "null"]);
+
+function scalarField(field: JsonValue) {
+  if (
+    !isRecord(field) ||
+    Object.keys(field).some(
+      (key) => !["type", "const", "description", "title"].includes(key)
+    )
+  ) {
+    return [];
+  }
+
+  const value = field["const"];
+
+  if (value === undefined) {
+    return typesOf(field);
+  }
+
+  if (isString(value)) {
+    return ["string"];
+  }
+
+  return isBoolean(value) ? ["boolean"] : [];
+}
+
+// A named property hides sibling indexes on reads. Each arm must declare
+// the same names, and each declared type must imply every fallback.
+function coveredDictionaryFields(schema: Raw) {
+  const declared = new Set<string>();
+  let accepted = scalarTypes;
+
+  function include(field: JsonValue) {
+    const types = scalarField(field);
+
+    for (const type of types) {
+      declared.add(type);
+    }
+
+    return types.length > 0;
+  }
+
+  function compatible(part: JsonValue) {
+    const arms =
+      isRecord(part) && onlyKeywords(part, ["anyOf", "oneOf"])
+        ? [...list(part["anyOf"]), ...list(part["oneOf"])]
+        : [part];
+
+    let names: Set<string> | undefined;
+
+    for (const arm of arms) {
+      if (
+        !isRecord(arm) ||
+        arm["type"] !== "object" ||
+        !onlyKeywords(arm, [
+          "type",
+          "properties",
+          "required",
+          "additionalProperties",
+        ])
+      ) {
+        return false;
+      }
+
+      const { properties, additionalProperties: extra } = arm;
+
+      if (
+        !isRecord(properties) ||
+        !isRecord(extra) ||
+        Object.keys(extra).length !== 1
+      ) {
+        return false;
+      }
+
+      const keys = new Set(Object.keys(properties));
+
+      if (
+        (names && (names.size !== keys.size || !names.isSubsetOf(keys))) ||
+        strings(arm["required"]).some((name) => !keys.has(name))
+      ) {
+        return false;
+      }
+
+      names = keys;
+      const types = new Set(typesOf(extra));
+
+      if (
+        !types.isSubsetOf(scalarTypes) ||
+        !Object.values(properties).every(include)
+      ) {
+        return false;
+      }
+
+      accepted = accepted.intersection(types);
+    }
+
+    return true;
+  }
+
+  return (
+    onlyKeywords(schema, ["type", "allOf"]) &&
+    list(schema["allOf"]).every(compatible) &&
+    declared.size > 0 &&
+    declared.isSubsetOf(accepted)
+  );
+}
+
 function dictionaryFields(
   graph: Graph,
   layers: Layer[],
   declared: Set<string>,
-  required: Set<string>
+  required: Set<string>,
+  coveredFields: boolean
 ) {
+  if (coveredFields) {
+    return null;
+  }
+
   const dictionaries: { size: number; patternOnly: boolean }[] = [];
   const choices = layers.filter(({ schema }) => hasChoice(schema));
   const names = new Set(declared);
@@ -3000,6 +3113,7 @@ function collect(
   conditional: NodeRef[],
   minimum: number,
   forced: Set<string> | null,
+  coveredFields: boolean,
   visibility?: BranchVisibility
 ) {
   const properties = new Map<string, NodeRef[]>();
@@ -3075,7 +3189,14 @@ function collect(
   );
 
   const declared = new Set(properties.keys());
-  const indexes = dictionaryFields(graph, layers, declared, visible);
+
+  const indexes = dictionaryFields(
+    graph,
+    layers,
+    declared,
+    visible,
+    coveredFields
+  );
 
   for (const name of visible.difference(declared)) {
     properties.set(name, []);
@@ -3144,7 +3265,8 @@ function collect(
       layers,
       properties,
       Array.from({ length: prefixLength }, () => []),
-      positions
+      positions,
+      coveredFields
     ),
   };
 }
@@ -3808,7 +3930,10 @@ export function sharedScope(
   roots: NodeRef[],
   direction: Direction,
   mode: "composition" | "sequence" | "branch" = "composition",
-  visibility?: BranchVisibility,
+  {
+    visibility,
+    coveredFields = false,
+  }: { visibility?: BranchVisibility; coveredFields?: boolean } = {},
   inheritedChoice?: Composition["integerChoice"],
   inheritedObjects: NodeRef[] = []
 ): Composition | undefined {
@@ -4123,6 +4248,7 @@ export function sharedScope(
       inputs.alternatives,
       prefix,
       forcedBranches,
+      nodes === roots && coveredFields,
       nodes === roots ? visibility : undefined
     );
 
@@ -4467,9 +4593,7 @@ function visibleBranch(
   }
 
   const local = sharedScope(graph, [branch], direction, "composition", {
-    parent: rules,
-    selected: branch.id,
-    fields: visibility,
+    visibility: { parent: rules, selected: branch.id, fields: visibility },
   });
 
   if (!local) {
@@ -4619,7 +4743,8 @@ export function composition(
   root: NodeRef,
   schema: Raw,
   direction: Direction,
-  inherited?: Composition
+  inherited?: Composition,
+  nativeScalars = false
 ): Composition | undefined {
   if (inherited) {
     if (!inherited.branch && inherited.roots.length) {
@@ -4653,5 +4778,7 @@ export function composition(
     return undefined;
   }
 
-  return sharedScope(graph, [root], direction);
+  return sharedScope(graph, [root], direction, "composition", {
+    coveredFields: nativeScalars && coveredDictionaryFields(schema),
+  });
 }
