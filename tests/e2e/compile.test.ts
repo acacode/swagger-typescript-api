@@ -471,6 +471,84 @@ describe("Generated TypeScript", () => {
     }
   );
 
+  it("imports only mapped scalars referenced by final models and operations", async () => {
+    const schemas = {
+      Id: { type: "string", format: "Id" },
+      Empty: {
+        allOf: [
+          { type: "array", items: { type: "string", format: "Unused" } },
+          { type: "array", maxItems: 0 },
+        ],
+      },
+    };
+
+    const mail = {
+      schema: { type: "array", items: { type: "string" } },
+      itemEncoding: {
+        contentType: "text/html",
+        headers: {
+          "Content-ID": { schema: { type: "string", format: "Header" } },
+        },
+      },
+    };
+
+    const get = {
+      operationId: "read",
+      parameters: [
+        {
+          name: "filter",
+          in: "query",
+          required: true,
+          schema: { type: "string", format: "Filter" },
+        },
+      ],
+      responses: {
+        200: { description: "Mail", content: { "multipart/mixed": mail } },
+      },
+    };
+
+    const source = doc({
+      openapi: "3.2.1",
+      components: { schemas },
+      paths: { "/mail": { get } },
+    });
+
+    const result = await pets({
+      source,
+      plugins: [
+        {
+          name: "ids",
+          mapScalar: ({ format }) =>
+            format === undefined
+              ? undefined
+              : { name: format, from: "./ids.ts" },
+        },
+      ],
+    });
+
+    const cwd = await writeClient(result);
+    await writeFile(
+      join(cwd, "ids.ts"),
+      `
+      export type Id = "id";
+      export type Filter = "filter";
+      export type Unused = string;
+      export type Header = string;
+    `
+    );
+    await writeFile(
+      join(cwd, "consumer.ts"),
+      `
+      import type { Id, Empty, ReadInput } from "./index.ts";
+      declare const id: Id, input: ReadInput, empty: Empty;
+      export const values: ["id", "filter", []] = [id, input.query.filter, empty];
+    `
+    );
+    await expect(
+      check(cwd, { strict: true, noUnusedLocals: true })
+    ).resolves.toBeUndefined();
+  });
+
   it("keeps numeric paths, distinct fallback names and Unicode models usable (#25, #319, #373, #661)", async () => {
     const get = {
       parameters: [{ $ref: "#/parameters/limit" }],

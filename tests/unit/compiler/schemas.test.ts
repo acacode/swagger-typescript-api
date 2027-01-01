@@ -1779,7 +1779,14 @@ components:
     const integer = { type: "integer" };
     const sized = { properties: { length: integer }, required: ["length"] };
 
+    const sort = requiredField(
+      "sort",
+      requiredField("name", { type: "string" })
+    );
+
     const result = await contracts({
+      Sorted: sort,
+      SortedOrList: { ...sort, type: ["object", "array"], items: integer },
       Items: { items: integer },
       Sized: { ...ref("Items"), type: ["object", "array"], ...sized },
       Reversed: { allOf: [ref("Items")], type: ["array", "object"], ...sized },
@@ -1807,6 +1814,12 @@ components:
       result,
       `
       const object: api.Sized = { length: 2 };
+      interface Sortable extends api.Sorted, Iterable<number> {}
+      declare const sortable: Sortable;
+      const sorted: api.Sorted = { sort: { name: "ok" } };
+      const mixed: api.SortedOrList[] = [sorted, sortable, [1]];
+      const /*TS2322*/wrongSort/*end*/: api.Sorted = ["wrong"];
+      type NoSortBypass = Assert<string[] extends api.SortedOrList ? false : true>;
       const array: api.Reversed = [2];
       interface SizedValue { length: number }
       declare const sized: SizedValue;

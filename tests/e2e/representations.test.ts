@@ -33,6 +33,12 @@ const closedObject = (properties: Raw) => ({
   additionalProperties: false,
 });
 
+const requiredField = (name: string, schema: JsonValue = true) => ({
+  type: "object",
+  properties: { [name]: schema },
+  required: [name],
+});
+
 const objectOrList = (properties: Raw) => ({
   schema: {
     anyOf: [
@@ -2227,6 +2233,209 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       '{"toString":3}',
       ...(mode === "default" ? ['{"value":4}'] : []),
     ]);
+  });
+
+  it("rejects inherited array and primitive methods but sends own JSON fields on iterables", async () => {
+    const sorted = {
+      type: "object",
+      properties: { sort: record },
+      required: ["sort"],
+    };
+
+    const rounded = objectOrList({ toFixed: true });
+
+    const source = document({
+      "/save": send("save", { [json]: { schema: sorted } }),
+      "/map": send("map", { [json]: objectOrList({ map: true }) }),
+      "/trim": send("trim", { [json]: objectOrList({ trim: ref("Name") }) }),
+      "/round": send("round", { [json]: rounded }),
+      "/batch": send("batch", {
+        [json]: { schema: { type: "array", items: rounded.schema } },
+      }),
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const { save, map, trim, round, batch } = items;
+      const iterable = { *[Symbol.iterator]() { yield 1; } };
+      const body = { sort: { name: "ok" }, ...iterable };
+      const input: api.SaveInput = { body };
+      function forward<T extends ({ toFixed: number } | number[])[]>(body: T) {
+        return batch({ body });
+      }
+      await save(input);
+      await map({ body: { map: "ok", ...iterable } });
+      await trim({ body: { trim: "ok", ...iterable } });
+      await round({ body: { toFixed: 1, ...iterable } });
+      await round({ body: [1] });
+      await forward([{ toFixed: 2, ...iterable }, [3]]);
+      if (false) {
+        save({ body: { sort: { name: "ok" } } });
+        round({ body: { toFixed: 1 } });
+        const invalid: api.SaveInput = { /*TS2322*/body/*end*/: ["wrong"] };
+        save({ /*TS2322*/body/*end*/: ["wrong"] });
+        const wrong = ["wrong"];
+        map({ /*TS2322*/body/*end*/: wrong });
+        trim({ /*TS2322*/body/*end*/: "wrong" });
+        round({ /*TS2322*/body/*end*/: 42 });
+        const numbers: api.BatchInput = { body: [/*TS2322*/42/*end*/] };
+        batch({ /*TS2322*/body/*end*/: [42] });
+      }
+      `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"sort":{"name":"ok"}}',
+      '{"map":"ok"}',
+      '{"trim":"ok"}',
+      '{"toFixed":1}',
+      "[1]",
+      '[{"toFixed":2},[3]]',
+    ]);
+  });
+
+  it("keeps extra keys on implicit and intersected objects and rejects inherited Map entries", async () => {
+    const entries = { properties: { entries: record }, required: ["entries"] };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          Text: text,
+          Mapped: {
+            properties: { map: ref("Text") },
+            required: ["map"],
+            items: number,
+          },
+          Entries: { ...entries, items: number },
+          Parent: { type: "object", ...entries },
+          Bound: {
+            allOf: [ref("Parent"), { type: ["object", "null"] }],
+          },
+        },
+      },
+      paths: {
+        "/map": send("map", { [json]: { schema: ref("Mapped") } }),
+        "/save": send("save", { [json]: { schema: ref("Entries") } }),
+        "/bound": send("bound", { [json]: { schema: ref("Bound") } }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const model: api.Mapped = { map: "ok", note: "model" };
+      const input: api.MapInput = { body: { map: "ok", note: "input" } };
+      await items.map({ body: model });
+      await items.map(input);
+      await items.map({ body: { map: "ok", note: "call" } });
+      await items.save({ body: { entries: { name: "ok" }, note: "own" } });
+      await items.bound({ body: { entries: { name: "ok" }, note: "extra" } });
+      if (false) {
+        const value = new Map([["x", 1]]);
+        const /*TS2322*/invalid/*end*/: api.Entries = value;
+        const bad: api.SaveInput = { /*TS2322*/body/*end*/: value };
+        items.save({ /*TS2322*/body/*end*/: value });
+        const /*TS2322*/inherited/*end*/: api.Bound = value;
+        items.bound({ /*TS2322*/body/*end*/: value });
+      }
+      `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"map":"ok","note":"model"}',
+      '{"map":"ok","note":"input"}',
+      '{"map":"ok","note":"call"}',
+      '{"entries":{"name":"ok"},"note":"own"}',
+      '{"entries":{"name":"ok"},"note":"extra"}',
+    ]);
+  });
+
+  it("requires own JSON fields when nested keys match inherited methods", async () => {
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          Named: requiredField(
+            "constructor",
+            requiredField("name", requiredField("toUpperCase"))
+          ),
+          Sized: requiredField(
+            "toString",
+            requiredField("length", requiredField("toFixed"))
+          ),
+        },
+      },
+      paths: {
+        "/named": send("named", { [json]: { schema: ref("Named") } }),
+        "/sized": send("sized", { [json]: { schema: ref("Sized") } }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      interface Extended extends api.Named { note: string }
+      const body: Extended = { constructor: { name: { toUpperCase: 1 } }, note: "own" };
+      await items.named({ body });
+      await items.sized({ body: { toString: { length: { toFixed: 2 } } } });
+      if (false) {
+        const missing = { note: "missing" };
+        items.named({ /*TS2322*/body/*end*/: {} });
+        items.sized({ /*TS2322*/body/*end*/: missing });
+      }
+      `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"constructor":{"name":{"toUpperCase":1}},"note":"own"}',
+      '{"toString":{"length":{"toFixed":2}}}',
+    ]);
+  });
+
+  it("requires own query and form fields named after number methods", async () => {
+    const schema = {
+      type: "object",
+      required: ["toPrecision"],
+      properties: { toPrecision: record },
+    };
+
+    const source = document({
+      "/find": read("find", { schema }),
+      "/submit": send("submit", { [form]: { schema } }),
+    });
+
+    const [query, submission] = await exercise(
+      source,
+      `
+      const value = { toPrecision: { name: "Ada" } };
+      const find: api.FindInput = { query: { q: value } };
+      const submit: api.SubmitInput = { body: value };
+      await items.find(find);
+      await items.submit(submit);
+      if (false) {
+        const invalidQuery: api.FindInput = { query: { /*TS2322*/q/*end*/: 3 } };
+        const invalidForm: api.SubmitInput = { /*TS2322*/body/*end*/: 3 };
+        items.find({ query: { /*TS2322*/q/*end*/: 3 } });
+        items.submit({ /*TS2322*/body/*end*/: 3 });
+      }
+      `,
+      mode
+    );
+
+    const encoded = "toPrecision=%7B%22name%22%3A%22Ada%22%7D";
+    expect(new URL(query?.url ?? "").search).toBe(`?${encoded}`);
+    await expect(submission?.text()).resolves.toBe(encoded);
   });
 
   it("checks JSON object fields independently of valid array alternatives", async () => {

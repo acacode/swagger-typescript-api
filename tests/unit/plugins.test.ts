@@ -168,25 +168,43 @@ describe("Plugin return values", () => {
     expect(contents(result, "extra.txt")).toBe("stateful");
   });
 
-  it("reserves Extract for standalone event types when naming operations", async () => {
-    const result = await pets({
-      client: false,
-      plugins: [
-        {
-          name: "short",
-          proposeName: ({ role }) =>
-            role === "input" || role === "result" ? "Extract" : undefined,
-        },
-      ],
-    });
+  it.each(["Extract", "NonNullable"])(
+    "reserves %s for standalone utility types when naming operations",
+    async (name) => {
+      const closed = {
+        type: "object",
+        additionalProperties: false,
+        properties: { toString: { type: "string" } },
+      };
 
-    const issues = await consumerDiagnostics(
-      result,
-      `type Retry = Assert<Equal<api.ParsedEvent<{retry: bigint}>["retry"], bigint>>;`
-    );
+      const result = await pets({
+        client: false,
+        source: doc({
+          ...petApi,
+          components: {
+            schemas: { ...petApi.components.schemas, Closed: closed },
+          },
+        }),
+        plugins: [
+          {
+            name: "short",
+            proposeName: ({ role }) =>
+              role === "input" || role === "result" ? name : undefined,
+          },
+        ],
+      });
 
-    expect(issues).toStrictEqual([]);
-  });
+      const issues = await consumerDiagnostics(
+        result,
+        `
+      type Retry = Assert<Equal<api.ParsedEvent<{retry: bigint}>["retry"], bigint>>;
+      const item: api.Closed = {};
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
 
   it.each(["as", "intrinsic", "infer", "keyof", "readonly", "unique"])(
     "rejects the type name %j before formatting",
