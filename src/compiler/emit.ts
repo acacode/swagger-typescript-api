@@ -989,7 +989,7 @@ function closedDictionaryFields(
 function presenceBranch(
   member: TypeExpr,
   lookup: Lookup,
-  allowOptional = false,
+  allowOptional: boolean | "pattern" = false,
   parent?: ObjectExpr
 ):
   | {
@@ -1034,13 +1034,18 @@ function presenceBranch(
     return undefined;
   }
 
+  function optionalAllowed(field: Field) {
+    return (
+      allowOptional === "pattern" ||
+      (allowOptional && !Object.hasOwn(Object.prototype, field.name))
+    );
+  }
+
   if (
-    (!allowOptional && !object.fields.length) ||
+    (allowOptional === false && !object.fields.length) ||
     object.fields.some(
       (field) =>
-        matchesBuiltIn(field) ||
-        (!field.required &&
-          (!allowOptional || Object.hasOwn(Object.prototype, field.name)))
+        matchesBuiltIn(field) || (!field.required && !optionalAllowed(field))
     )
   ) {
     return undefined;
@@ -1274,6 +1279,7 @@ function projectPresence(
 }
 
 const plainValues = new Set<TypeExpr>(["string", "number", "boolean"]);
+const patternValues = new Set<TypeExpr>([...plainValues, "integer"]);
 
 function closedPattern(type: TypeExpr | undefined): type is ObjectExpr {
   if (type === undefined || !isContainer(type) || type.kind !== "object") {
@@ -1289,8 +1295,42 @@ function patternFields(parent: ObjectExpr) {
   );
 }
 
-// Missing keys satisfy both optional tests. Only count direct tests with
-// known constraints, since an unlisted name may still match a pattern.
+// Absent keys satisfy both optional tests. If the parent guarantees a
+// required field's value, its presence must instead defeat the optional
+// test. A required scalar key cannot come from Object.prototype.
+function patternPresence(
+  fields: Field[],
+  known: Map<string, TypeExpr>
+): TypeExpr | undefined {
+  if (fields.every((field) => field.required)) {
+    return undefined;
+  }
+
+  const guards: TypeExpr[] = [];
+
+  for (const { name, type, required } of fields) {
+    const value = known.get(name) ?? "never";
+
+    if (
+      !patternValues.has(value) ||
+      !patternValues.has(type) ||
+      (required && value !== type)
+    ) {
+      return undefined;
+    }
+
+    guards.push({
+      kind: "object",
+      ...(required && { additional: "never" }),
+      fields: [{ name, required: !required, type: required ? "never" : value }],
+    });
+  }
+
+  return union(guards);
+}
+
+// Only count direct tests with known constraints. An unlisted name can
+// still match a pattern even if additional properties are forbidden.
 function optionalPatternChoice(
   choice: Extract<TypeExpr, { members: TypeExpr[] }>,
   parent: ObjectExpr,
@@ -1307,11 +1347,11 @@ function optionalPatternChoice(
 
     const [field, other] = member.fields;
 
-    if (!field || other || field.required || field.trigger) {
+    if (!field || other || field.trigger) {
       return undefined;
     }
 
-    if (!known.has(field.name) || !presenceBranch(member, lookup, true)) {
+    if (!known.has(field.name) || !presenceBranch(member, lookup, "pattern")) {
       return undefined;
     }
 
@@ -1319,6 +1359,19 @@ function optionalPatternChoice(
   }
 
   const fields = arms.flatMap((arm) => arm.fields);
+
+  if (
+    fields.some(
+      ({ name, required }) => required || Object.hasOwn(Object.prototype, name)
+    )
+  ) {
+    const needed = request ? undefined : patternPresence(fields, known);
+
+    return needed === undefined
+      ? undefined
+      : { type: intersect([choice, parent, needed]) };
+  }
+
   const same = fields[0]?.name === fields[1]?.name;
 
   function canCheckPresentField({ name, type }: Field) {
