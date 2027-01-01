@@ -4570,7 +4570,7 @@ function directScalarPattern(expr: ObjectExpr, context: Projection) {
     return false;
   }
 
-  const value = expr.patterns[0]?.type;
+  const value = typeProjection(expr.patterns[0]?.type ?? "unknown");
 
   if (value === expr.index || !scalarFallback(value)) {
     return false;
