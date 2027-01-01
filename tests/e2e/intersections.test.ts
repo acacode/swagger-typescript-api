@@ -1913,6 +1913,68 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  it("keeps implied keys when a sibling has a runtime check", async () => {
+    const tag = requiredRow({ kind: { const: "k" } });
+
+    const row = (other: Raw) =>
+      nestedChoices(requiredRow({ ...tag.properties, other }), ref("Tag"));
+
+    const source = schemaDocument("3.1.2", {
+      Tag: tag,
+      Count: row({ type: "integer" }),
+      Pattern: row({ type: "string", pattern: "^a+$" }),
+      Nested: row(requiredRow({ p: { type: "integer" } })),
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const count: api.Count = { child: { kind: "k", other: 1, b0: 3 } };
+      const text: api.Pattern = { child: { kind: "k", other: "a", b1: false } };
+      const nested: api.Nested = { child: { kind: "k", other: { p: 1 }, b16: 3 } };
+      type Extra = Assert<Equal<api.Nested["child"]["b0"], unknown>>;
+      const bad: api.Count = { child: { kind: "k", /*TS2322*/other/*end*/: "1", b0: 3 } };
+      const typo: api.Pattern = { child: { kind: "k", other: "a", /*TS2353*/oops/*end*/: 1 } };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("retains checks on references used to imply keys", async () => {
+    const base = requiredRow({ kind: { const: "k" } });
+    const limited = { ...ref("Base"), maxProperties: 1 };
+    const fixed = requiredRow({ n: ref("Number"), other: { type: "integer" } });
+
+    const source = schemaDocument("3.1.2", {
+      Base: base,
+      Limited: limited,
+      Direct: nestedChoices(base, limited),
+      Named: nestedChoices(base, ref("Limited")),
+      Number: { type: "number" },
+      Positive: { ...ref("Number"), minimum: 1 },
+      Field: nestedChoices(fixed, requiredRow({ n: ref("Positive") })),
+      Word: requiredRow({ kind: { type: "string", pattern: "^k$" } }),
+      Compound: nestedChoices(
+        requiredRow({ kind: { type: "string" }, n: ref("Number") }),
+        { allOf: [ref("Word"), requiredRow({ n: ref("Number") })] }
+      ),
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const valid: api.Direct & api.Named = { child: { kind: "k" } };
+      const direct: api.Direct = { child: { kind: "k", /*TS2353*/b0/*end*/: 1 } };
+      const named: api.Named = { child: { kind: "k", /*TS2353*/b0/*end*/: 1 } };
+      const field: api.Field = { child: { n: 0, other: 1, /*TS2353*/b0/*end*/: 1 } };
+      const wrong: api.Compound = { child: { kind: "j", n: 1, /*TS2353*/b0/*end*/: 1 } };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("respects closed, indexed and exclusive constraints on implied choices", async () => {
     const base = requiredRow({ kind: { const: "k" } });
 
