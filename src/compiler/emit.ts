@@ -734,30 +734,40 @@ function projectedObject(
   return choice;
 }
 
-function applyArrayLimit(member: TypeExpr, limit: TypeExpr, lookup: Lookup) {
-  if (limit === "unknown") {
-    return member;
-  }
-
+function applyArrayLimit(value: TypeExpr, limit: TypeExpr, lookup: Lookup) {
   function apply(arm: TypeExpr): TypeExpr {
-    const type = resolveReference(projectedIntersection(arm), lookup);
+    const type = projectedIntersection(
+      intersect(intersectionMembers([arm], lookup).toArray())
+    );
 
     if (!isString(type) && type.kind === "untyped") {
       return { ...type, array: intersect([type.array, limit]) };
     }
 
-    if (isScalarArm(type) || (!isString(type) && type.kind === "object")) {
+    const explicit = requiredArm(type, lookup);
+
+    if (
+      isScalarArm(explicit) ||
+      (isContainer(explicit) && explicit.kind === "object")
+    ) {
       return arm;
     }
 
-    return intersect([arm, limit]);
+    return intersect([
+      arm,
+      isContainer(explicit) ? limit : arrayOrOther(limit),
+    ]);
   }
 
-  return !isString(member) &&
-    "members" in member &&
-    member.kind !== "intersection"
-    ? union(member.members.map(apply))
-    : apply(member);
+  return !isString(value) && "members" in value && value.kind !== "intersection"
+    ? union(value.members.map(apply))
+    : apply(value);
+}
+
+function constrainArray(member: TypeExpr, limit: TypeExpr) {
+  return limit !== "unknown" && !isString(member) && member.kind === "union"
+    ? union(member.members.map((arm) => intersect([arm, limit])))
+    : intersect([member, limit]);
 }
 
 function containerConstraints(members: TypeExpr[], lookup: Lookup) {
@@ -907,7 +917,7 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
   }
 
   const common = intersect([...arrays, ...untyped.map((item) => item.array)]);
-  const array = applyArrayLimit(variant, common, lookup);
+  const array = constrainArray(variant, common);
 
   const constraint = intersect(untyped.map((item) => item.object));
 
@@ -2516,6 +2526,23 @@ function sharedNonObjects(
       };
 }
 
+function exclusiveChoice(
+  choice: Extract<TypeExpr, { kind: "oneOf" }>,
+  lookup: Lookup
+) {
+  return (
+    untypedObjectChoices(choice, lookup) ??
+    projectPresence(choice, lookup)?.type ??
+    union(projectedAlternatives(choice))
+  );
+}
+
+function isChoice(member: TypeExpr) {
+  return (
+    !isString(member) && (member.kind === "oneOf" || member.kind === "anyOf")
+  );
+}
+
 function projectContainers(objects: TypeExpr[], lookup: Lookup): TypeExpr[] {
   const members = projectArrayChoices(objects, lookup);
   const { parts, limit, rest, groups } = containerConstraints(members, lookup);
@@ -2524,18 +2551,23 @@ function projectContainers(objects: TypeExpr[], lookup: Lookup): TypeExpr[] {
     return members;
   }
 
-  if (!rest.length && limit !== "unknown") {
-    return parts.length
-      ? parts.map((part) => applyArrayLimit(part, limit, lookup))
-      : [arrayOrOther(limit)];
+  if (limit !== "unknown" && rest.every(isChoice)) {
+    if (!parts.length) {
+      return [arrayOrOther(limit)];
+    }
+
+    return parts.map((part) => {
+      const value =
+        !isString(part) && part.kind === "oneOf"
+          ? exclusiveChoice(part, lookup)
+          : part;
+
+      return applyArrayLimit(value, limit, lookup);
+    });
   }
 
   const constraints = {
-    array: applyArrayLimit(
-      intersect(groups.map((group) => group.array)),
-      limit,
-      lookup
-    ),
+    array: constrainArray(intersect(groups.map((group) => group.array)), limit),
     object: intersect(groups.map((group) => group.object)),
     scalar: intersect(groups.map((group) => group.scalar ?? "unknown")),
   };
@@ -3915,17 +3947,6 @@ function arrayTypeNode(
   }
 
   return f.createTupleTypeNode(items);
-}
-
-function exclusiveChoice(
-  choice: Extract<TypeExpr, { kind: "oneOf" }>,
-  lookup: Lookup
-) {
-  return (
-    untypedObjectChoices(choice, lookup) ??
-    projectPresence(choice, lookup)?.type ??
-    union(projectedAlternatives(choice))
-  );
 }
 
 function expressionType(
