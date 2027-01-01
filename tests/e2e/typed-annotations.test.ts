@@ -111,6 +111,44 @@ describe("Typed annotations across JSON kinds", () => {
     }
   );
 
+  it("checks integer fallbacks when forwarding a recursive choice", async () => {
+    const shared = ref("Shared");
+    const left = ref("Left");
+    const right = ref("Right");
+    const source = schemaDocument("3.1.2", {
+      Choice: { ...fallback, oneOf: [left, right] },
+      Left: { ...shared, ...flag },
+      Right: { allOf: [shared, { required: ["x"] }] },
+      Shared: {
+        prefixItems: [ref("Choice")],
+        patternProperties: { "^n": left, e$: right },
+      },
+    });
+    source.value.paths = { "/save": save("save", "Choice") };
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "default"),
+      `
+        declare const save: api.Client["items"]["save"];
+        function forward<T extends { n: 1 } | { n: 2 }>(body: T) {
+          save({ body: { ...body } });
+        }
+        function count<T extends number>(n: T) {
+          save({ body: { n, total: 1 } });
+          save({ /*TS2322*/body/*end*/: { n, total: 1.5 } });
+        }
+        const request: Parameters<typeof save>[0] = { body: { n: 1.5, total: 1 } };
+        save(request);
+        save({ body: { n: 1.5, constructor: 2 } });
+        save({ /*TS2322*/body/*end*/: { n: 1.5, constructor: 2.5 } });
+        const invalid = { body: { n: 1.5, total: 1.5 } } as const;
+        save(/*TS2345*/invalid/*end*/);
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("intersects equivalent recursive dictionaries in either order", async () => {
     const shared = { $ref: "#/$defs/Shared" };
     const arms = [{ $ref: "#/$defs/Left" }, { $ref: "#/$defs/Right" }];
