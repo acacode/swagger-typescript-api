@@ -756,9 +756,90 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
-  it("keeps the graph limit for 512 incompatible dictionary fields", async () => {
+  it("projects incompatible optional fields across 512 integer dictionaries", async () => {
     const allOf = Array.from({ length: 512 }, (_, i) => ({
       ...dictionary({ type: "integer" }),
+      properties: { [`x${i}`]: { type: "string" } },
+    }));
+
+    const schemas = { Row: { allOf } };
+    const source = schemaDocument("3.1.2", schemas);
+    const result = await generateForMode(source, "standalone");
+
+    expect(result.diagnostics).toMatchObject(
+      allOf.map((_, i) => ({
+        code: "SCHEMA_APPROXIMATION",
+        source: { pointer: `/components/schemas/Row/allOf/${i}` },
+      }))
+    );
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const empty: api.Row = {};
+      const valid: api.Row = { other: 3 };
+      type First = Assert<Equal<api.Row["x0"], undefined>>;
+      type Last = Assert<Equal<api.Row["x511"], undefined>>;
+      const text: api.Row = { /*TS2322*/x0/*end*/: "x" };
+      const numeric: api.Row = { /*TS2322*/x511/*end*/: 1 };
+      const /*TS2322*/extra/*end*/: api.Row[string] = false;
+      const wrong: api.Row = { /*TS2322*/other/*end*/: false };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+
+    const accepts = await validators("3.1.2", schemas);
+
+    expect([
+      accepts("Row", {}),
+      accepts("Row", { other: 3 }),
+      accepts("Row", { other: "x" }),
+      accepts("Row", { x0: "x" }),
+      accepts("Row", { x511: 1 }),
+    ]).toStrictEqual([true, true, false, false, false]);
+  });
+
+  it("keeps each applicable scalar index when declarations overlap", async () => {
+    const text = { type: "string" };
+    const integer = { type: "integer" };
+    const either = { type: ["string", "integer"] };
+    const left = { label: text, first: either };
+    const right = { label: text, second: either };
+
+    const allOf = [
+      {
+        ...dictionary(integer),
+        properties: { ...left, both: either },
+        required: ["label", "first"],
+      },
+      { ...dictionary(integer), properties: { ...left, ...right } },
+      { ...dictionary(text), properties: { ...right, both: either } },
+      { ...dictionary(text), properties: right },
+    ];
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const valid: api.Row = { label: "x", first: "y", second: 1 };
+      type Own = Assert<Equal<api.Row["label"], string>>;
+      type First = Assert<Equal<api.Row["first"], string>>;
+      type Second = Assert<Equal<api.Row["second"], number | undefined>>;
+      type Both = Assert<Equal<api.Row["both"], undefined>>;
+      const /*TS2322*/missing/*end*/: api.Row = { label: "x" };
+      const /*TS2322*/wrong/*end*/: api.Row["first"] = 1;
+      const /*TS2322*/extra/*end*/: api.Row["second"] = "x";
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps the graph limit for 512 formatted dictionary indexes", async () => {
+    const allOf = Array.from({ length: 512 }, (_, i) => ({
+      ...dictionary({ type: "integer", format: "int64" }),
       properties: { [`x${i}`]: { type: "string" } },
     }));
 
