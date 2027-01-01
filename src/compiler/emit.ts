@@ -1391,6 +1391,9 @@ function typedDictionary(
 }
 
 export function* inputProperties(expr: TypeExpr, lookup: Lookup) {
+  const project = (type: TypeExpr) =>
+    typeProjection(resolveReference(type, lookup));
+
   for (const part of intersectionMembers([expr], lookup)) {
     const parent = presenceObject(
       !isString(part) && part.kind === "untyped"
@@ -1399,7 +1402,14 @@ export function* inputProperties(expr: TypeExpr, lookup: Lookup) {
     );
 
     for (const { name, type } of parent?.fields ?? []) {
-      yield { name, type: typeProjection(resolveReference(type, lookup)) };
+      const value = project(type);
+
+      const field =
+        !isString(value) && "members" in value && value.kind !== "intersection"
+          ? { ...value, members: value.members.map(project) }
+          : value;
+
+      yield { name, type: field };
     }
   }
 }
@@ -1425,11 +1435,15 @@ export function integerValues(type: TypeExpr) {
 
   return (
     type.members.includes("integer") &&
-    type.members.every(
-      (part) =>
-        part === "integer" ||
-        (!isString(part) && part.kind === "literal" && part.value === null)
-    )
+    type.members.every((part) => {
+      if (isString(part)) {
+        return part === "integer" || part === "string" || part === "boolean";
+      }
+
+      return (
+        isContainer(part) || (part.kind === "literal" && !isNumber(part.value))
+      );
+    })
   );
 }
 

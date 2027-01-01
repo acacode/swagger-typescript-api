@@ -1583,7 +1583,7 @@ function requestModes(
 
     modes.set(type, {
       nested: closed.get(type) ?? "json",
-      ...(dictionary !== "dictionary" && dictionary),
+      ...(dictionary === "dictionary" ? { dictionary: true } : dictionary),
     });
   }
 

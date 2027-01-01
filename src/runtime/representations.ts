@@ -1458,10 +1458,36 @@ export type DictionaryFields<Keys, Names, Value> = {
       : Value;
 };
 
-type DictionaryMember<T, S, Rule> = T extends object
+interface NestedDictionary {
+  nested: "json";
+  dictionary: true;
+}
+
+// Check all submitted values for each key together. A scalar or callable
+// can intersect the fields of a valid object on another union member.
+type DictionaryChild<T, Value> = [
+  Value,
+  Extract<Value, TextScalar | symbol | Callable>,
+] extends [NestedJson<T, Value>, Exclude<T, object>]
+  ? unknown
+  : never;
+
+type DictionaryChildren<T, S> = {
+  [K in keyof T]: DictionaryChild<T[K], JsonField<JsonChild<S, K>>>;
+};
+
+type DictionaryMember<
+  T,
+  S,
+  Rule,
+  Names = Rule extends NestedDictionary
+    ? keyof JsonFields<DeclaredMembers<S>>
+    : never,
+> = T extends object
   ? string extends keyof T
-    ? [RequiredJsonMethods<T>] extends [never]
-      ? CheckedJsonFields<T, S, Rule>
+    ? [RequiredJsonMethods<T>] extends [Names]
+      ? CheckedJsonFields<T, S, Rule> &
+          (Rule extends NestedDictionary ? DictionaryChildren<T, S> : unknown)
       : never
     : never
   : never;
@@ -1470,7 +1496,7 @@ type DictionaryArgument<
   T,
   Values,
   Rule,
-  S = Exclude<Values, NonObject | null | undefined>,
+  S = Exclude<Values, Extract<T, NonObject> | null | undefined>,
 > = [S] extends [object]
   ? [Extract<S, NonJsonObject>] extends [never]
     ? { [P in keyof S]: S[P] } extends DictionaryMember<T, S, Rule>
@@ -1604,6 +1630,8 @@ type CheckedDictionary =
 
 export type DictionaryRule = "dictionary" | CheckedDictionary | PropertyChoice;
 
+type DictionaryMode = DictionaryRule | NestedDictionary;
+
 type IntegerText = `${bigint}` | `${number}e+${number}`;
 
 type FractionalNumber<V> = V extends number
@@ -1736,7 +1764,7 @@ type BaseMode<M> = M extends IntegerFields ? M["mode"] : M;
 type FractionalFields<S, Names extends string> = S extends NonObject
   ? never
   : S extends infer Values extends Partial<
-        Record<Names, number | null | undefined>
+        Record<Names, ProjectedMember | undefined>
       >
     ? { [K in Names]: FractionalNumber<Values[K]> }[Names]
     : never;
@@ -1755,7 +1783,11 @@ type DictionaryBody<T, S, Rule> = Rule extends PropertyChoice
     ? [InvalidDictionaryValues<S, Rule>] extends [never]
       ? DictionaryArgument<T, S, Rule>
       : never
-    : DictionaryArgument<T, S, Rule>;
+    : DictionaryArgument<
+        T,
+        Rule extends NestedDictionary ? S | JsonField<S> : S,
+        Rule
+      >;
 
 type SubmittedDictionary<Original, Supplied, S = FieldAt<Original, "body">> = [
   S,
@@ -1862,7 +1894,7 @@ type CheckedBody<
   Native = Extract<Transport, Model>,
   Checks = JsonChecks<Model, Mode>,
 > =
-  | (Mode extends DictionaryRule
+  | (Mode extends DictionaryMode
       ? unknown extends Supplied
         ? Supplied & Model
         : DictionaryBody<Model, SubmittedDictionary<Original, Supplied>, Mode>
@@ -2413,7 +2445,7 @@ type SelectedRequest<
 > =
   MediaEssence<Name> extends JsonMedia
     ? | BoundedArrayRequest<Input, Submitted, Bounded>
-      | (Mode extends DictionaryRule
+      | (Mode extends DictionaryMode
           ? JsonSelection<
               Input,
               {
