@@ -1051,12 +1051,13 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
   return groups.has(true) ? [object] : [union([array, object, scalar])];
 }
 
+function possibleObject(type: TypeExpr) {
+  return !isScalarArm(type) && !(isContainer(type) && type.kind === "array");
+}
+
 function objectChoices(type: TypeExpr) {
   return !isString(type) && type.kind === "union"
-    ? type.members.filter(
-        (item) =>
-          !isScalarArm(item) && !(isContainer(item) && item.kind === "array")
-      )
+    ? type.members.filter(possibleObject)
     : [type];
 }
 
@@ -2608,6 +2609,54 @@ export function inputDictionary(
   return object;
 }
 
+// A negation can expand an anyOf arm into a union of JSON kinds. Once
+// an object sibling rules out the other kinds, keep each arm's own fields.
+function nestedObjectArms(member: TypeExpr, lookup: Lookup) {
+  const source = resolveReference(member, lookup);
+
+  if (isString(source) || source.kind !== "anyOf") {
+    return member;
+  }
+
+  let changed = false;
+
+  function project(arm: TypeExpr, type: TypeExpr) {
+    if (!isString(type) && type.kind === "union") {
+      const rows = objectChoices(type);
+
+      if (rows.length !== type.members.length) {
+        changed = true;
+
+        return union(rows);
+      }
+    }
+
+    if (!isString(type) && type.kind === "untyped") {
+      return type.object;
+    }
+
+    return possibleObject(type) ? arm : "never";
+  }
+
+  const objects = source.members.map((arm) => {
+    const type = typeProjection(resolveReference(arm, lookup));
+
+    if (isString(type) || type.kind !== "intersection") {
+      return project(arm, type);
+    }
+
+    const parts = type.members.map((part) =>
+      project(part, typeProjection(resolveReference(part, lookup)))
+    );
+
+    return parts.some((part, index) => part !== type.members[index])
+      ? intersect(parts)
+      : arm;
+  });
+
+  return changed ? { ...source, members: objects } : member;
+}
+
 function objectArms(member: TypeExpr, lookup: Lookup) {
   const source = resolveReference(member, lookup);
 
@@ -2719,8 +2768,12 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
     (part) => isContainer(part) && part.kind === "object"
   );
 
+  const constrained = objectOnly
+    ? members.map((member) => nestedObjectArms(member, lookup))
+    : members;
+
   const candidates = objectOnly
-    ? members.map((member) => objectArms(member, lookup))
+    ? constrained.map((member) => objectArms(member, lookup))
     : members;
 
   let allowed: Set<string> | undefined;
@@ -2748,7 +2801,7 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   }
 
   if (!allowed) {
-    return members;
+    return constrained;
   }
 
   const closed =
