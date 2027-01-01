@@ -1321,9 +1321,11 @@ interface FiniteFields {
   [finiteFields]: Record<string, boolean>;
 }
 
+type PatternRule = Extract<RuntimeDictionaryRule, { declared: unknown }>;
+
 type DictionaryRule =
   | RuntimeDictionaryRule
-  | (Omit<Extract<RuntimeDictionaryRule, { declared: unknown }>, "declared"> & {
+  | (Omit<PatternRule, "declared"> & {
       declared: FiniteFields | Record<string, boolean>;
     });
 
@@ -1554,9 +1556,10 @@ function requestPattern(source: string) {
 function patternRule(
   entry: InputDictionary,
   schemas: EmittedSchemas,
-  evaluated?: string[]
-): DictionaryRule | undefined {
-  const additional = patternValue(entry.additional ?? "unknown", schemas);
+  evaluated?: string[],
+  project = patternValue
+): PatternRule | undefined {
+  const additional = project(entry.additional ?? "unknown", schemas);
 
   if (!entry.patterns || !additional) {
     return undefined;
@@ -1566,7 +1569,7 @@ function patternRule(
 
   for (const { source, type } of entry.patterns) {
     const key = isString(source) ? requestPattern(source) : undefined;
-    const value = patternValue(type, schemas, entry.checkOnly);
+    const value = project(type, schemas, entry.checkOnly);
 
     if (!key || !value) {
       return undefined;
@@ -1599,14 +1602,83 @@ function patternRule(
   };
 }
 
-function dictionaryRule(entry: InputDictionary): DictionaryRule {
+function childScalar(type: TypeExpr): PatternValue | undefined {
+  if (!isString(type)) {
+    return undefined;
+  }
+
+  return type === "Blob" || type === "unknown" || type === "never"
+    ? undefined
+    : [type];
+}
+
+function fieldPatterns(
+  expr: TypeExpr,
+  schemas: EmittedSchemas
+): Record<string, PatternRule> | undefined {
+  const entry = resolveReference(expr, schemas.inputType);
+
+  if (isString(entry) || entry.kind !== "object" || entry.projection) {
+    return undefined;
+  }
+
+  const fields = new Map<string, PatternRule>();
+
+  for (const { name, type } of entry.fields) {
+    const child = resolveReference(type, schemas.inputType);
+
+    // Overlapping patterns can share a numeric value represented as bigint.
+    if (
+      isString(child) ||
+      child.kind !== "object" ||
+      child.patterns?.length !== 1
+    ) {
+      continue;
+    }
+
+    const rule =
+      child.fields.length || child.sharedNumbers || child.projection
+        ? undefined
+        : patternRule(child, schemas, undefined, childScalar);
+
+    if (rule) {
+      fields.set(name, rule);
+    }
+  }
+
+  return fields.size ? Object.fromEntries(fields) : undefined;
+}
+
+function dictionaryRule(
+  entry: InputDictionary,
+  schemas: EmittedSchemas,
+  expr: TypeExpr,
+  direct: Operation["body"],
+  evaluated?: string[]
+): DictionaryRule | undefined {
+  if (entry.choice) {
+    return entry.choice;
+  }
+
+  if (entry.patterns) {
+    return patternRule(entry, schemas, evaluated);
+  }
+
+  const fields =
+    direct && !evaluated ? fieldPatterns(expr, schemas) : undefined;
+
   if (!integerValues(entry.additional ?? entry.index ?? "unknown")) {
     const { integerItems = false } = entry;
 
-    return integerItems === false ? "dictionary" : { integerItems };
+    if (integerItems !== false) {
+      return { integerItems };
+    }
+
+    return fields ? { fieldPatterns: fields } : "dictionary";
   }
 
   return {
+    ...(fields && { fieldPatterns: fields }),
     ...(entry.integerItems !== undefined && {
       integerItems: entry.integerItems,
     }),
@@ -1751,11 +1823,7 @@ function dictionaryInput(
         )
       : dictionary;
 
-  const rule =
-    entry.choice ??
-    (entry.patterns
-      ? patternRule(entry, schemas, evaluated)
-      : dictionaryRule(entry));
+  const rule = dictionaryRule(entry, schemas, use.expr, direct, evaluated);
 
   if (rule === undefined || (entry.checkOnly && !direct)) {
     return model;

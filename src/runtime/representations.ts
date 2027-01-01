@@ -1718,6 +1718,7 @@ type FractionalExceptions = number[];
 export type IntegerItems = false | "nonnegative" | FractionalExceptions;
 
 interface PatternTypes extends PropertyTypes {
+  int64: bigint;
   never: never;
   null: null;
 }
@@ -1750,8 +1751,13 @@ interface PatternRule {
   additional: PatternValue;
 }
 
+interface FieldPatterns {
+  fieldPatterns: Record<string, PatternRule>;
+}
+
 type CheckedDictionary =
   | PatternRule
+  | FieldPatterns
   | { integerValuesExcept: string[]; integerItems?: IntegerItems }
   | { integerItems: "nonnegative" | FractionalExceptions };
 
@@ -1866,6 +1872,37 @@ type InvalidEntries<S, Rule> = S extends object
       >;
     }[keyof S]
   : never;
+
+// The child model already limits values to scalars. Intersect with the
+// disallowed kinds so a generic string or boolean can still be forwarded.
+type InvalidChildEntries<T, Rule extends PatternRule> = T extends object
+  ? {
+      [K in keyof T]-?: Exclude<
+        Required<T>[K] &
+          InvalidPattern<`${K & (string | number)}`, TextScalar, Rule>,
+        OmittedJsonField
+      >;
+    }[keyof T]
+  : never;
+
+type CheckedPatternFields<
+  Fields,
+  Rules extends FieldPatterns["fieldPatterns"],
+  Keys,
+  Body,
+  Submitted = "toJSON" extends Keys
+    ? Exclude<Body, { toJSON: Callable }>
+    : Fields,
+> = string extends Keys
+  ? unknown
+  : {
+        [K in keyof Rules]: InvalidChildEntries<
+          JsonField<JsonChild<Submitted, K>>,
+          Rules[K]
+        >;
+      }[keyof Rules] extends never
+    ? unknown
+    : never;
 
 type InvalidIntegerItem<Item, Rule> = Rule extends FractionalExceptions
   ? Exclude<FractionalNumber<Item>, Rule[number]>
@@ -2281,7 +2318,11 @@ export type CheckedRequest<
           // Infer the known fields of a generic body independently of the model.
           body?: Mode extends { checkOnly: true }
             ? { [K in keyof Fields]: Fields[K] }
-            : Fields;
+            : Mode extends FieldPatterns
+              ? {
+                  [K in keyof Fields]: { [P in keyof Fields[K]]: Fields[K][P] };
+                }
+              : Fields;
         }
     : Mode extends PatternRule & { checkOnly: true }
       ? CheckedRequestFields<
@@ -2309,7 +2350,9 @@ export type CheckedRequest<
               : K extends RequiredJsonMethods<FieldAt<Input, "body">>
                 ? FieldAt<Original, "body">
                 : Fields
-            : Fields,
+            : Mode extends FieldPatterns
+              ? FieldAt<Original, "body">
+              : Fields,
           Rule,
           Keys,
           Original,
@@ -2319,7 +2362,18 @@ export type CheckedRequest<
             : never,
           // Parameters retains every possible key. Media requests already
           // capture the original input before selecting each body.
-          PropertyKey extends Keys ? Original & Input : unknown
+          PropertyKey extends Keys
+            ? Original & Input
+            : Mode extends FieldPatterns
+              ? {
+                  body?: CheckedPatternFields<
+                    Fields,
+                    Mode["fieldPatterns"],
+                    Keys,
+                    FieldAt<Original, "body">
+                  >;
+                }
+              : unknown
         >);
 
 type WithoutUndefined<S> = {
