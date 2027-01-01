@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, fetchModes, generateForMode, pets } from "../support.ts";
 
@@ -7,6 +8,10 @@ const name = { type: "string" };
 const count = { type: "integer" };
 const counted = { required: ["count"], properties: { count } };
 const alternatives = [{ required: ["name"], properties: { name } }, counted];
+
+const branch = (key: "then" | "else", properties: Raw) => ({
+  [key]: { properties },
+});
 
 const open = {
   type: "object",
@@ -84,6 +89,239 @@ const source = doc({
       },
     },
   },
+});
+
+describe.each(fetchModes)("Unevaluated object properties (%s)", (mode) => {
+  it("keeps non-objects when no branch can evaluate a property", async () => {
+    const closed = { unevaluatedProperties: false };
+    const arms = [{ $ref: "#/components/schemas/Rows" }, { minimum: 1 }];
+
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/some": save("some", "Some"),
+        "/all": save("all", "All"),
+      },
+      components: {
+        schemas: {
+          Rows: { prefixItems: [count] },
+          All: { ...closed, allOf: arms },
+          Some: { ...closed, anyOf: arms },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+        declare const items: api.Client["items"];
+        interface Empty {}
+        declare const empty: Empty;
+        const extra = { n: 0 };
+        const all: api.All = [2];
+        const some: api.Some = {};
+        const /*TS2322*/badAll/*end*/: api.All = extra;
+        const /*TS2322*/badSome/*end*/: api.Some = extra;
+        items.some({ body: empty });
+        items.all({ body: empty });
+        items.some({ body: false });
+        items.all({ body: [1] });
+        items.some({ /*TS2322*/body/*end*/: extra });
+        items.all({ /*TS2322*/body/*end*/: extra });
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks unevaluated keys across successful alternatives", async () => {
+    const left = { properties: { n: count } };
+    const right = { properties: { y: name } };
+    const closed = { unevaluatedProperties: false };
+    const anyOf = [{ $ref: "#/components/schemas/Left" }, right];
+    const item = { type: "object", ...closed, anyOf };
+
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/item": save("item", "Item"),
+        "/alias": save("alias", "Alias"),
+        "/mixed": save("mixed", "Mixed"),
+        "/outer": save("outer", "Outer"),
+        "/one": save("one", "One"),
+        "/open": save("open", "Open"),
+        "/nested": save("nested", "Nested"),
+        "/identifier": save("identifier", "Identifier"),
+      },
+      components: {
+        schemas: {
+          Left: left,
+          Item: item,
+          Alias: {
+            $ref: "#/components/schemas/Item",
+            description: "The referenced schema closes its own keys.",
+            properties: { extra: true },
+          },
+          Mixed: { ...closed, anyOf: [left, right] },
+          Outer: {
+            ...closed,
+            type: "object",
+            properties: { label: name },
+            allOf: [{ anyOf }],
+          },
+          One: { ...closed, type: "object", oneOf: alternatives },
+          Open: {
+            ...closed,
+            anyOf: [{ ...left, additionalProperties: true }, right],
+          },
+          Nested: {
+            ...closed,
+            anyOf: [
+              { ...left, additionalProperties: false },
+              { ...right, ...closed },
+              { properties: { unit: name } },
+            ],
+          },
+          Identifier: {
+            ...item,
+            anyOf: [
+              { properties: { id: { ...count, format: "int64" } } },
+              { properties: { toJSON: name } },
+            ],
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+        declare const items: api.Client["items"];
+        interface Both { n: number; y: string }
+        declare const both: Both, saved: { body: Both };
+        declare const omitted: Both & { extra?: never };
+        const ambiguous = { body: { count: 2, name: "tea" } };
+        const extra = { body: { n: 1, x: 2 } };
+        const model: api.Item = both;
+        const invalid: api.Item = { n: 1, /*TS2353*/x/*end*/: 2 };
+        items.item({ body: both });
+        items.item({ body: omitted });
+        items.item({ body: { n: 1, y: "ok" } });
+        items.item({ body: { n: 1, /*TS2322*/x/*end*/: 2 } });
+        items.item(/*TS2345*/extra/*end*/);
+        items.alias(saved);
+        items.alias(/*TS2345*/extra/*end*/);
+        const sibling = { body: { n: 1, extra: true } };
+        items.alias(/*TS2345*/sibling/*end*/);
+        items.mixed(saved);
+        items.mixed({ body: null });
+        items.mixed({ body: [1] });
+        items.mixed({ body: "ok" });
+        items.mixed(/*TS2345*/extra/*end*/);
+        items.outer({ body: { n: 1, y: "ok", label: "both" } });
+        items.outer(/*TS2345*/extra/*end*/);
+        items.one({ body: { count: 1 } });
+        items.one(/*TS2345*/ambiguous/*end*/);
+        items.one({ body: { count: 1, /*TS2322*/x/*end*/: 2 } });
+        items.open(extra);
+        items.nested({ body: { n: 1 } });
+        items.nested({ body: { y: "ok" } });
+        items.nested({ body: { unit: "kg" } });
+        items.nested(/*TS2345*/extra/*end*/);
+        items.identifier({ body: { id: 1n, toJSON: "ok" } });
+        items.identifier({ body: { id: 1n, /*TS2322*/x/*end*/: 1 } });
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks names against patterns from any successful branch", async () => {
+    const patterns = { patternProperties: { "^n": count, e$: name } };
+    const labelled = { properties: { label: name } };
+    const closed = { type: "object", unevaluatedProperties: false };
+
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/choice": save("choice", "Choice"),
+        "/parent": save("parent", "Parent"),
+        "/open": save("open", "Open"),
+      },
+      components: {
+        schemas: {
+          Choice: { ...closed, anyOf: [patterns, labelled] },
+          Parent: {
+            ...closed,
+            ...patterns,
+            anyOf: [labelled, { properties: { unit: name } }],
+          },
+          Open: {
+            ...closed,
+            anyOf: [labelled, { patternProperties: { "[a-z]+": true } }],
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+        declare const items: api.Client["items"];
+        interface Row { n1: number; size: string; label: string }
+        declare const row: Row;
+        const extra = { body: { ...row, x: true } };
+        items.choice({ body: row });
+        items.choice({ body: { n1: 1, size: "s", label: "ok" } });
+        items.parent({ body: row });
+        items.choice(/*TS2345*/extra/*end*/);
+        items.parent(/*TS2345*/extra/*end*/);
+        items.open(extra);
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("includes guard and dependency annotations but excludes negated keys", async () => {
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: { "/guard": save("guard", "Guard") },
+      components: {
+        schemas: {
+          Guard: {
+            type: "object",
+            if: { properties: { name }, required: ["name"] },
+            ...branch("then", { count }),
+            ...branch("else", { label: name }),
+            dependentSchemas: { name: { properties: { unit: name } } },
+            not: {
+              properties: { extra: { const: true } },
+              required: ["extra"],
+            },
+            unevaluatedProperties: false,
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+        declare const items: api.Client["items"];
+        interface Row { name: string; count: number; unit: string }
+        declare const row: Row;
+        const extra = { ...row, extra: false };
+        const mixed = { ...row, label: "other" };
+        items.guard({ body: row });
+        items.guard({ body: { label: "ok" } });
+        items.guard({ /*TS2322*/body/*end*/: extra });
+        items.guard({ /*TS2322*/body/*end*/: mixed });
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
 });
 
 describe.each(fetchModes)("Open object alternatives (%s)", (mode) => {
