@@ -2078,6 +2078,56 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   });
 }
 
+function checksObjectsOnly(member: TypeExpr) {
+  if (
+    isString(member) ||
+    member.kind !== "checked" ||
+    member.type !== "unknown"
+  ) {
+    return false;
+  }
+
+  const { constraint } = member;
+
+  if (constraint.kind === "if") {
+    return [constraint.consequent, constraint.alternative].every(
+      (branch = "unknown") =>
+        branch === "unknown" || untypedObject(branch) !== undefined
+    );
+  }
+
+  return (
+    constraint.kind === "propertyNames" ||
+    constraint.kind === "dependentRequired" ||
+    constraint.kind === "dependent"
+  );
+}
+
+function untypedIntersectionObject(
+  members: TypeExpr[],
+  lookup: Lookup
+): TypeExpr | undefined {
+  const objects: TypeExpr[] = [];
+  const checks: TypeExpr[] = [];
+
+  for (const member of intersectionMembers(members, lookup)) {
+    if (checksObjectsOnly(member)) {
+      checks.push(typeProjection(member));
+      continue;
+    }
+
+    const object = untypedObject(member);
+
+    if (object === undefined || object === "never") {
+      return undefined;
+    }
+
+    objects.push(object);
+  }
+
+  return objects.length ? intersect([...objects, ...checks]) : undefined;
+}
+
 function untypedObjectChoices(
   choice: Extract<TypeExpr, { members: TypeExpr[] }>,
   lookup: Lookup
@@ -2090,17 +2140,21 @@ function untypedObjectChoices(
   const constraints = (id: string) => lookup(id, "constraints");
 
   for (const member of choice.members) {
-    const part = resolveReference(member, lookup);
-    const object = untypedObject(part);
+    // Check the original predicates before resolving a projected alias.
+    const source = resolveReference(member, constraints);
+    let object = untypedObject(source);
 
-    // Resolving an alias or removing a forbidden object arm can hide a
-    // predicate that changes how many branches match a non-object.
     if (
-      object === undefined ||
-      object === "never" ||
-      (part !== member &&
-        untypedObject(resolveReference(member, constraints)) === undefined)
+      choice.kind === "oneOf" &&
+      !isString(source) &&
+      source.kind === "intersection"
     ) {
+      object = untypedIntersectionObject(source.members, constraints);
+    } else if (object !== undefined && source !== member) {
+      object = untypedObject(resolveReference(member, lookup));
+    }
+
+    if (object === undefined || object === "never") {
       return undefined;
     }
 
