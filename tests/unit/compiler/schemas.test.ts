@@ -552,6 +552,42 @@ describe("Schema types", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("projects nested choices of tagged arrays within the schema budget", async () => {
+    const integer = { type: "integer" };
+    const strings = { type: "array", items: { type: "string" } };
+
+    function choice(id: Raw) {
+      const oneOf = Array.from({ length: 128 }, (_, tag) => ({
+        type: "array",
+        items: {
+          type: "object",
+          required: ["tag", "id"],
+          properties: {
+            tag: { const: `v${tag}` },
+            id: tag % 2 === 0 ? id : integer,
+          },
+        },
+      }));
+
+      let rows: Raw = { oneOf };
+
+      for (let level = 0; level < 12; level += 1) {
+        rows = { anyOf: [strings, rows] };
+      }
+
+      return rows;
+    }
+
+    const rows = {
+      allOf: [choice(integer), choice({ ...integer, format: "int64" })],
+    };
+
+    const result = await contracts({ A: rows, B: rows, C: rows, D: rows });
+
+    expect(contents(result).match(/id: bigint/gu)).toHaveLength(512);
+    expect(contents(result).match(/id: number/gu)).toHaveLength(512);
+  });
+
   it("emits a shared int64 projection once per model in a branching reference graph", async () => {
     const result = await contracts({
       Entity: { properties: { id: { type: "integer", format: "int64" } } },
