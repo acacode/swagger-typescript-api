@@ -10,6 +10,7 @@ import {
 import { typesOf, valueMatches } from "../dialects/predicate.ts";
 import {
   isBoolean,
+  isNumber,
   isRecord,
   isString,
   list,
@@ -54,7 +55,7 @@ import { checkPatternBounds, integerDeclaration } from "./numbers.ts";
 import type { WireContext } from "./scalars.ts";
 import { conditionTags } from "./tagged-alternatives.ts";
 import type {
-  AnnotationKeys,
+  RemainingKeys,
   Scalar,
   ArrayTypeExpr,
   ObjectTypeExpr,
@@ -1057,8 +1058,59 @@ function closedAlternative(
       };
 }
 
+function allowsFraction(value: TypeExpr) {
+  if (isString(value)) {
+    return value === "number";
+  }
+
+  return (
+    value.kind === "literal" &&
+    isNumber(value.value) &&
+    !Number.isInteger(value.value)
+  );
+}
+
+function remainingKeys(
+  fields: Field[],
+  additional: Scalar,
+  index: TypeExpr,
+  closed: boolean
+): RemainingKeys {
+  const common = { additional, patterns: [] };
+
+  if (index === additional) {
+    return { ...common, possible: [] };
+  }
+
+  const declared = new Map<string, boolean>();
+
+  for (const [name, annotations] of Map.groupBy(
+    fields,
+    (field) => field.name
+  )) {
+    // Only exempt a named property if it can exceed the caller's fallback.
+    // In a closed choice its name still belongs to the finite alternative.
+    if (!closed && objectIndex(annotations, additional) === additional) {
+      continue;
+    }
+
+    const values = [additional, ...annotations.map((field) => field.type)];
+
+    declared.set(
+      name,
+      values.includes("integer") && !values.some(allowsFraction)
+    );
+  }
+
+  return {
+    ...common,
+    possible: [...declared.keys()],
+    declared: Object.fromEntries(declared),
+  };
+}
+
 interface RemainingProjection {
-  keys: AnnotationKeys & { additional?: Scalar };
+  keys: RemainingKeys;
   projection: TypeExpr;
 }
 
@@ -1125,10 +1177,7 @@ function remainingChoice(
 
   const index = objectIndex(fields, additional);
 
-  const possible =
-    index === additional ? [] : [...new Set(fields.map(({ name }) => name))];
-
-  const bounds = { possible, patterns: [], additional };
+  const bounds = remainingKeys(fields, additional, index, closed);
 
   if (!closed) {
     return { keys: bounds, projection: projectRemaining(type, index) };

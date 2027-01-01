@@ -13,7 +13,7 @@ import {
 } from "../compiler/emit.ts";
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
 import { typeProjection } from "../compiler/names.ts";
-import type { AnnotationKeys, TypeExpr, TypeUse } from "../compiler/types.ts";
+import type { RemainingKeys, TypeExpr, TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import type { ValidationSite } from "../compiler/validators.ts";
 import { isBoolean, isNumber, isString } from "../input/values.ts";
@@ -37,7 +37,7 @@ import {
   multipart as multipartType,
 } from "../runtime/media.ts";
 import type {
-  DictionaryRule,
+  DictionaryRule as RuntimeDictionaryRule,
   IntegerFields,
   IntegerItems,
   KeyPattern,
@@ -1310,7 +1310,28 @@ class EnumReference {
   }
 }
 
+const finiteFields = Symbol("finiteFields");
+
+interface FiniteFields {
+  [finiteFields]: Record<string, boolean>;
+}
+
+type DictionaryRule =
+  | RuntimeDictionaryRule
+  | (Omit<Extract<RuntimeDictionaryRule, { declared: unknown }>, "declared"> & {
+      declared: FiniteFields | Record<string, boolean>;
+    });
+
+function propertyNames(name: string) {
+  const number = Number(name);
+
+  return Number.isFinite(number) && String(number) === name
+    ? [JSON.stringify(name), name]
+    : [JSON.stringify(name)];
+}
+
 type GuardValue =
+  | FiniteFields
   | string
   | boolean
   | number
@@ -1343,6 +1364,18 @@ function guardType(value: GuardValue): string {
     isBoolean(value)
   ) {
     return JSON.stringify(value);
+  }
+
+  if (finiteFields in value) {
+    // A required extra key forces the dictionary arm for every property.
+    // The union of all submitted names also includes optional and omitted keys.
+    const names = Object.keys(value[finiteFields])
+      .flatMap(propertyNames)
+      .join(" | ");
+
+    const extras = `Exclude<Keys & keyof Submitted, ${names} | symbol>`;
+
+    return `{} extends Pick<Submitted, ${extras}> ? ${guardType(value[finiteFields])} : {}`;
   }
 
   const entries = Object.entries<GuardValue | undefined>({ ...value });
@@ -1525,12 +1558,17 @@ function dictionaryRule(entry: InputDictionary): DictionaryRule {
 }
 
 function annotationRule(
-  { possible, patterns }: AnnotationKeys,
-  additional: PatternValue
+  { possible, patterns, declared }: RemainingKeys,
+  additional: PatternValue,
+  closed = false
 ) {
   return {
     patterns: patterns.map((key) => ({ ...key, value: ["unknown"] })),
-    declared: Object.fromEntries(possible.map((name) => [name, false])),
+    declared:
+      closed && declared
+        ? { [finiteFields]: declared }
+        : (declared ??
+          Object.fromEntries(possible.map((name) => [name, false]))),
     additional,
     integerItems: false,
   } satisfies DictionaryRule;
@@ -1543,7 +1581,7 @@ function remainingRule(
   dictionary?: InputDictionary,
   evaluated?: string[]
 ): DictionaryRule | undefined {
-  if (evaluated || dictionary?.choice || dictionary?.patterns) {
+  if (evaluated || (dictionary && (dictionary.choice || dictionary.patterns))) {
     return undefined;
   }
 
@@ -1581,7 +1619,7 @@ function remainingRule(
   }
 
   return {
-    ...annotationRule(keys, value),
+    ...annotationRule(keys, value, direct && constraint.schema === "never"),
     ...(checkOnly && { checkOnly }),
     integerItems: dictionary?.integerItems ?? false,
   };

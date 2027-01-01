@@ -70,6 +70,11 @@ export interface AnnotationKeys {
   patterns: Omit<KeyPattern, "value">[];
 }
 
+export interface RemainingKeys extends AnnotationKeys {
+  additional?: Scalar;
+  declared?: Record<string, boolean>;
+}
+
 export type Constraint =
   | { kind: "binary"; max: number }
   | { kind: "string"; rules: StringRule[] }
@@ -94,7 +99,7 @@ export type Constraint =
       kind: "unevaluatedProperties";
       schema: TypeExpr;
       id?: string;
-      keys?: AnnotationKeys & { objectOnly: boolean; additional?: Scalar };
+      keys?: RemainingKeys & { objectOnly: boolean };
     };
 
 export interface ArrayBounds {
