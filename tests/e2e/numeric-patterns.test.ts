@@ -8,6 +8,8 @@ import { runExample } from "./process.ts";
 const integer = { type: "integer" };
 const format = { format: "int64" };
 const exact = { ...integer, ...format };
+const formattedNumber = { type: "number", ...format };
+const capped = { maximum: 0 };
 const counts = { type: "object", patternProperties: { "^x": integer } };
 const ids = { type: "object", patternProperties: { "^y": exact } };
 const splitGuard = { anyOf: [integer, format] };
@@ -28,12 +30,18 @@ const guardedChoice = (test: Raw, result: Raw) => ({
   anyOf: [integer, conditional(test, result)],
 });
 
-const literalSibling = (schema: Raw) => ({
+const literalSibling = (schema: Raw, constraint: Raw = counts) => ({
   allOf: [
-    counts,
+    constraint,
     ids,
     { type: "object", patternProperties: { "^xb$": schema } },
   ],
+});
+
+const boundedFallback = conditional({
+  ...integer,
+  ...conditional(exact, integer),
+  else: capped,
 });
 
 const nested = (sub: typeof mixed | typeof overlap) => ({
@@ -91,6 +99,11 @@ const source = doc({
         ],
       },
       ConditionalKey: literalSibling(conditional(integer)),
+      RequiredResult: literalSibling(conditional({}, exact)),
+      NumberResult: literalSibling(conditional(integer, formattedNumber)),
+      LimitedNumber: literalSibling(
+        conditional(integer, { ...formattedNumber, minimum: 0, maximum: 1 })
+      ),
       SplitGuard: literalSibling(conditional(splitGuard)),
       TypedBranch: literalSibling(conditional(splitGuard, integer)),
       ExactArm: literalSibling(
@@ -113,6 +126,22 @@ const source = doc({
       SignedPredicate: literalSibling(
         conditional({ ...integer, ...conditional(exact, integer), else: false })
       ),
+      BoundedFallback: literalSibling(boundedFallback),
+      NegatedFallback: literalSibling(
+        conditional({
+          ...integer,
+          ...conditional(exact, integer),
+          else: { not: { minimum: 0 } },
+        })
+      ),
+      CappedFallback: literalSibling(boundedFallback, {
+        type: "object",
+        patternProperties: { "^x": { ...integer, ...capped } },
+      }),
+      WideFallback: literalSibling(boundedFallback, {
+        type: "object",
+        patternProperties: { "^x": { ...integer, maximum: 1e30 } },
+      }),
       SignedFallback: literalSibling(
         conditional({
           ...integer,
@@ -238,6 +267,9 @@ const source = doc({
     "/bounded": save("bounded", "BoundedGuard"),
     "/predicate": save("predicate", "ExactPredicate"),
     "/conditionalKey": save("conditionalKey", "ConditionalKey"),
+    "/requiredResult": save("requiredResult", "RequiredResult"),
+    "/numberResult": save("numberResult", "NumberResult"),
+    "/boundedFallback": save("boundedFallback", "BoundedFallback"),
     "/signedPredicate": save("signedPredicate", "SignedPredicate"),
     "/signedFallback": save("signedFallback", "SignedFallback"),
     "/splitResult": save("splitResult", "SplitResult"),
@@ -300,6 +332,14 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         const aboveMinimum: api.BoundedGuard = {xb: 2n};
         type Predicate = Assert<Equal<api.ExactPredicate["xb"], bigint | undefined>>;
         type SignedPredicate = Assert<Equal<api.SignedPredicate["xb"], number | bigint | undefined>>;
+        type BoundedFallback = Assert<Equal<api.BoundedFallback["xb"], number | bigint | undefined>>;
+        type NegatedFallback = Assert<Equal<api.NegatedFallback["xb"], number | bigint | undefined>>;
+        type CappedFallback = Assert<Equal<api.CappedFallback["xb"], bigint | undefined>>;
+        type WideFallback = Assert<Equal<api.WideFallback["xb"], number | bigint | undefined>>;
+        type NumberResult = Assert<Equal<api.NumberResult["xb"], number | bigint | undefined>>;
+        type LimitedNumber = Assert<Equal<api.LimitedNumber["xb"], bigint | undefined>>;
+        const largeResult: api.NumberResult = {xb: 2 ** 63};
+        const largeFallback: api.BoundedFallback = {xb: 2 ** 63};
         type SignedFallback = Assert<Equal<api.SignedFallback["xb"], number | bigint | undefined>>;
         type SplitResult = Assert<Equal<api.SplitResult["xb"], number | undefined>>;
         type GuardedResult = Assert<Equal<api.GuardedResult["xb"], number | bigint | undefined>>;
@@ -341,6 +381,11 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         items.conditionalKey({body: {xb: 2}});
         items.conditionalKey({body: {xb: 2n}});
         items.conditionalKey({body: {/*TS2322*/xb/*end*/: "2"}});
+        items.requiredResult({body: {xb: 2n}});
+        items.requiredResult({body: {/*TS2322*/xb/*end*/: 2}});
+        items.numberResult({body: {xb: 2 ** 63}});
+        items.numberResult({body: {xb: 2n}});
+        items.numberResult({body: {/*TS2322*/xb/*end*/: "2"}});
         items.splitResult({body: {xb: 1}});
         items.splitResult({body: {/*TS2322*/xb/*end*/: 1n}});
         items.guardedResult({body: {xb: 1}});
@@ -405,6 +450,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         assert.equal((await items.conditionalKey({body})).body.data.xb, 2n);
         assert.equal((await items.conditionalKey({body: {xb: 2n}})).body.data.xb, 2n);
         assert.equal((await items.signedPredicate({body})).body.data.xb, 2n);
+        assert.equal((await items.numberResult({body})).body.data.xb, 2n);
+        assert.equal((await items.boundedFallback({body})).body.data.xb, 2n);
         assert.equal((await items.signedFallback({body})).body.data.xb, 2n);
         assert.equal((await items.predicate({body: {xb: 2n}})).body.data.xb, 2n);
         wire = '{"xb":0}';
@@ -430,6 +477,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         assert.equal((await items.signedPredicate({body})).body.data.xb, 2 ** 63);
         assert.equal((await items.signedFallback({body})).body.data.xb, 2 ** 63);
         const large = {xb: 2 ** 63};
+        assert.equal((await items.numberResult({body: large})).body.data.xb, 2 ** 63);
+        assert.equal((await items.boundedFallback({body: large})).body.data.xb, 2 ** 63);
         assert.equal((await items.siblings({body: large})).body.data.xb, 2 ** 63);
         assert.equal((await items.exclusive({body: large})).body.data.xb, 2 ** 63);
       `
