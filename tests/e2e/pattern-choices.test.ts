@@ -110,6 +110,20 @@ const source = doc({
           { type: "object", additionalProperties: true },
         ],
       },
+      Codes: {
+        allOf: [
+          {
+            oneOf: [1, 2].map((value) => ({
+              type: "object",
+              properties: { a: { const: value } },
+            })),
+          },
+          {
+            ...prefix,
+            patternProperties: { "^a": integer, "^con": { type: "boolean" } },
+          },
+        ],
+      },
       Refined: {
         allOf: [
           { anyOf: [optional("a", "integer"), optional("a", "boolean")] },
@@ -152,6 +166,7 @@ const source = doc({
       "Joined",
       "Selected",
       "Overlapping",
+      "Codes",
       "Refined",
       "Count",
     ].map((name) => [
@@ -281,6 +296,33 @@ describe.each(fetchModes)("Pattern choices (%s)", (mode) => {
         items.saveCount({/*TS2322*/body/*end*/: fraction});
         items.saveRefined({body: {a: 1}});
         items.saveRefined({/*TS2322*/body/*end*/: fraction});
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks submitted keys against a closed pattern beside a choice", async () => {
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+        declare const items: api.Client["items"];
+        items.saveCodes({body: {a: 1, apple: 2}});
+        items.saveCodes({body: {a: 2, constructor: true}});
+        items.saveCodes({/*TS2322*/body/*end*/: {a: 1, constructor: 2}});
+        items.saveCodes({/*TS2322*/body/*end*/: {a: 1, toString: 1}});
+        items.saveCodes({/*TS2322*/body/*end*/: {a: 1, apple: 1.5}});
+        items.saveCodes({body: {/*TS2322*/a/*end*/: 3}});
+        const extra = {body: {a: 1, other: 1}} as const;
+        items.saveCodes(/*TS2345*/extra/*end*/);
+        items.saveRefined({body: {a: 1, apple: 1.5}});
+        items.saveRefined({/*TS2322*/body/*end*/: {constructor: 1}});
+        function forward<T extends {a: 1}>(body: T) {
+          return items.saveCodes({body});
+        }
+        function send<T extends api.Codes>(body: T) {
+          return items.saveCodes({body});
+        }
       `
     );
 
