@@ -100,11 +100,13 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       directory,
       `
       ${checks}
+      export let requests = 0;
       export async function save(body: api.SaveInput["body"], token?: string) {
         let sent = "";
         const { rows } = api.createClient({
           baseUrl: "https://example.test",
           fetch: async request => {
+            requests++;
             sent = await new Request(request).text();
             return new Response(token ?? sent, { headers: { "content-type": "application/json" } });
           },
@@ -116,7 +118,9 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     `
     );
 
-    return await vi.importActual<{ save: Save }>(pathToFileURL(path).href);
+    return await vi.importActual<{ save: Save; requests: number }>(
+      pathToFileURL(path).href
+    );
   }
 
   it("keeps the digits when both conditional branches require int64", async () => {
@@ -2250,6 +2254,112 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     await expect(save(body, "[-9007199254740993]")).rejects.toThrow("invalid");
   });
 
+  it("keeps fractions in a numeric type list or choice under a formatted array alternative", async () => {
+    const numeric = { type: "number" };
+
+    const choice = (items: Raw, type: Raw) => ({
+      allOf: [
+        { anyOf: [listOf(items), listOf({ type: "boolean" })] },
+        {
+          anyOf: [
+            listOf({ ...type, format: "int64", minimum: 1 }),
+            listOf({ ...numeric, maximum: 0 }),
+          ],
+        },
+      ],
+    });
+
+    const { save } = await client(
+      record({
+        listed: choice({ type: ["integer", "number"] }, {}),
+        chosen: choice({ anyOf: [integer, numeric] }, numeric),
+        explicit: choice({ anyOf: [integer, numeric] }, integer),
+      }),
+      `
+      const fraction: api.SaveInput["body"] = { listed: [1.5], chosen: [1.5], explicit: [-1] };
+      const ids = [1.5, 9007199254740993n];
+      const row: api.Row = { listed: ids, chosen: ids, explicit: [1n] };
+    `
+    );
+
+    const ids = [1.5, 9_007_199_254_740_993n];
+
+    for (const body of [
+      { listed: [1.5], chosen: [1.5], explicit: [-1] },
+      { listed: ids, chosen: ids, explicit: [1n] },
+      { listed: [true], chosen: [-1], explicit: [-1.5] },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("requires a matching integer for each formatted array item", async () => {
+    const numeric = { type: "number" };
+    const formatted = { ...numeric, format: "int64" };
+
+    const counts = (bounds: Raw) =>
+      listOf({ anyOf: [{ ...integer, ...bounds }, numeric] });
+
+    const api = await client(
+      record({
+        inactive: {
+          allOf: [
+            counts({ maximum: 0 }),
+            {
+              anyOf: [
+                listOf({ ...formatted, minimum: 1 }),
+                listOf({ ...numeric, maximum: 0 }),
+              ],
+            },
+          ],
+        },
+        conditional: {
+          allOf: [
+            counts({ minimum: 1 }),
+            { anyOf: [listOf(formatted), listOf(numeric)] },
+          ],
+        },
+      }),
+      `
+      const mixed: api.SaveInput["body"] = { inactive: [1], conditional: [-1, 9007199254740993n] };
+      const fractions: api.Row = { inactive: [1.5], conditional: [1.5, 9007199254740993n] };
+    `
+    );
+
+    const id = 9_007_199_254_740_993n;
+
+    const invalid = mode === "zod" ? [1n, id] : [];
+
+    for (const bad of invalid) {
+      await expect(
+        api.save({ inactive: [bad], conditional: [-1] })
+      ).rejects.toThrow("Invalid request body");
+      await expect(
+        api.save({ inactive: [1], conditional: [-bad, id] })
+      ).rejects.toThrow("Invalid request body");
+    }
+
+    expect(api.requests).toBe(0);
+
+    const body = { inactive: [1], conditional: [-1, id] };
+    await expect(api.save(body)).resolves.toStrictEqual({
+      sent: '{"inactive":[1],"conditional":[-1,9007199254740993]}',
+      data: body,
+    });
+
+    const fractions = { inactive: [1.5], conditional: [1.5, id] };
+    const { data } = await api.save(fractions);
+    expect(data).toStrictEqual(fractions);
+
+    for (const token of [
+      '{"inactive":[9007199254740993],"conditional":[-1]}',
+      '{"inactive":[1],"conditional":[-9007199254740993,9007199254740993]}',
+    ]) {
+      await expect(api.save(body, token)).rejects.toThrow("invalid");
+    }
+  });
+
   it("applies the parent int64 format to integer array alternatives", async () => {
     const numeric = { type: "number", format: "int64" };
     const text = { type: "string" };
@@ -2846,6 +2956,429 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("shares nested int64 positions only across matching array alternatives", async () => {
+    const choices = (id: Raw) => ({
+      anyOf: [
+        listOf(record({ id, count: integer })),
+        listOf(listOf(id)),
+        { ...tuple({ type: "null" }), items: id },
+        listOf(integer),
+      ],
+    });
+
+    const { save } = await client(
+      { allOf: [choices(integer), choices(exact)] },
+      `
+      const rows: api.SaveInput["body"] = [{ id: 9007199254740993n, count: 1 }];
+      const grid: api.Row = [[9007199254740993n]];
+      const tagged: api.Row = [null, 9007199254740993n];
+      const counts: api.Row = [1, 2];
+    `
+    );
+
+    const id = 9_007_199_254_740_993n;
+
+    for (const body of [[{ id, count: 1 }], [[id]], [null, id], [1, 2], []]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("combines integer and format-only items across array alternatives", async () => {
+    const words = listOf({ type: "string" });
+    const flags = listOf({ type: "boolean" });
+    const items = (schema: Raw) => ({ ...listOf(schema), ...tuple(schema) });
+
+    const { save } = await client(
+      record({
+        ids: {
+          anyOf: [listOf(integer), words],
+          oneOf: [listOf({ format: "int64" }), flags],
+        },
+        pair: {
+          allOf: [
+            { anyOf: [items(ref("Format")), flags] },
+            {
+              anyOf: [
+                items(integer),
+                { ...tuple({ type: "string" }), items: integer },
+              ],
+            },
+          ],
+        },
+      }),
+      `
+      const ids: api.SaveInput["body"] = { ids: [9007199254740993n], pair: [1n, 2n] };
+      const words: api.Row = { ids: ["ok"], pair: ["a", 2n] };
+    `,
+      { Format: { format: "int64" } }
+    );
+
+    const id = 9_007_199_254_740_993n;
+    const body = { ids: [id], pair: [1n, id] };
+    await expect(save(body)).resolves.toStrictEqual({
+      sent: `{"ids":[${id}],"pair":[1,${id}]}`,
+      data: body,
+    });
+    const wordsBody = { ids: ["ok"], pair: ["a", id] };
+    const { data } = await save(wordsBody);
+    expect(data).toStrictEqual(wordsBody);
+  });
+
+  it("shares int64 only between arrays with matching item tags", async () => {
+    const tagged = (kind: string, id: Raw) =>
+      listOf(record({ kind: { const: kind }, id }));
+
+    const small = tagged("small", integer);
+    const plain = { oneOf: [small, tagged("big", integer)] };
+    const mixed = { anyOf: [listOf(ref("Big")), small] };
+    const parent = listOf(record({ id: integer }));
+
+    const split = {
+      oneOf: [tagged("big", exact), tagged("small", { format: "int64" })],
+    };
+
+    const { save } = await client(
+      record({
+        named: { allOf: [parent, mixed] },
+        paired: { allOf: [mixed, plain] },
+        split: { allOf: [plain, split] },
+      }),
+      `
+      const big = { kind: "big", id: 9007199254740993n } as const;
+      const body: api.SaveInput["body"] = {
+        named: [big], paired: [big], split: [{ kind: "small", id: 2n }],
+      };
+      type Plain<T> = Extract<T, { kind: "small" }>;
+      type Named = Assert<Equal<Plain<api.Row["named"][number]>["id"], number>>;
+      type Paired = Assert<Equal<Plain<api.Row["paired"][number]>["id"], number>>;
+      `,
+      { Big: record({ kind: { enum: ["big"] }, id: exact }) }
+    );
+
+    const id = 9_007_199_254_740_993n;
+
+    const big = [
+      { kind: "big", id },
+      { kind: "big", id: 2n },
+    ];
+
+    const ordinary = [{ kind: "small", id: 2 }];
+
+    for (const body of [
+      { named: big, paired: ordinary, split: [{ kind: "small", id }] },
+      { named: ordinary, paired: big, split: big },
+      { named: [], paired: big, split: big },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("matches composed array item tags across split enums", async () => {
+    const tagged = (kind: string) =>
+      listOf(record({ kind: { const: kind }, id: integer }));
+
+    const small = tagged("small");
+    const plain = { oneOf: [tagged("a"), tagged("b"), small] };
+    const row = record({ kind: { allOf: [ref("Wide")] }, id: exact });
+    const wide = listOf({ allOf: [{ ...row, type: ["object"] }] });
+    const mixed = { anyOf: [wide, small, { type: "string" }] };
+
+    const { save } = await client(
+      record({
+        forward: { allOf: [plain, mixed] },
+        reverse: { allOf: [mixed, plain] },
+      }),
+      `
+      const body: api.SaveInput["body"] = {
+        forward: [{ kind: "a", id: 9007199254740993n }],
+        reverse: [{ kind: "b", id: 2n }],
+      };
+      `,
+      { Wide: { enum: ["a", "b"] } }
+    );
+
+    const a = [{ kind: "a", id: 9_007_199_254_740_993n }];
+    const b = [{ kind: "b", id: 2n }];
+    const ordinary = [{ kind: "small", id: 2 }];
+
+    for (const body of [
+      { forward: a, reverse: b },
+      { forward: ordinary, reverse: ordinary },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("shares integer fields with the object alternative of a mixed array", async () => {
+    const row = record({ id: integer });
+    const parent = { anyOf: [listOf(row), listOf(integer)] };
+    const mixed = listOf({ anyOf: [row, integer] });
+    const small = listOf(record({ kind: { const: "small" }, id: integer }));
+
+    const choice = (id: Raw) => ({
+      anyOf: [listOf(record({ kind: { const: "big" }, id })), small],
+    });
+
+    const { save } = await client(
+      record({
+        format: { allOf: [parent, choice({ format: "int64" })] },
+        items: { allOf: [choice(exact), mixed] },
+      }),
+      `
+      const big = { kind: "big", id: 9007199254740993n } as const;
+      const body: api.SaveInput["body"] = { format: [big], items: [big] };
+      `
+    );
+
+    const big = [{ kind: "big", id: 9_007_199_254_740_993n }];
+    const ordinary = [{ kind: "small", id: 2 }];
+
+    for (const body of [
+      { format: big, items: ordinary },
+      { format: ordinary, items: big },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("observes optional item tags and the bounds that apply without them", async () => {
+    const tagged = (kind: string, id: Raw) =>
+      listOf({ ...record({ kind: { const: kind }, id }), required: ["id"] });
+
+    const optional = (a: Raw, b: Raw) => ({
+      anyOf: [tagged("a", a), tagged("b", b)],
+    });
+
+    const required = {
+      oneOf: ["a", "b"].map((kind) =>
+        listOf(record({ kind: { const: kind }, id: integer }))
+      ),
+    };
+
+    const positive = { ...integer, minimum: 1 };
+    const negative = { ...integer, maximum: 0 };
+    const signed = optional({ ...exact, minimum: 1 }, negative);
+    const parent = listOf(record({ id: integer }));
+
+    const counted = {
+      anyOf: ["a", "b"].map((kind) =>
+        listOf({
+          ...record({ kind: { const: kind }, id: integer, count: integer }),
+          required: ["id", "count"],
+        })
+      ),
+    };
+
+    const { save } = await client(
+      record({
+        parent: { allOf: [parent, signed] },
+        split: { allOf: [optional({ format: "int64" }, integer), required] },
+        paired: { allOf: [counted, signed] },
+        crossed: {
+          allOf: [
+            optional(positive, negative),
+            optional({ ...exact, maximum: 0 }, positive),
+          ],
+        },
+      }),
+      `
+      const big = { kind: "a", id: 9007199254740993n } as const;
+      const body: api.SaveInput["body"] = {
+        parent: [big], split: [big], paired: [{ ...big, count: 1 }], crossed: [{ id: 2 }],
+      };
+      type Count = Assert<Equal<api.Row["paired"][number]["count"], number>>;
+      `
+    );
+
+    const big = [{ kind: "a", id: 9_007_199_254_740_993n }];
+    const small = [{ kind: "b", id: -2 }];
+
+    for (const body of [
+      {
+        parent: big,
+        split: big,
+        paired: [{ id: 2n, count: 1 }],
+        crossed: [{ id: 2 }],
+      },
+      {
+        parent: small,
+        split: small,
+        paired: [{ id: -2, count: 1 }],
+        crossed: [{ id: -2n }],
+      },
+      { parent: [{ id: 2n }], split: big, paired: [], crossed: [] },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("keeps ordinary IDs narrow when an optional tag disables int64", async () => {
+    const arm = (kind: string, fields: Raw) =>
+      listOf({
+        ...record({ kind: { const: kind }, ...fields }),
+        required: Object.keys(fields),
+      });
+
+    const small = arm("b", { id: integer });
+    const big = arm("a", { id: exact });
+    const mixed = { anyOf: [big, small] };
+    const plain = { anyOf: [arm("a", { id: integer }), small] };
+    const partial = { anyOf: [big, arm("b", {})] };
+
+    const { save } = await client(
+      record({
+        repeated: { allOf: [mixed, mixed] },
+        partial: { allOf: [plain, partial] },
+      }),
+      `
+      const value = { kind: "b", id: 2n } as const;
+      const repeated: api.Row["repeated"] = [/*TS2322*/value/*end*/];
+      const partial: api.Row["partial"] = [/*TS2322*/value/*end*/];
+      `
+    );
+
+    const value = [{ kind: "b", id: 2 }];
+    const body = { repeated: value, partial: value };
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
+  });
+
+  it("keeps ordinary integers in repeated choices within a matching array tag", async () => {
+    const id = {
+      anyOf: [
+        { ...exact, minimum: 1 },
+        { ...integer, maximum: 0 },
+      ],
+    };
+
+    const choice = (other: Raw) => ({
+      anyOf: [
+        listOf(record({ kind: { const: "signed" }, id })),
+        listOf(record({ kind: { const: "other" }, id: other })),
+      ],
+    });
+
+    const { save } = await client(
+      { allOf: [choice(exact), choice(integer)] },
+      `
+      const signed: api.SaveInput["body"] = [{ kind: "signed", id: -1 }];
+      const other: api.Row = [{ kind: "other", id: -1n }];
+    `
+    );
+
+    for (const body of [
+      [{ kind: "signed", id: -1 }],
+      [{ kind: "signed", id: 9_007_199_254_740_993n }],
+      [{ kind: "other", id: -1n }],
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("shares int64 across nested array choices in a recursive model", async () => {
+    const counts = listOf(record({ kind: { const: "count" }, id: integer }));
+
+    const taggedRows = (id: Raw) => ({
+      anyOf: [listOf(record({ kind: { const: "id" }, id })), counts],
+    });
+
+    const nested = listOf(ref("Row"));
+    const texts = listOf({ type: "string" });
+
+    const choice = (name: string) => ({
+      anyOf: [nested, { anyOf: [texts, ref(name)] }],
+    });
+
+    const { save } = await client(
+      {
+        allOf: [choice("Plain"), choice("Wide")],
+      },
+      `
+      const ids: api.SaveInput["body"] = [[{ kind: "id", id: 9007199254740993n }]];
+      const counts: api.Row = [{ kind: "count", id: 1 }];
+      const words: api.Row = [["text"]];
+    `,
+      { Plain: taggedRows(integer), Wide: taggedRows(exact) }
+    );
+
+    const words = await save([["text"]]);
+    expect(words.data).toStrictEqual([["text"]]);
+
+    for (const row of [
+      { kind: "id", id: 9_007_199_254_740_993n },
+      { kind: "count", id: 1 },
+    ]) {
+      const body = [[[row]]];
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("distinguishes extra array item tags from overlapping tags", async () => {
+    const tagged = (id: Raw, ...kinds: string[]) =>
+      listOf(record({ kind: { enum: kinds }, id }));
+
+    const parent = listOf(record({ id: integer }));
+    const small = tagged(integer, "small");
+    const format = tagged({ format: "int64" }, "big");
+    const plain = { anyOf: [small, tagged(integer, "big")] };
+
+    const extra = {
+      anyOf: [tagged(exact, "big"), small, tagged(integer, "other")],
+    };
+
+    const overlap = (id: Raw) => ({
+      anyOf: [tagged(id, "a", "both"), tagged(integer, "b", "both")],
+    });
+
+    const { save } = await client(
+      record({
+        selected: { allOf: [parent, { anyOf: [small, format] }] },
+        forward: { allOf: [plain, extra] },
+        reverse: { allOf: [extra, plain] },
+        shared: { allOf: [parent, overlap(exact)] },
+        split: { allOf: [overlap({ format: "int64" }), parent] },
+      }),
+      `
+      const rows = [{ kind: "big" as const, id: 2n }];
+      const both = [{ kind: "both" as const, id: 2n }];
+      const body: api.SaveInput["body"] = {
+        selected: rows, forward: rows, reverse: rows, shared: both, split: both,
+      };
+      const plain: api.SaveInput["body"]["shared"] = [{ kind: "b", id: 2 }, { kind: "both", id: 2 }];
+      const narrow = { kind: "b", id: 2n } as const;
+      const shared: api.Row["shared"] = [/*TS2322*/narrow/*end*/];
+      const split: api.Row["split"] = [/*TS2322*/narrow/*end*/];
+      `
+    );
+
+    const big = [{ kind: "big", id: 2n }];
+
+    for (const shared of [
+      [{ kind: "a", id: 9_007_199_254_740_993n }],
+      [{ kind: "b", id: 2 }],
+      [{ kind: "both", id: 2n }],
+      [{ kind: "both", id: 9_007_199_254_740_993n }],
+    ]) {
+      const body = {
+        selected: big,
+        forward: big,
+        reverse: big,
+        shared,
+        split: shared,
+      };
+
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
   it("shares int64 only when the positive array alternative matches", async () => {
     const positive = listOf({ ...exact, minimum: 0 });
     const negative = listOf({ ...integer, maximum: -1 });
@@ -2880,6 +3413,99 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       sent: '["a","b"]',
       data: ["a", "b"],
     });
+  });
+
+  it("selects the format-only array alternative for nonnegative integers", async () => {
+    const { save } = await client(
+      {
+        allOf: [
+          { anyOf: [listOf(integer), listOf({ type: "string" })] },
+          {
+            oneOf: [
+              listOf({ format: "int64", minimum: 0 }),
+              listOf({ ...integer, maximum: -1 }),
+            ],
+          },
+        ],
+      },
+      `
+      const ids: api.SaveInput["body"] = [9007199254740993n, 1n];
+      const counts: api.Row = [-1];
+      const words: api.Row = ["ok"];
+    `
+    );
+
+    for (const body of [[9_007_199_254_740_993n, 1n], [-1], ["ok"]]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("keeps separate int64 item bounds on matching array alternatives", async () => {
+    const { save } = await client(
+      {
+        allOf: [
+          { anyOf: [listOf(integer), listOf({ type: "string" })] },
+          {
+            oneOf: [
+              listOf({ format: "int64", minimum: 1 }),
+              listOf({ format: "int64", maximum: -1 }),
+              listOf({ ...integer, const: 0 }),
+            ],
+          },
+        ],
+      },
+      `
+      const positive: api.SaveInput["body"] = [9007199254740993n];
+      const negative: api.Row = [-1n];
+      const zero: api.Row = [0];
+    `
+    );
+
+    for (const body of [[9_007_199_254_740_993n], [-1n], [0]]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
+  it("applies a conditional format only at matching integer positions", async () => {
+    const text = { type: "string" };
+    const first = (item: Raw) => ({ ...tuple(item), items: text });
+    const rest = (item: Raw) => ({ ...tuple(text), items: item });
+
+    const signed = (array: (item: Raw) => Raw) => ({
+      anyOf: [
+        array({ format: "int64", minimum: 0 }),
+        array({ ...integer, maximum: -1 }),
+      ],
+    });
+
+    const { save } = await client(
+      record({
+        parent: { allOf: [listOf(integer), signed(listOf)] },
+        mixed: { allOf: [listOf({ anyOf: [integer, text] }), signed(listOf)] },
+        first: {
+          allOf: [{ anyOf: [first(integer), listOf(text)] }, signed(first)],
+        },
+        rest: {
+          allOf: [{ anyOf: [rest(integer), listOf(integer)] }, signed(rest)],
+        },
+      }),
+      `
+      const ids: api.SaveInput["body"] = { parent: [1n], mixed: ["a", 1n], first: [1n, "a"], rest: ["b", 1n] };
+      const counts: api.Row = { parent: [-1], mixed: [-1], first: ["a", "b"], rest: ["b", -1] };
+    `
+    );
+
+    const id = 9_007_199_254_740_993n;
+
+    for (const body of [
+      { parent: [id], mixed: ["a", id], first: [id, "a"], rest: ["b", id] },
+      { parent: [-1], mixed: [-1], first: ["a", "b"], rest: ["b", -1] },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
   });
 
   it("shares int64 across wide groups of numeric arrays", async () => {
@@ -3025,6 +3651,25 @@ describe.each(["2.0", "3.0.4"])("%s nullable integers", (version) => {
 });
 
 describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
+  it("projects a wide group of tagged arrays within the schema budget", async () => {
+    const choice = (last: Raw) => ({
+      oneOf: Array.from({ length: 192 }, (_, kind) =>
+        listOf(
+          record({ kind: { const: kind }, id: kind === 191 ? last : integer })
+        )
+      ),
+    });
+
+    const { RowSchema } = await modelSchemas(openapi, {
+      Row: { allOf: [choice(integer), choice(exact)] },
+    });
+
+    assert.isDefined(RowSchema);
+    const body = [{ kind: 191, id: 2n }];
+    expect(RowSchema.parse(body)).toStrictEqual(body);
+    expect(RowSchema.safeParse([{ kind: 190, id: 2n }]).success).toBeFalsy();
+  });
+
   it("checks conditional int64 requests started by a model getter", async () => {
     const Row = {
       ...record({ id: integer }),
