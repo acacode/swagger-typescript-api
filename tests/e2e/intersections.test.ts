@@ -656,6 +656,105 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  it("projects the one incompatible key across 512 integer dictionaries", async () => {
+    const integer = { type: "integer" };
+
+    const allOf = Array.from({ length: 512 }, (_, i) => ({
+      ...dictionary(integer),
+      properties: { [`x${i}`]: i === 0 ? { type: "string" } : integer },
+    }));
+
+    const schemas = { Row: { allOf } };
+    const source = schemaDocument("3.1.2", schemas);
+    const result = await generateForMode(source, "standalone");
+
+    expect(result.diagnostics).toMatchObject([
+      {
+        code: "SCHEMA_APPROXIMATION",
+        source: { pointer: "/components/schemas/Row/allOf/0" },
+      },
+    ]);
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const empty: api.Row = {};
+      const valid: api.Row = { x1: 1, x511: 2, other: 3 };
+      type Conflict = Assert<Equal<api.Row["x0"], undefined>>;
+      type Last = Assert<Equal<api.Row["x511"], number | undefined>>;
+      type Index = Assert<Equal<api.Row[string], number>>;
+      const bad: api.Row = { /*TS2322*/x0/*end*/: "x" };
+      const /*TS2322*/wrong/*end*/: api.Row["x0"] = 1;
+      const /*TS2322*/extra/*end*/: api.Row[string] = false;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+
+    const accepts = await validators("3.1.2", schemas);
+
+    expect([
+      accepts("Row", { x1: 1, x511: 2, other: 3 }),
+      accepts("Row", { x0: "x" }),
+      accepts("Row", { x0: 1 }),
+      accepts("Row", { other: 1.5 }),
+    ]).toStrictEqual([true, false, false, false]);
+  });
+
+  it("checks all declarations of a required key against numeric and open indexes", async () => {
+    const integer = { type: "integer" };
+    const numeric = { type: "number" };
+
+    const anyOf = [{ type: "string" }, integer].map((value) => ({
+      ...dictionary(numeric),
+      ...requiredRow({ key: value }),
+    }));
+
+    const open = [true, {}];
+
+    const fields = Array.from({ length: 512 }, (_, i) => ({
+      ...dictionary(open[i] ?? numeric),
+      properties: { [`x${i}`]: { ...integer, description: `Count ${i}` } },
+    }));
+
+    const source = schemaDocument("3.1.2", {
+      Row: { allOf: [{ anyOf }, ...fields] },
+    });
+
+    const result = await generateForMode(source, "standalone");
+    expect(contents(result)).toContain("Count 511");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const valid: api.Row = { key: 1, x0: 2, x511: 3, other: 0.5 };
+      type Required = Assert<Equal<api.Row["key"], number>>;
+      type Optional = Assert<Equal<api.Row["x511"], number | undefined>>;
+      const /*TS2322*/missing/*end*/: api.Row = {};
+      const /*TS2322*/wrong/*end*/: api.Row["key"] = "x";
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps the graph limit for 512 incompatible dictionary fields", async () => {
+    const allOf = Array.from({ length: 512 }, (_, i) => ({
+      ...dictionary({ type: "integer" }),
+      properties: { [`x${i}`]: { type: "string" } },
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await Sta.generate({ source, client: false });
+
+    const issue = failure(result);
+    expect(issue?.code).toBe("SCHEMA_EXPANSION");
+    expect(issue?.message).toContain("1000000 graph operations");
+    expect(issue?.source?.pointer).toMatch(
+      /^\/components\/schemas\/Row\/allOf\/\d+\/additionalProperties$/u
+    );
+  });
+
   it.each([
     { choice: "anyOf", count: 17, nullable: false },
     { choice: "oneOf", count: 65, nullable: true },
