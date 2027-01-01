@@ -97,6 +97,13 @@ describe.each(fetchModes)("Typed unevaluated properties (%s)", (mode) => {
       const /*TS2559*/unrelated/*end*/: api.Closed = extra;
       declare const items: api.Client["items"];
       items.saveNamed({ body: named });
+      declare const model: api.Named;
+      const extended = { ...model, count: 1 };
+      items.saveNamed({ body: extended });
+      items.saveNamed({ body: { ...model, count: 1 } });
+      items.saveNamed({ body: { ...model, constructor: 1 } });
+      items.saveNamed({ /*TS2322*/body/*end*/: { ...model, toString: 1.5 } });
+      items.saveNamed({ /*TS2322*/body/*end*/: { ...model, count: "bad" } });
       items.saveVia({ body: named });
       items.saveChoice({ body: named });
       items.saveChoice({ body: optional });
