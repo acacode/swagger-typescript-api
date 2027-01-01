@@ -1704,27 +1704,96 @@ function patternRule(
   };
 }
 
+type FieldPattern = Extract<
+  RuntimeDictionaryRule,
+  { fieldPatterns: unknown }
+>["fieldPatterns"][string];
+
+function childPattern(
+  child: InputDictionary,
+  schemas: EmittedSchemas
+): FieldPattern | undefined {
+  if (child.patterns) {
+    if (!isolatedPattern(child)) {
+      return undefined;
+    }
+
+    const rule = patternRule(child, schemas, undefined, dictionaryScalar);
+
+    if (rule) {
+      return rule;
+    }
+  } else if (child.projection) {
+    return undefined;
+  }
+
+  // An exact pattern may project a referenced scalar as a named field.
+  const projected = objectProjection(child);
+
+  if (
+    !projected.fields.length ||
+    projected.sharedNumbers ||
+    projected.sharedFields
+  ) {
+    return undefined;
+  }
+
+  const scalar = (type: TypeExpr) =>
+    dictionaryScalar(resolveReference(type, schemas.inputType))?.[0];
+
+  const fallback = scalar(projected.additional ?? "unknown");
+
+  if (fallback === undefined) {
+    return undefined;
+  }
+
+  const integer = fallback === "integer";
+  const except = [];
+
+  for (const { name, type } of projected.fields) {
+    // The input model already excludes read-only fields.
+    if (type === "never") {
+      continue;
+    }
+
+    const value = scalar(type);
+
+    if (value === undefined) {
+      return undefined;
+    }
+
+    if ((value === "integer") !== integer) {
+      except.push(name);
+    }
+  }
+
+  if (integer) {
+    return { integerValuesExcept: except };
+  }
+
+  return except.length ? { integerValuesAt: except } : undefined;
+}
+
 function fieldPatterns(
   expr: TypeExpr,
   schemas: EmittedSchemas
-): Record<string, PatternRule> | undefined {
+): Record<string, FieldPattern> | undefined {
   const entry = resolveReference(expr, schemas.inputType);
 
   if (isString(entry) || entry.kind !== "object" || entry.projection) {
     return undefined;
   }
 
-  const fields = new Map<string, PatternRule>();
+  const fields = new Map<string, FieldPattern>();
 
   for (const { name, type } of entry.fields) {
     const child = resolveReference(type, schemas.inputType);
 
-    // Overlapping patterns can share a numeric value represented as bigint.
-    if (isString(child) || child.kind !== "object" || !isolatedPattern(child)) {
+    if (isString(child) || child.kind !== "object") {
       continue;
     }
 
-    const rule = patternRule(child, schemas, undefined, dictionaryScalar);
+    const rule = childPattern(child, schemas);
 
     if (rule) {
       fields.set(name, rule);

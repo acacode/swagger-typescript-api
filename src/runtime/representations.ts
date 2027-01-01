@@ -1751,8 +1751,12 @@ interface PatternRule {
   additional: PatternValue;
 }
 
+type IntegerKeys =
+  | { integerValuesExcept: string[] }
+  | { integerValuesAt: string[] };
+
 interface FieldPatterns {
-  fieldPatterns: Record<string, PatternRule>;
+  fieldPatterns: Record<string, PatternRule | IntegerKeys>;
 }
 
 type CheckedDictionary =
@@ -1898,6 +1902,24 @@ type InvalidChildNumbers<T, Rule extends PatternRule> = "integer" extends
     : never
   : never;
 
+type IntegerKey<K, Rule> = Rule extends {
+  integerValuesExcept: infer Names extends string[];
+}
+  ? Exclude<K, Names[number]>
+  : Rule extends { integerValuesAt: infer Names extends string[] }
+    ? Extract<K, Names[number]>
+    : never;
+
+type InvalidIntegerKeys<T, Rule> = T extends object
+  ? {
+      [K in keyof T]-?: [IntegerKey<`${K & (string | number)}`, Rule>] extends [
+        never,
+      ]
+        ? never
+        : InvalidNumericField<Pick<T, K>, { integerValuesExcept: [] }>;
+    }[keyof T]
+  : never;
+
 type CheckedPatternFields<
   Fields,
   Rules extends FieldPatterns["fieldPatterns"],
@@ -1907,11 +1929,15 @@ type CheckedPatternFields<
     ? Exclude<Body, { toJSON: Callable }>
     : Fields,
 > = {
-  [K in keyof Rules]:
-    | (string extends Keys
-        ? never
-        : InvalidChildEntries<JsonField<JsonChild<Submitted, K>>, Rules[K]>)
-    | InvalidChildNumbers<
+  [K in keyof Rules]: Rules[K] extends PatternRule
+    ? | (string extends Keys
+          ? never
+          : InvalidChildEntries<JsonField<JsonChild<Submitted, K>>, Rules[K]>)
+      | InvalidChildNumbers<
+          DeclaredMembers<JsonField<JsonChild<Submitted, K>>>,
+          Rules[K]
+        >
+    : InvalidIntegerKeys<
         DeclaredMembers<JsonField<JsonChild<Submitted, K>>>,
         Rules[K]
       >;
