@@ -57,6 +57,7 @@ describe("Unevaluated items", () => {
     "retains oneOf exclusions under a sibling array bound in %s",
     async (mode) => {
       const shared = ref("Shared");
+      const required = [{ required: ["a"] }, { required: ["b"] }];
 
       const source = schemaDocument("3.1.2", {
         Shared: {
@@ -70,10 +71,8 @@ describe("Unevaluated items", () => {
           oneOf: [ref("Left"), ref("Right")],
           unevaluatedItems: false,
         },
-        Exclusive: {
-          oneOf: [{ required: ["a"] }, { required: ["b"] }],
-          maxItems: 0,
-        },
+        Exclusive: { oneOf: required, maxItems: 0 },
+        Impossible: { type: "array", oneOf: required, maxItems: 0 },
       });
 
       const issues = await consumerDiagnostics(
@@ -85,6 +84,7 @@ describe("Unevaluated items", () => {
         const row: api.Exclusive = { a: 1 };
         const both = { a: 1, b: 2 };
         const /*TS2322*/overlap/*end*/: api.Exclusive = both;
+        const /*TS2322*/duplicates/*end*/: api.Impossible = [];
         const /*TS2322*/record/*end*/: api.Empty = both;
         const /*TS2322*/extra/*end*/: api.Empty = [1];
         const /*TS2322*/flag/*end*/: api.Either | api.Empty = false;
