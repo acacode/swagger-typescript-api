@@ -582,7 +582,15 @@ function compilePatterns({
     checkPatternBounds(graph, expressions);
   }
 
-  const patterns = expressions.map(({ key, type }) => ({ source: key, type }));
+  const plain = sharedNumbers(rules) ? rules?.plainPatterns : undefined;
+
+  const patterns = expressions.map(({ key, child, type }) => ({
+    source: key,
+    type,
+    ...(plain?.has(child.id) === true && {
+      plainNumber: true as const,
+    }),
+  }));
 
   const { names, others, matching } = groupPatterns(expressions);
 

@@ -302,6 +302,7 @@ export interface Composition {
   projectKeys: boolean;
   dictionaryFields: Map<string, boolean> | null;
   int64Index: Set<string> | "all" | undefined;
+  plainPatterns?: Set<string>;
   container: "array" | "object" | "mixed" | undefined;
   declared: Set<string>;
   keys: ObjectKeys | undefined;
@@ -874,13 +875,54 @@ function projectedProperties(
       : undefined;
 }
 
+// A format can combine with an integer at the same pattern or catchall.
+// Collect the complete scope here, including siblings in other parent fields.
+function plainNumberPatterns(
+  graph: Graph,
+  sources: PatternScope[],
+  plain: Set<string>
+) {
+  let remaining = typeProductLimit;
+  const groups = Map.groupBy(sources, ({ pattern }) => pattern?.source);
+  const exact: PatternScope[] = [];
+
+  for (const group of groups.values()) {
+    const nodes = group.map(({ child }) => child);
+
+    const layers = schemaLayers(graph, nodes, "validation", constraintTarget)
+      .take(remaining + 1)
+      .toArray();
+
+    remaining -= layers.length;
+
+    if (remaining < 0) {
+      return;
+    }
+
+    if (int64Type(layers)) {
+      exact.push(...group);
+    }
+  }
+
+  if (sources.length * exact.length > remaining) {
+    return;
+  }
+
+  for (const { child, pattern } of sources) {
+    if (pattern && !exact.some((other) => canOverlap(pattern, other.pattern))) {
+      plain.add(child.id);
+    }
+  }
+}
+
 function* childGroups(
   graph: Graph,
   layers: Layer[],
   properties: Map<string, NodeRef[]>,
   prefix: NodeRef[][],
   conditional?: ConditionalPositions,
-  coveredFields = false
+  coveredFields = false,
+  plainPatterns?: Set<string>
 ): Generator<[Position, NodeRef[]]> {
   const { extras, dynamic, dictionaries } = groupProperties(
     graph,
@@ -929,10 +971,13 @@ function* childGroups(
   // Only catchalls without patterns are shared unconditionally. Other
   // overlaps depend on the key and must be resolved during validation.
   if (dynamic.length && (dictionaries > 1 || dynamic.length > 1)) {
-    checkPatternBounds(graph, [
-      ...dynamic,
-      ...extras.map((child) => ({ child })),
-    ]);
+    const sources = [...dynamic, ...extras.map((child) => ({ child }))];
+    checkPatternBounds(graph, sources);
+
+    if (plainPatterns && conditional?.candidates.length === 0) {
+      plainNumberPatterns(graph, sources, plainPatterns);
+    }
+
     yield [
       matchingProperties,
       [...dynamic.map(({ child }) => child), ...extras],
@@ -3224,6 +3269,7 @@ function collect(
   );
 
   const { selected, prefixLength } = positions;
+  const plainPatterns = new Set<string>();
   conditionalFields(graph, roots, properties, positions);
 
   const projection = projectedProperties(
@@ -3249,6 +3295,7 @@ function collect(
       projectKeys: projectKeys || branchKeys || !!indexes,
       dictionaryFields: indexes,
       int64Index: int64Index(graph, layers),
+      plainPatterns,
       container: containerScope(graph, layers, roots),
       declared: projectedNames,
       prefixLength,
@@ -3266,7 +3313,8 @@ function collect(
       properties,
       Array.from({ length: prefixLength }, () => []),
       positions,
-      coveredFields
+      coveredFields,
+      plainPatterns
     ),
   };
 }

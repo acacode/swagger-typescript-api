@@ -1570,12 +1570,22 @@ interface PatternTypes extends PropertyTypes {
   null: null;
 }
 
-export type PatternValue = (keyof PatternTypes)[];
+export type PatternValue = (
+  | keyof PatternTypes
+  | { literal: string | number | boolean | bigint | null }
+)[];
 
-interface KeyPattern {
+type PatternMember<T> = T extends keyof PatternTypes
+  ? PatternTypes[T]
+  : T extends { literal: infer Value }
+    ? Value
+    : never;
+
+export interface KeyPattern {
   name: string;
   prefix: boolean;
   suffix: boolean;
+  tail?: string;
   value: PatternValue;
 }
 
@@ -1609,22 +1619,53 @@ type NegativeNumber<V> = V extends number
     : never
   : never;
 
-type MatchingValue<K, P> = P extends KeyPattern
-  ? K extends `${P["suffix"] extends true ? string : ""}${P["name"]}${P["prefix"] extends true ? string : ""}`
-    ? P["value"]
+type MatchingValue<K extends string, P> = P extends KeyPattern
+  ? P extends { tail: infer Quantifier }
+    ? Partial<Record<K, undefined>> extends Record<K, undefined>
+      ? never
+      : K extends `${P["name"]}${infer Tail}`
+        ? Tail extends `${string}${"\n" | "\r" | "\u2028" | "\u2029"}${string}`
+          ? never
+          : [Tail, Quantifier] extends ["", "+"]
+            ? never
+            : P["value"]
+        : never
+    : K extends `${P["suffix"] extends true ? string : ""}${P["name"]}${P["prefix"] extends true ? string : ""}`
+      ? P["value"]
+      : never
+  : never;
+
+// A matching native enum can supply a member of another enum with the same value.
+type SharedMember<V, Candidates, Target> = V extends Candidates
+  ? V extends string | number
+    ? `${V}` extends `${Target & (V extends string ? string : number)}`
+      ? V
+      : never
     : never
   : never;
 
 // Distribute over matching patterns, retaining the alternatives within each.
-type InvalidValue<V, T, Shared = never> = T extends PatternValue
+type InvalidValue<
+  V,
+  T,
+  Shared = never,
+  Candidates = T extends PatternValue
+    ? PatternMember<Exclude<T[number], string>>
+    : never,
+> = T extends PatternValue
   ? | Exclude<
         V,
-        | PatternTypes[T[number]]
-        | (number extends PatternTypes[T[number]] ? Shared : never)
+        | PatternMember<T[number]>
+        | SharedMember<V, Candidates, PatternMember<T[number]>>
+        | ([Extract<PatternMember<T[number]>, number>] extends [never]
+            ? never
+            : Shared)
       >
     | ("integer" extends T[number]
         ? Extract<T[number], "unknown" | "number"> extends never
-          ? FractionalNumber<V>
+          ? FractionalNumber<
+              Exclude<V, PatternMember<Exclude<T[number], "integer">>>
+            >
           : never
         : never)
   : never;
@@ -1643,7 +1684,7 @@ type InvalidPattern<
   Matched extends PatternValue = MatchingValue<K, Rule["patterns"][number]>,
 > = K extends keyof Rule["declared"]
   ? | (Rule["declared"][K] extends true ? FractionalNumber<V> : never)
-    | InvalidValue<V, Matched, bigint>
+    | InvalidValue<V, Matched, bigint, V>
   : [Matched] extends [never]
     ? InvalidExtra<K, V, Rule["additional"]>
     : InvalidValue<V, Matched>;
@@ -1680,9 +1721,9 @@ type InvalidDictionaryValues<S, Rule extends CheckedDictionary> = Rule extends {
     : InvalidEntries<S, Rule>
   : InvalidEntries<S, Rule>;
 
-export interface IntegerFields {
+export interface IntegerFields<Mode = unknown> {
   integerFields: string[];
-  mode: unknown;
+  mode: Mode;
 }
 
 type KeyedRule = ClosedJson | CheckedDictionary | PropertyChoice;

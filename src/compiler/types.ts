@@ -21,6 +21,7 @@ export interface Field {
 }
 
 interface PropertyPattern {
+  plainNumber?: true;
   source: PatternSource;
   type: TypeExpr;
 }

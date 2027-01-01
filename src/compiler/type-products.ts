@@ -1,5 +1,6 @@
 import * as ts from "typescript/ast";
 
+import { isString } from "../input/values.ts";
 import { GenerationError } from "../ir.ts";
 import type { NodeRef } from "../ir.ts";
 import { active, factory, walk } from "../typescript.ts";
@@ -40,6 +41,40 @@ interface EnumUse {
 const indexSignature = null;
 
 type Key = string | number | typeof indexSignature;
+
+interface EnumField {
+  name: Key;
+  position: Position;
+  template?: ts.TemplateLiteralTypeNode;
+}
+
+function overlappingFields(left: EnumField, right: EnumField) {
+  const pattern = left.template ?? right.template;
+
+  if (!pattern) {
+    return true;
+  }
+
+  const { name, template } = left.template ? right : left;
+  const prefix = pattern.head.text;
+  const suffix = pattern.templateSpans.at(-1)?.literal.text ?? "";
+
+  if (isString(name)) {
+    return (
+      name.startsWith(prefix) &&
+      name.endsWith(suffix) &&
+      pattern.templateSpans.every((span) => name.includes(span.literal.text))
+    );
+  }
+
+  const head = template?.head.text ?? "";
+  const tail = template?.templateSpans.at(-1)?.literal.text ?? "";
+
+  return (
+    (prefix.startsWith(head) || head.startsWith(prefix)) &&
+    (suffix.endsWith(tail) || tail.endsWith(suffix))
+  );
+}
 
 function matchFactors<T>(match: (left: T, right: T) => void) {
   const groups = new Map<Key, Map<Position, Set<T>>>();
@@ -1320,6 +1355,41 @@ export function typeProducts(unique: (name: string) => string) {
       }
     }
 
+    function* enumFields(
+      type: ts.TypeLiteralNode,
+      scope: Projection | undefined,
+      nested: boolean
+    ) {
+      for (const field of properties(type)) {
+        yield {
+          field: { name: field.name, position: position(field.type, scope) },
+        };
+      }
+
+      // The emitter reconciles indexes within one object. Only compare
+      // template keys here when crossing into another object in a product.
+      const [index] = type.members;
+
+      if (
+        nested &&
+        index &&
+        ts.isIndexSignatureDeclaration(index) &&
+        index.type
+      ) {
+        const template = index.parameters[0]?.type;
+
+        if (template && ts.isTemplateLiteralTypeNode(template)) {
+          yield {
+            field: {
+              name: indexSignature,
+              position: position(index.type, scope),
+              template,
+            },
+          };
+        }
+      }
+    }
+
     function* alternatives(factor: Position, other: ts.TypeNode) {
       const choices = new Set([factor]);
 
@@ -1345,9 +1415,7 @@ export function typeProducts(unique: (name: string) => string) {
             choices.add(position(target, project(site, target, other)));
           }
         } else if (ts.isTypeLiteralNode(type)) {
-          for (const field of properties(type)) {
-            yield { name: field.name, field: position(field.type, scope) };
-          }
+          yield* enumFields(type, scope, type !== factor.type);
         } else if (ts.isArrayTypeNode(type) || ts.isTupleTypeNode(type)) {
           yield elements(type, scope);
         }
@@ -1371,7 +1439,12 @@ export function typeProducts(unique: (name: string) => string) {
     }
 
     function match(parts: Position[]) {
-      const field = matchFactors<Position>(compare);
+      const field = matchFactors<EnumField>((left, right) => {
+        if (overlappingFields(left, right)) {
+          compare(left.position, right.position);
+        }
+      });
+
       const array = matchFactors(compareItems);
 
       const member = matchFactors<EnumUse>((left, right) => {
@@ -1386,7 +1459,7 @@ export function typeProducts(unique: (name: string) => string) {
 
         for (const entry of alternatives(part, other?.type ?? part.type)) {
           if ("field" in entry) {
-            field(entry.name, part, entry.field);
+            field(entry.field.name, part, entry.field);
           } else if ("prefix" in entry) {
             array(0, part, entry);
           } else {

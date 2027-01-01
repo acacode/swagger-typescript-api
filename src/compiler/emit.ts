@@ -19,6 +19,7 @@ import * as compilerApi from "../typescript.ts";
 import { patternKey } from "./composition.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
+import { canOverlap } from "./numbers.ts";
 import type { PropertyProjection } from "./property-choices.ts";
 import {
   anyOfType,
@@ -1528,6 +1529,26 @@ function mixedDictionary(
   return { ...dictionary, integerItems: integerItems(arrays, lookup) ?? false };
 }
 
+// A template index cannot exclude one named key. At a call site the
+// argument's concrete keys can still be checked against a sibling catchall.
+function patternCatchall(members: TypeExpr[]): InputDictionary | undefined {
+  const objects = members.filter(
+    (part): part is ObjectExpr => isContainer(part) && part.kind === "object"
+  );
+
+  if (
+    objects.length !== members.length ||
+    !objects.some((part) => part.patterns)
+  ) {
+    return undefined;
+  }
+
+  return objects.find(
+    (part) =>
+      !part.patterns && part.additional === "int64" && part.fields.length > 0
+  );
+}
+
 export function inputDictionary(
   expr: TypeExpr,
   lookup: Lookup
@@ -1542,7 +1563,8 @@ export function inputDictionary(
     if (projectKeyChoices(root.members, lookup) === undefined) {
       return (
         typedDictionary(root.members, lookup) ??
-        mixedDictionary(root.members, lookup)
+        mixedDictionary(root.members, lookup) ??
+        patternCatchall(root.members)
       );
     }
 
@@ -2455,6 +2477,183 @@ function patternIndex(source: string) {
   );
 }
 
+export interface PatternEnum {
+  identifier: string;
+  native?: Set<string | number>;
+  numeric: boolean;
+  bigint: boolean;
+}
+
+type PatternScalar =
+  | Exclude<Extract<TypeExpr, string>, "Blob">
+  | PatternEnum
+  | {
+      literal: string | number | boolean | null;
+      int64: LiteralInt64 | undefined;
+    };
+
+function patternScalars(
+  expr: TypeExpr,
+  context: Projection
+): { values: PatternScalar[]; exclusive: boolean } | undefined {
+  const resolve = (part: TypeExpr) =>
+    resolveReference(typeProjection(part), context.lookup);
+
+  const type = resolve(expr);
+
+  const choice =
+    !isString(type) && "members" in type && type.kind !== "intersection";
+
+  const values: PatternScalar[] = [];
+
+  for (const part of choice ? type.members : [type]) {
+    const value = resolve(part);
+
+    if (isString(value) && value !== "Blob") {
+      values.push(value);
+    } else if (!isString(value) && value.kind === "ref") {
+      const name = context.names.get(value.id);
+      const binding = name === undefined ? undefined : context.enums.get(name);
+
+      if (!binding) {
+        return undefined;
+      }
+
+      values.push(binding);
+    } else if (
+      !isString(value) &&
+      value.kind === "literal" &&
+      !Array.isArray(value.value) &&
+      !isRecord(value.value)
+    ) {
+      values.push({ literal: value.value, int64: value.int64 });
+    } else {
+      return undefined;
+    }
+  }
+
+  return { values, exclusive: choice && type.kind === "oneOf" };
+}
+
+function permitsBigint(value: PatternScalar) {
+  if (isString(value)) {
+    return value === "unknown" || value === "int64";
+  }
+
+  return "literal" in value ? value.int64 !== undefined : value.bigint;
+}
+
+function permitsNumber(value: PatternScalar) {
+  if (isString(value)) {
+    return value === "number" || value === "integer";
+  }
+
+  return "literal" in value
+    ? isNumber(value.literal) && value.int64 !== true
+    : value.numeric;
+}
+
+interface NativePattern {
+  name: string;
+  members: Set<string | number>;
+  key: string | RegExp;
+  numeric: boolean;
+}
+
+function nativePatterns(
+  values: PatternScalar[],
+  selector: string | RegExp
+): NativePattern[] {
+  return values.flatMap((value) =>
+    !isString(value) && "identifier" in value && value.native
+      ? [
+          {
+            name: value.identifier,
+            members: value.native,
+            key: selector,
+            numeric: value.numeric,
+          },
+        ]
+      : []
+  );
+}
+
+function fieldEnums(fields: Field[], context: Projection) {
+  return fields.flatMap(({ name, type }) => {
+    if (isString(type) || type.kind !== "intersection") {
+      return [];
+    }
+
+    return type.members.flatMap((part) =>
+      nativePatterns(patternScalars(part, context)?.values ?? [], name)
+    );
+  });
+}
+
+function enumText(name: string) {
+  const span = f.createTemplateLiteralTypeSpan(
+    f.createTypeReferenceNode(name),
+    f.createTemplateTail("", "", ts.TokenFlags.None)
+  );
+
+  return f.createTemplateLiteralTypeNode(
+    f.createTemplateHead("", "", ts.TokenFlags.None),
+    [span]
+  );
+}
+
+// Distinct native enums intersect to never. Admit the other enum's matching
+// members, or the structural values already exposed by a declared field.
+function sharedEnumMembers(
+  current: NativePattern,
+  other: NativePattern,
+  emit: (expr: TypeExpr) => ts.TypeNode,
+  seen: Set<string>
+) {
+  const target = other.key;
+  const declared = isString(target);
+  const id = `${declared}:${other.name}`;
+
+  if (current.name === other.name || isString(current.key) || seen.has(id)) {
+    return [];
+  }
+
+  const matches = declared
+    ? current.key.test(target)
+    : canOverlap(current.key, target);
+
+  if (!matches) {
+    return [];
+  }
+
+  seen.add(id);
+
+  if (current.members.isDisjointFrom(other.members)) {
+    return [];
+  }
+
+  const name = f.createTypeReferenceNode(other.name);
+
+  if (!current.numeric && !other.numeric) {
+    return [
+      f.createTypeReferenceNode("Extract", [
+        declared ? enumText(other.name) : name,
+        enumText(current.name),
+      ]),
+    ];
+  }
+
+  const common = current.members.intersection(other.members);
+
+  const values = f.createUnionTypeNode(
+    [...common].map((value) => emit({ kind: "literal", value }))
+  );
+
+  return [
+    declared ? values : f.createTypeReferenceNode("Extract", [name, values]),
+  ];
+}
+
 function patternIndexes(
   expr: ObjectExpr,
   context: Projection,
@@ -2471,35 +2670,82 @@ function patternIndexes(
     return indexes;
   }
 
-  // An overlapping pattern or declared property can promote an integer to bigint.
-  const shared =
-    expr.sharedNumbers === true ||
-    expr.fields.length > 0 ||
-    patterns.some(
-      ({ type }) => !isString(type) || type === "int64" || type === "unknown"
-    );
+  const entries = patterns.map(({ source, type, plainNumber }) => {
+    const scalars = patternScalars(type, context);
+    const pattern = isString(source) ? new RegExp(source, "u") : undefined;
 
-  for (const { source, type } of patterns) {
-    if (
-      !isString(type) ||
-      type === "unknown" ||
-      type === "Blob" ||
-      type === expr.index
-    ) {
+    const native =
+      scalars && pattern ? nativePatterns(scalars.values, pattern) : [];
+
+    return { source, type, scalars, native, pattern, plainNumber };
+  });
+
+  const peers = entries.flatMap((entry) => entry.native);
+
+  if (peers.length) {
+    peers.push(...fieldEnums(expr.fields, context));
+  }
+
+  // An overlapping pattern or declared property can promote an integer to bigint.
+  const exact = entries.filter(
+    ({ scalars }) => !scalars || scalars.values.some(permitsBigint)
+  );
+
+  const bounded =
+    entries.length * (expr.fields.length + exact.length) <= typeProductLimit;
+
+  const fields = bounded
+    ? expr.fields.filter(({ type }) => {
+        const parts =
+          !isString(type) && type.kind === "intersection"
+            ? type.members
+            : [type];
+
+        return parts.every((part) => {
+          const value = resolveReference(typeProjection(part), context.lookup);
+
+          return !isString(value) || value === "unknown" || value === "int64";
+        });
+      })
+    : [];
+
+  for (const current of entries) {
+    const { source, type, scalars, native, pattern } = current;
+
+    if (!scalars || scalars.values.includes("unknown") || type === expr.index) {
       continue;
     }
 
     const keyType = isString(source) ? patternIndex(source) : null;
 
-    if (keyType) {
+    if (keyType && pattern) {
+      const external =
+        expr.sharedNumbers === true && current.plainNumber !== true;
+
+      const shared =
+        external ||
+        !bounded ||
+        fields.some(({ name }) => pattern.test(name)) ||
+        exact.some((other) => canOverlap(pattern, other.pattern));
+
       const value =
-        shared && (type === "number" || type === "integer")
+        shared && scalars.values.some(permitsNumber)
           ? union([type, "int64"])
           : type;
 
-      indexes.push(
-        f.createTypeLiteralNode([indexSignature(emit(value), keyType)])
-      );
+      const others = native.flatMap((entry) => {
+        const seen = new Set<string>();
+
+        return peers.flatMap((other) =>
+          sharedEnumMembers(entry, other, emit, seen)
+        );
+      });
+
+      const item = others.length
+        ? f.createUnionTypeNode([emit(value), ...others])
+        : emit(value);
+
+      indexes.push(f.createTypeLiteralNode([indexSignature(item, keyType)]));
     }
   }
 
@@ -2875,6 +3121,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
 }
 
 type Projection = ReturnType<typeof projection> & {
+  enums: Map<string, PatternEnum>;
   closedObject: () => ts.TypeNode;
   patternBranches: () => ReturnType<typeof patternBranches>;
   budgets: ReturnType<typeof typeProducts>["budgets"];
@@ -3105,6 +3352,9 @@ function typeEmitter(
   return (member: TypeExpr) => render(member, false);
 }
 
+const nativeEnum = (style: TypeBinding["enumStyle"]) =>
+  style === "enum" || style === "const-enum";
+
 const enumDeclarations = (
   binding: TypeBinding,
   expr: Enumeration,
@@ -3161,7 +3411,7 @@ const enumDeclarations = (
     };
   });
 
-  if (binding.enumStyle === "enum" || binding.enumStyle === "const-enum") {
+  if (nativeEnum(binding.enumStyle)) {
     const modifiers: ts.Modifier[] = [exported()];
 
     if (binding.enumStyle === "const-enum") {
@@ -3275,11 +3525,29 @@ export function emitDeclarations(
     return declared;
   }
 
+  const enums = new Map<string, PatternEnum>();
+
+  for (const { identifier, declaration, direction, enumStyle } of env.models) {
+    const type = declaration[direction];
+
+    if (isEnumeration(type)) {
+      enums.set(identifier, {
+        identifier,
+        numeric: type.members.some((m) => isNumber(m.value) && !m.int64),
+        bigint: type.members.some((m) => m.int64),
+        ...(nativeEnum(enumStyle) && {
+          native: new Set(type.members.map(({ value }) => value)),
+        }),
+      });
+    }
+  }
+
   const input = projection(env, "input");
   const output = projection(env, "output");
   let branches: ReturnType<typeof patternBranches> | undefined;
 
   const shared = {
+    enums,
     closedObject,
     declaredKeys,
     budgets: products.budgets,
@@ -3376,6 +3644,7 @@ export function emitDeclarations(
     inline,
     simplify,
     inputType: projections.input.lookup,
+    inputPattern: (expr: TypeExpr) => patternScalars(expr, projections.input),
     dictionaryKeys: unique("DictionaryKeys"),
   };
 }

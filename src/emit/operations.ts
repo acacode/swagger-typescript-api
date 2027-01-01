@@ -16,7 +16,7 @@ import { typeProjection } from "../compiler/names.ts";
 import type { TypeExpr, TypeUse } from "../compiler/types.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
 import type { ValidationSite } from "../compiler/validators.ts";
-import { isString } from "../input/values.ts";
+import { isBoolean, isNumber, isString } from "../input/values.ts";
 import type {
   NodeRef,
   Operation,
@@ -40,6 +40,7 @@ import type {
   DictionaryRule,
   IntegerFields,
   IntegerItems,
+  KeyPattern,
   PatternValue,
 } from "../runtime/representations.ts";
 import {
@@ -56,6 +57,7 @@ import type {
   RequestMedia,
   ResponseContent,
 } from "../runtime/types.ts";
+import { isBigInt } from "../runtime/validation.ts";
 import * as compilerApi from "../typescript.ts";
 
 const f = compilerApi.factory;
@@ -1300,35 +1302,94 @@ function requestRule(media: RequestMedia<RuntimeRef>) {
   return mediaSpecificity(media.type) < 2 ? "range" : "open";
 }
 
+class EnumReference {
+  readonly literal: string;
+
+  constructor(identifier: string) {
+    this.literal = identifier;
+  }
+}
+
+// Only compiler-allocated enum names are type references. Schema strings
+// (including keys and literal values) always use JSON escaping.
+type GuardValue =
+  | string
+  | boolean
+  | number
+  | Exclude<DictionaryRule, string>
+  | IntegerFields<GuardValue>
+  | KeyPattern
+  | null
+  | bigint
+  | EnumReference
+  | GuardValue[]
+  | { [key: string]: GuardValue | undefined };
+
+function guardType(value: GuardValue): string {
+  if (value instanceof EnumReference) {
+    return `{ literal: Contracts.${value.literal} }`;
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map(guardType).join(",")}]`;
+  }
+
+  if (isBigInt(value)) {
+    return `${value}n`;
+  }
+
+  if (
+    value === null ||
+    isString(value) ||
+    isNumber(value) ||
+    isBoolean(value)
+  ) {
+    return JSON.stringify(value);
+  }
+
+  const entries = Object.entries<GuardValue | undefined>({ ...value });
+
+  const fields = entries.flatMap(([key, item]) =>
+    item === undefined ? [] : [`${JSON.stringify(key)}:${guardType(item)}`]
+  );
+
+  return `{${fields.join(",")}}`;
+}
+
 function patternValue(
   expr: TypeExpr,
-  lookup: EmittedSchemas["inputType"]
+  schemas: EmittedSchemas
 ): PatternValue | undefined {
-  const type = resolveReference(typeProjection(expr), lookup);
+  const scalars = schemas.inputPattern(expr);
 
-  const choice =
-    !isString(type) && "members" in type && type.kind !== "intersection";
+  if (!scalars) {
+    return undefined;
+  }
 
   const values: PatternValue = [];
 
-  for (const part of choice ? type.members : [type]) {
-    const value = resolveReference(typeProjection(part), lookup);
+  for (const value of scalars.values) {
+    if (isString(value)) {
+      if (value === "int64") {
+        return undefined;
+      }
 
-    if (isString(value) && value !== "Blob" && value !== "int64") {
       values.push(value);
-    } else if (
-      !isString(value) &&
-      value.kind === "literal" &&
-      value.value === null
-    ) {
+    } else if ("literal" in value && value.literal === null) {
       values.push("null");
+    } else if (scalars.exclusive) {
+      return undefined;
+    } else if ("identifier" in value) {
+      values.push(new EnumReference(value.identifier));
+    } else if (value.int64 === undefined) {
+      values.push({ literal: value.literal });
     } else {
       return undefined;
     }
   }
 
   // Only disjoint scalar alternatives make oneOf equivalent to a union.
-  if (choice && type.kind === "oneOf") {
+  if (scalars.exclusive) {
     const kinds = new Set(values.map((v) => (v === "integer" ? "number" : v)));
 
     if (kinds.size !== values.length || kinds.has("unknown")) {
@@ -1339,11 +1400,23 @@ function patternValue(
   return values;
 }
 
+function requestPattern(source: string) {
+  if (!source.endsWith(".+$") && !source.endsWith(".*$")) {
+    return patternKey(source);
+  }
+
+  const key = patternKey(source.slice(0, -3));
+
+  return key?.prefix === true && !key.suffix
+    ? { ...key, tail: source.endsWith(".+$") ? "+" : "*" }
+    : undefined;
+}
+
 function patternRule(
   entry: InputDictionary,
-  lookup: EmittedSchemas["inputType"]
+  schemas: EmittedSchemas
 ): DictionaryRule | undefined {
-  const additional = patternValue(entry.additional ?? "unknown", lookup);
+  const additional = patternValue(entry.additional ?? "unknown", schemas);
 
   if (!entry.patterns || !additional) {
     return undefined;
@@ -1352,8 +1425,8 @@ function patternRule(
   const patterns = [];
 
   for (const { source, type } of entry.patterns) {
-    const key = isString(source) ? patternKey(source) : undefined;
-    const value = patternValue(type, lookup);
+    const key = isString(source) ? requestPattern(source) : undefined;
+    const value = patternValue(type, schemas);
 
     if (!key || !value) {
       return undefined;
@@ -1368,7 +1441,9 @@ function patternRule(
     declared: Object.fromEntries(
       entry.fields.map(({ name, type }) => [
         name,
-        integerValues(typeProjection(resolveReference(type, lookup))),
+        integerValues(
+          typeProjection(resolveReference(type, schemas.inputType))
+        ),
       ])
     ),
     additional,
@@ -1409,9 +1484,7 @@ function dictionaryInput(
 
   const rule =
     entry.choice ??
-    (entry.patterns
-      ? patternRule(entry, schemas.inputType)
-      : dictionaryRule(entry));
+    (entry.patterns ? patternRule(entry, schemas) : dictionaryRule(entry));
 
   if (rule === undefined) {
     return model;
@@ -1488,7 +1561,7 @@ function requestModes(
     | ClosedBound
     | DictionaryRule
     | { nested: ClosedBound | "json" }
-    | IntegerFields;
+    | IntegerFields<Mode | "json">;
 
   const modes = new Map<string, Mode>([...closed, ...dictionaries]);
 
@@ -1551,7 +1624,7 @@ function requestGuard(
         JSON.stringify(requestRule(single) === "open" ? "form" : "fields")
       );
     } else if (keys !== undefined) {
-      args.push(JSON.stringify(keys));
+      args.push(guardType(keys));
     }
 
     const name = captureRequest ? "CheckedJsonRequest" : "CheckedRequest";
@@ -1570,7 +1643,7 @@ function requestGuard(
 
     if (modes.size) {
       args[0] ??= "never";
-      args.push(JSON.stringify(Object.fromEntries(modes)));
+      args.push(guardType(Object.fromEntries(modes)));
     }
 
     return {
@@ -1591,7 +1664,7 @@ function requestGuard(
     return [choice.type, keys === undefined ? rule : [rule, keys]];
   });
 
-  const args = [JSON.stringify(rules)];
+  const args = [guardType(rules)];
 
   if (implicit.length || inferKeys) {
     args.push(JSON.stringify(implicit));
