@@ -1228,6 +1228,15 @@ function finiteAnnotations(keys: AnnotationKeys | null) {
   return new Set([...keys.possible, ...keys.patterns.map((key) => key.name)]);
 }
 
+export function presenceName(graph: Graph, predicate: NodeRef) {
+  const condition = fields(constraintTarget(graph, predicate));
+  const names = strings(condition["required"]);
+
+  return Object.keys(condition).length === 1 && names.length === 1
+    ? names[0]
+    : undefined;
+}
+
 // A successful if contributes its own annotations alongside then. Only
 // names absent from every sibling and the selected outcome are forbidden.
 export function conditionalAnnotations({
@@ -1245,10 +1254,17 @@ export function conditionalAnnotations({
   const { if: test, then: consequent, else: alternative, ...value } = schema;
   const common = { ...node, value };
   const child = (key: string) => graph.child(node, key);
+  const trigger = presenceName(graph, child("if"));
 
   const positive = finiteAnnotations(
     annotationKeys(graph, [common, child("if"), child("then")])
   );
+
+  // A failed presence test also disables the dependency on that key.
+  if (trigger !== undefined && isRecord(value["dependentSchemas"])) {
+    const { [trigger]: inactive, ...others } = value["dependentSchemas"];
+    value["dependentSchemas"] = others;
+  }
 
   const negative = finiteAnnotations(
     annotationKeys(graph, [common, child("else")])
@@ -1258,7 +1274,11 @@ export function conditionalAnnotations({
     return null;
   }
 
+  const predicate = finiteAnnotations(annotationKeys(graph, [child("if")]));
+
   return {
+    impossible: trigger !== undefined && !positive.has(trigger),
+    tested: predicate !== null && !predicate.isSubsetOf(negative),
     positive: [...negative.difference(positive)],
     negative: [...positive.difference(negative)],
   };
@@ -1273,7 +1293,11 @@ export function dependencyAnnotations({
   rules,
 }: TranslationContext) {
   const { dependentSchemas, ...value } = schema;
-  const empty = new Map<string, AnnotationGroup<string>[]>();
+
+  const empty = {
+    groups: new Map<string, AnnotationGroup<string>[]>(),
+    impossible: new Set<string>(),
+  };
 
   if (
     rules?.keys?.directional?.project !== true ||
@@ -1291,10 +1315,10 @@ export function dependencyAnnotations({
   }
 
   const declarations = [];
+  const triggers = Object.keys(dependentSchemas).toSorted();
+  const impossible = new Set(triggers).difference(shared);
 
-  for (const [index, trigger] of Object.keys(dependentSchemas)
-    .toSorted()
-    .entries()) {
+  for (const [index, trigger] of triggers.entries()) {
     const child = graph.child(node, "dependentSchemas", trigger);
     const names = finiteAnnotations(annotationKeys(graph, [child]));
 
@@ -1307,6 +1331,7 @@ export function dependencyAnnotations({
     }
 
     for (const name of names) {
+      impossible.delete(name);
       declarations.push({ name, owner: trigger, index });
     }
   }
@@ -1331,7 +1356,10 @@ export function dependencyAnnotations({
     return true;
   });
 
-  return Map.groupBy(bounded, (group) => group.owners[0]);
+  return {
+    groups: Map.groupBy(bounded, (group) => group.owners[0]),
+    impossible,
+  };
 }
 
 export function evaluatedKeys(graph: Graph, root: NodeRef): EvaluatedKeys {
@@ -2219,15 +2247,6 @@ export function limitSelectorProducts(
   return root.projection;
 }
 
-export function presenceName(graph: Graph, predicate: NodeRef) {
-  const condition = fields(constraintTarget(graph, predicate));
-  const names = strings(condition["required"]);
-
-  return Object.keys(condition).length === 1 && names.length === 1
-    ? names[0]
-    : undefined;
-}
-
 function needsIntegerFallback(graph: Graph, child: Composition) {
   const choice = child.integerChoice;
 
@@ -2402,6 +2421,8 @@ function integerFallbacks(
 }
 
 function selectorScope(
+  graph: Graph,
+  layers: Layer[],
   selection: ReturnType<typeof selectorFields>,
   hiddenKeys: Set<string>,
   inherited?: BranchVisibility
@@ -2432,7 +2453,15 @@ function selectorScope(
 
   const budget = selectorBudget(local, siblings, inherited);
 
-  const project = budget > 0 && (required || guarded);
+  const annotations = () =>
+    conditional &&
+    layers.some(
+      ({ node, schema }) =>
+        schema["unevaluatedProperties"] === false &&
+        finiteAnnotations(annotationKeys(graph, node)) !== null
+    );
+
+  const project = budget > 0 && (required || guarded || annotations());
 
   if (project && required) {
     for (const [{ branch }, child] of local) {
@@ -2580,7 +2609,7 @@ function branchRequirements(
     inherited?.parent.keys?.directional?.object === true ||
     layers.some(({ schema }) => schema["type"] === "object");
 
-  const scope = selectorScope(selection, hiddenKeys, inherited);
+  const scope = selectorScope(graph, layers, selection, hiddenKeys, inherited);
   const { siblings, project } = scope;
 
   const initial = required.size;

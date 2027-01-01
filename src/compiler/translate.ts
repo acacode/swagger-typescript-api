@@ -934,6 +934,7 @@ function selectedArray(
 
 function conditionalProjection(
   context: WireContext,
+  test: TypeExpr,
   consequent: TypeExpr,
   fallback: TypeExpr,
   selection: ReturnType<typeof guardProjection>
@@ -968,13 +969,14 @@ function conditionalProjection(
   const untypedElse = typeProjection(alternative) === "unknown";
 
   const guard =
-    !untypedThen && !untypedElse
-      ? annotationGuard(context, selection)
+    (!untypedThen && !untypedElse) ||
+    context.rules?.keys?.directional?.project === true
+      ? annotationGuard(context, selection, test)
       : selection;
 
   // Field presence partitions objects only when the outcomes distinguish
   // their shapes. Non-objects satisfy an untyped required guard.
-  if (guard && !(untypedThen && untypedElse)) {
+  if (guard && (guard !== selection || !(untypedThen && untypedElse))) {
     return union([
       intersect([guard.positive, positive]),
       intersect([guard.negative, alternative]),
@@ -1075,7 +1077,7 @@ function conditional(context: WireContext): TypeExpr {
     kind: "checked",
     type: "unknown",
     projection: intersect([
-      conditionalProjection(context, positive, alternative, selection),
+      conditionalProjection(context, test, positive, alternative, selection),
       inactiveIntegers(context.rules, predicate),
     ]),
     constraint: {

@@ -51,7 +51,6 @@ import { constraintTarget } from "./limits.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries, typeProjection } from "./names.ts";
 import { checkPatternBounds, integerDeclaration } from "./numbers.ts";
-import type { AnnotationGroup } from "./property-choices.ts";
 import type { WireContext } from "./scalars.ts";
 import { conditionTags } from "./tagged-alternatives.ts";
 import type {
@@ -1298,18 +1297,73 @@ export function inactiveIntegers(
   return intersect(ordinary);
 }
 
+// A condition tests the JSON value, while only a selected declaration
+// converts it. Either representation can therefore satisfy an integer test.
+function numericPredicate(source: TypeExpr): TypeExpr | undefined {
+  const type = typeProjection(source);
+
+  if (type === "int64" || type === "integer" || type === "number") {
+    return union([type === "number" ? type : "integer", "int64"]);
+  }
+
+  if (isString(type)) {
+    return type;
+  }
+
+  if (type.kind === "untyped" && type.array === "unknown") {
+    const object = numericPredicate(type.object);
+    const number = numericPredicate(type.number);
+
+    return object === undefined || number === undefined
+      ? undefined
+      : { ...type, object, number };
+  }
+
+  if (type.kind !== "object" || type.patterns || type.index !== undefined) {
+    return undefined;
+  }
+
+  const fields: Field[] = [];
+
+  for (const field of type.fields) {
+    const value = numericPredicate(field.type);
+
+    if (value === undefined) {
+      return undefined;
+    }
+
+    fields.push({ ...field, type: value });
+  }
+
+  return { ...type, fields };
+}
+
+function annotationTest({ graph, node }: TranslationContext, test: TypeExpr) {
+  const wide = schemaLayers(graph, node, "validation", constraintTarget).some(
+    ({ schema }) => schema["format"] === "int64"
+  );
+
+  return wide ? numericPredicate(test) : test;
+}
+
 export function annotationGuard(
   context: TranslationContext,
-  selection: ReturnType<typeof guardProjection>
+  selection: ReturnType<typeof guardProjection>,
+  test: TypeExpr
 ) {
   const excluded = conditionalAnnotations(context);
 
-  if (!excluded || (!excluded.positive.length && !excluded.negative.length)) {
+  if (
+    !excluded ||
+    (!excluded.impossible &&
+      !excluded.positive.length &&
+      !excluded.negative.length)
+  ) {
     return selection;
   }
 
   function guard(names: string[], selected: TypeExpr = "unknown"): TypeExpr {
-    if (!names.length) {
+    if (!names.length && selected !== "unknown") {
       return selected;
     }
 
@@ -1323,8 +1377,20 @@ export function annotationGuard(
     return intersect([selected, restriction]);
   }
 
+  const positive = guard(excluded.positive, selection?.positive);
+
+  const predicate = excluded.tested ? annotationTest(context, test) : undefined;
+
+  const selected =
+    predicate === undefined ? positive : intersect([positive, predicate]);
+
+  const other: TypeExpr =
+    context.schema["type"] === "object"
+      ? "never"
+      : { ...requireBranchFields([], context.rules), object: "never" };
+
   return {
-    positive: guard(excluded.positive, selection?.positive),
+    positive: excluded.impossible ? other : selected,
     negative: guard(excluded.negative, selection?.negative),
   };
 }
@@ -1543,10 +1609,11 @@ function dependencyProjection(
   rules: Composition | undefined,
   branch: NodeRef,
   name: string,
-  dependency: TypeExpr,
-  groups: AnnotationGroup<string>[] = []
+  source: TypeExpr,
+  exclusions: ReturnType<typeof dependencyAnnotations>
 ): TypeExpr | undefined {
   const directional = rules?.keys?.directional;
+  const dependency = exclusions.impossible.has(name) ? "never" : source;
 
   if (directional?.active.has(name) === true) {
     return dependency;
@@ -1559,6 +1626,8 @@ function dependencyProjection(
   }
 
   const present = requireBranchFields([name], rules);
+
+  const groups = exclusions.groups.get(name) ?? [];
 
   const guards = groups.map(({ names, owners }) =>
     union([
@@ -1710,7 +1779,7 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
         child,
         name,
         dependency,
-        exclusions.get(name)
+        exclusions
       );
 
       parts.push({
