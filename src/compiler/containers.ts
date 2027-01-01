@@ -31,6 +31,7 @@ import {
   conditionalAnnotations,
   conditionRoots,
   conjuncts,
+  dependencyAnnotations,
   evaluatedKeys,
   hasChoice,
   hidden,
@@ -50,6 +51,7 @@ import { constraintTarget } from "./limits.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries, typeProjection } from "./names.ts";
 import { checkPatternBounds, integerDeclaration } from "./numbers.ts";
+import type { AnnotationGroup } from "./property-choices.ts";
 import type { WireContext } from "./scalars.ts";
 import { conditionTags } from "./tagged-alternatives.ts";
 import type {
@@ -1018,24 +1020,34 @@ export function inactiveIntegers(
   return intersect(ordinary);
 }
 
-export function annotationGuard(context: TranslationContext) {
+export function annotationGuard(
+  context: TranslationContext,
+  selection: ReturnType<typeof guardProjection>
+) {
   const excluded = conditionalAnnotations(context);
 
   if (!excluded || (!excluded.positive.length && !excluded.negative.length)) {
-    return null;
+    return selection;
   }
 
-  function guard(names: string[]): TypeExpr {
+  function guard(names: string[], selected: TypeExpr = "unknown"): TypeExpr {
+    if (!names.length) {
+      return selected;
+    }
+
     const object = absent(names);
 
-    return context.schema["type"] === "object"
-      ? object
-      : { ...requireBranchFields([], context.rules), object };
+    const restriction =
+      context.schema["type"] === "object"
+        ? object
+        : { ...requireBranchFields([], context.rules), object };
+
+    return intersect([selected, restriction]);
   }
 
   return {
-    positive: guard(excluded.positive),
-    negative: guard(excluded.negative),
+    positive: guard(excluded.positive, selection?.positive),
+    negative: guard(excluded.negative, selection?.negative),
   };
 }
 
@@ -1253,7 +1265,8 @@ function dependencyProjection(
   rules: Composition | undefined,
   branch: NodeRef,
   name: string,
-  dependency: TypeExpr
+  dependency: TypeExpr,
+  groups: AnnotationGroup<string>[] = []
 ): TypeExpr | undefined {
   const directional = rules?.keys?.directional;
 
@@ -1269,8 +1282,21 @@ function dependencyProjection(
 
   const present = requireBranchFields([name], rules);
 
+  const guards = groups.map(({ names, owners }) =>
+    union([
+      absent(names),
+      ...owners
+        .slice(1)
+        .map((other) => requireBranchFields([other], rules).object),
+    ])
+  );
+
   const object = union([
-    intersect([absent([name]), inactiveIntegers(rules, branch, "absent")]),
+    intersect([
+      absent([name]),
+      ...guards,
+      inactiveIntegers(rules, branch, "absent"),
+    ]),
     intersect([present.object, dependency]),
   ]);
 
@@ -1390,6 +1416,8 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
   const dependencies = schema["dependentSchemas"];
 
   if (isRecord(dependencies)) {
+    const exclusions = dependencyAnnotations(context);
+
     for (const [name] of sortedEntries(dependencies)) {
       const child = graph.child(node, "dependentSchemas", name);
 
@@ -1403,7 +1431,8 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
         context.rules,
         child,
         name,
-        dependency
+        dependency,
+        exclusions.get(name)
       );
 
       parts.push({
@@ -1753,17 +1782,29 @@ function objectConstraint(
 const sharedNumbers = (rules: Composition | undefined) =>
   rules?.children.get(matchingProperties)?.int64 === true;
 
-function projectExclusiveKey(
+function projectObjectKeys(
   object: ObjectTypeExpr,
-  { node, rules }: TranslationContext
+  context: TranslationContext
 ) {
+  const { graph, node, rules, schema } = context;
   const key = rules?.keys?.exclusive;
+  const projection = objectProjection(object);
+
+  if (
+    projection.patterns &&
+    graph.dialect.jsonSchema2020 &&
+    schema["unevaluatedProperties"] === false
+  ) {
+    const bounded = evaluatedObject(context, projection.fields);
+
+    if (bounded?.projection) {
+      return { ...object, projection: bounded.projection };
+    }
+  }
 
   if (key?.id !== node.id) {
     return object;
   }
-
-  const projection = objectProjection(object);
 
   const fields = projection.fields.map((field): Field => {
     if (field.name !== key.name) {
@@ -1786,7 +1827,7 @@ function projectDictionary(
   context: TranslationContext
 ): ObjectTypeExpr {
   const { graph, node, translate, rules } = context;
-  const object = projectExclusiveKey(base, context);
+  const object = projectObjectKeys(base, context);
   const projection = objectProjection(object);
   const extra = projection.index === "never" ? "never" : projection.additional;
 

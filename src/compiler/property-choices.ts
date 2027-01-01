@@ -587,6 +587,72 @@ function distinguishingKeys(arms: ObjectExpr[]) {
   );
 }
 
+export interface AnnotationGroup<T> {
+  names: string[];
+  owners: T[];
+}
+
+// Keys declared by the same set of branches need only one presence test.
+export function annotationGroups<T>(
+  declarations: { name: string; owner: T; index: number }[]
+) {
+  const keys = Map.groupBy(declarations, (field) => field.name);
+
+  const groups = Map.groupBy(keys, ([, fields]) =>
+    fields.map(({ index }) => index).join(",")
+  );
+
+  return groups.values().map<AnnotationGroup<T>>((group) => ({
+    names: group.map(([name]) => name),
+    owners: group[0]?.[1].map(({ owner }) => owner) ?? [],
+  }));
+}
+
+// Even when anyOf always succeeds, a key introduced by a branch needs
+// a successful declaration. Keep siblings together for that test.
+function coveredChoice(parent: ObjectExpr, arms: ObjectExpr[]): TypeExpr {
+  const names = new Set(
+    parent.fields.flatMap((field) =>
+      field.evaluated === false ? [field.name] : []
+    )
+  );
+
+  const groups = annotationGroups(
+    arms.flatMap((arm, index) =>
+      arm.fields.flatMap(({ name, evaluated }) =>
+        evaluated !== false && names.has(name)
+          ? [{ name, owner: arm, index }]
+          : []
+      )
+    )
+  );
+
+  const linked = groups.filter(({ owners }) =>
+    owners.some((arm) => arm.fields.length > 1)
+  );
+
+  let cost = parent.fields.length;
+  const guards: TypeExpr[] = [];
+
+  for (const { names: keys, owners } of linked) {
+    cost *= owners.length + 1;
+
+    if (cost > typeProductLimit) {
+      break;
+    }
+
+    const active = owners.map<ObjectExpr>((arm) => ({
+      kind: "object",
+      fields: arm.fields,
+      sharedFields: true,
+    }));
+
+    guards.push(union([forbiddenKeys(keys), ...active]));
+  }
+
+  return intersect([parent, ...guards]);
+}
+
 function closedChoice(
   arms: ObjectExpr[],
   exclusive: boolean,
@@ -609,7 +675,7 @@ function closedChoice(
       (arm) => arm.index === undefined && !arm.fields.some(needsTest)
     );
 
-    return covered ? { type: parent } : undefined;
+    return covered ? { type: coveredChoice(parent, arms) } : undefined;
   }
 
   if (parent.index === "never") {
@@ -680,9 +746,7 @@ function closedChoice(
 function choiceFields(arms: ObjectExpr[], parent?: ObjectExpr) {
   if (
     parent?.additional !== "never" ||
-    !parent.fields.some(
-      ({ evaluated, required }) => !required && evaluated === false
-    )
+    !parent.fields.some(({ evaluated }) => evaluated === false)
   ) {
     return parent;
   }
@@ -697,7 +761,7 @@ function choiceFields(arms: ObjectExpr[], parent?: ObjectExpr) {
   const fields = parent.fields.map((field) => {
     const values = declared.get(field.name);
 
-    if (field.evaluated !== false || field.required || !values) {
+    if (field.evaluated !== false || !values) {
       return field;
     }
 

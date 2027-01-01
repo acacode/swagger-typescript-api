@@ -41,6 +41,8 @@ import {
   unsafeInteger,
 } from "./numbers.ts";
 import type { PatternScope } from "./numbers.ts";
+import type { AnnotationGroup } from "./property-choices.ts";
+import { annotationGroups } from "./property-choices.ts";
 import { typeProductLimit } from "./type-products.ts";
 import type { AnnotationKeys, TypeExpr } from "./types.ts";
 
@@ -278,6 +280,7 @@ interface ObjectKeys {
     parent: Composition | undefined;
     selected: string | undefined;
     project: boolean;
+    annotationBudget: number;
     active: Set<string>;
   } | null;
 }
@@ -1126,7 +1129,13 @@ function presenceOnly(schema: Raw) {
 }
 
 function directChoice(parent: Raw) {
-  const keys = ["type", "properties", "required", "unevaluatedProperties"];
+  const keys = [
+    "type",
+    "properties",
+    "patternProperties",
+    "required",
+    "unevaluatedProperties",
+  ];
 
   return (
     (parent["type"] === "object" || parent["type"] === undefined) &&
@@ -1184,6 +1193,14 @@ export function annotationKeys(graph: Graph, scope: NodeRef | NodeRef[]) {
     : null;
 }
 
+function finiteAnnotations(keys: AnnotationKeys | null) {
+  if (!keys || keys.patterns.some((key) => key.prefix || key.suffix)) {
+    return null;
+  }
+
+  return new Set([...keys.possible, ...keys.patterns.map((key) => key.name)]);
+}
+
 // A successful if contributes its own annotations alongside then. Only
 // names absent from every sibling and the selected outcome are forbidden.
 export function conditionalAnnotations({
@@ -1201,20 +1218,93 @@ export function conditionalAnnotations({
   const { if: test, then: consequent, else: alternative, ...value } = schema;
   const common = { ...node, value };
   const child = (key: string) => graph.child(node, key);
-  const yes = annotationKeys(graph, [common, child("if"), child("then")]);
-  const no = annotationKeys(graph, [common, child("else")]);
 
-  if (!yes || !no || yes.patterns.length || no.patterns.length) {
+  const positive = finiteAnnotations(
+    annotationKeys(graph, [common, child("if"), child("then")])
+  );
+
+  const negative = finiteAnnotations(
+    annotationKeys(graph, [common, child("else")])
+  );
+
+  if (!positive || !negative) {
     return null;
   }
-
-  const positive = new Set(yes.possible);
-  const negative = new Set(no.possible);
 
   return {
     positive: [...negative.difference(positive)],
     negative: [...positive.difference(negative)],
   };
+}
+
+// Test each group on the absent arm of its first trigger. Any other
+// active trigger in the group can still evaluate those properties.
+export function dependencyAnnotations({
+  graph,
+  node,
+  schema,
+  rules,
+}: TranslationContext) {
+  const { dependentSchemas, ...value } = schema;
+  const empty = new Map<string, AnnotationGroup<string>[]>();
+
+  if (
+    rules?.keys?.directional?.project !== true ||
+    !graph.dialect.jsonSchema2020 ||
+    schema["unevaluatedProperties"] !== false ||
+    !isRecord(dependentSchemas)
+  ) {
+    return empty;
+  }
+
+  const shared = finiteAnnotations(annotationKeys(graph, { ...node, value }));
+
+  if (!shared) {
+    return empty;
+  }
+
+  const declarations = [];
+
+  for (const [index, trigger] of Object.keys(dependentSchemas)
+    .toSorted()
+    .entries()) {
+    const child = graph.child(node, "dependentSchemas", trigger);
+    const names = finiteAnnotations(annotationKeys(graph, [child]));
+
+    if (!names) {
+      return empty;
+    }
+
+    if (names.has(trigger)) {
+      shared.add(trigger);
+    }
+
+    for (const name of names) {
+      declarations.push({ name, owner: trigger, index });
+    }
+  }
+
+  const groups = annotationGroups(
+    declarations.filter(({ name }) => !shared.has(name))
+  );
+
+  let remaining = rules.keys.directional.annotationBudget;
+
+  for (const { others } of rules.inactiveIntegers?.values() ?? []) {
+    remaining /= 1 + others.length;
+  }
+
+  const bounded = groups.filter(({ owners }) => {
+    if (owners.length > remaining) {
+      return false;
+    }
+
+    remaining /= owners.length;
+
+    return true;
+  });
+
+  return Map.groupBy(bounded, (group) => group.owners[0]);
 }
 
 export function evaluatedKeys(graph: Graph, root: NodeRef): EvaluatedKeys {
@@ -1232,9 +1322,11 @@ export function evaluatedKeys(graph: Graph, root: NodeRef): EvaluatedKeys {
   const { schema: parent } = scope;
 
   if (choice === "conditional" || (!properties.length && !matches.length)) {
+    const names = finiteAnnotations(keys);
+
     return {
-      possible: properties,
-      patterns: matches,
+      possible: names ? [...names].toSorted() : properties,
+      patterns: names ? [] : matches,
       direct: directChoice(parent),
     };
   }
@@ -2498,6 +2590,7 @@ function branchRequirements(
           parent: inherited?.parent,
           selected: inherited?.selected,
           project,
+          annotationBudget: scope.integerBudget,
         };
 
   return {

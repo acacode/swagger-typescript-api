@@ -1359,8 +1359,24 @@ function projectPresence(
     );
   }
 
+  function branch(member: TypeExpr) {
+    // A bare anyOf arm matches every value but evaluates no properties.
+    if (member === "unknown" && !exclusive && object?.additional === "never") {
+      const empty: ObjectExpr = { kind: "object", fields: [] };
+
+      const nonObjects =
+        parent !== undefined && !isString(parent) && parent.kind === "untyped"
+          ? parent
+          : undefined;
+
+      return { object: empty, untyped: nonObjects };
+    }
+
+    return presenceBranch(member, lookup, allowOptional(member), plain);
+  }
+
   for (const member of choice.members) {
-    const arm = presenceBranch(member, lookup, allowOptional(member), plain);
+    const arm = branch(member);
 
     if (!arm) {
       return disjointPresence(choice, member, plain, lookup);

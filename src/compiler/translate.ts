@@ -968,8 +968,9 @@ function conditionalProjection(
   const untypedElse = typeProjection(alternative) === "unknown";
 
   const guard =
-    selection ??
-    (!untypedThen && !untypedElse ? annotationGuard(context) : null);
+    !untypedThen && !untypedElse
+      ? annotationGuard(context, selection)
+      : selection;
 
   // Field presence partitions objects only when the outcomes distinguish
   // their shapes. Non-objects satisfy an untyped required guard.
