@@ -2238,7 +2238,11 @@ type CheckedRequestFields<
         CheckIntegers<
           FieldAt<Original, "body">,
           Rule,
-          Supplied | NoInfer<Input[K]>
+          // Nested patterns already infer each entry. Intersecting the model
+          // again here distributes every recursive choice over itself.
+          Mode extends PatternRule & { nested: "json" }
+            ? unknown
+            : Supplied | NoInfer<Input[K]>
         >
     : Input[K];
 };
