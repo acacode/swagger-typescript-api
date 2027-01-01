@@ -1402,14 +1402,18 @@ export function* inputProperties(expr: TypeExpr, lookup: Lookup) {
     );
 
     for (const { name, type } of parent?.fields ?? []) {
-      const value = project(type);
+      for (const member of intersectionMembers([type], lookup)) {
+        const value = typeProjection(member);
 
-      const field =
-        !isString(value) && "members" in value && value.kind !== "intersection"
-          ? { ...value, members: value.members.map(project) }
-          : value;
+        const field =
+          !isString(value) &&
+          "members" in value &&
+          value.kind !== "intersection"
+            ? { ...value, members: value.members.map(project) }
+            : value;
 
-      yield { name, type: field };
+        yield { name, type: field };
+      }
     }
   }
 }
@@ -1821,11 +1825,29 @@ function checkedDictionary(entry: ObjectExpr | undefined, lookup: Lookup) {
   return { ...entry, fields };
 }
 
-// Only a single pattern index can check the whole intersection. Keep
-// required unknown fields on the model so JSON presence checks still run.
-function evaluatedPattern(
+function dictionaryIndex(part: ObjectExpr, evaluated: boolean) {
+  const { additional, index, patterns } = part;
+
+  if (additional === undefined) {
+    return (
+      (evaluated || !patterns) && (index === undefined || index === "unknown")
+    );
+  }
+
+  return (
+    !evaluated &&
+    (additional === "unknown" ||
+      additional === "integer" ||
+      plainValues.has(additional))
+  );
+}
+
+// One dictionary can check the submitted keys for the whole intersection.
+// Its additionalProperties still applies to fields declared only by siblings.
+function objectDictionary(
   members: TypeExpr[],
-  lookup: Lookup
+  lookup: Lookup,
+  evaluated: boolean
 ): InputDictionary | undefined {
   let entry: ObjectExpr | undefined;
 
@@ -1833,43 +1855,41 @@ function evaluatedPattern(
     if (
       !isContainer(part) ||
       part.kind !== "object" ||
-      part.conditionalNames !== undefined
+      part.conditionalNames !== undefined ||
+      !dictionaryIndex(part, evaluated)
     ) {
       return undefined;
     }
 
     if (
-      part.additional !== undefined ||
-      (part.index !== undefined && part.index !== "unknown")
+      part.fields.some(({ name, type, required }) => {
+        if (required && name in Object.prototype) {
+          return true;
+        }
+
+        return isString(type) ? type === "int64" : type.kind !== "object";
+      })
     ) {
       return undefined;
+    }
+
+    if (!part.patterns && part.additional === undefined) {
+      continue;
     }
 
     if (
-      part.fields.some(
-        ({ name, type, required }) =>
-          !isString(type) ||
-          type === "int64" ||
-          (required && name in Object.prototype)
-      )
+      entry ||
+      part.sharedNumbers ||
+      part.patterns?.some(({ type }) => !isString(type) || type === "int64") ===
+        true
     ) {
       return undefined;
     }
 
-    if (part.patterns) {
-      if (
-        entry ||
-        part.sharedNumbers ||
-        part.patterns.some(({ type }) => !isString(type) || type === "int64")
-      ) {
-        return undefined;
-      }
-
-      entry = part;
-    }
+    entry = part;
   }
 
-  return entry && { ...entry, finite: true };
+  return entry && evaluated ? { ...entry, finite: true } : entry;
 }
 
 export function inputDictionary(
@@ -1891,10 +1911,7 @@ export function inputDictionary(
         patternCatchall(root.members) ??
         checkedDictionary(patternDictionary(root.members, lookup), lookup);
 
-      return (
-        entry ??
-        (evaluated ? evaluatedPattern(root.members, lookup) : undefined)
-      );
+      return entry ?? objectDictionary(root.members, lookup, evaluated);
     }
 
     const entry = root.members

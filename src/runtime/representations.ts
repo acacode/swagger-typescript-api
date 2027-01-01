@@ -774,12 +774,14 @@ type OmittedJsonField = undefined | symbol | Callable;
 
 // An optional method can omit the field. Keep the original value for the
 // case where the property is absent or does not contain a function.
-type JsonField<T> = T extends { toJSON(key: string): infer Value }
+type JsonField<T, Optional = OmittedJsonField> = T extends {
+  toJSON(key: string): infer Value;
+}
   ? Value
   : T extends { toJSON?: infer Method }
     ? | T
       | (Method extends (...args: never[]) => infer Value
-          ? Extract<Value, OmittedJsonField>
+          ? Extract<Value, Optional>
           : never)
     : T;
 
@@ -1473,21 +1475,21 @@ type DictionaryChild<T, Value> = [
   : never;
 
 type DictionaryChildren<T, S> = {
-  [K in keyof T]: DictionaryChild<T[K], JsonField<JsonChild<S, K>>>;
+  [K in keyof T]: DictionaryChild<T[K], JsonField<JsonChild<S, K>, unknown>>;
 };
 
 type DictionaryMember<
   T,
   S,
   Rule,
-  Names = Rule extends NestedDictionary
+  Names = Rule extends { nested: "json" }
     ? keyof JsonFields<DeclaredMembers<S>>
     : never,
 > = T extends object
   ? string extends keyof T
     ? [RequiredJsonMethods<T>] extends [Names]
       ? CheckedJsonFields<T, S, Rule> &
-          (Rule extends NestedDictionary ? DictionaryChildren<T, S> : unknown)
+          (Rule extends { nested: "json" } ? DictionaryChildren<T, S> : unknown)
       : never
     : never
   : never;
@@ -1769,13 +1771,27 @@ type FractionalFields<S, Names extends string> = S extends NonObject
     ? { [K in Names]: FractionalNumber<Values[K]> }[Names]
     : never;
 
+type DictionaryValues<S, Rule> = Rule extends { nested: "json" }
+  ? S | JsonField<S, unknown>
+  : S;
+
 type CheckIntegers<S, M, Supplied = unknown> = M extends IntegerFields
-  ? [FractionalFields<S, M["integerFields"][number]>] extends [never]
+  ? [
+      FractionalFields<
+        DictionaryValues<S, M["mode"]>,
+        M["integerFields"][number]
+      >,
+    ] extends [never]
     ? Supplied
     : never
   : unknown;
 
-type DictionaryBody<T, S, Rule> = Rule extends PropertyChoice
+type DictionaryBody<
+  T,
+  Input,
+  Rule,
+  S = DictionaryValues<Input, Rule>,
+> = Rule extends PropertyChoice
   ? [InvalidChoices<S, Rule>] extends [never]
     ? DictionaryArgument<T, S, Rule>
     : never
@@ -1783,11 +1799,7 @@ type DictionaryBody<T, S, Rule> = Rule extends PropertyChoice
     ? [InvalidDictionaryValues<S, Rule>] extends [never]
       ? DictionaryArgument<T, S, Rule>
       : never
-    : DictionaryArgument<
-        T,
-        Rule extends NestedDictionary ? S | JsonField<S> : S,
-        Rule
-      >;
+    : DictionaryArgument<T, S, Rule>;
 
 type SubmittedDictionary<Original, Supplied, S = FieldAt<Original, "body">> = [
   S,
