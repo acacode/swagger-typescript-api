@@ -60,6 +60,7 @@ import {
   inactiveIntegers,
   remainingProperties,
   requireBranchFields,
+  objectOnlyChoice,
   objectType,
   untypedNumber,
 } from "./containers.ts";
@@ -1093,17 +1094,6 @@ function excludesAll({ schema, graph, node }: TranslationContext) {
   return (
     schema["not"] !== undefined &&
     constantMatch(graph, graph.child(node, "not")) === true
-  );
-}
-
-function objectOnlyChoice(type: TypeExpr) {
-  if (isString(type) || type.kind !== "oneOf" || !type.domains) {
-    return false;
-  }
-
-  return type.domains.every(
-    (domain) =>
-      domain === "never" || (!isString(domain) && domain.kind === "object")
   );
 }
 

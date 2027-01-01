@@ -1629,6 +1629,28 @@ function annotationRule(
   } satisfies DictionaryRule;
 }
 
+function remainingConstraint(root: TypeExpr) {
+  if (isString(root) || root.kind !== "checked") {
+    return null;
+  }
+
+  const { constraint, type } = root;
+
+  if (
+    constraint.kind === "unevaluatedItems" &&
+    !isString(type) &&
+    type.kind === "checked"
+  ) {
+    const nested = type.constraint;
+
+    if (nested.kind === "unevaluatedProperties" && nested.schema !== "never") {
+      return nested;
+    }
+  }
+
+  return constraint;
+}
+
 function remainingRule(
   expr: TypeExpr,
   schemas: EmittedSchemas,
@@ -1644,13 +1666,9 @@ function remainingRule(
     schemas.inputType(id, "constraints")
   );
 
-  if (isString(root) || root.kind !== "checked") {
-    return undefined;
-  }
+  const constraint = remainingConstraint(root);
 
-  const { constraint } = root;
-
-  if (constraint.kind !== "unevaluatedProperties" || !constraint.keys) {
+  if (constraint?.kind !== "unevaluatedProperties" || !constraint.keys) {
     return undefined;
   }
 

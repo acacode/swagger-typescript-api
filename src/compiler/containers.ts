@@ -918,13 +918,28 @@ function remainingDictionary(
     return mixed;
   }
 
-  return union([
+  const dictionary = union([
     absentDictionary(name, additional),
     {
       ...mixed,
-      fields: [...fields, { name, type: index, required: true }],
+      fields: [{ name, type: index, required: true }],
     },
   ]);
+
+  return fields.length
+    ? intersect([dictionary, { kind: "object", fields }])
+    : dictionary;
+}
+
+export function objectOnlyChoice(type: TypeExpr) {
+  if (isString(type) || type.kind !== "oneOf" || !type.domains) {
+    return false;
+  }
+
+  return type.domains.every(
+    (domain) =>
+      domain === "never" || (!isString(domain) && domain.kind === "object")
+  );
 }
 
 // A presence test does not evaluate the property's value. Keep the existing
@@ -946,10 +961,70 @@ function projectRemaining(
     return object === value.object ? type : { ...value, object };
   }
 
-  if (value.kind === "intersection" || value.kind === "union") {
-    const members = value.members.map((part) =>
-      projectRemaining(part, extra, bounds)
+  // Apply the dictionary split once, outside the sibling alternatives.
+  function remainingMembers(
+    expression: Extract<TypeExpr, { members: TypeExpr[] }>
+  ) {
+    if (expression.kind === "anyOf" && (!bounds || !isString(extra))) {
+      return expression.members;
+    }
+
+    const local =
+      expression.kind === "intersection" &&
+      bounds?.split !== undefined &&
+      expression.members.some(
+        (part) => !isString(part) && part.kind === "untyped"
+      );
+
+    const objects = local && expression.members.some(objectOnlyChoice);
+
+    return expression.members.map((part) => {
+      if (local && !isString(part)) {
+        if (part.kind === "untyped") {
+          return projectRemaining(objects ? part.object : part, extra, bounds);
+        }
+
+        if (part.kind !== "oneOf") {
+          return part;
+        }
+      }
+
+      const projection = projectRemaining(part, extra, bounds);
+
+      if (projection === part || isString(part) || part.kind !== "checked") {
+        return projection;
+      }
+
+      return { ...part, projection };
+    });
+  }
+
+  function bounded(field: Field) {
+    if (field.trigger && bounds && isString(extra)) {
+      return { name: field.name, required: field.required, type: extra };
+    }
+
+    return field.type === "unknown"
+      ? { ...field, type: bounds?.known.get(field.name) ?? extra }
+      : field;
+  }
+
+  if (value.kind === "oneOf") {
+    if (!value.domains || !bounds) {
+      return type;
+    }
+
+    const domains = value.domains.map((domain) =>
+      !isString(domain) && domain.kind === "object"
+        ? { ...domain, fields: domain.fields.map(bounded) }
+        : domain
     );
+
+    return { ...value, domains };
+  }
+
+  if ("members" in value) {
+    const members = remainingMembers(value);
 
     return members.some((part, i) => part !== value.members[i])
       ? { ...value, members }
@@ -961,9 +1036,7 @@ function projectRemaining(
   }
 
   const fields = value.fields.map((field) =>
-    field.evaluated === false && field.type === "unknown"
-      ? { ...field, type: bounds?.known.get(field.name) ?? extra }
-      : field
+    field.evaluated === false ? bounded(field) : field
   );
 
   if (value.index === "unknown") {
@@ -1006,13 +1079,37 @@ function annotationValue(raw: JsonValue | undefined): TypeExpr | undefined {
     : literal(value);
 }
 
-function scalarFields(
-  graph: Graph,
+function annotationField(
+  { graph, node, translate }: WireContext,
+  owner: NodeRef,
+  name: string,
+  raw: JsonValue,
+  closed: boolean
+) {
+  if (
+    closed ||
+    !isRecord(raw) ||
+    !isString(raw["$ref"]) ||
+    Object.keys(raw).length !== 1
+  ) {
+    return annotationValue(raw);
+  }
+
+  const child = graph.child(owner, "properties", name);
+
+  return constraintTarget(graph, child).id === node.id
+    ? translate(child, modelName(name))
+    : undefined;
+}
+
+function annotationFields(
+  context: WireContext,
   roots: NodeRef[],
   closed: boolean
 ): { fields: Field[]; required: Set<string> } | undefined {
   const fields: Field[] = [];
   const required = new Set<string>();
+  const { graph } = context;
   const allowed = ["properties", "required", "$ref", "allOf"];
 
   if (!closed) {
@@ -1024,14 +1121,23 @@ function scalarFields(
       "maximum",
       "exclusiveMinimum",
       "exclusiveMaximum",
-      "multipleOf"
+      "multipleOf",
+      "contains",
+      "minContains",
+      "maxContains",
+      "not",
+      "if",
+      "then",
+      "else"
     );
   }
+
+  const mode = closed ? "allOf" : "annotations";
 
   for (const { schema, node } of schemaLayers(
     graph,
     roots,
-    "allOf",
+    mode,
     constraintTarget
   )) {
     if (Object.keys(schema).some((key) => !allowed.includes(key))) {
@@ -1040,14 +1146,11 @@ function scalarFields(
 
     const ref = schema["$ref"];
 
-    if (
+    const impossible =
       isString(ref) &&
-      constraintTarget(graph, graph.resolve(node, ref)).value === false
-    ) {
-      return undefined;
-    }
+      constraintTarget(graph, graph.resolve(node, ref)).value === false;
 
-    if (list(schema["allOf"]).includes(false)) {
+    if (impossible || list(schema["allOf"]).includes(false)) {
       return undefined;
     }
 
@@ -1062,7 +1165,7 @@ function scalarFields(
     }
 
     for (const [name, raw] of Object.entries(properties)) {
-      const type = annotationValue(raw);
+      const type = annotationField(context, node, name, raw, closed);
 
       if (type === undefined) {
         return undefined;
@@ -1143,9 +1246,10 @@ function allowsFraction(value: TypeExpr) {
   }
 
   return (
-    value.kind === "literal" &&
-    isNumber(value.value) &&
-    !Number.isInteger(value.value)
+    value.kind === "ref" ||
+    (value.kind === "literal" &&
+      isNumber(value.value) &&
+      !Number.isInteger(value.value))
   );
 }
 
@@ -1289,10 +1393,23 @@ function presenceAlternative(
 }
 
 function remainingArms(
-  { schema, node, graph }: WireContext,
+  { schema, node, graph, rules }: WireContext,
   closed: boolean
 ): NodeRef[] | undefined {
-  const keyword = ["anyOf", "allOf", "$ref"].find(
+  if (rules) {
+    const local = rules.roots.length === 1 && rules.roots[0]?.id === node.id;
+
+    if (
+      closed ||
+      schema["type"] !== undefined ||
+      !local ||
+      rules.children.size
+    ) {
+      return undefined;
+    }
+  }
+
+  const keyword = ["anyOf", "oneOf", "allOf", "$ref"].find(
     (key) => schema[key] !== undefined
   );
 
@@ -1338,9 +1455,9 @@ function remainingChoice(
   type: TypeExpr,
   extra: TypeExpr
 ): RemainingProjection | undefined {
-  const { native, graph, rules, schema } = context;
+  const { native, schema } = context;
 
-  if (!native || rules) {
+  if (!native) {
     return undefined;
   }
 
@@ -1368,7 +1485,7 @@ function remainingChoice(
 
   const roots = alternatives.filter((arm) => arm !== dictionary);
 
-  const declarations = scalarFields(graph, roots, closed);
+  const declarations = annotationFields(context, roots, closed);
 
   if (!declarations || declarations.fields.length === 0) {
     return undefined;
@@ -1383,11 +1500,14 @@ function remainingChoice(
     const known = remainingFields(fields, required, additional, index);
 
     const split =
-      !required.size &&
-      (schema["anyOf"] === undefined ||
-        roots.some(
-          ({ value }) => isRecord(value) && !Object.keys(value).length
-        ));
+      fields.some(
+        (field) => !isString(field.type) && field.type.kind === "ref"
+      ) ||
+      (!required.size &&
+        (schema["anyOf"] === undefined ||
+          roots.some(
+            ({ value }) => isRecord(value) && !Object.keys(value).length
+          )));
 
     const projection =
       presenceAlternative(schema, fields, required, additional, index) ??
