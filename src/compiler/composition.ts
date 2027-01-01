@@ -4491,22 +4491,50 @@ function patternNumber(
   }
 
   if (forced) {
-    return int64Type(active) && matches(test) ? "int64" : "converted";
+    return int64Type(active) && matches(test) && nested?.exact !== true
+      ? "int64"
+      : "converted";
   }
 
   if (int64Type(active)) {
     return "conditional";
   }
 
-  function independentGuard() {
-    const [arms, more] = branchGroups(graph, condition);
+  function independentArms(scope: Layer[]) {
+    const [arms, more] = branchGroups(graph, scope);
 
-    if (
-      !Array.isArray(arms) ||
-      more ||
-      consequent.some(({ schema }) => hasChoice(schema))
-    ) {
+    if (!Array.isArray(arms) || more) {
       return false;
+    }
+
+    const targets = new Set(arms.map((arm) => constraintTarget(graph, arm)));
+
+    return targets
+      .values()
+      .every((arm) => !int64Type(alternatives(arm, inRange)));
+  }
+
+  function independentGuard() {
+    // A format confined to a conditional branch of the predicate is not
+    // shared by the consequent's alternatives. An unconditional one is.
+    if (consequent.some(({ schema }) => hasChoice(schema))) {
+      if (
+        !nested ||
+        nested.siblings.length ||
+        conditionChoices.length ||
+        inRange(nested.test) !== null
+      ) {
+        return false;
+      }
+
+      const shared = integerDeclaration(active);
+
+      return (
+        !shared.integer &&
+        !shared.format &&
+        !integerDeclaration(alternatives(test, inRange)).integer &&
+        independentArms(consequent)
+      );
     }
 
     const literal =
@@ -4521,11 +4549,7 @@ function patternNumber(
       return false;
     }
 
-    const targets = new Set(arms.map((arm) => constraintTarget(graph, arm)));
-
-    return targets
-      .values()
-      .every((arm) => !int64Type(alternatives(arm, inRange)));
+    return independentArms(condition);
   }
 
   // An integer declared by the predicate can inherit its nested format.
