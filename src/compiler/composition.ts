@@ -4525,13 +4525,15 @@ function patternNumber(
     if (nested?.exact === true) {
       const fallback = nested.negative;
 
-      if (
-        fallback &&
-        (integer(fallback) === false ||
+      if (fallback) {
+        const rejects =
+          integer(fallback) === false ||
           int64Type([...predicate, ...conjuncts(graph, fallback)]) ||
-          outsideRange(layers, fallback))
-      ) {
-        return false;
+          outsideRange(layers, fallback);
+
+        if (rejects && (fallback.value !== false || outsideRange(layers))) {
+          return false;
+        }
       }
 
       return (
