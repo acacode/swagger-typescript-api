@@ -2663,32 +2663,60 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       },
     });
 
-    const issues = await consumerDiagnostics(
-      await generateForMode(source, mode),
+    const body = mode === "zod" ? "/*TS2322*/body/*end*/" : "body";
+
+    const sent = await exercise(
+      source,
       `
-      declare const items: api.Client["items"], value: unknown, count: number;
       const fraction = { value: 1, count: 1.5 } as const;
-      const whole = { value: 1.5, count: 1 };
+      const whole = { value: 1.5, count: 1 } as const;
       const fixed = { ...fraction, toJSON() { return whole; } };
       const changed = { ...whole, toJSON() { return fraction; } };
       const replaced = { child: fraction, toJSON() { return { child: whole }; } };
-      items.save({ body: { child: { value, count } } });
-      items.save({ body: { child: fixed } });
-      items.save({ body: replaced });
-      items.named({ body: {} });
-      items.named({ body: { child: { value: null } } });
-      items.choice({ body: { child: fraction } });
+      function check(value: unknown, count: number) {
+        items.save({ body: { child: { value, count } } });
+        items.named({ body: {} });
+        items.named({ body: { child: { value: null } } });
+        items.choice({ body: { child: fraction } });
+        items.save({ /*TS2322*/body/*end*/: { child: { value: 1, count: 1.5 } } });
+        items.save({ /*TS2322*/body/*end*/: { child: changed } });
+        items.named({ /*TS2322*/body/*end*/: { child: fraction } });
+      }
       function forward<T extends api.SaveInput>(input: T) { items.save(input); }
       function send<T extends number>(count: T) {
         items.named({ body: { child: { value: 1.5, count } } });
       }
-      items.save({ /*TS2322*/body/*end*/: { child: { value: 1, count: 1.5 } } });
-      items.save({ /*TS2322*/body/*end*/: { child: changed } });
-      items.named({ /*TS2322*/body/*end*/: { child: fraction } });
-    `
+      async function projected(call: Promise<unknown>) {
+        if (${mode === "default"}) return await call;
+        try {
+          await call;
+        } catch (error) {
+          if (error instanceof TypeError) return;
+          throw error;
+        }
+        throw new Error("Expected validation to reject the supplied count");
+      }
+      const valid = { ...whole, toJSON() { return { value: 1.5, count: 2 } as const; } };
+      const root = { child: whole, toJSON() { return { child: valid }; } };
+      await items.save({ body: { child: whole } });
+      await items.save({ body: { child: valid } });
+      await items.save({ body: root });
+      await projected(items.save({ ${body}: { child: fixed } }));
+      await projected(items.save({ ${body}: replaced }));
+    `,
+      mode
     );
 
-    expect(issues).toStrictEqual([]);
+    const whole = '{"child":{"value":1.5,"count":1}}';
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      whole,
+      '{"child":{"value":1.5,"count":2}}',
+      '{"child":{"value":1.5,"count":2}}',
+      ...(mode === "default" ? [whole, whole] : []),
+    ]);
   });
 
   it("accepts extra literal keys on implicitly open nested JSON objects", async () => {
