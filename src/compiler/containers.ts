@@ -897,21 +897,26 @@ export function remainingProperties(
 
   const child = graph.child(node, "unevaluatedProperties");
   const id = branches?.get(child.id);
-  const extra = context.translate(child, "Remaining");
 
   const keys =
-    context.wire === "json" &&
-    isRecord(child.value) &&
-    typeProjection(extra) !== "unknown"
+    context.wire === "json" && isRecord(child.value)
       ? annotationKeys(graph, node)
       : null;
+
+  const uniform = keys?.possible.length === 0 && !keys.patterns.length;
+
+  // A required field and the index can repeat the same child at every level.
+  const extra = context.translate(
+    child,
+    "Remaining",
+    uniform ? "dictionary" : undefined
+  );
 
   return {
     kind: "checked",
     type,
-    ...(keys &&
-      !keys.possible.length &&
-      !keys.patterns.length && {
+    ...(uniform &&
+      typeProjection(extra) !== "unknown" && {
         projection: projectRemaining(type, extra),
       }),
     constraint: {
