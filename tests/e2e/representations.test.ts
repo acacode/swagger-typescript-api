@@ -2625,6 +2625,59 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("accepts extra literal keys on implicitly open nested JSON objects", async () => {
+    const schema = {
+      type: "object",
+      properties: { label: text, child: requiredField("value") },
+    };
+
+    const required = { ...schema, required: ["child"] };
+    const closed = { ...required, additionalProperties: false };
+
+    const closedChild = {
+      type: "object",
+      properties: { child: requiredObject({ value: true }) },
+    };
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema } }),
+        "/put": send("put", { [json]: { schema: required } }),
+        "/closed": send("closed", { [json]: { schema: closed } }),
+        "/strict": send("strict", { [json]: { schema: closedChild } }),
+        "/choice": send("choice", {
+          [json]: { schema: { anyOf: [closed, requiredField("other", text)] } },
+        }),
+      }),
+      `
+      function relay<T extends api.SaveInput>(input: T) { return items.save(input); }
+      function put<T extends { child: { value: number } }>(body: T) { return items.put({ body }); }
+      declare const extraChild: { value: 1; hidden: string };
+      declare const projected: { value: 1; toJSON(): {} };
+      if (false) {
+        items.put({ body: { extra: 1, child: { /*TS2322*/value/*end*/: undefined } } });
+        items.put({ body: { child: projected, /*TS2353*/extra/*end*/: 1 } });
+        items.save({ body: { label: "tea", /*TS2353*/toJSON/*end*/() { return null; } } });
+        items.closed({ body: { child: { value: null }, /*TS2322*/extra/*end*/: 1 } });
+        items.strict({ body: { child: extraChild, /*TS2353*/extra/*end*/: 1 } });
+        items.choice({ body: { child: { value: null }, /*TS2353*/extra/*end*/: 1 } });
+      }
+      await items.save({ body: { label: "tea", extra: 1 } });
+      await items.put({ body: { child: { value: null }, constructor: 3 } });
+      await relay({ body: { child: { value: 2 }, length: 5 } });
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      '{"label":"tea","extra":1}',
+      '{"child":{"value":null},"constructor":3}',
+      '{"child":{"value":2},"length":5}',
+    ]);
+  });
+
   it("forwards generic JSON requests with union bodies", async () => {
     const inner = {
       type: "object",
