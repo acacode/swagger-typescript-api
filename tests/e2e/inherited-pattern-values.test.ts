@@ -9,6 +9,11 @@ const entry = ref("Entry");
 const row = ref("Row");
 const element = ref("Element");
 
+const withField = {
+  allOf: [{ properties: { x: { type: "string" } } }],
+  unevaluatedProperties: { type: "integer" },
+};
+
 const schemas = {
   Row: {
     allOf: [entry, { allOf: [entry, {}] }],
@@ -17,6 +22,31 @@ const schemas = {
   Entry: {
     properties: { n: row },
     patternProperties: { "^n": entry, e$: row },
+  },
+  WithField: withField,
+  ObjectWithField: { type: "object", ...withField },
+  Conditional: {
+    type: "object",
+    ...withField,
+    if: { required: ["flag"] },
+    else: { required: ["constructor"] },
+  },
+  WithAlias: {
+    allOf: [ref("Counts")],
+    unevaluatedProperties: { type: "integer", format: "int64" },
+  },
+  WithPattern: {
+    allOf: [{ patternProperties: { "^(?:to|val)": { type: "string" } } }],
+    unevaluatedProperties: { type: "integer" },
+  },
+  WithAdditional: {
+    allOf: [
+      {
+        patternProperties: { "^to": { type: "string" } },
+        additionalProperties: { type: "boolean" },
+      },
+    ],
+    unevaluatedProperties: { type: "integer" },
   },
   Bundle: {
     allOf: [element, { allOf: [element, {}] }],
@@ -100,6 +130,21 @@ describe("Property patterns matching inherited methods", () => {
           const owned: api.Row = { propertyIsEnumerable: false };
           const deep: api.Row = { n: { propertyIsEnumerable: 1 } };
           const empty: api.Row = {};
+          const field: api.WithField = { constructor: 1 };
+          const own: api.ObjectWithField = { constructor: 1 };
+          interface Named { x: string }
+          declare const named: Named;
+          const inherited: api.ObjectWithField = named;
+          const badField: api.ObjectWithField = { /*TS2322*/x/*end*/: 1 };
+          const present: api.Conditional = { constructor: 1 };
+          const /*TS2322*/absentKey/*end*/: api.Conditional = {};
+          const badKey: api.Conditional = { /*TS2322*/constructor/*end*/: "x" };
+          const alias: api.WithAlias = { toString: 1, valueOf: 1n };
+          const /*TS2322*/small/*end*/: api.WithAlias = { valueOf: 1 };
+          const pattern: api.WithPattern = { toString: "ok", constructor: 1 };
+          const /*TS2322*/badPattern/*end*/: api.WithPattern = { toString: 1 };
+          const additional: api.WithAdditional = { toString: "ok", constructor: true };
+          const /*TS2322*/badExtra/*end*/: api.WithAdditional = { constructor: 1 };
           const inline: api.Inline = { toString: 1n };
           const joint: api.Joint = { toString: 1n };
           const member: api.Allowed = { toString: 2n };
