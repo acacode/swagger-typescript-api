@@ -27,6 +27,50 @@ function choice(name: string, reverse: boolean, guard?: Raw) {
 }
 
 describe("Recursive pattern values", () => {
+  it("checks nested request choices against their matching patterns", async () => {
+    const source = schemaDocument("3.1.2", {
+      Root: {
+        anyOf: [ref("Left"), ref("Right")],
+        unevaluatedProperties: { type: "integer" },
+        unevaluatedItems: false,
+      },
+      Left: { ...ref("Shared"), properties: { x: { const: 1 } } },
+      Right: { allOf: [ref("Shared"), { required: ["x"] }] },
+      Shared: {
+        properties: { n: ref("Root") },
+        patternProperties: { "^n": ref("Left"), e$: ref("Right") },
+      },
+    });
+
+    source.value.paths = {
+      "/items": {
+        post: {
+          operationId: "save",
+          tags: ["items"],
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: ref("Root") } },
+          },
+          responses: { 204: { description: "Saved" } },
+        },
+      },
+    };
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "default"),
+      `
+        declare const items: api.Client["items"];
+        const child = { n: { n: 0 }, x: 1 };
+        items.save({ body: child });
+        items.save({ body: { n: { n: { n: 0 } }, x: 1 } });
+        items.save({ /*TS2322*/body/*end*/: { n: { x: 2 } } });
+        items.save({ /*TS2322*/body/*end*/: { n: { n: 0 }, extra: false } });
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it.each([...fetchModes, "standalone"] as const)(
     "checks required keys under an open recursive choice in %s",
     async (mode) => {

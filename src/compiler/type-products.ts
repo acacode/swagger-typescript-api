@@ -1789,9 +1789,10 @@ export function typeProducts(unique: (name: string) => string) {
       if (
         ts.isTypeLiteralNode(value) &&
         properties(value).some(
-          ({ type }) =>
-            type.kind !== ts.SyntaxKind.UnknownKeyword &&
-            type.kind !== ts.SyntaxKind.NeverKeyword
+          ({ name, type }) =>
+            type.kind !== ts.SyntaxKind.NeverKeyword &&
+            (name === indexSignature ||
+              type.kind !== ts.SyntaxKind.UnknownKeyword)
         )
       ) {
         recursiveRecords.set(value, count);
@@ -2051,14 +2052,15 @@ export function typeProducts(unique: (name: string) => string) {
     return projected;
   }
 
-  // Recursive products can fail assignment when the checker sees a fresh
-  // inline record on each side. Share only the anonymous factors themselves.
+  // Fresh records in recursive products force the checker to compare their
+  // fields again. Share open indexes and inherited Object members too, but
+  // keep references to generated models local to their own projection.
   function shareRecords() {
     const { emitContext } = active();
 
     function requiresOwnDeclaration(node: ts.Node) {
       return (
-        ts.isTypeReferenceNode(node) ||
+        referenceTarget(node) !== undefined ||
         generated.has(node) ||
         names.has(node) ||
         emitContext.getSyntheticLeadingComments(node)?.length
