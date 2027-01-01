@@ -36,6 +36,7 @@ import type {
   Report,
 } from "../ir.ts";
 import { mediaType } from "../runtime/media.ts";
+import { evaluatedItems } from "./array-annotations.ts";
 import type { Composition } from "./composition.ts";
 import {
   branchScope,
@@ -1081,37 +1082,7 @@ function excludesAll({ schema, graph, node }: TranslationContext) {
   );
 }
 
-// Prefixes overlap at index zero. A successful tail or contains can
-// evaluate an index beyond every prefix.
-function evaluatedItemLimit(graph: Graph, node: NodeRef): number | undefined {
-  const arrays = kindAnalysis(graph, "array");
-
-  const layers = schemaLayers(
-    graph,
-    node,
-    "itemAnnotations",
-    constraintTarget,
-    arrays.evaluate
-  );
-
-  let max: number | undefined;
-
-  for (const { schema } of layers) {
-    if (
-      ["items", "contains", "unevaluatedItems"].some(
-        (key) => schema[key] !== undefined && schema[key] !== false
-      )
-    ) {
-      return undefined;
-    }
-
-    max = Math.max(max ?? 0, list(schema["prefixItems"]).length);
-  }
-
-  return max;
-}
-
-function projectItemLimit(type: TypeExpr, max: number) {
+function projectItemLimit(type: TypeExpr, max: number, items?: TypeExpr) {
   const projected = typeProjection(type);
 
   const parts =
@@ -1125,14 +1096,17 @@ function projectItemLimit(type: TypeExpr, max: number) {
     if (!isString(part) && part.kind === "untyped") {
       const array = intersect([
         part.array,
-        { kind: "array", min: 0, max, prefix: [], item: "unknown" },
+        items ?? { kind: "array", min: 0, max, prefix: [], item: "unknown" },
       ]);
 
       return intersect(parts.with(index, { ...part, array }));
     }
   }
 
-  return intersect([type, untypedArrayBounds(0, max)]);
+  return intersect([
+    type,
+    items === undefined ? untypedArrayBounds(0, max) : arrayOrOther(items),
+  ]);
 }
 
 function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
@@ -1152,15 +1126,17 @@ function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
     schema["items"] === undefined &&
     itemsKeyword(schema) === "items"
   ) {
-    const max =
+    const limit =
       context.wire === "json" && schema["unevaluatedItems"] === false
-        ? evaluatedItemLimit(graph, node)
+        ? evaluatedItems(context)
         : undefined;
 
     type = {
       kind: "checked",
       type,
-      ...(max !== undefined && { projection: projectItemLimit(type, max) }),
+      ...(limit && {
+        projection: projectItemLimit(type, limit.max, limit.array),
+      }),
       constraint: {
         kind: "unevaluatedItems",
         schema: context.translate(
@@ -1546,7 +1522,7 @@ export class TypeTranslator {
         ? (rules) => this.scalarTypes({ ...context, rules }, choice, context)
         : undefined,
       members !== undefined,
-      nativeJsonScalars(context.wire, this.options)
+      context.native
     );
 
     if (!members) {
@@ -1773,18 +1749,12 @@ export class TypeTranslator {
     const { graph } = this.model;
 
     const ref = schema["$ref"];
+    const native = nativeJsonScalars(wire, this.options);
 
     const rules =
       wire === "opaque"
         ? undefined
-        : composition(
-            graph,
-            node,
-            schema,
-            direction,
-            inheritedRules,
-            nativeJsonScalars(wire, this.options)
-          );
+        : composition(graph, node, schema, direction, inheritedRules, native);
 
     const reference = isString(ref)
       ? this.reference(node, ref, parent, wire, direction, rules, depth)
@@ -1798,6 +1768,7 @@ export class TypeTranslator {
 
     const context: WireContext = {
       ...mapping,
+      native,
       wire,
       node,
       schema,

@@ -343,7 +343,7 @@ function objectAlternative(member: TypeExpr, array: TypeExpr, lookup: Lookup) {
 
     // A tuple limit must exclude arrays carrying extra fields without
     // requiring a string index on the original object interface.
-    if (type.index === undefined && isArrayLimit(array)) {
+    if (type.index === undefined) {
       return intersect([member, arrayOrOther(array).object]);
     }
   }

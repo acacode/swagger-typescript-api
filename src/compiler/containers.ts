@@ -17,6 +17,7 @@ import {
 } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { PartSelector } from "../runtime/types.ts";
+import { containsBounds } from "./array-annotations.ts";
 import type {
   Composition,
   HiddenArm,
@@ -69,6 +70,7 @@ import {
 } from "./types.ts";
 
 export interface TranslationContext {
+  native: boolean;
   projection?: SchemaProjection;
   node: NodeRef;
   graph: Graph;
@@ -1319,13 +1321,18 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
 
   if (graph.dialect.jsonSchema2020 && schema["contains"] !== undefined) {
     const max = bound(schema["maxContains"], Infinity);
+    const min = bound(schema["minContains"], 1);
+    const child = graph.child(node, "contains");
     parts.push({
       kind: "checked",
       type: "unknown",
+      ...(context.native && {
+        projection: containsBounds(graph, schema, child, min, max),
+      }),
       constraint: {
         kind: "contains",
-        schema: translate(graph.child(node, "contains"), "Contains"),
-        min: bound(schema["minContains"], 1),
+        schema: translate(child, "Contains"),
+        min,
         ...(max !== Infinity && { max }),
       },
     });
