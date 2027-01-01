@@ -3550,13 +3550,7 @@ function fieldType(
     : f.createUnionTypeNode([declared, inherited]);
 }
 
-function patternIndex(source: string) {
-  const match = patternIndexKey(source);
-
-  if (!match) {
-    return null;
-  }
-
+function patternIndex(match: NonNullable<ReturnType<typeof patternIndexKey>>) {
   const { name, prefix, suffix } = match;
   const string = f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
   const spans = [];
@@ -3752,6 +3746,97 @@ function sharedEnumMembers(
   ];
 }
 
+// A recursive pattern can require fields without constraining scalars or
+// arrays. Referencing the entire model would require nested interfaces to
+// have a string index and make the checker compare recursive intersections.
+function patternRequirements(type: TypeExpr, lookup: Lookup) {
+  if (isString(type) || type.kind !== "ref") {
+    return [];
+  }
+
+  const target = untypedIntersectionObject([type], lookup);
+
+  if (target === undefined) {
+    return [];
+  }
+
+  const names = new Set<string>();
+
+  for (const part of intersectionMembers([target], lookup)) {
+    if (!isContainer(part) || part.kind !== "object") {
+      continue;
+    }
+
+    for (const field of part.fields) {
+      if (field.required && !Object.hasOwn(Object.prototype, field.name)) {
+        names.add(field.name);
+      }
+    }
+  }
+
+  return [...names];
+}
+
+function requiredPatternValue(
+  names: string[],
+  overlap: boolean,
+  emit: (expr: TypeExpr) => ts.TypeNode
+): ts.TypeNode {
+  const fields = names.map((name) =>
+    f.createPropertySignature(undefined, key(name), undefined, emit("unknown"))
+  );
+
+  // The structural alternative admits interfaces. A fresh literal checked
+  // against overlapping indexes needs explicit keys to shadow Object methods.
+  const methods = (overlap ? [...objectMethods] : []).map((name) =>
+    f.createPropertySignature(undefined, key(name), optional(), emit("unknown"))
+  );
+
+  // Without exactOptionalPropertyTypes, declared optional fields include undefined.
+  return f.createUnionTypeNode([
+    f.createKeywordTypeNode(ts.SyntaxKind.UndefinedKeyword),
+    emit(literal(null)),
+    emit("boolean"),
+    emit("string"),
+    emit("number"),
+    emit("int64"),
+    f.createTypeReferenceNode("ReadonlyArray", [emit("unknown")]),
+    objectTypeNode(fields),
+    objectTypeNode([...fields, ...methods, indexSignature(emit("unknown"))]),
+  ]);
+}
+
+function requiredPatternIndexes(
+  expr: ObjectExpr,
+  context: Projection,
+  emit: (expr: TypeExpr) => ts.TypeNode
+) {
+  if (expr.index !== "unknown" || !expr.patterns) {
+    return [];
+  }
+
+  const indexes = new Map<boolean, { names: string[]; keyType: ts.TypeNode }>();
+
+  for (const { source, type } of expr.patterns) {
+    const match = isString(source) ? patternIndexKey(source) : null;
+
+    // A prefix and suffix can overlap without one index subsuming the other.
+    if (!match || match.prefix === match.suffix || indexes.has(match.prefix)) {
+      continue;
+    }
+
+    const names = patternRequirements(type, context.lookup);
+
+    if (names.length) {
+      indexes.set(match.prefix, { names, keyType: patternIndex(match) });
+    }
+  }
+
+  return [...indexes.values()].map(({ names, keyType }) =>
+    indexSignature(context.patternValue(names, indexes.size > 1, emit), keyType)
+  );
+}
+
 function patternIndexes(
   expr: ObjectExpr,
   context: Projection,
@@ -3814,7 +3899,7 @@ function patternIndexes(
       continue;
     }
 
-    const keyType = isString(source) ? patternIndex(source) : null;
+    const keyType = isString(source) ? patternIndexKey(source) : null;
 
     if (keyType && pattern) {
       const external =
@@ -3843,7 +3928,9 @@ function patternIndexes(
         ? f.createUnionTypeNode([emit(value), ...others])
         : emit(value);
 
-      indexes.push(f.createTypeLiteralNode([indexSignature(item, keyType)]));
+      indexes.push(
+        f.createTypeLiteralNode([indexSignature(item, patternIndex(keyType))])
+      );
     }
   }
 
@@ -3966,7 +4053,7 @@ function objectType(
     ) {
       indexes.unshift(f.createTypeLiteralNode([signature]));
     } else {
-      fields.push(signature);
+      fields.push(...requiredPatternIndexes(expr, context, emit), signature);
     }
 
     // Separate signatures let overlapping patterns impose unrelated constraints.
@@ -4275,6 +4362,7 @@ type Projection = ReturnType<typeof projection> & {
   enums: Map<string, PatternEnum>;
   closedObject: () => ts.TypeNode;
   patternBranches: () => ReturnType<typeof patternBranches>;
+  patternValue: typeof requiredPatternValue;
   budgets: ReturnType<typeof typeProducts>["budgets"];
   origins: ReturnType<typeof typeProducts>["origins"];
   declaredKeys: (keys: string[], guarded: boolean) => ts.TypeNode;
@@ -4677,6 +4765,31 @@ export function emitDeclarations(
     return f.createTypeReferenceNode(closedName);
   }
 
+  const requiredPatterns = new Map<string, ts.TypeNode>();
+
+  const patternValue: typeof requiredPatternValue = (names, overlap, emit) => {
+    const id = JSON.stringify([names.toSorted(), overlap]);
+    const cached = requiredPatterns.get(id);
+
+    if (cached) {
+      return cached;
+    }
+
+    const name = unique("PatternObjectValue");
+    const reference = f.createTypeReferenceNode(name);
+    helpers.push(
+      f.createTypeAliasDeclaration(
+        undefined,
+        f.createIdentifier(name),
+        undefined,
+        requiredPatternValue(names, overlap, emit)
+      )
+    );
+    requiredPatterns.set(id, reference);
+
+    return reference;
+  };
+
   const guards = new Map<string, ts.TypeNode>();
 
   function declaredKeys(keys: string[], guarded: boolean) {
@@ -4725,6 +4838,7 @@ export function emitDeclarations(
     enums,
     closedObject,
     declaredKeys,
+    patternValue,
     budgets: products.budgets,
     origins: products.origins,
     patternBranches: () =>
