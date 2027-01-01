@@ -8,6 +8,7 @@ import { fetchModes, generateForMode } from "../../support.ts";
 const byId = { required: ["id"] };
 const bySlug = { required: ["slug"] };
 const oneOf = [byId, bySlug];
+const conditional = (key: "then" | "else", schema: Raw) => ({ [key]: schema });
 
 const keys = {
   properties: { id: { type: "integer" }, slug: { type: "string" } },
@@ -95,6 +96,64 @@ describe("Exclusive object requirements", () => {
         type Missing = Assert<{} extends Keys ? false : true>;
         type Exclusive = api.RecordKey | api.Selection | api.Mixed | api.Typed;
         type Scalars = Assert<Equal<Extract<null | false | 42 | "s" | [], Exclusive>, never>>;
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
+    "counts object-only checks as matches for every non-object (%s)",
+    async (mode) => {
+      const limited = { ...bySlug, maxProperties: 1 };
+      const pick = (other: Raw) => ({ oneOf: [byId, other] });
+
+      const flag = { required: ["flag"] };
+      const noText = { not: { type: "string" } };
+
+      const source = schemaDocument("3.1.2", {
+        BySlug: limited,
+        Direct: pick(limited),
+        Alias: pick(reference),
+        Layered: pick({ allOf: [bySlug, { minProperties: 2 }] }),
+        Named: pick({ ...bySlug, propertyNames: { enum: ["slug"] } }),
+        Dependent: pick({ ...bySlug, dependentRequired: { slug: ["extra"] } }),
+        Dependency: pick({ ...bySlug, dependentSchemas: { slug: flag } }),
+        Guarded: pick({
+          ...bySlug,
+          if: flag,
+          ...conditional("then", { required: ["extra"] }),
+        }),
+        Inclusive: { anyOf: [byId, reference] },
+        ExceptInt: { ...limited, not: { type: "integer" } },
+        Negated: pick({ $ref: "#/components/schemas/ExceptInt" }),
+        Short: pick({ ...limited, minLength: 2 }),
+        Repeated: pick({ ...limited, uniqueItems: true }),
+        Nonempty: pick({ allOf: [reference, { minItems: 1 }] }),
+        Then: pick({ ...bySlug, if: flag, ...conditional("then", noText) }),
+        Else: pick({
+          ...bySlug,
+          if: { type: "number" },
+          ...conditional("else", noText),
+        }),
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        type Exclusive = api.Direct | api.Alias | api.Layered | api.Named | api.Dependent | api.Dependency | api.Guarded;
+        type NonObject = null | false | 42 | "s" | [];
+        type Excluded = Assert<Equal<Extract<NonObject, Exclusive>, never>>;
+        declare const value: NonObject;
+        const accepted: api.Inclusive & api.BySlug = value;
+        const overlap: api.Direct & api.Alias = { id: 1, slug: "x" };
+        const guarded: api.Guarded = { slug: "x", flag: true, extra: 1 };
+        type Missing = Assert<{ slug: "x", flag: true } extends api.Guarded ? false : true>;
+        const number: api.Negated = 42;
+        const short: api.Short & api.Then & api.Else = "s";
+        const repeated: api.Repeated = [1, 1];
+        const list: api.Nonempty = [];
         `
       );
 
