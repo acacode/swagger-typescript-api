@@ -95,6 +95,105 @@ describe("Intersections with two different string indexes", () => {
     }
   });
 
+  it("keeps numeric and null choices tied to their extra keys", async () => {
+    function row(
+      choice: string,
+      other: number | null,
+      index: string | string[]
+    ) {
+      return {
+        type: "object",
+        allOf: names.map((name) => ({
+          [choice]: [-2, other].map((value) => ({
+            type: "object",
+            properties: { [name]: { const: value } },
+            required: [name],
+            additionalProperties: value === -2 ? { type: index } : true,
+          })),
+        })),
+      };
+    }
+
+    const schemas = {
+      Integers: row("anyOf", 3, "integer"),
+      Numbers: row("anyOf", 1.5, "number"),
+      Nullable: row("oneOf", null, ["number", "null"]),
+    };
+
+    const result = await generateForMode(
+      schemaDocument("3.1.2", schemas),
+      "standalone"
+    );
+
+    const open = Object.fromEntries(names.map((name) => [name, 3]));
+    const mixed = { ...open, x16: -2 };
+    const nil = Object.fromEntries(names.map((name) => [name, null]));
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const open = ${JSON.stringify(open)} as const;
+      const mixed = ${JSON.stringify(mixed)} as const;
+      const nil = ${JSON.stringify(nil)} as const;
+      const any: api.Integers = { ...open, extra: "ok" };
+      const numbers: api.Integers = { ...mixed, extra: 5 };
+      const valid: api.Nullable = { ...nil, x0: -2, extra: null };
+      const stored = { ...mixed, extra: null };
+      const /*TS2322*/bad/*end*/: api.Integers = stored;
+      const /*TS2322*/invalid/*end*/: api.Nullable = { ...nil, x0: -2, extra: "bad" };
+      type Integer = Assert<Equal<api.Integers["x0"], -2 | 3>>;
+      type Fraction = Assert<Equal<api.Numbers["x16"], -2 | 1.5>>;
+      type Nullable = Assert<Equal<api.Nullable["x16"], -2 | null>>;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+
+    const accepts = await validators("3.1.2", schemas);
+    expect(accepts("Integers", { ...open, extra: "ok" })).toBeTruthy();
+    expect(accepts("Integers", { ...mixed, extra: null })).toBeFalsy();
+    expect(accepts("Nullable", { ...nil, x0: -2, extra: null })).toBeTruthy();
+    expect(accepts("Nullable", { ...nil, x0: -2, extra: "bad" })).toBeFalsy();
+  });
+
+  it("retains incompatible and int64 indexes on named property reads", async () => {
+    const fields = {
+      type: "object",
+      properties: { count: { const: 3 }, empty: { const: null } },
+      additionalProperties: true,
+    };
+
+    const index = {
+      type: "object",
+      properties: {},
+      additionalProperties: { type: "integer" },
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Plain: { allOf: [fields, index] },
+      Exact: {
+        allOf: [
+          fields,
+          {
+            ...index,
+            additionalProperties: { type: "integer", format: "int64" },
+          },
+        ],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      type Plain = Assert<Equal<api.Plain["count"], 3 | undefined>>;
+      type Absent = Assert<Equal<api.Plain["empty"], undefined>>;
+      type Exact = Assert<Equal<api.Exact["count"], 3n | undefined>>;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("still bounds independent pairs of correlated fields", async () => {
     const allOf = names.map((name) => ({
       anyOf: choices(name, ["string", "number"]).map((arm, i) => ({
