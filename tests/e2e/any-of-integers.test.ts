@@ -458,6 +458,54 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     expect(data).toStrictEqual(negative);
   });
 
+  it("converts split int64 declarations only when both guards match", async () => {
+    const number = { type: "number" };
+    const typed = bySign(integer, number);
+    const mixed = bySign({ type: ["integer", "number"] }, number);
+    const formatted = bySign({ format: "int64" }, number);
+    const bounded = { ...formatted, if: { maximum: 3 } };
+
+    const { save } = await client(
+      {
+        ...record({
+          direct: { allOf: [typed, formatted] },
+          reverse: ref("Bounded"),
+        }),
+        allOf: [{ properties: { reverse: mixed } }],
+      },
+      `
+      const body: api.SaveInput["body"] = { direct: 9007199254740993n, reverse: 2n };
+      const plain: api.Row = { direct: -1.5, reverse: 4 };
+    `,
+      { Bounded: bounded }
+    );
+
+    for (const body of [
+      { direct: 9_007_199_254_740_993n, reverse: 2n },
+      { direct: 2n, reverse: 2.5 },
+      { direct: 2n, reverse: 4 },
+      { direct: -1, reverse: -1 },
+      { direct: -1.5, reverse: -1.5 },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+
+    const inactive = await Promise.allSettled([
+      save({ direct: -1n, reverse: 2n }),
+      save({ direct: 2n, reverse: 4n }),
+      save({ direct: 2n, reverse: -1n }),
+    ]);
+
+    for (const result of inactive) {
+      expect(result).toMatchObject(
+        mode === "zod"
+          ? { status: "rejected", reason: { message: "Invalid request body" } }
+          : { status: "fulfilled" }
+      );
+    }
+  });
+
   it("projects only shared conditional fields as int64", async () => {
     const number = { type: "number" };
 
@@ -1207,6 +1255,88 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     }
   });
 
+  it("keeps nested numeric alternatives ordinary outside an int64 pattern", async () => {
+    const literal = { const: 1 };
+
+    const { save } = await client(
+      {
+        ...record({
+          id: { anyOf: [ref("Amount"), literal] },
+          index: { anyOf: [{ allOf: [integer] }, literal] },
+        }),
+        if: { required: ["wide"] },
+        ...branch("then", { patternProperties: { "^i": exact } }),
+      },
+      `
+      type Id = Assert<Equal<api.Row["id"], number | bigint>>;
+      type Index = Assert<Equal<api.Row["index"], number | bigint>>;
+    `,
+      { Amount: ref("Value"), Value: { type: "number" } }
+    );
+
+    for (const body of [
+      { id: 1.5, index: 1 },
+      { wide: true, id: 9_007_199_254_740_993n, index: 1n },
+    ]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+
+    const inactive = await Promise.allSettled([
+      save({ id: 1n, index: 1 }),
+      save({ id: 1, index: 1n }),
+    ]);
+
+    for (const result of inactive) {
+      expect(result).toMatchObject(
+        mode === "zod"
+          ? { status: "rejected", reason: { message: "Invalid request body" } }
+          : { status: "fulfilled", value: { data: { id: 1, index: 1 } } }
+      );
+    }
+  });
+
+  it("keeps independent integer choices outside conditional dictionary keys", async () => {
+    const id = { anyOf: [ref("Positive"), ref("NonPositive")] };
+    const condition = { required: ["wide"] };
+    const pattern = { patternProperties: { d$: exact } };
+
+    const { save } = await client(
+      record({
+        named: {
+          ...record({ id, idx: id }),
+          if: condition,
+          ...branch("then", pattern),
+        },
+        dictionary: {
+          type: "object",
+          patternProperties: { "^id": id },
+          if: condition,
+          ...branch("then", idField(exact)),
+        },
+      }),
+      `
+      type Id = Assert<Equal<api.Row["named"]["id"], number | bigint>>;
+      type Other = Assert<Equal<api.Row["named"]["idx"], number | bigint>>;
+    `,
+      {
+        Positive: { ...exact, minimum: 1 },
+        NonPositive: { ...integer, maximum: 0 },
+      }
+    );
+
+    const idx = 9_007_199_254_740_993n;
+
+    for (const row of [
+      { id: -1, idx },
+      { id: -1n, idx, wide: true },
+    ]) {
+      const body = { named: row, dictionary: row };
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
   it("combines integer and int64 only on keys covered by both dictionaries", async () => {
     const flag = { type: "boolean" };
     const format = { format: "int64" };
@@ -1799,6 +1929,7 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       {
         ...record({
           direct: tagged,
+          referenced: { type: "object", ...ref("Tagged") },
           conditional: {
             ...tagged,
             if: { properties: { kind: { const: "wide" } } },
@@ -1819,6 +1950,7 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
         ...branch("then", {
           properties: {
             direct: idField(exact),
+            referenced: choice,
             conditional: choice,
             dependent: choice,
             guarded: choice,
@@ -1828,11 +1960,14 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       `
       type Plain = Extract<api.Row["conditional"], { kind: "plain" }>;
       type PlainId = Assert<Equal<Plain["id"], number>>;
+      type Referenced = Extract<api.Row["referenced"], { kind: "plain" }>;
+      type ReferencedId = Assert<Equal<Referenced["id"], number>>;
       const row = { kind: "wide", id: 2n } as const;
       const body: api.SaveInput["body"] = {
-        flag: true, conditional: row, dependent: row, guarded: row, direct: row,
+        flag: true, conditional: row, dependent: row, guarded: row, direct: row, referenced: row,
       };
-    `
+    `,
+      { Tagged: { ...tagged, additionalProperties: true } }
     );
 
     const ordinary = { kind: "plain", id: 3 };
@@ -1848,6 +1983,7 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
           dependent: row,
           guarded: row,
           direct: row,
+          referenced: row,
         };
       }),
       {
@@ -1856,12 +1992,14 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
         dependent: ordinary,
         guarded: ordinary,
         direct: { kind: "plain", id: 3n },
+        referenced: ordinary,
       },
       {
         conditional: inactive,
         dependent: inactive,
         guarded: {},
         direct: inactive,
+        referenced: inactive,
       },
     ]) {
       const { data } = await save(body);
@@ -2541,6 +2679,29 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     });
   });
 
+  it("shares int64 with matching branches of a referenced untyped array", async () => {
+    const { save } = await client(
+      {
+        type: "array",
+        ...ref("Lists"),
+        anyOf: [listOf(exact), listOf({ type: "boolean" })],
+      },
+      'const ids: api.SaveInput["body"] = [9007199254740993n, 1n];',
+      {
+        Lists: {
+          items: true,
+          anyOf: [listOf(integer), listOf({ type: "string" })],
+        },
+      }
+    );
+
+    const ids = [9_007_199_254_740_993n, 1n];
+    await expect(save(ids)).resolves.toStrictEqual({
+      sent: "[9007199254740993,1]",
+      data: ids,
+    });
+  });
+
   it("shares int64 only at the matching positions of intersected array choices", async () => {
     const text = listOf({ type: "string" });
     const flags = listOf({ type: "boolean" });
@@ -2909,6 +3070,39 @@ describe.each(schemaVersions)("OpenAPI %s integer alternatives", (openapi) => {
       assert.equal(accepted.result.success, false);
       assert.deepEqual((await accepted.request).body.data, active);
       assert.equal(sent.length, 1);
+    `
+    );
+
+    expect(stdout).toBe("");
+  });
+
+  it("rejects a scalar bigint before sending when the int64 branch is inactive", async () => {
+    const Row = { ...integer, if: { minimum: 0 }, ...branch("then", exact) };
+    const directory = await writeClient(await rowClient(openapi, { Row }));
+
+    const { stdout } = await runExample(
+      directory,
+      `
+      import assert from "node:assert/strict";
+      import { RowSchema, createClient } from "./index.ts";
+      const sent = [];
+      const { rows } = createClient({
+        baseUrl: "https://example.test",
+        fetch: async request => {
+          const text = await request.text();
+          sent.push(text);
+          return new Response(text, { headers: { "content-type": "application/json" } });
+        },
+      });
+      for (const body of [-2n, -9007199254740993n]) {
+        assert.equal(RowSchema.safeParse(body).success, false);
+        await assert.rejects(rows.save({ body }), TypeError);
+      }
+      for (const body of [-2, 9007199254740993n]) {
+        assert.equal(RowSchema.parse(body), body);
+        assert.equal((await rows.save({ body })).body.data, body);
+      }
+      assert.deepEqual(sent, ["-2", "9007199254740993"]);
     `
     );
 
