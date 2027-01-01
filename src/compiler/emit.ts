@@ -1067,6 +1067,67 @@ function choiceParent(parent?: TypeExpr): ObjectExpr | undefined {
     : presenceObject(parent);
 }
 
+// A key required by one branch and forbidden by its closed peer proves
+// exclusivity. Only the parent decides whether to admit fresh extra keys.
+function disjointPresence(
+  choice: Extract<TypeExpr, { members: TypeExpr[] }>,
+  closed: TypeExpr,
+  parent: ObjectExpr | undefined,
+  lookup: Lookup
+): PropertyProjection | undefined {
+  if (
+    !parent ||
+    parent.index !== undefined ||
+    choice.kind !== "oneOf" ||
+    choice.members.length !== 2
+  ) {
+    return undefined;
+  }
+
+  if (
+    isString(closed) ||
+    closed.kind !== "object" ||
+    closed.additional !== "never" ||
+    closed.patterns
+  ) {
+    return undefined;
+  }
+
+  const other = choice.members.find((arm) => arm !== closed);
+
+  if (other === undefined) {
+    return undefined;
+  }
+
+  const branch = presenceBranch(other, lookup)?.object;
+
+  if (!branch || !implicitIndex(branch)) {
+    return undefined;
+  }
+
+  const required = new Set(branch.fields.map(({ name }) => name));
+
+  const forbidden = objectProjection(closed).fields.some(
+    ({ name, type }) => type === "never" && required.has(name)
+  );
+
+  if (
+    !forbidden ||
+    (parent.additional === "never" &&
+      !required.isSubsetOf(new Set(parent.fields.map(({ name }) => name))))
+  ) {
+    return undefined;
+  }
+
+  const structural: ObjectExpr = {
+    kind: "object",
+    fields: branch.fields,
+    ...(parent.additional === undefined && { conditionalNames: "dynamic" }),
+  };
+
+  return { type: intersect([parent, union([structural, closed])]) };
+}
+
 function projectPresence(
   choice: Extract<TypeExpr, { members: TypeExpr[] }>,
   lookup: Lookup,
@@ -1104,7 +1165,7 @@ function projectPresence(
     const arm = presenceBranch(member, lookup, allowOptional(member), plain);
 
     if (!arm) {
-      return undefined;
+      return disjointPresence(choice, member, plain, lookup);
     }
 
     if (arm.untyped) {
