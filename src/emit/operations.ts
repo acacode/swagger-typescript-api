@@ -2094,7 +2094,8 @@ function requestModes(
   dictionaries: Map<string, DictionaryRule>,
   integers: Map<string, InputIntegers>,
   ranged: boolean,
-  checkPresence: boolean
+  checkPresence: boolean,
+  validated: boolean
 ) {
   const exact = dictionaries
     .values()
@@ -2121,6 +2122,7 @@ function requestModes(
     modes.set(type, {
       nested: closed.get(type) ?? "json",
       ...(integerChildren.length && { integerChildren }),
+      ...(integerChildren.length && validated && { validated }),
       ...(dictionary === "dictionary" ? { dictionary: true } : dictionary),
     });
   }
@@ -2167,7 +2169,8 @@ function requestGuard(
     dictionaries,
     integers,
     ranged,
-    checkPresence
+    checkPresence,
+    single?.validator !== undefined
   );
 
   if (!ranged && media.length === 1 && single) {
