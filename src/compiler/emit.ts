@@ -342,6 +342,23 @@ function numericItem(member: TypeExpr) {
   return type === "number" || type === "integer" || type === "int64";
 }
 
+function implicitIndex(choice: ObjectExpr) {
+  return (
+    choice.index === "unknown" &&
+    choice.additional === undefined &&
+    choice.patterns === undefined
+  );
+}
+
+function implicitDictionary(choice: TypeExpr) {
+  return (
+    isContainer(choice) &&
+    choice.kind === "object" &&
+    !choice.fields.length &&
+    implicitIndex(choice)
+  );
+}
+
 function projectedIntersection(expr: TypeExpr): TypeExpr {
   const type = typeProjection(expr);
 
@@ -358,6 +375,13 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
 
       if (!isString(part) && part.kind === "intersection") {
         collect(part.members);
+      } else if (
+        !isString(part) &&
+        part.kind === "anyOf" &&
+        part.members.length > 0 &&
+        part.members.every(implicitDictionary)
+      ) {
+        parts.set(anyObject, anyObject);
       } else {
         const id =
           !isString(part) &&
@@ -665,23 +689,6 @@ function projectedGuard(type: TypeExpr) {
   }
 
   return objectGuard(type) ?? "excludeIterables";
-}
-
-function implicitIndex(choice: ObjectExpr) {
-  return (
-    choice.index === "unknown" &&
-    choice.additional === undefined &&
-    choice.patterns === undefined
-  );
-}
-
-function implicitDictionary(choice: TypeExpr) {
-  return (
-    isContainer(choice) &&
-    choice.kind === "object" &&
-    !choice.fields.length &&
-    implicitIndex(choice)
-  );
 }
 
 function projectedObject(
