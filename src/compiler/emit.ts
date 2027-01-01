@@ -4055,8 +4055,6 @@ type Emission = Generator<Emission, ts.TypeNode, ts.TypeNode>;
 
 type Emit = (expr: TypeExpr) => Emission;
 
-// A single schema level can add several type expressions. Resume each
-// parent with the emitted child without recursing through the schema.
 function typeNode(root: Emission) {
   let current = root;
   const parents: Emission[] = [];

@@ -1926,9 +1926,7 @@ function remainingRule(
   };
 }
 
-// Only the immediate children of a submitted dictionary are checked for
-// projected values. Keep deeper constraints and closed children intact.
-function implicitJsonObject(expr: TypeExpr, schemas: EmittedSchemas) {
+function supportsShallowImplicitJson(expr: TypeExpr, schemas: EmittedSchemas) {
   const input = (id: string) => schemas.inputType(id, "constraints");
   const root = resolveReference(expr, input);
 
@@ -1988,7 +1986,7 @@ function dictionaryInput(
   if (!dictionary.choice && dictionary.index === undefined) {
     if (
       schemas.nestedJson.has(media) &&
-      implicitJsonObject(use.expr, schemas)
+      supportsShallowImplicitJson(use.expr, schemas)
     ) {
       dictionaries.set(media.type, { implicit: true });
     }

@@ -1238,8 +1238,6 @@ type NestedRequestFields<T> = T extends TextScalar
         : ObjectBase<T> & NestedRequestMembers<T>
     : T;
 
-// A nested model can lose the extra names of an open object after its
-// declared fields pass. Keep the names only for a checked JSON submission.
 type ImplicitJsonFields<T, S, Extra = Exclude<MemberKeys<S>, keyof T>> = [
   Extra,
 ] extends [never]
