@@ -279,6 +279,8 @@ interface ObjectKeys {
   } | null;
 }
 
+type DictionaryAssignments = Map<string, Map<string, boolean>>;
+
 export interface Composition {
   key: string;
   roots: NodeRef[];
@@ -303,6 +305,7 @@ export interface Composition {
   projectKeys: boolean;
   dictionaryFields: Map<string, boolean> | null;
   dictionaryExceptions: Set<string> | null;
+  dictionaryAssignments: DictionaryAssignments | undefined;
   int64Index: Set<string> | "all" | undefined;
   plainPatterns?: Set<string>;
   patternNumbers?: Map<string, PatternNumber>;
@@ -518,7 +521,8 @@ function sharedTargets(graph: Graph, layers: Layer[]) {
 function groupProperties(
   graph: Graph,
   layers: Layer[],
-  properties: Map<string, NodeRef[]>
+  properties: Map<string, NodeRef[]>,
+  assignments?: DictionaryAssignments
 ) {
   const extras: NodeRef[] = [];
   const dynamic: PatternScope[] = [];
@@ -555,14 +559,16 @@ function groupProperties(
     const local = fields(graph.child(node, "properties"));
     const { matching } = groupPatterns(patterns);
 
-    for (const [name, group] of properties) {
+    const names = assignments?.get(node.id) ?? properties;
+
+    for (const name of names.keys()) {
       const matches = matching(name).map(({ child }) => child);
 
       if (extra && !matches.length && !Object.hasOwn(local, name)) {
         matches.push(extra);
       }
 
-      group.push(...matches);
+      properties.get(name)?.push(...matches);
     }
   }
 
@@ -925,7 +931,8 @@ function* childGroups(
   prefix: NodeRef[][],
   conditional?: ConditionalPositions,
   exceptions: Set<string> | null = null,
-  plainPatterns?: Set<string>
+  plainPatterns?: Set<string>,
+  assignments?: DictionaryAssignments
 ): Generator<[Position, NodeRef[]]> {
   const indexed = exceptions
     ? new Map(properties.entries().filter(([name]) => exceptions.has(name)))
@@ -934,7 +941,8 @@ function* childGroups(
   const { extras, dynamic, dictionaries } = groupProperties(
     graph,
     layers,
-    indexed
+    indexed,
+    assignments
   );
 
   if (
@@ -3100,10 +3108,9 @@ function dictionaryExceptions(schema: Raw) {
     return true;
   }
 
-  if (
-    !onlyKeywords(schema, ["type", "allOf"]) ||
-    !list(schema["allOf"]).every(compatible)
-  ) {
+  const parts = list(schema["allOf"]);
+
+  if (!onlyKeywords(schema, ["type", "allOf"]) || !parts.every(compatible)) {
     return null;
   }
 
@@ -3115,7 +3122,62 @@ function dictionaryExceptions(schema: Raw) {
     }
   }
 
-  return exceptions.size === declared.size ? null : exceptions;
+  const direct = parts.every(
+    (part) => isRecord(part) && part["type"] === "object"
+  );
+
+  return !direct && exceptions.size === declared.size ? null : exceptions;
+}
+
+// Within a direct allOf the first applicable copy of each scalar fallback
+// suffices. Names declared locally stay pending until a sibling covers them.
+function dictionaryAssignments(
+  layers: Layer[],
+  indexes: Map<string, boolean> | null,
+  exceptions: Set<string> | null,
+  roots: NodeRef[],
+  conditional: NodeRef[]
+): DictionaryAssignments | undefined {
+  if (!exceptions || !indexes || roots.length !== 1 || conditional.length) {
+    return undefined;
+  }
+
+  if (layers.some(({ schema }) => hasChoice(schema))) {
+    return undefined;
+  }
+
+  const assignments: DictionaryAssignments = new Map();
+  const remaining = new Map<string, Map<string, boolean>>();
+
+  for (const { node, schema } of layers) {
+    const { additionalProperties: extra, properties } = schema;
+
+    if (!isRecord(extra) || !isRecord(properties)) {
+      continue;
+    }
+
+    const types = typesOf(extra);
+
+    // Preserve union order, but bound the keys to distinct scalar kinds.
+    if (new Set(types).size !== types.length) {
+      return undefined;
+    }
+
+    const key = types.join(",");
+    const pending = remaining.get(key) ?? new Map(indexes);
+    const local = new Map<string, boolean>();
+    remaining.set(key, pending);
+    assignments.set(node.id, local);
+
+    for (const [name, required] of pending) {
+      if (!Object.hasOwn(properties, name)) {
+        local.set(name, required);
+        pending.delete(name);
+      }
+    }
+  }
+
+  return assignments;
 }
 
 function dictionaryFields(
@@ -3305,6 +3367,14 @@ function collect(
     indexes
   );
 
+  const assignments = dictionaryAssignments(
+    layers,
+    indexes,
+    exceptions,
+    roots,
+    conditional
+  );
+
   const { selected, prefixLength } = positions;
   const plainPatterns = new Set<string>();
   conditionalFields(graph, roots, properties, positions);
@@ -3332,6 +3402,7 @@ function collect(
       projectKeys: projectKeys || branchKeys || !!indexes,
       dictionaryFields: indexes,
       dictionaryExceptions: exceptions,
+      dictionaryAssignments: assignments,
       int64Index: int64Index(graph, layers),
       plainPatterns,
       container: containerScope(graph, layers, roots),
@@ -3352,7 +3423,8 @@ function collect(
       Array.from({ length: prefixLength }, () => []),
       positions,
       exceptions,
-      plainPatterns
+      plainPatterns,
+      assignments
     ),
   };
 }

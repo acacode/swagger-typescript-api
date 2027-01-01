@@ -1326,6 +1326,9 @@ function omittedKeys(context: TranslationContext) {
   return new Set(names).intersection(new Set(strings(schema["required"])));
 }
 
+const sharedNames = (rules: Composition) =>
+  rules.children.size ? rules.declared : [];
+
 const objectKeys = (context: TranslationContext) => {
   const { graph, node, schema, rules } = context;
   const { max, impossible } = propertyBounds(context);
@@ -1363,7 +1366,7 @@ const objectKeys = (context: TranslationContext) => {
   const projected = new Set<string>();
 
   if (rules) {
-    for (const name of rules.declared) {
+    for (const name of sharedNames(rules)) {
       if (Object.hasOwn(properties, name)) {
         continue;
       }
@@ -1631,7 +1634,10 @@ function projectDictionary(
     return translate(value, "Value", scope);
   };
 
-  for (const [name, required] of rules.dictionaryFields) {
+  const assigned =
+    rules.dictionaryAssignments?.get(node.id) ?? rules.dictionaryFields;
+
+  for (const [name, required] of assigned) {
     if (Object.hasOwn(properties, name) || matches(name)) {
       continue;
     }
