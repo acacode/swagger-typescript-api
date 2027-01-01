@@ -576,19 +576,21 @@ export function typeProducts(unique: (name: string) => string) {
     }
   }
 
+  function referenceTarget(node: ts.Node) {
+    return ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)
+      ? aliases.get(node.typeName.text)?.type
+      : undefined;
+  }
+
   // bindTypes has already compressed transparent chains and rejected cycles.
   function resolve(type: ts.TypeNode): ts.TypeNode {
     if (ts.isParenthesizedTypeNode(type)) {
       return resolve(type.type);
     }
 
-    if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName)) {
-      const target = aliases.get(type.typeName.text);
+    const target = referenceTarget(type);
 
-      return target ? resolve(target.type) : type;
-    }
-
-    return type;
+    return target ? resolve(target) : type;
   }
 
   function armReference(part: ts.TypeNode, arm: ts.TypeNode) {
@@ -836,12 +838,19 @@ export function typeProducts(unique: (name: string) => string) {
       : type.types;
   }
 
-  function constrained(type: ts.TypeNode) {
+  // Reference fields compare by target identity, but each reference on the
+  // way to that target can carry its own checks.
+  function hasCheck(node: ts.Node): boolean {
+    const target = referenceTarget(node);
+
     return (
-      type.kind === ts.SyntaxKind.UnknownKeyword ||
-      walk(type).some((node) => origins.get(node) === "checked")
+      origins.get(node) === "checked" ||
+      (!!target && ts.isTypeReferenceNode(target) && hasCheck(target))
     );
   }
+
+  const restricted = (type: ts.TypeNode) =>
+    type.kind === ts.SyntaxKind.UnknownKeyword || hasCheck(type);
 
   // A satisfied anyOf still contributes names for fresh literals. The
   // surviving factors own any constraints on those names, including indexes.
@@ -854,8 +863,30 @@ export function typeProducts(unique: (name: string) => string) {
     const kept = parts.map((part) => dropped.get(part) ?? part);
     const { direct, groups: known } = collect(asUses(kept), true);
 
-    if (known.has(indexSignature) || direct.keys().some(constrained)) {
+    if (known.has(indexSignature) || direct.keys().some(restricted)) {
       return null;
+    }
+
+    // Only the satisfied arms need their fields checked. A surviving record
+    // can constrain the keys of the object, but a sibling field cannot.
+    const witnesses = new Set(dropped.values());
+
+    for (const arm of witnesses) {
+      if (hasCheck(arm)) {
+        return null;
+      }
+
+      const target = resolve(arm);
+
+      if (target !== arm) {
+        witnesses.add(target);
+      } else if (ts.isIntersectionTypeNode(arm) || ts.isUnionTypeNode(arm)) {
+        for (const term of emittedTerms(arm)) {
+          witnesses.add(term);
+        }
+      } else if (walk(arm).some(hasCheck)) {
+        return null;
+      }
     }
 
     const removed = collect(asUses([...dropped.keys()]), true).groups;
@@ -941,6 +972,10 @@ export function typeProducts(unique: (name: string) => string) {
 
     function included(arm: ts.TypeNode): ts.TypeNode | null {
       const target = resolve(arm);
+
+      if (target !== arm && hasCheck(arm)) {
+        return included(target) ? arm : null;
+      }
 
       if (seen.has(target)) {
         return target;
