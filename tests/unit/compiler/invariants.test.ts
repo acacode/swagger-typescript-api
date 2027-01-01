@@ -42,7 +42,7 @@ describe("Internal compiler contracts", () => {
 
   it("rejects contradictory descriptors even through intermediate types", async () => {
     const issues = await check(`
-      import type { ParameterDescriptor, Part, RequestMedia, ResponseContent }
+      import type { ParameterDescriptor, Part, PartSelector, RequestMedia, ResponseContent }
         from "./project/src/runtime/types.ts";
       import type { InputMedia, OutputMedia, NodeRef }
         from "./project/src/ir.ts";
@@ -65,6 +65,14 @@ describe("Internal compiler contracts", () => {
       type Text = Reply<{type: "text/plain"; textMatcher: Match}>;
       type BadMatcher = Reply</*TS2344*/{type: "text/plain"; textMatcher: string}/*end*/>;
       type Field<T extends Part> = T;
+      type Selector<T extends PartSelector> = T;
+      type Property = {property: "id"};
+      type Pattern = {pattern: "^i"};
+      type Fallback = {except: ["^i"]; names: ["id"]};
+      type Selectors = Selector<Property | Pattern | Fallback>;
+      type MixedSelector = Selector</*TS2344*/Property & Pattern/*end*/>;
+      type MixedFallback = Selector</*TS2344*/Pattern & Fallback/*end*/>;
+      type MisplacedNames = Selector</*TS2344*/Property & {names: ["id"]}/*end*/>;
       type Named = {fields: {v: {kind: "string"}}};
       type Ordered = {prefix: []};
       type Message = {type: "multipart/form-data"};

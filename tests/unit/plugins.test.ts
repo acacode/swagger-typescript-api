@@ -199,6 +199,7 @@ describe("Plugin return values", () => {
         `
       type Retry = Assert<Equal<api.ParsedEvent<{retry: bigint}>["retry"], bigint>>;
       const item: api.Closed = {};
+      const own: api.Closed = { toString: "ok" };
       `
       );
 

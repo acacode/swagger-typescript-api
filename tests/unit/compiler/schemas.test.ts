@@ -2008,6 +2008,38 @@ components:
     expect(result.diagnostics[1]?.message).toContain("maxLength");
   });
 
+  it("keeps shared number decoding out of dictionary index comparisons", async () => {
+    const value = {
+      type: "object",
+      properties: { name: { type: "string" } },
+      additionalProperties: true,
+    };
+
+    const result = await contracts({
+      Dictionary: {
+        type: "object",
+        properties: {
+          first: {
+            ...value,
+            patternProperties: {
+              "^id": { type: "integer", format: "int64" },
+              id$: { type: "integer" },
+            },
+          },
+        },
+        additionalProperties: value,
+      },
+    });
+
+    expect(result.diagnostics).toMatchObject([
+      {
+        code: "SCHEMA_APPROXIMATION",
+        source: { pointer: "/components/schemas/Dictionary/properties/first" },
+      },
+    ]);
+    expect(result.diagnostics[0]?.message).toContain("patternProperties");
+  });
+
   it("keeps discriminator hints separate from the constraints on each branch", async () => {
     const result = await contracts({
       Cat: branch("meow"),
