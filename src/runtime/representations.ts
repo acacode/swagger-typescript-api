@@ -1885,24 +1885,39 @@ type InvalidChildEntries<T, Rule extends PatternRule> = T extends object
     }[keyof T]
   : never;
 
+// Inspect one numeric property at a time. A generic sibling may leave a
+// whole dictionary unresolved even when this key has a fractional literal.
+type InvalidNumericField<T, Rule> =
+  T extends Record<string, number> ? InvalidEntries<T, Rule> : never;
+
+type InvalidChildNumbers<T, Rule extends PatternRule> = "integer" extends
+  | Rule["additional"][number]
+  | Rule["patterns"][number]["value"][number]
+  ? T extends object
+    ? { [K in keyof T]-?: InvalidNumericField<Pick<T, K>, Rule> }[keyof T]
+    : never
+  : never;
+
 type CheckedPatternFields<
   Fields,
   Rules extends FieldPatterns["fieldPatterns"],
   Keys,
   Body,
-  Submitted = "toJSON" extends Keys
+  Submitted = "toJSON" extends keyof DeclaredMembers<Fields>
     ? Exclude<Body, { toJSON: Callable }>
     : Fields,
-> = string extends Keys
+> = {
+  [K in keyof Rules]:
+    | (string extends Keys
+        ? never
+        : InvalidChildEntries<JsonField<JsonChild<Submitted, K>>, Rules[K]>)
+    | InvalidChildNumbers<
+        DeclaredMembers<JsonField<JsonChild<Submitted, K>>>,
+        Rules[K]
+      >;
+}[keyof Rules] extends never
   ? unknown
-  : {
-        [K in keyof Rules]: InvalidChildEntries<
-          JsonField<JsonChild<Submitted, K>>,
-          Rules[K]
-        >;
-      }[keyof Rules] extends never
-    ? unknown
-    : never;
+  : never;
 
 type InvalidIntegerItem<Item, Rule> = Rule extends FractionalExceptions
   ? Exclude<FractionalNumber<Item>, Rule[number]>
