@@ -3,12 +3,100 @@ import { describe, expect, it } from "vitest";
 import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { schemaDocument } from "../schema.ts";
-import { generateForMode, schemaVersions } from "../support.ts";
+import { fetchModes, generateForMode, schemaVersions } from "../support.ts";
 
 const branch = (key: "then" | "else", schema: Raw) => ({ [key]: schema });
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
 describe("Unevaluated items", () => {
+  it.each([
+    { form: "referenced", limit: { unevaluatedItems: false } },
+    { form: "inline", limit: { maxItems: 0 } },
+  ])(
+    "keeps both $form recursive arms under a length bound",
+    async ({ form, limit }) => {
+      const shared = ref("Shared");
+      const left = { ...shared, properties: { x: { const: 1 } } };
+      const right = { allOf: [shared, { minimum: 1 }] };
+
+      const anyOf =
+        form === "inline" ? [left, right] : [ref("Left"), ref("Right")];
+
+      const source = schemaDocument("3.1.2", {
+        Item: { anyOf, ...limit },
+        List: { type: "array", anyOf, ...limit },
+        Left: left,
+        Right: right,
+        Shared: {
+          properties: { n: ref("Item") },
+          patternProperties: { "^n": ref("Left"), e$: ref("Right") },
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, "standalone"),
+        `
+        declare const row: { n: 0; x: 0 };
+        function forward<T extends typeof row>(value: T): api.Item { return value; }
+        const right: api.Item = row;
+        const scalar: api.Item = false;
+        const empty: api.List & api.Item = [];
+        declare const nested: { n: [0] };
+        const /*TS2322*/invalid/*end*/: api.Item = nested;
+        const /*TS2322*/extra/*end*/: api.Item = [0];
+        const /*TS2322*/object/*end*/: api.List = row;
+        const /*TS2322*/value/*end*/: api.List = false;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
+    "retains oneOf exclusions under a sibling array bound in %s",
+    async (mode) => {
+      const shared = ref("Shared");
+
+      const source = schemaDocument("3.1.2", {
+        Shared: {
+          properties: { n: ref("Either") },
+          patternProperties: { "^n": ref("Left"), e$: ref("Right") },
+        },
+        Left: { ...shared, prefixItems: [{ type: "integer" }] },
+        Right: { allOf: [shared, { not: { type: "string" } }] },
+        Empty: { oneOf: [{ ...shared, minItems: 1 }, shared], maxItems: 0 },
+        Either: {
+          oneOf: [ref("Left"), ref("Right")],
+          unevaluatedItems: false,
+        },
+        Exclusive: {
+          oneOf: [{ required: ["a"] }, { required: ["b"] }],
+          maxItems: 0,
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const empty: api.Empty = [];
+        const text: api.Either = "x";
+        const item: api.Either = [false];
+        const row: api.Exclusive = { a: 1 };
+        const both = { a: 1, b: 2 };
+        const /*TS2322*/overlap/*end*/: api.Exclusive = both;
+        const /*TS2322*/record/*end*/: api.Empty = both;
+        const /*TS2322*/extra/*end*/: api.Empty = [1];
+        const /*TS2322*/flag/*end*/: api.Either | api.Empty = false;
+        const /*TS2322*/none/*end*/: api.Either | api.Empty = null;
+        const /*TS2322*/pair/*end*/: api.Either = [false, true];
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("preserves recursive object choices when closing the array alternative", async () => {
     const field = { properties: { x: { const: 1 } } };
 
