@@ -892,9 +892,10 @@ type DeclaredValue = globalThis.NoInfer<
   | { toJSON(key: string): TextScalar | null | ProjectedObject }
 >;
 
+type ImpossibleIterator = Record<typeof Symbol.iterator, never>;
+
 // TypeScript checks a discriminated union against the source's declared
 // keys. Keep the unknown branch so callers can read and write any value.
-// A known omitted value must also match the impossible iterator branch.
 type DeclaredField<
   K extends keyof Prototype,
   Present,
@@ -902,9 +903,9 @@ type DeclaredField<
   Value = unknown,
 > = globalThis.NoInfer<
   | Record<K, null>
-  | (Omitted & { [Symbol.iterator]: never })
+  | (Omitted & ImpossibleIterator)
   | (Record<K, Value> &
-      globalThis.NoInfer<Record<K, Present> | { [Symbol.iterator]: never }>)
+      globalThis.NoInfer<Record<K, Present> | ImpossibleIterator>)
 >;
 
 type DeclaredFields<Keys> = Keys extends [
@@ -924,7 +925,7 @@ export type DeclaredKeys<
   (Keys[number] extends keyof (readonly unknown[])
     ? globalThis.NoInfer<NonArray>
     : unknown) &
-  (DeclaredFields<Keys> | { [Symbol.iterator]: never });
+  (DeclaredFields<Keys> | ImpossibleIterator);
 
 // An own method can match an inherited signature but still emit a JSON
 // field. Its serialized value must match the declaration or be omitted.
@@ -1373,8 +1374,6 @@ type JsonScalar =
       toJSON?: never;
     });
 
-// The original request can be generic even when its body bound is known.
-// Check the inferred fields directly, including both sides of an intersection.
 type BoundedMethods<T, S, Mode, Keys> = Mode extends JsonBound
   ? [RequiredJsonMethods<T>, Extract<S, NonJsonObject>] extends [keyof T, never]
     ? (T extends object ? ClosedJsonFields<T, S, Mode, Keys, S> : never) & {
@@ -1434,8 +1433,6 @@ type NonJsonObject =
   | Callable
   | (abstract new (...args: never[]) => void);
 
-// Check a mapped copy of the interface against each index signature.
-// The same alternative must allow the submitted keys and their values.
 type ClosedJsonInterface<T, S, Mode, Keys> = Mode extends
   | JsonNames
   | { nested: JsonNames }
@@ -1452,8 +1449,6 @@ type ClosedJsonInterface<T, S, Mode, Keys> = Mode extends
     : never
   : never;
 
-// Infer finite keys separately. A dictionary bound may also include the
-// value types of its named fields, which do not apply to additional keys.
 /** @public */
 export type DictionaryFields<Keys, Names, Value> = {
   [K in Keys & (string | number)]?: string extends Keys
@@ -1566,19 +1561,35 @@ type InvalidChoices<S, Rule extends PropertyChoice> = S extends object
     >
   : never;
 
-// A list permits integer items and these additional fractional literals.
-export type IntegerItems = false | "nonnegative" | number[];
+type FractionalExceptions = number[];
+
+export type IntegerItems = false | "nonnegative" | FractionalExceptions;
+
+interface PatternTypes extends PropertyTypes {
+  never: never;
+  null: null;
+}
+
+export type PatternValue = (keyof PatternTypes)[];
 
 interface KeyPattern {
   name: string;
   prefix: boolean;
-  value: keyof PropertyTypes;
+  suffix: boolean;
+  value: PatternValue;
+}
+
+interface PatternRule {
+  patterns: KeyPattern[];
+  integerItems: IntegerItems;
+  declared: Record<string, boolean>;
+  additional: PatternValue;
 }
 
 type CheckedDictionary =
-  | { patterns: KeyPattern[]; integerItems: IntegerItems }
+  | PatternRule
   | { integerValuesExcept: string[]; integerItems?: IntegerItems }
-  | { integerItems: "nonnegative" | number[] };
+  | { integerItems: "nonnegative" | FractionalExceptions };
 
 export type DictionaryRule = "dictionary" | CheckedDictionary | PropertyChoice;
 
@@ -1598,17 +1609,47 @@ type NegativeNumber<V> = V extends number
     : never
   : never;
 
-type InvalidPattern<K, V, P> = P extends KeyPattern
-  ? K extends `${P["name"]}${P["prefix"] extends true ? string : ""}`
-    ? | Exclude<V, PropertyTypes[P["value"]]>
-      | (P["value"] extends "integer" ? FractionalNumber<V> : never)
+type MatchingValue<K, P> = P extends KeyPattern
+  ? K extends `${P["suffix"] extends true ? string : ""}${P["name"]}${P["prefix"] extends true ? string : ""}`
+    ? P["value"]
     : never
   : never;
 
-type InvalidEntry<K, V, Rule> = Rule extends {
-  patterns: infer Patterns extends KeyPattern[];
-}
-  ? InvalidPattern<K, V, Patterns[number]>
+// Distribute over matching patterns, retaining the alternatives within each.
+type InvalidValue<V, T, Shared = never> = T extends PatternValue
+  ? | Exclude<
+        V,
+        | PatternTypes[T[number]]
+        | (number extends PatternTypes[T[number]] ? Shared : never)
+      >
+    | ("integer" extends T[number]
+        ? Extract<T[number], "unknown" | "number"> extends never
+          ? FractionalNumber<V>
+          : never
+        : never)
+  : never;
+
+// A widened index may include matching keys. Only reject known extras.
+type InvalidExtra<K extends string, V, Additional> =
+  Partial<Record<K, undefined>> extends Record<K, undefined>
+    ? never
+    : InvalidValue<V, Additional>;
+
+// A declared field can select int64 for a matching numeric pattern.
+type InvalidPattern<
+  K extends string,
+  V,
+  Rule extends PatternRule,
+  Matched extends PatternValue = MatchingValue<K, Rule["patterns"][number]>,
+> = K extends keyof Rule["declared"]
+  ? | (Rule["declared"][K] extends true ? FractionalNumber<V> : never)
+    | InvalidValue<V, Matched, bigint>
+  : [Matched] extends [never]
+    ? InvalidExtra<K, V, Rule["additional"]>
+    : InvalidValue<V, Matched>;
+
+type InvalidEntry<K extends string, V, Rule> = Rule extends PatternRule
+  ? InvalidPattern<K, V, Rule>
   : Rule extends { integerValuesExcept: infer Names extends string[] }
     ? K extends Names[number]
       ? never
@@ -1625,7 +1666,7 @@ type InvalidEntries<S, Rule> = S extends object
     }[keyof S]
   : never;
 
-type InvalidIntegerItem<Item, Rule> = Rule extends number[]
+type InvalidIntegerItem<Item, Rule> = Rule extends FractionalExceptions
   ? Exclude<FractionalNumber<Item>, Rule[number]>
   : Rule extends "nonnegative"
     ? FractionalNumber<Item> | NegativeNumber<Item>
@@ -1650,7 +1691,6 @@ type KeyedMode = KeyedRule | { mode: KeyedRule };
 
 type BaseMode<M> = M extends IntegerFields ? M["mode"] : M;
 
-// A submitted union can have different integer fields on each member.
 type FractionalFields<S, Names extends string> = S extends NonObject
   ? never
   : S extends infer Values extends Partial<
@@ -1659,7 +1699,6 @@ type FractionalFields<S, Names extends string> = S extends NonObject
     ? { [K in Names]: FractionalNumber<Values[K]> }[Names]
     : never;
 
-// Infer fresh literals but keep the whole model available to a generic relay.
 type CheckIntegers<S, M, Supplied = unknown> = M extends IntegerFields
   ? [FractionalFields<S, M["integerFields"][number]>] extends [never]
     ? Supplied
@@ -1682,8 +1721,6 @@ type SubmittedDictionary<Original, Supplied, S = FieldAt<Original, "body">> = [
   ? Supplied
   : S;
 
-// Only discount array and primitive keys when the whole alternative was
-// supplied. A single numeric key on an object is still an additional field.
 type ForwardedKeys<T, Keys> = T extends NonObject
   ? keyof T extends Keys
     ? keyof T
@@ -1714,7 +1751,7 @@ type ForwardedBody<T, Mode, Keys, Input, Fields, Body> = Mode extends [
     : | Extract<T, NonObject | null | undefined>
       | (BoundedObject<T> & {
           [P in keyof Fields & (string | number)]: Fields[P];
-        } & { [Symbol.iterator]: never })
+        } & ImpossibleIterator)
       | ([FieldAt<Fields, K>] extends [OmittedJsonField | { toJSON: unknown }]
           ? never
           : [K, keyof DefinedFields<Fields>, Keys] extends [
@@ -1859,8 +1896,6 @@ type RequiredJsonNames<T> = T extends object
     }
   : never;
 
-// Only relax a key that selects another alternative. A read-only key
-// excluded from the entire request still has its original model type.
 type OmissibleJsonKey<T, K extends keyof T, Names> = [K, undefined] extends [
   Names & (string | number),
   T[K],
@@ -1993,8 +2028,6 @@ export type CheckedRequest<
         PropertyKey extends Keys ? Original & Input : unknown
       >);
 
-// Check the submitted keys once. Mapping the entire model for each arm
-// would visit every other alternative's excluded fields.
 type WithoutUndefined<S> = {
   [
     K in keyof S as [K, S[K]] extends [string | number, undefined] ? never : K
@@ -2041,10 +2074,13 @@ export type CheckedChoiceRequest<
     : Input[K];
 };
 
-// Capture the whole request before inference selects a single alternative.
-// Infer open body alternatives alongside the model for generic requests.
-// Nested checks already infer the fields. Inferring the body again can
-// treat unknown values in a forwarded model as omitted JSON fields.
+type InferredJsonBody<Input, Submitted, Original, Mode> =
+  BaseMode<Mode> extends { nested: unknown }
+    ? unknown
+    : unknown extends Original
+      ? { body?: Submitted | FieldAt<Input, "body"> }
+      : unknown;
+
 /** @public */
 export type CheckedJsonRequest<
   Input,
@@ -2052,11 +2088,7 @@ export type CheckedJsonRequest<
   Original,
   Mode = "json",
 > = (unknown extends Original ? Original : unknown) &
-  (BaseMode<Mode> extends { nested: unknown }
-    ? unknown
-    : unknown extends Original
-      ? { body?: Submitted | FieldAt<Input, "body"> }
-      : unknown) &
+  InferredJsonBody<Input, Submitted, Original, Mode> &
   CheckedRequestFields<Input, Submitted, Mode, never, Original>;
 
 // An array that collapsed to never can make the request look identical
@@ -2114,8 +2146,6 @@ type ArrayItemRule<T, Rules> = Rules extends [
     : never
   : Rules;
 
-// Distribute over the elements so a generic number keeps its array
-// bound while a fractional literal removes the numeric index.
 type IntegerItemMatch<Item, Rule> = Item extends number
   ? [InvalidIntegerItem<Item, Rule>] extends [never]
     ? unknown[]
@@ -2273,6 +2303,17 @@ type BoundedArrayRequest<Input, Submitted, Body> = [Submitted] extends [
     : never
   : never;
 
+type SelectedDictionaryBody<
+  Input,
+  Json,
+  Mode,
+  Keys extends PropertyKey,
+  Original,
+> = FieldAt<
+  CheckedRequestFields<Input, Json, Mode, Keys, { body: Original }>,
+  "body"
+>;
+
 type SelectedRequest<
   Input,
   Submitted,
@@ -2309,19 +2350,8 @@ type SelectedRequest<
       | (Mode extends DictionaryRule
           ? JsonSelection<
               Input,
-              // Project the body before inference. Matching the whole request
-              // expands every dictionary rule for an unresolved media range.
               {
-                body: FieldAt<
-                  CheckedRequestFields<
-                    Input,
-                    Json,
-                    Mode,
-                    Keys,
-                    { body: Original }
-                  >,
-                  "body"
-                >;
+                body: SelectedDictionaryBody<Input, Json, Mode, Keys, Original>;
               },
               Rule extends "range" ? Blob & FieldAt<Input, "body"> : Bounded,
               Guard
@@ -2459,15 +2489,17 @@ export type CheckedMediaRequest<
         >
       : Input;
 
-// A bounded object can hide a fractional literal from FractionalFields.
-// Infer only fields shared by the integer rules. The original request
-// still checks every field separately on mixed media and ordinary calls.
+type CommonIntegerFields<Rule> = keyof (Rule extends [
+  string,
+  infer Bound extends IntegerFields,
+]
+  ? Record<Bound["integerFields"][number], number>
+  : never);
+
 type RangeIntegerFields<
   Rule,
   Numeric,
-  Names = keyof (Rule extends [string, infer Bound extends IntegerFields]
-    ? Record<Bound["integerFields"][number], number>
-    : never),
+  Names = CommonIntegerFields<Rule>,
 > = string extends Names
   ? unknown
   : object | { body?: Partial<Record<Names & string, Numeric>> };

@@ -138,7 +138,6 @@ function requirements(
         break;
       }
 
-      // Presence proves a match only if the parent already checks the value.
       if (field.type !== "unknown" && field.type !== declared) {
         return undefined;
       }
@@ -193,7 +192,6 @@ function excludeOneOf(
   return next;
 }
 
-// Each competing branch must lack at least one of its required keys.
 function exclusions(
   others: Alternative[],
   required: Set<string>,
@@ -251,28 +249,35 @@ function projectedBranch(
   };
 }
 
-function keyTest(names: string[], declared?: Map<string, Field>): ObjectExpr {
+function forbiddenKeys(names: string[]): ObjectExpr {
   return {
     kind: "object",
-    // A group of excluded keys constrains just those names. The parent
-    // already decides whether a custom iterable is a valid object.
-    ...(declared === undefined && { additional: "never" }),
+    additional: "never",
+    sharedFields: true,
+    fields: names.map((name) => ({ name, required: false, type: "never" })),
+  };
+}
+
+function requiredKeys(
+  names: string[],
+  declared: Map<string, Field>
+): ObjectExpr {
+  return {
+    kind: "object",
     sharedFields: true,
     // A required unknown intersected with an optional field can still
     // yield undefined in a mapped request. Use the declared type here too.
     fields: names.map((name) => ({
       name,
-      required: declared !== undefined,
-      type: declared?.get(name)?.type ?? "never",
+      required: true,
+      type: declared.get(name)?.type ?? "never",
     })),
   };
 }
 
-// Exactly one key is present when it is in one half and all the
-// keys in the other half are absent. Emit each key once per level.
 function oneKey(names: string[], declared: Map<string, Field>): TypeExpr {
   if (names.length < 2) {
-    return keyTest(names, declared);
+    return requiredKeys(names, declared);
   }
 
   const mid = Math.floor(names.length / 2);
@@ -280,8 +285,8 @@ function oneKey(names: string[], declared: Map<string, Field>): TypeExpr {
   const right = names.slice(mid);
 
   return union([
-    intersect([oneKey(left, declared), keyTest(right)]),
-    intersect([oneKey(right, declared), keyTest(left)]),
+    intersect([oneKey(left, declared), forbiddenKeys(right)]),
+    intersect([oneKey(right, declared), forbiddenKeys(left)]),
   ]);
 }
 
@@ -331,12 +336,10 @@ function compactChoice(
 
   const active = exclusive
     ? oneKey(keys, declared)
-    : union(branches.map(({ names }) => keyTest([...names], declared)));
+    : union(branches.map(({ names }) => requiredKeys([...names], declared)));
 
   const type = intersect([base, active]);
 
-  // The request can omit undefined fields only when every name is
-  // required in at least one alternative.
   if (
     base.additional === "never" &&
     base.index === undefined &&
@@ -423,8 +426,6 @@ function requiredChoices(
   return { type: union(variants) };
 }
 
-// If all arms have the same scalar test on a key, that key cannot
-// distinguish them. Keep predicates such as patterns and references opaque.
 function distinguishingKeys(arms: ObjectExpr[]) {
   const tests = new Map<string, { type: TypeExpr; count: number }>();
 
@@ -447,8 +448,29 @@ function distinguishingKeys(arms: ObjectExpr[]) {
 
 function closedChoice(
   arms: ObjectExpr[],
+  exclusive: boolean,
   parent: ObjectExpr
 ): PropertyProjection | undefined {
+  const declared = new Map(parent.fields.map((field) => [field.name, field]));
+  const value = (name: string) => declared.get(name)?.type ?? "never";
+
+  function needsTest({ required, name, type }: Field) {
+    const allowed = value(name);
+
+    return (
+      required ||
+      (allowed !== "never" && type !== "unknown" && type !== allowed)
+    );
+  }
+
+  if (!exclusive) {
+    const covered = arms.some(
+      (arm) => arm.index === undefined && !arm.fields.some(needsTest)
+    );
+
+    return covered ? { type: parent } : undefined;
+  }
+
   if (parent.index === "never") {
     const matches = arms.filter(
       (arm) => !arm.fields.some((field) => field.required)
@@ -457,11 +479,6 @@ function closedChoice(
     return { type: matches.length === 1 ? parent : "never" };
   }
 
-  const declared = new Map(parent.fields.map((field) => [field.name, field]));
-  const value = (name: string) => declared.get(name)?.type ?? "never";
-
-  // Forbidden keys are absent. Other optional tests only matter if the
-  // parent permits a value that could fail the test.
   const possible = arms.filter(
     (arm) =>
       !arm.fields.some(
@@ -476,11 +493,7 @@ function closedChoice(
   const branches = possible.map<ObjectExpr>((arm) => ({
     ...arm,
     sharedFields: true,
-    fields: arm.fields.filter(
-      ({ required, name, type }) =>
-        required ||
-        (value(name) !== "never" && type !== "unknown" && type !== value(name))
-    ),
+    fields: arm.fields.filter(needsTest),
   }));
 
   const unconditional = branches.filter((arm) => !arm.fields.length);
@@ -497,17 +510,16 @@ function closedChoice(
     return undefined;
   }
 
-  // Without a distinguishing key all arms match, or none do.
   const keys = distinguishingKeys(branches);
 
   const positive = unconditional.some((arm) => arm.index === undefined)
     ? "unknown"
     : union(branches);
 
-  // An unconditional winner must defeat every other arm. If each tests
-  // just one key, every one of those keys must be present.
   if (unconditional.length && branches.every((arm) => arm.fields.length <= 1)) {
-    return { type: intersect([parent, positive, keyTest(keys, declared)]) };
+    return {
+      type: intersect([parent, positive, requiredKeys(keys, declared)]),
+    };
   }
 
   if (
@@ -517,7 +529,7 @@ function closedChoice(
     return undefined;
   }
 
-  const needed = union(keys.map((name) => keyTest([name], declared)));
+  const needed = union(keys.map((name) => requiredKeys([name], declared)));
 
   return { type: intersect([parent, positive, needed]) };
 }
@@ -528,16 +540,33 @@ export function propertyChoices(
   parent?: ObjectExpr
 ): PropertyProjection | undefined {
   if (
-    exclusive &&
-    parent?.additional === "never" &&
-    arms.some(
-      (arm) => !arm.fields.length || arm.fields.some((field) => !field.required)
+    arms.every(
+      (arm) =>
+        arm.fields.length > 0 && arm.fields.every((field) => field.required)
     )
   ) {
-    const size = arms.reduce((n, arm) => n + arm.fields.length + 1, 0);
-
-    return size > typeProductLimit ? undefined : closedChoice(arms, parent);
+    return requiredChoices(arms, exclusive, parent);
   }
 
-  return requiredChoices(arms, exclusive, parent);
+  const size = arms.reduce((n, arm) => n + arm.fields.length + 1, 0);
+
+  if (size > typeProductLimit) {
+    return undefined;
+  }
+
+  if (parent?.additional === "never") {
+    return closedChoice(arms, exclusive, parent);
+  }
+
+  if (!exclusive || arms.length < 2) {
+    return undefined;
+  }
+
+  const optional = arms.every((arm) =>
+    arm.fields.every((field) => !field.required)
+  );
+
+  return optional && !distinguishingKeys(arms).length
+    ? { type: "never" }
+    : undefined;
 }

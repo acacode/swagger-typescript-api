@@ -16,6 +16,7 @@ import type {
   PropertyChoice,
 } from "../runtime/representations.ts";
 import * as compilerApi from "../typescript.ts";
+import { patternKey } from "./composition.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import type { PropertyProjection } from "./property-choices.ts";
@@ -45,6 +46,7 @@ import {
   intersect,
   isEnumeration,
   objectProjection,
+  patternBranches,
   tupleLength,
   typeKeys,
   union,
@@ -92,13 +94,16 @@ export const scalarLiteral = (value: string | number, int64 = false) => {
     : node;
 };
 
-function indexSignature(type: ts.TypeNode) {
+function indexSignature(
+  type: ts.TypeNode,
+  keyType: ts.TypeNode = f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
+) {
   const index = f.createParameterDeclaration(
     undefined,
     undefined,
     f.createIdentifier("key"),
     undefined,
-    f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword)
+    keyType
   );
 
   return f.createIndexSignature(undefined, [index], type);
@@ -420,7 +425,7 @@ interface ArrayRequirements {
   max: number;
 }
 
-function resolveReference(member: TypeExpr, lookup: Lookup) {
+export function resolveReference(member: TypeExpr, lookup: Lookup): TypeExpr {
   if (isString(member) || member.kind !== "ref") {
     return member;
   }
@@ -907,17 +912,15 @@ function acceptsNonObjects(type: Extract<TypeExpr, { kind: "untyped" }>) {
 function presenceBranch(
   member: TypeExpr,
   lookup: Lookup,
-  sibling?: ObjectExpr
+  allowOptional = false
 ):
   | {
       object: ObjectExpr;
       untyped: Extract<TypeExpr, { kind: "untyped" }> | undefined;
     }
   | undefined {
-  // Key presence cannot prove a match if a referenced branch has a
-  // predicate such as not that was erased from its TypeScript projection.
-  const constraints = (id: string) => lookup(id, "constraints");
-  const source = resolveReference(member, constraints);
+  const lookupConstraints = (id: string) => lookup(id, "constraints");
+  const source = resolveReference(member, lookupConstraints);
 
   const untyped =
     !isString(source) && source.kind === "untyped" ? source : undefined;
@@ -927,7 +930,7 @@ function presenceBranch(
   }
 
   const object = untyped
-    ? resolveReference(untyped.object, constraints)
+    ? resolveReference(untyped.object, lookupConstraints)
     : source;
 
   if (!isContainer(object) || object.kind !== "object") {
@@ -942,8 +945,6 @@ function presenceBranch(
   ) {
     return undefined;
   }
-
-  const allowOptional = sibling?.additional === "never";
 
   if (
     (!allowOptional && !object.fields.length) ||
@@ -993,10 +994,20 @@ function projectPresence(
   const objectOnly =
     parent !== undefined && !isString(parent) && parent.kind === "object";
 
-  const sibling = exclusive && objectOnly ? object : undefined;
+  function allowOptional(member: TypeExpr) {
+    if (parent !== undefined && !objectOnly) {
+      return false;
+    }
+
+    // A discriminator can select named models with identical optional fields.
+    return (
+      object?.additional === "never" ||
+      (exclusive && !isString(member) && member.kind === "object")
+    );
+  }
 
   for (const member of choice.members) {
-    const arm = presenceBranch(member, lookup, sibling);
+    const arm = presenceBranch(member, lookup, allowOptional(member));
 
     if (!arm) {
       return undefined;
@@ -1121,12 +1132,8 @@ function typedDictionary(
   let budget = typeProductLimit;
 
   for (const item of choice.members) {
-    // A reference projection can hide a constraint that determines membership.
-    if (!isString(item) && item.kind === "ref") {
-      return undefined;
-    }
-
-    const branch = presenceBranch(item, lookup);
+    const inline = isString(item) || item.kind !== "ref";
+    const branch = inline ? presenceBranch(item, lookup) : undefined;
     const arm = branch && scalarRequirements(branch.object.fields);
 
     if (!arm) {
@@ -1278,7 +1285,6 @@ function itemFractions(
     }
   }
 
-  // A fractional alternative in one slot cannot relax a different slot.
   return array.prefix.length && exceptions.size ? undefined : exceptions;
 }
 
@@ -1516,7 +1522,6 @@ function closedDictionaryFields(
     : undefined;
 }
 
-// An object-only sibling rules out scalar and array alternatives.
 function objectArms(member: TypeExpr, lookup: Lookup) {
   const source = resolveReference(member, lookup);
 
@@ -1695,8 +1700,6 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   return candidates.flatMap<TypeExpr>((member) => {
     const choice = resolveReference(member, lookup);
 
-    // Projected key choices already share a parent. An exclusion mask
-    // forbids its own keys without closing the sibling's required fields.
     if (
       isContainer(choice) &&
       choice.kind === "object" &&
@@ -2199,6 +2202,91 @@ function fieldType(
     : f.createUnionTypeNode([declared, inherited]);
 }
 
+const prototypeKeys = Object.getOwnPropertyNames(Object.prototype);
+
+function patternIndex(source: string) {
+  const match = patternKey(source);
+
+  if (!match || !match.name || !(match.prefix || match.suffix)) {
+    return null;
+  }
+
+  // A missing key may still read a method inherited from Object.prototype.
+  const pattern = new RegExp(source, "u");
+
+  if (prototypeKeys.some((name) => pattern.test(name))) {
+    return null;
+  }
+
+  const { name, prefix, suffix } = match;
+  const string = f.createKeywordTypeNode(ts.SyntaxKind.StringKeyword);
+  const spans = [];
+
+  if (prefix && suffix) {
+    const middle = f.createTemplateMiddle(name, "", ts.TokenFlags.None);
+    spans.push(f.createTemplateLiteralTypeSpan(string, middle));
+  }
+
+  const tail = f.createTemplateTail(prefix ? "" : name, "", ts.TokenFlags.None);
+  spans.push(f.createTemplateLiteralTypeSpan(string, tail));
+
+  return f.createTemplateLiteralTypeNode(
+    f.createTemplateHead(suffix ? "" : name, "", ts.TokenFlags.None),
+    spans
+  );
+}
+
+function patternIndexes(
+  expr: ObjectExpr,
+  context: Projection,
+  emit: (expr: TypeExpr) => ts.TypeNode
+) {
+  const indexes: ts.TypeNode[] = [];
+  const { patterns } = expr;
+
+  if (
+    !patterns ||
+    expr.index === "never" ||
+    context.patternBranches().has(patterns)
+  ) {
+    return indexes;
+  }
+
+  // An overlapping pattern or declared property can promote an integer to bigint.
+  const shared =
+    expr.sharedNumbers === true ||
+    expr.fields.length > 0 ||
+    patterns.some(
+      ({ type }) => !isString(type) || type === "int64" || type === "unknown"
+    );
+
+  for (const { source, type } of patterns) {
+    if (
+      !isString(type) ||
+      type === "unknown" ||
+      type === "Blob" ||
+      type === expr.index
+    ) {
+      continue;
+    }
+
+    const keyType = isString(source) ? patternIndex(source) : null;
+
+    if (keyType) {
+      const value =
+        shared && (type === "number" || type === "integer")
+          ? union([type, "int64"])
+          : type;
+
+      indexes.push(
+        f.createTypeLiteralNode([indexSignature(emit(value), keyType)])
+      );
+    }
+  }
+
+  return indexes;
+}
+
 function objectType(
   expr: ObjectExpr,
   ordinary: (expr: TypeExpr) => ts.TypeNode,
@@ -2260,6 +2348,7 @@ function objectType(
 
   if (expr.index !== undefined) {
     const signature = indexSignature(emit(expr.index));
+    const indexes = patternIndexes(expr, context, emit);
 
     // Optional properties implicitly include undefined for some consumers.
     // Keep that detail out of the index signature for other keys.
@@ -2267,13 +2356,18 @@ function objectType(
       expr.index !== "unknown" &&
       expr.fields.some((field) => !field.required)
     ) {
-      return f.createIntersectionTypeNode([
-        f.createTypeLiteralNode(fields),
-        f.createTypeLiteralNode([signature]),
-      ]);
+      indexes.unshift(f.createTypeLiteralNode([signature]));
+    } else {
+      fields.push(signature);
     }
 
-    fields.push(signature);
+    // Separate signatures let overlapping patterns impose unrelated constraints.
+    if (indexes.length) {
+      return f.createIntersectionTypeNode([
+        f.createTypeLiteralNode(fields),
+        ...indexes,
+      ]);
+    }
   }
 
   if (guard === "closed") {
@@ -2560,6 +2654,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
 
 type Projection = ReturnType<typeof projection> & {
   closedObject: () => ts.TypeNode;
+  patternBranches: () => ReturnType<typeof patternBranches>;
   budgets: ReturnType<typeof typeProducts>["budgets"];
   declaredKeys: (keys: string[], guarded: boolean) => ts.TypeNode;
 };
@@ -2744,7 +2839,6 @@ function typeEmitter(
     const member = share ? type : expr;
 
     function emit(item: TypeExpr) {
-      // Reuse nested projections inside repeated tuple items and object choices.
       return render(item, repeat && !share);
     }
 
@@ -2894,7 +2988,8 @@ const enumDeclarations = (
 export function emitDeclarations(
   env: TypeEnvironment,
   options: Options,
-  unique: (name: string) => string
+  unique: (name: string) => string,
+  inlineTypes: ReadonlySet<TypeExpr>
 ) {
   const products = typeProducts(unique);
   const helpers: ts.Statement[] = [];
@@ -2942,25 +3037,35 @@ export function emitDeclarations(
 
     const declared = f.createTypeReferenceNode("DeclaredKeys", [
       f.createTupleTypeNode(keys.map((name) => literalType(name))),
-      // A second array guard adds length to keyof even for closed records.
       ...(guarded
         ? [f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)]
         : []),
     ]);
 
-    // DeclaredKeys contributes one two-way union per tuple of required
-    // names, even if several intersected schemas require the same tuple.
     products.widths.set(declared, 2);
     guards.set(id, declared);
 
     return declared;
   }
 
-  const shared = { closedObject, declaredKeys, budgets: products.budgets };
+  const input = projection(env, "input");
+  const output = projection(env, "output");
+  let branches: ReturnType<typeof patternBranches> | undefined;
+
+  const shared = {
+    closedObject,
+    declaredKeys,
+    budgets: products.budgets,
+    patternBranches: () =>
+      (branches ??= patternBranches(
+        [...env.types.values(), ...inlineTypes],
+        (id) => [input.lookup(id) ?? "unknown", output.lookup(id) ?? "unknown"]
+      )),
+  };
 
   const projections = {
-    input: { ...projection(env, "input"), ...shared },
-    output: { ...projection(env, "output"), ...shared },
+    input: { ...input, ...shared },
+    output: { ...output, ...shared },
   };
 
   function reserveType(source: NodeRef): SharedType {

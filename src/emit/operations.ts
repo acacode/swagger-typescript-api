@@ -1,7 +1,7 @@
 import * as ts from "typescript/ast";
 
 import type { ClosedBound } from "../compiler/composition.ts";
-import { literalPatternName } from "../compiler/composition.ts";
+import { patternKey } from "../compiler/composition.ts";
 import type { InputDictionary } from "../compiler/emit.ts";
 import {
   inputDictionary,
@@ -9,6 +9,7 @@ import {
   inputProperties,
   integerValues,
   isScalarChoice,
+  resolveReference,
 } from "../compiler/emit.ts";
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
 import { typeProjection } from "../compiler/names.ts";
@@ -39,6 +40,7 @@ import type {
   DictionaryRule,
   IntegerFields,
   IntegerItems,
+  PatternValue,
 } from "../runtime/representations.ts";
 import {
   bodyEncoding,
@@ -1298,44 +1300,82 @@ function requestRule(media: RequestMedia<RuntimeRef>) {
   return mediaSpecificity(media.type) < 2 ? "range" : "open";
 }
 
-function patternRule(entry: InputDictionary): DictionaryRule | undefined {
-  if (
-    !entry.patterns ||
-    entry.index !== "unknown" ||
-    (entry.additional !== undefined && entry.additional !== "unknown")
-  ) {
+function patternValue(
+  expr: TypeExpr,
+  lookup: EmittedSchemas["inputType"]
+): PatternValue | undefined {
+  const type = resolveReference(typeProjection(expr), lookup);
+
+  const choice =
+    !isString(type) && "members" in type && type.kind !== "intersection";
+
+  const values: PatternValue = [];
+
+  for (const part of choice ? type.members : [type]) {
+    const value = resolveReference(typeProjection(part), lookup);
+
+    if (isString(value) && value !== "Blob" && value !== "int64") {
+      values.push(value);
+    } else if (
+      !isString(value) &&
+      value.kind === "literal" &&
+      value.value === null
+    ) {
+      values.push("null");
+    } else {
+      return undefined;
+    }
+  }
+
+  // Only disjoint scalar alternatives make oneOf equivalent to a union.
+  if (choice && type.kind === "oneOf") {
+    const kinds = new Set(values.map((v) => (v === "integer" ? "number" : v)));
+
+    if (kinds.size !== values.length || kinds.has("unknown")) {
+      return undefined;
+    }
+  }
+
+  return values;
+}
+
+function patternRule(
+  entry: InputDictionary,
+  lookup: EmittedSchemas["inputType"]
+): DictionaryRule | undefined {
+  const additional = patternValue(entry.additional ?? "unknown", lookup);
+
+  if (!entry.patterns || !additional) {
     return undefined;
   }
 
   const patterns = [];
 
   for (const { source, type } of entry.patterns) {
-    if (!isString(source) || !isString(type)) {
+    const key = isString(source) ? patternKey(source) : undefined;
+    const value = patternValue(type, lookup);
+
+    if (!key || !value) {
       return undefined;
     }
 
-    if (type === "never" || type === "Blob" || type === "int64") {
-      return undefined;
-    }
-
-    const key = literalPatternName(source);
-    const name = key ?? literalPatternName(`${source}$`);
-
-    if (name === undefined) {
-      return undefined;
-    }
-
-    patterns.push({ name, prefix: key === undefined, value: type });
+    patterns.push({ ...key, value });
   }
 
-  return { patterns, integerItems: entry.integerItems ?? false };
+  return {
+    patterns,
+    integerItems: entry.integerItems ?? false,
+    declared: Object.fromEntries(
+      entry.fields.map(({ name, type }) => [
+        name,
+        integerValues(typeProjection(resolveReference(type, lookup))),
+      ])
+    ),
+    additional,
+  };
 }
 
-function dictionaryRule(entry: InputDictionary): DictionaryRule | undefined {
-  if (entry.patterns) {
-    return patternRule(entry);
-  }
-
+function dictionaryRule(entry: InputDictionary): DictionaryRule {
   if (!integerValues(entry.additional ?? entry.index ?? "unknown")) {
     const { integerItems = false } = entry;
 
@@ -1367,7 +1407,11 @@ function dictionaryInput(
     return model;
   }
 
-  const rule = entry.choice ?? dictionaryRule(entry);
+  const rule =
+    entry.choice ??
+    (entry.patterns
+      ? patternRule(entry, schemas.inputType)
+      : dictionaryRule(entry));
 
   if (rule === undefined) {
     return model;
@@ -1376,6 +1420,7 @@ function dictionaryInput(
   dictionaries.set(media.type, rule);
 
   if (
+    entry.patterns ||
     !entry.fields.length ||
     entry.additional === undefined ||
     entry.additional === entry.index

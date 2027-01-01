@@ -75,6 +75,7 @@ export function collectSchemas<T>(
   const scoped = { ...model, graph };
   const translator = new TypeTranslator(scoped, options, report);
   const roots: ValidationRoot[] = [];
+  const inlineTypes = new Set<TypeExpr>();
   const jsonBodies = new Map<Media, TypeExpr>();
   const inputs = new Set<TypeExpr>();
   const textScalars = new Map<Media, TextDecoding>();
@@ -273,6 +274,7 @@ export function collectSchemas<T>(
             )
           : translator.translate(node, direction, hint, wire);
 
+      inlineTypes.add(expr);
       collectInput(expr, media, direction);
 
       if (needsValidator(expr, media, direction)) {
@@ -317,6 +319,7 @@ export function collectSchemas<T>(
       imported,
       options,
       roots,
+      inlineTypes,
       inputs,
       jsonBodies,
       textScalars,
@@ -369,6 +372,7 @@ export function emitSchemas({
   env,
   options,
   roots,
+  inlineTypes,
   inputs,
   jsonBodies,
   textScalars,
@@ -385,7 +389,7 @@ export function emitSchemas({
     ])
   );
 
-  const declarations = emitDeclarations(env, options, unique);
+  const declarations = emitDeclarations(env, options, unique, inlineTypes);
 
   const { arrays, nested, required } = nestedJsonFields(
     inputs,

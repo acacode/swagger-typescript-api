@@ -51,13 +51,36 @@ const hasPatterns = (schema: Raw) =>
 const propertyNames = ({ properties }: Raw) =>
   isRecord(properties) ? Object.keys(properties) : [];
 
-// Accept only anchored text and escapes for literal regexp punctuation.
-const literalPattern = /^\^(?:[^\\^$.*+?()[\]{}|]|\\[\\^$.*+?()[\]{}|/])*\$$/u;
+// Accept literal text, escaped regexp punctuation and optional anchors.
+const literalPattern =
+  /^(?<start>\^)?(?<text>(?:[^\\^$.*+?()[\]{}|]|\\[\\^$.*+?()[\]{}|/])*)(?<end>\$)?$/u;
 
-export const literalPatternName = (key: string) =>
-  literalPattern.test(key)
-    ? key.slice(1, -1).replaceAll(/\\(?<char>.)/gu, "$<char>")
-    : undefined;
+export function patternKey(
+  source: string
+): { name: string; prefix: boolean; suffix: boolean } | undefined {
+  const parts = literalPattern.exec(source === "(?:)" ? "" : source)?.groups;
+  const text = parts?.["text"];
+
+  const prefix = parts?.["end"] === undefined;
+  const suffix = parts?.["start"] === undefined;
+
+  // Unicode regexps cannot match half of a surrogate pair at a wildcard.
+  if (text === undefined || ((prefix || suffix) && !text.isWellFormed())) {
+    return undefined;
+  }
+
+  return {
+    name: text.replaceAll(/\\(?<char>.)/gu, "$<char>"),
+    prefix,
+    suffix,
+  };
+}
+
+export function literalPatternName(source: string) {
+  const key = patternKey(source);
+
+  return key && !key.prefix && !key.suffix ? key.name : undefined;
+}
 
 function patternNames(schema: Raw) {
   const patterns = schema["patternProperties"];
@@ -1665,8 +1688,6 @@ function selectorBudget(
   return groups.size ? typeProductLimit / product : 0;
 }
 
-// Count only alternatives of the same object. A property starts another
-// product, and an untyped guard contributes only its object case.
 function selectorWidth(value: TypeExpr): number {
   if (isString(value)) {
     return 1;
@@ -1700,8 +1721,6 @@ export function limitSelectorProducts(
     return type;
   }
 
-  // Keep outer guards first and divide the remaining checks among siblings.
-  // Runtime constraints still check every branch.
   const root = { projection: type };
   const pending = [root];
 
@@ -1742,16 +1761,21 @@ export function limitSelectorProducts(
     return guard;
   }
 
+  function projectSibling(projection: TypeExpr, siblings: number) {
+    const share = Math.ceil(remaining / siblings);
+    const reserved = remaining - share;
+    remaining = share;
+    const result = project(projection);
+    remaining += reserved;
+
+    return result;
+  }
+
   while (pending.length) {
     const level = pending.splice(0);
 
     for (const [index, guard] of level.entries()) {
-      const reserved =
-        remaining - Math.ceil(remaining / (level.length - index));
-
-      remaining -= reserved;
-      guard.projection = project(guard.projection);
-      remaining += reserved;
+      guard.projection = projectSibling(guard.projection, level.length - index);
     }
   }
 
@@ -1767,7 +1791,7 @@ export function presenceName(graph: Graph, predicate: NodeRef) {
     : undefined;
 }
 
-function ordinaryInteger(graph: Graph, child: Composition) {
+function needsIntegerFallback(graph: Graph, child: Composition) {
   const choice = child.integerChoice;
 
   if (choice?.canEmitBigInt !== true || hasInt64Format(graph, child.roots)) {
@@ -1778,7 +1802,6 @@ function ordinaryInteger(graph: Graph, child: Composition) {
     return true;
   }
 
-  // An integer literal can accept the same bigint without a selector.
   const layers = literalLayers(graph, child.roots, "declarations");
 
   return (
@@ -1845,21 +1868,23 @@ function integerFallbacks(
     return null;
   }
 
-  // A referenced format can appear on both visited and skipped paths.
-  // Only constrain fields whose complete set of sources is known.
-  for (const arms of skipped) {
-    for (const child of arms.values()) {
-      for (const id of child.formats) {
-        triggers.delete(id);
-      }
+  function discardSkippedSources() {
+    for (const arms of skipped) {
+      for (const child of arms.values()) {
+        for (const id of child.formats) {
+          triggers.delete(id);
+        }
 
-      if (child.arms) {
-        skipped.add(child.arms);
+        if (child.arms) {
+          skipped.add(child.arms);
+        }
       }
     }
   }
 
-  function fallback(
+  discardSkippedSources();
+
+  function inactiveInteger(
     alternatives: NodeRef[]
   ): Omit<IntegerFallback, "names"> | undefined {
     const sources = new Set<IntegerTrigger[]>();
@@ -1885,18 +1910,16 @@ function integerFallbacks(
       return undefined;
     }
 
-    // A direct source already has an active branch. Otherwise attach the
-    // complete fallback to one selector without projecting its constraints.
-    const direct = project
+    const directTrigger = project
       ? sources.values().find((path) => path.length === 1)
       : undefined;
 
-    if (direct?.[0]) {
-      sources.delete(direct);
+    if (directTrigger?.[0]) {
+      sources.delete(directTrigger);
 
       return {
-        selector: direct[0].selector,
-        when: direct[0].negative ? "present" : "absent",
+        selector: directTrigger[0].selector,
+        when: directTrigger[0].negative ? "present" : "absent",
         others: [...sources],
       };
     }
@@ -1918,13 +1941,12 @@ function integerFallbacks(
       return;
     }
 
-    if (!ordinaryInteger(graph, child)) {
+    if (!needsIntegerFallback(graph, child)) {
       return;
     }
 
-    const guard = fallback(alternatives);
+    const guard = inactiveInteger(alternatives);
 
-    // If the paths overflowed, only narrow an existing selector arm.
     if (!guard || (skipped.size > 0 && guard.others.length > 0)) {
       return;
     }
@@ -2775,8 +2797,6 @@ const hasDictionaryIndex = ({ schema }: Layer) =>
   schema["additionalProperties"] === false ||
   schema["maxProperties"] === 0;
 
-// Collect names only. Each branch supplies its own value type when translated,
-// so independent alternatives never have to be paired here.
 function dictionaryFields(
   graph: Graph,
   layers: Layer[],
@@ -4055,11 +4075,10 @@ export function sharedScope(
     return inheritInteger(initial, inheritedChoice);
   }
 
-  // Keep a presence guard without sharing its optional int64 conversion
-  // with siblings when the trigger is absent.
-  return mode === "composition" && initial.keys?.directional?.project === true
-    ? { ...initial, localSelectors: true }
-    : undefined;
+  const keepLocalSelectors =
+    mode === "composition" && initial.keys?.directional?.project === true;
+
+  return keepLocalSelectors ? { ...initial, localSelectors: true } : undefined;
 }
 
 function branchSiblings(
@@ -4212,8 +4231,6 @@ function branchConstraints(
   const conditional = rules?.objectBranches?.get(branch.id);
   const local = !conditional && !numeric && !inherited.length;
 
-  // A presence test adds no second schema for any field of a plain
-  // object. Rebuilding the parent's property groups cannot project a value.
   const presence =
     alternative &&
     onlyKeywords(fields(branch), ["type", "required"]) &&

@@ -92,9 +92,6 @@ function recordArm(type: ts.TypeNode) {
   return ts.isTypeLiteralNode(object) ? { guard, object } : null;
 }
 
-// Integer propagation can give two fields the same emitted type even when
-// only one schema documents the format. References stop at their target so
-// recursive models never expand here.
 function projectedChoices(
   resolve: (type: ts.TypeNode) => ts.TypeNode,
   native: (type: ts.TypeNode) => boolean
@@ -276,11 +273,9 @@ function projectedChoices(
 
   function sharedFactors(parts: readonly ts.TypeNode[]) {
     const groups = new Map<string, Choices>();
-    const inline = new Set(parts.filter(ts.isUnionTypeNode));
+    const inlineUnions = new Set(parts.filter(ts.isUnionTypeNode));
 
-    // Prefer inline terms. Named alternatives keep their own declarations
-    // and must not inherit documentation from this particular intersection.
-    for (const part of inline) {
+    for (const part of inlineUnions) {
       const group = choices(part);
       groups.set(group.signature, group);
     }
@@ -295,7 +290,7 @@ function projectedChoices(
         return false;
       }
 
-      if (inline.has(type)) {
+      if (inlineUnions.has(type)) {
         for (const [id, item] of group.terms) {
           const kept = shared.terms.get(id);
 
@@ -309,8 +304,6 @@ function projectedChoices(
     };
   }
 
-  // Inline enums may have separate generated names at every schema site.
-  // Compare their literals only when the compiler emits structural types.
   function valueKey(value: ts.TypeNode) {
     const target = resolve(value);
 
@@ -336,8 +329,6 @@ function projectedChoices(
     }
   }
 
-  // A dictionary index can contain both an inline union and an alias for
-  // the same choices. Inspect each union once and keep its fields' owner.
   function* recordArms(
     group: ts.UnionTypeNode,
     part: ts.TypeNode,
@@ -508,8 +499,6 @@ export function typeProducts(unique: (name: string) => string) {
     return type;
   }
 
-  // Keep a named union's arms shared, including recursive fields. A fresh
-  // reference lets enum projection narrow only this intersection.
   function armReference(part: ts.TypeNode, arm: ts.TypeNode) {
     if (!ts.isTypeReferenceNode(part) || !ts.isIdentifier(part.typeName)) {
       return arm;
@@ -534,8 +523,6 @@ export function typeProducts(unique: (name: string) => string) {
 
   const factors = projectedChoices(resolve, (type) => nativeEnums.has(type));
 
-  // Moving the only varying field into a property union preserves all
-  // correlations. projectFields checks products inside repeated keys.
   function compactFields(
     parts: ts.TypeNode[],
     count: (amount: number) => void
@@ -603,7 +590,7 @@ export function typeProducts(unique: (name: string) => string) {
     const seen = new Set<ts.TypeNode>();
     const owners = new Map<ts.TypeNode, ts.TypeNode>();
 
-    function collect(part: ts.TypeNode, parent?: ts.TypeNode) {
+    function countOwnedFactors(part: ts.TypeNode, parent?: ts.TypeNode) {
       const target = resolve(part);
 
       if (seen.has(target)) {
@@ -617,13 +604,12 @@ export function typeProducts(unique: (name: string) => string) {
         count(target.types.length);
 
         for (const child of target.types) {
-          collect(child, owner);
+          countOwnedFactors(child, owner);
         }
 
         return;
       }
 
-      // Debit the owning projection before matching, even for disjoint tags.
       if (ts.isUnionTypeNode(target)) {
         count(factors.choices(target).terms.size);
       }
@@ -632,10 +618,9 @@ export function typeProducts(unique: (name: string) => string) {
     }
 
     for (const part of type.types) {
-      collect(part);
+      countOwnedFactors(part);
     }
 
-    // An inline union in a named intersection still belongs to that alias.
     const required = new Set<number>();
 
     for (const record of seen) {
@@ -648,8 +633,6 @@ export function typeProducts(unique: (name: string) => string) {
       }
     }
 
-    // A & (A | B) is A. Object projections can also inline A's required
-    // fields and add optional names from B to the enclosing object.
     const implied = new Map<ts.TypeNode, boolean>();
 
     function included(arm: ts.TypeNode): boolean {
@@ -756,9 +739,7 @@ export function typeProducts(unique: (name: string) => string) {
       return product * Math.max(scalars, 1);
     }
 
-    function isolate(member: ts.TypeNode, start: number) {
-      // Enum projection can rewrite a retained factor. Give it a use site
-      // distinct from the declaration we just partially flattened.
+    function preserveReference(member: ts.TypeNode, start: number) {
       if (ts.isTypeReferenceNode(member)) {
         budgets.get(type)?.(parts.length - start);
 
@@ -786,7 +767,6 @@ export function typeProducts(unique: (name: string) => string) {
         const start = parts.length;
         let complete = true;
 
-        // A forward alias may itself need to join tagged alternatives.
         measure(target);
 
         for (const part of reduced.get(target) ?? target.types) {
@@ -800,7 +780,7 @@ export function typeProducts(unique: (name: string) => string) {
         }
 
         if (!complete) {
-          isolate(member, start);
+          preserveReference(member, start);
 
           return false;
         }
@@ -894,7 +874,8 @@ export function typeProducts(unique: (name: string) => string) {
   // many combinations, put its reduced product in one local alias.
   function projectFields(root: ts.IntersectionTypeNode, source: NodeRef) {
     const count = budgets.get(root);
-    const memo = new Map<string, string | undefined>();
+    const projecting = Symbol("projecting");
+    const memo = new Map<string, string | null | typeof projecting>();
     const ids = new Map<ts.TypeNode, number>();
 
     function identity(node: ts.TypeNode) {
@@ -914,8 +895,6 @@ export function typeProducts(unique: (name: string) => string) {
     const collect = projectionGroups(resolve, emittedTerms);
 
     function needsProjection(uses: FieldUse[], seen: Set<string>): boolean {
-      // The same union can occur on both sides of a recursive reference.
-      // Count its alternatives once, as reduceProduct does for direct uses.
       const distinct = new Map<string | ts.TypeNode, ts.TypeNode>();
 
       for (const { value } of uses) {
@@ -991,7 +970,6 @@ export function typeProducts(unique: (name: string) => string) {
       uses: FieldUse[],
       descend: (parts: FieldUse[]) => ts.TypeNode[] | undefined
     ) {
-      // Unconstrained sibling keys share the same dictionary product.
       const targets = [
         ...new Set(uses.map(({ value }) => resolve(value))),
       ].filter((target) => target.kind !== ts.SyntaxKind.UnknownKeyword);
@@ -1002,23 +980,20 @@ export function typeProducts(unique: (name: string) => string) {
 
       const key = targets.map(identity).join(" ");
 
-      if (memo.has(key)) {
-        return memo.get(key) ?? null;
+      const cached = memo.get(key);
+
+      if (cached !== undefined) {
+        return cached === projecting ? null : cached;
       }
 
-      // A recursive group can point back to itself through a property.
-      memo.set(key, undefined);
+      memo.set(key, projecting);
 
       const size = targets.reduce((n, t) => n * width(t), 1);
       const smaller = size > typeProductLimit ? intersect(uses) : undefined;
 
       const result = descend(smaller ? asUses(smaller) : uses) ?? smaller;
 
-      if (!result) {
-        return null;
-      }
-
-      const name = aliasFor(result);
+      const name = result ? aliasFor(result) : null;
       memo.set(key, name);
 
       return name;
@@ -1219,8 +1194,6 @@ export function typeProducts(unique: (name: string) => string) {
 
         projectFields(node, source);
 
-        // Joined tags and split alternatives can introduce new intersections
-        // whose own fields still distribute when a caller reads them.
         for (const part of reduced.get(node) ?? []) {
           if (generated.has(part)) {
             pending.push(part);
@@ -1288,8 +1261,6 @@ export function typeProducts(unique: (name: string) => string) {
     }
 
     function compare(left: Position, right: Position) {
-      // The index and a named field can independently compact to the same
-      // union. Its enum alternatives never need to intersect one another.
       if (
         ts.isUnionTypeNode(left.type) &&
         ts.isUnionTypeNode(right.type) &&
@@ -1454,7 +1425,6 @@ export function typeProducts(unique: (name: string) => string) {
     function rewrite(root: ts.Node, changes: Map<ts.Node, ts.Node>) {
       const nodes = [...walk(root)];
 
-      // A local enum projection may target only the newly joined arms.
       if (
         changes === updates &&
         !nodes.some((node) => changes.has(node) || names.has(node))
@@ -1462,13 +1432,16 @@ export function typeProducts(unique: (name: string) => string) {
         return;
       }
 
+      function rewriteChildren(
+        node: ts.Node,
+        visit: (child: ts.Node) => ts.Node
+      ) {
+        return ts.visitEachChild(changes.get(node) ?? updated(node), visit);
+      }
+
       function substitute(node: ts.Node): ts.Node {
-        // The replacement union and its intersections are absent from walk(root).
         if (generated.has(node)) {
-          return ts.visitEachChild(
-            changes.get(node) ?? updated(node),
-            substitute
-          );
+          return rewriteChildren(node, substitute);
         }
 
         const name = names.get(node);
@@ -1479,10 +1452,7 @@ export function typeProducts(unique: (name: string) => string) {
       }
 
       for (const node of nodes.toReversed()) {
-        const next = ts.visitEachChild(
-          changes.get(node) ?? updated(node),
-          substitute
-        );
+        const next = rewriteChildren(node, substitute);
 
         if (node !== next) {
           const docs = emitContext.getSyntheticLeadingComments(node);

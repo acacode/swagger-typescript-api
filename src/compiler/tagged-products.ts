@@ -19,7 +19,6 @@ interface Factors {
   addTerm: (terms: Map<number, ts.TypeNode>, item: ts.TypeNode) => boolean;
 }
 
-// Fields present on exactly the same factors form one composite key.
 function partitions(columns: Field[][]) {
   const parts = Map.groupBy(columns.flat(), ({ part }) => part);
 
@@ -39,12 +38,11 @@ function partitions(columns: Field[][]) {
     return { part, arms };
   });
 
-  // Preserve the order of joins already possible with distinct tags.
-  return { groups, distinct, diversity: distinct > 1 ? 0 : diversity };
+  const tieBreak = distinct > 1 ? 0 : diversity;
+
+  return { groups, distinct, tieBreak };
 }
 
-// A shared constant rules out no combinations. Keep the factors separate
-// so their other fields can still be compacted independently.
 function fixedTag(groups: TaggedGroup[]) {
   const tag = groups[0]?.arms.keys().next().value;
 
@@ -114,7 +112,7 @@ export function taggedProduct(
   );
 
   const candidates = Array.from(shared.values(), partitions).toSorted(
-    (a, b) => b.distinct - a.distinct || b.diversity - a.diversity
+    (a, b) => b.distinct - a.distinct || b.tieBreak - a.tieBreak
   );
 
   function create(build: () => ts.TypeNode) {

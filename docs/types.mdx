@@ -42,8 +42,8 @@ An open object model with only optional fields accepts an existing object even i
 A string index signature covers every key, including named properties. If `name` is a string and `additionalProperties` requires numbers, the generated index allows `string | number` and the compiler reports `SCHEMA_APPROXIMATION`. For a JSON body, the client can check extra keys that are still visible at the call site. In this example, TypeScript rejects the call because `maths` is a string.
 
 ```ts
-const scores = { name: "Ada", maths: "ten" }
-client.results.save({ body: scores })
+const scores = { name: "Ada", maths: "ten" };
+client.results.save({ body: scores });
 ```
 
 If the schema gives a key more than one constraint, they all apply to that key. For example, a dictionary of numbers combined through `allOf` with a `patternProperties` rule for `^score$` allowing strings or numbers still requires a number for `score`. The generated type for `Row["score"]` also includes `undefined` if the key is optional.

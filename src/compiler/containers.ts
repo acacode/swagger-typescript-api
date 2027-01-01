@@ -568,10 +568,7 @@ function compilePatterns({
     checkPatternBounds(graph, expressions);
   }
 
-  const patterns = expressions.map(({ pattern, type }) => ({
-    source: pattern.source,
-    type,
-  }));
+  const patterns = expressions.map(({ key, type }) => ({ source: key, type }));
 
   const matches = (name: string) =>
     expressions.some(({ pattern }) => pattern.test(name));
@@ -619,9 +616,7 @@ function compilePatterns({
     ]);
   };
 
-  // Only the TypeScript type can treat a pattern as an optional field.
-  // Validation still checks every present key, including undefined values.
-  function declaredFields(fields: Field[]) {
+  function projectPatternFields(fields: Field[]) {
     const declared = new Set(fields.map(({ name }) => name));
     const projected = [...fields];
 
@@ -664,7 +659,7 @@ function compilePatterns({
       return { index: objectIndex(fields, index(extra, fallback), warn) };
     }
 
-    const { projected, complete } = declaredFields(fields);
+    const { projected, complete } = projectPatternFields(fields);
 
     if (complete && schema[fallback] === false) {
       return {

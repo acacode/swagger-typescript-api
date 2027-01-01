@@ -40,6 +40,9 @@ export function elements<T>(
   return { prefix, rest: null, scope, min };
 }
 
+const stringIndex = (field: ts.IndexSignatureDeclaration) =>
+  field.parameters[0]?.type?.kind === ts.SyntaxKind.StringKeyword;
+
 export function* properties(node: ts.TypeLiteralNode) {
   for (const field of node.members) {
     if (
@@ -52,7 +55,11 @@ export function* properties(node: ts.TypeLiteralNode) {
         type: field.type,
         required: !field.postfixToken,
       };
-    } else if (ts.isIndexSignatureDeclaration(field) && field.type) {
+    } else if (
+      ts.isIndexSignatureDeclaration(field) &&
+      stringIndex(field) &&
+      field.type
+    ) {
       yield { name: indexSignature, type: field.type };
     }
   }
@@ -130,8 +137,6 @@ type Collect = ReturnType<typeof projectionGroups>;
 
 const arrayItems = Symbol("array items");
 
-// A union contributes at most one arm to an intersection. Looking through
-// every arm gives an upper bound, used only to choose a factor to split.
 export function conditionalGroup(
   { direct, groups, arrays }: ReturnType<Collect>,
   collect: Collect,
@@ -210,7 +215,7 @@ export function replaceFields(
     if (
       !(
         ts.isPropertySignatureDeclaration(item) ||
-        ts.isIndexSignatureDeclaration(item)
+        (ts.isIndexSignatureDeclaration(item) && stringIndex(item))
       ) ||
       !item.type
     ) {

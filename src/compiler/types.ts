@@ -569,6 +569,57 @@ function dependencies(
   }
 }
 
+function unrefinedChildren(type: Exclude<TypeExpr, string>) {
+  if (type.kind === "object") {
+    const { index } = objectProjection(type);
+
+    return index !== undefined && !isString(index);
+  }
+
+  return (
+    type.kind === "untyped" ||
+    ("members" in type && type.kind !== "intersection")
+  );
+}
+
+// TypeScript checks inherited methods first in unions of intersections.
+// Index values also coalesce structurally equal dictionaries in typeKeys.
+// Keep the original broad types in both contexts, including through aliases.
+export function patternBranches(
+  roots: TypeExpr[],
+  lookup: (id: string) => TypeExpr[]
+) {
+  const branches: TypeExpr[] = [];
+  const patterns = new Set<ObjectTypeExpr["patterns"]>();
+
+  for (const pending of [roots, branches]) {
+    const seen = new WeakSet<object>();
+
+    for (let type = pending.pop(); type !== undefined; type = pending.pop()) {
+      if (isString(type) || type.kind === "mapped" || seen.has(type)) {
+        continue;
+      }
+
+      seen.add(type);
+
+      if (pending === branches && type.kind === "object") {
+        patterns.add(objectProjection(type).patterns);
+      }
+
+      const target = unrefinedChildren(type) ? branches : pending;
+
+      const children =
+        type.kind === "ref" ? lookup(type.id) : dependencies(type, "types");
+
+      for (const child of children) {
+        target.push(child);
+      }
+    }
+  }
+
+  return patterns;
+}
+
 function constrainsArray(type: Exclude<TypeExpr, string>) {
   if (type.kind === "literal") {
     return Array.isArray(type.value);
