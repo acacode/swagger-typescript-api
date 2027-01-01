@@ -94,6 +94,101 @@ describe.each(fetchModes)("JSON dictionary inputs (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("checks nested values on named dictionaries without a string index", async () => {
+    const child = {
+      type: "object",
+      properties: { value: true },
+      required: ["value"],
+    };
+
+    const nested = {
+      type: "object",
+      properties: { label, child },
+      additionalProperties: true,
+    };
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        components: { schemas: { Child: child, Count: integer } },
+        paths: {
+          "/nested": save("nested", nested),
+          "/named": save("named", {
+            ...nested,
+            properties: {
+              count: { anyOf: [ref("Child"), ref("Count"), label] },
+              measure: {
+                anyOf: [ref("Child"), ref("Count"), { type: "number" }],
+              },
+            },
+          }),
+          "/required": save("required", { ...nested, required: ["key"] }),
+          "/own": save("own", { ...nested, required: ["constructor"] }),
+          "/values": save("values", {
+            ...nested,
+            properties: { child, count: { anyOf: [child, integer] } },
+            additionalProperties: label,
+          }),
+          "/mixed": operation("mixed", {
+            "application/json": { schema: nested },
+            "text/plain": { schema: label },
+          }),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"];
+      interface Named { label: string }
+      interface Row<T> { child: { value: T } }
+      interface Count<T> { count: T; extra: string }
+      interface Own { constructor: string }
+      interface Primitive { child: string & { value: 1 } }
+      interface Projected { child: { value: 1; toJSON(): {value: undefined} } }
+      interface RequestBody extends Row<1> { toJSON(): {child: {}} }
+      declare const label: Named, row: Row<null>, stored: {body: Row<number>};
+      declare const missing: Row<undefined>, dropped: {body: Row<symbol>};
+      declare const union: Named | Row<undefined>, primitive: string & Named;
+      declare const whole: Count<2>, fraction: Count<1.5>, nested: Count<{value: 1}>;
+      declare const mixed: Named | (string & Named), invalid: Primitive, own: Own;
+      declare const unsafe: Count<1.5 | {value: 1}>;
+      declare const hidden: Row<1> | Primitive, projected: Projected, body: RequestBody;
+      items.nested({body: label});
+      items.own({body: own});
+      items.own({/*TS2322*/body/*end*/: label});
+      items.nested({body: row});
+      items.nested(stored);
+      items.mixed({contentType:"application/json", body:row});
+      items.named({body: whole});
+      items.named({body: {count:"none", measure:1.5}});
+      items.named({/*TS2322*/body/*end*/: fraction});
+      items.values({body: whole});
+      items.values({body: nested});
+      items.nested({/*TS2322*/body/*end*/: missing});
+      items.nested(/*TS2345*/dropped/*end*/);
+      items.nested({/*TS2322*/body/*end*/: union});
+      items.nested({/*TS2322*/body/*end*/: primitive});
+      items.nested({/*TS2322*/body/*end*/: mixed});
+      items.nested({/*TS2322*/body/*end*/: invalid});
+      items.nested({/*TS2322*/body/*end*/: hidden});
+      items.nested({/*TS2322*/body/*end*/: projected});
+      items.nested({/*TS2322*/body/*end*/: body});
+      items.nested({/*TS2322*/body/*end*/: new Blob()});
+      items.mixed({contentType:"application/json", /*TS2322*/body/*end*/: missing});
+      items.required({body: {key: 1, /*TS2322*/child/*end*/: {value: undefined}}});
+      items.values({/*TS2322*/body/*end*/: fraction});
+      items.values({/*TS2322*/body/*end*/: unsafe});
+      items.values({/*TS2322*/body/*end*/: {count: 1.5}});
+      items.values({body: {count: 1, /*TS2322*/extra/*end*/: 1}});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("drops pattern indexes that add no constraints to a closed sibling", async () => {
     const closed = { type: "object", additionalProperties: false };
     const names = { type: "object", patternProperties: { "^x": label } };
