@@ -2826,6 +2826,97 @@ function optionalObjectIntersection(
   return [closed.member, ...open];
 }
 
+function plainLiteralField({ name, type, trigger }: Field) {
+  if (trigger || arrayProperty(name) || Object.hasOwn(Object.prototype, name)) {
+    return false;
+  }
+
+  return (
+    !isString(type) &&
+    type.kind === "literal" &&
+    type.int64 === undefined &&
+    isScalarArm(type)
+  );
+}
+
+function acceptsScalars(part: TypeExpr) {
+  return !isString(part) && part.kind === "untyped"
+    ? part.number === "number" && part.text === "string"
+    : checksObjectsOnly(part);
+}
+
+// A pattern can project a recursive field already fixed by an allOf sibling.
+// Keep the sibling literal in the object arm and leave the named model intact.
+function projectLiteralPatterns(
+  members: TypeExpr[],
+  lookup: Lookup
+): TypeExpr | undefined {
+  const objects = members.flatMap((member) => untypedObject(member) ?? []);
+
+  const keys = new Set(
+    intersectionMembers(objects, lookup)
+      .filter(isContainer)
+      .flatMap((part) =>
+        part.kind === "object" ? objectProjection(part).fields : []
+      )
+      .filter(plainLiteralField)
+      .map(({ name }) => name)
+  );
+
+  if (!keys.size) {
+    return undefined;
+  }
+
+  function keep({ name, type, required, trigger, docs = "" }: Field) {
+    if (required || trigger || docs !== "" || !keys.has(name)) {
+      return true;
+    }
+
+    return !intersectionMembers([type], lookup).every(acceptsScalars);
+  }
+
+  const local = new Map<TypeExpr, TypeExpr>();
+
+  const parts = members.map((member) => {
+    const type = resolveReference(member, lookup);
+
+    if (type === member || isString(type) || type.kind !== "untyped") {
+      return member;
+    }
+
+    const cached = local.get(type);
+
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    const object = resolveReference(type.object, lookup);
+
+    if (!isContainer(object) || object.kind !== "object") {
+      return member;
+    }
+
+    if (!object.patterns || object.index !== "unknown" || object.sharedFields) {
+      return member;
+    }
+
+    const emittedFields = object.fields.filter(keep);
+
+    if (emittedFields.length === object.fields.length) {
+      return member;
+    }
+
+    const copy: ObjectExpr = { ...object, emittedFields };
+
+    const result = { ...type, object: copy };
+    local.set(type, result);
+
+    return result;
+  });
+
+  return local.size ? intersect(parts) : undefined;
+}
+
 // Dictionaries project the same sibling keys for indexed reads. Emit each
 // constraint once, but keep the full fields for guards and index signatures.
 function distinctDictionaryFields(members: TypeExpr[]) {
@@ -2947,7 +3038,9 @@ function intersectionType(
     context.lookup
   );
 
-  const combined = sharedNonObjects(narrowed, context.lookup);
+  const combined =
+    projectLiteralPatterns(narrowed, context.lookup) ??
+    sharedNonObjects(narrowed, context.lookup);
 
   if (combined !== undefined) {
     return emit(combined);

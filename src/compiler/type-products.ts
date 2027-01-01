@@ -1767,21 +1767,25 @@ export function typeProducts(unique: (name: string) => string) {
       reduced.set(root, parts);
     }
 
-    const recursive =
-      ids.has(root) ||
-      ids
-        .keys()
-        .some(
-          (type) =>
-            ts.isUnionTypeNode(type) &&
-            type.types.some((part) => resolve(part) === root)
-        );
-
-    if (!count || !recursive) {
+    if (!count) {
       return;
     }
 
-    const { direct } = collect(asUses(emittedTerms(root)), true);
+    // A single constrained array contributes no competing field group,
+    // but its items can still refer back to this product.
+    const { direct, arrays } = collect(asUses(emittedTerms(root)), true);
+
+    const recursive = (type: ts.TypeNode) =>
+      type === root ||
+      (ts.isUnionTypeNode(type) &&
+        type.types.some((part) => resolve(part) === root));
+
+    if (
+      !ids.keys().some(recursive) &&
+      !arrays.some(({ value }) => recursive(resolve(value)))
+    ) {
+      return;
+    }
 
     for (const { value } of direct.values()) {
       if (
