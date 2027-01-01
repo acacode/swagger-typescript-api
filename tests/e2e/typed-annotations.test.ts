@@ -50,6 +50,26 @@ function save(operationId: string, name: string) {
   };
 }
 
+function recursiveChoice() {
+  const shared = ref("Shared");
+  const left = ref("Left");
+  const right = ref("Right");
+
+  const source = schemaDocument("3.1.2", {
+    Choice: { ...fallback, oneOf: [left, right] },
+    Left: { ...shared, ...flag },
+    Right: { allOf: [shared, { required: ["x"] }] },
+    Shared: {
+      prefixItems: [ref("Choice")],
+      patternProperties: { "^n": left, e$: right },
+    },
+  });
+
+  source.value.paths = { "/save": save("save", "Choice") };
+
+  return source;
+}
+
 describe("Typed annotations across JSON kinds", () => {
   it.each([...fetchModes, "standalone"] as const)(
     "bounds unevaluated keys while retaining recursive values in %s",
@@ -112,22 +132,8 @@ describe("Typed annotations across JSON kinds", () => {
   );
 
   it("checks integer fallbacks when forwarding a recursive choice", async () => {
-    const shared = ref("Shared");
-    const left = ref("Left");
-    const right = ref("Right");
-    const source = schemaDocument("3.1.2", {
-      Choice: { ...fallback, oneOf: [left, right] },
-      Left: { ...shared, ...flag },
-      Right: { allOf: [shared, { required: ["x"] }] },
-      Shared: {
-        prefixItems: [ref("Choice")],
-        patternProperties: { "^n": left, e$: right },
-      },
-    });
-    source.value.paths = { "/save": save("save", "Choice") };
-
     const issues = await consumerDiagnostics(
-      await generateForMode(source, "default"),
+      await generateForMode(recursiveChoice(), "default"),
       `
         declare const save: api.Client["items"]["save"];
         function forward<T extends { n: 1 } | { n: 2 }>(body: T) {
@@ -143,6 +149,40 @@ describe("Typed annotations across JSON kinds", () => {
         save({ /*TS2322*/body/*end*/: { n: 1.5, constructor: 2.5 } });
         const invalid = { body: { n: 1.5, total: 1.5 } } as const;
         save(/*TS2345*/invalid/*end*/);
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks integer fallbacks on every member of a generic request", async () => {
+    const issues = await consumerDiagnostics(
+      await generateForMode(recursiveChoice(), "default"),
+      `
+        declare const save: api.Client["items"]["save"];
+        type Row<N> = { n: 1; total: N };
+        type Other = { n: 2; total: 2 };
+        function valid<T extends Row<1> | Other>(body: T) {
+          save({ body: { ...body } });
+        }
+        function annotated<T extends { n: 1.5; next: { a: 1 }; total: 2 }>(body: T) {
+          save({ body });
+        }
+        function inherited<T extends { n: 1.5; total: 1 } | { n: 2; constructor: 1 }>(body: T) {
+          save({ body });
+        }
+        function invalid<T extends Row<1.5> | Other>(body: T) {
+          save({ /*TS2322*/body/*end*/: { ...body } });
+        }
+        function reversed<T extends Other | Row<1.5>>(body: T) {
+          save({ /*TS2322*/body/*end*/: { ...body } });
+        }
+        function forward<T extends { body: Row<number> }>(request: T) {
+          save(request);
+        }
+        function fractional<T extends { body: Row<1.5> }>(request: T) {
+          save(/*TS2345*/request/*end*/);
+        }
       `
     );
 
