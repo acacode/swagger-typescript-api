@@ -1406,6 +1406,52 @@ function patternValue(
   return values;
 }
 
+// A final [0-9] is ten literal prefixes. Keep the model for generic requests
+// and check only concrete keys in a closed dictionary with one scalar pattern.
+function digitPrefixes(
+  entry: InputDictionary,
+  schemas: EmittedSchemas,
+  media: Media
+): InputDictionary {
+  // Preserve the existing required-field and array checks.
+  if (schemas.requiredJson.has(media) || schemas.jsonArrays.has(media)) {
+    return entry;
+  }
+
+  const [pattern, other] = entry.patterns ?? [];
+
+  if (
+    !pattern ||
+    other ||
+    entry.additional !== "never" ||
+    entry.sharedNumbers
+  ) {
+    return entry;
+  }
+
+  const { source, type } = pattern;
+
+  if (!isString(type) || !isString(source) || !source.endsWith("[0-9]")) {
+    return entry;
+  }
+
+  const prefix = source.slice(0, -5);
+  const key = patternKey(prefix);
+
+  if (!key || !key.prefix || key.suffix) {
+    return entry;
+  }
+
+  return {
+    ...entry,
+    checkOnly: true,
+    patterns: Array.from("0123456789", (digit) => ({
+      type,
+      source: prefix + digit,
+    })),
+  };
+}
+
 function requestPattern(source: string) {
   if (!source.endsWith(".+$") && !source.endsWith(".*$")) {
     return patternKey(source);
@@ -1494,19 +1540,24 @@ function dictionaryInput(
 ) {
   const model = schemas.inline(use);
 
-  const entry = inputDictionary(
+  const dictionary = inputDictionary(
     use.expr,
     schemas.inputType,
     evaluated !== undefined && mediaSpecificity(media.type) === 2
   );
 
   if (
-    !entry ||
-    (!entry.choice && entry.index === undefined) ||
-    entry.index === "never"
+    !dictionary ||
+    (!dictionary.choice && dictionary.index === undefined) ||
+    dictionary.index === "never"
   ) {
     return model;
   }
+
+  const entry =
+    direct && !evaluated
+      ? digitPrefixes(dictionary, schemas, media)
+      : dictionary;
 
   const rule =
     entry.choice ??
