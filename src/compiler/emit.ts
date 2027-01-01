@@ -2671,6 +2671,44 @@ function objectDictionary(
   return entry && evaluated ? { ...entry, finite: true } : entry;
 }
 
+function checkOnlyDictionary(members: TypeExpr[]): InputDictionary | undefined {
+  const closed = members.find(closedPattern);
+
+  if (closed) {
+    return { ...closed, checkOnly: true };
+  }
+
+  const parent = members.find(isContainer);
+
+  if (
+    members.length !== 2 ||
+    parent?.kind !== "object" ||
+    parent.patterns ||
+    parent.sharedNumbers
+  ) {
+    return undefined;
+  }
+
+  const conditional = members.some(
+    (part) =>
+      !isString(part) &&
+      part.kind === "checked" &&
+      part.constraint.kind === "if"
+  );
+
+  if (
+    !conditional ||
+    parent.index === "unknown" ||
+    !scalarFallback(parent.additional)
+  ) {
+    return undefined;
+  }
+
+  // The conditional selects required fields. Only declarations on the
+  // parent exempt keys from its additionalProperties check.
+  return { ...parent, patterns: [], checkOnly: true };
+}
+
 function implicitChoiceDictionary(type: TypeExpr): ObjectExpr | undefined {
   if (isString(type) || type.kind !== "union") {
     return undefined;
@@ -2715,9 +2753,7 @@ export function inputDictionary(
         return entry;
       }
 
-      const closed = root.members.find(closedPattern);
-
-      return closed && { ...closed, checkOnly: true };
+      return checkOnlyDictionary(root.members);
     }
 
     const entry =

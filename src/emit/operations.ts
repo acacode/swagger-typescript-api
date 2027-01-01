@@ -1746,7 +1746,12 @@ function dictionaryRule(
   }
 
   if (entry.patterns) {
-    return patternRule(entry, schemas, evaluated);
+    return patternRule(
+      entry,
+      schemas,
+      evaluated,
+      entry.patterns.length ? patternValue : dictionaryScalar
+    );
   }
 
   const fields =
