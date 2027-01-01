@@ -87,6 +87,75 @@ const source = doc({
 });
 
 describe.each(fetchModes)("Open object alternatives (%s)", (mode) => {
+  it("accepts an interface when a closed alternative forbids its required key", async () => {
+    const named = { required: ["name"] };
+    const onlyCount = { ...counted, additionalProperties: false };
+    const parent = { type: "object", properties: { name, count } };
+
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/closed": save("closed", "Closed"),
+        "/implicit": save("implicit", "Implicit"),
+        "/overlap": save("overlap", "Overlap"),
+      },
+      components: {
+        schemas: {
+          OnlyCount: onlyCount,
+          Closed: {
+            ...parent,
+            additionalProperties: false,
+            oneOf: [named, onlyCount],
+          },
+          Implicit: {
+            ...parent,
+            oneOf: [{ $ref: "#/components/schemas/OnlyCount" }, named],
+          },
+          ImpossibleName: {
+            ...parent,
+            additionalProperties: false,
+            oneOf: [{ required: ["name", "extra"] }, onlyCount],
+          },
+          Overlap: {
+            ...parent,
+            additionalProperties: false,
+            oneOf: [
+              named,
+              { required: ["count"], dependentRequired: { count: ["name"] } },
+            ],
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+      declare const items: api.Client["items"];
+      interface Row { name: "tea"; count: 1 }
+      declare const body: Row, saved: { body: Row };
+      const closed: api.Closed = body;
+      const implicit: api.Implicit = body;
+      const extra: api.Implicit = { name: "tea", more: true };
+      const forbidden = { name: "tea", extra: 1 };
+      const /*TS2322*/wrong/*end*/: api.ImpossibleName = forbidden;
+      const surplus: api.Closed = { name: "tea", /*TS2353*/more/*end*/: true };
+      items.closed({ body });
+      items.closed(saved);
+      items.implicit({ body });
+      items.implicit(saved);
+      items.closed({ body: { count: 1 } });
+      items.implicit({ body: { name: "tea", extra: true } });
+      items.closed({ body: { name: "tea", /*TS2322*/extra/*end*/: true } });
+      items.closed({ /*TS2322*/body/*end*/: { name: "tea", count: 1.5 } });
+      items.implicit({ /*TS2322*/body/*end*/: { name: "tea", count: 1.5 } });
+      items.overlap({ /*TS2322*/body/*end*/ });
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks each integer when another key is omitted", async () => {
     const properties = { first: count, second: count, label: name };
 
