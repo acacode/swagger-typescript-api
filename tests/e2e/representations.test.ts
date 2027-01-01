@@ -2103,6 +2103,94 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("checks JSON triggers inside recursive intersections", async () => {
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          Node: { allOf: [ref("Left"), ref("Right")] },
+          Left: { ...ref("Shared"), properties: { x: { const: 1 } } },
+          Right: {
+            allOf: [
+              ref("Shared"),
+              { if: { required: ["n"] }, else: { required: ["x"] } },
+            ],
+          },
+          Shared: {
+            properties: { n: ref("Node") },
+            patternProperties: { "^x": ref("Right") },
+          },
+        },
+      },
+      paths: {
+        "/nodes": send("nodes", { [json]: { schema: ref("Node") } }),
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"];
+      items.nodes({body:{n:0}});
+      items.nodes({body:{n:{x:1}}});
+      items.nodes({/*TS2322*/body/*end*/:{}});
+      items.nodes({/*TS2322*/body/*end*/:{n:{n:undefined}}});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks required JSON fields through recursive lists and tuples", async () => {
+    const entry = requiredField("n");
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          List: { anyOf: [entry, { type: "array", items: ref("List") }] },
+          Tuple: {
+            anyOf: [entry, { type: "array", prefixItems: [ref("Tuple")] }],
+          },
+          Matrix: {
+            anyOf: [
+              entry,
+              { type: "array", items: { type: "array", items: ref("Matrix") } },
+            ],
+          },
+        },
+      },
+      paths: {
+        "/list": send("list", { [json]: { schema: ref("List") } }),
+        "/tuple": send("tuple", { [json]: { schema: ref("Tuple") } }),
+        "/matrix": send("matrix", { [json]: { schema: ref("Matrix") } }),
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"], input: api.ListInput, tuple: api.TupleInput;
+      function submit<T extends {n:number}>(body:T) {
+        items.list({body});
+        items.tuple({body});
+      }
+      items.matrix({body:[[{n:0}]]});
+      items.tuple({body:{n:0}});
+      items.list({body:{n:0}});
+      items.list({body:[[{n:null}]]});
+      items.list(input);
+      items.tuple(tuple);
+      items.list({/*TS2322*/body/*end*/:[[{n:undefined}]]});
+      items.list({/*TS2322*/body/*end*/:[{n:{toJSON:()=>undefined}}]});
+      items.tuple({body:[/*TS2322*/{}/*end*/]});
+      items.matrix({/*TS2322*/body/*end*/:[[{n:undefined}]]});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("accepts separately typed recursive JSON alternatives and lists", async () => {
     const entry = ref("Entry");
     const rows = ref("Rows");
