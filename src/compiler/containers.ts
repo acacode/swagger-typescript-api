@@ -17,7 +17,7 @@ import {
 } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { PartSelector } from "../runtime/types.ts";
-import type { Composition, HiddenArm } from "./composition.ts";
+import type { Composition, HiddenArm, IntegerFallback } from "./composition.ts";
 import {
   branchPaths,
   branchScope,
@@ -25,9 +25,11 @@ import {
   conjuncts,
   hasChoice,
   hidden,
+  literalPatternName,
   matchingProperties,
   matchingScope,
   otherProperties,
+  presenceName,
   propertyPatterns,
   remainingItems,
   selectors,
@@ -39,7 +41,12 @@ import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
 import { checkPatternBounds, integerDeclaration } from "./numbers.ts";
 import { conditionTags } from "./tagged-alternatives.ts";
-import type { ArrayTypeExpr, TypeExpr, Field } from "./types.ts";
+import type {
+  ArrayTypeExpr,
+  ObjectTypeExpr,
+  TypeExpr,
+  Field,
+} from "./types.ts";
 import {
   annotation,
   anyObject,
@@ -522,37 +529,39 @@ function splitIntegerProjection({
 function compilePatterns({
   graph,
   node,
+  schema,
   rules,
   translate,
   warn,
   direction,
 }: TranslationContext) {
-  const expressions = propertyPatterns(graph, node).flatMap(
-    ({ key, pattern, child }, index) => {
-      if (pattern === null) {
-        warn(
-          `The patternProperties key ${JSON.stringify(key)} is not a valid Unicode regular expression. Runtime validation skips it.`
-        );
+  const children = propertyPatterns(graph, node);
 
-        return [];
-      }
+  const expressions = children.flatMap(({ key, pattern, child }, index) => {
+    if (pattern === null) {
+      warn(
+        `The patternProperties key ${JSON.stringify(key)} is not a valid Unicode regular expression. Runtime validation skips it.`
+      );
 
-      const suffix = `Pattern${index}`;
-
-      return [
-        {
-          pattern,
-          child,
-          type: translate(
-            child,
-            suffix,
-            rules?.dictionaries?.get(child.id) ?? "dictionary"
-          ),
-          suffix,
-        },
-      ];
+      return [];
     }
-  );
+
+    const suffix = `Pattern${index}`;
+
+    return [
+      {
+        key,
+        pattern,
+        child,
+        type: translate(
+          child,
+          suffix,
+          rules?.dictionaries?.get(child.id) ?? "dictionary"
+        ),
+        suffix,
+      },
+    ];
+  });
 
   if (expressions.length > 1) {
     checkPatternBounds(graph, expressions);
@@ -566,9 +575,10 @@ function compilePatterns({
   const matches = (name: string) =>
     expressions.some(({ pattern }) => pattern.test(name));
 
-  const types = (name: string) => {
-    const matched = expressions.filter(({ pattern }) => pattern.test(name));
-
+  const types = (
+    name: string,
+    matched = expressions.filter(({ pattern }) => pattern.test(name))
+  ) => {
     const scope =
       rules?.children.get(name) ??
       (matched.length > 1
@@ -608,7 +618,70 @@ function compilePatterns({
     ]);
   };
 
-  return { patterns, matches, types, index };
+  // Only the TypeScript type can treat a pattern as an optional field.
+  // Validation still checks every present key, including undefined values.
+  function declaredFields(fields: Field[]) {
+    const declared = new Set(fields.map(({ name }) => name));
+    const projected = [...fields];
+
+    const groups = Map.groupBy(expressions, ({ key }) =>
+      literalPatternName(key)
+    );
+
+    const others = groups.get(undefined) ?? [];
+
+    for (const [name, matched] of groups) {
+      if (name !== undefined && !declared.has(name)) {
+        const overlaps = others.filter(({ pattern }) => pattern.test(name));
+        projected.push({
+          name,
+          type: intersect(types(name, [...matched, ...overlaps])),
+          required: false,
+        });
+      }
+    }
+
+    return {
+      projected,
+      complete: others.length === 0 && expressions.length === children.length,
+    };
+  }
+
+  function signature(fields: Field[], extra: TypeExpr, fallback: string) {
+    if (!expressions.length) {
+      return { index: objectIndex(fields, index(extra, fallback), warn) };
+    }
+
+    const { projected, complete } = declaredFields(fields);
+
+    if (complete && schema[fallback] === false) {
+      return {
+        projection: {
+          kind: "object",
+          fields: projected,
+          additional: "never",
+        } satisfies ObjectTypeExpr,
+      };
+    }
+
+    const values = objectIndex(fields, index(extra, fallback), warn);
+
+    if (fields.length === projected.length) {
+      return { index: values };
+    }
+
+    const projection: ObjectTypeExpr = {
+      kind: "object",
+      fields: projected,
+      index: values,
+      patterns,
+      ...(schema[fallback] !== undefined && { additional: extra }),
+    };
+
+    return { index: values, projection };
+  }
+
+  return { patterns, matches, types, signature };
 }
 
 function taggedIntegerProjections({ node, rules }: TranslationContext) {
@@ -720,6 +793,53 @@ export function requireBranchFields(
   };
 }
 
+export function inactiveIntegers(
+  rules: Composition | undefined,
+  selector: NodeRef,
+  when: IntegerFallback["when"] = "always"
+) {
+  const ordinary: TypeExpr[] = [];
+
+  for (const fallback of rules?.inactiveIntegers?.values() ?? []) {
+    const { others, names } = fallback;
+
+    if (fallback.selector !== selector.id || fallback.when !== when) {
+      continue;
+    }
+
+    const fields = names.map((name): Field => {
+      const types = rules?.children.get(name)?.integerChoice?.types;
+
+      return {
+        name,
+        required: false,
+        type:
+          types?.every((type) => type === "number" || type === "integer") ===
+          true
+            ? "number"
+            : numberProjection("number"),
+      };
+    });
+
+    ordinary.push(
+      union([
+        { kind: "object", fields },
+        ...others.map((source) =>
+          intersect(
+            source.map(({ name, negative }) =>
+              negative
+                ? absent([name])
+                : requireBranchFields([name], rules).object
+            )
+          )
+        ),
+      ])
+    );
+  }
+
+  return intersect(ordinary);
+}
+
 // Non-objects satisfy both properties and required. Only the positive arm
 // admits them, even if the object cases are fully partitioned by a tag.
 export function guardProjection(
@@ -727,20 +847,29 @@ export function guardProjection(
   predicate: NodeRef
 ) {
   const { rules } = context;
-  const guard = predicate.value;
   const directional = rules?.keys?.directional;
 
-  if (!directional || !isRecord(guard) || Object.keys(guard).length !== 1) {
+  if (!directional) {
     return null;
   }
 
-  const names = strings(guard["required"]);
+  const name = presenceName(context.graph, predicate);
+  const names = name === undefined ? [] : [name];
   const present = requireBranchFields(names, rules);
-  const presence = names.length === 1;
 
-  const tags = presence
-    ? { positive: present.object, negative: absent(names) }
-    : conditionTags(context, predicate);
+  const tags =
+    name === undefined
+      ? conditionTags(context, predicate)
+      : {
+          positive: intersect([
+            present.object,
+            inactiveIntegers(rules, predicate, "present"),
+          ]),
+          negative: intersect([
+            absent(names),
+            inactiveIntegers(rules, predicate, "absent"),
+          ]),
+        };
 
   if (!tags) {
     return null;
@@ -923,6 +1052,7 @@ function conditionalRequirements(context: TranslationContext) {
 
 function dependencyProjection(
   rules: Composition | undefined,
+  branch: NodeRef,
   name: string,
   dependency: TypeExpr
 ): TypeExpr | undefined {
@@ -932,18 +1062,22 @@ function dependencyProjection(
     return dependency;
   }
 
+  const fallback = inactiveIntegers(rules, branch);
+
   if (directional?.project !== true) {
-    return undefined;
+    return fallback === "unknown" ? undefined : fallback;
   }
 
   const present = requireBranchFields([name], rules);
 
   const object = union([
-    absent([name]),
+    intersect([absent([name]), inactiveIntegers(rules, branch, "absent")]),
     intersect([present.object, dependency]),
   ]);
 
-  return directional.object ? object : { ...present, object };
+  const selected = intersect([object, fallback]);
+
+  return directional.object ? selected : { ...present, object: selected };
 }
 
 function propertyBounds({ graph, node, schema }: TranslationContext) {
@@ -1061,7 +1195,12 @@ export function containerChecks(context: TranslationContext): TypeExpr[] {
         branchScope(context, child, "dependentSchemas")
       );
 
-      const projection = dependencyProjection(context.rules, name, dependency);
+      const projection = dependencyProjection(
+        context.rules,
+        child,
+        name,
+        dependency
+      );
 
       parts.push({
         kind: "checked",
@@ -1099,7 +1238,7 @@ const objectKeys = (context: TranslationContext) => {
   const { graph, node, schema, rules } = context;
   const { max, impossible } = propertyBounds(context);
   const properties = isRecord(schema["properties"]) ? schema["properties"] : {};
-  const { patterns, matches, types, index } = compilePatterns(context);
+  const { patterns, matches, types, signature } = compilePatterns(context);
 
   const required =
     rules?.keys?.required ?? new Set(strings(schema["required"]));
@@ -1153,7 +1292,7 @@ const objectKeys = (context: TranslationContext) => {
   return {
     properties,
     patterns,
-    index,
+    signature,
     types,
     required,
     allowed,
@@ -1336,7 +1475,7 @@ const sharedNumbers = (rules: Composition | undefined) =>
   rules?.children.get(matchingProperties)?.int64 === true;
 
 export const objectType = (context: TranslationContext): TypeExpr => {
-  const { graph, node, translate, warn, rules } = context;
+  const { graph, node, translate, rules } = context;
   const keys = objectKeys(context);
   const { properties, required, allowed, additional, patterns, empty } = keys;
 
@@ -1382,9 +1521,9 @@ export const objectType = (context: TranslationContext): TypeExpr => {
   return {
     fields,
     kind: "object",
-    index: empty
-      ? "never"
-      : objectIndex(fields, keys.index(extra, keys.fallback), warn),
+    ...(empty
+      ? { index: "never" }
+      : keys.signature(fields, extra, keys.fallback)),
     ...(patterns.length && { patterns }),
     ...(sharedNumbers(rules) && {
       sharedNumbers: true as const,

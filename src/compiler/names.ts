@@ -17,6 +17,7 @@ import type {
 import {
   checkedArrayBounds,
   isEnumeration,
+  objectProjection,
   references,
   typeKeys,
 } from "./types.ts";
@@ -293,6 +294,7 @@ export interface TypeBinding {
 
 export interface TypeEnvironment {
   types: Map<string, TypeExpr>;
+  constraints: Map<string, TypeExpr>;
   models: TypeBinding[];
   identifiers: Record<Direction, Map<string, string>>;
   imports: (TypeImport & { local: string })[];
@@ -305,7 +307,9 @@ export function typeProjection(expr: TypeExpr): TypeExpr {
     current = current.projection ?? current.type;
   }
 
-  return current;
+  return !isString(current) && current.kind === "object"
+    ? objectProjection(current)
+    : current;
 }
 
 function bindContainerTypes(
@@ -331,6 +335,7 @@ function bindContainerTypes(
       env.identifiers.input.set(id, name);
       env.identifiers.output.set(id, name);
       env.types.set(name, typeProjection(member));
+      env.constraints.set(name, member);
       containers.push({ name, type: member });
 
       return { kind: "ref", id };
@@ -340,6 +345,7 @@ function bindContainerTypes(
       ? original
       : typeProjection(original);
 
+    env.constraints.set(identifier, original);
     env.types.set(
       identifier,
       !isString(type) && type.kind === "untyped"
@@ -392,6 +398,7 @@ export const bindTypes = (
 
   const env: TypeEnvironment = {
     types: new Map(),
+    constraints: new Map(),
     models: [],
     identifiers: { input: new Map(), output: new Map() },
     imports: [],

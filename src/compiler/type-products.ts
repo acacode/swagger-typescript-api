@@ -414,6 +414,7 @@ function projectedChoices(
     choices,
     columns,
     documentField,
+    key,
     mergeDocs,
     sharedFactors,
     tags,
@@ -612,7 +613,62 @@ export function typeProducts(unique: (name: string) => string) {
     }
 
     // An inline union in a named intersection still belongs to that alias.
-    const candidates = [...owners.keys()];
+    const required = new Set<number>();
+
+    for (const record of seen) {
+      if (ts.isTypeLiteralNode(record)) {
+        for (const field of record.members) {
+          if (ts.isPropertySignatureDeclaration(field) && !field.postfixToken) {
+            required.add(factors.key(field));
+          }
+        }
+      }
+    }
+
+    // A & (A | B) is A. Object projections can also inline A's required
+    // fields and add optional names from B to the enclosing object.
+    const implied = new Map<ts.TypeNode, boolean>();
+
+    function included(arm: ts.TypeNode): boolean {
+      const target = resolve(arm);
+
+      if (seen.has(target)) {
+        return true;
+      }
+
+      const known = implied.get(target);
+
+      if (known !== undefined) {
+        return known;
+      }
+
+      let covered: boolean;
+
+      if (ts.isUnionTypeNode(target)) {
+        covered = !nativeEnums.has(target) && target.types.some(included);
+      } else if (ts.isIntersectionTypeNode(target)) {
+        covered = target.types.every(included);
+      } else {
+        covered =
+          ts.isTypeLiteralNode(target) &&
+          target.members.length > 0 &&
+          target.members.every((field) => required.has(factors.key(field)));
+      }
+
+      implied.set(target, covered);
+
+      return covered;
+    }
+
+    const candidates = [...owners.keys()].filter((part) => {
+      const target = resolve(part);
+
+      return (
+        !ts.isUnionTypeNode(target) ||
+        nativeEnums.has(target) ||
+        !factors.choices(target).terms.values().some(included)
+      );
+    });
 
     const joined = taggedProduct(
       candidates,
@@ -633,7 +689,7 @@ export function typeProducts(unique: (name: string) => string) {
       return owner && owner !== part ? armReference(owner, part) : part;
     });
 
-    if (joined) {
+    if (joined || candidates.length !== owners.size) {
       const size = retry(parts);
 
       if (size <= typeProductLimit) {
@@ -835,7 +891,22 @@ export function typeProducts(unique: (name: string) => string) {
     const collect = projectionGroups(resolve, emittedTerms);
 
     function needsProjection(uses: FieldUse[], seen: Set<string>): boolean {
-      const targets = [...new Set(uses.map(({ value }) => resolve(value)))];
+      // The same union can occur on both sides of a recursive reference.
+      // Count its alternatives once, as reduceProduct does for direct uses.
+      const distinct = new Map<string | ts.TypeNode, ts.TypeNode>();
+
+      for (const { value } of uses) {
+        const type = resolve(value);
+
+        const id =
+          ts.isUnionTypeNode(type) && !nativeEnums.has(type)
+            ? factors.choices(type).signature
+            : type;
+
+        distinct.set(id, type);
+      }
+
+      const targets = [...distinct.values()];
 
       if (targets.length < 2 || targets.every(primitive)) {
         return false;
@@ -1352,5 +1423,5 @@ export function typeProducts(unique: (name: string) => string) {
     ];
   }
 
-  return { register, checkDeclarations, check, simplify, budgets };
+  return { register, checkDeclarations, check, simplify, budgets, widths };
 }

@@ -43,6 +43,7 @@ import {
   conjuncts,
   containerHint,
   hasUntypedContainer,
+  limitSelectorProducts,
   remainingItems,
   sharedScope,
   singleReference,
@@ -54,6 +55,7 @@ import {
   containerChecks,
   matchOnly,
   guardProjection,
+  inactiveIntegers,
   remainingProperties,
   requireBranchFields,
   objectType,
@@ -982,12 +984,10 @@ function conditional(context: WireContext): TypeExpr {
   return {
     kind: "checked",
     type: "unknown",
-    projection: conditionalProjection(
-      context,
-      positive,
-      alternative,
-      selection
-    ),
+    projection: intersect([
+      conditionalProjection(context, positive, alternative, selection),
+      inactiveIntegers(context.rules, predicate),
+    ]),
     constraint: {
       kind: "if",
       condition: syntheticThen ? matchOnly(test) : test,
@@ -1438,7 +1438,10 @@ export class TypeTranslator {
         : intersect([...parts, resolved, ...checks]);
     }
 
-    const type = nullable(context, intersect([...parts, ...checks]));
+    const type = nullable(
+      context,
+      limitSelectorProducts(context.rules, intersect([...parts, ...checks]))
+    );
 
     if (schema["not"] === undefined || schema["not"] === false) {
       return type;

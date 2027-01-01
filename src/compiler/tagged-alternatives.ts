@@ -126,7 +126,7 @@ function tagDomain(graph: Graph, roots: NodeRef[], name: string) {
 export function conditionTags(
   { graph, rules, direction }: TranslationContext,
   condition: NodeRef
-) {
+): { positive: TypeExpr; negative: TypeExpr } | null {
   const guard = condition.value;
 
   if (
@@ -161,8 +161,21 @@ export function conditionTags(
     }
   }
 
-  if (!tags || hidden(field, graph, direction)) {
+  if (hidden(field, graph, direction)) {
     return null;
+  }
+
+  // A single properties check succeeds when its field is absent.
+  if (!tags) {
+    return rules.keys.required.has(name)
+      ? null
+      : {
+          positive: "unknown",
+          negative: {
+            kind: "object",
+            fields: [{ name, type: "unknown", required: true }],
+          },
+        };
   }
 
   const matches = predicates(graph)(field);

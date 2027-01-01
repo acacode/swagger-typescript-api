@@ -27,7 +27,7 @@ fixtures/schemas/v3.0/callback-example.yaml | 1 ops 6 declarations 13f3e7e722b4b
 fixtures/schemas/v3.0/components-responses.yaml | 1 ops 6 declarations a46e1380b898abfb9e61bbc63d471a0cc67d8736bd170264ee70b645ac654e40 | 1 ops 6 declarations 9c20f144978239e8dc6f3e8ab54a2a91022d43fd6702a5b7e42dde84a690cae3
 fixtures/schemas/v3.0/enum-type-mismatch.yaml | 1 ops 7 declarations a48904109679c458fb43f4bd2531e8a9b884e4cfe647826094b6d28a96163732 | 1 ops 8 declarations 4d40cf60088342e700079bb30802ace9e9750d045e51830dcfd8d2adffe15924
 fixtures/schemas/v3.0/explode-param-3.yaml | INPUT_PARAMETER
-fixtures/schemas/v3.0/full-swagger-scheme.json | 710 ops 2095 declarations aead6c1e99942db06e964e55e43cab37eb06244a05ec2e267aa0ddfe1eb4760e | 710 ops 2096 declarations 35ca39540ad721a7590a4f37dbbbdcb2d9d18d16a6306e0b376ba5dbda75cf08
+fixtures/schemas/v3.0/full-swagger-scheme.json | 710 ops 2096 declarations ad767a6878f542a520cf54a9b6987a96c290fe158c3bbce4b7864df37bb3d69e | 710 ops 2097 declarations fc8ddcce8322a72c73a9e0c0dc61d1419d38df71359e56fdac6dc156d606acc7
 fixtures/schemas/v3.0/issue-1057.json | 0 ops 9 declarations b9744cc57f101af5a3be5a9bf6df85f3441b0d9d6e80be3be15f7270aa61ca71 | 0 ops 10 declarations 747a577894dbbc1060e61129c855344a0dcf955e007bd295556c506606e0d79d
 fixtures/schemas/v3.0/link-example.yaml | 6 ops 21 declarations e15e5e009948ec39589adb403ebee04302a6ded01e76cf79ab2f4f1611918b07 | 6 ops 22 declarations 701c31346f45158024ddf964bafdcd3d8526df426e67fb722bb7e6b1e47879ce
 fixtures/schemas/v3.0/no-definitions-schema.yaml | 0 ops 6 declarations cedacc312a3aec5cedba612c1a82ee261b293f9a61002f7c25766e5bcd35b095 | 0 ops 7 declarations 3ef820f92f5e87470709210759e37b2d39f87abed9310c4a3b6c00db71aebc54
@@ -84,7 +84,7 @@ spec/issue-1647/schema.json | 1 ops 7 declarations e2f4c95f5c4f30ad0ffebc5573e89
 spec/issue-1668/schema.yaml | 4 ops 13 declarations 8900ed5e0081b4a46e88c78c9281fcd3fc156611e05aeafd66395c302b290cc3 | 4 ops 14 declarations 816c8920cfe95e858aef476de274a61a296b2e454d2344e97db9b8d85217b432
 spec/issue-1798/schema.json | 0 ops 6 declarations 0a149c0e24f36b973eaf0ab0f9a1c83928b9a0b904cea982ed7daf3fb05d5509 | 0 ops 7 declarations 77704033d422956da656afeb68bc0900cfc3935c91c6159750ca19fb9eb6d25f
 spec/issue-1843/schema.json | 0 ops 7 declarations a6ea2bf3e0702c362ac743bab656e96c66f4d6c7299452486aa2782c9025dd5b | 0 ops 8 declarations 903ab494414cc5f1686ff8db201d5580adaddc15fe8e4deaae6498ca0df4c861
-spec/issue-394/schema.json | 1 ops 9 declarations efb0b9b6cb8eaf20f3f4669030b1697c9aa6c1b2b050faa1043f4ca961a2a4eb | 1 ops 10 declarations 905efa233d9c0c6203ce876d31168ae3eae29f4f14a885cd67a2ec5c02581144
+spec/issue-394/schema.json | 1 ops 9 declarations 80d75ffcce8a3e25f8bae64ef2d8709389a6983de6c25789854eb8b3af083c9f | 1 ops 10 declarations 79f227a7d25f72cc84f718ad684fbdf69e1d3631cf723ab8d77639c34206e75b
 spec/issue-463/schema.json | 1 ops 6 declarations 0dcf583464474ba810f5d2080e6ee4abdf23fd2bb4002a0602e64f5708e94ccc
 spec/issue-551/schema.yaml | 0 ops 11 declarations b90daf0117b661ff3a1d7a4e8887aa339e27488291278d994111a87ca9dd96b0 | 0 ops 12 declarations 84f3468f5d54aa6c8b88b10f036ec5056b0758799b3fddb3fe88c2bb45c62360
 spec/issue-893/schema.json | 0 ops 11 declarations a7de18f30a30e9e86fab68087dbded1b5a6ccf767f4825ac4bb606970d1bd1fe | 0 ops 12 declarations 9ecea80aee2ed68346370cea4b3b5ebbd5dc0fea7f226984629ed2b854a3372c

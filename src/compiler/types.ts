@@ -193,6 +193,21 @@ export function childInt64(
     : undefined;
 }
 
+export interface ObjectTypeExpr {
+  kind: "object";
+  fields: Field[];
+  conditionalNames?: string[] | "dynamic";
+  index?: TypeExpr;
+  additional?: TypeExpr;
+  patterns?: PropertyPattern[];
+  sharedNumbers?: true;
+  sharedFields?: true;
+  projection?: ObjectTypeExpr;
+}
+
+export const objectProjection = (object: ObjectTypeExpr) =>
+  object.projection ?? object;
+
 export type TypeExpr =
   | Scalar
   | "never"
@@ -212,15 +227,7 @@ export type TypeExpr =
     }
   | Untyped
   | ArrayTypeExpr
-  | {
-      kind: "object";
-      fields: Field[];
-      conditionalNames?: string[] | "dynamic";
-      index?: TypeExpr;
-      additional?: TypeExpr;
-      patterns?: PropertyPattern[];
-      sharedNumbers?: true;
-    }
+  | ObjectTypeExpr
   | { kind: "union" | "intersection" | "anyOf" | "oneOf"; members: TypeExpr[] };
 
 export const isEnumeration = (
@@ -469,10 +476,11 @@ function nestedTypes(
 ) {
   switch (expr.kind) {
     case "object": {
-      const fields = expr.fields.map((field) => field.type);
+      const object = traversal === "types" ? objectProjection(expr) : expr;
+      const fields = object.fields.map((field) => field.type);
 
       return traversal === "types"
-        ? [...fields, expr.index ?? "never"]
+        ? [...fields, object.index ?? "never"]
         : [
             ...fields,
             expr.additional ?? "never",

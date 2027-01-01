@@ -48,11 +48,28 @@ const hasPatterns = (schema: Raw) =>
   isRecord(schema["patternProperties"]) &&
   Object.keys(schema["patternProperties"]).length > 0;
 
-const closedObject = (schema: Raw) =>
-  schema[fallbackKeyword(schema)] === false && !hasPatterns(schema);
-
 const propertyNames = ({ properties }: Raw) =>
   isRecord(properties) ? Object.keys(properties) : [];
+
+// Accept only anchored text and escapes for literal regexp punctuation.
+const literalPattern = /^\^(?:[^\\^$.*+?()[\]{}|]|\\[\\^$.*+?()[\]{}|/])*\$$/u;
+
+export const literalPatternName = (key: string) =>
+  literalPattern.test(key)
+    ? key.slice(1, -1).replaceAll(/\\(?<char>.)/gu, "$<char>")
+    : undefined;
+
+function closedKeys(schema: Raw) {
+  if (schema[fallbackKeyword(schema)] !== false) {
+    return null;
+  }
+
+  const patterns = schema["patternProperties"];
+  const keys = isRecord(patterns) ? Object.keys(patterns) : [];
+  const names = keys.map(literalPatternName);
+
+  return names.every(isString) ? [...propertyNames(schema), ...names] : null;
+}
 
 export function parameterObjects(graph: Graph) {
   const objects = kindAnalysis(graph, "object");
@@ -61,7 +78,7 @@ export function parameterObjects(graph: Graph) {
   // Consider objects with a name absent from every declaration. The same
   // fact applies to each use of a shared schema, including choice branches.
   const other = (schema: Raw) =>
-    closedObject(schema) ? false : objects.local(schema);
+    closedKeys(schema) ? false : objects.local(schema);
 
   return (node: NodeRef) => {
     if (objects.evaluate(node) === false) {
@@ -77,8 +94,10 @@ export function parameterObjects(graph: Graph) {
     let allowed: Set<string> | undefined;
 
     for (const { schema } of conjuncts(graph, node)) {
-      if (closedObject(schema)) {
-        const keys = new Set(propertyNames(schema));
+      const names = closedKeys(schema);
+
+      if (names) {
+        const keys = new Set(names);
 
         allowed = allowed?.intersection(keys) ?? keys;
       }
@@ -210,6 +229,8 @@ export interface Composition {
   declared: Set<string>;
   keys: ObjectKeys | undefined;
   branch: boolean;
+  localSelectors?: true;
+  inactiveIntegers?: Map<string, IntegerFallback>;
   projections: Map<string, TypeExpr>;
   prefixLength: number;
   dictionaries?: Map<string, Composition>;
@@ -598,6 +619,19 @@ export function literalChildren(
   return groups;
 }
 
+function formattedDictionaries(
+  graph: Graph,
+  layers: Layer[],
+  keys = new Map<string, NodeRef[]>()
+) {
+  const { dynamic, extras } = groupProperties(graph, layers, keys);
+  dynamic.push(...extras.map((child) => ({ child })));
+
+  return dynamic.filter(({ child }) =>
+    hasInt64Format(graph, [child], "projectedDeclarations")
+  );
+}
+
 function branchDictionaries(
   graph: Graph,
   branches: NodeRef[],
@@ -622,12 +656,7 @@ function branchDictionaries(
     properties.keys().map((name) => [name, []])
   );
 
-  const { dynamic, extras } = groupProperties(graph, dictionaries, keys);
-  dynamic.push(...extras.map((child) => ({ child })));
-
-  const sources = dynamic.filter(({ child }) =>
-    hasInt64Format(graph, [child], "projectedDeclarations")
-  );
+  const sources = formattedDictionaries(graph, dictionaries, keys);
 
   if (!sources.length) {
     return;
@@ -1231,6 +1260,22 @@ interface ArmFields {
   required: Set<string>;
   excluded: HiddenFields;
   nested: boolean;
+  int64: boolean;
+  formats: string[];
+  arms?: Map<HiddenArm, ArmFields>;
+}
+
+interface IntegerTrigger {
+  selector: string;
+  name: string;
+  negative: boolean;
+}
+
+export interface IntegerFallback {
+  selector: string;
+  when: "present" | "absent" | "always";
+  others: IntegerTrigger[][];
+  names: string[];
 }
 
 type TagValue = string | number | boolean | null;
@@ -1304,12 +1349,15 @@ function selectorFields(
   requiredKeys: Set<string>
 ) {
   const cache = new Map<string, ArmFields>();
+  const hiddenFormats = new Set<string>();
   const local = new Map<HiddenArm, ArmFields>();
   let conditional = false;
 
   function direct(parts: Layer[]): ArmFields {
     const excluded: HiddenFields = new Map();
     const required = new Set<string>();
+    let int64 = false;
+    const formats: string[] = [];
 
     for (const { node, schema } of parts) {
       for (const name of strings(schema["required"])) {
@@ -1319,9 +1367,29 @@ function selectorFields(
       const properties = graph.child(node, "properties");
 
       for (const name of Object.keys(fields(properties))) {
-        if (hidden(graph.child(properties, name), graph, direction)) {
+        const field = graph.child(properties, name);
+        const invisible = hidden(field, graph, direction);
+
+        if (invisible) {
           excluded.set(name, alwaysHidden());
         }
+
+        const { integer, format } = integerDeclaration(conjuncts(graph, field));
+
+        if (format) {
+          int64 ||= integer && !invisible;
+          formats.push(field.id);
+
+          if (invisible) {
+            hiddenFormats.add(field.id);
+          }
+        }
+      }
+    }
+
+    if (parts.some(({ schema }) => dictionary(schema))) {
+      for (const { child } of formattedDictionaries(graph, parts)) {
+        formats.push(child.id);
       }
     }
 
@@ -1329,7 +1397,7 @@ function selectorFields(
       ({ schema }) => isRecord(schema["if"]) || hasAlternatives(schema)
     );
 
-    return { excluded, required, nested };
+    return { excluded, required, nested, int64, formats };
   }
 
   function collectArms(
@@ -1354,6 +1422,8 @@ function selectorFields(
 
       if (parent) {
         parent.nested ||= child.nested;
+        parent.arms ??= new Map();
+        parent.arms.set(arm, child);
 
         for (const name of child.required) {
           parent.required.add(name);
@@ -1410,7 +1480,7 @@ function selectorFields(
       );
   }
 
-  return { alternatives, local, conditional, overlap };
+  return { alternatives, local, conditional, overlap, hiddenFormats };
 }
 
 function siblingVisibility(
@@ -1513,21 +1583,19 @@ export function branchPaths() {
   };
 }
 
-function projectSelectors(
+const activationAndVisibility = 2 * 2;
+
+function selectorBudget(
   local: Map<HiddenArm, ArmFields>,
   siblings: Map<string, HiddenFields>,
   inherited?: BranchVisibility
 ) {
-  if (
-    inherited?.parent.keys?.directional?.project === false ||
-    (!inherited && !local.values().some((child) => child.required.size > 0))
-  ) {
-    return false;
+  if (inherited?.parent.keys?.directional?.project === false) {
+    return 0;
   }
 
   const path = branchPaths();
   const groups = new Map<NodeRef[] | NodeRef, number>();
-  const activationAndVisibility = 2 * 2;
   let product = 1;
 
   for (const [{ group, branch }, child] of local) {
@@ -1555,11 +1623,288 @@ function projectSelectors(
     product *= Math.max(activationAndVisibility, width);
 
     if (product > typeProductLimit) {
-      return false;
+      return 0;
     }
   }
 
-  return groups.size > 0;
+  return groups.size ? typeProductLimit / product : 0;
+}
+
+// Count only alternatives of the same object. A property starts another
+// product, and an untyped guard contributes only its object case.
+function selectorWidth(value: TypeExpr): number {
+  if (isString(value)) {
+    return 1;
+  }
+
+  if (value.kind === "checked") {
+    return selectorWidth(value.projection ?? value.type);
+  }
+
+  if (value.kind === "untyped") {
+    return selectorWidth(value.object);
+  }
+
+  if (value.kind === "intersection") {
+    return value.members.reduce((size, item) => size * selectorWidth(item), 1);
+  }
+
+  return value.kind === "union"
+    ? value.members.reduce((size, item) => size + selectorWidth(item), 0)
+    : 1;
+}
+
+export function limitSelectorProducts(
+  rules: Composition | undefined,
+  type: TypeExpr
+) {
+  if (
+    rules?.keys?.directional?.project !== true ||
+    selectorWidth(type) <= typeProductLimit
+  ) {
+    return type;
+  }
+
+  // Keep outer guards first and divide the remaining checks among siblings.
+  // Runtime constraints still check every branch.
+  const root = { projection: type };
+  const pending = [root];
+
+  let remaining = Math.floor(
+    Math.log2(typeProductLimit) / Math.log2(activationAndVisibility)
+  );
+
+  function project(member: TypeExpr): TypeExpr {
+    if (isString(member)) {
+      return member;
+    }
+
+    if (member.kind === "intersection" || member.kind === "union") {
+      return { ...member, members: member.members.map(project) };
+    }
+
+    if (member.kind === "untyped") {
+      return { ...member, object: project(member.object) };
+    }
+
+    if (
+      member.kind !== "checked" ||
+      member.projection === undefined ||
+      (member.constraint.kind !== "dependent" &&
+        member.constraint.kind !== "if")
+    ) {
+      return member;
+    }
+
+    if (remaining === 0) {
+      return { ...member, projection: member.type };
+    }
+
+    remaining -= 1;
+    const guard = { ...member, projection: member.projection };
+    pending.push(guard);
+
+    return guard;
+  }
+
+  while (pending.length) {
+    const level = pending.splice(0);
+
+    for (const [index, guard] of level.entries()) {
+      const reserved =
+        remaining - Math.ceil(remaining / (level.length - index));
+
+      remaining -= reserved;
+      guard.projection = project(guard.projection);
+      remaining += reserved;
+    }
+  }
+
+  return root.projection;
+}
+
+export function presenceName(graph: Graph, predicate: NodeRef) {
+  const condition = fields(constraintTarget(graph, predicate));
+  const names = strings(condition["required"]);
+
+  return Object.keys(condition).length === 1 && names.length === 1
+    ? names[0]
+    : undefined;
+}
+
+function ordinaryInteger(graph: Graph, child: Composition) {
+  const choice = child.integerChoice;
+
+  if (choice?.canEmitBigInt !== true || hasInt64Format(graph, child.roots)) {
+    return false;
+  }
+
+  if (choice.types) {
+    return true;
+  }
+
+  // An integer literal can accept the same bigint without a selector.
+  const layers = literalLayers(graph, child.roots, "declarations");
+
+  return (
+    !layers.some(declaresIntegerLiteral) && numericTypes(layers) !== undefined
+  );
+}
+
+function integerFallbacks(
+  graph: Graph,
+  { local, hiddenFormats }: ReturnType<typeof selectorFields>,
+  { integerBudget: budget, project }: ReturnType<typeof selectorScope>,
+  object: boolean
+) {
+  const triggers = new Map<string, IntegerTrigger[][]>();
+  const skipped = new Set<Map<HiddenArm, ArmFields>>();
+  let remainingPaths = budget;
+
+  function collectTriggers(
+    arms: Map<HiddenArm, ArmFields>,
+    path: IntegerTrigger[]
+  ) {
+    if (path.length) {
+      if (remainingPaths < arms.size) {
+        skipped.add(arms);
+
+        return true;
+      }
+
+      remainingPaths -= arms.size;
+    }
+
+    for (const [arm, child] of arms) {
+      const name =
+        arm.trigger ?? (arm.condition && presenceName(graph, arm.condition));
+
+      if (name === undefined) {
+        return false;
+      }
+
+      const source = [
+        ...path,
+        {
+          selector: (arm.condition ?? arm.branch).id,
+          name,
+          negative: arm.negative === true,
+        },
+      ];
+
+      for (const id of child.formats) {
+        const sources = triggers.get(id) ?? [];
+        sources.push(source);
+        triggers.set(id, sources);
+      }
+
+      if (child.arms && !collectTriggers(child.arms, source)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  if (!collectTriggers(local, [])) {
+    return null;
+  }
+
+  // A referenced format can appear on both visited and skipped paths.
+  // Only constrain fields whose complete set of sources is known.
+  for (const arms of skipped) {
+    for (const child of arms.values()) {
+      for (const id of child.formats) {
+        triggers.delete(id);
+      }
+
+      if (child.arms) {
+        skipped.add(child.arms);
+      }
+    }
+  }
+
+  function fallback(
+    alternatives: NodeRef[]
+  ): Omit<IntegerFallback, "names"> | undefined {
+    const sources = new Set<IntegerTrigger[]>();
+    let owner: IntegerTrigger | undefined;
+
+    for (const alternative of alternatives) {
+      const matches = triggers.get(alternative.id);
+
+      if (!matches && hasInt64Format(graph, [alternative])) {
+        return undefined;
+      }
+
+      for (const source of matches ?? []) {
+        owner ??= source[0];
+
+        if (!hiddenFormats.has(alternative.id)) {
+          sources.add(source);
+        }
+      }
+    }
+
+    if (!owner) {
+      return undefined;
+    }
+
+    // A direct source already has an active branch. Otherwise attach the
+    // complete fallback to one selector without projecting its constraints.
+    const direct = project
+      ? sources.values().find((path) => path.length === 1)
+      : undefined;
+
+    if (direct?.[0]) {
+      sources.delete(direct);
+
+      return {
+        selector: direct[0].selector,
+        when: direct[0].negative ? "present" : "absent",
+        others: [...sources],
+      };
+    }
+
+    return object
+      ? { selector: owner.selector, when: "always", others: [...sources] }
+      : undefined;
+  }
+
+  let remaining = budget;
+
+  return (
+    parent: Composition,
+    position: Position,
+    alternatives: NodeRef[],
+    child: Composition
+  ) => {
+    if (!isString(position) || !alternatives.length || child.literals) {
+      return;
+    }
+
+    if (!ordinaryInteger(graph, child)) {
+      return;
+    }
+
+    const guard = fallback(alternatives);
+
+    // If the paths overflowed, only narrow an existing selector arm.
+    if (!guard || (skipped.size > 0 && guard.others.length > 0)) {
+      return;
+    }
+
+    const key = JSON.stringify(guard);
+    const known = parent.inactiveIntegers?.get(key);
+
+    if (known) {
+      known.names.push(position);
+    } else if (remaining >= 1 + guard.others.length) {
+      remaining /= 1 + guard.others.length;
+      parent.inactiveIntegers ??= new Map();
+      parent.inactiveIntegers.set(key, { ...guard, names: [position] });
+    }
+  };
 }
 
 function selectorScope(
@@ -1570,13 +1915,32 @@ function selectorScope(
   const { local, alternatives, conditional } = selection;
 
   if (!conditional && !alternatives.size && !hiddenKeys.size && !inherited) {
-    return { siblings: new Map<string, HiddenFields>(), project: false };
+    return {
+      siblings: new Map<string, HiddenFields>(),
+      project: false,
+      shared: false,
+      integerBudget: 0,
+    };
   }
 
   const siblings = siblingVisibility(selection, hiddenKeys);
-  const project = projectSelectors(local, siblings, inherited);
 
-  if (project) {
+  const required =
+    inherited !== undefined ||
+    local.values().some((child) => child.required.size > 0);
+
+  const guarded = local
+    .entries()
+    .some(
+      ([{ trigger, condition }, child]) =>
+        child.int64 && (trigger !== undefined || condition !== undefined)
+    );
+
+  const budget = selectorBudget(local, siblings, inherited);
+
+  const project = budget > 0 && (required || guarded);
+
+  if (project && required) {
     for (const [{ branch }, child] of local) {
       const needsEnclosingScope =
         child.nested && (child.required.size > 0 || child.excluded.size > 0);
@@ -1587,7 +1951,10 @@ function selectorScope(
     }
   }
 
-  return { siblings, project };
+  const shared =
+    inherited !== undefined || (project && required) || siblings.size > 0;
+
+  return { siblings, project, shared, integerBudget: conditional ? budget : 0 };
 }
 
 function branchRequirements(
@@ -1596,10 +1963,11 @@ function branchRequirements(
   direction: Direction,
   required: Set<string>,
   hiddenKeys: Set<string>,
+  conditional: NodeRef[],
   inherited?: BranchVisibility
-): ObjectKeys["directional"] {
+) {
   if (!inherited && !layers.some(({ schema }) => hasChoice(schema))) {
-    return null;
+    return { directional: null, projectKeys: false };
   }
 
   const selection = selectorFields(graph, layers, direction, required);
@@ -1618,7 +1986,8 @@ function branchRequirements(
     inherited?.parent.keys?.directional?.object === true ||
     layers.some(({ schema }) => schema["type"] === "object");
 
-  const { siblings, project } = selectorScope(selection, hiddenKeys, inherited);
+  const scope = selectorScope(selection, hiddenKeys, inherited);
+  const { siblings, project } = scope;
 
   const initial = required.size;
 
@@ -1639,20 +2008,31 @@ function branchRequirements(
       )
   );
 
-  const shared = inherited !== undefined || project || siblings.size > 0;
+  const projectKeys =
+    scope.shared || initial !== required.size || active.size > 0;
 
-  return !shared && initial === required.size && !active.size
-    ? null
-    : {
-        object,
-        branches,
-        alternatives,
-        active,
-        siblings,
-        parent: inherited?.parent,
-        selected: inherited?.selected,
-        project,
-      };
+  const directional =
+    !projectKeys && !project
+      ? null
+      : {
+          object,
+          branches,
+          alternatives,
+          active,
+          siblings,
+          parent: inherited?.parent,
+          selected: inherited?.selected,
+          project,
+        };
+
+  return {
+    directional,
+    projectKeys,
+    projectInteger:
+      !conditional.length && scope.integerBudget
+        ? integerFallbacks(graph, selection, scope, object)
+        : undefined,
+  };
 }
 
 const hasInt64Format = (
@@ -2398,12 +2778,17 @@ function collect(
 
   const visible = required.difference(excluded);
 
-  const directional = branchRequirements(
+  const {
+    directional,
+    projectKeys: branchKeys,
+    projectInteger,
+  } = branchRequirements(
     graph,
     layers,
     direction,
     visible,
     excluded,
+    conditional,
     visibility
   );
 
@@ -2440,6 +2825,7 @@ function collect(
 
   return {
     deferred: branchContext(graph, layers),
+    projectInteger,
     selected,
     rules: {
       ...branches,
@@ -2448,7 +2834,7 @@ function collect(
       integerChoice: int64
         ? undefined
         : integerChoice(graph, layers, conditional),
-      projectKeys: projectKeys || directional !== null,
+      projectKeys: projectKeys || branchKeys,
       container: containerScope(graph, layers, roots),
       declared: projectedNames,
       prefixLength,
@@ -2482,9 +2868,27 @@ interface ArrayMatch {
   alternatives: NodeRef[];
 }
 
-function withoutExpandedChoices({ node, schema }: Layer) {
+function withoutExpandedChoices(
+  graph: Graph,
+  { node, schema }: Layer,
+  retained: Set<string>
+) {
   const { $ref, allOf, anyOf, oneOf, ...value } = schema;
   inheritIntegerDigits(schema, value);
+
+  if (retained.size) {
+    for (const key of ["oneOf", "anyOf"]) {
+      const options = list(schema[key]);
+
+      if (
+        options.some((_, index) =>
+          retained.has(graph.child(node, key, index).id)
+        )
+      ) {
+        value[key] = options;
+      }
+    }
+  }
 
   return Object.keys(value).length ? [{ ...node, value }] : [];
 }
@@ -2544,6 +2948,7 @@ function integerArrayBranches(
     layers.values().every(({ schema }) => onlyKeywords(schema, choiceKeys));
 
   const firstItems = new Map<NodeRef, NodeRef | undefined>();
+  const nestedChoices: NodeRef[][] = [];
   let nestedObjects = 0;
 
   function itemKind(first: NodeRef[], parent: boolean): string | undefined {
@@ -2638,23 +3043,30 @@ function integerArrayBranches(
         return false;
       }
 
+      const matching: NodeRef[] = [];
+
       for (const arm of group) {
         const armLayers = [...conjuncts(graph, arm)];
         const kind = firstKind(armLayers, arm);
 
         if (kind === "object") {
           objects = true;
+          matching.push(arm);
         } else if (
           kind === undefined &&
           armLayers.some(({ schema }) => hasAlternatives(schema))
         ) {
-          continue;
+          matching.push(arm);
         } else if (
           prefixed ||
           !["string", "boolean", "null"].includes(kind ?? "")
         ) {
           return false;
         }
+      }
+
+      if (matching.length > 1) {
+        nestedChoices.push(matching);
       }
     }
 
@@ -2865,21 +3277,32 @@ function integerArrayBranches(
 
   function taggedGroups(matching: NodeRef[][]): ArrayMatch[] | null {
     const choicesByTag = matching.filter((group) => group.length > 1);
-    const index = arrayTagIndex(choicesByTag);
+
+    const nestedIndex =
+      nestedObjects && choicesByTag.length
+        ? arrayTagIndex([...choicesByTag, ...nestedChoices])
+        : null;
+
+    const index = nestedIndex ?? arrayTagIndex(choicesByTag);
 
     if (!index && (!nestedObjects || choicesByTag.length)) {
       return null;
     }
 
+    const deferred = nestedIndex ? choicesByTag.flat() : [];
+    const retained = new Set(deferred.map(({ id }) => id));
+
     const parentConstraints = layers
       .values()
-      .flatMap(withoutExpandedChoices)
+      .flatMap((layer) => withoutExpandedChoices(graph, layer, retained))
       .toArray();
 
     const shared = matching.filter((arms) => arms.length === 1).flat();
     const matched: ArrayMatch[] = [];
 
-    if (!index) {
+    if (!index || deferred.length) {
+      const branches = [...shared, ...deferred];
+
       const scalars = choices.flatMap((choice) =>
         ["string", "boolean", "null"].flatMap((kind) => choice.get(kind) ?? [])
       );
@@ -2888,12 +3311,12 @@ function integerArrayBranches(
         onlyArrayAndChoiceKeywords &&
         !prefixed &&
         nestedObjects === shared.length &&
-        scalars.length + shared.length === groups.flat().length;
+        scalars.length + branches.length === groups.flat().length;
 
       return [
         {
           parentConstraints,
-          branches: shared,
+          branches,
           required: shared,
           nested: true,
           ...(projectItemsOnly && {
@@ -3095,7 +3518,7 @@ export function sharedScope(
   visibility?: BranchVisibility,
   inheritedChoice?: Composition["integerChoice"],
   inheritedObjects: NodeRef[] = []
-) {
+): Composition | undefined {
   const scopes = new Map<string, Composition>();
 
   const parents = new Map<
@@ -3363,7 +3786,7 @@ export function sharedScope(
 
     const inputs = projectionInputs(parts, nodes, conditional, matches);
 
-    const { rules, groups, deferred, selected } = collect(
+    const { rules, groups, deferred, selected, projectInteger } = collect(
       graph,
       inputs.layers,
       direction,
@@ -3410,8 +3833,13 @@ export function sharedScope(
                   match.itemTypes
                 );
 
+          const nested =
+            match.nested === true ? sibling?.arrayBranches : undefined;
+
           return [
-            ...branches.map(({ id }) => [id, sibling] as const),
+            ...branches.map(
+              ({ id }) => [id, nested?.get(id) ?? sibling] as const
+            ),
             ...inputs.inlineScalars.map(({ id }) => [id, undefined] as const),
           ];
         })
@@ -3440,6 +3868,8 @@ export function sharedScope(
         matches,
         itemTypes
       );
+
+      projectInteger?.(result, position, alternatives, child);
 
       const links = parents.get(child) ?? [];
       links.push({ parent: result, position });
@@ -3487,8 +3917,14 @@ export function sharedScope(
   // unrelated constraints to the local item or branch validator.
   const selected = mode !== "composition" && !contextual ? numeric : needed;
 
-  return selected.has(initial) || inheritedChoice
-    ? inheritInteger(initial, inheritedChoice)
+  if (selected.has(initial) || inheritedChoice) {
+    return inheritInteger(initial, inheritedChoice);
+  }
+
+  // Keep a presence guard without sharing its optional int64 conversion
+  // with siblings when the trigger is absent.
+  return mode === "composition" && initial.keys?.directional?.project === true
+    ? { ...initial, localSelectors: true }
     : undefined;
 }
 
@@ -3582,6 +4018,10 @@ function inheritedRoots(
   branch: NodeRef,
   alternative: boolean
 ) {
+  if (rules?.localSelectors) {
+    return [];
+  }
+
   const roots = rules?.roots.filter((root) => root.id !== node.id) ?? [];
 
   const cache = alternative ? rules?.inheritedTags : undefined;
@@ -3636,13 +4076,21 @@ function branchConstraints(
       : undefined;
 
   const conditional = rules?.objectBranches?.get(branch.id);
+  const local = !conditional && !numeric && !inherited.length;
 
-  if (
-    !conditional &&
-    !numeric &&
-    !inherited.length &&
-    !Object.keys(own).length
-  ) {
+  // A presence test adds no second schema for any field of a plain
+  // object. Rebuilding the parent's property groups cannot project a value.
+  const presence =
+    alternative &&
+    onlyKeywords(fields(branch), ["type", "required"]) &&
+    onlyKeywords(own, [
+      "type",
+      "required",
+      "properties",
+      "additionalProperties",
+    ]);
+
+  if (local && (presence || !Object.keys(own).length)) {
     return undefined;
   }
 
