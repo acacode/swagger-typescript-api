@@ -111,6 +111,55 @@ describe("Typed annotations across JSON kinds", () => {
     }
   );
 
+  it("intersects equivalent recursive dictionaries in either order", async () => {
+    const shared = { $ref: "#/$defs/Shared" };
+    const arms = [{ $ref: "#/$defs/Left" }, { $ref: "#/$defs/Right" }];
+
+    function model(name: string, reverse: boolean) {
+      return {
+        $id: `https://schemas.example.invalid/${name}`,
+        $ref: "#/$defs/Root",
+        $defs: {
+          Root: { ...fallback, allOf: reverse ? arms.toReversed() : arms },
+          Left: shared,
+          Right: {
+            allOf: [
+              shared,
+              { if: { required: ["n"] }, else: { required: ["x"] } },
+            ],
+          },
+          Shared: {
+            properties: { n: { $ref: "#/$defs/Root" } },
+            contains: shared,
+            minContains: 0,
+            maxContains: 1,
+          },
+        },
+      };
+    }
+
+    const source = schemaDocument("3.1.2", {
+      Forward: model("forward", false),
+      Reversed: model("reversed", true),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+        declare const a: api.Forward, b: api.Reversed;
+        const forward: api.Forward & api.Reversed = a;
+        const reversed: api.Reversed & api.Forward = b;
+        const child: api.Forward = { n: { x: 1 } };
+        const scalar: api.Reversed = false;
+        const bad = { x: "bad" };
+        const /*TS2322*/extra/*end*/: api.Forward = bad;
+        const /*TS2322*/nested/*end*/: api.Reversed = { n: bad };
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks only keys outside successful annotations", async () => {
     const accepts = await validators("3.1.2", schemas);
     expect(accepts("Tree", { n: "ok", x: 1 })).toBeTruthy();
