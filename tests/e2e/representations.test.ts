@@ -2653,6 +2653,23 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       paths: {
         "/save": send("save", { [json]: { schema: row() } }),
         "/named": send("named", { [json]: { schema: ref("Parent") } }),
+        "/counts": send("counts", {
+          [json]: {
+            schema: {
+              type: "object",
+              properties: {
+                child,
+                count: number,
+                alternate: {
+                  anyOf: [number, { type: "array", items: number }],
+                },
+              },
+            },
+          },
+        }),
+        "/total": send("total", {
+          [json]: { schema: requiredField("count", number) },
+        }),
         "/choice": send("choice", {
           [json]: {
             schema: row({
@@ -2681,10 +2698,17 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         items.save({ /*TS2322*/body/*end*/: { child: { value: 1, count: 1.5 } } });
         items.save({ /*TS2322*/body/*end*/: { child: changed } });
         items.named({ /*TS2322*/body/*end*/: { child: fraction } });
+        items.counts({ /*TS2322*/body/*end*/: { child: whole, toJSON() { return { child: whole, count: false }; } } });
+        items.counts({ /*TS2322*/body/*end*/: { child: whole, toJSON() { return { child: whole, count: { toJSON() { return "x"; } } }; } } });
+        items.counts({ /*TS2322*/body/*end*/: { child: whole, toJSON() { return { child: whole, count: { toJSON() { return 1.5 as const; } } }; } } });
+        items.total({ /*TS2322*/body/*end*/: { count: 1, toJSON() { return { count: Symbol() }; } } });
+        items.total({ /*TS2322*/body/*end*/: { count: 1, toJSON() { return { count: 1.5 } as const; } } });
       }
       function forward<T extends api.SaveInput>(input: T) { items.save(input); }
+      function forwardCounts<T extends api.CountsInput>(input: T) { items.counts(input); }
       function send<T extends number>(count: T) {
         items.named({ body: { child: { value: 1.5, count } } });
+        items.total({ body: { count: 1, toJSON() { return { count }; } } });
       }
       async function projected(call: Promise<unknown>) {
         if (${mode === "default"}) return await call;
@@ -2698,9 +2722,19 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       }
       const valid = { ...whole, toJSON() { return { value: 1.5, count: 2 } as const; } };
       const root = { child: whole, toJSON() { return { child: valid }; } };
+      function countFor(key: "count"): 2;
+      function countFor(key: string): "x";
+      function countFor(key: string) { return key === "count" ? 2 : "x"; }
+      function bodyFor(key: ""): { count: 2 };
+      function bodyFor(key: string): { count: "x" };
+      function bodyFor(key: string) { return { count: key === "" ? 2 : "x" }; }
       await items.save({ body: { child: whole } });
       await items.save({ body: { child: valid } });
       await items.save({ body: root });
+      await items.total({ body: { count: 1, toJSON: bodyFor } });
+      await items.counts({ body: { child: whole, toJSON() { return { child: whole, count: { toJSON: countFor } }; } } });
+      await items.counts({ body: { child: whole, toJSON() { return { child: whole, count: Symbol() }; } } });
+      await items.counts({ body: { child: whole, toJSON() { return { alternate: [1] } as const; } } });
       await projected(items.save({ ${body}: { child: fixed } }));
       await projected(items.save({ ${body}: replaced }));
     `,
@@ -2715,6 +2749,10 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       whole,
       '{"child":{"value":1.5,"count":2}}',
       '{"child":{"value":1.5,"count":2}}',
+      '{"count":2}',
+      '{"child":{"value":1.5,"count":1},"count":2}',
+      whole,
+      '{"alternate":[1]}',
       ...(mode === "default" ? [whole, whole] : []),
     ]);
   });
