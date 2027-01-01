@@ -2810,6 +2810,57 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("checks primitive results from child integer projections", async () => {
+    const child = { type: "object", required: ["value", "count"] };
+
+    const row = (count: Raw) => ({
+      type: "object",
+      properties: { child: { ...child, properties: { value: true, count } } },
+    });
+
+    const sent = await exercise(
+      document({
+        "/save": send("save", { [json]: { schema: row(number) } }),
+        "/mixed": send("mixed", {
+          [json]: { schema: row({ type: ["integer", "string"] }) },
+        }),
+      }),
+      `
+      const whole = { value: 1, count: 2 };
+      const text = { child: { ...whole, toJSON() { return { value: 1, count: "two" }; } } };
+      const dropped = { child: { ...whole, toJSON() { return null; } } };
+      if (false) {
+        items.save({ /*TS2322*/body/*end*/: text });
+        items.save({ /*TS2322*/body/*end*/: dropped });
+      }
+      function forward<T extends typeof whole>(value: T) {
+        const child = { ...whole, toJSON() { return value; } };
+        return items.save({ body: { child } });
+      }
+      const nested = { value: 1, count: { toJSON() { return 3; } } };
+      function project(key: "child"): typeof nested;
+      function project(key: string): null;
+      function project(key: string) { return key === "child" ? nested : null; }
+      const selected = { ...whole, toJSON: project };
+      const replaced = { ...dropped, toJSON() { return {}; } };
+      await items.save({ body: replaced });
+      await items.save({ body: { child: selected } });
+      await forward(whole);
+      await items.mixed({ body: text });
+    `,
+      mode
+    );
+
+    await expect(
+      Promise.all(sent.map(async (request) => await request.text()))
+    ).resolves.toStrictEqual([
+      "{}",
+      '{"child":{"value":1,"count":3}}',
+      '{"child":{"value":1,"count":2}}',
+      '{"child":{"value":1,"count":"two"}}',
+    ]);
+  });
+
   it("checks the JSON object returned by a named body or child", async () => {
     const schema = {
       type: "object",
