@@ -18,7 +18,67 @@ function choices(name: string, redIndex: string | string[]) {
   }));
 }
 
-describe("Intersections with two different string indexes", () => {
+describe("Intersections with string indexes", () => {
+  it("accepts own method keys on fresh literals with two independent choices", async () => {
+    const varying = ["string", "number"];
+    const fixed = ["string", "null"];
+
+    const schemas = {
+      Row: {
+        type: "object",
+        allOf: [
+          { anyOf: choices("x", varying) },
+          { anyOf: choices("y", varying).toReversed() },
+        ],
+      },
+      Fixed: {
+        type: "object",
+        allOf: [{ anyOf: choices("x", fixed) }, { anyOf: choices("y", fixed) }],
+      },
+      Mixed: {
+        type: "object",
+        allOf: [
+          { anyOf: choices("x", varying) },
+          { anyOf: choices("y", fixed) },
+        ],
+      },
+    };
+
+    const result = await generateForMode(
+      schemaDocument("3.1.2", schemas),
+      "standalone"
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      const red: api.Row = { x: "red", y: "red", constructor: 7 };
+      const blue: api.Row = { x: "blue", y: "blue", toString: null };
+      const both: api.Row = { x: "red", y: "blue", constructor: "ok" };
+      const fixed: api.Fixed = { x: "blue", y: "red", toString: null };
+      type Red = Extract<api.Row, { x: "red" }>;
+      type Blue = Extract<api.Fixed, { x: "blue" }>;
+      type Colours = Assert<Equal<Red["y"], "red" | "blue">>;
+      type Other = Assert<Equal<Blue["y"], "red" | "blue">>;
+      const stored = { x: "red", y: "blue", constructor: 7 } as const;
+      const /*TS2322*/invalid/*end*/: api.Row = stored;
+      const /*TS2322*/badIndex/*end*/: api.Fixed = stored;
+      const mixed: api.Mixed = { x: "red", y: "red", /*TS2322*/extra/*end*/: 7 };
+      const /*TS2322*/wrong/*end*/: api.Fixed["x"] = "green";
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+
+    const accepts = await validators("3.1.2", schemas);
+    expect(accepts("Row", { x: "red", y: "red", constructor: 7 })).toBeTruthy();
+    expect(accepts("Row", { x: "red", y: "blue", constructor: 7 })).toBeFalsy();
+    expect(
+      accepts("Fixed", { x: "blue", y: "red", toString: null })
+    ).toBeTruthy();
+    expect(accepts("Mixed", { x: "red", y: "red", extra: 7 })).toBeFalsy();
+  });
+
   it("applies each selected index to extra keys, including own method names", async () => {
     const schemas = {
       Row: {
