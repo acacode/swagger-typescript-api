@@ -1243,6 +1243,11 @@ export function typeProducts(unique: (name: string) => string) {
     return types.reduce((n, type) => n * width(type), 1) > typeProductLimit;
   }
 
+  const recursiveRecords = new Map<
+    ts.TypeLiteralNode,
+    (amount: number) => void
+  >();
+
   // A & B also intersects A[K] and B[K]. When a fixed field still has too
   // many combinations, put its reduced product in one local alias.
   function projectFields(root: ts.IntersectionTypeNode, source: NodeRef) {
@@ -1761,6 +1766,35 @@ export function typeProducts(unique: (name: string) => string) {
     if (parts) {
       reduced.set(root, parts);
     }
+
+    const recursive =
+      ids.has(root) ||
+      ids
+        .keys()
+        .some(
+          (type) =>
+            ts.isUnionTypeNode(type) &&
+            type.types.some((part) => resolve(part) === root)
+        );
+
+    if (!count || !recursive) {
+      return;
+    }
+
+    const { direct } = collect(asUses(emittedTerms(root)), true);
+
+    for (const { value } of direct.values()) {
+      if (
+        ts.isTypeLiteralNode(value) &&
+        properties(value).some(
+          ({ type }) =>
+            type.kind !== ts.SyntaxKind.UnknownKeyword &&
+            type.kind !== ts.SyntaxKind.NeverKeyword
+        )
+      ) {
+        recursiveRecords.set(value, count);
+      }
+    }
   }
 
   const checked = new Set<ts.IntersectionTypeNode>();
@@ -2015,11 +2049,46 @@ export function typeProducts(unique: (name: string) => string) {
     return projected;
   }
 
+  // Recursive products can fail assignment when the checker sees a fresh
+  // inline record on each side. Share only the anonymous factors themselves.
+  function shareRecords() {
+    const { emitContext } = active();
+
+    function requiresOwnDeclaration(node: ts.Node) {
+      return (
+        ts.isTypeReferenceNode(node) ||
+        generated.has(node) ||
+        names.has(node) ||
+        emitContext.getSyntheticLeadingComments(node)?.length
+      );
+    }
+
+    const records = recursiveRecords
+      .keys()
+      .filter((record) => !walk(record).some(requiresOwnDeclaration));
+
+    for (const [first, ...rest] of Map.groupBy(records, factors.key).values()) {
+      if (!first || !rest.length) {
+        continue;
+      }
+
+      recursiveRecords.get(first)?.(1);
+      const name = unique("IntersectionPart");
+      names.set(first, name);
+
+      for (const part of rest) {
+        factors.updates.set(part, factory.createTypeReferenceNode(name));
+      }
+    }
+  }
+
   // TypeScript distributes before it can remove duplicates. Emit the same
   // factors we measured, naming extracted terms so recursive fields stay finite.
   function simplify(statements: ts.Statement[]) {
     const { updates } = factors;
     const projected = structuralEnums(updates);
+
+    shareRecords();
 
     if (reduced.size + updates.size === 0) {
       return statements;
