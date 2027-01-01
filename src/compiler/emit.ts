@@ -1128,6 +1128,67 @@ function disjointPresence(
   return { type: intersect([parent, union([structural, closed])]) };
 }
 
+const prototypeKeys = Object.getOwnPropertyNames(Object.prototype);
+
+function patternIndexKey(source: string) {
+  const match = patternKey(source);
+
+  if (!match || !match.name || !(match.prefix || match.suffix)) {
+    return null;
+  }
+
+  // A missing key may still read a method inherited from Object.prototype.
+  const pattern = new RegExp(source, "u");
+
+  return prototypeKeys.some((name) => pattern.test(name)) ? null : match;
+}
+
+// A missing name is a presence test when its parent already enforces
+// the branch's value type through a single integer prefix.
+function integerPatternChoice(
+  arms: ObjectExpr[],
+  exclusive: boolean,
+  parent?: ObjectExpr
+): PropertyProjection | undefined {
+  if (!parent || parent.sharedNumbers || parent.additional !== "unknown") {
+    return undefined;
+  }
+
+  const [pattern, other] = parent.patterns ?? [];
+
+  if (
+    !pattern ||
+    other ||
+    pattern.type !== "integer" ||
+    !isString(pattern.source)
+  ) {
+    return undefined;
+  }
+
+  const match = patternIndexKey(pattern.source);
+
+  if (!match || !match.prefix || match.suffix) {
+    return undefined;
+  }
+
+  const fields = new Map(parent.fields.map((field) => [field.name, field]));
+
+  for (const arm of arms) {
+    for (const { name } of arm.fields) {
+      if (!fields.has(name) && name.startsWith(match.name)) {
+        fields.set(name, { name, type: "integer", required: false });
+      }
+    }
+  }
+
+  const projected = propertyChoices(arms, exclusive, {
+    ...parent,
+    fields: [...fields.values()],
+  });
+
+  return projected && { ...projected, integerPrefix: match.name };
+}
+
 function projectPresence(
   choice: Extract<TypeExpr, { members: TypeExpr[] }>,
   lookup: Lookup,
@@ -1178,7 +1239,7 @@ function projectPresence(
   const projected = propertyChoices(arms, exclusive, object);
 
   if (projected === undefined) {
-    return undefined;
+    return integerPatternChoice(arms, exclusive, object);
   }
 
   // A non-object satisfies every bare required keyword, including duplicates.
@@ -1311,6 +1372,7 @@ function projectKeyChoices(
 export type InputDictionary = ObjectExpr & {
   choice?: PropertyChoice;
   finite?: true;
+  integerPrefix?: string;
   integerItems?: IntegerItems;
 };
 
@@ -1348,10 +1410,14 @@ function typedDictionary(
   const choice = members.find((part) => part !== dictionary);
 
   if (
-    dictionary?.index !== "unknown" ||
-    dictionary.additional !== "unknown" ||
-    dictionary.patterns
+    !dictionary ||
+    dictionary.patterns ||
+    dictionary.index !== dictionary.additional
   ) {
+    return undefined;
+  }
+
+  if (dictionary.index !== undefined && dictionary.index !== "unknown") {
     return undefined;
   }
 
@@ -1807,7 +1873,11 @@ function patternDictionary(
   return supported(sibling) ? entry : undefined;
 }
 
-function checkedDictionary(entry: ObjectExpr | undefined, lookup: Lookup) {
+function checkedDictionary(
+  entry: ObjectExpr | undefined,
+  lookup: Lookup,
+  integerPrefix?: string
+): InputDictionary | undefined {
   if (!entry?.patterns) {
     return entry;
   }
@@ -1822,7 +1892,11 @@ function checkedDictionary(entry: ObjectExpr | undefined, lookup: Lookup) {
     return type === undefined ? field : { ...field, type };
   });
 
-  return { ...entry, fields };
+  return {
+    ...entry,
+    fields,
+    ...(integerPrefix !== undefined && { integerPrefix }),
+  };
 }
 
 function dictionaryIndex(part: ObjectExpr, evaluated: boolean) {
@@ -1904,7 +1978,9 @@ export function inputDictionary(
   }
 
   if (root.kind === "intersection") {
-    if (projectKeyChoices(root.members, lookup, true) === undefined) {
+    const projected = projectKeyChoices(root.members, lookup, true);
+
+    if (projected === undefined) {
       const entry =
         typedDictionary(root.members, lookup) ??
         mixedDictionary(root.members, lookup) ??
@@ -1918,7 +1994,7 @@ export function inputDictionary(
       .map(choiceParent)
       .find((part) => part?.index !== undefined);
 
-    return checkedDictionary(entry, lookup);
+    return checkedDictionary(entry, lookup, projected.integerPrefix);
   }
 
   if (root.kind === "union") {
@@ -2845,19 +2921,10 @@ function fieldType(
     : f.createUnionTypeNode([declared, inherited]);
 }
 
-const prototypeKeys = Object.getOwnPropertyNames(Object.prototype);
-
 function patternIndex(source: string) {
-  const match = patternKey(source);
+  const match = patternIndexKey(source);
 
-  if (!match || !match.name || !(match.prefix || match.suffix)) {
-    return null;
-  }
-
-  // A missing key may still read a method inherited from Object.prototype.
-  const pattern = new RegExp(source, "u");
-
-  if (prototypeKeys.some((name) => pattern.test(name))) {
+  if (!match) {
     return null;
   }
 

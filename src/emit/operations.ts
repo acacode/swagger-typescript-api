@@ -1446,6 +1446,9 @@ function patternRule(
   return {
     patterns,
     ...(entry.finite && { finite: true }),
+    ...(entry.integerPrefix !== undefined && {
+      integerPrefix: entry.integerPrefix,
+    }),
     integerItems: entry.integerItems ?? false,
     declared: Object.fromEntries(
       evaluated
@@ -1489,7 +1492,11 @@ function dictionaryInput(
     evaluated !== undefined && mediaSpecificity(media.type) === 2
   );
 
-  if (!entry || entry.index === undefined || entry.index === "never") {
+  if (
+    !entry ||
+    (!entry.choice && entry.index === undefined) ||
+    entry.index === "never"
+  ) {
     return model;
   }
 

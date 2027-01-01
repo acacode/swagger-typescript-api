@@ -1888,7 +1888,13 @@ type InvalidSubmitted<
         | Extract<Rule["patterns"][number], { value: ["integer"] }>["name"]
         | (IntegerNames<Rule["declared"], true> & string)
       >
-  : InvalidDictionaryValues<S, Rule>;
+  : Rule extends PatternRule & { integerPrefix: infer Prefix extends string }
+    ? FractionalFields<
+        S,
+        | Extract<`${Keys & (string | number)}`, `${Prefix}${string}`>
+        | (IntegerNames<Rule["declared"], true> & string)
+      >
+    : InvalidDictionaryValues<S, Rule>;
 
 type CheckedBody<
   Model,
@@ -2110,7 +2116,10 @@ export type CheckedRequest<
           : never
         : never
   )
-    ? Original & Input & { body?: Fields }
+    ? Original &
+        (Mode extends { integerPrefix: string }
+          ? Input | NoInfer<Input>
+          : Input) & { body?: Fields }
     : CheckedRequestFields<
         Input,
         Mode extends [infer K extends keyof Prototype]

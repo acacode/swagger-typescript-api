@@ -23,6 +23,7 @@ interface Alternative {
 export interface PropertyProjection {
   type: TypeExpr;
   scalarChoice?: true;
+  integerPrefix?: string;
 }
 
 export function untypedObject(type: TypeExpr): TypeExpr | undefined {
