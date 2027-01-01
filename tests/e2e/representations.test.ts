@@ -2625,6 +2625,72 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ]);
   });
 
+  it("checks declared integer fields on serialised JSON children", async () => {
+    const child = {
+      type: "object",
+      properties: { value: true, count: number },
+      required: ["value", "count"],
+    };
+
+    const row = (entry: Raw = child) => ({
+      type: "object",
+      properties: { label: text, child: entry },
+    });
+
+    const source = doc({
+      openapi: "3.1.0",
+      components: {
+        schemas: {
+          Count: number,
+          Child: {
+            ...child,
+            properties: { value: true, count: ref("Count") },
+            required: ["value"],
+          },
+          Parent: row(ref("Child")),
+        },
+      },
+      paths: {
+        "/save": send("save", { [json]: { schema: row() } }),
+        "/named": send("named", { [json]: { schema: ref("Parent") } }),
+        "/choice": send("choice", {
+          [json]: {
+            schema: row({
+              anyOf: [child, requiredField("count", { type: "number" })],
+            }),
+          },
+        }),
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"], value: unknown, count: number;
+      const fraction = { value: 1, count: 1.5 } as const;
+      const whole = { value: 1.5, count: 1 };
+      const fixed = { ...fraction, toJSON() { return whole; } };
+      const changed = { ...whole, toJSON() { return fraction; } };
+      const replaced = { child: fraction, toJSON() { return { child: whole }; } };
+      items.save({ body: { child: { value, count } } });
+      items.save({ body: { child: fixed } });
+      items.save({ body: replaced });
+      items.named({ body: {} });
+      items.named({ body: { child: { value: null } } });
+      items.choice({ body: { child: fraction } });
+      function forward<T extends api.SaveInput>(input: T) { items.save(input); }
+      function send<T extends number>(count: T) {
+        items.named({ body: { child: { value: 1.5, count } } });
+      }
+      items.save({ /*TS2322*/body/*end*/: { child: { value: 1, count: 1.5 } } });
+      items.save({ /*TS2322*/body/*end*/: { child: changed } });
+      items.named({ /*TS2322*/body/*end*/: { child: fraction } });
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("accepts extra literal keys on implicitly open nested JSON objects", async () => {
     const schema = {
       type: "object",
