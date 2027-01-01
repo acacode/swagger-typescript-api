@@ -519,6 +519,7 @@ function projectedChoices(
     columns,
     documentField,
     key,
+    merge,
     mergeDocs,
     sharedFactors,
     tags,
@@ -1184,6 +1185,10 @@ export function typeProducts(unique: (name: string) => string) {
     return armReference(owner, value);
   }
 
+  function tooWide(types: ts.TypeNode[]) {
+    return types.reduce((n, type) => n * width(type), 1) > typeProductLimit;
+  }
+
   // A & B also intersects A[K] and B[K]. When a fixed field still has too
   // many combinations, put its reduced product in one local alias.
   function projectFields(root: ts.IntersectionTypeNode, source: NodeRef) {
@@ -1208,21 +1213,75 @@ export function typeProducts(unique: (name: string) => string) {
 
     const collect = projectionGroups(resolve, emittedTerms);
 
+    let inline: Set<ts.Node> | undefined;
+
+    function nameProjection(type: ts.TypeNode) {
+      count?.(1);
+      const name = unique("IntersectionPart");
+      names.set(type, name);
+      aliases.set(name, { type, source });
+
+      return name;
+    }
+
+    // Each inline record creates a fresh type in the checker. Give matching
+    // unions one emitted identity before counting them as a single choice.
+    function shareInline(targets: ts.TypeNode[]) {
+      inline ??= new Set(walk(root));
+
+      const candidates = targets
+        .filter(ts.isUnionTypeNode)
+        .filter(
+          (type) =>
+            inline?.has(type) === true &&
+            !generated.has(type) &&
+            !names.has(type) &&
+            !walk(type).some(ts.isTypeReferenceNode)
+        );
+
+      const remaining = new Set(targets);
+
+      for (const [first, ...rest] of Map.groupBy(
+        candidates,
+        factors.key
+      ).values()) {
+        if (!first || !rest.length) {
+          continue;
+        }
+
+        const name = nameProjection(first);
+
+        for (const type of rest) {
+          factors.merge(first, type);
+          factors.updates.set(type, factory.createTypeReferenceNode(name));
+          remaining.delete(type);
+        }
+      }
+
+      return [...remaining];
+    }
+
     function needsProjection(uses: FieldUse[], seen: Set<string>): boolean {
       const distinct = new Map<string | ts.TypeNode, ts.TypeNode>();
 
       for (const { value } of uses) {
-        const type = resolve(value);
+        const update = factors.updates.get(value);
+
+        const type = resolve(
+          update && ts.isTypeReferenceNode(update) ? update : value
+        );
 
         const id =
-          ts.isUnionTypeNode(type) && !nativeEnums.has(type)
+          ts.isUnionTypeNode(type) &&
+          !nativeEnums.has(type) &&
+          type.types.every(ts.isTypeReferenceNode)
             ? factors.choices(type).signature
             : type;
 
         distinct.set(id, type);
       }
 
-      const targets = [...distinct.values()];
+      let targets = [...distinct.values()];
 
       if (targets.length < 2 || targets.every(primitive)) {
         return false;
@@ -1236,11 +1295,19 @@ export function typeProducts(unique: (name: string) => string) {
 
       seen.add(key);
 
-      if (targets.reduce((n, t) => n * width(t), 1) > typeProductLimit) {
-        return true;
+      if (tooWide(targets)) {
+        targets = shareInline(targets);
+
+        if (targets.length < 2) {
+          return false;
+        }
+
+        if (tooWide(targets)) {
+          return true;
+        }
       }
 
-      const { groups, arrays } = collect(uses, true);
+      const { groups, arrays } = collect(asUses(targets), true);
 
       for (const fields of groups.values()) {
         if (fields.length > 1 && needsProjection(fields, seen)) {
@@ -1270,14 +1337,7 @@ export function typeProducts(unique: (name: string) => string) {
     }
 
     function aliasFor(terms: readonly ts.TypeNode[]) {
-      count?.(1);
-
-      const alias = factory.createIntersectionTypeNode([...terms]);
-      const name = unique("IntersectionPart");
-      names.set(alias, name);
-      aliases.set(name, { type: alias, source });
-
-      return name;
+      return nameProjection(factory.createIntersectionTypeNode([...terms]));
     }
 
     function project(
@@ -1302,8 +1362,7 @@ export function typeProducts(unique: (name: string) => string) {
 
       memo.set(key, projecting);
 
-      const size = targets.reduce((n, t) => n * width(t), 1);
-      const smaller = size > typeProductLimit ? intersect(uses) : undefined;
+      const smaller = tooWide(targets) ? intersect(uses) : undefined;
 
       const result = descend(smaller ? asUses(smaller) : uses) ?? smaller;
 
