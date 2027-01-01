@@ -122,6 +122,7 @@ export type MultipartFields = Readonly<{
 export type MultipartDescriptor = MultipartFields &
   Readonly<{
     branches?: readonly (MultipartFields & { id: string })[];
+    byItem?: boolean;
     scope?: number;
     repeatUnknown?: boolean;
     tagged?: {

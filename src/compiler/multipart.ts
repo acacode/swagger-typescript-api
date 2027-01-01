@@ -1421,6 +1421,7 @@ function compileNamedForm(
   return {
     descriptor: {
       ...applyEncodings(base),
+      byItem: graph.dialect.form.byItem,
       branches: variants.map(applyEncodings),
     },
     wire: rootWire,

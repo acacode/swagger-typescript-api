@@ -6,6 +6,7 @@ import {
   multipartJson,
   multipartMembers,
   orderedMembers,
+  unrestrictedPart,
 } from "./request.ts";
 import type { FormCapture, MultipartField } from "./request.ts";
 import type {
@@ -687,7 +688,21 @@ function captureForm(
         matchingParts(descriptor, name)),
     ]);
 
-    const repeated = Array.isArray(value) ? parts.filter(repeats) : [];
+    if (!Array.isArray(value)) {
+      return projectPart(field, parts);
+    }
+
+    const repeated = parts.filter(repeats);
+
+    if (!repeated.length) {
+      for (const form of forms) {
+        const fallback = unrestrictedPart(form, name, true);
+
+        if (fallback) {
+          repeated.push(fallback);
+        }
+      }
+    }
 
     return repeated.length
       ? multipartMembers(field).map((member) => projectPart(member, repeated))

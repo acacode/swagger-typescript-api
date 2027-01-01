@@ -294,6 +294,44 @@ function unrestrictedKind(types: readonly string[]) {
   return isTextPart(type) ? "string" : "binary";
 }
 
+export function unrestrictedPart(
+  { branches, byItem = false }: MultipartDescriptor,
+  name: string,
+  repeated: boolean
+): Part | undefined {
+  for (const { fields } of branches ?? []) {
+    const part = ownValue(fields, name);
+    const encoding = part?.itemStyle ?? part;
+
+    if (encoding?.style !== undefined) {
+      const style = {
+        style: encoding.style,
+        explode: encoding.explode === true,
+      };
+
+      return {
+        kind: "string",
+        unrestricted: true,
+        repeated,
+        ...(byItem && repeated ? { itemStyle: style } : style),
+      };
+    }
+
+    if (part?.contentTypes) {
+      const { contentTypes } = part;
+
+      return {
+        kind: unrestrictedKind(contentTypes),
+        contentTypes,
+        unrestricted: true,
+        repeated,
+      };
+    }
+  }
+
+  return undefined;
+}
+
 function requestPart(
   descriptor: MultipartDescriptor,
   [name, value]: WireField,
@@ -348,39 +386,7 @@ function requestPart(
     throw new TypeError(`Unsupported multipart encoding for ${name}`);
   }
 
-  if (result) {
-    return result;
-  }
-
-  // Only the Encoding Object is shared with an inactive declaration.
-  // An unrestricted key has no declared type or cardinality of its own.
-  const repeated = Array.isArray(value);
-
-  for (const { fields } of descriptor.branches) {
-    const part = ownValue(fields, name);
-
-    if (part?.style !== undefined) {
-      return {
-        kind: "string",
-        style: part.style,
-        explode: part.explode === true,
-        repeated,
-      };
-    }
-
-    if (part?.contentTypes) {
-      const { contentTypes } = part;
-
-      return {
-        kind: unrestrictedKind(contentTypes),
-        contentTypes,
-        unrestricted: true,
-        repeated,
-      };
-    }
-  }
-
-  return undefined;
+  return result ?? unrestrictedPart(descriptor, name, Array.isArray(value));
 }
 
 function partStyle(part: Part | undefined, value: WireField[1]) {
@@ -1000,13 +1006,21 @@ function partChanged(
     );
   }
 
+  const from = before?.itemStyle;
+  const to = after?.itemStyle;
+
   const changed = (item: WireField[1]) => {
+    if (itemStyleChanged(from, to, item)) {
+      return true;
+    }
+
+    if (from && to) {
+      return false;
+    }
+
     const kind = wireKind(before, item);
 
-    if (
-      itemStyleChanged(before?.itemStyle, after?.itemStyle, item) ||
-      kind !== wireKind(after, item)
-    ) {
+    if (kind !== wireKind(after, item)) {
       return true;
     }
 
