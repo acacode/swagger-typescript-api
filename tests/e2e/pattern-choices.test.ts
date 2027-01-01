@@ -124,6 +124,12 @@ const source = doc({
           },
         ],
       },
+      Digits: {
+        allOf: [
+          { anyOf: [optional("b", "string"), optional("c", "integer")] },
+          { ...prefix, patternProperties: { "^a[0-9]": { type: "string" } } },
+        ],
+      },
       Refined: {
         allOf: [
           { anyOf: [optional("a", "integer"), optional("a", "boolean")] },
@@ -167,6 +173,7 @@ const source = doc({
       "Selected",
       "Overlapping",
       "Codes",
+      "Digits",
       "Refined",
       "Count",
     ].map((name) => [
@@ -316,6 +323,18 @@ describe.each(fetchModes)("Pattern choices (%s)", (mode) => {
         items.saveCodes({body: {a: 1, /*TS2322*/apple/*end*/: "bad"}});
         const extra = {body: {a: 1, other: 1}} as const;
         items.saveCodes(/*TS2345*/extra/*end*/);
+        items.saveDigits({body: {a0: "s", a9x: "s", "a3\\n": "s"}});
+        const digits = {body: {a3: "s"}};
+        items.saveDigits(digits);
+        items.saveDigits({/*TS2322*/body/*end*/: {constructor: "s"}});
+        items.saveDigits({/*TS2322*/body/*end*/: {toString: "s"}});
+        items.saveDigits({/*TS2322*/body/*end*/: {a: "s"}});
+        items.saveDigits({/*TS2322*/body/*end*/: {"a\\n3": "s"}});
+        const other = {body: {a3: "s", other: "s"}};
+        items.saveDigits(/*TS2345*/other/*end*/);
+        function forwardDigits<T extends {a3: string}>(body: T) {
+          return items.saveDigits({body});
+        }
         items.saveRefined({body: {a: 1, apple: 1.5}});
         items.saveRefined({/*TS2322*/body/*end*/: {constructor: 1}});
         function forward<T extends {a: 1}>(body: T) {
