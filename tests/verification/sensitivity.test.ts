@@ -490,7 +490,7 @@ const faults = [
     "property/integer-choices",
     "src/compiler/emit.ts",
     "f.createKeywordTypeNode(keywords[expr])",
-    'expr === "int64" ? f.createUnionTypeNode([emit("number"), f.createKeywordTypeNode(keywords.int64)]) : f.createKeywordTypeNode(keywords[expr])',
+    'expr === "int64" ? f.createUnionTypeNode([f.createKeywordTypeNode(keywords.number), f.createKeywordTypeNode(keywords.int64)]) : f.createKeywordTypeNode(keywords[expr])',
     "Integer representations > accepts the unique representation and rejects each single-field swap",
     "Missing TS2322 in const rejectedPairXaWithaXb_a:",
   ],
