@@ -696,6 +696,17 @@ function textRestriction(graph: Graph, node: NodeRef, omitNull: boolean) {
     : undefined;
 }
 
+function allowBigIntFromSibling(scope: Composition | undefined) {
+  if (!scope?.integerChoice || scope.integerChoice.conditional) {
+    return scope;
+  }
+
+  return {
+    ...scope,
+    integerChoice: { ...scope.integerChoice, conditional: true },
+  };
+}
+
 function compose(
   context: TranslationContext,
   base: boolean,
@@ -720,11 +731,17 @@ function compose(
       return { branch, scope };
     });
 
-    const distribute =
-      integer !== undefined &&
-      scopes.some(({ scope }) => scope?.int64 === true);
+    const anyBranchConvertsToBigInt = scopes.some(
+      ({ scope }) => scope?.int64 === true
+    );
 
-    const branches = scopes.map(({ branch, scope }, index) => {
+    const distribute = integer !== undefined && anyBranchConvertsToBigInt;
+
+    const branches = scopes.map(({ branch, scope: inherited }, index) => {
+      const scope = anyBranchConvertsToBigInt
+        ? allowBigIntFromSibling(inherited)
+        : inherited;
+
       const type = translate(
         branch,
         `${modelName(key)}${index}`,

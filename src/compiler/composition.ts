@@ -1,5 +1,4 @@
 import {
-  arrayBounds,
   arrayPositions,
   arrayPrefix,
   fallbackKeyword,
@@ -1239,11 +1238,27 @@ type TagValue = string | number | boolean | null;
 const isTagValue = (value: JsonValue): value is TagValue =>
   value === null || (typeof value !== "object" && !unsafeInteger(value));
 
+function selectorDeclaration(graph: Graph, field: NodeRef, composed: boolean) {
+  const local = fields(constraintTarget(graph, field));
+
+  if (!composed || !Array.isArray(local["allOf"])) {
+    return local;
+  }
+
+  return (
+    conjuncts(graph, field).find(
+      ({ schema }) =>
+        schema["const"] !== undefined || Array.isArray(schema["enum"])
+    )?.schema ?? local
+  );
+}
+
 function selectorTags(
   graph: Graph,
   node: NodeRef,
   direction: Direction,
-  required: Set<string>
+  required: Set<string>,
+  composed = false
 ) {
   const tags = new Map<string, Set<TagValue>>();
 
@@ -1256,7 +1271,7 @@ function selectorTags(
 
     for (const name of names) {
       const field = graph.child(properties, name);
-      const declaration = fields(constraintTarget(graph, field));
+      const declaration = selectorDeclaration(graph, field, composed);
 
       if (
         isString(declaration["$ref"]) ||
@@ -1769,16 +1784,15 @@ function conditionalChildren(
   return { selected, prefixLength: prefix.length, candidates: roots };
 }
 
-function ordinaryFields(
+function commonIntegerFields(
   graph: Graph,
-  branches: Map<NodeRef, Map<string, NodeRef[]>>,
-  required: Set<string>
+  branches: Iterable<Map<string, NodeRef[]>>
 ) {
-  const integers = kindAnalysis(graph, "integer");
-  const objects = kindAnalysis(graph, "object");
-  const common = new Set(branches.values().next().value?.keys());
+  let common: Set<string> | undefined;
 
-  for (const arm of branches.values()) {
+  for (const arm of branches) {
+    common ??= new Set(arm.keys());
+
     for (const name of common) {
       const parts = schemaLayers(
         graph,
@@ -1792,6 +1806,18 @@ function ordinaryFields(
       }
     }
   }
+
+  return common ?? new Set<string>();
+}
+
+function ordinaryFields(
+  graph: Graph,
+  branches: Map<NodeRef, Map<string, NodeRef[]>>,
+  required: Set<string>
+) {
+  const integers = kindAnalysis(graph, "integer");
+  const objects = kindAnalysis(graph, "object");
+  const common = commonIntegerFields(graph, branches.values());
 
   function accepts(
     { properties, required: keys, ...rest }: Raw,
@@ -1835,8 +1861,49 @@ function ordinaryFields(
   return ordinary;
 }
 
+function requiredTagNames(graph: Graph, node: NodeRef) {
+  const schema = fields(constraintTarget(graph, node));
+
+  const composed =
+    schema["$ref"] !== undefined ||
+    schema["$dynamicRef"] !== undefined ||
+    schema["allOf"] !== undefined ||
+    hasChoice(schema);
+
+  return new Set(
+    schema["type"] === "object" && !legacyNullable(graph, schema) && !composed
+      ? strings(schema["required"])
+      : []
+  );
+}
+
 function singleTaggedArm(arms: Set<NodeRef>) {
   return arms.size === 1 ? arms.values().next().value : undefined;
+}
+
+interface TaggedArm {
+  branch: NodeRef;
+  tags: Map<string, Set<TagValue>>;
+}
+
+function distinctTags(arms: TaggedArm[], name: string) {
+  const index = new Map<TagValue, NodeRef>();
+
+  const distinct = arms.every(({ branch, tags }) => {
+    const values = tags.get(name);
+
+    if (!values || values.values().some((value) => index.has(value))) {
+      return false;
+    }
+
+    for (const value of values) {
+      index.set(value, branch);
+    }
+
+    return true;
+  });
+
+  return distinct ? index : null;
 }
 
 function tagIndex(
@@ -1851,23 +1918,9 @@ function tagIndex(
   }));
 
   for (const name of required) {
-    const index = new Map<TagValue, NodeRef>();
+    const index = distinctTags(arms, name);
 
-    const distinct = arms.every(({ branch, tags }) => {
-      const values = tags.get(name);
-
-      if (!values || values.values().some((value) => index.has(value))) {
-        return false;
-      }
-
-      for (const value of values) {
-        index.set(value, branch);
-      }
-
-      return true;
-    });
-
-    if (distinct) {
+    if (index) {
       const names = new Set([name]);
 
       const matches = (node: NodeRef, coverage: "some" | "all" = "some") => {
@@ -2259,6 +2312,25 @@ function branchProperties(
   return { objectBranches, ...(taggedIntegers.length && { taggedIntegers }) };
 }
 
+function conditionalFields(
+  graph: Graph,
+  roots: NodeRef[],
+  properties: Map<string, NodeRef[]>,
+  positions: ConditionalPositions
+) {
+  if (roots.length) {
+    return;
+  }
+
+  const arms = positions.candidates.map(
+    (item) => declaredPositions(graph, [...conjuncts(graph, item)]).properties
+  );
+
+  for (const name of commonIntegerFields(graph, arms)) {
+    properties.set(name, []);
+  }
+}
+
 function collect(
   graph: Graph,
   layers: Layer[],
@@ -2364,6 +2436,7 @@ function collect(
   );
 
   const { selected, prefixLength } = positions;
+  conditionalFields(graph, roots, properties, positions);
 
   return {
     deferred: branchContext(graph, layers),
@@ -2398,6 +2471,9 @@ function collect(
 }
 
 interface ArrayMatch {
+  parentConstraints?: NodeRef[];
+  nested?: true;
+  itemTypes?: string[];
   items?: NodeRef[];
   reuse?: boolean;
   branches: NodeRef[];
@@ -2405,9 +2481,17 @@ interface ArrayMatch {
   alternatives: NodeRef[];
 }
 
+function withoutExpandedChoices({ node, schema }: Layer) {
+  const { $ref, allOf, anyOf, oneOf, ...value } = schema;
+  inheritIntegerDigits(schema, value);
+
+  return Object.keys(value).length ? [{ ...node, value }] : [];
+}
+
 function integerArrayBranches(
   graph: Graph,
-  layers: Map<string, Layer>
+  layers: Map<string, Layer>,
+  direction: Direction
 ): ArrayMatch[] {
   const groups = branchGroups(graph, layers.values())
     .filter((group): group is NodeRef[] => Array.isArray(group))
@@ -2427,13 +2511,62 @@ function integerArrayBranches(
     (kind) => ({ kind, ...kindAnalysis(graph, kind) })
   );
 
+  const anyKind = "*";
+
   let mixed = false;
 
   let prefixed = layers
     .values()
     .some(({ schema }) => arrayPrefix(graph, schema).count > 0);
 
-  function firstKind(parts: Iterable<Layer>): string | null | undefined {
+  const firstItems = new Map<NodeRef, NodeRef | undefined>();
+  let nestedObjects = false;
+
+  function itemKind(first: NodeRef[], parent: boolean): string | undefined {
+    const possible = kinds.filter(({ evaluate }) =>
+      first.every((item) => evaluate(item) !== false)
+    );
+
+    if (possible.length < 2) {
+      return possible[0]?.kind;
+    }
+
+    if (
+      !single &&
+      possible.length === kinds.length &&
+      integerDeclaration(schemaLayers(graph, first, "allOf", constraintTarget))
+        .format
+    ) {
+      return anyKind;
+    }
+
+    if (
+      parent &&
+      possible.some(({ kind }) => kind === "object") &&
+      first.some((node) =>
+        hasAlternatives(fields(constraintTarget(graph, node)))
+      )
+    ) {
+      return "object";
+    }
+
+    // Without a tuple prefix, string-only arms cannot constrain numeric items.
+    if (
+      possible.some(({ kind }) => kind === "number") &&
+      possible.every(({ kind }) => kind !== "object" && kind !== "array")
+    ) {
+      mixed = true;
+
+      return "number";
+    }
+
+    return undefined;
+  }
+
+  function firstKind(
+    parts: Iterable<Layer>,
+    branch?: NodeRef
+  ): string | null | undefined {
     const first: NodeRef[] = [];
     let array = single || parentArray;
 
@@ -2441,7 +2574,7 @@ function integerArrayBranches(
       const types = typesOf(schema);
 
       if (types.length && !types.includes("array")) {
-        return single ? null : undefined;
+        return null;
       }
 
       array ||= types.length > 0;
@@ -2462,22 +2595,55 @@ function integerArrayBranches(
       return undefined;
     }
 
-    const possible = kinds.filter(({ evaluate }) =>
-      first.every((item) => evaluate(item) !== false)
-    );
-
-    // Without a tuple prefix, string-only arms cannot constrain numeric items.
-    if (
-      possible.length > 1 &&
-      possible.some(({ kind }) => kind === "number") &&
-      possible.every(({ kind }) => kind !== "object" && kind !== "array")
-    ) {
-      mixed = true;
-
-      return "number";
+    if (branch && first.length === 1) {
+      firstItems.set(branch, first[0]);
     }
 
-    return possible.length === 1 ? possible[0]?.kind : undefined;
+    return itemKind(first, !branch);
+  }
+
+  function nestedObjectChoice(branch: NodeRef) {
+    const parts = schemaLayers(graph, branch, "alternatives", constraintTarget);
+
+    let objects = false;
+
+    for (const group of branchGroups(graph, parts)) {
+      if (!Array.isArray(group)) {
+        return false;
+      }
+
+      for (const arm of group) {
+        const kind = firstKind(conjuncts(graph, arm), arm);
+
+        if (kind === "object") {
+          objects = true;
+        } else if (
+          kind === undefined &&
+          hasAlternatives(fields(constraintTarget(graph, arm)))
+        ) {
+          continue;
+        } else if (
+          prefixed ||
+          !["string", "boolean", "null"].includes(kind ?? "")
+        ) {
+          return false;
+        }
+      }
+    }
+
+    return objects;
+  }
+
+  function branchKind(branch: NodeRef) {
+    const kind = firstKind(conjuncts(graph, branch), branch);
+
+    if (kind === undefined && nestedObjectChoice(branch)) {
+      nestedObjects = true;
+
+      return "object";
+    }
+
+    return kind;
   }
 
   const parent = single ? firstKind(layers.values()) : undefined;
@@ -2486,9 +2652,7 @@ function integerArrayBranches(
     return [];
   }
 
-  const choices = groups.map((group) =>
-    Map.groupBy(group, (branch) => firstKind(conjuncts(graph, branch)))
-  );
+  const choices = groups.map((group) => Map.groupBy(group, branchKind));
 
   const numeric = kindAnalysis(graph, "integer").evaluate;
 
@@ -2497,7 +2661,41 @@ function integerArrayBranches(
       schemaLayers(graph, nodes, "alternatives", constraintTarget, numeric)
     );
 
-  function boundedOrUntyped(): ArrayMatch[] | undefined {
+  const parents =
+    parent === "number" ? groupItems(graph, [...layers.values()], []) : [];
+
+  // A format alone also accepts nonnumeric items. A tuple's first item
+  // cannot restrict the kinds accepted at later positions.
+  const possible = kinds.filter(({ kind, evaluate }) => {
+    if (single) {
+      return parents.every((node) => evaluate(node) !== false);
+    }
+
+    return (
+      prefixed ||
+      mixed ||
+      choices.every((group) => group.has(kind) || group.has(anyKind))
+    );
+  });
+
+  const itemTypes = possible.map(({ kind }) =>
+    kind === "number" ? "integer" : kind
+  );
+
+  function formatArm(
+    arm: NodeRef,
+    required: NodeRef[] = [],
+    alternatives: NodeRef[] = []
+  ): ArrayMatch {
+    return {
+      branches: [arm],
+      required: [...required, arm],
+      alternatives,
+      itemTypes,
+    };
+  }
+
+  function parentProjection(): ArrayMatch[] | undefined {
     const [choice] = choices;
 
     if (parent !== "number" || prefixed || !choice) {
@@ -2508,17 +2706,17 @@ function integerArrayBranches(
     }
 
     const branches = choice.get(undefined);
-    const candidates = [...(choice.get("number") ?? []), ...(branches ?? [])];
+    const numbers = choice.get("number") ?? [];
+    const candidates = [...numbers, ...(branches ?? [])];
 
-    if (
-      candidates.length > 1 &&
-      candidates.some((arm) =>
-        conjuncts(graph, arm).some(
-          ({ schema }) => arrayBounds(schema).max !== Infinity
-        )
-      ) &&
-      hasInt64Format(graph, candidates)
-    ) {
+    if (candidates.length > 1 && hasInt64Format(graph, candidates)) {
+      if (mixed && branches) {
+        return [
+          { branches: numbers, alternatives: [] },
+          ...branches.map((arm) => formatArm(arm)),
+        ];
+      }
+
       return [{ branches: candidates, alternatives: [] }];
     }
 
@@ -2528,12 +2726,7 @@ function integerArrayBranches(
 
     // A format alone accepts every kind. Share its items only if no
     // other arm accepts a nonempty array of the parent's items.
-    const parents = groupItems(graph, [...layers.values()], []);
-
-    const compatible = kinds.some(
-      ({ kind, evaluate }) =>
-        choice.has(kind) && parents.every((node) => evaluate(node) !== false)
-    );
+    const compatible = possible.some(({ kind }) => choice.has(kind));
 
     if (compatible || branches.length !== 1) {
       return [];
@@ -2550,13 +2743,11 @@ function integerArrayBranches(
       : [];
   }
 
-  const projection = boundedOrUntyped();
+  const projection = parentProjection();
 
   if (projection) {
     return projection;
   }
-
-  const matched: ArrayMatch[] = [];
 
   function itemProjection(arm: NodeRef | undefined) {
     if (!arm || prefixed || parent !== "number") {
@@ -2564,7 +2755,6 @@ function integerArrayBranches(
     }
 
     const items = groupItems(graph, [...conjuncts(graph, arm)], []);
-    const parents = groupItems(graph, [...layers.values()], []);
 
     const declarations = [
       ...schemaLayers(graph, items, "allOf", constraintTarget),
@@ -2603,25 +2793,149 @@ function integerArrayBranches(
   const singleTarget = (arms: NodeRef[]) =>
     new Set(arms.map((arm) => constraintTarget(graph, arm).id)).size === 1;
 
-  for (const kind of ["number", "string", "boolean"]) {
-    const matching = choices.map((choice) => choice.get(kind) ?? []);
+  function arrayTags(branch: NodeRef) {
+    const item = firstItems.get(branch);
+    const parts = item ? [...conjuncts(graph, item)] : [];
+
+    const names = new Set(parts.flatMap(({ schema }) => propertyNames(schema)));
+
+    return {
+      branch,
+      required: new Set(
+        parts.flatMap(({ schema }) => strings(schema["required"]))
+      ),
+      tags: item
+        ? selectorTags(graph, item, direction, names, true)
+        : new Map<string, Set<TagValue>>(),
+    };
+  }
+
+  function arrayTagIndex(choicesByTag: NodeRef[][]) {
+    const arms = choicesByTag.map((group) => group.map(arrayTags));
+    const first = arms[0] ?? [];
+
+    for (const name of first[0]?.tags.keys() ?? []) {
+      if (single && first.every(({ tags }) => tags.has(name))) {
+        return { name, indexes: [], arms: first };
+      }
+
+      if (
+        arms.length > 1 &&
+        !arms.some((group) => group.every((arm) => arm.required.has(name)))
+      ) {
+        continue;
+      }
+
+      const indexes = arms.map((group) => distinctTags(group, name));
+
+      if (indexes.every((index) => index !== null)) {
+        return { name, indexes, arms: arms.flat() };
+      }
+    }
+
+    return null;
+  }
+
+  function taggedGroups(matching: NodeRef[][]): ArrayMatch[] | null {
+    const choicesByTag = matching.filter((group) => group.length > 1);
+    const index = arrayTagIndex(choicesByTag);
+
+    if (!index && (!nestedObjects || choicesByTag.length)) {
+      return null;
+    }
+
+    const parentConstraints = layers
+      .values()
+      .flatMap(withoutExpandedChoices)
+      .toArray();
+
+    const shared = matching.filter((arms) => arms.length === 1).flat();
+    const matched: ArrayMatch[] = [];
+
+    if (!index) {
+      return [
+        {
+          parentConstraints,
+          branches: shared,
+          required: shared,
+          nested: true,
+          alternatives: [],
+        },
+      ];
+    }
+
+    if (shared.length) {
+      matched.push({
+        parentConstraints,
+        branches: shared,
+        required: shared,
+        alternatives: choicesByTag.flat(),
+      });
+    }
+
+    for (const { branch, tags } of index.arms) {
+      const required = single ? [branch] : [...shared];
+      const alternatives: NodeRef[] = [];
+
+      for (const group of index.indexes) {
+        const targets = new Set(
+          tags
+            .get(index.name)
+            ?.values()
+            .map((value) => group.get(value))
+            .filter((target) => target !== undefined)
+        );
+
+        const siblings = targets.size === 1 ? required : alternatives;
+        siblings.push(...targets);
+      }
+
+      matched.push({
+        parentConstraints,
+        branches: [branch],
+        required,
+        alternatives,
+      });
+    }
+
+    return matched;
+  }
+
+  const untyped = new Set(
+    choices.flatMap((choice) => choice.get(anyKind) ?? [])
+  );
+
+  return kinds.flatMap(({ kind }): ArrayMatch[] => {
+    const matching = choices.map((choice) => [
+      ...(choice.get(kind) ?? []),
+      ...(choice.get(anyKind) ?? []),
+    ]);
 
     const candidates = matching.flat();
-
-    const outsideParent =
-      single && (kind !== parent || !singleTarget(candidates));
 
     const sources = single
       ? [...candidates, ...layers.values().map(({ node }) => node)]
       : candidates;
 
     if (
-      outsideParent ||
+      (single && kind !== parent) ||
       matching.some((arms) => !arms.length) ||
       !hasInt64Format(graph, sources)
     ) {
-      continue;
+      return [];
     }
+
+    const tagged = kind === "object" ? taggedGroups(matching) : null;
+
+    if (tagged) {
+      return tagged;
+    }
+
+    if (single && !singleTarget(candidates)) {
+      return [];
+    }
+
+    const matched: ArrayMatch[] = [];
 
     const required = single
       ? candidates
@@ -2629,25 +2943,53 @@ function integerArrayBranches(
 
     const ambiguous = single ? [] : matching.filter((arms) => arms.length > 1);
 
-    if (required.length) {
+    const typed = required.filter((arm) => !untyped.has(arm));
+
+    if (typed.length) {
       matched.push({
         ...itemProjection(required[0]),
-        branches: required,
+        branches: typed,
         required,
         alternatives: ambiguous.flat(),
       });
     }
 
-    for (const branches of ambiguous) {
-      const alternatives = ambiguous
-        .filter((other) => other !== branches)
-        .flat();
+    function addAlternatives(group: NodeRef[]) {
+      const alternatives = ambiguous.filter((other) => other !== group).flat();
+      const branches: NodeRef[] = [];
 
-      matched.push({ branches, required, alternatives });
+      for (const arm of group) {
+        const format = untyped.has(arm)
+          ? kind === "number"
+          : (prefixed || kind === "number") && hasInt64Format(graph, [arm]);
+
+        if (required.length && format) {
+          matched.push(formatArm(arm, required, alternatives));
+        } else if (!untyped.has(arm)) {
+          branches.push(arm);
+        }
+      }
+
+      if (!branches.length) {
+        return;
+      }
+
+      const own =
+        kind === "object" && !required.length && hasInt64Format(graph, group);
+
+      matched.push({
+        branches,
+        required,
+        alternatives: own ? [] : alternatives,
+      });
     }
-  }
 
-  return matched;
+    for (const group of ambiguous) {
+      addAlternatives(group);
+    }
+
+    return matched;
+  });
 }
 
 function branchPrefix(graph: Graph, branches: NodeRef[]) {
@@ -2668,11 +3010,12 @@ function branchPrefix(graph: Graph, branches: NodeRef[]) {
 function sharedPosition(
   branch: boolean,
   siblings: NodeRef[],
-  alternatives: NodeRef[]
+  alternatives: NodeRef[],
+  roots: NodeRef[]
 ) {
   const count = siblings.length + alternatives.length;
 
-  return branch ? count > 0 : siblings.length > 0 && count > 1;
+  return branch || !roots.length ? count > 0 : siblings.length > 0 && count > 1;
 }
 
 function inheritInteger(
@@ -2747,7 +3090,10 @@ export function sharedScope(
   function scopeKey(
     nodes: NodeRef[],
     layers: Map<string, Layer>,
-    conditional: NodeRef[]
+    conditional: NodeRef[],
+    selectedBranch: boolean,
+    prefix?: number,
+    itemTypes?: string[]
   ) {
     const ids = graph.dialect.jsonSchema2020
       ? layers.keys()
@@ -2755,11 +3101,11 @@ export function sharedScope(
 
     const shared = [...ids].toSorted();
 
-    return JSON.stringify(
-      conditional.length
-        ? [shared, ...conditional.map((node) => node.id).toSorted()]
-        : shared
-    );
+    const parts = conditional.length
+      ? [shared, ...conditional.map((node) => node.id).toSorted()]
+      : shared;
+
+    return JSON.stringify(selectedBranch ? [prefix, itemTypes, parts] : parts);
   }
 
   function retain(
@@ -2800,13 +3146,81 @@ export function sharedScope(
     }
   }
 
+  function itemAlternatives(
+    siblings: NodeRef[],
+    alternatives: NodeRef[],
+    branch: boolean,
+    matches: ArrayMatch[]
+  ) {
+    siblings.push(...matches.flatMap(({ items }) => items ?? []));
+
+    if (!alternatives.length || !(branch || matches.length)) {
+      return alternatives;
+    }
+
+    const layers = schemaLayers(graph, siblings, "allOf", constraintTarget);
+    const groups = branchGroups(graph, layers).filter(Array.isArray);
+    const number = kindAnalysis(graph, "number").evaluate;
+
+    const mixed = matchingBranches(groups, number).some((arms) => {
+      const integers = arms.filter(
+        (arm) => integerDeclaration(conjuncts(graph, arm)).integer
+      );
+
+      return integers.length > 0 && integers.length < arms.length;
+    });
+
+    if (!mixed) {
+      return alternatives;
+    }
+
+    const formats = [];
+
+    for (const item of alternatives) {
+      const { format, integer } = integerDeclaration(conjuncts(graph, item));
+
+      if (format && integer) {
+        return alternatives;
+      }
+
+      if (format) {
+        formats.push(item);
+      }
+    }
+
+    siblings.push(...formats);
+
+    return formats.length ? [] : alternatives;
+  }
+
   function projectedItem(
     scope: Composition,
     position: Position,
     alternatives: NodeRef[],
     branch: boolean,
-    matches: ArrayMatch[]
+    matches: ArrayMatch[],
+    itemTypes?: string[]
   ) {
+    if (
+      scope.int64 &&
+      itemTypes &&
+      (position === remainingItems || isNumber(position))
+    ) {
+      const item = {
+        ...scope,
+        key: `items\0${itemTypes.join(",")}\0${scope.key}`,
+        selectedInteger:
+          scope.selectedInteger?.includes("number") === true
+            ? [...itemTypes, "number"]
+            : itemTypes,
+        projections: new Map(),
+      };
+
+      retain(item, "local");
+
+      return item;
+    }
+
     if (position !== remainingItems || !(branch || matches.length)) {
       return scope;
     }
@@ -2829,8 +3243,10 @@ export function sharedScope(
   function project(
     nodes: NodeRef[],
     conditional: NodeRef[],
+    selectedBranch: boolean,
     depth = 0,
-    at?: Position | NodeRef[]
+    at?: Position | NodeRef[],
+    itemTypes?: string[]
   ): Composition {
     if (nodes[0]) {
       checkSchemaDepth(nodes[0], depth);
@@ -2840,8 +3256,16 @@ export function sharedScope(
     const forcedBranches = includeRequiredBranches(graph, layers);
     const branch = Array.isArray(at);
     const prefix = branch ? branchPrefix(graph, at) : 0;
-    const scope = scopeKey(nodes, layers, conditional);
-    const key = branch ? `${prefix}\0${scope}` : scope;
+
+    const key = scopeKey(
+      nodes,
+      layers,
+      conditional,
+      selectedBranch,
+      branch ? prefix : undefined,
+      itemTypes
+    );
+
     const known = scopes.get(key);
 
     if (known) {
@@ -2862,7 +3286,9 @@ export function sharedScope(
       }
     }
 
-    const matches = branch ? [] : integerArrayBranches(graph, layers);
+    const matches = branch
+      ? []
+      : integerArrayBranches(graph, layers, direction);
 
     const { rules, groups, deferred, selected } = collect(
       graph,
@@ -2888,7 +3314,7 @@ export function sharedScope(
       keys: { ...rules.keys, forcedBranches },
       branch: mode === "branch",
       selectedInteger:
-        mode === "branch" && rules.int64 ? numericTypes(parts) : undefined,
+        selectedBranch && rules.int64 ? numericTypes(parts) : undefined,
       roots: nodes,
       key,
       children: new Map(),
@@ -2900,7 +3326,9 @@ export function sharedScope(
 
     if (matches.length) {
       result.arrayBranches = new Map(
-        matches.flatMap(({ branches, required, alternatives, reuse }) => {
+        matches.flatMap((match) => {
+          const { branches, required, alternatives, reuse } = match;
+
           if (!required) {
             return [];
           }
@@ -2909,10 +3337,12 @@ export function sharedScope(
             reuse === true
               ? undefined
               : project(
-                  [...nodes, ...required],
+                  [...(match.parentConstraints ?? nodes), ...required],
                   alternatives,
+                  true,
                   depth + 1,
-                  branches
+                  match.nested === true ? undefined : branches,
+                  match.itemTypes
                 );
 
           return branches.map(({ id }) => [id, sibling] as const);
@@ -2923,22 +3353,24 @@ export function sharedScope(
     }
 
     for (const [position, siblings] of groups) {
-      const alternatives = selected.get(position) ?? [];
+      const choices = selected.get(position) ?? [];
 
-      if (position === remainingItems) {
-        siblings.push(...matches.flatMap(({ items }) => items ?? []));
-      }
+      const alternatives =
+        position === remainingItems
+          ? itemAlternatives(siblings, choices, branch, matches)
+          : choices;
 
-      if (!sharedPosition(branch, siblings, alternatives)) {
+      if (!sharedPosition(branch, siblings, alternatives, nodes)) {
         continue;
       }
 
       const child = projectedItem(
-        project(siblings, alternatives, depth + 1, position),
+        project(siblings, alternatives, selectedBranch, depth + 1, position),
         position,
         alternatives,
         branch,
-        matches
+        matches,
+        itemTypes
       );
 
       const links = parents.get(child) ?? [];
@@ -2973,7 +3405,7 @@ export function sharedScope(
     }
   }
 
-  const initial = project(roots, inheritedObjects);
+  const initial = project(roots, inheritedObjects, mode === "branch");
 
   // A pattern in a branch can overlap only some keys of a sibling.
   // Probe the unconditional part at the enclosing value before choosing.
@@ -3030,22 +3462,6 @@ function branchSiblings(
   inheritIntegerDigits(schema, own);
 
   return own;
-}
-
-function requiredTagNames(graph: Graph, node: NodeRef) {
-  const schema = fields(constraintTarget(graph, node));
-
-  const composed =
-    schema["$ref"] !== undefined ||
-    schema["$dynamicRef"] !== undefined ||
-    schema["allOf"] !== undefined ||
-    hasChoice(schema);
-
-  return new Set(
-    schema["type"] === "object" && !legacyNullable(graph, schema) && !composed
-      ? strings(schema["required"])
-      : []
-  );
 }
 
 function inheritedTagIndex(graph: Graph, direction: Direction, root: NodeRef) {
@@ -3339,7 +3755,7 @@ export function composition(
   inherited?: Composition
 ): Composition | undefined {
   if (inherited) {
-    if (!inherited.branch) {
+    if (!inherited.branch && inherited.roots.length) {
       return inherited;
     }
 
