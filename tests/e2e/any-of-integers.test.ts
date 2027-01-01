@@ -3281,6 +3281,41 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
     }
   });
 
+  it("shares split int64 declarations through allOf in nested array choices", async () => {
+    const tagged = (id: Raw) => ({
+      oneOf: [
+        listOf(record({ kind: { const: "big" }, id })),
+        listOf(record({ kind: { const: "small" }, id: integer })),
+      ],
+    });
+
+    const choices = (id: Raw) => ({
+      anyOf: [
+        listOf({ type: "boolean" }),
+        { oneOf: [listOf({ type: "string" }), { allOf: [tagged(id)] }] },
+      ],
+    });
+
+    const { save } = await client(
+      { allOf: [choices(integer), choices({ format: "int64" })] },
+      `
+      const big: api.SaveInput["body"] = [{ kind: "big", id: 9007199254740993n }];
+      const small: api.Row = [{ kind: "small", id: 1 }];
+      `
+    );
+
+    const id = 9_007_199_254_740_993n;
+    await expect(save([{ kind: "big", id }])).resolves.toStrictEqual({
+      sent: `[{"kind":"big","id":${id}}]`,
+      data: [{ kind: "big", id }],
+    });
+
+    for (const body of [[{ kind: "small", id: 1 }], ["ok"], [true]]) {
+      const { data } = await save(body);
+      expect(data).toStrictEqual(body);
+    }
+  });
+
   it("shares int64 across nested array choices in a recursive model", async () => {
     const counts = listOf(record({ kind: { const: "count" }, id: integer }));
 
