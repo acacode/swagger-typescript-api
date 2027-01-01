@@ -135,6 +135,45 @@ function recordArm(type: ts.TypeNode) {
   return { guard, members, index };
 }
 
+const literalKeywords = new Map([
+  [ts.SyntaxKind.StringLiteral, ts.SyntaxKind.StringKeyword],
+  [ts.SyntaxKind.NumericLiteral, ts.SyntaxKind.NumberKeyword],
+  [ts.SyntaxKind.BigIntLiteral, ts.SyntaxKind.BigIntKeyword],
+  [ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.BooleanKeyword],
+  [ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.BooleanKeyword],
+]);
+
+function indexedArm(type: ts.TypeNode) {
+  const record = recordArm(type);
+
+  if (
+    !record?.index?.type ||
+    record.guard ||
+    record.members.length !== 1 ||
+    record.index.parameters[0]?.type?.kind !== ts.SyntaxKind.StringKeyword
+  ) {
+    return null;
+  }
+
+  const [field] = record.members;
+
+  if (
+    !field ||
+    !ts.isPropertySignatureDeclaration(field) ||
+    field.modifiers ||
+    field.postfixToken
+  ) {
+    return null;
+  }
+
+  const { type: value } = field;
+  const { index } = record;
+
+  return value && ts.isLiteralTypeNode(value)
+    ? { field, value, index, domain: record.index.type }
+    : null;
+}
+
 function projectedChoices(
   resolve: (type: ts.TypeNode) => ts.TypeNode,
   native: (type: ts.TypeNode) => boolean
@@ -637,6 +676,144 @@ export function typeProducts(unique: (name: string) => string) {
     }
   }
 
+  function coversLiteral(index: ts.TypeNode, value: ts.LiteralTypeNode) {
+    const terms = ts.isUnionTypeNode(index) ? index.types : [index];
+    const { literal } = value;
+
+    const kind = ts.isPrefixUnaryExpression(literal)
+      ? literal.operand.kind
+      : literal.kind;
+
+    const keyword = literalKeywords.get(kind);
+
+    if (
+      !terms.every(
+        (term) => ts.isKeywordTypeKind(term.kind) || ts.isLiteralTypeNode(term)
+      )
+    ) {
+      return false;
+    }
+
+    return terms.some(
+      (term) =>
+        term.kind === ts.SyntaxKind.UnknownKeyword ||
+        term.kind === keyword ||
+        (ts.isLiteralTypeNode(term) && factors.key(term) === factors.key(value))
+    );
+  }
+
+  // Pick one index throughout, or mix choices and satisfy both indexes.
+  // Every declared literal must therefore fit both index value types.
+  function compactIndexed(
+    parts: ts.TypeNode[],
+    count: (amount: number) => void
+  ) {
+    const fields = new Set<number>();
+    const indexes = new Set<number>();
+    const pairs = [];
+
+    for (const part of parts) {
+      // A separate open index interferes with literal own method keys.
+      if (
+        ts.isTypeLiteralNode(part) &&
+        part.members.length === 1 &&
+        properties(part).some(
+          ({ name, type }) =>
+            name === indexSignature &&
+            type.kind === ts.SyntaxKind.UnknownKeyword
+        )
+      ) {
+        continue;
+      }
+
+      if (!ts.isUnionTypeNode(part) || part.types.length !== 2) {
+        return null;
+      }
+
+      const [a, b] = part.types.map(indexedArm);
+
+      if (!a || !b) {
+        return null;
+      }
+
+      const name = factors.key(a.field.name);
+      const first = factors.key(a.index);
+      const second = factors.key(b.index);
+
+      if (
+        fields.has(name) ||
+        name !== factors.key(b.field.name) ||
+        first === second
+      ) {
+        return null;
+      }
+
+      fields.add(name);
+      indexes.add(first).add(second);
+
+      if (
+        indexes.size > 2 ||
+        ![a.domain, b.domain].every(
+          (index) =>
+            coversLiteral(index, a.value) && coversLiteral(index, b.value)
+        )
+      ) {
+        return null;
+      }
+
+      pairs.push(
+        first < second ? { left: a, right: b } : { left: b, right: a }
+      );
+    }
+
+    const [pair] = pairs;
+
+    if (!pair) {
+      return null;
+    }
+
+    function create<T extends ts.Node>(node: T) {
+      count(1);
+      generatedTerm(node, count);
+
+      return node;
+    }
+
+    const mixed = pairs.map(({ left, right }) => {
+      const { name } = left.field;
+
+      const value = create(
+        factory.createUnionTypeNode([left.value, right.value])
+      );
+
+      const field = create(
+        factory.createPropertySignature(undefined, name, undefined, value)
+      );
+
+      factors.mergeDocs(field, [left.field, right.field]);
+
+      return field;
+    });
+
+    const { left, right } = pair;
+
+    const both = create(
+      factory.createIntersectionTypeNode([left.domain, right.domain])
+    );
+
+    const index = create(
+      factory.createIndexSignature(undefined, left.index.parameters, both)
+    );
+
+    const records = [
+      [...pairs.map((item) => item.left.field), left.index],
+      [...pairs.map((item) => item.right.field), right.index],
+      [...mixed, index],
+    ].map((members) => create(factory.createTypeLiteralNode(members)));
+
+    return create(factory.createUnionTypeNode(records));
+  }
+
   function reduceOverflow(
     type: ts.IntersectionTypeNode,
     count: (amount: number) => void,
@@ -760,9 +937,13 @@ export function typeProducts(unique: (name: string) => string) {
 
     const compacted = compactFields(parts, count);
 
-    return compacted.some((part, i) => part !== parts[i])
-      ? retry(compacted)
-      : typeProductLimit + 1;
+    if (compacted.some((part, i) => part !== parts[i])) {
+      return retry(compacted);
+    }
+
+    const indexed = compactIndexed(parts, count);
+
+    return indexed ? retry([indexed]) : typeProductLimit + 1;
   }
 
   function primitive(type: ts.TypeNode): boolean {
