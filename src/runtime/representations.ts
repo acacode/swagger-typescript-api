@@ -2577,8 +2577,6 @@ type FractionalChild<S, Path, Mode> = Path extends [
         : never)
   : never;
 
-// A projected integer field can also allow strings, booleans or null.
-// Compare each returned field with its own declaration.
 type IntegerChildProjection<
   T,
   S,
