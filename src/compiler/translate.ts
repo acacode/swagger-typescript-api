@@ -1094,6 +1094,17 @@ function excludesAll({ schema, graph, node }: TranslationContext) {
   );
 }
 
+function objectOnlyChoice(type: TypeExpr) {
+  if (isString(type) || type.kind !== "oneOf" || !type.domains) {
+    return false;
+  }
+
+  return type.domains.every(
+    (domain) =>
+      domain === "never" || (!isString(domain) && domain.kind === "object")
+  );
+}
+
 function projectItemLimit(type: TypeExpr, max: number, items?: TypeExpr) {
   const projected = typeProjection(type);
 
@@ -1101,6 +1112,12 @@ function projectItemLimit(type: TypeExpr, max: number, items?: TypeExpr) {
     !isString(projected) && projected.kind === "intersection"
       ? projected.members
       : [projected];
+
+  // No array can win such a choice. Adding the item bound would distribute
+  // every JSON kind through an already object-only intersection.
+  if (parts.some(objectOnlyChoice)) {
+    return type;
+  }
 
   // Reuse the existing union of JSON kinds. A second union multiplies
   // the alternatives in each intersection that refers to this type.
