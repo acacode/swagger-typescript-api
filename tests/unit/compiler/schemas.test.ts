@@ -238,6 +238,7 @@ describe("Schema types", () => {
     };
 
     const dependency = { dependentRequired: { flag: ["reason"] } };
+
     const result = await contracts({
       Id: { ...text, readOnly: true },
       Base: base,
