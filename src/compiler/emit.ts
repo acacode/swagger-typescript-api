@@ -379,6 +379,14 @@ function implicitDictionary(choice: TypeExpr) {
   );
 }
 
+function untypedScalars(type: Extract<TypeExpr, { kind: "untyped" }>) {
+  const { text, number } = type;
+
+  return text === "never" || number === "never"
+    ? union([literal(null), "boolean", text, number])
+    : "unknown";
+}
+
 function projectedIntersection(expr: TypeExpr): TypeExpr {
   const type = typeProjection(expr);
 
@@ -418,21 +426,37 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
   collect(type.members);
 
   const terms = [...parts.values()];
+  const container = terms.find(isContainer);
 
-  if (!terms.some(isScalarArm)) {
+  if (!container && !terms.some(isScalarArm)) {
     return intersect(terms);
   }
 
+  // Discard disjoint alternatives before multiplying the choices in allOf.
+  function compatible(arm: TypeExpr) {
+    const projected = typeProjection(arm);
+
+    return isContainer(projected)
+      ? projected.kind === container?.kind
+      : !container || !isScalarArm(projected);
+  }
+
   return intersect(
-    terms.map((part) =>
-      !isString(part) && "members" in part
-        ? union(
-            projectedAlternatives(part).filter(
-              (arm) => !isContainer(typeProjection(arm))
-            )
-          )
-        : part
-    )
+    terms.map((part) => {
+      if (isString(part)) {
+        return part;
+      }
+
+      if (!container && part.kind === "untyped") {
+        const scalar = untypedScalars(part);
+
+        return scalar === "unknown" ? part : scalar;
+      }
+
+      return "members" in part && (!container || part.kind === "union")
+        ? union(projectedAlternatives(part).filter(compatible))
+        : part;
+    })
   );
 }
 
@@ -673,7 +697,7 @@ function constraintArms(
   }
 
   if (member.kind === "untyped") {
-    return member;
+    return { ...member, scalar: untypedScalars(member) };
   }
 
   return member.kind === "anyOf" || member.kind === "oneOf"
@@ -859,6 +883,48 @@ function sharedArrayChoices(
   );
 }
 
+// Keep a reference or literal intact unless the surrounding kinds prove
+// the intersection impossible. A recursive alias can itself be a large union.
+function intersectScalars(terms: TypeExpr[]) {
+  if (terms.length < 2) {
+    return intersect(terms);
+  }
+
+  const nil = literal(null);
+  const kinds: TypeExpr[] = [nil, "boolean", "string", "number", "int64"];
+  let exact = true;
+
+  function accepts(part: TypeExpr, kind: TypeExpr): boolean {
+    if (kinds.includes(part)) {
+      return part === kind;
+    }
+
+    if (!isString(part)) {
+      if (part.kind === "literal" && part.value === null) {
+        return kind === nil;
+      }
+
+      if (part.kind === "union") {
+        return part.members.some((arm) => accepts(arm, kind));
+      }
+
+      if (part.kind === "intersection") {
+        return part.members.every((arm) => accepts(arm, kind));
+      }
+    }
+
+    exact = false;
+
+    return true;
+  }
+
+  const common = kinds.filter((kind) =>
+    terms.every((term) => accepts(term, kind))
+  );
+
+  return exact || !common.length ? union(common) : intersect(terms);
+}
+
 function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
   const resolved = intersectionMembers(members, lookup)
     .map((part) => (checkedArrayBounds(part) ? part : typeProjection(part)))
@@ -941,9 +1007,15 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
     ),
   ]);
 
-  return groups.has(true)
-    ? [object]
-    : [union([array, object, intersect(scalars)])];
+  const scalar = intersectScalars([
+    ...scalars,
+    ...untyped
+      .values()
+      .map(untypedScalars)
+      .filter((type) => type !== "unknown"),
+  ]);
+
+  return groups.has(true) ? [object] : [union([array, object, scalar])];
 }
 
 function objectChoices(type: TypeExpr) {
@@ -4134,7 +4206,11 @@ function expressionType(
               lookup
             );
 
-      return f.createUnionTypeNode(alternatives({ ...expr, object }).map(emit));
+      const members = alternatives({ ...expr, object }).filter(
+        (part) => part !== "never"
+      );
+
+      return f.createUnionTypeNode(members.map(emit));
     }
 
     case "anyOf": {

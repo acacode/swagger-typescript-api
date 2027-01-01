@@ -102,6 +102,8 @@ import type {
   Member,
 } from "./types.ts";
 import {
+  alternatives as jsonAlternatives,
+  anyObject,
   arrayLengthChoices,
   arrayOrOther,
   checkedArrayBounds,
@@ -406,15 +408,59 @@ function projectedArrayLengths(
   });
 }
 
+function projectDomains(
+  part: "unknown" | Extract<TypeExpr, { kind: "untyped" }>,
+  project: (value: TypeExpr) => TypeExpr
+): TypeExpr {
+  const source = part === "unknown" ? arrayOrOther("unknown") : part;
+
+  const members = jsonAlternatives(
+    part === "unknown" ? { ...source, object: "unknown" } : source
+  );
+
+  const kept = members.map(project);
+  const removed = members.filter((value, index) => value !== kept[index]);
+
+  if (!removed.length) {
+    return part;
+  }
+
+  // A dictionary admits object literals with own method keys. Interfaces
+  // can lack that index signature, but must still exclude arrays.
+  const row: TypeExpr = { kind: "object", fields: [], conditionalNames: [] };
+
+  // Keep the untyped shape so sibling choices can intersect each kind once.
+  if (
+    removed.every((value) => value === source.text || value === source.number)
+  ) {
+    return {
+      ...source,
+      text: project(source.text),
+      number: project(source.number),
+      object: part === "unknown" ? union([anyObject, row]) : source.object,
+    };
+  }
+
+  return union(kept.includes(anyObject) ? [...kept, row] : kept);
+}
+
 // Keep the original alternatives for validation. Dropping a branch from a
 // oneOf before checking it would change its exclusive match count.
 function projectNegation(
-  graph: Graph,
+  { graph, native }: TranslationContext,
   excluded: NodeRef,
   type: TypeExpr,
   declarations: ReadonlyMap<string, PendingDeclaration>,
-  arrays: ReturnType<typeof kindAnalysis>
+  analyses: Map<string, ReturnType<typeof kindAnalysis>>
 ) {
+  function analysis(kind: string) {
+    const result = analyses.get(kind) ?? kindAnalysis(graph, kind);
+    analyses.set(kind, result);
+
+    return result;
+  }
+
+  const arrays = analysis("array");
   const matches = arrays.evaluate(excluded);
 
   const limits =
@@ -422,12 +468,9 @@ function projectNegation(
       ? projectedArrayLengths(graph, excluded, "exclude")
       : undefined;
 
-  const kinds = new Map<string, boolean | null>([
-    ["array", limits ? limits.length === 0 : matches],
-  ]);
-
   const predicate = predicates(graph);
   let exact = true;
+  let remaining: TypeExpr | undefined;
 
   function declaredKind(part: Exclude<TypeExpr, string>) {
     if (part.kind !== "ref") {
@@ -463,63 +506,91 @@ function projectNegation(
   }
 
   function keepKind(part: TypeExpr, kind: string): TypeExpr {
-    if (!kinds.has(kind)) {
-      kinds.set(kind, kindAnalysis(graph, kind).evaluate(excluded));
-    }
+    const verdict =
+      kind === "array" && limits
+        ? limits.length === 0
+        : analysis(kind).evaluate(excluded);
 
-    const verdict = kinds.get(kind);
     exact &&= verdict !== null;
 
     return verdict === true ? "never" : part;
   }
 
-  function keep(part: TypeExpr): TypeExpr {
-    if (!isString(part)) {
-      if (
-        part.kind === "union" ||
-        part.kind === "oneOf" ||
-        part.kind === "anyOf"
-      ) {
-        return union(projectedAlternatives(part).map(keep));
-      }
-
-      if (part.kind === "intersection") {
-        return intersect(part.members.map(keep));
-      }
-
-      if (part.kind === "checked" && part.constraint.kind !== "array") {
-        return keep(part.projection ?? part.type);
-      }
-
-      const kind = declaredKind(part);
-
-      if (kind === "array" || kind === "object") {
-        return keepKind(part, kind);
-      }
-
-      if (
-        part.kind === "literal" &&
-        !(Array.isArray(part.value) || isRecord(part.value))
-      ) {
-        const result = predicate(excluded)(part.value);
-        exact &&= result !== null;
-
-        return result === true ? "never" : part;
-      }
-
+  function keepValue(part: Exclude<TypeExpr, string>): TypeExpr {
+    if (
+      part.kind !== "literal" ||
+      Array.isArray(part.value) ||
+      isRecord(part.value)
+    ) {
       exact = false;
 
       return part;
     }
 
-    if (part === "boolean") {
-      const yes = keep(literal(true));
-      const no = keep(literal(false));
+    if (part.value === null && graph.dialect.jsonSchema2020) {
+      return keepKind(part, "null");
+    }
+
+    const result = predicate(excluded)(part.value);
+    exact &&= result !== null;
+
+    return result === true ? "never" : part;
+  }
+
+  function keepScalar(part: Extract<TypeExpr, string>): TypeExpr {
+    if (part === "boolean" && analysis(part).evaluate(excluded) === null) {
+      const yes = keepValue({ kind: "literal", value: true });
+      const no = keepValue({ kind: "literal", value: false });
 
       return yes === "never" || no === "never" ? union([yes, no]) : part;
     }
 
     return keepKind(part, part === "int64" ? "integer" : part);
+  }
+
+  function keep(part: TypeExpr): TypeExpr {
+    if (native && part === "unknown") {
+      remaining ??= projectDomains(part, keep);
+
+      return remaining;
+    }
+
+    if (isString(part)) {
+      return keepScalar(part);
+    }
+
+    if ("members" in part) {
+      if (part.kind === "intersection") {
+        return intersect(part.members.map(keep));
+      }
+
+      const kept = projectedAlternatives(part).map(keep);
+
+      return part.kind === "union" &&
+        kept.every((value, i) => value === part.members[i])
+        ? part
+        : union(kept);
+    }
+
+    if (part.kind === "checked" && part.constraint.kind !== "array") {
+      return keep(part.projection ?? part.type);
+    }
+
+    if (native && part.kind === "untyped") {
+      return projectDomains(part, keep);
+    }
+
+    const kind = declaredKind(part);
+
+    if (kind === "array" || kind === "object") {
+      return keepKind(part, kind);
+    }
+
+    if (native && (part.kind === "ref" || part.kind === "checked")) {
+      return intersect([part, keep("unknown")]);
+    }
+
+    return keepValue(part);
   }
 
   function constrainArrays(part: TypeExpr): TypeExpr {
@@ -1110,7 +1181,10 @@ function projectsFields(rules: Composition) {
 
 export class TypeTranslator {
   readonly imports = new Map<string, TypeImport>();
-  private readonly arrays: ReturnType<typeof kindAnalysis>;
+  private readonly analyses = new Map<
+    string,
+    ReturnType<typeof kindAnalysis>
+  >();
   private readonly copy = frozenCopy();
   private readonly override: ReturnType<typeof schemaMapper>;
   readonly multipart: ReturnType<typeof translateMultipart>;
@@ -1126,7 +1200,6 @@ export class TypeTranslator {
 
   constructor(model: ApiModel, options: Options, report: Report) {
     this.model = model;
-    this.arrays = kindAnalysis(model.graph, "array");
     this.multipart = translateMultipart(model);
     this.options = options;
     this.override = schemaMapper(options, this.copy, this.imports);
@@ -1513,7 +1586,7 @@ export class TypeTranslator {
 
     const { exact, projection } =
       context.wire === "json"
-        ? projectNegation(graph, negated, type, this.pending, this.arrays)
+        ? projectNegation(context, negated, type, this.pending, this.analyses)
         : { exact: false, projection: type };
 
     if (!exact) {
