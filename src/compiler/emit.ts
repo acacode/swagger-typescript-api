@@ -3948,6 +3948,49 @@ function distinctDictionaryFields(members: TypeExpr[]) {
   });
 }
 
+// Intersecting a union with a redundant string index makes TypeScript
+// check inherited methods even on arms that allow any own key.
+function indexedPatternChoice(
+  members: TypeExpr[],
+  lookup: Lookup
+): TypeExpr | undefined {
+  if (members.length !== 2) {
+    return undefined;
+  }
+
+  const row = objectRow(members.find(implicitDictionary) ?? "unknown");
+
+  if (
+    !row ||
+    row.guard ||
+    row.projection ||
+    row.conditionalNames !== undefined
+  ) {
+    return undefined;
+  }
+
+  const choice = members.find((member) => member !== row) ?? "unknown";
+  const type = resolveReference(choice, lookup);
+
+  if (isString(type) || (type.kind !== "anyOf" && type.kind !== "union")) {
+    return undefined;
+  }
+
+  const indexed = type.members.every((arm) => {
+    const object = objectRow(resolveReference(arm, lookup));
+    const projected = object && objectProjection(object);
+
+    return (
+      projected?.index === "unknown" &&
+      projected.patterns !== undefined &&
+      projected.guard === undefined &&
+      projected.conditionalNames === undefined
+    );
+  });
+
+  return indexed ? choice : undefined;
+}
+
 function intersectionType(
   expr: TypeExpr,
   emit: (member: TypeExpr) => ts.TypeNode,
@@ -4036,6 +4079,12 @@ function intersectionType(
     requiredLiterals(narrowed, context.lookup),
     context.lookup
   );
+
+  const choice = indexedPatternChoice(members, context.lookup);
+
+  if (choice !== undefined) {
+    return emit(choice);
+  }
 
   const objects = optionalObjectIntersection(members, context.lookup);
 
@@ -4512,12 +4561,46 @@ function requiredPatternValue(
   ]);
 }
 
-function requiredPatternIndexes(
+function directScalarPattern(expr: ObjectExpr, context: Projection) {
+  if (
+    expr.patterns?.length !== 1 ||
+    expr.fields.length ||
+    expr.conditionalNames !== undefined
+  ) {
+    return false;
+  }
+
+  const value = expr.patterns[0]?.type;
+
+  if (value === expr.index || !scalarFallback(value)) {
+    return false;
+  }
+
+  if (
+    value !== "string" &&
+    value !== "boolean" &&
+    (expr.sharedNumbers || expr.index !== "unknown")
+  ) {
+    return false;
+  }
+
+  return context.patternBranches().get(expr.patterns) === "direct";
+}
+
+function inlinePatternIndexes(
   expr: ObjectExpr,
   context: Projection,
   emit: (expr: TypeExpr) => ts.TypeNode
 ) {
-  if (expr.index !== "unknown" || !expr.patterns) {
+  if (!expr.patterns || expr.sharedFields || expr.index === "never") {
+    return [];
+  }
+
+  // A separate intersection in a union checks inherited methods before
+  // the string index. Keep a lone scalar pattern next to that index.
+  const direct = directScalarPattern(expr, context);
+
+  if (expr.index !== "unknown" && !direct) {
     return [];
   }
 
@@ -4529,6 +4612,10 @@ function requiredPatternIndexes(
     // A prefix and suffix can overlap without one index subsuming the other.
     if (!match || match.prefix === match.suffix || indexes.has(match.prefix)) {
       continue;
+    }
+
+    if (direct) {
+      return [indexSignature(emit(type), patternIndex(match))];
     }
 
     const names = patternRequirements(type, context.lookup);
@@ -4852,13 +4939,17 @@ function objectType(
   }
 
   if (expr.index !== undefined) {
-    const signature = objectIndex(expr, context, emit(expr.index));
+    const signatures = [
+      ...inlinePatternIndexes(expr, context, emit),
+      objectIndex(expr, context, emit(expr.index)),
+    ];
+
     const indexes = patternIndexes(expr, context, emit);
 
     if (separateIndex(expr, declarations)) {
-      indexes.unshift(f.createTypeLiteralNode([signature]));
+      indexes.unshift(f.createTypeLiteralNode(signatures));
     } else {
-      fields.push(...requiredPatternIndexes(expr, context, emit), signature);
+      fields.push(...signatures);
     }
 
     // Separate signatures let overlapping patterns impose unrelated constraints.
@@ -5650,7 +5741,10 @@ export function emitDeclarations(
     patternBranches: () =>
       (branches ??= patternBranches(
         [...env.types.values(), ...inlineTypes],
-        (id) => [input.lookup(id) ?? "unknown", output.lookup(id) ?? "unknown"]
+        (id) => [input.lookup(id) ?? "unknown", output.lookup(id) ?? "unknown"],
+        (members) =>
+          indexedPatternChoice(members, input.lookup) !== undefined &&
+          indexedPatternChoice(members, output.lookup) !== undefined
       )),
   };
 

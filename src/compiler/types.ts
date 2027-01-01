@@ -462,6 +462,8 @@ interface Part {
 export function typeKeys(mode: "binding" | "index") {
   const seen = new Map<object, number>();
   const ids = new Map<string, number>();
+  const metadata = ["docs", "itemsDeclared"];
+  const plainMetadata = [...metadata, "additional", "sharedNumbers"];
 
   function intern(signature: string) {
     const id = ids.get(signature) ?? ids.size;
@@ -491,22 +493,15 @@ export function typeKeys(mode: "binding" | "index") {
       }
     }
 
+    // Patterns and their fallback can introduce declarations for Object methods.
+    const ignored = Object.hasOwn(value, "patterns") ? metadata : plainMetadata;
+
     const parts: [string, number][] = [];
 
     for (const [name, item] of Object.entries(value)) {
       const omitted = item === undefined && !Array.isArray(value);
 
-      if (
-        omitted ||
-        (index &&
-          [
-            "docs",
-            "additional",
-            "patterns",
-            "sharedNumbers",
-            "itemsDeclared",
-          ].includes(name))
-      ) {
+      if (omitted || (index && ignored.includes(name))) {
         continue;
       }
 
@@ -635,17 +630,64 @@ function unrefinedChildren(type: Exclude<TypeExpr, string>) {
   );
 }
 
-// TypeScript checks inherited methods first in unions of intersections.
-// Index values also coalesce structurally equal dictionaries in typeKeys.
-// Keep the original broad types in both contexts, including through aliases.
+// TypeScript checks inherited methods first when a union is intersected
+// with another object. Follow its alternatives through aliases, stopping
+// at the object itself so child dictionaries keep their own constraints.
 export function patternBranches(
   roots: TypeExpr[],
-  lookup: (id: string) => TypeExpr[]
+  lookup: (id: string) => TypeExpr[],
+  indexedChoice: (members: TypeExpr[]) => boolean
 ) {
   const branches: TypeExpr[] = [];
-  const patterns = new Set<ObjectTypeExpr["patterns"]>();
+  const intersections: TypeExpr[] = [];
 
-  for (const pending of [roots, branches]) {
+  const patterns = new Map<
+    ObjectTypeExpr["patterns"],
+    "direct" | "intersected"
+  >();
+
+  function visit(
+    type: Exclude<TypeExpr, string | { kind: "mapped" }>,
+    pending: TypeExpr[]
+  ) {
+    if (pending !== roots && type.kind === "object") {
+      const rules = objectProjection(type).patterns;
+
+      if (pending === branches) {
+        patterns.set(rules, "direct");
+      } else if (patterns.has(rules)) {
+        patterns.set(rules, "intersected");
+      }
+    }
+
+    if (
+      pending === intersections &&
+      (type.kind === "object" || type.kind === "array")
+    ) {
+      return;
+    }
+
+    const target =
+      pending === roots && unrefinedChildren(type) ? branches : pending;
+
+    const children =
+      type.kind === "ref" ? lookup(type.id) : dependencies(type, "types");
+
+    const intersected =
+      type.kind === "intersection" &&
+      pending !== intersections &&
+      !indexedChoice(type.members);
+
+    for (const child of children) {
+      target.push(child);
+
+      if (intersected && !isString(child) && child.kind !== "object") {
+        intersections.push(child);
+      }
+    }
+  }
+
+  for (const pending of [roots, branches, intersections]) {
     const seen = new WeakSet<object>();
 
     for (let type = pending.pop(); type !== undefined; type = pending.pop()) {
@@ -654,19 +696,7 @@ export function patternBranches(
       }
 
       seen.add(type);
-
-      if (pending === branches && type.kind === "object") {
-        patterns.add(objectProjection(type).patterns);
-      }
-
-      const target = unrefinedChildren(type) ? branches : pending;
-
-      const children =
-        type.kind === "ref" ? lookup(type.id) : dependencies(type, "types");
-
-      for (const child of children) {
-        target.push(child);
-      }
+      visit(type, pending);
     }
   }
 
