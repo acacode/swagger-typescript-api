@@ -3014,6 +3014,14 @@ function scalarField(field: JsonValue) {
     return ["string"];
   }
 
+  if (value === null) {
+    return ["null"];
+  }
+
+  if (isNumber(value) && !unsafeInteger(value)) {
+    return [Number.isInteger(value) ? "integer" : "number"];
+  }
+
   return isBoolean(value) ? ["boolean"] : [];
 }
 
