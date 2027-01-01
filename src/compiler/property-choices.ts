@@ -255,6 +255,10 @@ function requirements(
     for (const field of arm.fields) {
       const { name } = field;
 
+      if (parent?.patterns && !fields.has(name)) {
+        return undefined;
+      }
+
       const declared =
         fields.get(name)?.type ?? parent?.additional ?? "unknown";
 
@@ -359,6 +363,8 @@ function projectedBranch(
   return {
     kind: "object",
     sharedFields: true,
+    ...(parent?.patterns && { patterns: parent.patterns }),
+    ...(parent?.sharedNumbers && { sharedNumbers: true }),
     fields: fields.map((field) => {
       if (branch.names.has(field.name)) {
         return { ...field, required: true };
@@ -455,7 +461,7 @@ function compactChoice(
 
   // In an intersection, TypeScript consults Object.prototype before an
   // index signature even when the object has its own key of the same name.
-  if (base.index === "unknown") {
+  if (base.index === "unknown" && !base.patterns) {
     base.conditionalNames = [...objectMethods.difference(declared)];
   }
 
@@ -514,9 +520,10 @@ function requiredChoices(
   }
 
   const fields = [...declared.values()];
+  const width = fields.length + (parent?.patterns?.length ?? 0) + 3;
 
   let limit = Math.floor(
-    (typeProductLimit - 1) / Math.max(branches.length, fields.length + 3)
+    (typeProductLimit - 1) / Math.max(branches.length, width)
   );
 
   if (limit < branches.length) {

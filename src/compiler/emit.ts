@@ -1057,12 +1057,22 @@ function presenceObject(parent: TypeExpr): ObjectExpr | undefined {
   return object.kind === "object" && !object.patterns ? object : undefined;
 }
 
+function choiceParent(parent?: TypeExpr): ObjectExpr | undefined {
+  if (parent === undefined) {
+    return undefined;
+  }
+
+  return isContainer(parent) && parent.kind === "object"
+    ? objectProjection(parent)
+    : presenceObject(parent);
+}
+
 function projectPresence(
   choice: Extract<TypeExpr, { members: TypeExpr[] }>,
   lookup: Lookup,
   parent?: TypeExpr
 ): PropertyProjection | undefined {
-  const object = parent === undefined ? undefined : presenceObject(parent);
+  const object = choiceParent(parent);
 
   if (parent !== undefined && object === undefined) {
     return undefined;
@@ -1075,8 +1085,11 @@ function projectPresence(
   const objectOnly =
     parent !== undefined && !isString(parent) && parent.kind === "object";
 
+  // Pattern keys can be present even when additionalProperties is false.
+  const plain = objectOnly && !object?.patterns ? object : undefined;
+
   function allowOptional(member: TypeExpr) {
-    if (parent !== undefined && !objectOnly) {
+    if (parent !== undefined && !plain) {
       return false;
     }
 
@@ -1088,12 +1101,7 @@ function projectPresence(
   }
 
   for (const member of choice.members) {
-    const arm = presenceBranch(
-      member,
-      lookup,
-      allowOptional(member),
-      objectOnly ? object : undefined
-    );
+    const arm = presenceBranch(member, lookup, allowOptional(member), plain);
 
     if (!arm) {
       return undefined;
@@ -1549,6 +1557,28 @@ function patternCatchall(members: TypeExpr[]): InputDictionary | undefined {
   );
 }
 
+function choiceDictionary(members: TypeExpr[], lookup: Lookup) {
+  const entry = members
+    .map(choiceParent)
+    .find((part) => part?.index !== undefined);
+
+  if (!entry?.patterns) {
+    return entry;
+  }
+
+  // The request rule only needs the integer constraint of each declared
+  // field. A matching pattern can bury it in an intersection with number.
+  const fields = entry.fields.map((field) => {
+    const type = intersectionMembers([field.type], lookup)
+      .map(typeProjection)
+      .find(integerValues);
+
+    return type === undefined ? field : { ...field, type };
+  });
+
+  return { ...entry, fields };
+}
+
 export function inputDictionary(
   expr: TypeExpr,
   lookup: Lookup
@@ -1568,9 +1598,7 @@ export function inputDictionary(
       );
     }
 
-    return root.members
-      .map(presenceObject)
-      .find((part) => part?.index !== undefined);
+    return choiceDictionary(root.members, lookup);
   }
 
   if (root.kind === "union") {
@@ -2752,6 +2780,46 @@ function patternIndexes(
   return indexes;
 }
 
+// A projected choice keeps its string index separate. TypeScript then
+// consults inherited methods first, even for a matching own JSON key.
+function objectDeclarations(expr: ObjectExpr, context: Projection) {
+  const fields = expr.emittedFields ?? expr.fields;
+  const { patterns } = expr;
+
+  if (
+    !expr.sharedFields ||
+    !patterns ||
+    context.patternBranches().has(patterns)
+  ) {
+    return fields;
+  }
+
+  const rules = [];
+
+  for (const { source, type } of patterns) {
+    if (!isString(source)) {
+      return fields;
+    }
+
+    rules.push({ pattern: new RegExp(source, "u"), type });
+  }
+
+  const declared = new Set(fields.map(({ name }) => name));
+  const result = [...fields];
+
+  for (const name of objectMethods.difference(declared)) {
+    const types = rules.flatMap(({ pattern, type }) =>
+      pattern.test(name) ? [type] : []
+    );
+
+    if (types.length && types.every(isString)) {
+      result.push({ name, required: false, type: intersect(types) });
+    }
+  }
+
+  return result;
+}
+
 function objectType(
   expr: ObjectExpr,
   ordinary: (expr: TypeExpr) => ts.TypeNode,
@@ -2763,7 +2831,7 @@ function objectType(
   const emit = (type: TypeExpr) =>
     expr.sharedFields || type === indexValue ? repeated(type) : ordinary(type);
 
-  const declarations = expr.emittedFields ?? expr.fields;
+  const declarations = objectDeclarations(expr, context);
 
   const fields: ts.TypeElement[] = declarations.map((field) =>
     documented(
@@ -2816,13 +2884,15 @@ function objectType(
   if (expr.index !== undefined) {
     const signature = indexSignature(emit(expr.index));
     const indexes = patternIndexes(expr, context, emit);
+    const patternedChoice = expr.sharedFields && expr.patterns;
 
     // Optional properties implicitly include undefined for some consumers.
     // Keep that detail out of the index signature for other keys.
     if (
-      declarations.length &&
-      expr.index !== "unknown" &&
-      expr.fields.some((field) => !field.required)
+      patternedChoice ||
+      (declarations.length &&
+        expr.index !== "unknown" &&
+        expr.fields.some((field) => !field.required))
     ) {
       indexes.unshift(f.createTypeLiteralNode([signature]));
     } else {

@@ -2130,7 +2130,13 @@ export type CheckedJsonRequest<
   Mode = "json",
 > = (unknown extends Original ? Original : unknown) &
   InferredJsonBody<Input, Submitted, Original, Mode> &
-  CheckedRequestFields<Input, Submitted, Mode, never, Original>;
+  // Parameters supplies neither a request nor a body. Keep the declared
+  // keys without expanding the transport checks until a value is inferred.
+  ([unknown, unknown] extends (
+    BaseMode<Mode> extends JsonMode ? [Original, Submitted] : never
+  )
+    ? Input
+    : CheckedRequestFields<Input, Submitted, Mode, never, Original>);
 
 // An array that collapsed to never can make the request look identical
 // to Input. Keep the submitted request as an inference candidate too.
