@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+
+import { consumerDiagnostics } from "../consumer.ts";
+import { schemaDocument, validators } from "../schema.ts";
+import { fetchModes, generateForMode } from "../support.ts";
+
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const count = { type: "integer" };
+const fallback = { unevaluatedProperties: count, unevaluatedItems: false };
+const flag = { properties: { x: { const: 1 } } };
+const rows = ref("Rows");
+
+const schemas = {
+  Rows: { prefixItems: [ref("Choice")] },
+  Left: { ...rows, ...flag },
+  Right: { allOf: [rows, { not: { type: "string" } }] },
+  Choice: { ...fallback, anyOf: [ref("Left"), ref("Right")] },
+  Exclusive: {
+    ...fallback,
+    oneOf: [ref("Left"), { allOf: [rows, { required: ["x"] }] }],
+  },
+  Conditional: {
+    ...fallback,
+    anyOf: [flag, { if: { required: ["n"] }, else: { required: ["x"] } }],
+  },
+  Pattern: {
+    ...fallback,
+    anyOf: [
+      { patternProperties: { "^tag": { type: "string" } } },
+      { not: { type: "string" } },
+    ],
+  },
+  Entry: { properties: { n: ref("Tree") } },
+  Tree: {
+    ...fallback,
+    allOf: [ref("Entry"), { contains: count, minContains: 0 }],
+  },
+};
+
+function save(operationId: string, name: string) {
+  const content = { "application/json": { schema: ref(name) } };
+
+  return {
+    post: {
+      operationId,
+      tags: ["items"],
+      requestBody: { required: true, content },
+      responses: { 200: { description: "Saved", content } },
+    },
+  };
+}
+
+describe("Typed annotations across JSON kinds", () => {
+  it.each([...fetchModes, "standalone"] as const)(
+    "bounds unevaluated keys while retaining recursive values in %s",
+    async (mode) => {
+      const source = schemaDocument("3.1.2", schemas);
+      source.value.paths = {
+        "/tree": save("save", "Tree"),
+        "/tags": save("tags", "Pattern"),
+      };
+
+      const calls =
+        mode === "standalone"
+          ? ""
+          : `
+            declare const items: api.Client["items"];
+            type Data = Extract<api.SaveResult["body"], { kind: "decoded" }>["data"];
+            type Read = Assert<Equal<Data, api.Tree>>;
+            type Write = Assert<Equal<api.SaveInput["body"], api.Tree>>;
+            items.tags({ body: { tagName: "ok", n: 2 } });
+            items.tags({ /*TS2322*/body/*end*/: { tagName: "ok", n: 1.5 } });
+            items.tags({ /*TS2322*/body/*end*/: { tagName: "ok", n: "bad" } });
+            items.save({ body: optional });
+            items.save({ body: { n: 1.5, x: 2 } });
+            items.save({ /*TS2322*/body/*end*/: { n: "ok", x: 1.5 } });
+            items.save({ /*TS2322*/body/*end*/: { n: "ok", x: "bad" } });
+          `;
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+          const nested: api.Choice = [[{ x: 2, n: 3 }]];
+          const text: api.Choice = "kept";
+          const valid: api.Exclusive = { x: 2, n: 1 };
+          const empty: api.Exclusive = {};
+          const other: api.Conditional = { x: 2, n: 1 };
+          const tree: api.Tree = { n: { n: "ok", x: 1 }, x: 2 };
+          declare const optional: { n?: api.Tree; x: number };
+          const saved: api.Tree = optional;
+          const child: api.Tree | undefined = tree.n;
+          declare const row: api.Conditional;
+          if (row && typeof row === "object" && !Array.isArray(row)) {
+            const trigger: number | undefined = row.n;
+            const key: number | undefined = row.x;
+          }
+          const wrong = { n: "bad" };
+          const extra = { x: "bad" };
+          const /*TS2322*/choice/*end*/: api.Choice = wrong;
+          const /*TS2322*/exclusive/*end*/: api.Exclusive = wrong;
+          const /*TS2322*/conditional/*end*/: api.Conditional = wrong;
+          const /*TS2322*/root/*end*/: api.Tree = extra;
+          const /*TS2322*/wide/*end*/: api.Choice = { n: 1n };
+          declare const pair: [1, 2];
+          const /*TS2322*/overflow/*end*/: api.Choice = pair;
+          ${calls}
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it("checks only keys outside successful annotations", async () => {
+    const accepts = await validators("3.1.2", schemas);
+    expect(accepts("Tree", { n: "ok", x: 1 })).toBeTruthy();
+    expect(accepts("Tree", { n: "ok", x: "bad" })).toBeFalsy();
+    expect(accepts("Choice", [[{ n: 1 }]])).toBeTruthy();
+    expect(accepts("Choice", [[{ n: "bad" }]])).toBeFalsy();
+  });
+});
