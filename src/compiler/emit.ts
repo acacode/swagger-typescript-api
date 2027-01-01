@@ -1982,6 +1982,23 @@ function objectDictionary(
   return entry && evaluated ? { ...entry, finite: true } : entry;
 }
 
+// A bare required keyword can add an implicit index to every projected arm
+// even when the parent declares only named fields.
+function projectedDictionary(type: TypeExpr): ObjectExpr | undefined {
+  if (isString(type) || type.kind !== "union") {
+    return undefined;
+  }
+
+  const { members } = type;
+
+  return members.every(
+    (arm): arm is ObjectExpr =>
+      isContainer(arm) && arm.kind === "object" && implicitIndex(arm)
+  )
+    ? members[0]
+    : undefined;
+}
+
 export function inputDictionary(
   expr: TypeExpr,
   lookup: Lookup,
@@ -2006,9 +2023,11 @@ export function inputDictionary(
       return entry ?? objectDictionary(root.members, lookup, evaluated);
     }
 
-    const entry = root.members
-      .map(choiceParent)
-      .find((part) => part?.index !== undefined);
+    const entry =
+      root.members
+        .map(choiceParent)
+        .find((part) => part?.index !== undefined) ??
+      projectedDictionary(projected.type);
 
     return checkedDictionary(entry, lookup, projected.integerPrefix);
   }

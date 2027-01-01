@@ -242,6 +242,14 @@ export function anyOfType(members: TypeExpr[]) {
   return coveringObject(members) ?? union(members);
 }
 
+function conflictsWithIndex(field: Field, declared?: Field) {
+  return (
+    declared?.fromIndex === true &&
+    declared.type === "string" &&
+    (field.type === "integer" || field.type === "number")
+  );
+}
+
 function requirements(
   arms: ObjectExpr[],
   parent?: ObjectExpr
@@ -255,15 +263,15 @@ function requirements(
 
     for (const field of arm.fields) {
       const { name } = field;
+      const known = fields.get(name);
 
-      if (parent?.patterns && !fields.has(name)) {
+      if (parent?.patterns && !known) {
         return undefined;
       }
 
-      const declared =
-        fields.get(name)?.type ?? parent?.additional ?? "unknown";
+      const declared = known?.type ?? parent?.additional ?? "unknown";
 
-      if (declared === "never") {
+      if (declared === "never" || conflictsWithIndex(field, known)) {
         allowed = false;
         break;
       }
@@ -272,7 +280,7 @@ function requirements(
         return undefined;
       }
 
-      if (!fields.has(name)) {
+      if (!known) {
         fields.set(name, { ...field, type: declared, required: false });
       }
 

@@ -1498,7 +1498,7 @@ type DictionaryArgument<
   T,
   Values,
   Rule,
-  S = Exclude<Values, Extract<T, NonObject> | null | undefined>,
+  S = Exclude<Values, Extract<T, NonObject | null>>,
 > = [S] extends [object]
   ? [Extract<S, NonJsonObject>] extends [never]
     ? { [P in keyof S]: S[P] } extends DictionaryMember<T, S, Rule>
@@ -1790,7 +1790,9 @@ type DictionaryBody<
   T,
   Input,
   Rule,
-  S = DictionaryValues<Input, Rule>,
+  // Optional bodies can be absent. A supplied object's JSON projection
+  // must still match the model even if it returns null or undefined.
+  S = DictionaryValues<Exclude<Input, null | undefined>, Rule>,
 > = Rule extends PropertyChoice
   ? [InvalidChoices<S, Rule>] extends [never]
     ? DictionaryArgument<T, S, Rule>
