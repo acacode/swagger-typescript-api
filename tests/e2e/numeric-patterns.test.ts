@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { doc, fetchModes, generateForMode } from "../support.ts";
 
@@ -13,6 +14,14 @@ const mixed = { allOf: [counts, ids] };
 const formatted = (branch: "then" | "else") => ({
   if: integer,
   [branch]: { format: "int64" },
+});
+
+const literalSibling = (schema: Raw) => ({
+  allOf: [
+    counts,
+    ids,
+    { type: "object", patternProperties: { "^xb$": schema } },
+  ],
 });
 
 const nested = (sub: typeof mixed | typeof overlap) => ({
@@ -72,6 +81,26 @@ const source = doc({
           },
         ],
       },
+      ConditionalKey: literalSibling(formatted("then")),
+      SplitKey: literalSibling({
+        allOf: [{ anyOf: [integer, { format: "int64" }] }, { format: "int64" }],
+      }),
+      ConditionalFallback: {
+        allOf: [
+          { type: "object", additionalProperties: integer },
+          { type: "object", patternProperties: { "^xb$": formatted("then") } },
+          ids,
+        ],
+      },
+      Variable: {
+        type: "object",
+        patternProperties: {
+          "^x": integer,
+          "^xb$": {
+            allOf: [{ anyOf: [integer, { maximum: 1 }] }, { format: "int64" }],
+          },
+        },
+      },
       Declared: { ...counts, properties: { xa: exact } },
       Exception: {
         allOf: [
@@ -106,6 +135,14 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         const bad: api.Local = {/*TS2322*/xa/*end*/: 1n};
         const inner: api.Matching = {sub: {xa: 1, xb: 2n, y: 3n}};
         const promoted: api.Predicate = {xa: 1, xb: 2n};
+        const conditional: api.ConditionalKey = {xb: 2n};
+        const split: api.SplitKey = {xb: 2};
+        const fallback: api.ConditionalFallback = {xb: 2n};
+        const small: api.Variable = {xb: 1};
+        const large: api.Variable = {xb: 2n};
+        const malformed: api.ConditionalKey = {/*TS2322*/xb/*end*/: 2};
+        const implicit: api.SplitKey = {/*TS2322*/xb/*end*/: 2n};
+        const nonNumeric: api.Variable = {/*TS2322*/xb/*end*/: "2"};
         const declared: api.Declared = {xa: 1n, xb: 2};
         const exception: api.Exception = {x: 1, xa: 2n};
         declare const items: api.Client["items"];
