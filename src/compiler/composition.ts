@@ -1131,7 +1131,7 @@ function directChoice(parent: Raw) {
   const keys = ["type", "properties", "required", "unevaluatedProperties"];
 
   return (
-    parent["type"] === "object" &&
+    (parent["type"] === "object" || parent["type"] === undefined) &&
     ["anyOf", "oneOf"].some((keyword) =>
       onlyKeywords(parent, [...keys, keyword])
     )

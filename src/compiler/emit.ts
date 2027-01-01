@@ -1245,12 +1245,28 @@ function choiceWithIntegerPrefix(
   return projected && { ...projected, integerPrefix: match.name };
 }
 
+function presenceParent(parent?: TypeExpr) {
+  const source = choiceParent(parent);
+
+  const kind =
+    parent === undefined || isString(parent) ? undefined : parent.kind;
+
+  const closedProjection =
+    kind === "untyped" && source?.projection?.additional === "never";
+
+  return {
+    object: closedProjection ? source.projection : source,
+    objectOnly: kind === "object",
+    closedProjection,
+  };
+}
+
 function projectPresence(
   choice: Extract<TypeExpr, { members: TypeExpr[] }>,
   lookup: Lookup,
   parent?: TypeExpr
 ): PropertyProjection | undefined {
-  const object = choiceParent(parent);
+  const { object, objectOnly, closedProjection } = presenceParent(parent);
 
   if (parent !== undefined && object === undefined) {
     return undefined;
@@ -1260,15 +1276,12 @@ function projectPresence(
   const untyped = [];
   const exclusive = choice.kind === "oneOf";
 
-  const objectOnly =
-    parent !== undefined && !isString(parent) && parent.kind === "object";
-
   // Pattern keys can be present even when additionalProperties is false.
   const plain = objectOnly && !object?.patterns ? object : undefined;
 
   function allowOptional(member: TypeExpr) {
     if (parent !== undefined && !plain) {
-      return false;
+      return closedProjection;
     }
 
     // A discriminator can select named models with identical optional fields.
