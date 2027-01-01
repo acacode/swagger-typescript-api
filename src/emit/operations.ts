@@ -1565,13 +1565,16 @@ function remainingRule(
   // Infer the submitted keys separately to retain generic forwarding.
   const { keys } = constraint;
 
-  const checkOnly =
-    direct &&
-    keys.objectOnly &&
-    keys.possible.length > 0 &&
-    !keys.patterns.length;
+  const structural = keys.objectOnly && keys.additional === undefined;
 
-  const value = patternValue(constraint.schema, schemas, checkOnly);
+  const checkOnly =
+    direct && structural && keys.possible.length > 0 && !keys.patterns.length;
+
+  const value = patternValue(
+    keys.additional ?? constraint.schema,
+    schemas,
+    checkOnly
+  );
 
   if (!value || value.includes("unknown")) {
     return undefined;

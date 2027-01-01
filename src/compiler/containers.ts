@@ -15,7 +15,7 @@ import {
   list,
   strings,
 } from "../input/values.ts";
-import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
+import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import type { PartSelector } from "../runtime/types.ts";
 import { containsBounds } from "./array-annotations.ts";
 import type {
@@ -55,6 +55,8 @@ import type { AnnotationGroup } from "./property-choices.ts";
 import type { WireContext } from "./scalars.ts";
 import { conditionTags } from "./tagged-alternatives.ts";
 import type {
+  AnnotationKeys,
+  Scalar,
   ArrayTypeExpr,
   ObjectTypeExpr,
   TypeExpr,
@@ -164,7 +166,7 @@ export const arrayType = ({
 const objectIndex = (
   fields: Field[],
   extra: TypeExpr,
-  warn: TranslationContext["warn"]
+  warn?: TranslationContext["warn"]
 ): TypeExpr => {
   if (extra === "unknown" || fields.length === 0) {
     return extra;
@@ -202,7 +204,7 @@ const objectIndex = (
   }
 
   if (types.size > 1) {
-    warn(
+    warn?.(
       "The dictionary index also allows declared property types because TypeScript index signatures cover every key."
     );
   }
@@ -918,6 +920,227 @@ function projectRemaining(type: TypeExpr, extra: TypeExpr): TypeExpr {
     : type;
 }
 
+function annotationValue(raw: JsonValue | undefined): TypeExpr | undefined {
+  if (!isRecord(raw) || Object.keys(raw).length !== 1) {
+    return undefined;
+  }
+
+  const { type } = raw;
+
+  if (
+    type === "string" ||
+    type === "number" ||
+    type === "integer" ||
+    type === "boolean"
+  ) {
+    return type;
+  }
+
+  const value = raw["const"];
+
+  return value === undefined || isRecord(value) || Array.isArray(value)
+    ? undefined
+    : literal(value);
+}
+
+function scalarFields(
+  graph: Graph,
+  roots: NodeRef[],
+  closed: boolean
+): Field[] | undefined {
+  const fields: Field[] = [];
+  const required = new Set<string>();
+  const allowed = ["properties", "required", "$ref", "allOf"];
+
+  if (!closed) {
+    allowed.push("items", "prefixItems", "type");
+  }
+
+  for (const { schema, node } of schemaLayers(
+    graph,
+    roots,
+    "allOf",
+    constraintTarget
+  )) {
+    if (Object.keys(schema).some((key) => !allowed.includes(key))) {
+      return undefined;
+    }
+
+    const ref = schema["$ref"];
+
+    if (
+      isString(ref) &&
+      constraintTarget(graph, graph.resolve(node, ref)).value === false
+    ) {
+      return undefined;
+    }
+
+    if (list(schema["allOf"]).includes(false)) {
+      return undefined;
+    }
+
+    for (const name of strings(schema["required"])) {
+      required.add(name);
+    }
+
+    const { properties } = schema;
+
+    if (!isRecord(properties)) {
+      continue;
+    }
+
+    for (const [name, raw] of Object.entries(properties)) {
+      const type = annotationValue(raw);
+
+      if (type === undefined) {
+        return undefined;
+      }
+
+      fields.push({ name, type, required: false });
+    }
+  }
+
+  if (!closed) {
+    return fields;
+  }
+
+  const names = new Set(fields.map(({ name }) => name));
+
+  if (names.size !== fields.length || !required.isSubsetOf(names)) {
+    return undefined;
+  }
+
+  return fields.map((field) => ({
+    ...field,
+    required: required.has(field.name),
+  }));
+}
+
+function dictionaryArm({ value }: NodeRef) {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 1 &&
+    value["additionalProperties"] !== undefined
+  );
+}
+
+function closedAlternative(
+  schema: Raw,
+  fields: Field[],
+  additional: Scalar,
+  index: TypeExpr
+): TypeExpr {
+  // If the dictionary fails, the other arm must evaluate every key.
+  // Its property types must not leak into arbitrary dictionary entries.
+  const declared: ObjectTypeExpr = {
+    kind: "object",
+    fields,
+    additional: "never",
+  };
+
+  const open: ObjectTypeExpr = {
+    kind: "object",
+    fields: [],
+    index: additional,
+    additional,
+  };
+
+  const object = index === additional ? open : union([open, declared]);
+
+  return schema["type"] === "object"
+    ? object
+    : {
+        kind: "untyped",
+        text: "string",
+        number: "number",
+        array: "unknown",
+        object,
+      };
+}
+
+interface RemainingProjection {
+  keys: AnnotationKeys & { additional?: Scalar };
+  projection: TypeExpr;
+}
+
+// A successful arm can evaluate a key instead of the fallback. Bound
+// dictionary values by both possibilities without adding more JSON kinds.
+function remainingChoice(
+  context: WireContext,
+  type: TypeExpr,
+  extra: TypeExpr
+): RemainingProjection | undefined {
+  const { native, graph, node, rules, schema } = context;
+  const arms = schema["anyOf"];
+
+  if (!native || rules || !Array.isArray(arms)) {
+    return undefined;
+  }
+
+  const closed = extra === "never";
+
+  const keys = new Set([
+    "anyOf",
+    "type",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+  ]);
+
+  if (
+    (closed && arms.length !== 2) ||
+    Object.keys(schema).some((key) => !keys.has(key))
+  ) {
+    return undefined;
+  }
+
+  if (schema["type"] !== undefined && schema["type"] !== "object") {
+    return undefined;
+  }
+
+  const alternatives = arms.map((_, i) =>
+    constraintTarget(graph, graph.child(node, "anyOf", i))
+  );
+
+  const dictionary = closed ? alternatives.find(dictionaryArm) : undefined;
+
+  const additional = dictionary
+    ? annotationValue(schemaFields(dictionary)["additionalProperties"])
+    : extra;
+
+  if (
+    !isString(additional) ||
+    additional === "never" ||
+    additional === "unknown" ||
+    additional === "int64"
+  ) {
+    return undefined;
+  }
+
+  const roots = alternatives.filter((arm) => arm !== dictionary);
+
+  const fields = scalarFields(graph, roots, closed);
+
+  if (!fields || fields.length === 0) {
+    return undefined;
+  }
+
+  const index = objectIndex(fields, additional);
+
+  const possible =
+    index === additional ? [] : [...new Set(fields.map(({ name }) => name))];
+
+  const bounds = { possible, patterns: [], additional };
+
+  if (!closed) {
+    return { keys: bounds, projection: projectRemaining(type, index) };
+  }
+
+  return {
+    keys: bounds,
+    projection: closedAlternative(schema, fields, additional, index),
+  };
+}
+
 export function remainingProperties(
   base: TypeExpr,
   context: WireContext,
@@ -967,18 +1190,22 @@ export function remainingProperties(
     uniform ? "dictionary" : undefined
   );
 
+  const choice =
+    uniform && typeProjection(extra) !== "unknown"
+      ? { keys, projection: projectRemaining(type, extra) }
+      : remainingChoice(context, type, extra);
+
+  const bounds = choice?.keys ?? keys;
+
   return {
     kind: "checked",
     type,
-    ...(uniform &&
-      typeProjection(extra) !== "unknown" && {
-        projection: projectRemaining(type, extra),
-      }),
+    ...(choice && { projection: choice.projection }),
     constraint: {
       kind: "unevaluatedProperties",
       schema: extra,
-      ...(keys && {
-        keys: { ...keys, objectOnly: schema["type"] === "object" },
+      ...(bounds && {
+        keys: { ...bounds, objectOnly: schema["type"] === "object" },
       }),
       ...(id !== undefined && { id }),
     },

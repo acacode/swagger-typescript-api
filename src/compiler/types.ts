@@ -94,7 +94,7 @@ export type Constraint =
       kind: "unevaluatedProperties";
       schema: TypeExpr;
       id?: string;
-      keys?: AnnotationKeys & { objectOnly: boolean };
+      keys?: AnnotationKeys & { objectOnly: boolean; additional?: Scalar };
     };
 
 export interface ArrayBounds {
