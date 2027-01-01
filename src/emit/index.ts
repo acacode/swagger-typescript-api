@@ -282,18 +282,37 @@ function client(groups: Group[], publicTypes: string[]) {
   ].join("\n");
 }
 
-function referencedTypes(declarations: ts.Node[]) {
-  const referenced = new Set<string>();
+function reachableTypes(declarations: ts.Statement[], names: string[]) {
+  const referenced = new Set(names);
 
-  for (const declaration of declarations) {
-    for (const node of compilerApi.walk(declaration)) {
-      if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
-        referenced.add(node.typeName.text);
+  const types = Map.groupBy(declarations, (node) =>
+    ts.isTypeAliasDeclaration(node) ||
+    ts.isInterfaceDeclaration(node) ||
+    ts.isModuleDeclaration(node)
+      ? node.name.text
+      : undefined
+  );
+
+  // Preserve exported values and enums. A type can bind both an interface
+  // and a namespace, so follow all its declarations together.
+  const retained = new Set(types.get(undefined));
+
+  for (const name of referenced) {
+    for (const declaration of types.get(name) ?? []) {
+      retained.add(declaration);
+
+      for (const node of compilerApi.walk(declaration)) {
+        if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName)) {
+          referenced.add(node.typeName.text);
+        }
       }
     }
   }
 
-  return referenced;
+  return {
+    referenced,
+    statements: declarations.filter((d) => retained.has(d)),
+  };
 }
 
 export async function emit(model: ApiModel, options: Options, report: Report) {
@@ -421,11 +440,14 @@ export async function emit(model: ApiModel, options: Options, report: Report) {
     });
   };
 
-  const simplified = schema.simplify(declarations);
-  const referenced = referencedTypes(simplified);
+  const { statements, referenced } = reachableTypes(
+    schema.simplify(declarations),
+    names
+  );
+
   const imports = emitImports(bound.env, referenced);
   const contracts = await Promise.all(imports.map(print));
-  const types = await Promise.all(simplified.map(print));
+  const types = await Promise.all(statements.map(print));
   const used = contractTypes.filter((name) => referenced.has(name));
 
   if (!options.client) {

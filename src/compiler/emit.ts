@@ -1712,6 +1712,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
 
 type Projection = ReturnType<typeof projection> & {
   closedObject: () => ts.TypeNode;
+  budgets: ReturnType<typeof typeProducts>["budgets"];
 };
 
 function arrayTypeNode(
@@ -1850,8 +1851,8 @@ function typeEmitter(
   let remaining = 65_536;
   const items = new Map<TypeExpr, TupleItem | undefined>();
 
-  function count() {
-    remaining -= 1;
+  function count(amount = 1) {
+    remaining -= amount;
 
     if (remaining < 0) {
       throw new GenerationError(
@@ -1869,22 +1870,25 @@ function typeEmitter(
     return item;
   }
 
-  function render(member: TypeExpr, share: boolean): ts.TypeNode {
+  function render(expr: TypeExpr, repeat: boolean): ts.TypeNode {
     count();
 
+    const type = repeat ? typeProjection(expr) : expr;
+
+    const share =
+      repeat &&
+      !isString(type) &&
+      ["object", "oneOf", "anyOf", "union", "intersection"].includes(type.kind);
+
+    const member = share ? type : expr;
+
     function emit(item: TypeExpr) {
-      return render(item, false);
+      // A repeated tuple can contain another tuple with its own prefix.
+      return render(item, repeat && !share);
     }
 
     function repeated(item: TypeExpr) {
-      const type = typeProjection(item);
-
-      return !isString(type) &&
-        ["object", "oneOf", "anyOf", "union", "intersection"].includes(
-          type.kind
-        )
-        ? render(type, true)
-        : emit(item);
+      return render(item, true);
     }
 
     if (!share && (isString(member) || member.kind !== "intersection")) {
@@ -1897,6 +1901,11 @@ function typeEmitter(
 
     items.set(member, undefined);
     const body = expressionType(member, context, emit, repeated);
+
+    if (ts.isIntersectionTypeNode(body)) {
+      context.budgets.set(body, count);
+    }
+
     const item = share ? tupleItem(member) : items.get(member);
 
     if (!item) {
@@ -2018,7 +2027,7 @@ const enumDeclarations = (
     f.createVariableDeclarationList([variable], ts.NodeFlags.Const)
   );
 
-  return { nodes: [documented(node, docs), type], type };
+  return { nodes: [documented(node, docs), type], type: values() };
 };
 
 export function emitDeclarations(
@@ -2026,7 +2035,7 @@ export function emitDeclarations(
   options: Options,
   unique: (name: string) => string
 ) {
-  const products = typeProducts();
+  const products = typeProducts(unique);
   const helpers: ts.Statement[] = [];
   let closedName: string | undefined;
 
@@ -2060,9 +2069,11 @@ export function emitDeclarations(
     return f.createTypeReferenceNode(closedName);
   }
 
+  const { budgets } = products;
+
   const projections = {
-    input: { ...projection(env, "input"), closedObject },
-    output: { ...projection(env, "output"), closedObject },
+    input: { ...projection(env, "input"), closedObject, budgets },
+    output: { ...projection(env, "output"), closedObject, budgets },
   };
 
   function reserveItem(source: NodeRef): TupleItem {
@@ -2138,7 +2149,7 @@ export function emitDeclarations(
   function simplify(declarations: ts.Statement[]) {
     products.checkDeclarations();
 
-    return products.simplify([...helpers, ...declarations], unique);
+    return products.simplify([...helpers, ...declarations]);
   }
 
   return { statements, inline, simplify, inputType: projections.input.lookup };

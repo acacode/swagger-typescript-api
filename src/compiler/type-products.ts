@@ -3,6 +3,16 @@ import * as ts from "typescript/ast";
 import { GenerationError } from "../ir.ts";
 import type { NodeRef } from "../ir.ts";
 import { active, factory, walk } from "../typescript.ts";
+import type { FieldUse } from "./field-products.ts";
+import {
+  conditionalGroup,
+  elements,
+  projectionGroups,
+  properties,
+  sequenceProduct,
+  replaceFields,
+} from "./field-products.ts";
+import { taggedProduct } from "./tagged-products.ts";
 import type { Enumeration } from "./types.ts";
 
 export const typeProductLimit = 65_536;
@@ -58,46 +68,377 @@ function matchFactors<T>(match: (left: T, right: T) => void) {
   };
 }
 
-function elements(
-  node: ts.ArrayTypeNode | ts.TupleTypeNode,
-  scope: Projection | undefined
-) {
-  const prefix: ts.TypeNode[] = [];
-
-  if (ts.isArrayTypeNode(node)) {
-    return { prefix, rest: node.elementType, scope };
-  }
-
-  for (const item of node.elements) {
-    if (ts.isRestTypeNode(item) && ts.isArrayTypeNode(item.type)) {
-      return { prefix, rest: item.type.elementType, scope };
-    }
-
-    prefix.push(ts.isOptionalTypeNode(item) ? item.type : item);
-  }
-
-  return { prefix, rest: null, scope };
+interface Choices {
+  signature: string;
+  terms: Map<number, ts.TypeNode>;
 }
 
-function* properties(node: ts.TypeLiteralNode) {
-  for (const field of node.members) {
-    if (
-      ts.isPropertySignatureDeclaration(field) &&
-      field.type &&
-      (ts.isIdentifier(field.name) || ts.isStringLiteral(field.name))
-    ) {
-      yield { name: field.name.text, type: field.type };
-    } else if (ts.isIndexSignatureDeclaration(field) && field.type) {
-      yield { name: indexSignature, type: field.type };
+interface Column {
+  field: ts.PropertySignatureDeclaration;
+  sources: ts.PropertySignatureDeclaration[];
+  values: Map<number, { owner: ts.TypeNode; value: ts.TypeNode }>;
+}
+
+function recordArm(type: ts.TypeNode) {
+  const [guard, object] =
+    ts.isIntersectionTypeNode(type) && type.types.length === 2
+      ? type.types
+      : [undefined, type];
+
+  if (guard && guard.kind !== ts.SyntaxKind.ObjectKeyword) {
+    return null;
+  }
+
+  return ts.isTypeLiteralNode(object) ? { guard, object } : null;
+}
+
+// Integer propagation can give two fields the same emitted type even when
+// only one schema documents the format. References stop at their target so
+// recursive models never expand here.
+function projectedChoices(
+  resolve: (type: ts.TypeNode) => ts.TypeNode,
+  native: (type: ts.TypeNode) => boolean
+) {
+  const ids = new Map<string | ts.Node, number>();
+  const keys = new Map<ts.Node, number>();
+  const unions = new Map<ts.UnionTypeNode, Choices>();
+  const updates = new Map<ts.Node, ts.Node>();
+  const { emitContext } = active();
+
+  function mergeDocs(keep: ts.Node, sources: ts.Node[]) {
+    const docs = sources.flatMap(
+      (item) => emitContext.getSyntheticLeadingComments(item) ?? []
+    );
+
+    if (docs.length) {
+      const combined = new Map(docs.map((doc) => [doc.text, doc]));
+      emitContext.setSyntheticLeadingComments(keep, [...combined.values()]);
     }
   }
+
+  function children(node: ts.Node) {
+    const parts: ts.Node[] = [];
+
+    node.forEachChild((part) => {
+      parts.push(part);
+    });
+
+    if (ts.isUnionTypeNode(node) || ts.isTypeLiteralNode(node)) {
+      return parts.toSorted((a, b) => (keys.get(a) ?? 0) - (keys.get(b) ?? 0));
+    }
+
+    return parts;
+  }
+
+  function key(type: ts.Node) {
+    const known = keys.get(type);
+
+    if (known !== undefined) {
+      return known;
+    }
+
+    let id = 0;
+
+    for (const node of [...walk(type)].toReversed()) {
+      const target = ts.isTypeReferenceNode(node) ? resolve(node) : node;
+
+      const signature =
+        target === node
+          ? JSON.stringify([
+              node.kind,
+              "text" in node ? node.text : null,
+              "operator" in node ? node.operator : null,
+              children(node).map((part) => keys.get(part)),
+            ])
+          : target;
+
+      id = ids.get(signature) ?? ids.size;
+      ids.set(signature, id);
+      keys.set(node, id);
+    }
+
+    return id;
+  }
+
+  function merge(left: ts.TypeNode, right: ts.TypeNode) {
+    const pairs: [ts.Node, ts.Node][] = [[left, right]];
+
+    for (const [keep, drop] of pairs) {
+      mergeDocs(keep, [keep, drop]);
+
+      const dest = children(keep);
+
+      for (const [index, child] of children(drop).entries()) {
+        const other = dest[index];
+
+        if (other) {
+          pairs.push([other, child]);
+        }
+      }
+    }
+  }
+
+  function addTerm(terms: Map<number, ts.TypeNode>, item: ts.TypeNode) {
+    const id = key(item);
+    const existing = terms.get(id);
+
+    if (existing) {
+      merge(existing, item);
+
+      return false;
+    }
+
+    terms.set(id, item);
+
+    return true;
+  }
+
+  function choices(type: ts.UnionTypeNode) {
+    const known = unions.get(type);
+
+    if (known) {
+      return known;
+    }
+
+    const terms = new Map<number, ts.TypeNode>();
+    const pending: ts.TypeNode[] = [type];
+    let repeated = false;
+
+    for (let item = pending.pop(); item; item = pending.pop()) {
+      if (ts.isParenthesizedTypeNode(item)) {
+        pending.push(item.type);
+      } else if (ts.isUnionTypeNode(item)) {
+        for (const part of item.types.toReversed()) {
+          pending.push(part);
+        }
+      } else if (!addTerm(terms, item)) {
+        repeated = true;
+      }
+    }
+
+    if (repeated) {
+      updates.set(type, factory.createUnionTypeNode([...terms.values()]));
+    }
+
+    const signature = JSON.stringify(
+      [...terms.keys()].toSorted((a, b) => a - b)
+    );
+
+    const result = { signature, terms };
+    unions.set(type, result);
+
+    return result;
+  }
+
+  function* tags(part: ts.TypeNode) {
+    const group = resolve(part);
+
+    if (!ts.isUnionTypeNode(group)) {
+      return;
+    }
+
+    const { terms } = choices(group);
+    const fields = new Map<string, Map<ts.TypeNode, number>>();
+
+    for (const arm of terms.values()) {
+      const object = resolve(arm);
+
+      if (!ts.isTypeLiteralNode(object)) {
+        return;
+      }
+
+      for (const { name, type, required } of properties(object)) {
+        if (required !== true) {
+          continue;
+        }
+
+        const target = resolve(type);
+
+        const literal =
+          ts.isUnionTypeNode(target) && target.types.length === 1
+            ? target.types[0]
+            : target;
+
+        if (literal && ts.isLiteralTypeNode(literal)) {
+          const values = fields.get(name) ?? new Map<ts.TypeNode, number>();
+          values.set(arm, key(literal));
+          fields.set(name, values);
+        }
+      }
+    }
+
+    for (const [name, values] of fields) {
+      if (values.size === terms.size) {
+        yield { name, part, values };
+      }
+    }
+  }
+
+  function sharedFactors(parts: readonly ts.TypeNode[]) {
+    const groups = new Map<string, Choices>();
+    const inline = new Set(parts.filter(ts.isUnionTypeNode));
+
+    // Prefer inline terms. Named alternatives keep their own declarations
+    // and must not inherit documentation from this particular intersection.
+    for (const part of inline) {
+      const group = choices(part);
+      groups.set(group.signature, group);
+    }
+
+    return (type: ts.UnionTypeNode) => {
+      const group = choices(type);
+      const shared = groups.get(group.signature);
+
+      if (!shared || shared === group) {
+        groups.set(group.signature, group);
+
+        return false;
+      }
+
+      if (inline.has(type)) {
+        for (const [id, item] of group.terms) {
+          const kept = shared.terms.get(id);
+
+          if (kept) {
+            merge(kept, item);
+          }
+        }
+      }
+
+      return true;
+    };
+  }
+
+  // Inline enums may have separate generated names at every schema site.
+  // Compare their literals only when the compiler emits structural types.
+  function valueKey(value: ts.TypeNode) {
+    const target = resolve(value);
+
+    const literals =
+      ts.isLiteralTypeNode(target) ||
+      (ts.isUnionTypeNode(target) &&
+        choices(target).terms.values().every(ts.isLiteralTypeNode));
+
+    return literals && !native(target) ? key(target) : key(value);
+  }
+
+  function remember(
+    column: Column,
+    owner: ts.TypeNode,
+    field: ts.PropertySignatureDeclaration,
+    value: ts.TypeNode
+  ) {
+    column.sources.push(field);
+    const id = valueKey(value);
+
+    if (!column.values.has(id) || !ts.isTypeReferenceNode(owner)) {
+      column.values.set(id, { owner, value });
+    }
+  }
+
+  function columns(part: ts.TypeNode) {
+    const group = resolve(part);
+
+    if (!ts.isUnionTypeNode(group)) {
+      return null;
+    }
+
+    const fields: Column[] = [];
+    let guard: ts.TypeNode | undefined;
+
+    for (const arm of choices(group).terms.values()) {
+      const record = recordArm(resolve(arm));
+
+      if (!record || !record.object.members.length) {
+        return null;
+      }
+
+      const { members } = record.object;
+
+      if (
+        fields.length &&
+        (!!record.guard !== !!guard || fields.length !== members.length)
+      ) {
+        return null;
+      }
+
+      ({ guard } = record);
+      const owner = ts.isTypeReferenceNode(arm) ? arm : part;
+
+      for (const [i, field] of members.entries()) {
+        if (
+          !ts.isPropertySignatureDeclaration(field) ||
+          !field.type ||
+          field.modifiers
+        ) {
+          return null;
+        }
+
+        const column: Column = fields[i] ?? {
+          field,
+          sources: [],
+          values: new Map(),
+        };
+
+        if (
+          key(field.name) !== key(column.field.name) ||
+          !!field.postfixToken !== !!column.field.postfixToken
+        ) {
+          return null;
+        }
+
+        remember(column, owner, field, field.type);
+        fields[i] = column;
+      }
+    }
+
+    return fields.filter(({ values }) => values.size > 1).length === 1
+      ? { fields, guard }
+      : null;
+  }
+
+  function documentField(result: ts.Node, { sources, values }: Column) {
+    mergeDocs(result, sources);
+
+    for (const { type } of sources) {
+      const kept = type && values.get(valueKey(type));
+
+      if (kept && kept.value !== type && !ts.isTypeReferenceNode(kept.owner)) {
+        merge(kept.value, type);
+      }
+    }
+  }
+
+  return {
+    addTerm,
+    choices,
+    columns,
+    documentField,
+    mergeDocs,
+    sharedFactors,
+    tags,
+    updates,
+  };
+}
+
+function asUses(parts: readonly ts.TypeNode[]) {
+  return parts.map((value) => ({ owner: value, value }));
+}
+
+function overflow(source: NodeRef) {
+  return new GenerationError(
+    "SCHEMA_EXPANSION",
+    "A TypeScript intersection exceeds 65536 combinations of alternatives.",
+    source.location
+  );
 }
 
 // Measure the emitted projection, after container narrowing. Named unions
 // distribute too, so register every declaration before following references.
-export function typeProducts() {
+export function typeProducts(unique: (name: string) => string) {
   const aliases = new Map<string, { type: ts.TypeNode; source: NodeRef }>();
   const widths = new Map<ts.TypeNode, number>();
+  const budgets = new Map<ts.IntersectionTypeNode, (amount: number) => void>();
 
   const nativeEnums = new Map<
     ts.TypeNode,
@@ -105,6 +446,8 @@ export function typeProducts() {
   >();
 
   const reduced = new Map<ts.IntersectionTypeNode, ts.TypeNode[]>();
+  const generated = new Set<ts.Node>();
+  const names = new Map<ts.Node, string>();
 
   function register(
     alias: ts.TypeAliasDeclaration,
@@ -141,20 +484,220 @@ export function typeProducts() {
     return type;
   }
 
+  // Keep a named union's arms shared, including recursive fields. A fresh
+  // reference lets enum projection narrow only this intersection.
+  function armReference(part: ts.TypeNode, arm: ts.TypeNode) {
+    if (!ts.isTypeReferenceNode(part) || !ts.isIdentifier(part.typeName)) {
+      return arm;
+    }
+
+    if (ts.isTypeReferenceNode(arm) && ts.isIdentifier(arm.typeName)) {
+      return factory.createTypeReferenceNode(arm.typeName.text);
+    }
+
+    const parent = aliases.get(part.typeName.text);
+
+    if (!parent) {
+      return arm;
+    }
+
+    const name = names.get(arm) ?? unique("IntersectionPart");
+    names.set(arm, name);
+    aliases.set(name, { type: arm, source: parent.source });
+
+    return factory.createTypeReferenceNode(name);
+  }
+
+  const factors = projectedChoices(resolve, (type) => nativeEnums.has(type));
+
+  // Moving the only varying field into a property union preserves all
+  // correlations. projectFields checks products inside repeated keys.
+  function compactFields(
+    parts: ts.TypeNode[],
+    count: (amount: number) => void
+  ) {
+    function create<T extends ts.Node>(node: T) {
+      count(1);
+      generated.add(node);
+
+      return node;
+    }
+
+    function property(column: Column) {
+      const { field, values } = column;
+
+      const types = Array.from(values.values(), ({ owner, value }) =>
+        ts.isLiteralTypeNode(value) ? value : armReference(owner, value)
+      );
+
+      const result = create(
+        factory.createPropertySignature(
+          undefined,
+          field.name,
+          field.postfixToken,
+          types.length === 1
+            ? types[0]
+            : create(factory.createUnionTypeNode(types))
+        )
+      );
+
+      factors.documentField(result, column);
+
+      return result;
+    }
+
+    return parts.map((part) => {
+      const record = factors.columns(part);
+
+      if (!record) {
+        return part;
+      }
+
+      const object = create(
+        factory.createTypeLiteralNode(record.fields.map(property))
+      );
+
+      return record.guard
+        ? create(factory.createIntersectionTypeNode([record.guard, object]))
+        : object;
+    });
+  }
+
+  function generatedTerm(type: ts.Node, count?: (amount: number) => void) {
+    generated.add(type);
+
+    if (count && ts.isIntersectionTypeNode(type)) {
+      budgets.set(type, count);
+    }
+  }
+
+  function reduceOverflow(
+    type: ts.IntersectionTypeNode,
+    count: (amount: number) => void,
+    retry: (parts: ts.TypeNode[]) => number
+  ) {
+    const seen = new Set<ts.TypeNode>();
+    const owners = new Map<ts.TypeNode, ts.TypeNode>();
+
+    function collect(part: ts.TypeNode, parent?: ts.TypeNode) {
+      const target = resolve(part);
+
+      if (seen.has(target)) {
+        return;
+      }
+
+      seen.add(target);
+      const owner = ts.isTypeReferenceNode(part) ? part : parent;
+
+      if (ts.isIntersectionTypeNode(target)) {
+        count(target.types.length);
+
+        for (const child of target.types) {
+          collect(child, owner);
+        }
+
+        return;
+      }
+
+      // Debit the owning projection before matching, even for disjoint tags.
+      if (ts.isUnionTypeNode(target)) {
+        count(factors.choices(target).terms.size);
+      }
+
+      owners.set(part, owner ?? part);
+    }
+
+    for (const part of type.types) {
+      collect(part);
+    }
+
+    // An inline union in a named intersection still belongs to that alias.
+    const candidates = [...owners.keys()];
+
+    const joined = taggedProduct(
+      candidates,
+      {
+        ...factors,
+        armReference: (part, arm) =>
+          armReference(owners.get(part) ?? part, arm),
+      },
+      (part) => {
+        generatedTerm(part, count);
+      },
+      count
+    );
+
+    const parts = (joined ?? candidates).map((part) => {
+      const owner = owners.get(part);
+
+      return owner && owner !== part ? armReference(owner, part) : part;
+    });
+
+    if (joined) {
+      const size = retry(parts);
+
+      if (size <= typeProductLimit) {
+        return size;
+      }
+    }
+
+    const compacted = compactFields(parts, count);
+
+    return compacted.some((part, i) => part !== parts[i])
+      ? retry(compacted)
+      : typeProductLimit + 1;
+  }
+
+  function primitive(type: ts.TypeNode): boolean {
+    if (ts.isUnionTypeNode(type)) {
+      return type.types.every((member) => primitive(resolve(member)));
+    }
+
+    return (
+      ts.isLiteralTypeNode(type) ||
+      (ts.isKeywordTypeKind(type.kind) &&
+        type.kind !== ts.SyntaxKind.ObjectKeyword)
+    );
+  }
+
   // A & (A & B) is A & B. Only descend through intersections. A union
   // or a property starts a separate set of choices.
   function reduceProduct(
     type: ts.IntersectionTypeNode,
-    measure: (type: ts.TypeNode) => number
-  ) {
+    measure: (type: ts.TypeNode) => number,
+    members: readonly ts.TypeNode[] = type.types
+  ): number {
     const seen = new Set<ts.TypeNode>();
+    const shared = factors.sharedFactors(members);
     const parts: ts.TypeNode[] = [];
-    let count = 1;
+    let product = 1;
+    let scalars = 0;
+
+    function size() {
+      return product * Math.max(scalars, 1);
+    }
+
+    function isolate(member: ts.TypeNode, start: number) {
+      // Enum projection can rewrite a retained factor. Give it a use site
+      // distinct from the declaration we just partially flattened.
+      if (ts.isTypeReferenceNode(member)) {
+        budgets.get(type)?.(parts.length - start);
+
+        for (const [index, part] of parts.slice(start).entries()) {
+          parts[start + index] = armReference(member, part);
+        }
+      }
+    }
 
     function collect(member: ts.TypeNode): boolean {
       const target = resolve(member);
 
-      if (seen.has(target)) {
+      if (
+        seen.has(target) ||
+        (ts.isUnionTypeNode(target) &&
+          !nativeEnums.has(target) &&
+          shared(target))
+      ) {
         return false;
       }
 
@@ -164,24 +707,37 @@ export function typeProducts() {
         const start = parts.length;
         let complete = true;
 
-        for (const part of target.types) {
+        // A forward alias may itself need to join tagged alternatives.
+        measure(target);
+
+        for (const part of reduced.get(target) ?? target.types) {
           if (!collect(part)) {
             complete = false;
           }
 
-          if (count > typeProductLimit) {
+          if (size() > typeProductLimit) {
             return false;
           }
         }
 
         if (!complete) {
+          isolate(member, start);
+
           return false;
         }
 
         // All factors were new. Keep the alias instead of its expansion.
         parts.length = start;
       } else {
-        count *= measure(target);
+        const alternatives = measure(target);
+
+        // TypeScript intersects unions of primitive values before it
+        // distributes the remaining terms. Each survivor came from one union.
+        if (alternatives > 1 && primitive(target)) {
+          scalars += alternatives;
+        } else {
+          product *= alternatives;
+        }
       }
 
       parts.push(member);
@@ -189,17 +745,25 @@ export function typeProducts() {
       return true;
     }
 
-    for (const member of type.types) {
+    for (const member of members) {
       collect(member);
 
-      if (count > typeProductLimit) {
-        return typeProductLimit + 1;
+      if (size() > typeProductLimit) {
+        const budget = members === type.types ? budgets.get(type) : undefined;
+
+        return budget
+          ? reduceOverflow(type, budget, (retry) =>
+              reduceProduct(type, measure, retry)
+            )
+          : typeProductLimit + 1;
       }
     }
 
-    reduced.set(type, parts);
+    if (type.types.some((part, index) => part !== parts[index])) {
+      reduced.set(type, parts);
+    }
 
-    return count;
+    return size();
   }
 
   function width(type: ts.TypeNode): number {
@@ -217,11 +781,16 @@ export function typeProducts() {
 
     let count = product ? 1 : 0;
 
-    for (const part of new Set(type.types.map(resolve))) {
+    const terms = product
+      ? type.types
+      : [...factors.choices(type).terms.values()];
+
+    for (const part of new Set(terms.map(resolve))) {
       const size = width(part);
+      const distributes = product && count > 1 && size > 1;
       count = product ? count * size : count + size;
 
-      if (count > typeProductLimit) {
+      if (distributes || count > typeProductLimit) {
         count = product ? reduceProduct(type, width) : typeProductLimit + 1;
         break;
       }
@@ -232,15 +801,269 @@ export function typeProducts() {
     return count;
   }
 
-  function check(type: ts.Node, source: NodeRef) {
-    // Array elements and object properties each have their own product.
-    for (const node of walk(type)) {
-      if (ts.isIntersectionTypeNode(node) && width(node) > typeProductLimit) {
-        throw new GenerationError(
-          "SCHEMA_EXPANSION",
-          "A TypeScript intersection exceeds 65536 combinations of alternatives.",
-          source.location
+  function emittedTerms(type: ts.IntersectionTypeNode | ts.UnionTypeNode) {
+    return ts.isIntersectionTypeNode(type)
+      ? (reduced.get(type) ?? type.types)
+      : type.types;
+  }
+
+  function fieldReference({ owner, value }: FieldUse) {
+    return armReference(owner, value);
+  }
+
+  // A & B also intersects A[K] and B[K]. When a fixed field still has too
+  // many combinations, put its reduced product in one local alias.
+  function projectFields(root: ts.IntersectionTypeNode, source: NodeRef) {
+    const count = budgets.get(root);
+    const memo = new Map<string, string | undefined>();
+    const ids = new Map<ts.TypeNode, number>();
+
+    function identity(node: ts.TypeNode) {
+      const id = ids.get(node) ?? ids.size;
+      ids.set(node, id);
+
+      return id;
+    }
+
+    function create<T extends ts.Node>(node: T) {
+      count?.(1);
+      generatedTerm(node, count);
+
+      return node;
+    }
+
+    const collect = projectionGroups(resolve, emittedTerms);
+
+    function needsProjection(uses: FieldUse[], seen: Set<string>): boolean {
+      const targets = [...new Set(uses.map(({ value }) => resolve(value)))];
+
+      if (targets.length < 2 || targets.every(primitive)) {
+        return false;
+      }
+
+      const key = targets.map(identity).join(" ");
+
+      if (seen.has(key)) {
+        return false;
+      }
+
+      seen.add(key);
+
+      if (targets.reduce((n, t) => n * width(t), 1) > typeProductLimit) {
+        return true;
+      }
+
+      const { groups, arrays } = collect(uses, true);
+
+      for (const fields of groups.values()) {
+        if (fields.length > 1 && needsProjection(fields, seen)) {
+          return true;
+        }
+      }
+
+      return arrays.length > 1 && needsProjection(arrays, seen);
+    }
+
+    function intersect(uses: FieldUse[]) {
+      count?.(uses.length + 1);
+
+      const product = factory.createIntersectionTypeNode(
+        uses.map(fieldReference)
+      );
+
+      if (count) {
+        budgets.set(product, count);
+      }
+
+      if (width(product) > typeProductLimit) {
+        throw overflow(source);
+      }
+
+      return emittedTerms(product);
+    }
+
+    function project(
+      uses: FieldUse[],
+      descend: (parts: FieldUse[]) => ts.TypeNode[] | undefined
+    ) {
+      const targets = [...new Set(uses.map(({ value }) => resolve(value)))];
+
+      if (targets.length < 2 || targets.every(primitive)) {
+        return null;
+      }
+
+      const key = targets.map(identity).join(" ");
+
+      if (memo.has(key)) {
+        return memo.get(key) ?? null;
+      }
+
+      // A recursive group can point back to itself through a property.
+      memo.set(key, undefined);
+
+      const size = targets.reduce((n, t) => n * width(t), 1);
+      const smaller = size > typeProductLimit ? intersect(uses) : undefined;
+
+      const result = descend(smaller ? asUses(smaller) : uses) ?? smaller;
+
+      if (!result) {
+        return null;
+      }
+
+      count?.(1);
+
+      const alias = factory.createIntersectionTypeNode([...result]);
+      const name = unique("IntersectionPart");
+      names.set(alias, name);
+      aliases.set(name, { type: alias, source });
+      memo.set(key, name);
+
+      return name;
+    }
+
+    function split(
+      direct: Map<ts.TypeNode, FieldUse>,
+      choice: ts.UnionTypeNode,
+      retry: (parts: FieldUse[]) => ts.TypeNode[] | undefined
+    ) {
+      const site = direct.get(choice);
+
+      if (!site || !count) {
+        throw overflow(source);
+      }
+
+      const parts = Array.from(direct.values(), fieldReference);
+      const compact = compactFields(parts, count);
+
+      if (compact.some((part, i) => part !== parts[i])) {
+        return retry(asUses(compact)) ?? compact;
+      }
+
+      const rest = [...direct.values()].filter((item) => item !== site);
+      const arms: ts.TypeNode[] = [];
+      let changed = false;
+
+      for (const value of factors.choices(choice).terms.values()) {
+        count(rest.length + 1);
+
+        const uses = [...rest, { owner: site.owner, value }];
+        const smaller = retry(uses);
+        changed ||= !!smaller;
+        arms.push(
+          create(
+            factory.createIntersectionTypeNode(
+              smaller ?? uses.map(fieldReference)
+            )
+          )
         );
+      }
+
+      return changed ? [create(factory.createUnionTypeNode(arms))] : undefined;
+    }
+
+    function visit(parts: FieldUse[]): ts.TypeNode[] | undefined {
+      const group = collect(parts, false);
+      const { direct, groups, arrays } = group;
+      const choice = conditionalGroup(group, collect, needsProjection);
+
+      if (choice) {
+        return split(direct, choice, visit);
+      }
+
+      const updates = new Map<string | null, ts.TypeReferenceNode>();
+
+      for (const [key, uses] of groups) {
+        if (uses.length === 1) {
+          continue;
+        }
+
+        const name = project(uses, visit);
+
+        if (name !== null) {
+          updates.set(key, factory.createTypeReferenceNode(name));
+        }
+      }
+
+      const align = arrays.length > 1 && needsProjection(arrays, new Set());
+
+      if (!updates.size && !align) {
+        return undefined;
+      }
+
+      const result: ts.TypeNode[] = [];
+
+      for (const [type, { owner, value }] of direct) {
+        if (align && (ts.isArrayTypeNode(type) || ts.isTupleTypeNode(type))) {
+          continue;
+        }
+
+        const updated = ts.isTypeLiteralNode(type)
+          ? replaceFields(type, updates, {
+              create,
+              reference: (field) => armReference(owner, field),
+              mergeDocs: factors.mergeDocs,
+            })
+          : undefined;
+
+        result.push(
+          updated ?? (owner === value ? value : armReference(owner, value))
+        );
+      }
+
+      if (align) {
+        const items = sequenceProduct(direct, create, (uses) => {
+          const name = project(uses, visit);
+
+          if (name !== null) {
+            return factory.createTypeReferenceNode(name);
+          }
+
+          count?.(uses.length);
+
+          const members = uses.map(fieldReference);
+
+          return create(factory.createIntersectionTypeNode(members));
+        });
+
+        result.push(items);
+      }
+
+      return result;
+    }
+
+    const parts = visit(asUses(emittedTerms(root)));
+
+    if (parts) {
+      reduced.set(root, parts);
+    }
+  }
+
+  const checked = new Set<ts.IntersectionTypeNode>();
+
+  function check(type: ts.Node, source: NodeRef) {
+    const pending = [type];
+
+    for (const root of pending) {
+      for (const node of walk(root)) {
+        if (!ts.isIntersectionTypeNode(node) || checked.has(node)) {
+          continue;
+        }
+
+        checked.add(node);
+
+        if (width(node) > typeProductLimit) {
+          throw overflow(source);
+        }
+
+        projectFields(node, source);
+
+        // Joined tags and split alternatives can introduce new intersections
+        // whose own fields still distribute when a caller reads them.
+        for (const part of reduced.get(node) ?? []) {
+          if (generated.has(part)) {
+            pending.push(part);
+          }
+        }
       }
     }
   }
@@ -252,11 +1075,7 @@ export function typeProducts() {
   }
 
   // Distinct TS enums can intersect to never even when their values overlap.
-  function structuralEnums(
-    names: Map<ts.Node, string>,
-    updates: Map<ts.Node, ts.Node>,
-    unique: (name: string) => string
-  ) {
+  function structuralEnums(updates: Map<ts.Node, ts.Node>) {
     const projected = new Map<Projection, string>();
 
     if (nativeEnums.size < 2) {
@@ -298,7 +1117,11 @@ export function typeProducts() {
 
     for (const type of widths.keys()) {
       if (ts.isIntersectionTypeNode(type)) {
-        pending.push(type.types.map((part) => position(part)));
+        const parts = emittedTerms(type);
+
+        if (parts.length > 1) {
+          pending.push(parts.map((part) => position(part)));
+        }
       }
     }
 
@@ -346,7 +1169,7 @@ export function typeProducts() {
           ts.isIntersectionTypeNode(type) ||
           ts.isUnionTypeNode(type)
         ) {
-          for (const part of type.types) {
+          for (const part of emittedTerms(type)) {
             choices.add(position(part, scope));
           }
         } else if (ts.isTypeReferenceNode(type)) {
@@ -369,8 +1192,8 @@ export function typeProducts() {
     }
 
     function compareItems(
-      left: ReturnType<typeof elements>,
-      right: ReturnType<typeof elements>
+      left: ReturnType<typeof elements<Projection | undefined>>,
+      right: ReturnType<typeof elements<Projection | undefined>>
     ) {
       const length = Math.max(left.prefix.length, right.prefix.length);
 
@@ -427,13 +1250,9 @@ export function typeProducts() {
 
   // TypeScript distributes before it can remove duplicates. Emit the same
   // factors we measured, naming extracted terms so recursive fields stay finite.
-  function simplify(
-    statements: ts.Statement[],
-    unique: (name: string) => string
-  ) {
-    const names = new Map<ts.Node, string>();
-    const updates = new Map<ts.Node, ts.Node>();
-    const projected = structuralEnums(names, updates, unique);
+  function simplify(statements: ts.Statement[]) {
+    const { updates } = factors;
+    const projected = structuralEnums(updates);
 
     if (reduced.size + updates.size === 0) {
       return statements;
@@ -447,6 +1266,7 @@ export function typeProducts() {
       for (const part of parts) {
         if (
           !direct.has(part) &&
+          !generated.has(part) &&
           !ts.isTypeReferenceNode(part) &&
           !names.has(part)
         ) {
@@ -462,11 +1282,23 @@ export function typeProducts() {
     function rewrite(root: ts.Node, changes: Map<ts.Node, ts.Node>) {
       const nodes = [...walk(root)];
 
-      if (!nodes.some((node) => changes.has(node) || names.has(node))) {
+      // A local enum projection may target only the newly joined arms.
+      if (
+        changes === updates &&
+        !nodes.some((node) => changes.has(node) || names.has(node))
+      ) {
         return;
       }
 
-      function substitute(node: ts.Node) {
+      function substitute(node: ts.Node): ts.Node {
+        // The replacement union and its intersections are absent from walk(root).
+        if (generated.has(node)) {
+          return ts.visitEachChild(
+            changes.get(node) ?? updated(node),
+            substitute
+          );
+        }
+
         const name = names.get(node);
 
         return name === undefined
@@ -497,6 +1329,10 @@ export function typeProducts() {
       names.set(local.get(type) ?? type, name);
     }
 
+    for (const type of names.keys()) {
+      rewrite(type, updates);
+    }
+
     for (const statement of statements) {
       rewrite(statement, updates);
     }
@@ -516,5 +1352,5 @@ export function typeProducts() {
     ];
   }
 
-  return { register, checkDeclarations, check, simplify };
+  return { register, checkDeclarations, check, simplify, budgets };
 }
