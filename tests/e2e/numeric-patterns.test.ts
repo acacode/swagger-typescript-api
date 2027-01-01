@@ -1,19 +1,27 @@
 import { describe, expect, it } from "vitest";
 
 import type { Raw } from "../../src/ir.ts";
-import { consumerDiagnostics } from "../consumer.ts";
+import { consumerDiagnostics, writeClient } from "../consumer.ts";
 import { doc, fetchModes, generateForMode } from "../support.ts";
+import { runExample } from "./process.ts";
 
 const integer = { type: "integer" };
-const exact = { ...integer, format: "int64" };
+const format = { format: "int64" };
+const exact = { ...integer, ...format };
 const counts = { type: "object", patternProperties: { "^x": integer } };
 const ids = { type: "object", patternProperties: { "^y": exact } };
+const splitGuard = { anyOf: [integer, format] };
+const splitKey = { allOf: [splitGuard, format] };
 const overlap = { type: "object", patternProperties: { "^xb": exact } };
 const mixed = { allOf: [counts, ids] };
 
-const formatted = (branch: "then" | "else") => ({
-  if: integer,
-  [branch]: { format: "int64" },
+const conditional = (
+  test: Raw,
+  result: Raw = format,
+  branch: "then" | "else" = "then"
+) => ({
+  if: test,
+  [branch]: result,
 });
 
 const literalSibling = (schema: Raw) => ({
@@ -31,19 +39,16 @@ const nested = (sub: typeof mixed | typeof overlap) => ({
 });
 
 function save(operationId: string, name: string) {
+  const content = {
+    "application/json": { schema: { $ref: `#/components/schemas/${name}` } },
+  };
+
   return {
     post: {
       operationId,
       tags: ["items"],
-      requestBody: {
-        required: true,
-        content: {
-          "application/json": {
-            schema: { $ref: `#/components/schemas/${name}` },
-          },
-        },
-      },
-      responses: { 204: { description: "Done" } },
+      requestBody: { required: true, content },
+      responses: { 200: { description: "Saved", content } },
     },
   };
 }
@@ -76,19 +81,35 @@ const source = doc({
           {
             type: "object",
             patternProperties: {
-              "^xb": formatted("then"),
+              "^xb": conditional(integer),
             },
           },
         ],
       },
-      ConditionalKey: literalSibling(formatted("then")),
-      SplitKey: literalSibling({
-        allOf: [{ anyOf: [integer, { format: "int64" }] }, { format: "int64" }],
+      ConditionalKey: literalSibling(conditional(integer)),
+      SplitGuard: literalSibling(conditional(splitGuard)),
+      TypedBranch: literalSibling(conditional(splitGuard, integer)),
+      ExactArm: literalSibling(
+        conditional({ anyOf: [integer, format, exact] })
+      ),
+      InheritedFormat: literalSibling({ ...format, ...conditional(integer) }),
+      InheritedInteger: literalSibling({ ...integer, ...conditional(format) }),
+      NestedChoice: literalSibling({
+        anyOf: [{ anyOf: [integer, exact] }, integer],
       }),
+      PlainChoice: literalSibling(splitGuard),
+      SplitKey: literalSibling(splitKey),
+      LocalSplit: {
+        type: "object",
+        patternProperties: { "^x": integer, "^xb$": splitKey },
+      },
       ConditionalFallback: {
         allOf: [
           { type: "object", additionalProperties: integer },
-          { type: "object", patternProperties: { "^xb$": formatted("then") } },
+          {
+            type: "object",
+            patternProperties: { "^xb$": conditional(integer) },
+          },
           ids,
         ],
       },
@@ -117,6 +138,10 @@ const source = doc({
   paths: {
     "/store": save("store", "Mixed"),
     "/extra": save("extra", "Exception"),
+    "/guard": save("guard", "SplitGuard"),
+    "/split": save("split", "SplitKey"),
+    "/nested": save("nested", "NestedChoice"),
+    "/range": save("range", "InheritedFormat"),
   },
 });
 
@@ -136,17 +161,38 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         const inner: api.Matching = {sub: {xa: 1, xb: 2n, y: 3n}};
         const promoted: api.Predicate = {xa: 1, xb: 2n};
         const conditional: api.ConditionalKey = {xb: 2n};
+        type Split = Assert<Equal<api.SplitGuard["xb"], number | undefined>>;
+        const guarded: api.SplitGuard = {xb: 2};
+        const overpromoted: api.SplitGuard = {/*TS2322*/xb/*end*/: 2n};
+        const selected: api.TypedBranch = {xb: 2n};
+        const checked: api.TypedBranch = {xb: 2};
+        const exact: api.ExactArm = {xb: 2n};
+        const beyond: api.ExactArm = {xb: 2 ** 63};
+        const inRange: api.InheritedFormat = {xb: 2n};
+        const above: api.InheritedFormat = {xb: 2 ** 63};
+        const below: api.InheritedInteger = {xb: -(2 ** 64)};
         const split: api.SplitKey = {xb: 2};
         const fallback: api.ConditionalFallback = {xb: 2n};
         const small: api.Variable = {xb: 1};
         const large: api.Variable = {xb: 2n};
         const malformed: api.ConditionalKey = {/*TS2322*/xb/*end*/: 2};
-        const implicit: api.SplitKey = {/*TS2322*/xb/*end*/: 2n};
+        const implicit: api.PlainChoice = {/*TS2322*/xb/*end*/: 2n};
+        const decoded: api.SplitKey = {xb: 2n};
+        const request: api.SplitKeyInput = {/*TS2322*/xb/*end*/: 2n};
+        const isolated: api.LocalSplit = {/*TS2322*/xb/*end*/: 2n};
+        const nestedWide: api.NestedChoice = {xb: 2n};
+        const nestedNarrow: api.NestedChoice = {xb: 2};
         const nonNumeric: api.Variable = {/*TS2322*/xb/*end*/: "2"};
         const declared: api.Declared = {xa: 1n, xb: 2};
         const exception: api.Exception = {x: 1, xa: 2n};
         declare const items: api.Client["items"];
         items.store({body: mixed});
+        items.guard({body: guarded});
+        items.guard({body: {/*TS2322*/xb/*end*/: 2n}});
+        items.split({body: {xb: 2}});
+        items.split({body: {/*TS2322*/xb/*end*/: 2n}});
+        items.nested({body: {xb: 2}});
+        items.nested({body: {/*TS2322*/xb/*end*/: 2n}});
         items.extra({body: exception});
         items.extra({body: {x: 1, xa: 2n}});
         items.extra({body: {x: 1, /*TS2322*/xa/*end*/: 2}});
@@ -157,5 +203,34 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
     );
 
     expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps the decoder's choices distinct from accepted requests", async () => {
+    const directory = await writeClient(await generateForMode(source, mode));
+
+    const { stderr } = await runExample(
+      directory,
+      `
+        import assert from "node:assert/strict";
+        import { createClient } from "./index.ts";
+
+        let wire = '{"xb":2}';
+        const { items } = createClient({
+          baseUrl: "https://example.test",
+          fetch: async () => new Response(wire, {
+            headers: { "content-type": "application/json" }
+          }),
+        });
+
+        const body = { xb: 2 };
+        assert.equal((await items.guard({body})).body.data.xb, 2);
+        assert.equal((await items.split({body})).body.data.xb, ${mode === "zod" ? "2" : "2n"});
+        assert.equal((await items.range({body})).body.data.xb, 2n);
+        wire = '{"xb":9223372036854775808}';
+        assert.equal((await items.range({body})).body.data.xb, 2 ** 63);
+      `
+    );
+
+    expect(stderr).toBe("");
   });
 });
