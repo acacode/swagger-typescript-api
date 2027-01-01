@@ -595,7 +595,9 @@ export function typeProducts(unique: (name: string) => string) {
     }
 
     if (ts.isTypeReferenceNode(arm) && ts.isIdentifier(arm.typeName)) {
-      return factory.createTypeReferenceNode(arm.typeName.text);
+      return arm.typeArguments
+        ? arm
+        : factory.createTypeReferenceNode(arm.typeName.text);
     }
 
     const parent = aliases.get(part.typeName.text);
