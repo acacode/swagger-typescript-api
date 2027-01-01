@@ -1579,6 +1579,44 @@ function scalarRequirements(fields: Field[]): PropertyArm | undefined {
   return Object.fromEntries(required);
 }
 
+function propertyRule(
+  choice: Extract<TypeExpr, { members: TypeExpr[] }>,
+  lookup: Lookup,
+  untyped: boolean
+): PropertyChoice | undefined {
+  if (untyped && choice.members.length < 2) {
+    return undefined;
+  }
+
+  const arms: PropertyArm[] = [];
+  let budget = typeProductLimit;
+
+  for (const item of choice.members) {
+    const inline = isString(item) || item.kind !== "ref";
+    const branch = untyped || inline ? presenceBranch(item, lookup) : undefined;
+
+    if (untyped && !branch?.untyped) {
+      return undefined;
+    }
+
+    const arm = branch && scalarRequirements(branch.object.fields);
+
+    if (!arm) {
+      return undefined;
+    }
+
+    budget -= 1 + Object.keys(arm).length;
+
+    if (budget < 0) {
+      return undefined;
+    }
+
+    arms.push(arm);
+  }
+
+  return { alternatives: arms, exclusive: choice.kind === "oneOf" };
+}
+
 function typedDictionary(
   members: TypeExpr[],
   lookup: Lookup
@@ -1613,31 +1651,9 @@ function typedDictionary(
     return undefined;
   }
 
-  const arms: PropertyArm[] = [];
-  let budget = typeProductLimit;
+  const rule = propertyRule(choice, lookup, false);
 
-  for (const item of choice.members) {
-    const inline = isString(item) || item.kind !== "ref";
-    const branch = inline ? presenceBranch(item, lookup) : undefined;
-    const arm = branch && scalarRequirements(branch.object.fields);
-
-    if (!arm) {
-      return undefined;
-    }
-
-    budget -= 1 + Object.keys(arm).length;
-
-    if (budget < 0) {
-      return undefined;
-    }
-
-    arms.push(arm);
-  }
-
-  return {
-    ...dictionary,
-    choice: { alternatives: arms, exclusive: choice.kind === "oneOf" },
-  };
+  return rule && { ...dictionary, choice: rule };
 }
 
 export function* inputProperties(expr: TypeExpr, lookup: Lookup) {
@@ -2219,6 +2235,14 @@ export function inputDictionary(
     return checkedDictionary(entry, lookup, projected.integerPrefix);
   }
 
+  // Non-objects match every bare alternative. For objects, a submitted
+  // numeric literal can distinguish an integer from a fractional rival.
+  if (root.kind === "oneOf") {
+    const choice = propertyRule(root, lookup, true);
+
+    return choice && { kind: "object", fields: [], choice };
+  }
+
   if (root.kind === "union") {
     return mixedDictionary([root], lookup);
   }
@@ -2277,6 +2301,41 @@ function onlyObjects(type: TypeExpr): boolean {
   );
 }
 
+function objectRow(type: TypeExpr): ObjectExpr | undefined {
+  return isContainer(type) && type.kind === "object" ? type : undefined;
+}
+
+function requiredObject(
+  object: ObjectExpr | undefined,
+  open: boolean
+): ObjectExpr | undefined {
+  if (
+    !object ||
+    !implicitIndex(object) ||
+    !object.fields.some((field) => field.required && !matchesBuiltIn(field))
+  ) {
+    return undefined;
+  }
+
+  return {
+    kind: "object",
+    fields: object.fields,
+    ...(open && { conditionalNames: "dynamic" }),
+  };
+}
+
+// A closed object sibling rules out every other JSON kind. Its declared
+// keys also restrict fresh literals when an alternative is a named model.
+function closedDomain(domain: TypeExpr): TypeExpr {
+  for (const part of objectChoices(domain)) {
+    if (isContainer(part) && part.kind === "object") {
+      return { kind: "object", fields: part.fields };
+    }
+  }
+
+  return "never";
+}
+
 function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   const projectedKeys = projectKeyChoices(members, lookup);
 
@@ -2290,7 +2349,7 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
         ? resolveReference(type.object, lookup)
         : type;
 
-    return isContainer(part) && part.kind === "object" ? part : undefined;
+    return objectRow(part);
   }
 
   const objectOnly = intersectionMembers(members, lookup).some(
@@ -2377,13 +2436,7 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   }
 
   function withoutIndex(part: TypeExpr): TypeExpr {
-    const object = objectPart(part);
-
-    return object &&
-      implicitIndex(object) &&
-      object.fields.some((field) => field.required && !matchesBuiltIn(field))
-      ? { kind: "object", fields: object.fields }
-      : part;
+    return requiredObject(objectPart(part), false) ?? part;
   }
 
   function requiredFields(part: TypeExpr): TypeExpr {
@@ -2457,6 +2510,12 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
 
       return overlap ? arm : project(arm, requiredFields);
     });
+
+    if (objectOnly && choice.kind === "oneOf" && choice.domains) {
+      const domains = choice.domains.map(closedDomain);
+
+      return { ...choice, members: narrowed, domains };
+    }
 
     return narrowed.some((arm, index) => arm !== choice.members[index])
       ? { ...choice, members: narrowed }
@@ -2542,7 +2601,29 @@ function untypedObjectChoices(
     objects.push(object);
   }
 
-  const possible = projectedAlternatives({ ...choice, members: objects });
+  // A guarded structural alternative can no longer admit an interface
+  // through a rival's key. The bare required arm must admit it itself.
+  const rows = objects.map((row) => objectRow(resolveReference(row, lookup)));
+
+  const guarded = choice.domains?.map(objectRow).find((domain, index) => {
+    const row = rows[index];
+
+    return (
+      row !== undefined &&
+      row.index === undefined &&
+      (domain?.fields.length ?? 0) > 0
+    );
+  });
+
+  const members = guarded
+    ? objects.map(
+        (arm, index) =>
+          requiredObject(rows[index], guarded.conditionalNames === "dynamic") ??
+          arm
+      )
+    : objects;
+
+  const possible = projectedAlternatives({ ...choice, members });
 
   return projectPresence(choice, lookup)?.type ?? union(possible);
 }
