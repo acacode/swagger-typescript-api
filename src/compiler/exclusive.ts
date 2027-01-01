@@ -269,13 +269,24 @@ function objectKeys(
 
 function winnerDomains(
   { rules, node }: TranslationContext,
-  domains: TypeExpr[][]
+  domains: TypeExpr[][],
+  kinds: [string, TypeExpr][]
 ) {
   const winner = rules?.oneOfWinner;
 
-  return domains.map((domain, index) =>
-    winner?.id === node.id && winner.index !== index ? "never" : union(domain)
-  );
+  return domains.map((domain, index) => {
+    if (winner?.id === node.id && winner.index !== index) {
+      return "never";
+    }
+
+    // A guard on one arm need not constrain its siblings. Intersecting a
+    // sibling with every JSON kind obscures its own item types.
+    const unrestricted =
+      domain.length === kinds.length &&
+      domain.every((value, position) => value === kinds[position]?.[1]);
+
+    return unrestricted ? "unknown" : union(domain);
+  });
 }
 
 export function exclusiveDomains(
@@ -363,5 +374,5 @@ export function exclusiveDomains(
     }
   }
 
-  return overlap ? winnerDomains(context, domains) : undefined;
+  return overlap ? winnerDomains(context, domains, kinds) : undefined;
 }

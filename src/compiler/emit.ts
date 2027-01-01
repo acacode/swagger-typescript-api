@@ -573,24 +573,29 @@ function arrayRequirements(members: TypeExpr[], lookup: Lookup) {
   return { parts, limit, requirements, min };
 }
 
-function compatibleArray(
-  arm: TypeExpr,
-  requirements: ArrayRequirements,
+function* intersectionMembers(members: TypeExpr[], lookup: Lookup) {
+  const pending = new Set(members);
+
+  for (const member of pending) {
+    const type = resolveReference(member, lookup);
+
+    if (!isString(type) && type.kind === "intersection") {
+      for (const term of type.members) {
+        pending.add(term);
+      }
+    } else {
+      yield type;
+    }
+  }
+}
+
+function compatibleItems(
+  array: ArrayTypeExpr,
+  siblings: ArrayTypeExpr[],
+  min: number,
   lookup: Lookup
 ) {
-  const array = projectedTarget(arm, lookup);
-
-  if (isString(array) || array.kind !== "array") {
-    return true;
-  }
-
-  const min = Math.max(requirements.min, array.min);
-
-  if (min > Math.min(requirements.max, array.max ?? Infinity)) {
-    return false;
-  }
-
-  for (const other of requirements.arrays) {
+  for (const other of siblings) {
     const tail = Math.max(array.prefix.length, other.prefix.length);
 
     for (let index = 0; index < min && index <= tail; index += 1) {
@@ -606,20 +611,31 @@ function compatibleArray(
   return true;
 }
 
-function* intersectionMembers(members: TypeExpr[], lookup: Lookup) {
-  const pending = new Set(members);
+function compatibleArray(
+  arm: TypeExpr,
+  requirements: ArrayRequirements,
+  lookup: Lookup
+) {
+  // A oneOf guard can add a length bound alongside a named array. Compare
+  // the item types at positions required by either the bound or the parent.
+  const parts = intersectionMembers([arm], lookup)
+    .map((part) => (checkedArrayBounds(part) ? part : typeProjection(part)))
+    .toArray();
 
-  for (const member of pending) {
-    const type = resolveReference(member, lookup);
+  const { requirements: branch } = arrayRequirements(parts, lookup);
 
-    if (!isString(type) && type.kind === "intersection") {
-      for (const term of type.members) {
-        pending.add(term);
-      }
-    } else {
-      yield type;
-    }
+  if (!branch) {
+    return true;
   }
+
+  const min = Math.max(requirements.min, branch.min);
+
+  return (
+    min <= Math.min(requirements.max, branch.max) &&
+    branch.arrays.every((array) =>
+      compatibleItems(array, requirements.arrays, min, lookup)
+    )
+  );
 }
 
 function requiredArm(type: TypeExpr, lookup: Lookup) {
@@ -2654,6 +2670,10 @@ function requiredObject(
 // A closed object sibling rules out every other JSON kind. Its declared
 // keys also restrict fresh literals when an alternative is a named model.
 function closedDomain(domain: TypeExpr): TypeExpr {
+  if (domain === "unknown") {
+    return { kind: "object", fields: [] };
+  }
+
   for (const part of objectChoices(domain)) {
     if (isContainer(part) && part.kind === "object") {
       return { kind: "object", fields: part.fields };
