@@ -390,6 +390,32 @@ export default defineConfig({
     "--verbose",
   ];
 
+  it.each([
+    { args: [], received: "no command" },
+    { args: ["-p", "schema.json", "-o", "out"], received: '"-p"' },
+    { args: ["-pschema.json"], received: '"-p"' },
+    { args: ["--path=schema.json"], received: '"--path"' },
+    { args: ["make", "-p", "schema.json"], received: '"make"' },
+  ])(
+    "explains how to generate when given $args",
+    async ({ args, received }) => {
+      await expect(runCli(process.cwd(), ...args)).rejects.toMatchObject({
+        code: 1,
+        stdout: "",
+        stderr: `Expected command "generate", received ${received}. Use sta generate -p <spec> -o <directory>.\n`,
+      });
+    }
+  );
+
+  it("directs generate-templates users to plugins", async () => {
+    const failed = runCli(process.cwd(), "generate-templates");
+    await expect(failed).rejects.toMatchObject({ code: 1 });
+    await expect(failed).rejects.toHaveProperty(
+      "stderr",
+      expect.stringContaining("TypeScript plugins")
+    );
+  });
+
   it("shows only supported flags in help", async () => {
     const { stdout } = await run(process.cwd(), "--help");
 
