@@ -1090,6 +1090,50 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("preserves open JSON inputs and their required keys in Parameters", async () => {
+    const schema = {
+      type: "object",
+      required: ["constructor"],
+      properties: { constructor: true, name: text },
+    };
+
+    const nested = {
+      type: "object",
+      required: ["constructor", "child"],
+      properties: { constructor: true, child: requiredField("entry") },
+    };
+
+    const source = document({
+      "/nested": send("nested", { [json]: { schema: nested } }),
+      "/edit": send("edit", { [json]: { schema } }),
+      "/save": send("save", {
+        [json]: { schema: { type: "object", additionalProperties: true } },
+      }),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"];
+      declare const edit: api.EditInput, save: api.SaveInput;
+      declare const nested: api.NestedInput;
+      const wrapped: Parameters<typeof items.nested>[0] = nested;
+      const update: Parameters<typeof items.edit>[0] = edit;
+      const dictionary: Parameters<typeof items.save>[0] = save;
+      const missing: Parameters<typeof items.edit>[0] = { /*TS2322*/body/*end*/: { name: "missing" } };
+      const inherited: Parameters<typeof items.nested>[0] = { /*TS2322*/body/*end*/: { child: { entry: 1 } } };
+      items.nested(wrapped);
+      items.edit(update);
+      items.save(dictionary);
+      items.nested({ body: { constructor: 1, child: { /*TS2322*/entry/*end*/: undefined } } });
+      items.edit({ /*TS2322*/body/*end*/: { constructor: undefined } });
+      items.save({ /*TS2322*/body/*end*/: new Blob() });
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("keeps closed request parameters with required prototype keys", async () => {
     const choice = {
       anyOf: [requiredObject({ valueOf: {} }), requiredObject({ id: text })],
