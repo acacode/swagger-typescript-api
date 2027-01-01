@@ -48,6 +48,8 @@ client.results.save({ body: scores });
 
 If the schema gives a key more than one constraint, they all apply to that key. For example, a dictionary of numbers combined through `allOf` with a `patternProperties` rule for `^score$` allowing strings or numbers still requires a number for `score`. The generated type for `Row["score"]` also includes `undefined` if the key is optional.
 
+In a large intersection of indexed objects, TypeScript can check a key such as `constructor` against an inherited method when you write an object literal. If the schema allows the key, store the literal in a variable with `as const` before assigning it to the model. This preserves the literal values in each branch.
+
 For a JSON body with `additionalProperties: false`, both Fetch clients check the top-level keys TypeScript can infer at the call site. For example, if the body requires `constructor` and allows no other keys, a variable of type `{ other: number }` fails the check even though it inherits `constructor`.
 
 A required JSON field of type `unknown` must still appear in the serialised body. For example, `{ box: { value: undefined } }` becomes `{ box: {} }`. Both clients check nested objects and array items at the call site when they can infer the field type. Narrow a value of type `string | undefined` before passing it as a required field. If a helper forwards `{ value: T }`, constrain `T` to the values you send, such as `T extends string | number`.
@@ -103,6 +105,8 @@ The default client uses branch conditions to identify `int64` fields. These incl
 Both clients use the original JSON digits to decide whether a value is an integer. For example, `1e0` matches an integer branch. The fraction `1.0000000000000001` does not, even though JavaScript rounds it to `1`.
 
 When several alternatives match, use consistent integer formats where possible. The client prefers `bigint` for an `int64` alternative when the other constraints allow that choice.
+
+If an integer key matches several `patternProperties` rules, check the generated input type before sending a response back. For example, a request may require `{ xb: 2 }` and reject `{ xb: 2n }`. The decoded value of `xb` in the response `{"xb":2}` can be `2` or `2n`. Use `typeof` to narrow it.
 
 Within an `anyOf`, a matching numeric `const` or `enum` member takes precedence over a broader alternative. For example, if the generated type is `bigint | 2`, the client decodes the JSON number `2` as `2` and `3` as `3n`. Enable [Zod validation](/cli#validate-a-model) to check the whole response against the schema.
 
