@@ -483,16 +483,23 @@ describe.each(fetchModes)("Nested JSON properties (%s)", (mode) => {
     const parent = { type: "object", properties: { name, child } };
     const required = [{ required: ["name"] }, { required: ["count"] }];
 
+    const childOrName = [{ required: ["child"] }, { required: ["name"] }];
+
     const choices = doc({
       openapi: "3.1.2",
       paths: {
         "/one": save("one", "One"),
         "/some": save("some", "Some"),
+        "/optional": save("optional", "One", false),
+        "/by-child": save("byChild", "ByChild"),
+        "/with-child": save("withChild", "WithChild"),
         "/text": save("text", "Text"),
       },
       components: {
         schemas: {
           One: { ...parent, oneOf: required },
+          ByChild: { ...parent, oneOf: childOrName },
+          WithChild: { ...parent, anyOf: childOrName },
           Some: { ...parent, anyOf: required },
           Text: { ...parent, oneOf: alternatives, additionalProperties: name },
         },
@@ -514,6 +521,37 @@ describe.each(fetchModes)("Nested JSON properties (%s)", (mode) => {
       declare const named: Named, saved: { body: Named }, extra: Extra;
       declare const wrong: Wrong, missing: Missing, projected: Projected;
       declare const count: Only<null>, omitted: Only<{ toJSON(): undefined }>;
+      const row = { name: "tea", child: { value: 1 } };
+      const good = { ...row, toJSON() { return row; } };
+      const bad = { ...row, toJSON() { return { name: "tea", child: {} }; } };
+      const absent = { ...row, toJSON() { return undefined; } };
+      const stored = { body: bad };
+      const nested = { name: "tea", child: { value: 1, toJSON() { return {}; } } };
+      items.one({ body: good });
+      items.one({ body: { ...row, toJSON: { data: "ok" } } });
+      function project<T extends typeof row & { toJSON(): Named }>(body: T) {
+        return items.one({ body });
+      }
+      items.one({ /*TS2322*/body/*end*/: bad });
+      items.some(/*TS2345*/stored/*end*/);
+      items.some({ /*TS2322*/body/*end*/: nested });
+      const droppedChild = { child: { value: 1, toJSON() { return undefined; } } };
+      const savedChild = { body: droppedChild };
+      items.byChild({ /*TS2322*/body/*end*/: droppedChild });
+      items.byChild(/*TS2345*/savedChild/*end*/);
+      items.byChild({ body: { name: "tea" } });
+      items.withChild({ /*TS2322*/body/*end*/: droppedChild });
+      items.withChild({ body: { name: "tea", ...droppedChild } });
+      function omit<T extends typeof droppedChild & { name: string }>(body: T) {
+        return items.withChild({ body });
+      }
+      items.byChild({ body: { child: { value: 1, toJSON() { return { value: null }; } } } });
+      items.byChild({ body: { child: { value: 1, toJSON: "metadata" } } });
+      items.one({ body: { ...droppedChild, name: "tea" } });
+      items.one({ body: { ...row, toJSON: undefined } });
+      items.optional();
+      items.optional({ body: good });
+      items.optional({ /*TS2322*/body/*end*/: absent });
       items.one({ body: named });
       items.one({ body: valid });
       items.one({ /*TS2322*/body/*end*/: dropped });
