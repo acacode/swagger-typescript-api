@@ -163,6 +163,7 @@ describe.each(fetchModes)("Unevaluated object properties (%s)", (mode) => {
             properties: { extra: true },
           },
           Mixed: { ...closed, anyOf: [left, right] },
+          Exclusive: { ...closed, oneOf: [left, right] },
           Outer: {
             ...closed,
             type: "object",
@@ -204,6 +205,8 @@ describe.each(fetchModes)("Unevaluated object properties (%s)", (mode) => {
         const extra = { body: { n: 1, x: 2 } };
         const model: api.Item = both;
         const invalid: api.Item = { n: 1, /*TS2353*/x/*end*/: 2 };
+        const /*TS2322*/invalidValue/*end*/: api.Mixed = { n: "oops", y: "ok" };
+        const /*TS2322*/ambiguousValue/*end*/: api.Exclusive = both;
         items.item({ body: both });
         items.item({ body: omitted });
         items.item({ body: { n: 1, y: "ok" } });
