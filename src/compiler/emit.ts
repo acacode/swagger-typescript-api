@@ -1,10 +1,17 @@
 import * as ts from "typescript/ast";
 
 import { proposeName } from "../api/plugins.ts";
-import { arrayIndex, isBoolean, isRecord, isString } from "../input/values.ts";
+import {
+  arrayIndex,
+  isBoolean,
+  isNumber,
+  isRecord,
+  isString,
+} from "../input/values.ts";
 import type { Direction, JsonValue, NodeRef, Options } from "../ir.ts";
 import { GenerationError } from "../ir.ts";
 import type {
+  IntegerItems,
   PropertyArm,
   PropertyChoice,
 } from "../runtime/representations.ts";
@@ -12,7 +19,11 @@ import * as compilerApi from "../typescript.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import type { PropertyProjection } from "./property-choices.ts";
-import { objectMethods, propertyChoices } from "./property-choices.ts";
+import {
+  anyOfType,
+  objectMethods,
+  propertyChoices,
+} from "./property-choices.ts";
 import { typeProductLimit, typeProducts } from "./type-products.ts";
 import type {
   ArrayBounds,
@@ -994,7 +1005,10 @@ function projectPresence(
   // A non-object satisfies every bare required keyword, including duplicates.
   const matches = exclusive ? untyped.length === 1 : untyped.length > 0;
 
-  if (!matches || (parent !== undefined && object === parent)) {
+  if (
+    !matches ||
+    (parent !== undefined && !isString(parent) && parent.kind === "object")
+  ) {
     return projected;
   }
 
@@ -1041,7 +1055,7 @@ function projectKeyChoices(
 
 export type InputDictionary = ObjectExpr & {
   choice?: PropertyChoice;
-  integerItems?: boolean;
+  integerItems?: IntegerItems;
 };
 
 function scalarRequirements(fields: Field[]): PropertyArm | undefined {
@@ -1109,7 +1123,7 @@ function typedDictionary(
       return undefined;
     }
 
-    budget -= Object.keys(arm).length * choice.members.length;
+    budget -= 1 + Object.keys(arm).length;
 
     if (budget < 0) {
       return undefined;
@@ -1167,22 +1181,151 @@ export function integerValues(type: TypeExpr) {
   );
 }
 
-function integerItems(type: TypeExpr, lookup: Lookup): boolean | undefined {
-  const array = resolveReference(type, lookup);
-
-  if (!isContainer(array) || array.kind !== "array" || array.prefix.length) {
-    return undefined;
+function nonnegativeInteger(type: TypeExpr) {
+  if (isString(type) || projectedIntersection(type) !== "integer") {
+    return false;
   }
 
-  const item = resolveReference(array.item, (id) => lookup(id, "constraints"));
+  const checks =
+    type.kind === "intersection"
+      ? type.members.filter((part) => part !== "integer")
+      : [type];
 
-  const integer = integerValues(item);
+  return (
+    checks.length > 0 &&
+    checks.every((part) => {
+      if (
+        isString(part) ||
+        part.kind !== "checked" ||
+        part.constraint.kind !== "number"
+      ) {
+        return false;
+      }
 
-  return integer || isString(item) ? integer : undefined;
+      const [rule, other] = part.constraint.rules;
+
+      return !other && rule?.kind === "gte" && rule.value === 0;
+    })
+  );
+}
+
+function itemFractions(
+  array: ArrayTypeExpr,
+  lookup: Lookup
+): Set<number> | "nonnegative" | false | undefined {
+  const resolve = (type: TypeExpr) =>
+    resolveReference(type, (id) => lookup(id, "constraints"));
+
+  const items = [array.item, ...array.prefix].flatMap((part) => {
+    const item = resolve(part);
+
+    if (
+      isString(item) ||
+      !("members" in item) ||
+      item.kind === "intersection"
+    ) {
+      return [item];
+    }
+
+    return item.members.map(resolve);
+  });
+
+  const numeric = items.filter((item) => {
+    if (isString(item)) {
+      return item !== "string" && item !== "boolean" && item !== "never";
+    }
+
+    return item.kind !== "literal" || isNumber(item.value);
+  });
+
+  if (numeric.length && numeric.every(nonnegativeInteger)) {
+    return "nonnegative";
+  }
+
+  const values = numeric.map(typeProjection);
+
+  if (!values.includes("integer")) {
+    return numeric.every(
+      (item) => isString(item) || item.kind === "ref" || item.kind === "literal"
+    )
+      ? false
+      : undefined;
+  }
+
+  const exceptions = new Set<number>();
+
+  for (const item of values) {
+    if (item === "integer") {
+      continue;
+    }
+
+    if (isString(item) || item.kind !== "literal" || !isNumber(item.value)) {
+      return undefined;
+    }
+
+    if (!Number.isInteger(item.value)) {
+      exceptions.add(item.value);
+    }
+  }
+
+  // A fractional alternative in one slot cannot relax a different slot.
+  return array.prefix.length && exceptions.size ? undefined : exceptions;
+}
+
+function integerItems(
+  parts: TypeExpr[],
+  lookup: Lookup
+): IntegerItems | undefined {
+  let allowed: Set<number> | undefined;
+  let nonnegative = false;
+
+  for (const array of intersectionMembers(parts, lookup)) {
+    if (typeProjection(array) === "unknown" || array === "never") {
+      continue;
+    }
+
+    if (!isContainer(array) || array.kind !== "array") {
+      return undefined;
+    }
+
+    const fractions = itemFractions(array, lookup);
+
+    if (fractions === undefined) {
+      return undefined;
+    }
+
+    if (fractions === "nonnegative") {
+      nonnegative = true;
+    } else if (fractions !== false) {
+      allowed = allowed?.intersection(fractions) ?? fractions;
+    }
+  }
+
+  if (nonnegative) {
+    return "nonnegative";
+  }
+
+  return allowed ? [...allowed] : false;
+}
+
+export function inputIntegerItems(expr: TypeExpr, lookup: Lookup) {
+  const root = typeProjection(resolveReference(expr, lookup));
+
+  if (!isString(root) && "members" in root && root.kind !== "intersection") {
+    const members = root.members.map((part) => resolveReference(part, lookup));
+    const array = arrayArm({ kind: "union", members });
+
+    return array && integerItems([array], lookup);
+  }
+
+  return integerItems([root], lookup);
 }
 
 function dictionaryObject(type: TypeExpr): ObjectExpr | undefined {
-  const object = presenceObject(type);
+  const object =
+    isContainer(type) && type.kind === "object" && type.index === "unknown"
+      ? type
+      : presenceObject(type);
 
   if (
     !object ||
@@ -1201,7 +1344,9 @@ function dictionaryObject(type: TypeExpr): ObjectExpr | undefined {
   }
 
   return object.fields.some(
-    ({ required, type: field }) => required || !isString(field)
+    ({ required, type: field, name }) =>
+      !isString(field) ||
+      (required && (field === "unknown" || name in Object.prototype))
   )
     ? undefined
     : object;
@@ -1237,7 +1382,7 @@ function mixedDictionary(
   lookup: Lookup
 ): InputDictionary | undefined {
   const records: ObjectExpr[] = [];
-  let integers = false;
+  const arrays: TypeExpr[] = [];
 
   for (const member of members) {
     const parts = dictionaryParts(member, lookup);
@@ -1256,15 +1401,7 @@ function mixedDictionary(
       records.push(object);
     }
 
-    if (parts.array !== "unknown" && parts.array !== "never") {
-      const check = integerItems(parts.array, lookup);
-
-      if (check === undefined) {
-        return undefined;
-      }
-
-      integers ||= check;
-    }
+    arrays.push(parts.array);
   }
 
   const explicit = records.filter((object) => !implicitDictionary(object));
@@ -1275,9 +1412,19 @@ function mixedDictionary(
 
   const dictionary = explicit.length ? entry : records[0];
 
-  return dictionary && !other && !dictionary.fields.length
-    ? { ...dictionary, integerItems: integers }
-    : undefined;
+  if (!dictionary || other) {
+    return undefined;
+  }
+
+  const open =
+    dictionary.index === "unknown" &&
+    (dictionary.additional ?? "unknown") === "unknown";
+
+  if (dictionary.fields.length && !open) {
+    return undefined;
+  }
+
+  return { ...dictionary, integerItems: integerItems(arrays, lookup) ?? false };
 }
 
 export function inputDictionary(
@@ -1315,7 +1462,7 @@ export function inputDictionary(
   }
 
   if (root.kind === "untyped") {
-    const check = integerItems(root.array, lookup);
+    const check = integerItems([root.array], lookup);
 
     if (check !== undefined) {
       return { ...object, integerItems: check };
@@ -1323,6 +1470,77 @@ export function inputDictionary(
   }
 
   return object;
+}
+
+// A string index admits surplus fresh keys and excludes interfaces.
+// Keep its value constraint on each key the closed sibling allows.
+function closedDictionaryFields(
+  object: ObjectExpr,
+  closed: ObjectExpr
+): Field[] | undefined {
+  const { additional, fields, index } = object;
+
+  if (
+    index === undefined ||
+    index === "never" ||
+    additional === undefined ||
+    object.patterns
+  ) {
+    return undefined;
+  }
+
+  if (
+    additional === "unknown" ||
+    closed.fields.every(({ type }) => type === additional)
+  ) {
+    return fields.every(({ fromIndex }) => fromIndex) ? [] : fields;
+  }
+
+  const declared = new Set(fields.map(({ name }) => name));
+
+  return closed.fields.every(
+    ({ name, type }) =>
+      type === "never" || type === additional || declared.has(name)
+  )
+    ? fields
+    : undefined;
+}
+
+// An object-only sibling rules out scalar and array alternatives.
+function objectArms(member: TypeExpr, lookup: Lookup) {
+  const source = resolveReference(member, lookup);
+
+  if (
+    isString(source) ||
+    (source.kind !== "union" && source.kind !== "anyOf")
+  ) {
+    return member;
+  }
+
+  const arms = objectChoices({
+    kind: "union",
+    members: source.members.map((arm) =>
+      typeProjection(resolveReference(arm, lookup))
+    ),
+  });
+
+  if (arms.length === source.members.length) {
+    return member;
+  }
+
+  return arms.length > 1 ? { ...source, members: arms } : (arms[0] ?? "never");
+}
+
+function onlyObjects(type: TypeExpr): boolean {
+  if (isString(type)) {
+    return false;
+  }
+
+  return (
+    type.kind === "object" ||
+    ((type.kind === "union" || type.kind === "anyOf") &&
+      type.members.every(onlyObjects))
+  );
 }
 
 function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
@@ -1341,11 +1559,20 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
     return isContainer(part) && part.kind === "object" ? part : undefined;
   }
 
-  let allowed: Set<string> | undefined;
-  let objectOnly = false;
+  const objectOnly = intersectionMembers(members, lookup).some(
+    (part) => isContainer(part) && part.kind === "object"
+  );
 
-  for (const part of intersectionMembers(members, lookup)) {
-    objectOnly ||= isContainer(part) && part.kind === "object";
+  const candidates = objectOnly
+    ? members.map((member) => objectArms(member, lookup))
+    : members;
+
+  let allowed: Set<string> | undefined;
+  let boundary: ObjectExpr | undefined;
+  let allObjects = true;
+
+  for (const part of intersectionMembers(candidates, lookup)) {
+    allObjects &&= onlyObjects(part);
     const choices = objectChoices(part);
 
     if (choices.length !== 1 || choices[0] === undefined) {
@@ -1355,6 +1582,10 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
     const object = objectPart(choices[0]);
 
     if (object?.additional === "never" && !object.patterns) {
+      if (object === part && object.index === undefined) {
+        boundary = object;
+      }
+
       const keys = new Set(object.fields.map((field) => field.name));
       allowed = allowed?.intersection(keys) ?? keys;
     }
@@ -1363,6 +1594,14 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   if (!allowed) {
     return members;
   }
+
+  const closed =
+    allObjects ||
+    boundary?.fields.some(
+      (field) => field.required && !matchesBuiltIn(field)
+    ) === true
+      ? boundary
+      : undefined;
 
   const forbidden = (part: TypeExpr) =>
     isContainer(part) &&
@@ -1425,8 +1664,44 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
     return withoutIndex(part);
   }
 
-  return members.map((member) => {
+  // A closed sibling restricts even fields introduced by an open reference.
+  const projectObject = (member: TypeExpr, object: ObjectExpr): TypeExpr => {
+    if (forbidden(object)) {
+      return "never";
+    }
+
+    if (object.fields.every(({ name }) => allowed.has(name))) {
+      return member;
+    }
+
+    return {
+      ...object,
+      fields: object.fields.map((field) =>
+        allowed.has(field.name) ? field : { ...field, type: "never" }
+      ),
+    };
+  };
+
+  return candidates.flatMap<TypeExpr>((member) => {
     const choice = resolveReference(member, lookup);
+
+    // Projected key choices already share a parent. An exclusion mask
+    // forbids its own keys without closing the sibling's required fields.
+    if (
+      isContainer(choice) &&
+      choice.kind === "object" &&
+      !choice.sharedFields
+    ) {
+      const fields = closed && closedDictionaryFields(choice, closed);
+
+      if (fields === undefined) {
+        return projectObject(member, choice);
+      }
+
+      const restricted: ObjectExpr = { kind: "object", fields };
+
+      return fields.length ? projectObject(restricted, restricted) : [];
+    }
 
     if (
       isString(choice) ||
@@ -1800,12 +2075,6 @@ function intersectionType(
     return emit(type);
   }
 
-  const objects = optionalObjectIntersection(type.members, context.lookup);
-
-  if (objects) {
-    return f.createIntersectionTypeNode(objects.map(emit));
-  }
-
   const first = type.members.find(
     (part) =>
       !isString(part) &&
@@ -1856,11 +2125,14 @@ function intersectionType(
 
   const lengths = intersectArrayLengths(type.members, context.lookup);
 
-  return lengths === undefined
-    ? f.createIntersectionTypeNode(
-        projectContainers(type.members, context.lookup).map(emit)
-      )
-    : emit(lengths);
+  if (lengths !== undefined) {
+    return emit(lengths);
+  }
+
+  const members = projectContainers(type.members, context.lookup);
+  const objects = optionalObjectIntersection(members, context.lookup);
+
+  return f.createIntersectionTypeNode((objects ?? members).map(emit));
 }
 
 // An empty type literal also accepts primitives. An index signature excludes interfaces.
@@ -1923,7 +2195,10 @@ function objectType(
   repeated: (expr: TypeExpr) => ts.TypeNode,
   context: Projection
 ) {
-  const emit = expr.sharedFields ? repeated : ordinary;
+  const indexValue = expr.fields.find((field) => field.fromIndex)?.type;
+
+  const emit = (type: TypeExpr) =>
+    expr.sharedFields || type === indexValue ? repeated(type) : ordinary(type);
 
   const fields: ts.TypeElement[] = expr.fields.map((field) =>
     documented(
@@ -2182,7 +2457,10 @@ function requireDeclaredKeys(
     return object;
   }
 
-  return f.createIntersectionTypeNode([object, declaredKeys(keys)]);
+  return f.createIntersectionTypeNode([
+    object,
+    declaredKeys(keys, guardExcludesIterables(expr)),
+  ]);
 }
 
 function itemRequirements(type: Exclude<TypeExpr, string>, lookup: Lookup) {
@@ -2273,7 +2551,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
 type Projection = ReturnType<typeof projection> & {
   closedObject: () => ts.TypeNode;
   budgets: ReturnType<typeof typeProducts>["budgets"];
-  declaredKeys: (keys: string[]) => ts.TypeNode;
+  declaredKeys: (keys: string[], guarded: boolean) => ts.TypeNode;
 };
 
 function arrayTypeNode(
@@ -2375,7 +2653,7 @@ function expressionType(
     }
 
     case "anyOf": {
-      return emit(union(expr.members));
+      return emit(anyOfType(expr.members));
     }
 
     case "oneOf": {
@@ -2644,8 +2922,8 @@ export function emitDeclarations(
 
   const guards = new Map<string, ts.TypeNode>();
 
-  function declaredKeys(keys: string[]) {
-    const id = JSON.stringify(keys);
+  function declaredKeys(keys: string[], guarded: boolean) {
+    const id = JSON.stringify([keys, guarded]);
     const cached = guards.get(id);
 
     if (cached) {
@@ -2654,6 +2932,10 @@ export function emitDeclarations(
 
     const declared = f.createTypeReferenceNode("DeclaredKeys", [
       f.createTupleTypeNode(keys.map((name) => literalType(name))),
+      // A second array guard adds length to keyof even for closed records.
+      ...(guarded
+        ? [f.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)]
+        : []),
     ]);
 
     // DeclaredKeys contributes one two-way union per tuple of required

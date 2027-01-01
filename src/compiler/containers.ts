@@ -52,6 +52,7 @@ import {
   anyObject,
   intersect,
   literal,
+  objectProjection,
   tupleLength,
   union,
   typeKeys,
@@ -630,12 +631,23 @@ function compilePatterns({
 
     const others = groups.get(undefined) ?? [];
 
-    for (const [name, matched] of groups) {
-      if (name !== undefined && !declared.has(name)) {
-        const overlaps = others.filter(({ pattern }) => pattern.test(name));
+    const names = new Set(groups.keys().filter(isString));
+
+    const candidates =
+      others.length && rules?.dictionaryFields
+        ? names.union(rules.dictionaryFields)
+        : names;
+
+    for (const name of candidates.difference(declared)) {
+      const matched = [
+        ...(groups.get(name) ?? []),
+        ...others.filter(({ pattern }) => pattern.test(name)),
+      ];
+
+      if (matched.length) {
         projected.push({
           name,
-          type: intersect(types(name, [...matched, ...overlaps])),
+          type: intersect(types(name, matched)),
           required: false,
         });
       }
@@ -1293,6 +1305,7 @@ const objectKeys = (context: TranslationContext) => {
   return {
     properties,
     patterns,
+    matches,
     signature,
     types,
     required,
@@ -1475,6 +1488,55 @@ function objectConstraint(context: TranslationContext): TypeExpr | undefined {
 const sharedNumbers = (rules: Composition | undefined) =>
   rules?.children.get(matchingProperties)?.int64 === true;
 
+// A named property hides the index signature of another intersection member
+// on indexed access. Give that dictionary the same key in its type only.
+function projectDictionary(
+  object: ObjectTypeExpr,
+  { fallback, matches, properties }: ReturnType<typeof objectKeys>,
+  rules?: Composition
+): ObjectTypeExpr {
+  const projection = objectProjection(object);
+  const extra = projection.index === "never" ? "never" : projection.additional;
+
+  if (
+    !rules?.dictionaryFields ||
+    fallback !== "additionalProperties" ||
+    extra === undefined ||
+    extra === "unknown"
+  ) {
+    return object;
+  }
+
+  const fields = new Map(projection.fields.map((field) => [field.name, field]));
+  let changed = false;
+
+  for (const [name, required] of rules.dictionaryFields) {
+    if (Object.hasOwn(properties, name) || matches(name)) {
+      continue;
+    }
+
+    const field = fields.get(name);
+
+    if (!field || field.type === extra) {
+      fields.set(name, {
+        ...field,
+        name,
+        type: extra,
+        required: required || field?.required === true,
+        fromIndex: true,
+      });
+      changed = true;
+    } else if (!field.required && required) {
+      fields.set(name, { ...field, required });
+      changed = true;
+    }
+  }
+
+  return changed
+    ? { ...object, projection: { ...projection, fields: [...fields.values()] } }
+    : object;
+}
+
 export const objectType = (context: TranslationContext): TypeExpr => {
   const { graph, node, translate, rules } = context;
   const keys = objectKeys(context);
@@ -1502,9 +1564,13 @@ export const objectType = (context: TranslationContext): TypeExpr => {
   }
 
   if (allowed || keys.closed) {
-    return fields.length && !empty
-      ? { kind: "object", fields, additional: "never" }
-      : { fields, kind: "object", index: "never", additional: "never" };
+    return projectDictionary(
+      fields.length && !empty
+        ? { kind: "object", fields, additional: "never" }
+        : { fields, kind: "object", index: "never", additional: "never" },
+      keys,
+      rules
+    );
   }
 
   if (!empty && !keys.catchall && (rules || Object.keys(properties).length)) {
@@ -1519,7 +1585,7 @@ export const objectType = (context: TranslationContext): TypeExpr => {
     }
   }
 
-  return {
+  const object: ObjectTypeExpr = {
     fields,
     kind: "object",
     ...(empty
@@ -1531,4 +1597,6 @@ export const objectType = (context: TranslationContext): TypeExpr => {
     }),
     ...(additional !== undefined && { additional: extra }),
   };
+
+  return projectDictionary(object, keys, rules);
 };

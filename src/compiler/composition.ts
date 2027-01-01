@@ -59,14 +59,20 @@ export const literalPatternName = (key: string) =>
     ? key.slice(1, -1).replaceAll(/\\(?<char>.)/gu, "$<char>")
     : undefined;
 
+function patternNames(schema: Raw) {
+  const patterns = schema["patternProperties"];
+
+  return isRecord(patterns)
+    ? Object.keys(patterns).map(literalPatternName)
+    : [];
+}
+
 function closedKeys(schema: Raw) {
   if (schema[fallbackKeyword(schema)] !== false) {
     return null;
   }
 
-  const patterns = schema["patternProperties"];
-  const keys = isRecord(patterns) ? Object.keys(patterns) : [];
-  const names = keys.map(literalPatternName);
+  const names = patternNames(schema);
 
   return names.every(isString) ? [...propertyNames(schema), ...names] : null;
 }
@@ -253,6 +259,7 @@ export interface Composition {
   inheritedTags?: Map<NodeRef, ReturnType<typeof inheritedTagIndex>>;
   arrayBranches?: Map<string, Composition | undefined>;
   projectKeys: boolean;
+  dictionaryFields: Map<string, boolean> | null;
   container: "array" | "object" | "mixed" | undefined;
   declared: Set<string>;
   keys: ObjectKeys | undefined;
@@ -2374,7 +2381,8 @@ function branchProperties(
     declared,
     required: visible,
     directional,
-  }: Pick<ObjectKeys, "declared" | "required" | "directional">
+  }: Pick<ObjectKeys, "declared" | "required" | "directional">,
+  dictionaryKeys: Map<string, boolean> | null
 ) {
   const hasDictionary = layers.some(
     ({ schema }) =>
@@ -2606,6 +2614,28 @@ function branchProperties(
     }
   }
 
+  const visibleHere = (field: NodeRef) => !hidden(field, graph, direction);
+
+  function requireDictionaryKeys(
+    common: Set<string> | undefined,
+    byBranch: Map<NodeRef, Map<string, NodeRef[]>>
+  ) {
+    if (!dictionaryKeys || !common || directional) {
+      return;
+    }
+
+    for (const name of common) {
+      if (
+        dictionaryKeys.has(name) &&
+        byBranch
+          .values()
+          .every((arm) => arm.get(name)?.every(visibleHere) === true)
+      ) {
+        dictionaryKeys.set(name, true);
+      }
+    }
+  }
+
   function include(branches: NodeRef[], outer: boolean) {
     let common: Set<string> | undefined;
     const declarations = [];
@@ -2637,6 +2667,7 @@ function branchProperties(
     const guaranteed = common?.union(visible) ?? visible;
 
     if (outer) {
+      requireDictionaryKeys(common, byBranch);
       inheritUntagged(branches, byBranch, guaranteed);
       tagged(byBranch, guaranteed);
     }
@@ -2739,6 +2770,75 @@ function conditionalFields(
   }
 }
 
+const hasDictionaryIndex = ({ schema }: Layer) =>
+  isRecord(schema["additionalProperties"]) ||
+  schema["additionalProperties"] === false ||
+  schema["maxProperties"] === 0;
+
+// Collect names only. Each branch supplies its own value type when translated,
+// so independent alternatives never have to be paired here.
+function dictionaryFields(
+  graph: Graph,
+  layers: Layer[],
+  declared: Set<string>,
+  required: Set<string>
+) {
+  const dictionaries: { size: number; patternOnly: boolean }[] = [];
+  const choices = layers.filter(({ schema }) => hasChoice(schema));
+  const names = new Set(declared);
+  let hasLiteral = false;
+
+  function include(layer: Layer) {
+    const { schema } = layer;
+    const patterns = patternNames(schema);
+    const literals = patterns.filter(isString);
+    const local = new Set([...propertyNames(schema), ...literals]);
+    const patternOnly = !hasDictionaryIndex(layer);
+
+    hasLiteral ||= literals.length > 0;
+
+    if (!patternOnly || patterns.includes(undefined)) {
+      dictionaries.push({ size: local.size, patternOnly });
+    }
+
+    for (const name of local) {
+      names.add(name);
+    }
+  }
+
+  for (const layer of layers) {
+    if (hasDictionaryIndex(layer) || hasPatterns(layer.schema)) {
+      include(layer);
+    }
+  }
+
+  if (
+    !dictionaries.length &&
+    (!choices.length || (!names.size && choices.length === 1))
+  ) {
+    return null;
+  }
+
+  const roots = choices.map(({ node }) => node);
+
+  for (const layer of schemaLayers(
+    graph,
+    roots,
+    "alternatives",
+    constraintTarget
+  )) {
+    include(layer);
+  }
+
+  const applies = dictionaries.some(
+    ({ size, patternOnly }) => size < names.size && (!patternOnly || hasLiteral)
+  );
+
+  return applies
+    ? new Map(names.values().map((name) => [name, required.has(name)]))
+    : null;
+}
+
 function collect(
   graph: Graph,
   layers: Layer[],
@@ -2821,11 +2921,10 @@ function collect(
   );
 
   const declared = new Set(properties.keys());
+  const indexes = dictionaryFields(graph, layers, declared, visible);
 
-  for (const name of visible) {
-    if (!properties.has(name)) {
-      properties.set(name, []);
-    }
+  for (const name of visible.difference(declared)) {
+    properties.set(name, []);
   }
 
   const int64 = sharedInt64(graph, layers);
@@ -2845,7 +2944,8 @@ function collect(
       declared: projectedNames,
       required: visible,
       directional,
-    }
+    },
+    indexes
   );
 
   const { selected, prefixLength } = positions;
@@ -2862,7 +2962,8 @@ function collect(
       integerChoice: int64
         ? undefined
         : integerChoice(graph, layers, conditional),
-      projectKeys: projectKeys || branchKeys,
+      projectKeys: projectKeys || branchKeys || !!indexes,
+      dictionaryFields: indexes,
       container: containerScope(graph, layers, roots),
       declared: projectedNames,
       prefixLength,
@@ -3624,7 +3725,12 @@ export function sharedScope(
       result.inheritedTags = new Map();
     }
 
-    if (deferred !== "local" || result.literals || result.objectBranches) {
+    if (
+      deferred !== "local" ||
+      result.literals ||
+      result.objectBranches ||
+      result.dictionaryFields
+    ) {
       contextual = true;
       dynamic ||= deferred === "dictionary";
       needed.add(result);

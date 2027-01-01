@@ -268,7 +268,9 @@ export type {
   SequenceItems,
 } from "./runtime.ts";
 import { createGroup0 } from "./group20.ts";
-export const createClient = (config: ClientOptions = {}) => ({
+export const createClient = (config: ClientOptions = {}): Client => ({
   group20: createGroup0(config),
 });
-export type Client = ReturnType<typeof createClient>;
+export type Client = {
+  group20: ReturnType<typeof createGroup0>;
+};

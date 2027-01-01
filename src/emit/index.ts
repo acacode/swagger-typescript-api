@@ -73,6 +73,7 @@ interface Method {
   required: boolean;
   ranged: boolean;
   jsonArray: boolean;
+  integerItems: string | undefined;
   guard: RequestGuard | undefined;
   members: MemberField[];
   jsonFields: JsonField[];
@@ -131,11 +132,31 @@ function arraySource({ jsonArray, guard }: Method) {
   return guard && guard.name !== "CheckedRequest" ? "Submitted" : "ArrayInput";
 }
 
+function arrayCheck({ integerItems }: Method) {
+  return integerItems === undefined
+    ? "CheckedArrayArguments"
+    : "CheckedIntegerArrayArguments";
+}
+
+function captureArrayUnion(method: Method) {
+  return (
+    !method.required &&
+    method.integerItems !== undefined &&
+    arraySource(method) === "ArrayInput"
+  );
+}
+
 function methodArguments(method: Method, request: string, model: string) {
   const source = arraySource(method);
 
+  const submitted = captureArrayUnion(method)
+    ? "runtime.ArraySubmission<ArrayInput, Whole>"
+    : source;
+
+  const items = method.integerItems === undefined ? [] : [method.integerItems];
+
   const check = (...args: string[]) =>
-    `runtime.CheckedArrayArguments<${[source, model, ...args].join(", ")}>`;
+    `runtime.${arrayCheck(method)}<${[submitted, model, ...items, ...args].join(", ")}>`;
 
   if (optionalChoice(method)) {
     const args = `RequestArguments<${request}${argumentKeys(method.guard)}>`;
@@ -148,6 +169,12 @@ function methodArguments(method: Method, request: string, model: string) {
   const call = source ? `...[call]: ${check()}` : "call?: runtime.CallOptions";
 
   return `(input${optional ? "?" : ""}: ${request}${fallback}, ${call})`;
+}
+
+function inputModifier({ guard, integerItems }: Method) {
+  return guard?.preserveLiterals === true || integerItems !== undefined
+    ? "const "
+    : "";
 }
 
 function methodSignature(method: Method) {
@@ -167,7 +194,8 @@ function methodSignature(method: Method) {
 
   const types = ranged ? ["NoInfer<M>", ...supplied] : supplied;
   const args = types.length ? `<${types.join(", ")}>` : "";
-  const modifier = guard?.preserveLiterals === true ? "const " : "";
+
+  const modifier = inputModifier(method);
   const model = `Contracts.${input}${args}`;
   let request = model;
 
@@ -184,6 +212,10 @@ function methodSignature(method: Method) {
     } else if (guard.name === "CheckedJsonRequest") {
       parameters.push(`${modifier}Original = unknown`);
       values.unshift("Original");
+    }
+
+    if (guard.inferInteger === true) {
+      values.push("Numeric");
     }
 
     request = `runtime.${guard.name}<${[request, "Submitted", ...values].join(", ")}>`;
@@ -211,12 +243,23 @@ function methodSignature(method: Method) {
   }
 
   if (arraySource(method) === "ArrayInput") {
-    parameters.push("ArrayInput = unknown");
+    parameters.push(`${modifier}ArrayInput = unknown`);
     request = `runtime.ArrayRequest<${request}, ArrayInput>`;
+  }
+
+  if (guard?.inferInteger === true) {
+    parameters.push("const Numeric = unknown");
   }
 
   if (ranged) {
     request = `{contentType?: M} & ${request}`;
+  }
+
+  if (captureArrayUnion(method)) {
+    parameters.push(
+      `const Whole extends ${request} & runtime.ArrayRequestUnion<Whole> = never`
+    );
+    request = `Whole | ${request}`;
   }
 
   const generics = parameters.length ? `<${parameters.join(", ")}>` : "";
@@ -229,8 +272,12 @@ function methodContracts(method: Method) {
   const source = arraySource(method);
 
   return [
-    ...(source ? ["CheckedArrayArguments"] : []),
+    ...(optionalInput(method) ? ["optionalInput"] : []),
+    ...(source ? [arrayCheck(method)] : []),
     ...(source === "ArrayInput" ? ["ArrayRequest"] : []),
+    ...(captureArrayUnion(method)
+      ? ["ArrayRequestUnion", "ArraySubmission"]
+      : []),
     ...(members.length ? ["CheckedMembers"] : []),
     ...(method.jsonFields.length ? ["CheckedJsonValues"] : []),
     ...(guard ? [guard.name] : []),
@@ -243,7 +290,10 @@ async function groupFactory(group: Group) {
     group.methods.map(async (entry) => {
       const { method, result, descriptor, comment } = entry;
       const signature = methodSignature(entry);
-      const value = optionalInput(entry) ? "input ?? {}" : "input";
+
+      const value = optionalInput(entry)
+        ? "runtime.optionalInput(input)"
+        : "input";
 
       const response = `Contracts.${result}`;
       const argument = await print(literal(descriptor));
@@ -252,14 +302,13 @@ async function groupFactory(group: Group) {
     })
   );
 
-  // Infer the whole request from the required tuple. Inferring an
-  // optional parameter instead can select just the first union member.
-  // For a single media type, check against the optional tuple after inference
-  // so errors on object literals still point to the offending field.
+  // Infer the whole union from the required tuple. Project just the body
+  // to preserve literals without reintroducing an absent contentType.
+  // The optional tuple keeps single-media diagnostics on the invalid field.
   const args = group.methods.some(optionalChoice)
     ? [
-        `type RequestArguments<Input, Keys = PropertyKey> =
-          | (PropertyKey extends Keys ? [input: Input, call?: runtime.CallOptions | undefined] : never)
+        `export type RequestArguments<Input, Keys = PropertyKey> =
+          | (PropertyKey extends Keys ? [input: Input & Pick<Input, keyof Input & "body">, call?: runtime.CallOptions | undefined] : never)
           | [input?: Input | undefined, call?: runtime.CallOptions | undefined];`,
       ]
     : [];
@@ -274,7 +323,11 @@ async function groupFactory(group: Group) {
 
 function client(groups: Group[], publicTypes: string[]) {
   const props = groups.map(
-    (group) => `${group.name}: ${group.factory}(config)`
+    ({ name, factory }) => `${name}: ${factory}(config)`
+  );
+
+  const types = groups.map(
+    ({ name, factory }) => `${name}: ReturnType<typeof ${factory}>;`
   );
 
   return [
@@ -283,8 +336,8 @@ function client(groups: Group[], publicTypes: string[]) {
     ...groups.map(
       ({ factory, path }) => `import { ${factory} } from "./${path}.ts";`
     ),
-    `export const createClient = (${groups.length ? "" : "_"}config: ClientOptions = {}) => ({\n${props.join(",\n")}\n});`,
-    "export type Client = ReturnType<typeof createClient>;",
+    `export const createClient = (${groups.length ? "" : "_"}config: ClientOptions = {}): Client => ({\n${props.join(",\n")}\n});`,
+    `export type Client = {\n${types.join("\n")}\n};`,
   ].join("\n");
 }
 

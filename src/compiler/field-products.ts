@@ -238,6 +238,25 @@ export function replaceFields(
     return member;
   });
 
+  // The combined index can be narrower than a local field, including the
+  // implicit undefined of an optional field without exactOptionalPropertyTypes.
+  if (updates.has(indexSignature) && members.length > 1) {
+    const indexes = members.filter(ts.isIndexSignatureDeclaration);
+
+    if (indexes.length) {
+      const fields = members.filter(
+        (member) => !ts.isIndexSignatureDeclaration(member)
+      );
+
+      return create(
+        factory.createIntersectionTypeNode([
+          create(factory.createTypeLiteralNode(fields)),
+          create(factory.createTypeLiteralNode(indexes)),
+        ])
+      );
+    }
+  }
+
   return create(factory.createTypeLiteralNode(members));
 }
 

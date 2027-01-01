@@ -17,6 +17,7 @@ export interface Field {
   docs?: string;
   evaluated?: false;
   trigger?: true;
+  fromIndex?: true;
 }
 
 interface PropertyPattern {

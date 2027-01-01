@@ -30,7 +30,10 @@ export const contractTypes = [
   "CheckedJsonRequest",
   "CheckedJsonValues",
   "ArrayRequest",
+  "ArrayRequestUnion",
+  "ArraySubmission",
   "CheckedArrayArguments",
+  "CheckedIntegerArrayArguments",
   "CheckedMediaRequest",
   "CheckedRangeRequest",
   "CheckedMembers",
@@ -243,6 +246,7 @@ async function extract(file: ts.SourceFile, decoding?: ts.SourceFile) {
 
     const internal =
       name !== "request" &&
+      name !== "optionalInput" &&
       !publicTypes.includes(name) &&
       !contractTypes.includes(name);
 

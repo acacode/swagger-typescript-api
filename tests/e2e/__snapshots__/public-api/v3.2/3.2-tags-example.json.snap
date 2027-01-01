@@ -119,13 +119,18 @@ import { createGroup0 } from "./delays.ts";
 import { createGroup1 } from "./domestic.ts";
 import { createGroup2 } from "./flights.ts";
 import { createGroup3 } from "./international.ts";
-export const createClient = (config: ClientOptions = {}) => ({
+export const createClient = (config: ClientOptions = {}): Client => ({
   delays: createGroup0(config),
   domestic: createGroup1(config),
   flights: createGroup2(config),
   international: createGroup3(config),
 });
-export type Client = ReturnType<typeof createClient>;
+export type Client = {
+  delays: ReturnType<typeof createGroup0>;
+  domestic: ReturnType<typeof createGroup1>;
+  flights: ReturnType<typeof createGroup2>;
+  international: ReturnType<typeof createGroup3>;
+};
 
 // international.ts
 import type * as Contracts from "./contracts.ts";

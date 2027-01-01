@@ -31,10 +31,12 @@ export type {
   SequenceItems,
 } from "./runtime.ts";
 import { createGroup0 } from "./users.ts";
-export const createClient = (config: ClientOptions = {}) => ({
+export const createClient = (config: ClientOptions = {}): Client => ({
   users: createGroup0(config),
 });
-export type Client = ReturnType<typeof createClient>;
+export type Client = {
+  users: ReturnType<typeof createGroup0>;
+};
 
 // users.ts
 import type * as Contracts from "./contracts.ts";

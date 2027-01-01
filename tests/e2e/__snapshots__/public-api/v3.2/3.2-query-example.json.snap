@@ -120,7 +120,9 @@ export type {
   SequenceItems,
 } from "./runtime.ts";
 import { createGroup0 } from "./flights.ts";
-export const createClient = (config: ClientOptions = {}) => ({
+export const createClient = (config: ClientOptions = {}): Client => ({
   flights: createGroup0(config),
 });
-export type Client = ReturnType<typeof createClient>;
+export type Client = {
+  flights: ReturnType<typeof createGroup0>;
+};

@@ -953,6 +953,17 @@ export function typeProducts(unique: (name: string) => string) {
       return emittedTerms(product);
     }
 
+    function aliasFor(terms: readonly ts.TypeNode[]) {
+      count?.(1);
+
+      const alias = factory.createIntersectionTypeNode([...terms]);
+      const name = unique("IntersectionPart");
+      names.set(alias, name);
+      aliases.set(name, { type: alias, source });
+
+      return name;
+    }
+
     function project(
       uses: FieldUse[],
       descend: (parts: FieldUse[]) => ts.TypeNode[] | undefined
@@ -981,12 +992,7 @@ export function typeProducts(unique: (name: string) => string) {
         return null;
       }
 
-      count?.(1);
-
-      const alias = factory.createIntersectionTypeNode([...result]);
-      const name = unique("IntersectionPart");
-      names.set(alias, name);
-      aliases.set(name, { type: alias, source });
+      const name = aliasFor(result);
       memo.set(key, name);
 
       return name;
@@ -1032,6 +1038,56 @@ export function typeProducts(unique: (name: string) => string) {
       return changed ? [create(factory.createUnionTypeNode(arms))] : undefined;
     }
 
+    // A reduced named value must fit the dictionary and other keys using
+    // that index. TypeScript cannot assign it back to a large union of records.
+    function compactIndex(
+      groups: Map<string | null, FieldUse[]>,
+      updates: Map<string | null, ts.TypeReferenceNode>
+    ) {
+      const indexes = groups.get(indexSignature);
+
+      if (!count || !indexes || !updates.size || updates.has(indexSignature)) {
+        return null;
+      }
+
+      const changed = new Set<ts.TypeNode>();
+
+      for (const key of updates.keys()) {
+        for (const { value } of groups.get(key) ?? []) {
+          changed.add(resolve(value));
+        }
+      }
+
+      if (
+        !indexes.some(
+          ({ value }) =>
+            changed.has(resolve(value)) && factors.columns(value) !== null
+        )
+      ) {
+        return null;
+      }
+
+      count(indexes.length);
+      const original = indexes.map(fieldReference);
+      const compacted = compactFields(original, count);
+      updates.set(
+        indexSignature,
+        factory.createTypeReferenceNode(aliasFor(compacted))
+      );
+
+      const shared = new Map<ts.TypeNode, ts.TypeNode>();
+
+      for (const [i, part] of original.entries()) {
+        const replacement = compacted[i];
+
+        if (replacement && replacement !== part) {
+          shared.set(resolve(part), replacement);
+        }
+      }
+
+      return shared;
+    }
+
     function visit(parts: FieldUse[]): ts.TypeNode[] | undefined {
       const group = collect(parts, false);
       const { direct, groups, arrays } = group;
@@ -1055,6 +1111,8 @@ export function typeProducts(unique: (name: string) => string) {
         }
       }
 
+      const shared = compactIndex(groups, updates);
+
       const align = arrays.length > 1 && needsProjection(arrays, new Set());
 
       if (!updates.size && !align) {
@@ -1071,7 +1129,13 @@ export function typeProducts(unique: (name: string) => string) {
         const updated = ts.isTypeLiteralNode(type)
           ? replaceFields(type, updates, {
               create,
-              reference: (field) => armReference(owner, field),
+              reference: (field) => {
+                const replacement = shared?.get(resolve(field));
+
+                return replacement
+                  ? armReference(field, replacement)
+                  : armReference(owner, field);
+              },
               mergeDocs: factors.mergeDocs,
             })
           : undefined;

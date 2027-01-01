@@ -25,6 +25,97 @@ export interface PropertyProjection {
   scalarChoice?: true;
 }
 
+function openObjectArms(
+  members: TypeExpr[]
+): { common: ObjectExpr; rows: ObjectExpr[] } | undefined {
+  const rows: ObjectExpr[] = [];
+  let common: ObjectExpr | undefined;
+
+  for (const row of members) {
+    if (
+      isString(row) ||
+      row.kind !== "object" ||
+      row.projection ||
+      row.patterns
+    ) {
+      return undefined;
+    }
+
+    if (
+      row.index !== undefined ||
+      row.additional !== undefined ||
+      row.conditionalNames !== undefined
+    ) {
+      return undefined;
+    }
+
+    const plain = row.fields.every(
+      (field) => field.required && !field.trigger && field.evaluated !== false
+    );
+
+    if (!plain || !row.fields.length) {
+      return undefined;
+    }
+
+    if (!common || row.fields.length < common.fields.length) {
+      common = row;
+    }
+
+    rows.push(row);
+  }
+
+  return common ? { common, rows } : undefined;
+}
+
+// If one open anyOf arm requires only fields that all the others already
+// require, it covers the whole union. Names from the narrower arms are
+// still valid on fresh literals, with no value constraint on this arm.
+function coveringObject(members: TypeExpr[]): ObjectExpr | undefined {
+  const arms = openObjectArms(members);
+
+  if (!arms) {
+    return undefined;
+  }
+
+  const { common, rows } = arms;
+
+  const result = new Map(common.fields.map((field) => [field.name, field]));
+
+  for (const row of rows) {
+    let matches = 0;
+
+    for (const field of row.fields) {
+      const prior = result.get(field.name);
+
+      if (!prior) {
+        result.set(field.name, { ...field, required: false, type: "unknown" });
+        continue;
+      }
+
+      if (
+        prior.docs !== field.docs ||
+        (prior.required && prior.type !== field.type)
+      ) {
+        return undefined;
+      }
+
+      matches += Number(prior.required);
+    }
+
+    if (matches !== common.fields.length) {
+      return undefined;
+    }
+  }
+
+  return result.size === common.fields.length
+    ? undefined
+    : { ...common, fields: [...result.values()] };
+}
+
+export function anyOfType(members: TypeExpr[]) {
+  return coveringObject(members) ?? union(members);
+}
+
 function requirements(
   arms: ObjectExpr[],
   parent?: ObjectExpr

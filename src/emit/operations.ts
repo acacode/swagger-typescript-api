@@ -1,9 +1,11 @@
 import * as ts from "typescript/ast";
 
 import type { ClosedBound } from "../compiler/composition.ts";
+import { literalPatternName } from "../compiler/composition.ts";
 import type { InputDictionary } from "../compiler/emit.ts";
 import {
   inputDictionary,
+  inputIntegerItems,
   inputProperties,
   integerValues,
   isScalarChoice,
@@ -36,6 +38,7 @@ import {
 import type {
   DictionaryRule,
   IntegerFields,
+  IntegerItems,
 } from "../runtime/representations.ts";
 import {
   bodyEncoding,
@@ -1279,6 +1282,7 @@ export interface RequestGuard {
   args: string[];
   inferKeys: boolean;
   preserveLiterals: boolean;
+  inferInteger?: boolean;
   fields?: FormArguments;
 }
 
@@ -1294,17 +1298,58 @@ function requestRule(media: RequestMedia<RuntimeRef>) {
   return mediaSpecificity(media.type) < 2 ? "range" : "open";
 }
 
-function dictionaryRule(entry: InputDictionary) {
-  return integerValues(entry.additional ?? entry.index ?? "unknown")
-    ? {
-        ...(entry.integerItems !== undefined && {
-          integerItems: entry.integerItems,
-        }),
-        integerValuesExcept: entry.fields.flatMap(({ name, type }) =>
-          integerValues(type) ? [] : [name]
-        ),
-      }
-    : "dictionary";
+function patternRule(entry: InputDictionary): DictionaryRule | undefined {
+  if (
+    !entry.patterns ||
+    entry.index !== "unknown" ||
+    (entry.additional !== undefined && entry.additional !== "unknown")
+  ) {
+    return undefined;
+  }
+
+  const patterns = [];
+
+  for (const { source, type } of entry.patterns) {
+    if (!isString(source) || !isString(type)) {
+      return undefined;
+    }
+
+    if (type === "never" || type === "Blob" || type === "int64") {
+      return undefined;
+    }
+
+    const key = literalPatternName(source);
+    const name = key ?? literalPatternName(`${source}$`);
+
+    if (name === undefined) {
+      return undefined;
+    }
+
+    patterns.push({ name, prefix: key === undefined, value: type });
+  }
+
+  return { patterns, integerItems: entry.integerItems ?? false };
+}
+
+function dictionaryRule(entry: InputDictionary): DictionaryRule | undefined {
+  if (entry.patterns) {
+    return patternRule(entry);
+  }
+
+  if (!integerValues(entry.additional ?? entry.index ?? "unknown")) {
+    const { integerItems = false } = entry;
+
+    return integerItems === false ? "dictionary" : { integerItems };
+  }
+
+  return {
+    ...(entry.integerItems !== undefined && {
+      integerItems: entry.integerItems,
+    }),
+    integerValuesExcept: entry.fields.flatMap(({ name, type }) =>
+      integerValues(type) ? [] : [name]
+    ),
+  };
 }
 
 function dictionaryInput(
@@ -1318,16 +1363,17 @@ function dictionaryInput(
 
   const entry = inputDictionary(use.expr, schemas.inputType);
 
-  if (
-    !entry ||
-    entry.index === undefined ||
-    entry.index === "never" ||
-    entry.patterns
-  ) {
+  if (!entry || entry.index === undefined || entry.index === "never") {
     return model;
   }
 
-  dictionaries.set(media.type, entry.choice ?? dictionaryRule(entry));
+  const rule = entry.choice ?? dictionaryRule(entry);
+
+  if (rule === undefined) {
+    return model;
+  }
+
+  dictionaries.set(media.type, rule);
 
   if (
     !entry.fields.length ||
@@ -1354,6 +1400,27 @@ function dictionaryInput(
   ]);
 
   return f.createIntersectionTypeNode([model, extra]);
+}
+
+function arrayRules(
+  media: readonly InputMedia[],
+  checks: Map<string, IntegerItems>,
+  ranged: boolean
+): string | undefined {
+  if (!checks.size) {
+    return undefined;
+  }
+
+  if (!ranged && media.length === 1) {
+    return JSON.stringify(checks.values().next().value);
+  }
+
+  const { choices, implicit } = orderedMedia(media);
+
+  return JSON.stringify([
+    choices.map(({ type }) => [type, checks.get(type) ?? false]),
+    implicit,
+  ]);
 }
 
 function requestModes(
@@ -1491,6 +1558,7 @@ function requestGuard(
 
   return {
     name: "CheckedRangeRequest",
+    inferInteger: inferKeys && integers.size > 0,
     args,
     fields,
     inferKeys,
@@ -1560,6 +1628,7 @@ export function compileOperation(
 
       const dictionaries = new Map<string, DictionaryRule>();
       const integers = new Map<string, Set<string>>();
+      const arrayItems = new Map<string, IntegerItems>();
 
       let choiceGuard: RequestGuard | undefined;
 
@@ -1576,6 +1645,14 @@ export function compileOperation(
             bodyEncoding(media.type) !== "json"
           ) {
             return inline(use);
+          }
+
+          if (schemas.jsonArrays.has(media)) {
+            const rule = inputIntegerItems(use.expr, schemas.inputType);
+
+            if (rule !== undefined && rule !== false) {
+              arrayItems.set(media.type, rule);
+            }
           }
 
           const names = new Set(
@@ -1626,6 +1703,7 @@ export function compileOperation(
         method,
         ranged,
         jsonArray: choices.some((choice) => schemas.jsonArrays.has(choice)),
+        integerItems: arrayRules(choices, arrayItems, ranged),
         members: compiler.client
           ? memberFields(op, schemas, inputs, ranged)
           : [],

@@ -371,6 +371,11 @@ function fetchRequest(
   return message;
 }
 
+// Coalesce after the request has crossed the generic method boundary.
+// Otherwise TypeScript compares every pair of body alternatives with {}.
+/** @public */
+export const optionalInput = (input: RequestInput | undefined) => input ?? {};
+
 /** @public */
 export const request = async <Result extends WireResult>(
   config: ClientOptions,
