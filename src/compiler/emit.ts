@@ -16,6 +16,7 @@ import type {
   PropertyChoice,
 } from "../runtime/representations.ts";
 import * as compilerApi from "../typescript.ts";
+import type { ClosedBound } from "./composition.ts";
 import { patternKey } from "./composition.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
@@ -4074,6 +4075,7 @@ function patternIndex(match: NonNullable<ReturnType<typeof patternIndexKey>>) {
 }
 
 export interface PatternEnum {
+  members: Enumeration["members"];
   identifier: string;
   native?: Set<string | number>;
   numeric: boolean;
@@ -4129,6 +4131,149 @@ function patternScalars(
   }
 
   return { values, exclusive: choice && type.kind === "oneOf" };
+}
+
+export interface StringOverlap {
+  name: string;
+  duplicate: string | string[];
+}
+
+function stringPrefix(
+  type: Extract<TypeExpr, { kind: "checked" }>
+): string | undefined {
+  if (
+    type.constraint.kind !== "string" ||
+    (type.type !== "string" && type.type !== "unknown")
+  ) {
+    return undefined;
+  }
+
+  const [rule, other] = type.constraint.rules;
+
+  const match =
+    rule?.kind === "regex" && !other ? patternKey(rule.value) : undefined;
+
+  return match?.prefix === true && !match.suffix ? match.name : undefined;
+}
+
+function stringArm(
+  member: TypeExpr,
+  name: string,
+  context: Projection
+): string | string[] | undefined {
+  const arm = presenceBranch(member, context.lookup, "pattern")?.object;
+
+  if (
+    !arm ||
+    arm.projection ||
+    arm.fields.some((field) => field.required || field.trigger === true)
+  ) {
+    return undefined;
+  }
+
+  const field = arm.fields.find((item) => item.name === name);
+
+  const type = resolveReference(field?.type ?? "unknown", (id) =>
+    context.lookup(id, "constraints")
+  );
+
+  if (isString(type)) {
+    return type === "string" || type === "unknown" ? "" : undefined;
+  }
+
+  if (type.kind === "checked") {
+    return stringPrefix(type);
+  }
+
+  if (type.kind === "literal" && isString(type.value)) {
+    return [type.value];
+  }
+
+  if (type.kind === "ref") {
+    const id = context.names.get(type.id);
+    const enumeration = id === undefined ? undefined : context.enums.get(id);
+
+    return enumeration?.members.flatMap(({ value }) =>
+      isString(value) ? [value] : []
+    );
+  }
+
+  return undefined;
+}
+
+function exclusiveName(bound: ClosedBound): string | undefined {
+  if (isString(bound) || !("exclusive" in bound) || isString(bound.exclusive)) {
+    return undefined;
+  }
+
+  return bound.exclusive.length === 1 ? bound.exclusive[0] : undefined;
+}
+
+// Both optional arms accept the empty object. With only one possible name,
+// a winner must supply it, and a string accepted by both cannot win.
+function inputStringOverlap(
+  expr: TypeExpr,
+  bound: ClosedBound,
+  context: Projection
+): StringOverlap | undefined {
+  const name = exclusiveName(bound);
+
+  if (name === undefined || Object.hasOwn(Object.prototype, name)) {
+    return undefined;
+  }
+
+  const parts = intersectionMembers([expr], (id) =>
+    context.lookup(id, "constraints")
+  ).toArray();
+
+  const parent = parts.find(
+    (part): part is ObjectExpr => !isString(part) && part.kind === "object"
+  );
+
+  const choice = parts.find(
+    (part): part is Extract<TypeExpr, { kind: "oneOf" }> =>
+      !isString(part) && part.kind === "oneOf"
+  );
+
+  if (
+    parts.length !== 2 ||
+    parent?.additional !== "never" ||
+    !choice?.domains ||
+    choice.members.length !== 2
+  ) {
+    return undefined;
+  }
+
+  const field = objectProjection(parent).fields.find(
+    (item) => item.name === name
+  );
+
+  if (!field || resolveReference(field.type, context.lookup) !== "string") {
+    return undefined;
+  }
+
+  const arms = choice.members.map((arm) => stringArm(arm, name, context));
+  const [left, right] = arms;
+
+  if (isString(left) && isString(right)) {
+    const [longer, shorter] =
+      left.length > right.length ? [left, right] : [right, left];
+
+    return longer && longer.startsWith(shorter)
+      ? { name, duplicate: longer }
+      : undefined;
+  }
+
+  const prefix = arms.find(isString);
+
+  if (!isString(prefix)) {
+    return undefined;
+  }
+
+  const values = arms.find((arm): arm is string[] => Array.isArray(arm));
+  const duplicate = values?.filter((value) => value.startsWith(prefix)) ?? [];
+
+  return duplicate.length ? { name, duplicate } : undefined;
 }
 
 function permitsBigint(value: PatternScalar) {
@@ -5372,6 +5517,7 @@ export function emitDeclarations(
 
     if (isEnumeration(type)) {
       enums.set(identifier, {
+        members: type.members,
         identifier,
         numeric: type.members.some((m) => isNumber(m.value) && !m.int64),
         bigint: type.members.some((m) => m.int64),
@@ -5486,6 +5632,8 @@ export function emitDeclarations(
     inline,
     simplify,
     inputType: projections.input.lookup,
+    inputStringOverlap: (expr: TypeExpr, bound: ClosedBound) =>
+      inputStringOverlap(expr, bound, projections.input),
     inputPattern: (expr: TypeExpr) => patternScalars(expr, projections.input),
     dictionaryKeys: unique("DictionaryKeys"),
   };

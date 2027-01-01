@@ -2,6 +2,7 @@ import * as ts from "typescript/ast";
 
 import type { GeneratedFile, OperationContract } from "../api/contracts.ts";
 import { proposeName, selectValidation } from "../api/plugins.ts";
+import type { StringOverlap } from "../compiler/emit.ts";
 import { emitImports, scalarLiteral } from "../compiler/emit.ts";
 import { bindSchemas, collectSchemas, emitSchemas } from "../compiler/index.ts";
 import { RuntimeRef } from "../compiler/validators.ts";
@@ -75,6 +76,7 @@ interface Method {
   jsonArray: boolean;
   integerItems: string | undefined;
   guard: RequestGuard | undefined;
+  overlap: StringOverlap | undefined;
   members: MemberField[];
   jsonFields: JsonField[];
   inferred: string[];
@@ -177,6 +179,19 @@ function inputModifier({ guard, integerItems }: Method) {
     : "";
 }
 
+function stringCheck({ name, duplicate }: StringOverlap) {
+  const key = JSON.stringify(name);
+
+  const excluded = isString(duplicate)
+    ? `\`\${${JSON.stringify(duplicate)}}\${string}\``
+    : duplicate.map((value) => JSON.stringify(value)).join(" | ");
+
+  return `{body: {${key}: Value} & {${key}: SingleMatch<Value, ${excluded}>}}`;
+}
+
+const typeList = (types: string[]) =>
+  types.length ? `<${types.join(", ")}>` : "";
+
 function methodSignature(method: Method) {
   const { ranged, input, inferred, guard } = method;
 
@@ -193,10 +208,9 @@ function methodSignature(method: Method) {
   });
 
   const types = ranged ? ["NoInfer<M>", ...supplied] : supplied;
-  const args = types.length ? `<${types.join(", ")}>` : "";
 
   const modifier = inputModifier(method);
-  const model = `Contracts.${input}${args}`;
+  const model = `Contracts.${input}${typeList(types)}`;
   let request = model;
 
   if (guard) {
@@ -262,9 +276,12 @@ function methodSignature(method: Method) {
     request = `Whole | ${request}`;
   }
 
-  const generics = parameters.length ? `<${parameters.join(", ")}>` : "";
+  if (method.overlap) {
+    parameters.push("const Value = unknown");
+    request += ` & ${stringCheck(method.overlap)}`;
+  }
 
-  return generics + methodArguments(method, request, model);
+  return typeList(parameters) + methodArguments(method, request, model);
 }
 
 function methodContracts(method: Method) {
@@ -312,6 +329,15 @@ async function groupFactory(group: Group) {
           | [input?: Input | undefined, call?: runtime.CallOptions | undefined];`,
       ]
     : [];
+
+  if (group.methods.some((method) => method.overlap)) {
+    // A string index alone resolves "constructor" and "toString" to methods.
+    args.push(`export type SingleMatch<Value, Duplicate extends string> = (
+      Record<string, unknown> &
+      Record<Duplicate, never> &
+      { [K in keyof Object]: K extends Duplicate ? never : unknown }
+    )[Value & string];`);
+  }
 
   return [
     'import type * as Contracts from "./contracts.ts";',

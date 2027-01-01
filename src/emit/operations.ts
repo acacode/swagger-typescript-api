@@ -2,7 +2,7 @@ import * as ts from "typescript/ast";
 
 import type { ClosedBound } from "../compiler/composition.ts";
 import { patternKey } from "../compiler/composition.ts";
-import type { InputDictionary } from "../compiler/emit.ts";
+import type { InputDictionary, StringOverlap } from "../compiler/emit.ts";
 import {
   inputDictionary,
   inputIntegerItems,
@@ -2032,6 +2032,7 @@ export function compileOperation(
       const arrayItems = new Map<string, IntegerItems>();
 
       let choiceGuard: RequestGuard | undefined;
+      let overlap: StringOverlap | undefined;
 
       const model = input(
         (use, media) => {
@@ -2069,7 +2070,9 @@ export function compileOperation(
           const direct =
             !ranged && choices.length === 1 && !schemas.nestedJson.has(media);
 
-          if (!closed.has(media.type)) {
+          const bound = closed.get(media.type);
+
+          if (bound === undefined) {
             return dictionaryInput(
               schemas,
               inferred,
@@ -2079,6 +2082,10 @@ export function compileOperation(
               direct ? op.body : undefined,
               patternFields.get(media.type)
             );
+          }
+
+          if (direct && op.body?.required === true) {
+            overlap = schemas.inputStringOverlap(use.expr, bound);
           }
 
           if (direct && isScalarChoice(use.expr, schemas.inputType)) {
@@ -2109,6 +2116,7 @@ export function compileOperation(
       return {
         method,
         ranged,
+        overlap,
         jsonArray: choices.some((choice) => schemas.jsonArrays.has(choice)),
         integerItems: arrayRules(choices, arrayItems, ranged),
         members: compiler.client
