@@ -37,7 +37,47 @@ function groupedChoices(groups: number) {
   return schemaDocument("3.1.2", { Row: { allOf } });
 }
 
+function recursiveModel(name: string, value: number, reverse = false) {
+  const shared = `${name}Node`;
+  const $ref = `#/components/schemas/${shared}`;
+
+  const branches = [
+    { $ref, properties: { x: { const: value } } },
+    { $ref, if: { required: ["n"] }, else: { required: ["x"] } },
+  ];
+
+  return {
+    [shared]: { properties: { n: { $ref: `#/components/schemas/${name}` } } },
+    [name]: { allOf: reverse ? branches.toReversed() : branches },
+  };
+}
+
 describe("Repeated inline unions", () => {
+  it("accepts equivalent recursive intersections in either order", async () => {
+    const source = schemaDocument("3.1.2", {
+      ...recursiveModel("Forward", 1),
+      ...recursiveModel("Reversed", 1, true),
+      ...recursiveModel("Other", 2),
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+        declare const a: api.Forward, b: api.Reversed;
+        const forward: api.Forward = b;
+        const reversed: api.Reversed = a;
+        const valid: api.Forward = { n: { x: 1 } };
+        const other: api.Other = { n: { x: 2 } };
+        const /*TS2322*/wrong/*end*/: api.Reversed = { n: { x: 2 } };
+        const /*TS2322*/missing/*end*/: api.Forward = {};
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it.each([2, 4, 10])(
     "keeps a repeated inline union usable across %i independent tag groups",
     async (groups) => {
