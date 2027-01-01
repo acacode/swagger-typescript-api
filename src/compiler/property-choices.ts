@@ -672,9 +672,24 @@ function closedChoice(
   }
 
   if (!exclusive) {
-    const covered = arms.some(
-      (arm) => arm.index === undefined && !arm.fields.some(needsTest)
-    );
+    // A present key needs a successful owner. If all its owners test
+    // just that key, an optional owner also covers its absence.
+    const independent = arms.every((arm) => arm.fields.length === 1);
+
+    const covered = arms.some((arm) => {
+      if (arm.index !== undefined) {
+        return false;
+      }
+
+      const [field] = arm.fields;
+
+      return (
+        !arm.fields.some(needsTest) ||
+        (independent &&
+          field?.required === false &&
+          declared.get(field.name)?.evaluated === false)
+      );
+    });
 
     return covered ? { type: coveredChoice(parent, arms) } : undefined;
   }

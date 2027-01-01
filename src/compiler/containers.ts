@@ -878,9 +878,62 @@ function taggedIntegerProjections({ node, rules }: TranslationContext) {
   );
 }
 
+interface RemainingFields {
+  known: Map<string, TypeExpr>;
+  split?: RemainingKeys;
+}
+
+function absentDictionary(name: string, additional: Scalar): ObjectTypeExpr {
+  return {
+    kind: "object",
+    fields: [{ name, type: "never", required: false }],
+    index: additional,
+    additional,
+  };
+}
+
+// Without the only exceptional name every entry uses the fallback.
+// Explicit absence lets a value with an optional name match either side.
+function remainingDictionary(
+  object: ObjectTypeExpr,
+  fields: Field[],
+  index: TypeExpr,
+  bounds?: RemainingFields
+): TypeExpr {
+  const mixed = { ...object, fields, index, additional: index };
+
+  if (!bounds?.split || object.fields.length) {
+    return mixed;
+  }
+
+  const { possible, additional } = bounds.split;
+  const [name] = possible;
+
+  if (
+    name === undefined ||
+    possible.length !== 1 ||
+    additional === undefined ||
+    Object.hasOwn(Object.prototype, name)
+  ) {
+    return mixed;
+  }
+
+  return union([
+    absentDictionary(name, additional),
+    {
+      ...mixed,
+      fields: [...fields, { name, type: index, required: true }],
+    },
+  ]);
+}
+
 // A presence test does not evaluate the property's value. Keep the existing
 // JSON alternatives and refine only the object that carries the fallback.
-function projectRemaining(type: TypeExpr, extra: TypeExpr): TypeExpr {
+function projectRemaining(
+  type: TypeExpr,
+  extra: TypeExpr,
+  bounds?: RemainingFields
+): TypeExpr {
   const value = typeProjection(type);
 
   if (isString(value)) {
@@ -888,13 +941,15 @@ function projectRemaining(type: TypeExpr, extra: TypeExpr): TypeExpr {
   }
 
   if (value.kind === "untyped") {
-    const object = projectRemaining(value.object, extra);
+    const object = projectRemaining(value.object, extra, bounds);
 
     return object === value.object ? type : { ...value, object };
   }
 
   if (value.kind === "intersection" || value.kind === "union") {
-    const members = value.members.map((part) => projectRemaining(part, extra));
+    const members = value.members.map((part) =>
+      projectRemaining(part, extra, bounds)
+    );
 
     return members.some((part, i) => part !== value.members[i])
       ? { ...value, members }
@@ -907,12 +962,20 @@ function projectRemaining(type: TypeExpr, extra: TypeExpr): TypeExpr {
 
   const fields = value.fields.map((field) =>
     field.evaluated === false && field.type === "unknown"
-      ? { ...field, type: extra }
+      ? { ...field, type: bounds?.known.get(field.name) ?? extra }
       : field
   );
 
   if (value.index === "unknown") {
-    return { ...value, fields, index: extra, additional: extra };
+    const names = new Set(fields.map(({ name }) => name));
+
+    for (const [name, allowed] of bounds?.known ?? []) {
+      if (!names.has(name)) {
+        fields.push({ name, required: false, type: allowed });
+      }
+    }
+
+    return remainingDictionary(value, fields, extra, bounds);
   }
 
   return fields.some((field, i) => field !== value.fields[i])
@@ -947,13 +1010,22 @@ function scalarFields(
   graph: Graph,
   roots: NodeRef[],
   closed: boolean
-): Field[] | undefined {
+): { fields: Field[]; required: Set<string> } | undefined {
   const fields: Field[] = [];
   const required = new Set<string>();
   const allowed = ["properties", "required", "$ref", "allOf"];
 
   if (!closed) {
-    allowed.push("items", "prefixItems", "type");
+    allowed.push(
+      "items",
+      "prefixItems",
+      "type",
+      "minimum",
+      "maximum",
+      "exclusiveMinimum",
+      "exclusiveMaximum",
+      "multipleOf"
+    );
   }
 
   for (const { schema, node } of schemaLayers(
@@ -1001,7 +1073,7 @@ function scalarFields(
   }
 
   if (!closed) {
-    return fields;
+    return { fields, required };
   }
 
   const names = new Set(fields.map(({ name }) => name));
@@ -1010,10 +1082,13 @@ function scalarFields(
     return undefined;
   }
 
-  return fields.map((field) => ({
-    ...field,
-    required: required.has(field.name),
-  }));
+  return {
+    fields: fields.map((field) => ({
+      ...field,
+      required: required.has(field.name),
+    })),
+    required,
+  };
 }
 
 function dictionaryArm({ value }: NodeRef) {
@@ -1022,6 +1097,18 @@ function dictionaryArm({ value }: NodeRef) {
     Object.keys(value).length === 1 &&
     value["additionalProperties"] !== undefined
   );
+}
+
+function remainingObject(schema: Raw, object: TypeExpr): TypeExpr {
+  return schema["type"] === "object"
+    ? object
+    : {
+        kind: "untyped",
+        text: "string",
+        number: "number",
+        array: "unknown",
+        object,
+      };
 }
 
 function closedAlternative(
@@ -1047,15 +1134,7 @@ function closedAlternative(
 
   const object = index === additional ? open : union([open, declared]);
 
-  return schema["type"] === "object"
-    ? object
-    : {
-        kind: "untyped",
-        text: "string",
-        number: "number",
-        array: "unknown",
-        object,
-      };
+  return remainingObject(schema, object);
 }
 
 function allowsFraction(value: TypeExpr) {
@@ -1114,6 +1193,144 @@ interface RemainingProjection {
   projection: TypeExpr;
 }
 
+// A presence-only name cannot borrow an exceptional value from another key.
+// The same holds for declarations already covered by the fallback.
+function remainingFields(
+  fields: Field[],
+  required: Set<string>,
+  additional: Scalar,
+  index: TypeExpr
+) {
+  const bounds = new Map<string, TypeExpr>();
+
+  if (index === additional) {
+    return bounds;
+  }
+
+  const declarations = Map.groupBy(fields, (field) => field.name);
+  const binding = typeKeys("binding");
+  const signature = binding(index);
+
+  for (const name of required.union(new Set(declarations.keys()))) {
+    const value = objectIndex(declarations.get(name) ?? [], additional);
+
+    if (
+      !Object.hasOwn(Object.prototype, name) &&
+      binding(value) !== signature
+    ) {
+      bounds.set(name, value);
+    }
+  }
+
+  return bounds;
+}
+
+// A bare required arm evaluates no fields. When the single declaration
+// fails, the required keys must all be present and the name uses the fallback.
+function presenceAlternative(
+  schema: Raw,
+  fields: Field[],
+  required: Set<string>,
+  additional: Scalar,
+  index: TypeExpr
+): TypeExpr | undefined {
+  const arms = list(schema["anyOf"]);
+  const [field] = fields;
+
+  if (arms.length !== 2 || !field || fields.length !== 1 || !required.size) {
+    return undefined;
+  }
+
+  const simple = (key: string) =>
+    arms.some(
+      (arm) =>
+        isRecord(arm) && Object.keys(arm).length === 1 && arm[key] !== undefined
+    );
+
+  if (!simple("properties") || !simple("required") || index === additional) {
+    return undefined;
+  }
+
+  if (
+    required.has(field.name) ||
+    [field.name, ...required].some((name) =>
+      Object.hasOwn(Object.prototype, name)
+    )
+  ) {
+    return undefined;
+  }
+
+  const { name: property } = field;
+
+  function row(type: TypeExpr, present: boolean): ObjectTypeExpr {
+    return {
+      kind: "object",
+      index,
+      additional: index,
+      fields: [
+        { name: property, required: true, type },
+        ...[...required].map((name) => ({
+          name,
+          required: present,
+          type: additional,
+        })),
+      ],
+    };
+  }
+
+  return remainingObject(
+    schema,
+    union([
+      absentDictionary(field.name, additional),
+      row(field.type, false),
+      row(additional, true),
+    ])
+  );
+}
+
+function remainingArms(
+  { schema, node, graph }: WireContext,
+  closed: boolean
+): NodeRef[] | undefined {
+  const keyword = ["anyOf", "allOf", "$ref"].find(
+    (key) => schema[key] !== undefined
+  );
+
+  if (keyword === undefined) {
+    return undefined;
+  }
+
+  const keys = new Set([
+    keyword,
+    "type",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+  ]);
+
+  if (
+    Object.keys(schema).some((key) => !keys.has(key)) ||
+    (schema["type"] !== undefined && schema["type"] !== "object")
+  ) {
+    return undefined;
+  }
+
+  const arms = schema[keyword];
+
+  if (closed && (keyword !== "anyOf" || list(arms).length !== 2)) {
+    return undefined;
+  }
+
+  if (keyword === "$ref") {
+    return isString(arms)
+      ? [constraintTarget(graph, graph.resolve(node, arms))]
+      : undefined;
+  }
+
+  return list(arms).map((_, i) =>
+    constraintTarget(graph, graph.child(node, keyword, i))
+  );
+}
+
 // A successful arm can evaluate a key instead of the fallback. Bound
 // dictionary values by both possibilities without adding more JSON kinds.
 function remainingChoice(
@@ -1121,36 +1338,18 @@ function remainingChoice(
   type: TypeExpr,
   extra: TypeExpr
 ): RemainingProjection | undefined {
-  const { native, graph, node, rules, schema } = context;
-  const arms = schema["anyOf"];
+  const { native, graph, rules, schema } = context;
 
-  if (!native || rules || !Array.isArray(arms)) {
+  if (!native || rules) {
     return undefined;
   }
 
   const closed = extra === "never";
+  const alternatives = remainingArms(context, closed);
 
-  const keys = new Set([
-    "anyOf",
-    "type",
-    "unevaluatedProperties",
-    "unevaluatedItems",
-  ]);
-
-  if (
-    (closed && arms.length !== 2) ||
-    Object.keys(schema).some((key) => !keys.has(key))
-  ) {
+  if (!alternatives) {
     return undefined;
   }
-
-  if (schema["type"] !== undefined && schema["type"] !== "object") {
-    return undefined;
-  }
-
-  const alternatives = arms.map((_, i) =>
-    constraintTarget(graph, graph.child(node, "anyOf", i))
-  );
 
   const dictionary = closed ? alternatives.find(dictionaryArm) : undefined;
 
@@ -1169,18 +1368,32 @@ function remainingChoice(
 
   const roots = alternatives.filter((arm) => arm !== dictionary);
 
-  const fields = scalarFields(graph, roots, closed);
+  const declarations = scalarFields(graph, roots, closed);
 
-  if (!fields || fields.length === 0) {
+  if (!declarations || declarations.fields.length === 0) {
     return undefined;
   }
 
+  const { fields, required } = declarations;
   const index = objectIndex(fields, additional);
 
   const bounds = remainingKeys(fields, additional, index, closed);
 
   if (!closed) {
-    return { keys: bounds, projection: projectRemaining(type, index) };
+    const known = remainingFields(fields, required, additional, index);
+
+    const split =
+      !required.size &&
+      (schema["anyOf"] === undefined ||
+        roots.some(
+          ({ value }) => isRecord(value) && !Object.keys(value).length
+        ));
+
+    const projection =
+      presenceAlternative(schema, fields, required, additional, index) ??
+      projectRemaining(type, index, { known, ...(split && { split: bounds }) });
+
+    return { keys: bounds, projection };
   }
 
   return {
