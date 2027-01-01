@@ -38,6 +38,28 @@ const source = doc({
   info: { title: "Pattern choices", version: "1" },
   components: {
     schemas: {
+      Label: { type: "object", ...labelled },
+      PresenceOnly: { ...keyed, allOf: [{ required: ["other"] }] },
+      Annotated: {
+        ...keyed,
+        anyOf: [labelled, { properties: { n: integer } }],
+      },
+      Referred: {
+        ...keyed,
+        allOf: [{ $ref: "#/components/schemas/Label" }],
+      },
+      Wrapped: {
+        type: "object",
+        allOf: [
+          { type: "object", patternProperties: keyed.patternProperties },
+          labelled,
+        ],
+        unevaluatedProperties: false,
+      },
+      Present: {
+        ...keyed,
+        allOf: [{ properties: { value: true }, required: ["value"] }],
+      },
       Evaluated: {
         ...keyed,
         allOf: [
@@ -114,6 +136,11 @@ const source = doc({
   },
   paths: Object.fromEntries(
     [
+      "PresenceOnly",
+      "Annotated",
+      "Referred",
+      "Wrapped",
+      "Present",
       "Evaluated",
       "Exclusive",
       "Inclusive",
@@ -149,6 +176,47 @@ const source = doc({
 });
 
 describe.each(fetchModes)("Pattern choices (%s)", (mode) => {
+  it("checks exact patterns through allOf wrappers and required fields", async () => {
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+        interface Row { t: string; x: number }
+        interface Extra extends Row { other: number }
+        declare const items: api.Client["items"], row: Row, extra: Extra;
+        declare const saved: {body: Extra}, valid: {body: Row};
+        items.saveAnnotated({body: {t: "ok", n: 1, x: 1}});
+        items.savePresenceOnly({/*TS2322*/body/*end*/: {other: 1}});
+        items.saveReferred({body: row});
+        items.saveReferred(valid);
+        items.saveReferred(/*TS2345*/saved/*end*/);
+        items.saveReferred({/*TS2322*/body/*end*/: {x: 1.5}});
+        items.saveWrapped({body: row});
+        items.saveWrapped(valid);
+        items.saveWrapped({/*TS2322*/body/*end*/: extra});
+        items.saveWrapped({/*TS2322*/body/*end*/: {t: "ok", other: 1}});
+        interface Value { value: string; x: number }
+        declare const value: Value, stored: {body: Value};
+        items.savePresent({body: value});
+        items.savePresent(stored);
+        items.savePresent({body: {value: 1.5, x: 1}});
+        items.savePresent({body: {/*TS2322*/value/*end*/: undefined}});
+        items.savePresent({/*TS2322*/body/*end*/: {value: 1, x: 1.5}});
+        items.savePresent({/*TS2322*/body/*end*/: {value: 1, other: 1}});
+        function generic<T extends { value: string; x?: 1 }>(body: T) {
+          return items.savePresent({body});
+        }
+        function genericRef<T extends { x: 1 }>(body: T) {
+          return items.saveReferred({body});
+        }
+        function forward<T extends api.Wrapped>(body: T) {
+          return items.saveWrapped({body});
+        }
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks unevaluated keys beside exact patterns and required alternatives", async () => {
     const issues = await consumerDiagnostics(
       await generateForMode(source, mode),
