@@ -2284,6 +2284,32 @@ type CheckedRequestFields<
     : Input[K];
 };
 
+type IntegerFallback = IntegerFields<
+  PatternRule & { nested: "json"; additional: ["integer"] }
+>;
+
+type NumericMember<N> =
+  | Exclude<TextScalar | object | OmittedJsonField | null, number>
+  | N;
+
+// Check each candidate separately so a generic number in a matched field
+// cannot exclude an integer literal in an unrelated fallback field.
+type WholeValues<V> = V extends unknown
+  ? [FractionalNumber<V>] extends [never]
+    ? V
+    : never
+  : never;
+
+type IntegerFallbackFields<Mode extends PatternRule, Keys, Values> = [
+  FractionalNumber<Values>,
+] extends [never]
+  ? unknown
+  : DictionaryFields<
+      Keys,
+      keyof Mode["declared"] | PatternName<Mode["patterns"][number]>,
+      NumericMember<WholeValues<Values>>
+    >;
+
 // A conflicting generic spread can collapse the entire body to never.
 // Check the request itself because never is assignable to every body type.
 /** @public */
@@ -2295,6 +2321,9 @@ export type CheckedRequest<
   Original = unknown,
   Mode = BaseMode<Rule>,
 > = ChoiceProjections<Mode, Keys> &
+  (Rule extends IntegerFallback
+    ? { body?: IntegerFallbackFields<Rule["mode"], Keys, Fields> }
+    : unknown) &
   ([Keys, Original] extends [never, { body: never }]
     ? Mode extends [RequiredJsonMethods<FieldAt<Input, "body">>]
       ? never
@@ -2315,14 +2344,19 @@ export type CheckedRequest<
         (Mode extends { integerPrefix: string }
           ? Input | NoInfer<Input>
           : Input) & {
-          // Infer the known fields of a generic body independently of the model.
-          body?: Mode extends { checkOnly: true }
-            ? { [K in keyof Fields]: Fields[K] }
-            : Mode extends FieldPatterns
-              ? {
-                  [K in keyof Fields]: { [P in keyof Fields[K]]: Fields[K][P] };
-                }
-              : Fields;
+          // A spread can retain the generic itself. Infer numeric values
+          // over all its keys to include later members of a union bound.
+          body?: Rule extends IntegerFallback
+            ? object | { [K in Keys]?: NumericMember<Fields> }
+            : Mode extends { checkOnly: true }
+              ? { [K in keyof Fields]: Fields[K] }
+              : Mode extends FieldPatterns
+                ? {
+                    [K in keyof Fields]: {
+                      [P in keyof Fields[K]]: Fields[K][P];
+                    };
+                  }
+                : Fields;
         }
     : Mode extends PatternRule & { checkOnly: true }
       ? CheckedRequestFields<
@@ -2352,7 +2386,9 @@ export type CheckedRequest<
                 : Fields
             : Mode extends FieldPatterns
               ? FieldAt<Original, "body">
-              : Fields,
+              : Rule extends IntegerFallback
+                ? Original["body" & keyof Original]
+                : Fields,
           Rule,
           Keys,
           Original,
