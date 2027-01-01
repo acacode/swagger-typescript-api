@@ -617,6 +617,8 @@ export function typeProducts(unique: (name: string) => string) {
 
   const factors = projectedChoices(resolve, (type) => nativeEnums.has(type));
 
+  const originalChoices = new WeakMap<ts.TypeNode, ts.TypeNode>();
+
   function compactFields(
     parts: ts.TypeNode[],
     count: (amount: number) => void
@@ -666,9 +668,13 @@ export function typeProducts(unique: (name: string) => string) {
 
       const object = create(factory.createTypeLiteralNode(members));
 
-      return record.guard
+      const compact = record.guard
         ? create(factory.createIntersectionTypeNode([record.guard, object]))
         : object;
+
+      originalChoices.set(compact, part);
+
+      return compact;
     });
   }
 
@@ -1434,6 +1440,72 @@ export function typeProducts(unique: (name: string) => string) {
       return factors.key(resolve(type));
     }
 
+    // A record with a union property need not satisfy the union of records.
+    // Retain the shared choices on the child when the full index still fits.
+    function restoreChoices(
+      indexes: FieldUse[],
+      domains: Set<number>[],
+      covered: Map<ts.TypeNode, ts.TypeReferenceNode>,
+      updates: Map<string | null, ts.TypeReferenceNode>
+    ) {
+      const restore = new Map<ts.TypeNode, ts.TypeNode[]>();
+      const keys = new Set(domains.flatMap((domain) => [...domain]));
+
+      let total = indexes.reduce(
+        (n, { value }) => n * width(resolve(value)),
+        1
+      );
+
+      for (const [target, reference] of covered) {
+        const parts: ts.TypeNode[] = [reference];
+        let size = width(target);
+
+        if (ts.isIntersectionTypeNode(target)) {
+          for (const part of target.types) {
+            const original = originalChoices.get(part);
+
+            if (original && keys.has(fieldKey(original))) {
+              parts.push(original);
+              size *= width(resolve(original));
+            }
+          }
+        }
+
+        total += size;
+
+        if (total > typeProductLimit) {
+          return false;
+        }
+
+        if (parts.length > 1) {
+          restore.set(target, parts);
+        }
+      }
+
+      if (!restore.size) {
+        return false;
+      }
+
+      for (const [target, parts] of restore) {
+        count?.(parts.length);
+        const type = create(factory.createIntersectionTypeNode(parts));
+        covered.set(
+          target,
+          factory.createTypeReferenceNode(nameProjection(type))
+        );
+      }
+
+      for (const [name, reference] of updates) {
+        const child = covered.get(resolve(reference));
+
+        if (child) {
+          updates.set(name, child);
+        }
+      }
+
+      return true;
+    }
+
     // A projected field must fit each index, even as a fresh object literal.
     // An index can contain the original field alongside other alternatives.
     function compactIndex(
@@ -1482,6 +1554,11 @@ export function typeProducts(unique: (name: string) => string) {
         return null;
       }
 
+      const projected = updates.get(indexSignature);
+
+      const preserve =
+        !projected && restoreChoices(indexes, domains, covered, updates);
+
       const shared = new Map<number, ts.TypeNode>();
 
       const compact = (part: ts.TypeNode) => {
@@ -1516,8 +1593,12 @@ export function typeProducts(unique: (name: string) => string) {
       count(indexes.length + covered.size);
 
       const index =
-        updates.get(indexSignature) ??
-        create(factory.createIntersectionTypeNode(indexes.map(compactValue)));
+        projected ??
+        create(
+          factory.createIntersectionTypeNode(
+            indexes.map(preserve ? fieldReference : compactValue)
+          )
+        );
 
       const values = factory.createUnionTypeNode([index, ...covered.values()]);
 
