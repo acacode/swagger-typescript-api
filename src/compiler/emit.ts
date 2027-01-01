@@ -4028,7 +4028,10 @@ function conditionalMethods(
   return [
     f.createUnionTypeNode([
       objectTypeNode([]),
-      f.createTypeReferenceNode("Partial", [methods]),
+      f.createIntersectionTypeNode([
+        objectTypeNode([]),
+        f.createTypeReferenceNode("Partial", [methods]),
+      ]),
     ]),
   ];
 }
