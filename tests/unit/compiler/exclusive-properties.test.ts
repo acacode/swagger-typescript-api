@@ -130,6 +130,140 @@ describe("Exclusive object requirements", () => {
   });
 
   it.each([...fetchModes, "standalone"] as const)(
+    "requires an optional property that distinguishes object alternatives (%s)",
+    async (mode) => {
+      const text = { type: "string" };
+      const id = { type: "object", properties: { id: text } };
+      const slug = { type: "object", properties: { slug: text } };
+      const parent = { ...keys, type: "object" };
+
+      const source = schemaDocument("3.1.2", {
+        Extra: { type: "object", properties: { other: text } },
+        Covered: {
+          ...parent,
+          oneOf: [reference, { $ref: "#/components/schemas/Extra" }],
+        },
+        BySlug: slug,
+        Distinct: { ...parent, oneOf: [id, slug] },
+        Several: {
+          ...parent,
+          oneOf: [
+            slug,
+            id,
+            { type: "object", properties: { slug: { type: "number" } } },
+          ],
+        },
+        Pattern: {
+          allOf: [
+            { oneOf: [id, { type: "object" }] },
+            {
+              type: "object",
+              patternProperties: { "^id$": { type: "number" } },
+              additionalProperties: false,
+            },
+          ],
+        },
+        Mixed: { ...parent, oneOf: [slug, byId] },
+        Directional: {
+          ...parent,
+          properties: {
+            ...keys.properties,
+            id: { type: "integer", readOnly: true },
+          },
+          oneOf: [id, slug],
+        },
+        Duplicate: {
+          type: "object",
+          properties: { id: {} },
+          additionalProperties: false,
+          oneOf: [id, id],
+        },
+        Untyped: {
+          ...parent,
+          properties: { id: {} },
+          oneOf: [
+            id,
+            { type: "object", properties: { id: { type: "number" } } },
+          ],
+        },
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        type Impossible = Assert<Equal<api.Covered | api.Duplicate | api.DirectionalInput, never>>;
+        const id: api.Distinct = { id: 1, slug: "s" };
+        const both: api.Several = { id: 1, slug: "s" };
+        const output: api.Directional = { id: 1 };
+        const pattern: api.Pattern = { id: 1 };
+        const slug: api.Mixed = { slug: "s" };
+        const stringId: api.Untyped = { id: "x" };
+        const numericId: api.Untyped = { id: 1 };
+        type Empty = Assert<{} extends api.Distinct | api.Pattern | api.Untyped ? false : true>;
+        type WrongKey = Assert<{slug: "s"} extends api.Distinct ? false : true>;
+        type MissingKey = Assert<{id: 1} extends api.Several ? false : true>;
+        type Overlap = Assert<{id: 1} extends api.Mixed ? false : true>;
+        type WrongValue = Assert<{id: false} extends api.Untyped ? false : true>;
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it("keeps predicates that can distinguish otherwise identical optional arms", async () => {
+    const text = { type: "string" };
+    const slug = { type: "object", properties: { slug: text } };
+    const parent = { ...keys, type: "object" };
+
+    const source = schemaDocument("3.1.2", {
+      Restricted: { ...slug, not: byId },
+      Alias: { $ref: "#/components/schemas/Restricted" },
+      Negated: {
+        ...parent,
+        oneOf: [slug, { $ref: "#/components/schemas/Alias" }],
+      },
+      Checked: {
+        ...parent,
+        oneOf: [
+          slug,
+          { ...slug, properties: { slug: { ...text, pattern: "^x" } } },
+        ],
+      },
+      Empty: {
+        type: "object",
+        additionalProperties: false,
+        oneOf: [slug, byId],
+      },
+      Single: {
+        ...parent,
+        oneOf: [
+          { type: "object", properties: { id: text } },
+          { required: ["outside"] },
+        ],
+      },
+      Nullable: {
+        ...parent,
+        type: ["object", "null"],
+        oneOf: [slug, { properties: { slug: text } }],
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const id: api.Negated = { id: 1 };
+      const slug: api.Checked = { slug: "other" };
+      const empty: api.Empty = {};
+      const single: api.Single = {};
+      const nullable: api.Nullable = null;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it.each([...fetchModes, "standalone"] as const)(
     "keeps negative constraints on referenced choices (%s)",
     async (mode) => {
       const exceptId = { ...bySlug, not: byId };

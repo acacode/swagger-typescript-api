@@ -610,6 +610,77 @@ describe("Single-field intersection choices", () => {
     }
   );
 
+  it.each(["inline", "aliased"])(
+    "compacts repeated %s choices across pattern and dictionary values",
+    async (kind) => {
+      const schemas: Raw = {};
+
+      const allOf = colours.slice(1, 18).map((value, i) => {
+        if (kind === "inline") {
+          return i < 8
+            ? dictionary(value)
+            : { ...dictionary(value), ...patternChild(value) };
+        }
+
+        const name = `Colour${i}`;
+        schemas[name] = value;
+        schemas[`Alias${i}`] = ref(name);
+
+        return { ...dictionary(ref(name)), ...patternChild(ref(`Alias${i}`)) };
+      });
+
+      const source = schemaDocument("3.1.2", { ...schemas, Row: { allOf } });
+
+      const diagnostics = await consumerDiagnostics(
+        await generateForMode(source, "standalone"),
+        `
+        type Child = NonNullable<api.Row["child"]>;
+        type Entry = api.Row[string];
+        type First = Assert<Equal<Child["x1"], "red" | "blue">>;
+        type Last = Assert<Equal<Entry["x17"], "red" | "blue">>;
+        declare const child: Child;
+        declare const other: Entry;
+        const valid: api.Row = {child:other, other:child};
+        const /*TS2322*/wrong/*end*/: Child["x17"] = "green";
+        const /*TS2322*/missing/*end*/: Entry = { x1: "red" };
+        `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
+  it("keeps repeated pattern and index enum choices nominal", async () => {
+    const allOf = [ref("Either"), ...colours.slice(1, 17)].map((value) => ({
+      ...dictionary(value),
+      ...patternChild(value),
+    }));
+
+    const source = schemaDocument("3.1.2", {
+      Left: { enum: ["left", "both"] },
+      Right: { enum: ["right", "both"] },
+      Either: {
+        anyOf: ["Left", "Right"].map((name) =>
+          requiredRow({ state: ref(name) })
+        ),
+      },
+      Row: { allOf },
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await pets({ source, client: false, enumStyle: "enum" }),
+      `
+      type Child = NonNullable<api.Row["child"]>;
+      const left: Child["state"] = api.Left.Left;
+      const right: api.Row[string]["state"] = api.Right.Right;
+      const /*TS2322*/raw/*end*/: Child["state"] = "left";
+      const /*TS2322*/both/*end*/: api.Row[string]["state"] = "both";
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("keeps dictionary constraints in their own alternatives", async () => {
     const field = requiredRow({ key: {} });
 
