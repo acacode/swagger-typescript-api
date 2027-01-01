@@ -24,6 +24,16 @@ const positive = {
 const active = { required, properties: { flag: { const: true } } };
 const closed = { unevaluatedProperties: false };
 
+const bounded = {
+  ...base,
+  additionalProperties: false,
+  properties: {
+    ...base.properties,
+    ...positive.properties,
+    reason: { type: "integer" },
+  },
+};
+
 const source = schemaDocument("3.1.2", {
   Extra: positive,
   Guarded: { ...base, ...closed, if: active, ...branch("then", ref("Extra")) },
@@ -38,6 +48,27 @@ const source = schemaDocument("3.1.2", {
     additionalProperties: false,
     if: active,
     ...branch("then", { required: ["known"] }),
+  },
+  Both: {
+    ...bounded,
+    if: active,
+    ...branch("then", { required: ["label"] }),
+    else: { required: ["reason"] },
+  },
+  Implicit: {
+    ...bounded,
+    if: { properties: { flag: { const: false } } },
+    ...branch("then", positive),
+  },
+  Wide: {
+    ...bounded,
+    properties: {
+      ...bounded.properties,
+      flag: { type: "integer", format: "int64", enum: [0, 1] },
+    },
+    required: ["known", "flag"],
+    if: { required, properties: { flag: { const: 1 } } },
+    ...branch("then", { required: ["label"] }),
   },
   Optional: {
     ...closed,
@@ -91,6 +122,18 @@ describe("Conditional tags", () => {
         const invalid: api.Limited = { known: 1, /*TS2353*/label/*end*/: "no" };
         const constrained: api.Closed = { known: 1, flag: true };
         const typo: api.Closed = { known: 1, flag: true, /*TS2561*/unknown/*end*/: 0 };
+        const both: api.Both = { known: 1, flag: true, label: "ok" };
+        const neither: api.Both = { known: 1, reason: 2 };
+        const /*TS2322*/noLabel/*end*/: api.Both = { known: 1, flag: true, reason: 2 };
+        const /*TS2322*/noReason/*end*/: api.Both = { known: 1, label: "no" };
+        const stray: api.Both = { known: 1, flag: true, label: "ok", /*TS2353*/typo/*end*/: 0 };
+        const implicitLabel: api.Implicit = { known: 1, label: "ok" };
+        const bypass: api.Implicit = { known: 1, flag: true };
+        const /*TS2322*/absentLabel/*end*/: api.Implicit = { known: 1 };
+        const /*TS2322*/falseTag/*end*/: api.Implicit = { known: 1, flag: false };
+        const wide: api.Wide = { known: 1, flag: 1n, label: "ok" };
+        const other: api.Wide = { known: 1, flag: 0n };
+        const /*TS2322*/missingWide/*end*/: api.Wide = { known: 1, flag: 1n };
         const positive: api.Optional = { flag: false, label: "yes" };
         const implicit: api.Optional = { label: "yes" };
         const negative: api.Optional = { flag: true, other: 1 };
