@@ -1717,11 +1717,16 @@ function unmatchedMethods(
 ) {
   const methods = new Map<string, TypeExpr>();
 
-  if (!annotations || !scalarFallback(extra)) {
+  if (!annotations) {
     return methods;
   }
 
   const { names, patterns } = annotations;
+
+  if (extra === "never" ? !patterns.size : !scalarFallback(extra)) {
+    return methods;
+  }
+
   const matches = [...patterns].map(unicodePattern);
 
   if (!matches.every((pattern) => pattern !== null)) {
@@ -1860,11 +1865,13 @@ function remainingProjection(
   child: NodeRef
 ) {
   const annotations =
-    context.wire === "json" && isRecord(child.value)
+    context.wire === "json" && child.value !== true
       ? propertyAnnotations(context.graph, context.node)
       : null;
 
-  const keys = annotations?.keys ?? null;
+  // A closed pattern choice has no scalar fallback, but unmatched method
+  // names can still be inherited from Object.prototype.
+  const keys = child.value === false ? null : (annotations?.keys ?? null);
   const uniform = keys?.possible.length === 0 && !keys.patterns.length;
 
   // A required field and the index can repeat the same child at every level.
