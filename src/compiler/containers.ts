@@ -946,9 +946,24 @@ function remainingDictionary(
 
   const dictionary = union([absentDictionary(name, additional), present]);
 
-  return fields.length
-    ? intersect([dictionary, { kind: "object", fields }])
-    : dictionary;
+  if (!fields.length) {
+    return dictionary;
+  }
+
+  // Inherited method types reference Object. Keep them separate so the
+  // checker can reuse the ordinary fields across recursive intersections.
+  const groups =
+    bounds.recursive === undefined
+      ? [fields]
+      : Map.groupBy(fields, (field) => objectMethods.has(field.name)).values();
+
+  return intersect([
+    dictionary,
+    ...Array.from(groups, (group): ObjectTypeExpr => ({
+      kind: "object",
+      fields: group,
+    })),
+  ]);
 }
 
 export function objectOnlyChoice(type: TypeExpr) {
@@ -1612,6 +1627,61 @@ function remainingChoice(
   };
 }
 
+// Object.prototype methods appear on a spread of the model as optional
+// fields. Check their scalar type in the model and fractions in the
+// dictionary. A second integerFields check rejects generic forwarding.
+function structuralFallback(
+  context: WireContext,
+  type: TypeExpr,
+  extra: TypeExpr,
+  keys: RemainingKeys | null,
+  methods: Map<string, TypeExpr>
+): RemainingProjection | undefined {
+  if (!context.native || context.schema["type"] !== "object") {
+    return undefined;
+  }
+
+  if (!keys || !keys.possible.length || keys.patterns.length || !methods.size) {
+    return undefined;
+  }
+
+  const parent = typeProjection(type);
+
+  if (
+    isString(parent) ||
+    parent.kind !== "intersection" ||
+    !parent.members.includes(sharedObject)
+  ) {
+    return undefined;
+  }
+
+  const declared = new Map(keys.possible.map((name) => [name, false]));
+  const fields: Field[] = [];
+
+  for (const [name, value] of methods) {
+    declared.set(name, value === "integer");
+    fields.push({
+      name,
+      required: false,
+      type: value === "integer" ? "number" : value,
+    });
+  }
+
+  // The structural arm accepts interfaces. The index checks fresh extras.
+  const inherited: ObjectTypeExpr = { kind: "object", fields };
+  const index: ObjectTypeExpr = { kind: "object", fields: [], index: extra };
+
+  const projection = intersect([
+    ...parent.members.map((part) => (part === sharedObject ? inherited : part)),
+    union([sharedObject, index]),
+  ]);
+
+  return {
+    keys: { ...keys, declared: Object.fromEntries(declared) },
+    projection,
+  };
+}
+
 function unmatchedMethods(
   annotations: ReturnType<typeof propertyAnnotations>,
   extra: TypeExpr
@@ -1780,7 +1850,10 @@ function remainingProjection(
   }
 
   const methods = unmatchedMethods(annotations, extra);
-  const choice = remainingChoice(context, type, extra, methods);
+
+  const choice =
+    remainingChoice(context, type, extra, methods) ??
+    structuralFallback(context, type, extra, keys, methods);
 
   if (choice) {
     return { extra, ...choice };
