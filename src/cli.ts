@@ -249,9 +249,26 @@ async function main([action, ...args]: string[]) {
     return;
   }
 
-  if (action !== "generate") {
+  if (action === "generate-templates") {
     throw new Error(
       "Use sta generate --help. Template generation has been replaced by TypeScript plugins."
+    );
+  }
+
+  if (action !== "generate") {
+    let received = action;
+
+    if (action?.startsWith("-") === true) {
+      received = action.startsWith("--")
+        ? action.split("=", 1)[0]
+        : action.slice(0, 2);
+    }
+
+    const name =
+      received === undefined ? "no command" : JSON.stringify(received);
+
+    throw new Error(
+      `Expected command "generate", received ${name}. Use sta generate -p <spec> -o <directory>.`
     );
   }
 
