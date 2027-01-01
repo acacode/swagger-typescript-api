@@ -42,6 +42,24 @@ const source = schemaDocument("3.1.2", {
   },
 });
 
+source.value.paths = {
+  "/save": {
+    post: {
+      operationId: "save",
+      tags: ["items"],
+      requestBody: {
+        required: true,
+        content: {
+          "application/json": {
+            schema: { $ref: "#/components/schemas/Conditional" },
+          },
+        },
+      },
+      responses: { 204: { description: "Saved" } },
+    },
+  },
+};
+
 describe("Typed indexes on conditional objects", () => {
   it.each([...fetchModes, "standalone"] as const)(
     "checks own methods against the fallback in %s",
@@ -57,9 +75,30 @@ describe("Typed indexes on conditional objects", () => {
           const text: api.Text = { known: 1, label: "ok", valueOf: "custom" };
           const wrong: api.Conditional = { known: 1, label: "ok", /*TS2322*/constructor/*end*/: "bad" };
           const /*TS2322*/missing/*end*/: api.Conditional = { known: 1, flag: false, constructor: 17 };
+          declare const model: api.Conditional;
+          const copy: api.Conditional = { ...model };
           declare const inline: api.Inline;
           const spread: api.Inline = { ...inline, extra: 1 };
         `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it.each(fetchModes)(
+    "forwards a conditional object with referenced arms in %s",
+    async (mode) => {
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        declare const items: api.Client["items"], model: api.Conditional;
+        items.save({ body: model });
+        items.save({ body: { ...model } });
+        function forward<T extends api.Conditional>(body: T) { items.save({ body }); }
+        function relay<T extends api.SaveInput>(request: T) { items.save(request); }
+        items.save({ /*TS2322*/body/*end*/: { known: 1, flag: false } });
+      `
       );
 
       expect(issues).toStrictEqual([]);
