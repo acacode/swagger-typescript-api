@@ -103,6 +103,13 @@ const source = doc({
       BoundedGuard: literalSibling(
         conditional({ minimum: 1, ...conditional(exact, integer) }, exact)
       ),
+      ExactPredicate: literalSibling(
+        conditional({ ...integer, ...conditional(exact, integer) })
+      ),
+      SplitResult: literalSibling(
+        conditional(conditional({ maximum: 1 }), splitGuard)
+      ),
+      SharedResult: literalSibling(conditional(conditional({}), splitGuard)),
       GuardedInteger: literalSibling(
         conditional(
           { ...integer, ...conditional({ maximum: 1 }) },
@@ -191,6 +198,9 @@ const source = doc({
     "/range": save("range", "InheritedFormat"),
     "/convert": save("convert", "NestedGuard"),
     "/bounded": save("bounded", "BoundedGuard"),
+    "/predicate": save("predicate", "ExactPredicate"),
+    "/splitResult": save("splitResult", "SplitResult"),
+    "/sharedResult": save("sharedResult", "SharedResult"),
     "/guardedInteger": save("guardedInteger", "GuardedInteger"),
     "/disjoint": save("disjoint", "DisjointInteger"),
     "/format": save("format", "NestedFormat"),
@@ -242,6 +252,9 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         type Converted = Assert<Equal<api.NestedGuard["xb"], bigint | undefined>>;
         const belowMinimum: api.BoundedGuard = {xb: 0};
         const aboveMinimum: api.BoundedGuard = {xb: 2n};
+        type Predicate = Assert<Equal<api.ExactPredicate["xb"], bigint | undefined>>;
+        type SplitResult = Assert<Equal<api.SplitResult["xb"], number | undefined>>;
+        const sharedResult: api.SharedResult = {xb: 1n};
         const selectedInteger: api.GuardedInteger = {xb: 1n};
         const rejectedInteger: api.DisjointInteger = {/*TS2322*/xb/*end*/: 1n};
         type Exclusive = Assert<Equal<api.ExclusiveKey["xb"], number | undefined>>;
@@ -268,6 +281,11 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         items.convert({body: {xb: 2n}});
         items.bounded({body: {xb: 0}});
         items.bounded({body: {xb: 2n}});
+        items.predicate({body: {xb: 2}});
+        items.predicate({body: {xb: 2n}});
+        items.predicate({body: {/*TS2322*/xb/*end*/: "2"}});
+        items.splitResult({body: {xb: 1}});
+        items.splitResult({body: {/*TS2322*/xb/*end*/: 1n}});
         items.guardedInteger({body: {xb: 1n}});
         items.disjoint({body: {/*TS2322*/xb/*end*/: 1n}});
         items.format({body: {xb: 1}});
@@ -320,12 +338,17 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
           await assert.rejects(items.format({body: {xb: 1n}}));
         }
         assert.equal((await items.bounded({body})).body.data.xb, 2n);
+        assert.equal((await items.predicate({body})).body.data.xb, 2n);
+        assert.equal((await items.predicate({body: {xb: 2n}})).body.data.xb, 2n);
         wire = '{"xb":0}';
         assert.equal((await items.bounded({body})).body.data.xb, 0);
         wire = '{"xb":1}';
+        assert.equal((await items.splitResult({body})).body.data.xb, 1);
+        assert.equal((await items.sharedResult({body})).body.data.xb, ${mode === "zod" ? "1" : "1n"});
         assert.equal((await items.guardedInteger({body: {xb: 1n}})).body.data.xb, ${mode === "zod" ? "1n" : "1"});
         if (${mode === "zod"}) {
           await assert.rejects(items.disjoint({body: {xb: 1n}}));
+          await assert.rejects(items.splitResult({body: {xb: 1n}}));
         }
         wire = '{"xb":9223372036854775808}';
         assert.equal((await items.range({body})).body.data.xb, 2 ** 63);
