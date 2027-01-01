@@ -115,7 +115,10 @@ export function projectionGroups(
       } else if (ts.isArrayTypeNode(type) || ts.isTupleTypeNode(type)) {
         const item = items.get(type) ?? itemUnion(type);
         items.set(type, item);
-        arrays.push({ owner, value: item });
+
+        if (item.kind !== ts.SyntaxKind.UnknownKeyword) {
+          arrays.push({ owner, value: item });
+        }
       }
     }
 

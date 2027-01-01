@@ -1278,9 +1278,47 @@ export function typeProducts(unique: (name: string) => string) {
       return name;
     }
 
+    // Inline A & B shares a checker identity. Distinct aliases of that
+    // product can still distribute, so reuse an alias only at an inline site.
+    function shareIntersections(uses: FieldUse[], remaining: Set<ts.TypeNode>) {
+      const named = new Map<number, ts.TypeReferenceNode>();
+      const products = new Set<ts.IntersectionTypeNode>();
+
+      for (const { value } of uses) {
+        if (ts.isIntersectionTypeNode(value) && remaining.has(value)) {
+          products.add(value);
+        } else if (ts.isTypeReferenceNode(value)) {
+          const target = resolve(value);
+
+          if (ts.isIntersectionTypeNode(target) && remaining.has(target)) {
+            named.set(factors.key(target), value);
+          }
+        }
+      }
+
+      const seen = new Set<number>();
+
+      for (const product of products) {
+        const key = factors.key(product);
+        const ref = named.get(key);
+
+        if (ref && resolve(ref) !== product) {
+          factors.merge(resolve(ref), product);
+          reduced.set(product, [ref]);
+          remaining.delete(product);
+        } else if (product.types.every(referenceTarget)) {
+          if (seen.has(key)) {
+            remaining.delete(product);
+          }
+
+          seen.add(key);
+        }
+      }
+    }
+
     // Each inline record creates a fresh type in the checker. Give matching
     // unions one emitted identity before counting them as a single choice.
-    function shareInline(targets: ts.TypeNode[]) {
+    function shareInline(targets: ts.TypeNode[], uses: FieldUse[]) {
       inline ??= new Set(walk(root));
 
       const candidates = targets
@@ -1294,6 +1332,7 @@ export function typeProducts(unique: (name: string) => string) {
         );
 
       const remaining = new Set(targets);
+      shareIntersections(uses, remaining);
 
       for (const [first, ...rest] of Map.groupBy(
         candidates,
@@ -1350,7 +1389,7 @@ export function typeProducts(unique: (name: string) => string) {
       seen.add(key);
 
       if (tooWide(targets)) {
-        targets = shareInline(targets);
+        targets = shareInline(targets, uses);
 
         if (targets.length < 2) {
           return false;
