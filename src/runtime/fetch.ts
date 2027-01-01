@@ -337,9 +337,10 @@ function checkMethod(url: URL, method: string) {
 }
 
 function fetchRequest(
-  { url, headers }: ReturnType<typeof buildRequest>,
+  { url, headers, cookies }: ReturnType<typeof buildRequest>,
   method: string,
   payload: ReturnType<typeof requestBody>,
+  authenticated: boolean,
   signal?: AbortSignal
 ) {
   const contentType = "Content-Type";
@@ -353,6 +354,7 @@ function fetchRequest(
   const message = new Request(url, {
     method,
     headers,
+    redirect: authenticated || cookies.length > 0 ? "error" : "follow",
     body: payload?.body ?? null,
     signal: signal ?? null,
   });
@@ -403,7 +405,10 @@ export const request = async <Result extends WireResult>(
 
   signal?.throwIfAborted();
 
-  await awaitHook(applyCookies(config, target, credentials), signal);
+  await awaitHook(
+    applyCookies(config, target, credentials ?? new Map<string, string>()),
+    signal
+  );
   signal?.throwIfAborted();
 
   if (search !== undefined && wholeSearch(url) !== search) {
@@ -412,7 +417,14 @@ export const request = async <Result extends WireResult>(
     );
   }
 
-  const message = fetchRequest(target, method, payload, signal);
+  const message = fetchRequest(
+    target,
+    method,
+    payload,
+    credentials !== null,
+    signal
+  );
+
   const pending = (config.fetch ?? globalThis.fetch)(message);
   let response: Response;
 

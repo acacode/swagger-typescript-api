@@ -2,6 +2,7 @@ import { httpToken } from "./media.ts";
 import { parameterEncoding, styleEncoding } from "./representations.ts";
 import type {
   ClientOptions,
+  Credentials,
   OAuthFlow,
   OperationDescriptor,
   ParameterDescriptor,
@@ -609,23 +610,26 @@ export async function awaitHook<T>(
   }
 }
 
+const endpointError =
+  "Authentication endpoints require HTTPS without credentials";
+
 function resolvedSchemes(
   base: string,
   schemes: Readonly<Record<string, SecurityScheme>>
 ) {
-  const endpoint = (value: string) => {
-    const url = new URL(value, base);
+  const unavailable = new Set<string>();
 
-    if (url.protocol !== "https:" || url.username || url.password) {
-      throw new TypeError(
-        "Authentication endpoints require HTTPS without credentials"
-      );
-    }
+  function resolve(schemeName: string, scheme: SecurityScheme): SecurityScheme {
+    const endpoint = (value: string) => {
+      const url = new URL(value, base);
 
-    return url.href;
-  };
+      if (url.protocol !== "https:" || url.username || url.password) {
+        unavailable.add(schemeName);
+      }
 
-  function resolve(scheme: SecurityScheme): SecurityScheme {
+      return url.href;
+    };
+
     if (scheme.type === "openIdConnect") {
       return { ...scheme, openIdConnectUrl: endpoint(scheme.openIdConnectUrl) };
     }
@@ -657,31 +661,93 @@ function resolvedSchemes(
     };
   }
 
-  return Object.fromEntries(
-    Object.entries(schemes).map(([name, scheme]) => [name, resolve(scheme)])
+  const entries = Object.entries(schemes).map(
+    ([name, scheme]): [string, SecurityScheme] => [name, resolve(name, scheme)]
   );
+
+  return { entries, unavailable };
 }
 
 export function securityContext(
   base: string,
   url: URL,
   { method, operationId, security, securitySchemes }: OperationDescriptor
-): SecurityContext {
-  return {
-    method,
-    url,
-    operationId,
-    security,
-    ...(securitySchemes && {
-      securitySchemes: resolvedSchemes(base, securitySchemes),
-    }),
-  };
+) {
+  const context: SecurityContext = { method, url, operationId, security };
+
+  if (!securitySchemes) {
+    return { context, unavailable: [] };
+  }
+
+  const { entries, unavailable } = resolvedSchemes(base, securitySchemes);
+
+  if (!unavailable.size) {
+    context.securitySchemes = Object.fromEntries(entries);
+
+    return { context, unavailable: [] };
+  }
+
+  context.security = security.filter((group) =>
+    Object.keys(group).every((name) => !unavailable.has(name))
+  );
+
+  if (!context.security.length) {
+    throw new TypeError(endpointError);
+  }
+
+  const names = new Set(
+    context.security.flatMap((group) => Object.keys(group))
+  );
+
+  context.securitySchemes = Object.fromEntries(
+    entries.filter(([name]) => names.has(name))
+  );
+
+  return { context, unavailable: [...unavailable] };
 }
+
+function applyCredentials(
+  { headers, querystring, url }: ReturnType<typeof buildRequest>,
+  schemes: (Credentials[string] | undefined)[]
+) {
+  const authCookies = new Map<string, string>();
+  const queryCredentials: string[] = [];
+
+  for (const scheme of schemes) {
+    for (const [name, value] of Object.entries(scheme?.headers ?? {})) {
+      headers.set(name, value);
+    }
+
+    for (const [name, value] of Object.entries(scheme?.query ?? {})) {
+      queryCredentials.push(`${encodeValue(name)}=${encodeValue(value)}`);
+    }
+
+    for (const [name, value] of Object.entries(scheme?.cookies ?? {})) {
+      authCookies.set(name, value);
+    }
+  }
+
+  if (querystring && queryCredentials.length) {
+    throw new TypeError(
+      "Cannot combine a querystring parameter with query credentials"
+    );
+  }
+
+  appendQuery(url, queryCredentials);
+
+  return authCookies;
+}
+
+const hasCredentials = (scheme: Credentials[string] | undefined) =>
+  isRecord(scheme) &&
+  [scheme.headers, scheme.query, scheme.cookies].some((values) =>
+    Object.values(values ?? {}).some(Boolean)
+  );
 
 export const authorizeRequest = async (
   config: ClientOptions,
-  context: SecurityContext,
-  { headers, querystring }: ReturnType<typeof buildRequest>,
+  { context, unavailable }: ReturnType<typeof securityContext>,
+  target: ReturnType<typeof buildRequest>,
   signal?: AbortSignal
 ) => {
   const alternatives = context.security.map((requirement) =>
@@ -691,10 +757,8 @@ export const authorizeRequest = async (
     }))
   );
 
-  const authCookies = new Map<string, string>();
-
-  if (!alternatives.some((group) => group.length)) {
-    return authCookies;
+  if (!unavailable.length && !alternatives.some((group) => group.length)) {
+    return null;
   }
 
   const credentials =
@@ -706,57 +770,29 @@ export const authorizeRequest = async (
     const complete = group.every(({ mutualTLS }, index) => {
       const scheme = schemes[index];
 
-      if (!isRecord(scheme)) {
-        return false;
-      }
-
       // An explicit entry acknowledges the certificate configured on the
       // transport. Mutual TLS itself adds no HTTP fields.
       if (mutualTLS) {
-        return context.url.protocol === "https:";
+        return isRecord(scheme) && context.url.protocol === "https:";
       }
 
-      return [scheme.headers, scheme.query, scheme.cookies].some((values) =>
-        Object.values(values ?? {}).some(Boolean)
-      );
+      return hasCredentials(scheme);
     });
 
-    if (!complete) {
-      continue;
+    if (complete) {
+      return applyCredentials(target, schemes);
     }
+  }
 
-    const query: string[] = [];
-
-    for (const scheme of schemes) {
-      for (const [name, value] of Object.entries(scheme?.headers ?? {})) {
-        headers.set(name, value);
-      }
-
-      for (const [name, value] of Object.entries(scheme?.query ?? {})) {
-        query.push(`${encodeValue(name)}=${encodeValue(value)}`);
-      }
-
-      for (const [name, value] of Object.entries(scheme?.cookies ?? {})) {
-        authCookies.set(name, value);
-      }
-    }
-
-    if (querystring && query.length) {
-      throw new TypeError(
-        "Cannot combine a querystring parameter with query credentials"
-      );
-    }
-
-    appendQuery(context.url, query);
-
-    return authCookies;
+  if (unavailable.some((name) => hasCredentials(ownValue(credentials, name)))) {
+    throw new TypeError(endpointError);
   }
 
   if (alternatives.every((group) => group.length)) {
     throw new TypeError(`Missing credentials for ${context.operationId}`);
   }
 
-  return authCookies;
+  return null;
 };
 
 export function applyCookies(

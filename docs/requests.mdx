@@ -355,9 +355,13 @@ With OpenAPI 3.1, `securitySchemes` identifies named `mutualTLS` schemes in the 
 
 With OpenAPI 3.2, `securitySchemes` describes the schemes in those alternatives. Look up each scheme using the exact name or URI from `security`. A document-level scheme name takes precedence over a URI with the same spelling. A scheme can be marked `deprecated`.
 
-For OAuth 2.0, inspect `oauth2MetadataUrl` and `flows.deviceAuthorization` for the metadata, device authorisation and token endpoints and the available scopes. Relative endpoints resolve against the selected API server and must use HTTPS. The application obtains the token. The client never fetches OAuth metadata automatically.
+For OAuth 2.0, inspect `oauth2MetadataUrl` and `flows.deviceAuthorization` for the metadata, device authorisation and token endpoints and the available scopes. The application obtains the token. The client never fetches OAuth metadata automatically.
 
-The client uses the first alternative with credentials for every scheme in it. An empty requirement (`{}`) permits anonymous access if no alternative is complete. Otherwise, missing credentials reject the call. An operation with `security: []` skips `authorize`.
+The client resolves relative OAuth 2.0 and OpenID Connect endpoints against the selected API server. Each endpoint must use HTTPS and contain no username or password. The client omits alternatives that fail this check and passes only the remaining requirements and schemes to `authorize`. If no alternative remains, the call fails before `authorize`.
+
+The client uses the first alternative with credentials for every scheme in it. If none is complete, an empty requirement (`{}`) permits anonymous access. Return `{}` to use it. If you supply credentials for a scheme that failed the endpoint check, the client rejects the call before sending an anonymous request. Without an empty requirement, missing credentials reject the call. An operation with `security: []` skips `authorize`.
+
+The client sets `redirect: "error"` when it selects credentials, including a client certificate, or sends cookie parameters. Fetch rejects redirects for these requests. Other requests keep the Fetch default, `"follow"`.
 
 If parameters or credentials set cookies, provide `applyCookies(url, cookies, headers)` to apply them in your environment. A name with one value maps to a string. Repeated names map to an ordered array of strings. For example, an exploded `colour` array gives the handler `{ colour: ["blue", "black"] }`. A credential replaces any parameter values with the same name. Without a handler, the call rejects before Fetch.
 
@@ -365,7 +369,7 @@ Both hooks can return promises. The client waits for each hook before sending th
 
 In OpenAPI 3.2, a cookie declaration gives `applyCookies` a fourth argument with the complete header value in wire order, such as `colour=blue; colour=black`. In environments that allow a `Cookie` header, set it with `headers.set("Cookie", value)` when the argument is present. Browser cookie policy still applies.
 
-Use [`style: cookie`](https://spec.openapis.org/oas/v3.2.1.html#appendix-d-serializing-headers-and-cookies) for values already escaped for cookies. The client preserves existing escapes and one pair of surrounding double quotes. The [cookie grammar](https://www.rfc-editor.org/rfc/rfc6265.html#section-4.1.1) excludes spaces, commas and semicolons even inside quotes. The default `form` style percent-encodes values. OpenAPI 3.2 permits `allowReserved` for paths and form-style cookies as well as queries. Omit `explode` for cookies. Both styles reject `explode: false`.
+Use [`style: cookie`](https://spec.openapis.org/oas/v3.2.1.html#appendix-d-serializing-headers-and-cookies) for values already escaped for cookies. The client preserves existing escapes and one pair of surrounding double quotes. The [cookie grammar](https://www.rfc-editor.org/rfc/rfc6265.html#section-4.1.1) excludes spaces, commas and semicolons even inside quotes. The default `form` style percent-encodes values. For OpenAPI 3.2 cookies with `application/json` or `+json` content, the client percent-encodes the serialised JSON once. OpenAPI 3.2 permits `allowReserved` for paths and form-style cookies as well as queries. Omit `explode` for cookies. Both styles reject `explode: false`.
 
 For earlier dialects the handler receives the original values and controls quoting and encoding.
 
