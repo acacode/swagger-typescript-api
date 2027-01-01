@@ -78,6 +78,11 @@ function decodeFormText(text: string, kind?: Part["kind"]) {
   return isJsonFormValue(kind) ? parseJson(text) : text;
 }
 
+// FormData may send a typed text Blob with filename="".
+function isFormText(name: string | undefined, filename: string | undefined) {
+  return name !== undefined && (filename === undefined || filename === "");
+}
+
 function decodePart(
   { arrayBuffer }: ParsedPart,
   filename: string | undefined,
@@ -123,7 +128,82 @@ function decodePart(
   return decodeFormText(text, kind);
 }
 
-function multipartParts(
+// The parser consumes the delimiter line before looking for CRLF CRLF.
+// Make the default type explicit for an empty header block (RFC 2046 §5.1).
+function multipartInput(reader: ByteReader, boundary: string) {
+  const delimiter = `\r\n--${boundary}`;
+  const opening = `${delimiter}\r\n\r`;
+  const header = new TextEncoder().encode(`Content-Type: ${plainText}\r\n\r`);
+
+  // The first delimiter needs no leading CRLF.
+  let pattern = opening;
+  let matched = 2;
+  let rest: Uint8Array | undefined;
+
+  function scan(bytes: Uint8Array) {
+    let index = 0;
+
+    while (index !== -1 && index < bytes.length) {
+      const byte = bytes[index];
+
+      // The CRLF ending a header block cannot also start a delimiter.
+      if (matched === opening.length - 1 && byte !== carriageReturn) {
+        pattern = "\r\n\r\n";
+        matched = 0;
+      }
+
+      const padding =
+        matched === delimiter.length && (byte === 32 || byte === 9);
+
+      if (byte === pattern.codePointAt(matched)) {
+        matched += 1;
+
+        if (matched === opening.length) {
+          return index;
+        }
+
+        if (matched === pattern.length) {
+          pattern = opening;
+          matched = 0;
+        }
+      } else if (!padding) {
+        matched = byte === carriageReturn ? 1 : 0;
+      }
+
+      index = matched ? index + 1 : bytes.indexOf(carriageReturn, index + 1);
+    }
+
+    return bytes.length;
+  }
+
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        const { value: bytes } = rest ? { value: rest } : await reader.read();
+
+        if (!bytes) {
+          controller.close();
+
+          return;
+        }
+
+        if (matched === opening.length && bytes.length) {
+          controller.enqueue(
+            bytes[0] === lineFeed ? header : Uint8Array.of(carriageReturn)
+          );
+          matched = 0;
+        }
+
+        const end = scan(bytes);
+        rest = end + 1 < bytes.length ? bytes.subarray(end + 1) : undefined;
+        controller.enqueue(bytes.subarray(0, end));
+      },
+    },
+    { highWaterMark: 0 }
+  );
+}
+
+async function* multipartParts(
   response: Response,
   parse: MultipartParser,
   ordered: boolean,
@@ -142,17 +222,23 @@ function multipartParts(
     throw new TypeError("Invalid multipart body or boundary");
   }
 
-  return parse(
-    response.body,
-    ordered
-      ? {
-          boundary,
-          maxParts: Infinity,
-          maxTotalSize: Infinity,
-          maxFileSize: sequenceByteLimit,
-        }
-      : { boundary }
-  );
+  const reader = response.body.getReader();
+
+  try {
+    yield* parse(
+      multipartInput(reader, boundary),
+      ordered
+        ? {
+            boundary,
+            maxParts: Infinity,
+            maxTotalSize: Infinity,
+            maxFileSize: sequenceByteLimit,
+          }
+        : { boundary }
+    );
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 function namedField(part: ParsedPart, descriptor: MultipartDescriptor) {
@@ -698,7 +784,7 @@ async function taggedParts(stream: AsyncIterable<ParsedPart>, tag: FormTag) {
       undefined,
       type,
       multipartParameters(type, partMedia),
-      field.filename === undefined
+      isFormText(field.name, field.filename)
     );
 
     descriptor = selectForm(tag, value, "multipart");
@@ -769,8 +855,7 @@ async function* decodedParts(
         true
       );
     } else {
-      const formField =
-        (name ?? field?.name) !== undefined && filename === undefined;
+      const formField = isFormText(name ?? field?.name, filename);
 
       value = decodePart(part, filename, field, type, parameters, formField);
     }
