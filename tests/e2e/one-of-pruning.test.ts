@@ -7,21 +7,30 @@ import { fetchModes, generateForMode } from "../support.ts";
 const required = { required: ["x"] };
 const conditional = { if: { required: ["n"] }, else: required };
 
-function recursive(name: string, reverse: boolean, tuple = false) {
+function recursive(
+  name: string,
+  reverse: boolean,
+  closure?: "items" | "properties"
+) {
   const shared = { $ref: "#/$defs/Shared" };
   const arms = [{ $ref: "#/$defs/Left" }, { $ref: "#/$defs/Right" }];
   const root = { $ref: "#/$defs/Root" };
+
+  const n =
+    closure === "properties" ? { anyOf: [{ type: "null" }, root] } : root;
 
   return {
     $id: `https://schemas.example.invalid/${name}`,
     $defs: {
       Root: {
         oneOf: reverse ? arms.toReversed() : arms,
-        ...(tuple && { unevaluatedItems: false }),
+        ...(closure === "items" && { unevaluatedItems: false }),
+        ...(closure === "properties" && { unevaluatedProperties: false }),
       },
       Left: { ...shared, ...required },
       Right: { allOf: [shared, conditional] },
-      Shared: tuple ? { prefixItems: [root] } : { properties: { n: root } },
+      Shared:
+        closure === "items" ? { prefixItems: [root] } : { properties: { n } },
     },
     ...root,
   };
@@ -30,14 +39,16 @@ function recursive(name: string, reverse: boolean, tuple = false) {
 const schemas = {
   Forward: recursive("forward", false),
   Reversed: recursive("reversed", true),
-  Tuple: recursive("tuple", false, true),
-  Other: recursive("other", true, true),
+  Tuple: recursive("tuple", false, "items"),
+  Other: recursive("other", true, "items"),
+  Closed: recursive("closed", false, "properties"),
+  Swapped: recursive("swapped", true, "properties"),
   Either: { oneOf: [required, conditional] },
   Empty: { oneOf: [conditional, { allOf: [conditional] }] },
 };
 
 describe("Contradictory oneOf key requirements", () => {
-  it.each(fetchModes)(
+  it.each([...fetchModes, "standalone"] as const)(
     "keeps recursive assignments independent of branch order in %s",
     async (mode) => {
       const source = schemaDocument("3.1.2", schemas);
@@ -48,6 +59,19 @@ describe("Contradictory oneOf key requirements", () => {
         declare const forward: api.Forward, reversed: api.Reversed;
         const together: api.Forward & api.Reversed = forward;
         const swapped: api.Reversed & api.Forward = reversed;
+        declare const closed: api.Closed, reverse: api.Swapped;
+        const direct: api.Swapped = closed;
+        const inverse: api.Closed = reverse;
+        const nested: api.Swapped["n"] = closed.n;
+        const child: api.Closed["n"] = reverse.n;
+        const first: api.Closed & api.Swapped = closed;
+        const second: api.Swapped & api.Closed = reverse;
+        interface Leaf { n: null }
+        declare const leaf: Leaf;
+        const tree: api.Closed & api.Swapped = { n: leaf };
+        const overlap = { n: leaf, x: 1 };
+        const /*TS2322*/ambiguous/*end*/: api.Closed = overlap;
+        const /*TS2322*/absent/*end*/: api.Swapped = {};
         declare const tuple: api.Tuple, other: api.Other;
         const one: api.Tuple & api.Other = tuple;
         const two: api.Other & api.Tuple = other;
