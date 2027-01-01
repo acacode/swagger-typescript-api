@@ -1767,13 +1767,26 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
         },
       }),
       `
-      const ids = [9007199254740993n, 1n];
+      const ids: [bigint, bigint] = [9007199254740993n, 1n];
+      const values: bigint[] = ids;
+      const /*TS2322*/empty/*end*/: api.Row["exclusive"] = [];
+      const /*TS2322*/unbounded/*end*/: api.SaveInput["body"]["exclusive"] = values;
       const long: api.SaveInput["body"] = { typed: ids, split: ids, exclusive: ids };
       const short: api.SaveInput["body"] = { typed: [1], split: [1], exclusive: [-1] };
       const /*TS2322*/wrong/*end*/: api.Row["typed"] = [1, 2];
       const /*TS2322*/mixed/*end*/: api.Row["split"] = [1, 2n];
       const /*TS2322*/plain/*end*/: api.Row["exclusive"] = [1, 2];
     `
+    );
+
+    const [empty] = await Promise.allSettled([
+      save({ typed: [1], split: [1], exclusive: [] }),
+    ]);
+
+    expect(empty).toMatchObject(
+      mode === "zod"
+        ? { status: "rejected", reason: { message: "Invalid request body" } }
+        : { status: "fulfilled" }
     );
 
     for (const ids of [
@@ -2817,7 +2830,10 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
         },
       }),
       `
-      const ids = [9007199254740993n, 4n];
+      const ids: [bigint, bigint] = [9007199254740993n, 4n];
+      const values: bigint[] = ids;
+      const /*TS2322*/empty/*end*/: api.Row["named"] = [];
+      const /*TS2322*/unbounded/*end*/: api.SaveInput["body"]["named"] = values;
       const body: api.SaveInput["body"] = { direct: ids, named: ids, fractions: [3.5, ...ids], ordinary: [3.5, 4] };
       type Direct = Assert<Equal<api.Row["direct"][number], bigint>>;
       type Named = Assert<Equal<api.Row["named"][number], bigint | string>>;
@@ -2836,6 +2852,13 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       fractions: [3.5, ...ids],
       ordinary: [3.5, 4],
     };
+
+    const [empty] = await Promise.allSettled([save({ ...body, named: [] })]);
+    expect(empty).toMatchObject(
+      mode === "zod"
+        ? { status: "rejected", reason: { message: "Invalid request body" } }
+        : { status: "fulfilled" }
+    );
 
     await expect(save(body)).resolves.toStrictEqual({
       sent: '{"direct":[9007199254740993,4],"named":[9007199254740993,4],"fractions":[3.5,9007199254740993,4],"ordinary":[3.5,4]}',
