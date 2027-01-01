@@ -313,6 +313,7 @@ describe.each(fetchModes)("Pattern choices (%s)", (mode) => {
         items.saveCodes({/*TS2322*/body/*end*/: {a: 1, toString: 1}});
         items.saveCodes({/*TS2322*/body/*end*/: {a: 1, apple: 1.5}});
         items.saveCodes({body: {/*TS2322*/a/*end*/: 3}});
+        items.saveCodes({body: {a: 1, /*TS2322*/apple/*end*/: "bad"}});
         const extra = {body: {a: 1, other: 1}} as const;
         items.saveCodes(/*TS2345*/extra/*end*/);
         items.saveRefined({body: {a: 1, apple: 1.5}});
