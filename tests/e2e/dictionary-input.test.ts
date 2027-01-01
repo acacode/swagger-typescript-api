@@ -94,6 +94,118 @@ describe.each(fetchModes)("JSON dictionary inputs (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("drops pattern indexes that add no constraints to a closed sibling", async () => {
+    const closed = { type: "object", additionalProperties: false };
+    const names = { type: "object", patternProperties: { "^x": label } };
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        components: {
+          schemas: {
+            Key: { ...closed, properties: { id: integer } },
+            Row: { allOf: [ref("Key"), names] },
+            Identified: {
+              allOf: [
+                ref("Key"),
+                { type: "object", patternProperties: { "^id": integer } },
+              ],
+            },
+            Named: { allOf: [{ ...closed, properties: { x: true } }, names] },
+          },
+        },
+        paths: {
+          "/rows": save("submit", ref("Row")),
+          "/ids": save("identify", ref("Identified")),
+        },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      declare const items: api.Client["items"], row: api.Row;
+      interface Id { id: number }
+      declare const key: Id, saved: api.SubmitInput;
+      declare const identified: api.Identified;
+      const model: api.Row = key;
+      items.submit({body: row});
+      items.submit({body: key});
+      items.submit(saved);
+      items.identify({body: identified});
+      items.submit({body: {id: 1, /*TS2322*/xName/*end*/: "extra"}});
+      const extra: api.Row = {id: 1, /*TS2353*/xName/*end*/: "extra"};
+      const valid: api.Named = {x: "value"};
+      const /*TS2322*/wrong/*end*/: api.Named = {x: 1};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("keeps a closed key set across dictionary alternatives", async () => {
+    const closed = { type: "object", additionalProperties: false };
+    const scores = { ...closed, patternProperties: { "^x$": integer } };
+    const numbers = { type: "object", additionalProperties: integer };
+    const either = [numbers, { type: "object" }];
+
+    const result = await generateForMode(
+      doc({
+        openapi: "3.1.2",
+        components: {
+          schemas: {
+            Some: { allOf: [scores, { anyOf: either }] },
+            Single: { allOf: [scores, { oneOf: either }] },
+            Missing: {
+              allOf: [
+                scores,
+                {
+                  oneOf: [{ ...numbers, required: ["x"] }, { type: "object" }],
+                },
+              ],
+            },
+            Mixed: {
+              allOf: [
+                { ...closed, properties: { x: true } },
+                {
+                  oneOf: [
+                    numbers,
+                    { type: "object", properties: { x: label } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        paths: { "/scores": save("score", ref("Some")) },
+      }),
+      mode
+    );
+
+    const issues = await consumerDiagnostics(
+      result,
+      `
+      interface Score { x: number }
+      declare const items: api.Client["items"], value: Score;
+      const model: api.Some = value;
+      items.score({body: model});
+      items.score({body: {x: 1}});
+      items.score({body: {/*TS2322*/z/*end*/: true}});
+      const extra: api.Some = {/*TS2353*/z/*end*/: true};
+      const /*TS2322*/one/*end*/: api.Single = {z: true};
+      const /*TS2322*/overlap/*end*/: api.Single = {x: 1};
+      const empty: api.Missing = {};
+      const present: api.Missing = {/*TS2322*/x/*end*/: 1};
+      const valid: api.Mixed = {x: "text"};
+      const count: api.Mixed = {x: 1};
+      const wrong: api.Mixed = {/*TS2322*/x/*end*/: true};
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks dictionaries separately from array and string alternatives", async () => {
     const mixed = { type: ["object", "array", "string"], minLength: 1 };
     const items = { items: { type: "number" } };

@@ -35,6 +35,12 @@ const record = (properties: Raw) => ({
 const listOf = (items: Raw) => ({ type: "array", items });
 const tuple = (first: Raw) => ({ type: "array", prefixItems: [first] });
 const idField = (id: Raw) => ({ properties: { id } });
+
+const patternId = (id: Raw) => ({
+  type: "object",
+  patternProperties: { "^id$": id },
+});
+
 const rows = (items: Raw) => record({ rows: listOf(items) });
 
 function nestedDependencies(name: string, width: number, depth: number): Raw {
@@ -1539,6 +1545,111 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
           : { status: "fulfilled" }
       );
     }
+  });
+
+  it("shares int64 across projected pattern and dictionary keys", async () => {
+    const typed = { type: "object", additionalProperties: integer };
+    const wide = { type: "object", additionalProperties: exact };
+    const format = { format: "int64" };
+
+    const pattern = { ...patternId(integer), additionalProperties: false };
+    const prefix = { ...pattern, patternProperties: { "^x": integer } };
+
+    const { save } = await client(
+      record({
+        closed: { allOf: [ref("Key"), ref("Wide")] },
+        open: { allOf: [typed, patternId(exact)] },
+        choice: { allOf: [pattern, { oneOf: [wide, { type: "null" }] }] },
+        prefix: {
+          allOf: [
+            prefix,
+            { type: "object", patternProperties: { "^xId$": exact } },
+          ],
+        },
+        dynamic: { allOf: [prefix, wide] },
+        exception: {
+          allOf: [prefix, { ...wide, properties: { xCount: integer } }],
+        },
+        ordinary: {
+          allOf: [
+            pattern,
+            { additionalProperties: format },
+            { oneOf: [{ type: "object" }, { type: "null" }] },
+          ],
+        },
+        split: {
+          allOf: [
+            pattern,
+            {
+              oneOf: [
+                { type: "object", additionalProperties: format },
+                { type: "null" },
+              ],
+            },
+          ],
+        },
+        nested: {
+          allOf: [
+            {
+              ...prefix,
+              patternProperties: {
+                "^i": record({ count: integer, tag: integer }),
+              },
+            },
+            patternId(
+              record({ count: { ...format, enum: [1, 2] }, tag: exact })
+            ),
+          ],
+        },
+        required: {
+          allOf: [typed, { ...patternId(format), required: ["id"] }],
+        },
+        limited: { allOf: [wide, patternId({ enum: [1, 2] })] },
+      }),
+      `
+      type Request = api.SaveInput["body"];
+      type Reply = Extract<api.SaveResult["body"], { kind: "decoded" }>["data"];
+      type Closed = Assert<Equal<Request["closed"]["id"], bigint | undefined>>;
+      type Open = Assert<Equal<Reply["open"]["id"], bigint | undefined>>;
+      type Choice = Assert<Equal<Reply["choice"]["id"], bigint | undefined>>;
+      type Prefix = Assert<Equal<Request["prefix"]["xId"], bigint | undefined>>;
+      type Dynamic = Assert<Equal<Reply["dynamic"]["xId"], bigint>>;
+      type Ordinary = Assert<Equal<Reply["ordinary"]["id"], number | undefined>>;
+      type Split = Assert<Equal<Request["split"]["id"], bigint | undefined>>;
+      type Row = NonNullable<Reply["nested"]["id"]>;
+      type Count = Assert<Equal<Row["count"], 1 | 2>>;
+      type Tag = Assert<Equal<Row["tag"], bigint>>;
+      type RequiredId = Assert<Equal<Reply["required"]["id"], number>>;
+      type Limited = Assert<Equal<Request["limited"]["id"], 1n | 2n | undefined>>;
+      const valid: Request["open"] = { id: 1n, other: 2 };
+      const mixed: Request["exception"] = { xCount: 2, xId: 1n };
+      const nested: Reply["nested"] = { id: { count: 2, tag: 1n } };
+      const empty: Reply["closed"] = {};
+      const ordinary: api.Key = { id: 1 };
+      const wrong: Request["closed"] = { /*TS2322*/id/*end*/: 1 };
+      const invalid: Reply["limited"] = { /*TS2322*/id/*end*/: 3n };
+    `,
+      { Key: pattern, Wide: wide }
+    );
+
+    const id = 9_007_199_254_740_993n;
+
+    const body = {
+      closed: { id },
+      open: { id, other: 2 },
+      choice: { id },
+      prefix: { xId: id, xCount: 3 },
+      dynamic: { xId: id },
+      exception: { xId: id, xCount: 2 },
+      ordinary: { id: 2 },
+      split: { id },
+      nested: { id: { count: 2, tag: id } },
+      required: { id: 3 },
+      limited: { id: 1n },
+    };
+
+    const { data } = await save(body);
+    expect(data).toStrictEqual(body);
   });
 
   it("preserves required dictionary keys in either branch order", async () => {

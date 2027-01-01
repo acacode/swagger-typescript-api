@@ -198,6 +198,145 @@ describe("Single-field intersection choices", () => {
     })),
   }));
 
+  it("keeps a shared open index alongside independent fields", async () => {
+    const allOf = colours.slice(1, 18).map(({ anyOf }, i) => ({
+      anyOf: anyOf.map(({ properties, required }) => ({
+        ...dictionary(true),
+        properties: {
+          ...properties,
+          "0": { type: "integer", format: "int64" },
+        },
+        ...(i > 0 && { required }),
+      })),
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    const result = await generateForMode(source, "standalone");
+    expect(contents(result)).toContain("Choose red");
+    expect(contents(result)).toContain("Choose blue");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      declare const fields: Record<${colours
+        .slice(2, 18)
+        .map((_, i) => `"x${i + 2}"`)
+        .join(" | ")}, "red">;
+      const valid: api.Row = { ...fields, 0: 1n, x17: "blue", extra: true };
+      type Optional = Assert<Equal<api.Row["x1"], "red" | "blue" | undefined>>;
+      type Index = Assert<Equal<api.Row[string], unknown>>;
+      const /*TS2322*/wrong/*end*/: api.Row["x17"] = "yellow";
+      const /*TS2322*/integer/*end*/: api.Row[0] = 42;
+      const /*TS2322*/missing/*end*/: api.Row = { x1: "red" };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps different indexes tied to their own fields", async () => {
+    const allOf = colours.slice(1, 18).map(({ anyOf }) => ({
+      anyOf: anyOf.map((arm, i) => ({
+        ...arm,
+        additionalProperties: i ? true : { type: "string" },
+      })),
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+    expect(failure(await Sta.generate({ source }))).toMatchObject(
+      expansion("/components/schemas/Row")
+    );
+  });
+
+  it("shares non-object cases only where the choice accepts them", async () => {
+    const arms = colours
+      .slice(1, 18)
+      .map(({ anyOf }) =>
+        anyOf.map(({ required, properties }) => ({ required, properties }))
+      );
+
+    const schemas = {
+      Any: { allOf: arms.map((anyOf) => ({ anyOf })) },
+      One: { allOf: arms.map((oneOf) => ({ oneOf })) },
+    };
+
+    const source = schemaDocument("3.1.2", schemas);
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      declare const fields: Record<${arms
+        .map((_, i) => `"x${i + 1}"`)
+        .join(" | ")}, "red">;
+      const valid: api.One & api.Any = { ...fields, x1: "blue" };
+      const scalar: api.Any = 42;
+      const array: api.Any = [false];
+      type Exclusive = Assert<Equal<Extract<null | false | 42 | "s" | [], api.One>, never>>;
+      const /*TS2322*/wrong/*end*/: api.One["x17"] = "yellow";
+      const /*TS2322*/missing/*end*/: api.Any = { x1: "red" };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+
+    const accepts = await validators("3.1.2", schemas);
+    const row = Object.fromEntries(arms.map((_, i) => [`x${i + 1}`, "red"]));
+
+    for (const name of ["Any", "One"]) {
+      expect(accepts(name, row)).toBeTruthy();
+      expect(accepts(name, { ...row, x17: "yellow" })).toBeFalsy();
+      expect(accepts(name, 42)).toBe(name === "Any");
+      expect(accepts(name, [])).toBe(name === "Any");
+    }
+  });
+
+  it("uses the original constraints to count non-object matches through aliases", async () => {
+    const red = { properties: { "0": { const: "red" } } };
+    const blue = { properties: { "0": { const: "blue" } } };
+
+    const schemas = {
+      Blue: blue,
+      Alias: ref("Blue"),
+      Restricted: { ...blue, not: { type: "number" } },
+      Guarded: { oneOf: [red, ref("Restricted")] },
+      Other: { required: ["other"], not: { type: "number" } },
+      Closed: {
+        properties: { "0": { type: "string" } },
+        additionalProperties: false,
+        oneOf: [red, ref("Other")],
+      },
+      Short: { oneOf: [red, { ...blue, minLength: 3 }] },
+      Exclusive: { oneOf: [red, ref("Alias")] },
+    };
+
+    const source = schemaDocument("3.1.2", schemas);
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const accepted: api.Guarded = 42;
+      const closed: api.Closed = 42;
+      const short: api.Short = "x";
+      const blue: api.Exclusive = { 0: "blue" };
+      const /*TS2322*/scalar/*end*/: api.Exclusive = 42;
+      const /*TS2322*/array/*end*/: api.Exclusive = [];
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+
+    const accepts = await validators("3.1.2", schemas);
+
+    for (const name of ["Guarded", "Closed"]) {
+      expect(accepts(name, 42)).toBeTruthy();
+    }
+
+    expect(accepts("Short", "x")).toBeTruthy();
+    expect(accepts("Exclusive", 42)).toBeFalsy();
+    expect(accepts("Exclusive", [])).toBeFalsy();
+  });
+
   it("preserves nested descriptions alongside named alternatives", async () => {
     const [first] = colours;
     assert.isDefined(first);
@@ -486,6 +625,77 @@ describe("Single-field intersection choices", () => {
       type Conflict = Assert<Equal<api.Conflict["child"], never>>;
       type Absent = Assert<Equal<api.Empty["child"]["x"], undefined>>;
       type Zero = Assert<Equal<api.Zero["child"]["x"], undefined>>;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps distinct field constraints across many dictionaries", async () => {
+    const integer = { type: "integer" };
+
+    const allOf = Array.from({ length: 257 }, (_, i) => ({
+      ...dictionary(integer),
+      properties: { [`x${i}`]: integer },
+    }));
+
+    const source = schemaDocument("3.1.2", {
+      Row: {
+        allOf: [
+          ...allOf,
+          requiredRow({ x0: { const: 7, description: "Fixed count" } }),
+          patternChild({ type: ["integer", "string"] }),
+        ],
+      },
+      Wide: {
+        allOf: allOf.map((part, i) => ({
+          ...part,
+          ...(i % 3 === 0 && dictionary({ ...integer, format: "int64" })),
+        })),
+      },
+    });
+
+    const result = await generateForMode(source, "standalone");
+    expect(contents(result)).toContain("Fixed count");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const full: api.Row = { x0: 7, x256: 2, child: 1, other: 3 };
+      const /*TS2322*/missing/*end*/: api.Row = {};
+      type Fixed = Assert<Equal<api.Row["x0"], 7>>;
+      type Optional = Assert<Equal<api.Row["x256"], number | undefined>>;
+      type Pattern = Assert<Equal<api.Row["child"], number | undefined>>;
+      const /*TS2322*/bad/*end*/: api.Row[string] = "x";
+      const wide: api.Wide = { x0: 1n, x256: 2n, other: 3n };
+      const /*TS2322*/lossy/*end*/: api.Wide["x256"] = 1;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps nested pattern constraints when identical fields use different indexes", async () => {
+    const x = {
+      type: "object",
+      patternProperties: { "^s": { type: "string" } },
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Row: {
+        allOf: [
+          { ...dictionary({ type: "integer" }), properties: { x } },
+          { ...dictionary(true), properties: { x } },
+        ],
+      },
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      type Entry = NonNullable<api.Row["x"]>;
+      const valid: Entry = { score: "3", other: 4 };
+      const /*TS2322*/invalid/*end*/: Entry["score"] = 3;
       `
     );
 
@@ -1716,6 +1926,7 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
 
     const source = schemaDocument(openapi, {
       Filter: { type: "object", allOf },
+      Untyped: { allOf },
     });
 
     await expect(Sta.generate({ source })).resolves.toMatchObject({ ok: true });
