@@ -555,7 +555,20 @@ function splitIntegerProjection({
   );
 }
 
-function projectPatternNumber(type: TypeExpr, number: PatternNumber): TypeExpr {
+function projectPatternNumber(
+  type: TypeExpr,
+  number: PatternNumber,
+  { rules, direction }: TranslationContext
+): TypeExpr {
+  // The default decoder can select the wider arm only if the other
+  // dictionary constraints do not require a number of their own.
+  if (
+    number === "response" &&
+    (direction === "input" || !sharedNumbers(rules))
+  ) {
+    return type;
+  }
+
   const scalar = typeProjection(type);
 
   if (scalar === "integer" && number === "int64") {
@@ -567,15 +580,8 @@ function projectPatternNumber(type: TypeExpr, number: PatternNumber): TypeExpr {
     : type;
 }
 
-function compilePatterns({
-  graph,
-  node,
-  schema,
-  rules,
-  translate,
-  warn,
-  direction,
-}: TranslationContext) {
+function compilePatterns(context: TranslationContext) {
+  const { graph, node, schema, rules, translate, warn, direction } = context;
   const children = propertyPatterns(graph, node);
 
   const expressions = children.flatMap(({ key, pattern, child }, index) => {
@@ -698,7 +704,9 @@ function compilePatterns({
           (local ? localNumbers(matched.map(({ child }) => child)) : undefined);
 
         const values = number
-          ? matched.map(({ type }) => projectPatternNumber(type, number))
+          ? matched.map(({ type }) =>
+              projectPatternNumber(type, number, context)
+            )
           : types(name, matched);
 
         projected.push({
@@ -1583,8 +1591,9 @@ const sharedNumbers = (rules: Composition | undefined) =>
 function projectDictionary(
   object: ObjectTypeExpr,
   { fallback, matches, properties }: ReturnType<typeof objectKeys>,
-  { graph, node, translate, rules }: TranslationContext
+  context: TranslationContext
 ): ObjectTypeExpr {
+  const { graph, node, translate, rules } = context;
   const projection = objectProjection(object);
   const extra = projection.index === "never" ? "never" : projection.additional;
 
@@ -1604,7 +1613,7 @@ function projectDictionary(
     const number = rules.patternNumbers?.get(name);
 
     if (number) {
-      return projectPatternNumber(extra, number);
+      return projectPatternNumber(extra, number, context);
     }
 
     const scope = rules.children.get(name);

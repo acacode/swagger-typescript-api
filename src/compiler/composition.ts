@@ -4091,7 +4091,7 @@ function retainChild(
   }
 }
 
-export type PatternNumber = "integer" | "int64" | "conditional";
+export type PatternNumber = "integer" | "int64" | "conditional" | "response";
 
 // A pattern-only key is probed before its constraints are merged. A
 // selected guard can supply a conversion. Two matching arms cannot.
@@ -4124,7 +4124,25 @@ function patternNumber(
 
   if (Array.isArray(group)) {
     if (group.filter(matches).length > 1) {
-      return "integer";
+      // Default Fetch may still choose an int64 response. Its type and
+      // format must occur together or come from the enclosing constraints.
+      const common = integerDeclaration(layers);
+
+      const decoded =
+        layers.some(({ schema }) => schema["anyOf"] !== undefined) &&
+        schemaLayers(
+          graph,
+          group,
+          "alternatives",
+          constraintTarget,
+          integer
+        ).some(
+          ({ schema }) =>
+            (common.format || schema["format"] === "int64") &&
+            (common.integer || typesOf(schema).includes("integer"))
+        );
+
+      return decoded ? "response" : "integer";
     }
 
     const options = group.filter((node) => integer(node) !== false);
@@ -4142,19 +4160,67 @@ function patternNumber(
     return undefined;
   }
 
-  if (integer(group.condition) === false) {
+  if (
+    [group.condition, group.positive].some((node) => integer(node) === false)
+  ) {
     return "integer";
   }
 
-  const active = [choice, group.condition, group.positive];
+  const condition = [...conjuncts(graph, group.condition)];
+  const predicate = [...layers, ...condition];
+  const consequent = [...conjuncts(graph, group.positive)];
+  const active = [...predicate, ...consequent];
 
-  if (int64Type(schemaLayers(graph, active, "allOf", constraintTarget))) {
-    return matches(group.condition) ? "int64" : "conditional";
+  if (int64Type(active)) {
+    // A guard that already checks int64 fails for larger integers.
+    return !int64Type(predicate) && matches(group.condition)
+      ? "int64"
+      : "conditional";
   }
 
-  return int64Type(
-    schemaLayers(graph, active, "alternatives", constraintTarget)
-  )
+  // A bare format in then cannot turn independent arms of if into one
+  // int64 declaration. Shared scalar constraints can bind them together.
+  function independentGuard() {
+    const [arms, more] = branchGroups(graph, condition);
+
+    if (
+      !Array.isArray(arms) ||
+      more ||
+      consequent.some(({ schema }) => hasChoice(schema))
+    ) {
+      return false;
+    }
+
+    const literal =
+      integerDeclaration(consequent).format &&
+      active.some(declaresIntegerLiteral);
+
+    if (
+      literal ||
+      integerDeclaration(predicate).format ||
+      numericTypes(active) !== undefined ||
+      active.some(({ schema }) => hasUntypedContainer(schema))
+    ) {
+      return false;
+    }
+
+    const targets = new Set(arms.map((arm) => constraintTarget(graph, arm)));
+
+    return targets
+      .values()
+      .every(
+        (arm) =>
+          !int64Type(schemaLayers(graph, arm, "validation", constraintTarget))
+      );
+  }
+
+  if (independentGuard()) {
+    return "integer";
+  }
+
+  const roots = [choice, group.condition, group.positive];
+
+  return int64Type(schemaLayers(graph, roots, "alternatives", constraintTarget))
     ? "conditional"
     : undefined;
 }
