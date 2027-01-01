@@ -92,6 +92,38 @@ const source = doc({
 });
 
 describe.each(fetchModes)("Unevaluated object properties (%s)", (mode) => {
+  it("keeps nested dictionaries usable when a field and its index share the fallback", async () => {
+    let schema: Raw = count;
+    let entry = "api.Nested";
+
+    for (let level = 0; level < 24; level += 1) {
+      schema = {
+        required: ["n"],
+        allOf: [{ minimum: 1 }],
+        unevaluatedProperties: schema,
+      };
+      entry = `Field<${entry}>`;
+    }
+
+    const dictionaries = doc({
+      openapi: "3.1.2",
+      components: { schemas: { Nested: schema } },
+      paths: {},
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(dictionaries, mode),
+      `
+        type Field<T> = T extends { n: infer Value } ? Value : never;
+        type Leaf = ${entry};
+        const valid: Leaf = 1;
+        const /*TS2322*/invalid/*end*/: Leaf = "x";
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("uses the fallback for every key when branches only test presence or non-objects", async () => {
     const remaining = { unevaluatedProperties: count };
     const prefix = { prefixItems: [name] };
