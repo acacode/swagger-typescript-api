@@ -213,11 +213,11 @@ describe("Generated event streams (#1819)", () => {
     await expect(iterator.next()).resolves.toMatchObject({ done: true });
   });
 
-  it("keeps untyped array constraints open to other JSON event values", async () => {
+  it("only applies contains to JSON events that are arrays", async () => {
+    const item = { schema: { contains: { type: "integer" } } };
+
     const result = await pets({
-      source: source({
-        [eventType]: { schema: { contains: { type: "integer" } } },
-      }),
+      source: source({ [eventType]: item }),
     });
 
     await expect(
@@ -227,12 +227,26 @@ describe("Generated event streams (#1819)", () => {
       declare const reply: api.SendResult;
       if (reply.body.kind === "decoded") {
         for await (const event of reply.body.data) {
-          type Data = Assert<Equal<typeof event.data, unknown>>;
+          type Data = typeof event.data;
+          const values: Data[] = [null, true, 1, "ok", { id: 1 }, [1]];
+          const /*TS2322*/empty/*end*/: Data = [];
         }
       }
     `
       )
     ).resolves.toStrictEqual([]);
+
+    const stream = await events(
+      'data: {"id":1}\n\ndata: [1]\n\ndata: []\n\n',
+      item
+    );
+    const iterator = stream[Symbol.asyncIterator]();
+
+    await expect(iterator.next()).resolves.toHaveProperty("value.data", {
+      id: 1,
+    });
+    await expect(iterator.next()).resolves.toHaveProperty("value.data", [1]);
+    await expect(iterator.next()).rejects.toHaveProperty("issues");
   });
 
   it.each([
