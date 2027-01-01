@@ -1587,7 +1587,6 @@ function objectConstraint(context: TranslationContext): TypeExpr | undefined {
 const sharedNumbers = (rules: Composition | undefined) =>
   rules?.children.get(matchingProperties)?.int64 === true;
 
-// The original oneOf still decides validity and evaluated keys on the wire.
 function projectExclusiveKey(
   object: ObjectTypeExpr,
   { node, rules }: TranslationContext

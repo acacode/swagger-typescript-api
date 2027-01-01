@@ -1150,9 +1150,7 @@ function patternIndexKey(source: string) {
   return prototypeKeys.some((name) => pattern.test(name)) ? null : match;
 }
 
-// A missing name is a presence test when its parent already enforces
-// the branch's value type through a single integer prefix.
-function integerPatternChoice(
+function choiceWithIntegerPrefix(
   arms: ObjectExpr[],
   exclusive: boolean,
   parent?: ObjectExpr
@@ -1246,7 +1244,7 @@ function projectPresence(
   const projected = propertyChoices(arms, exclusive, object);
 
   if (projected === undefined) {
-    return integerPatternChoice(arms, exclusive, object);
+    return choiceWithIntegerPrefix(arms, exclusive, object);
   }
 
   // A non-object satisfies every bare required keyword, including duplicates.
@@ -1983,9 +1981,7 @@ function objectDictionary(
   return entry && evaluated ? { ...entry, finite: true } : entry;
 }
 
-// A bare required keyword can add an implicit index to every projected arm
-// even when the parent declares only named fields.
-function projectedDictionary(type: TypeExpr): ObjectExpr | undefined {
+function implicitChoiceDictionary(type: TypeExpr): ObjectExpr | undefined {
   if (isString(type) || type.kind !== "union") {
     return undefined;
   }
@@ -2029,8 +2025,6 @@ export function inputDictionary(
         return entry;
       }
 
-      // The sibling may need the full model to distinguish its alternatives.
-      // A closed pattern still applies to every submitted key.
       const closed = root.members.find(closedPattern);
 
       return closed && { ...closed, checkOnly: true };
@@ -2040,7 +2034,7 @@ export function inputDictionary(
       root.members
         .map(choiceParent)
         .find((part) => part?.index !== undefined) ??
-      projectedDictionary(projected.type);
+      implicitChoiceDictionary(projected.type);
 
     return checkedDictionary(entry, lookup, projected.integerPrefix);
   }

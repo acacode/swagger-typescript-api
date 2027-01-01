@@ -1404,14 +1404,11 @@ function patternValue(
   return values;
 }
 
-// A final [0-9] is ten literal prefixes. Keep the model for generic requests
-// and check only concrete keys in a closed dictionary with one scalar pattern.
 function digitPrefixes(
   entry: InputDictionary,
   schemas: EmittedSchemas,
   media: Media
 ): InputDictionary {
-  // Preserve the existing required-field and array checks.
   if (schemas.requiredJson.has(media) || schemas.jsonArrays.has(media)) {
     return entry;
   }

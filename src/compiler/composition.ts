@@ -2240,7 +2240,6 @@ function selectorScope(
   return { siblings, project, shared, integerBudget: conditional ? budget : 0 };
 }
 
-// Keep the empty-object check local to the arms and simple presence tests.
 function optionalObject(arm: Raw) {
   if (arm["type"] !== "object" || list(arm["required"]).length) {
     return false;
@@ -2308,14 +2307,12 @@ function exclusiveKey(
       continue;
     }
 
-    // If the choice rejects {}, the only possible key must be present.
     const empty = evaluateSchema(graph, choice.node, emptyObjectWitness);
 
     if (empty === false) {
       return { id: node.id, name, required: true };
     }
 
-    // With no test on the key, a count of one can satisfy both arms.
     const acceptsOne = (arm: Raw) => {
       const minimum = arm["minProperties"] ?? 0;
 
@@ -4260,8 +4257,6 @@ function rangeChecks({ schema }: Layer) {
   return checks;
 }
 
-// Only bounds outside int64 distinguish unconverted integers. All tighter
-// bounds share the signed endpoint, including literal constraints.
 function outerRange(parts: Layer[], inherited?: IntegerRange): IntegerRange {
   if (parts.some(declaresLiteral)) {
     return signedRange;
@@ -4563,9 +4558,7 @@ function patternNumber(
 
   function requiredInt64() {
     if (int64Type(active)) {
-      // A number with its own format retains its ordinary number arm when
-      // only the guard supplies the integer. A bare format does not.
-      const numericResult =
+      const guardSuppliesInteger =
         integerDeclaration(condition).integer &&
         !integerDeclaration(layers).integer &&
         consequent.every(({ schema }) => {
@@ -4578,7 +4571,7 @@ function patternNumber(
           );
         });
 
-      return !numericResult || !outsideRange(active);
+      return !guardSuppliesInteger || !outsideRange(active);
     }
 
     // Untyped containers also check scalars. A sibling choice can require
@@ -4767,8 +4760,6 @@ function patternNumber(
     return independentArms(condition);
   }
 
-  // Bounds supply candidate values. Each guard and arm still has to
-  // accept the same integer for the conversion to apply.
   function signedEndpoints(bounds: Iterable<Layer>) {
     let lower = Number.MIN_SAFE_INTEGER;
     let upper = Number.MAX_SAFE_INTEGER;

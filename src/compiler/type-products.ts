@@ -836,8 +836,6 @@ export function typeProducts(unique: (name: string) => string) {
       : type.types;
   }
 
-  // Reference fields compare by target identity, but each reference on the
-  // way to that target can carry its own checks.
   function hasCheck(node: ts.Node): boolean {
     const target = referenceTarget(node);
 
@@ -865,11 +863,9 @@ export function typeProducts(unique: (name: string) => string) {
       return null;
     }
 
-    // Only the satisfied arms need their fields checked. A surviving record
-    // can constrain the keys of the object, but a sibling field cannot.
-    const witnesses = new Set(dropped.values());
+    const satisfiedArms = new Set(dropped.values());
 
-    for (const arm of witnesses) {
+    for (const arm of satisfiedArms) {
       if (hasCheck(arm)) {
         return null;
       }
@@ -877,10 +873,10 @@ export function typeProducts(unique: (name: string) => string) {
       const target = resolve(arm);
 
       if (target !== arm) {
-        witnesses.add(target);
+        satisfiedArms.add(target);
       } else if (ts.isIntersectionTypeNode(arm) || ts.isUnionTypeNode(arm)) {
         for (const term of emittedTerms(arm)) {
-          witnesses.add(term);
+          satisfiedArms.add(term);
         }
       } else if (walk(arm).some(hasCheck)) {
         return null;
