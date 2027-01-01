@@ -3273,81 +3273,6 @@ function requiredLiterals(members: TypeExpr[], lookup: Lookup) {
 
 // Keep each JSON kind separate across choices, bounds and named intersections.
 // A non-object matches every object-only oneOf arm, so it cannot match oneOf.
-function sharedNonObjects(
-  members: TypeExpr[],
-  lookup: Lookup
-): TypeExpr | undefined {
-  const groups: Untyped[] = [];
-  const objects: TypeExpr[] = [];
-
-  const { parts, limit, requirements } = arrayRequirements(
-    intersectionMembers(members, lookup).toArray(),
-    lookup
-  );
-
-  // A typed tuple can rule out item alternatives once its minimum length
-  // is known. Keep them separate until their required slots are compared.
-  if (requirements) {
-    return undefined;
-  }
-
-  // Keep conditional unions outside the object intersection. Moving them
-  // inside makes TypeScript reject equivalent recursive tuples.
-  const factors = Map.groupBy(
-    parts.map(typeProjection).filter((part) => part !== "unknown"),
-    isUnion
-  );
-
-  const terms = factors.get(false) ?? [];
-
-  if (terms.length < (limit === "unknown" ? 2 : 1)) {
-    return undefined;
-  }
-
-  for (const part of terms) {
-    if (isString(part)) {
-      return undefined;
-    }
-
-    if (part.kind === "oneOf") {
-      const object = untypedObjectChoices(part, lookup);
-
-      if (object === undefined) {
-        return undefined;
-      }
-
-      objects.push(object);
-      continue;
-    }
-
-    const group =
-      part.kind === "anyOf" ? untypedChoice(part.members, lookup) : part;
-
-    if (group?.kind !== "untyped") {
-      return undefined;
-    }
-
-    groups.push(group);
-  }
-
-  const checks = factors.get(true) ?? [];
-
-  if (objects.length) {
-    return intersect([
-      ...checks,
-      ...objects,
-      ...groups.map((part) => part.object),
-    ]);
-  }
-
-  const type = intersect(groups);
-
-  return intersect([
-    ...checks,
-    limit === "unknown" ? type : applyArrayLimit(type, limit, lookup),
-  ]);
-}
-
 // A condition can still require a forbidden key in one of its alternatives.
 // Remove that alternative before an array bound or recursive alias can
 // distribute it into the rest of the intersection.
@@ -3401,6 +3326,81 @@ function conditionalWinner(
   }
 
   return intersect([objectCases(intersect(members), missing), domain]);
+}
+
+function sharedNonObjects(
+  members: TypeExpr[],
+  lookup: Lookup
+): TypeExpr | undefined {
+  const groups: Untyped[] = [];
+  const objects: TypeExpr[] = [];
+
+  const { parts, limit, requirements } = arrayRequirements(
+    intersectionMembers(members, lookup).toArray(),
+    lookup
+  );
+
+  // A typed tuple can rule out item alternatives once its minimum length
+  // is known. Keep them separate until their required slots are compared.
+  if (requirements) {
+    return undefined;
+  }
+
+  // Keep conditional unions outside the object intersection. Moving them
+  // inside makes TypeScript reject equivalent recursive tuples.
+  const factors = Map.groupBy(
+    parts.map(typeProjection).filter((part) => part !== "unknown"),
+    isUnion
+  );
+
+  const terms = factors.get(false) ?? [];
+
+  if (terms.length < (limit === "unknown" ? 2 : 1)) {
+    return undefined;
+  }
+
+  for (const part of terms) {
+    if (isString(part)) {
+      return undefined;
+    }
+
+    if (part.kind === "oneOf") {
+      const object = untypedObjectChoices(part, lookup);
+
+      if (object === undefined) {
+        return undefined;
+      }
+
+      objects.push(conditionalWinner(part, lookup) ?? object);
+      continue;
+    }
+
+    const group =
+      part.kind === "anyOf" ? untypedChoice(part.members, lookup) : part;
+
+    if (group?.kind !== "untyped") {
+      return undefined;
+    }
+
+    groups.push(group);
+  }
+
+  const checks = factors.get(true) ?? [];
+
+  if (objects.length) {
+    return intersect([
+      ...checks,
+      ...objects,
+      ...groups.map((part) => part.object),
+    ]);
+  }
+
+  const type = intersect(groups);
+
+  return intersect([
+    ...checks,
+    limit === "unknown" ? type : applyArrayLimit(type, limit, lookup),
+  ]);
 }
 
 function exclusiveChoice(
