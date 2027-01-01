@@ -4245,10 +4245,10 @@ function patternNumber(
     return nestedGuard(arm)?.exact === true;
   }
 
-  function decodedGuard(arm: NodeRef) {
+  function decodedGuard(arm: NodeRef, include?: Predicate<NodeRef>) {
     const scope = nestedGuard(arm);
 
-    if (!scope) {
+    if (!scope || (include && include(scope.test) !== true)) {
       return false;
     }
 
@@ -4282,7 +4282,7 @@ function patternNumber(
 
       const anyOf = layers.some(({ schema }) => schema["anyOf"] !== undefined);
 
-      return anyOf && (decoded || group.some(decodedGuard))
+      return anyOf && (decoded || group.some((arm) => decodedGuard(arm)))
         ? "response"
         : "integer";
     }
@@ -4500,18 +4500,21 @@ function patternNumber(
     return "conditional";
   }
 
-  function independentArms(scope: Layer[]) {
+  function singleChoice(scope: Layer[]) {
     const [arms, more] = branchGroups(graph, scope);
 
-    if (!Array.isArray(arms) || more) {
-      return false;
-    }
+    return Array.isArray(arms) && !more ? arms : [];
+  }
+
+  function independentArms(scope: Layer[]) {
+    const arms = singleChoice(scope);
 
     const targets = new Set(arms.map((arm) => constraintTarget(graph, arm)));
 
-    return targets
-      .values()
-      .every((arm) => !int64Type(alternatives(arm, inRange)));
+    return (
+      targets.size > 0 &&
+      targets.values().every((arm) => !int64Type(alternatives(arm, inRange)))
+    );
   }
 
   function independentGuard() {
@@ -4615,7 +4618,16 @@ function patternNumber(
       return "conditional";
     }
 
-    return conditionChoices.some((arms) => arms.length > 1)
+    // The outer and inner guards can impose disjoint numeric bounds.
+    const coversRange = (node: NodeRef) => inRange(node) === true;
+    const matching = singleChoice(consequent).filter(coversRange);
+
+    const decoded =
+      matching.length > 1 &&
+      roots.every(coversRange) &&
+      matching.some((arm) => decodedGuard(arm, inRange));
+
+    return decoded || conditionChoices.some((arms) => arms.length > 1)
       ? "response"
       : undefined;
   }
