@@ -1212,6 +1212,18 @@ type NestedRequestMembers<T> =
         [K in keyof T]: NestedRequestFields<RequestFields<T[K]>>;
       }>;
 
+// An intersection can pair an array with required object fields. JSON
+// serialises only the slots, so that array cannot satisfy this branch.
+type NestedJsonArray<
+  T extends readonly unknown[],
+  Fields = Pick<T, Exclude<keyof T & string, keyof unknown[] | JsonIndex>>,
+> =
+  Partial<Fields> extends Fields
+    ? unknown extends T[number]
+      ? T
+      : NestedRequestMembers<T>
+    : never;
+
 // Mapping a scalar or array intersection can replace its methods with
 // object fields. Project array members only for a narrower submission.
 type NestedRequestFields<T> = T extends TextScalar
@@ -1220,9 +1232,7 @@ type NestedRequestFields<T> = T extends TextScalar
     ? IsRecursiveContainer<T> extends true
       ? T
       : T extends readonly unknown[]
-        ? unknown extends T[number]
-          ? T
-          : NestedRequestMembers<T>
+        ? NestedJsonArray<T>
         : ObjectBase<T> & NestedRequestMembers<T>
     : T;
 
