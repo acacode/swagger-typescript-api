@@ -2543,21 +2543,22 @@ function literalFields(objects: TypeExpr[], lookup: Lookup) {
     .filter(plainLiteralField);
 }
 
+function isUnion(part: TypeExpr) {
+  return !isString(part) && part.kind === "union";
+}
+
 // With exact optional properties, { x: unknown } & { x?: 1 } reads as
 // 1 | undefined. A branch requiring the key also requires the sibling literal.
-function requiredLiterals(
-  checks: TypeExpr[],
-  groups: Untyped[],
-  lookup: Lookup
-) {
-  if (!checks.length) {
-    return checks;
+function requiredLiterals(members: TypeExpr[], lookup: Lookup) {
+  if (!members.some(isUnion)) {
+    return members;
   }
 
-  const fields = literalFields(
-    groups.map((part) => part.object),
-    lookup
+  const objects = members.flatMap((part) =>
+    !isString(part) && part.kind === "untyped" ? [part.object] : []
   );
+
+  const fields = literalFields(objects, lookup);
 
   const literals = new Map(fields.map(({ name, type }) => [name, type]));
 
@@ -2588,7 +2589,9 @@ function requiredLiterals(
       : type;
   }
 
-  return literals.size ? checks.map(narrow) : checks;
+  return literals.size
+    ? members.map((part) => (isUnion(part) ? narrow(part) : part))
+    : members;
 }
 
 // Keep each JSON kind separate across choices, bounds and named intersections.
@@ -2609,7 +2612,7 @@ function sharedNonObjects(
   // inside makes TypeScript reject equivalent recursive tuples.
   const factors = Map.groupBy(
     parts.map(typeProjection).filter((part) => part !== "unknown"),
-    (part) => !isString(part) && part.kind === "union"
+    isUnion
   );
 
   const terms = factors.get(false) ?? [];
@@ -2644,7 +2647,7 @@ function sharedNonObjects(
     groups.push(group);
   }
 
-  const checks = requiredLiterals(factors.get(true) ?? [], groups, lookup);
+  const checks = factors.get(true) ?? [];
 
   if (objects.length) {
     return intersect([
@@ -3242,7 +3245,11 @@ function intersectionType(
     return emit(combined);
   }
 
-  const members = projectContainers(narrowed, context.lookup);
+  const members = projectContainers(
+    requiredLiterals(narrowed, context.lookup),
+    context.lookup
+  );
+
   const objects = optionalObjectIntersection(members, context.lookup);
 
   return f.createIntersectionTypeNode(
