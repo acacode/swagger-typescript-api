@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 
+import type { Raw } from "../../src/ir.ts";
 import { consumerDiagnostics } from "../consumer.ts";
 import { schemaDocument } from "../schema.ts";
 import { fetchModes, generateForMode } from "../support.ts";
 
 const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
 
-function choice(name: string, reverse: boolean) {
+function choice(name: string, reverse: boolean, guard?: Raw) {
   const node = ref(`${name}Node`);
   const left = ref(`${name}Left`);
   const right = ref(`${name}Right`);
@@ -17,7 +18,7 @@ function choice(name: string, reverse: boolean) {
       unevaluatedItems: false,
     },
     [`${name}Left`]: { ...node, required: ["x"] },
-    [`${name}Right`]: { allOf: [node, { minimum: 1 }] },
+    [`${name}Right`]: { allOf: [node, guard ?? { minimum: 1 }] },
     [`${name}Node`]: {
       properties: { n: ref(name) },
       patternProperties: { "^n": left, e$: right },
@@ -62,6 +63,68 @@ describe("Recursive pattern values", () => {
       expect(issues).toStrictEqual([]);
     }
   );
+
+  it.each([...fetchModes, "standalone"] as const)(
+    "keeps primitive exclusions on recursive patterns in %s",
+    async (mode) => {
+      const guard = { not: { type: "string" } };
+
+      const source = schemaDocument("3.1.2", {
+        ...choice("Forward", false, guard),
+        ...choice("Reversed", true, guard),
+      });
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const plain: api.Forward = "ok";
+        const row: api.Forward = { ne: 1, next: "ok", value: false, n: null };
+        const child: api.Reversed = { ne: { x: 1, propertyIsEnumerable: 1, toString: 2 } };
+        interface Item { x: number }
+        declare const saved: { ne: Item; value: readonly [1] };
+        const valid: api.Forward = saved;
+        declare const node: Extract<api.ForwardNode, Record<string, unknown>>;
+        if (node.next && typeof node.next === "object") node.next.toString();
+        const /*TS2322*/forward/*end*/: api.Forward = { ne: "a" };
+        const /*TS2322*/reverse/*end*/: api.Reversed = { ne: "a" };
+        const nested = { n: null, ne: "a" };
+        const /*TS2322*/withKey/*end*/: api.Forward = nested;
+        const /*TS2322*/reversedWithKey/*end*/: api.Reversed = nested;
+      `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it("retains int64 from neighbouring fields, patterns and allOf members", async () => {
+    const int64 = { type: "integer", format: "int64" };
+    const fields = { properties: { value: int64 } };
+    const patternProperties = { e$: ref("NonText") };
+
+    const source = schemaDocument("3.1.2", {
+      NonText: {
+        properties: { child: ref("NonText") },
+        not: { type: "string" },
+      },
+      Fields: { patternProperties, ...fields },
+      Patterns: { patternProperties: { ...patternProperties, "^val": int64 } },
+      Members: { allOf: [{ patternProperties }, fields] },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const fields: api.Fields = { value: 1n };
+      const patterns: api.Patterns = { value: 1n };
+      const members: api.Members = { value: 1n };
+      const invalid = { note: "a" };
+      const /*TS2322*/text/*end*/: api.Fields = invalid;
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
 
   it("combines required fields where a prefix and suffix overlap", async () => {
     const source = schemaDocument("3.1.2", {
