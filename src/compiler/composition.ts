@@ -4252,7 +4252,10 @@ function patternNumber(
       return false;
     }
 
-    const result = integerDeclaration(alternatives(scope.positive, inRange));
+    const result = integerDeclaration(
+      alternatives(scope.positive, include ?? inRange)
+    );
+
     const nested = nestedGuard(scope.test);
 
     const format =
@@ -4261,7 +4264,11 @@ function patternNumber(
 
     const paired = integerDeclaration(scope.condition).integer && result.format;
 
-    return paired || (format && result.integer) || converts(scope.positive);
+    const typed =
+      result.integer ||
+      (scope.exact && numericTypes(scope.result) !== undefined);
+
+    return paired || (format && typed) || converts(scope.positive);
   }
 
   function branchProjection(): PatternNumber | undefined {
@@ -4555,25 +4562,13 @@ function patternNumber(
     return independentArms(condition);
   }
 
-  // An integer declared by the predicate can inherit its nested format.
-  // Require a common witness for both guards and both consequents.
-  function inheritedConversion() {
-    if (
-      !nested ||
-      !integerDeclaration(condition).integer ||
-      !integerDeclaration(nested.result).format
-    ) {
-      return false;
-    }
-
+  // Bounds supply candidate values. Each guard and arm still has to
+  // accept the same integer for the conversion to apply.
+  function signedEndpoints(bounds: Iterable<Layer>) {
     let lower = Number.MIN_SAFE_INTEGER;
     let upper = Number.MAX_SAFE_INTEGER;
 
-    for (const { schema } of [
-      ...active,
-      ...nested.condition,
-      ...nested.result,
-    ]) {
+    for (const { schema } of [...active, ...bounds]) {
       const { minimum, maximum } = schema;
 
       if (isNumber(minimum) && Number.isSafeInteger(minimum)) {
@@ -4585,13 +4580,27 @@ function patternNumber(
       }
     }
 
-    const roots = [choice, test, nested.test];
-
-    return [lower, upper].some((value) => {
+    return [lower, upper].map((value) => {
       const accepts = signedIntegers(value);
 
-      return roots.every((node) => accepts(node) === true);
+      return (node: NodeRef) => accepts(node) === true;
     });
+  }
+
+  function inheritedConversion() {
+    if (
+      !nested ||
+      !integerDeclaration(condition).integer ||
+      !integerDeclaration(nested.result).format
+    ) {
+      return false;
+    }
+
+    const roots = [choice, test, nested.test];
+
+    return signedEndpoints([...nested.condition, ...nested.result]).some(
+      (accepts) => roots.every(accepts)
+    );
   }
 
   function guardProjection(then: NodeRef): PatternNumber | undefined {
@@ -4618,14 +4627,19 @@ function patternNumber(
       return "conditional";
     }
 
-    // The outer and inner guards can impose disjoint numeric bounds.
-    const coversRange = (node: NodeRef) => inRange(node) === true;
-    const matching = singleChoice(consequent).filter(coversRange);
+    const resultArms = singleChoice(consequent);
 
     const decoded =
-      matching.length > 1 &&
-      roots.every(coversRange) &&
-      matching.some((arm) => decodedGuard(arm, inRange));
+      resultArms.length > 1 &&
+      signedEndpoints(alternatives(resultArms, inRange)).some((accepts) => {
+        const matching = resultArms.filter(accepts);
+
+        return (
+          matching.length > 1 &&
+          roots.every(accepts) &&
+          matching.some((arm) => decodedGuard(arm, accepts))
+        );
+      });
 
     return decoded || conditionChoices.some((arms) => arms.length > 1)
       ? "response"
