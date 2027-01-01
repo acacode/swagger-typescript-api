@@ -1146,6 +1146,32 @@ function directChoice(parent: Raw) {
   );
 }
 
+function wrappedChoice(graph: Graph, root: NodeRef) {
+  let found = false;
+
+  for (const { schema } of conjuncts(graph, root)) {
+    if (schema["anyOf"] !== undefined) {
+      if (found || !onlyKeywords(schema, ["anyOf"])) {
+        return false;
+      }
+
+      found = true;
+    } else if (
+      !onlyKeywords(schema, [
+        "$ref",
+        "allOf",
+        "type",
+        "unevaluatedProperties",
+      ]) ||
+      (schema["type"] !== undefined && schema["type"] !== "object")
+    ) {
+      return false;
+    }
+  }
+
+  return found;
+}
+
 // Several successful branches can evaluate keys together. Bound their
 // union without treating a presence test as a property annotation.
 export function annotationKeys(graph: Graph, scope: NodeRef | NodeRef[]) {
@@ -1328,7 +1354,7 @@ export function evaluatedKeys(graph: Graph, root: NodeRef): EvaluatedKeys {
     return {
       possible: names ? [...names].toSorted() : properties,
       patterns: names ? [] : matches,
-      direct: directChoice(parent),
+      direct: directChoice(parent) || wrappedChoice(graph, scope.node),
     };
   }
 

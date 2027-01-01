@@ -643,6 +643,7 @@ function coveredChoice(parent: ObjectExpr, arms: ObjectExpr[]): TypeExpr {
 
     const active = owners.map<ObjectExpr>((arm) => ({
       kind: "object",
+      additional: "never",
       fields: arm.fields,
       sharedFields: true,
     }));

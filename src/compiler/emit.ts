@@ -1726,6 +1726,123 @@ function openChoice(
   return { type: intersect([parent, union([plainWinner, checkedWinner])]) };
 }
 
+// An array or scalar rule can be vacuous on objects without being vacuous
+// on the other JSON kinds. Preserve the named array projection separately.
+function annotatedArm(
+  member: TypeExpr,
+  lookup: Lookup
+): { object: ObjectExpr; array: TypeExpr } | undefined {
+  const fields: Field[] = [];
+  const arrays: TypeExpr[] = [];
+
+  for (const part of intersectionMembers([member], lookup)) {
+    const check =
+      !isString(part) && part.kind === "checked"
+        ? part.constraint.kind
+        : undefined;
+
+    if (
+      typeProjection(part) === "unknown" &&
+      (part === "unknown" || check === "number" || check === "string")
+    ) {
+      continue;
+    }
+
+    if (
+      isString(part) ||
+      part.kind !== "untyped" ||
+      part.text !== "string" ||
+      part.number !== "number"
+    ) {
+      return undefined;
+    }
+
+    arrays.push(part.array);
+
+    for (const row of intersectionMembers([part.object], (id) =>
+      lookup(id, "constraints")
+    )) {
+      if (row === "unknown") {
+        continue;
+      }
+
+      const arm = presenceBranch(row, lookup, true);
+
+      if (!arm || arm.object.projection || arm.untyped) {
+        return undefined;
+      }
+
+      fields.push(...arm.object.fields);
+    }
+  }
+
+  if (new Set(fields.map(({ name }) => name)).size !== fields.length) {
+    return undefined;
+  }
+
+  const object: ObjectExpr = { kind: "object", fields };
+
+  return { object, array: intersect(arrays) };
+}
+
+function annotatedChoice(
+  members: TypeExpr[],
+  parent: TypeExpr | undefined,
+  lookup: Lookup
+): PropertyProjection | undefined {
+  const { object } = presenceParent(parent);
+
+  if (
+    object?.additional !== "never" ||
+    !object.fields.some((field) => field.evaluated === false)
+  ) {
+    return undefined;
+  }
+
+  const arms: ObjectExpr[] = [];
+  const binding = typeKeys("binding");
+  const arrays = new Map<number, TypeExpr>();
+
+  for (const member of members) {
+    const arm = annotatedArm(member, lookup);
+
+    if (!arm) {
+      return undefined;
+    }
+
+    arms.push(arm.object);
+
+    const array = resolveReference(arm.array, lookup);
+    const signature = binding(array);
+
+    if (array !== arm.array || !arrays.has(signature)) {
+      arrays.set(signature, arm.array);
+    }
+  }
+
+  if (parent === undefined || isString(parent)) {
+    return undefined;
+  }
+
+  if (parent.kind === "object") {
+    return propertyChoices(arms, false, object);
+  }
+
+  if (parent.kind !== "untyped") {
+    return undefined;
+  }
+
+  const array = intersect([parent.array, union([...arrays.values()])]);
+  const closed: ObjectExpr = { ...object, guard: projectedGuard(object) };
+  const projected = propertyChoices(arms, false, closed);
+
+  return (
+    projected && {
+      type: union(alternatives({ ...parent, array, object: projected.type })),
+    }
+  );
+}
+
 function projectKeyChoices(
   members: TypeExpr[],
   lookup: Lookup,
@@ -1744,6 +1861,10 @@ function projectKeyChoices(
     ) {
       const parent = members[1 - index];
       const projected = projectPresence(choice, lookup, parent);
+
+      if (!projected && choice.kind === "anyOf") {
+        return annotatedChoice(choice.members, parent, lookup);
+      }
 
       if (projected || choice.kind !== "oneOf" || choice.members.length !== 2) {
         return projected;
