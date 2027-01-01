@@ -34,6 +34,13 @@ const bounded = {
   },
 };
 
+const directional = (field: Raw) => ({
+  ...base,
+  additionalProperties: false,
+  if: active,
+  ...branch("then", { required: ["extra"], properties: { extra: field } }),
+});
+
 const source = schemaDocument("3.1.2", {
   Extra: positive,
   Guarded: { ...base, ...closed, if: active, ...branch("then", ref("Extra")) },
@@ -49,6 +56,17 @@ const source = schemaDocument("3.1.2", {
     if: active,
     ...branch("then", { required: ["known"] }),
   },
+  Forbidden: {
+    ...base,
+    additionalProperties: false,
+    if: active,
+    ...branch("then", {
+      required: ["toString"],
+      patternProperties: { "^toString$": { type: "string" } },
+    }),
+  },
+  Read: directional({ type: "string", readOnly: true }),
+  Write: directional({ type: "string", writeOnly: true }),
   Both: {
     ...bounded,
     if: active,
@@ -152,6 +170,13 @@ describe("Conditional tags", () => {
         const invalid: api.Limited = { known: 1, /*TS2353*/label/*end*/: "no" };
         const constrained: api.Closed = { known: 1, flag: true };
         const typo: api.Closed = { known: 1, flag: true, /*TS2561*/unknown/*end*/: 0 };
+        const absentTag: api.Forbidden = { known: 1 };
+        const offTag: api.Forbidden = { known: 1, flag: false };
+        const impossible: api.Forbidden = { known: 1, /*TS2322*/flag/*end*/: true };
+        const input: api.ReadInput = { known: 1, flag: true };
+        const output: api.Write = { known: 1, flag: true };
+        const read: api.Read = { known: 1, /*TS2322*/flag/*end*/: true };
+        const write: api.WriteInput = { known: 1, /*TS2322*/flag/*end*/: true };
         const both: api.Both = { known: 1, flag: true, label: "ok" };
         const neither: api.Both = { known: 1, reason: 2 };
         const /*TS2322*/noLabel/*end*/: api.Both = { known: 1, flag: true, reason: 2 };
