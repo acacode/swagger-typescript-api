@@ -655,6 +655,14 @@ function choiceConstraints(
   };
 }
 
+function arrayBranches(member: TypeExpr, required: boolean) {
+  if (isString(member) || !("members" in member)) {
+    return [member];
+  }
+
+  return required ? projectedAlternatives(member) : member.members;
+}
+
 function constraintArms(
   member: TypeExpr,
   lookup: Lookup,
@@ -669,7 +677,11 @@ function constraintArms(
   }
 
   return member.kind === "anyOf" || member.kind === "oneOf"
-    ? choiceConstraints(member.members, lookup, requirements)
+    ? choiceConstraints(
+        arrayBranches(member, requirements !== undefined),
+        lookup,
+        requirements
+      )
     : undefined;
 }
 
@@ -882,7 +894,7 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
     }
 
     const group = choiceConstraints(
-      "members" in part ? part.members : [part],
+      arrayBranches(part, requiresArray),
       lookup,
       requirements ?? { arrays: [], min: 0, max: Infinity }
     );
