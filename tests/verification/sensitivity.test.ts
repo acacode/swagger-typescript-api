@@ -468,7 +468,7 @@ const faults = [
     "declared.difference(excluded)",
     "declared",
     "Schema types > projects conditional names across references and allOf in each direction",
-    'Missing TS2353 in const request: api.DirectInput = {flag: true, id: "hidden"};',
+    'Missing TS2322 in const request: api.DirectInput = {flag: true, id: "hidden"};',
   ],
   [
     "unit/compiler/schemas",
@@ -668,7 +668,7 @@ const faults = [
     "return rules.keys.conditions;",
     "return [];",
     "Schema types > projects conditional names across references and allOf in each direction",
-    'TS2353 in const split: api.SplitInput = {flag: true, token: "ok"};',
+    'TS2353 in const viaRef: api.SplitDependent = {flag: false, reason: "ok"};',
   ],
 ] as const;
 

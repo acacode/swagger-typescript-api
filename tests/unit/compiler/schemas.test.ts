@@ -237,6 +237,7 @@ describe("Schema types", () => {
       ...select("then", { properties, required: ["id", "token"] }),
     };
 
+    const dependency = { dependentRequired: { flag: ["reason"] } };
     const result = await contracts({
       Id: { ...text, readOnly: true },
       Base: base,
@@ -259,10 +260,8 @@ describe("Schema types", () => {
       Typed: {
         allOf: [{ properties: { flag } }, { type: "object", ...condition }],
       },
-      Dependent: {
-        ...base,
-        allOf: [{ dependentRequired: { flag: ["reason"] } }],
-      },
+      Dependent: { ...base, allOf: [dependency] },
+      SplitDependent: { allOf: [ref("Base"), dependency] },
       Patterned: {
         ...base,
         allOf: [
@@ -298,6 +297,8 @@ describe("Schema types", () => {
       const hidden: api.InnerInput = {flag: true, /*TS2322*/id/*end*/: "hidden"};
       const typo: api.Split = {flag: false, /*TS2353*/typo/*end*/: "other"};
       const dependent: api.Dependent = {flag: false, reason: "ok"};
+      const viaRef: api.SplitDependent = {flag: false, reason: "ok"};
+      const invalidDependency: api.SplitDependent = {flag: true, /*TS2353*/typo/*end*/: "bad"};
       const patterned: api.Patterned = {flag: true, x: "ok"};
       const alternate: api.VisibleInput = {flag: false, id: "visible"};
       const visible: api.Visible = {flag: false, token: "visible"};
