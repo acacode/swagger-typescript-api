@@ -68,6 +68,7 @@ import {
   discriminatorHint,
   sourceName,
 } from "./discriminator.ts";
+import { exclusiveDomains } from "./exclusive.ts";
 import { checkSchemaDepth, constraintTarget } from "./limits.ts";
 import {
   finite,
@@ -718,68 +719,6 @@ function allowBigIntFromSibling(scope: Composition | undefined) {
   };
 }
 
-// A value matching either arm must satisfy every conjunct common to both.
-// A kind can select an arm only if the other arm can fail for that kind.
-function exclusiveDomains(
-  { graph, rules }: TranslationContext,
-  scopes: { branch: NodeRef }[]
-): [TypeExpr, TypeExpr] | undefined {
-  const left = scopes[0]?.branch;
-  const right = scopes[1]?.branch;
-
-  if (!graph.dialect.jsonSchema2020 || !left || !right || scopes.length !== 2) {
-    return undefined;
-  }
-
-  const ids = (branch: NodeRef) =>
-    new Set(conjuncts(graph, branch).map(({ node }) => node.id));
-
-  const common = ids(left).intersection(ids(right));
-
-  const wide = schemaLayers(
-    graph,
-    [left, right],
-    "predicates",
-    constraintTarget
-  ).some(({ schema }) => schema["format"] === "int64");
-
-  const kinds: [string, TypeExpr][] = [
-    ["null", literal(null)],
-    ["boolean", "boolean"],
-    ["string", "string"],
-    ["number", wide ? union(["number", "int64"]) : untypedNumber(rules)],
-    ["array", { kind: "array", prefix: [], item: "unknown", min: 0 }],
-    ["object", { kind: "object", fields: [], conditionalNames: "dynamic" }],
-  ];
-
-  let overlap = false;
-  const first: TypeExpr[] = [];
-  const second: TypeExpr[] = [];
-
-  for (const [kind, type] of kinds) {
-    const { local } = kindAnalysis(graph, kind);
-
-    const results = new Map<string, boolean | null>(
-      common.values().map((id) => [id, true])
-    );
-
-    const a = evaluateSchema(graph, left, local, results);
-    const b = evaluateSchema(graph, right, local, results);
-
-    overlap ||= a === true && b === true;
-
-    if (a !== false && b !== true) {
-      first.push(type);
-    }
-
-    if (b !== false && a !== true) {
-      second.push(type);
-    }
-  }
-
-  return overlap ? [union(first), union(second)] : undefined;
-}
-
 function compose(
   context: TranslationContext,
   base: boolean,
@@ -842,7 +781,8 @@ function compose(
         "TypeScript cannot always enforce exactly one matching branch of oneOf."
       );
 
-      const domains = native ? exclusiveDomains(context, scopes) : undefined;
+      const domains =
+        native && !tagged ? exclusiveDomains(context, scopes) : undefined;
 
       parts.push({ kind: key, members, ...(domains && { domains }) });
     } else {

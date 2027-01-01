@@ -655,12 +655,12 @@ function choiceConstraints(
   };
 }
 
-function arrayBranches(member: TypeExpr, required: boolean) {
+function arrayBranches(member: TypeExpr) {
   if (isString(member) || !("members" in member)) {
     return [member];
   }
 
-  return required ? projectedAlternatives(member) : member.members;
+  return projectedAlternatives(member);
 }
 
 function constraintArms(
@@ -677,11 +677,7 @@ function constraintArms(
   }
 
   return member.kind === "anyOf" || member.kind === "oneOf"
-    ? choiceConstraints(
-        arrayBranches(member, requirements !== undefined),
-        lookup,
-        requirements
-      )
+    ? choiceConstraints(arrayBranches(member), lookup, requirements)
     : undefined;
 }
 
@@ -699,7 +695,7 @@ function objectCases(type: TypeExpr): TypeExpr {
   if ("members" in value) {
     const combine = value.kind === "intersection" ? intersect : union;
 
-    return combine(value.members.map(objectCases));
+    return combine(projectedAlternatives(value).map(objectCases));
   }
 
   return value;
@@ -894,7 +890,7 @@ function projectArrayChoices(members: TypeExpr[], lookup: Lookup) {
     }
 
     const group = choiceConstraints(
-      arrayBranches(part, requiresArray),
+      arrayBranches(part),
       lookup,
       requirements ?? { arrays: [], min: 0, max: Infinity }
     );
@@ -2482,9 +2478,7 @@ function untypedObjectChoices(
     return union(objects);
   }
 
-  const possible = objects.filter(
-    (_, index) => choice.domains?.[index] !== "never"
-  );
+  const possible = projectedAlternatives({ ...choice, members: objects });
 
   return projectPresence(choice, lookup)?.type ?? union(possible);
 }

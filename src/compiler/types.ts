@@ -243,7 +243,7 @@ export type TypeExpr =
   | ArrayTypeExpr
   | ObjectTypeExpr
   | { kind: "union" | "intersection" | "anyOf"; members: TypeExpr[] }
-  | { kind: "oneOf"; members: TypeExpr[]; domains?: [TypeExpr, TypeExpr] };
+  | { kind: "oneOf"; members: TypeExpr[]; domains?: TypeExpr[] };
 
 export const isEnumeration = (
   expr: TypeExpr | Enumeration
@@ -424,12 +424,16 @@ export function projectedAlternatives(
   return choice.members.map((member, index) => {
     const domain = domains[index] ?? "unknown";
 
-    const container =
-      !isString(member) &&
-      (member.kind === "object" || member.kind === "array");
+    if (!isString(member) && !isString(domain) && member.kind === domain.kind) {
+      if (domain.kind === "object") {
+        return domain.fields.length
+          ? intersect([member, { kind: "object", fields: domain.fields }])
+          : member;
+      }
 
-    if (container && !isString(domain) && member.kind === domain.kind) {
-      return member;
+      if (domain.kind === "array" && !domain.min) {
+        return member;
+      }
     }
 
     return intersect([member, domain]);
