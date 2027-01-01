@@ -705,7 +705,7 @@ function constraintArms(
     : undefined;
 }
 
-function objectCases(type: TypeExpr): TypeExpr {
+function objectCases(type: TypeExpr, missing?: Set<string>): TypeExpr {
   const value = typeProjection(type);
 
   if (isString(value)) {
@@ -713,13 +713,23 @@ function objectCases(type: TypeExpr): TypeExpr {
   }
 
   if (value.kind === "untyped") {
-    return objectCases(value.object);
+    return objectCases(value.object, missing);
   }
 
   if ("members" in value) {
     const combine = value.kind === "intersection" ? intersect : union;
 
-    return combine(projectedAlternatives(value).map(objectCases));
+    return combine(
+      projectedAlternatives(value).map((part) => objectCases(part, missing))
+    );
+  }
+
+  if (
+    missing &&
+    value.kind === "object" &&
+    value.fields.some((field) => field.required && missing.has(field.name))
+  ) {
+    return "never";
   }
 
   return value;
@@ -2834,11 +2844,67 @@ function sharedNonObjects(
   ]);
 }
 
+// A condition can still require a forbidden key in one of its alternatives.
+// Remove that alternative before an array bound or recursive alias can
+// distribute it into the rest of the intersection.
+function conditionalWinner(
+  choice: TypeExpr,
+  lookup: Lookup
+): TypeExpr | undefined {
+  if (isString(choice) || choice.kind !== "oneOf" || !choice.domains) {
+    return undefined;
+  }
+
+  const [first, second] = choice.domains
+    .entries()
+    .filter(([, domain]) => domain !== "never");
+
+  if (!first || second) {
+    return undefined;
+  }
+
+  const [index, domain] = first;
+  const member = choice.members[index];
+
+  if (member === undefined || isString(domain) || domain.kind !== "object") {
+    return undefined;
+  }
+
+  const missing = new Set(
+    domain.fields.flatMap((field) =>
+      field.type === "never" ? [field.name] : []
+    )
+  );
+
+  if (!missing.size) {
+    return undefined;
+  }
+
+  const members = intersectionMembers([member], (id) =>
+    lookup(id, "constraints")
+  ).toArray();
+
+  const conditional = members.some(
+    (part) =>
+      !isString(part) &&
+      part.kind === "checked" &&
+      part.constraint.kind === "if" &&
+      checksObjectsOnly(part)
+  );
+
+  if (!conditional) {
+    return undefined;
+  }
+
+  return intersect([objectCases(intersect(members), missing), domain]);
+}
+
 function exclusiveChoice(
   choice: Extract<TypeExpr, { kind: "oneOf" }>,
   lookup: Lookup
 ) {
   return (
+    conditionalWinner(choice, lookup) ??
     untypedObjectChoices(choice, lookup) ??
     projectPresence(choice, lookup)?.type ??
     union(projectedAlternatives(choice))
@@ -2852,7 +2918,11 @@ function isChoice(member: TypeExpr) {
 }
 
 function projectContainers(objects: TypeExpr[], lookup: Lookup): TypeExpr[] {
-  const members = projectArrayChoices(objects, lookup);
+  const restricted = objects.map(
+    (member) => conditionalWinner(member, lookup) ?? member
+  );
+
+  const members = projectArrayChoices(restricted, lookup);
   const { parts, limit, rest, groups } = containerConstraints(members, lookup);
 
   if (!groups.length && limit === "unknown") {
@@ -2934,7 +3004,7 @@ function projectContainers(objects: TypeExpr[], lookup: Lookup): TypeExpr[] {
     ];
 
     return !isString(member) && member.kind === "object"
-      ? result.map(objectCases)
+      ? result.map((part) => objectCases(part))
       : [intersect(result)];
   }
 

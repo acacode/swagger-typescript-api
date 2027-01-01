@@ -121,6 +121,12 @@ function sharedAssertions(
 
 type Evaluate = (local: Predicate<Raw>) => boolean | null;
 
+type Failure = (
+  evaluate: Evaluate,
+  local: Predicate<Raw>,
+  winner: Evaluate
+) => TypeExpr | undefined;
+
 function objectDomain(fields: Field[]): TypeExpr {
   return { kind: "object", fields, conditionalNames: "dynamic" };
 }
@@ -130,7 +136,8 @@ function objectDomain(fields: Field[]): TypeExpr {
 function objectFailure(
   names: Set<string>,
   evaluate: Evaluate,
-  local: Predicate<Raw>
+  local: Predicate<Raw>,
+  winner: Evaluate
 ): TypeExpr | undefined {
   const fields: Field[] = [];
 
@@ -163,6 +170,23 @@ function objectFailure(
         type: present === true ? "never" : "unknown",
       });
     }
+  }
+
+  // Check omissions together. A conditional can require x only if n is
+  // missing, even when neither key alone is mandatory for the winner.
+  const missing = new Set(
+    fields.flatMap((field) => (field.required ? [] : [field.name]))
+  );
+
+  if (
+    missing.size &&
+    winner((schema) =>
+      strings(schema["required"]).some((key) => missing.has(key))
+        ? false
+        : local(schema)
+    ) === false
+  ) {
+    return "never";
   }
 
   return fields.length ? objectDomain(fields) : undefined;
@@ -263,12 +287,12 @@ export function exclusiveDomains(
   const names = objectKeys(context, layers);
   const evaluate = sharedAssertions(graph, branches, names === undefined);
 
-  const failures = new Map<string, typeof arrayFailure>([
-    ["array", arrayFailure],
-  ]);
+  const failures = new Map<string, Failure>([["array", arrayFailure]]);
 
   if (names) {
-    failures.set("object", (test, local) => objectFailure(names, test, local));
+    failures.set("object", (test, local, winner) =>
+      objectFailure(names, test, local, winner)
+    );
   }
 
   const kinds: [string, TypeExpr][] = [
@@ -304,19 +328,24 @@ export function exclusiveDomains(
 
     for (const [index, domain] of domains.entries()) {
       const result = results[index];
+      const winner = branches[index];
 
-      if (result === false || (certain && result !== true)) {
+      if (!winner || result === false || (certain && result !== true)) {
         continue;
       }
 
       const others = possible.length - Number(result === null);
 
       const rival =
-        others === 1
-          ? possible.find((branch) => branch !== branches[index])
-          : undefined;
+        others === 1 ? possible.find((branch) => branch !== winner) : undefined;
 
-      const guard = rival && failure?.((test) => evaluate(test)(rival), local);
+      const guard =
+        rival &&
+        failure?.(
+          (test) => evaluate(test)(rival),
+          local,
+          (test) => evaluateSchema(graph, winner, test)
+        );
 
       overlap ||= guard !== undefined;
       domain.push(guard ?? type);
