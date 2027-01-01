@@ -60,6 +60,36 @@ const source = schemaDocument("3.1.2", {
     if: { properties: { flag: { const: false } } },
     ...branch("then", positive),
   },
+  Method: {
+    ...bounded,
+    properties: { ...base.properties, toString: { type: "string" } },
+    if: active,
+    ...branch("then", {
+      required: ["toString"],
+      patternProperties: { "^to": { type: "string" } },
+    }),
+  },
+  Overlap: {
+    ...bounded,
+    properties: { ...base.properties, xid: { type: "string" } },
+    if: active,
+    ...branch("then", {
+      required: ["xid"],
+      patternProperties: { "^x": { type: "string" }, id$: { const: "ok" } },
+    }),
+  },
+  PatternId: {
+    ...bounded,
+    properties: { ...base.properties, xid: true },
+    if: active,
+    ...branch("then", {
+      required: ["xid"],
+      patternProperties: {
+        "^x": { type: "integer" },
+        id$: { type: "integer", format: "int64" },
+      },
+    }),
+  },
   Wide: {
     ...bounded,
     properties: {
@@ -131,6 +161,15 @@ describe("Conditional tags", () => {
         const bypass: api.Implicit = { known: 1, flag: true };
         const /*TS2322*/absentLabel/*end*/: api.Implicit = { known: 1 };
         const /*TS2322*/falseTag/*end*/: api.Implicit = { known: 1, flag: false };
+        const own: api.Method = { known: 1, flag: true, toString: "ok" };
+        const inactiveMethod: api.Method = { known: 1 };
+        const /*TS2322*/inherited/*end*/: api.Method = { known: 1, flag: true };
+        const matched: api.Overlap = { known: 1, flag: true, xid: "ok" };
+        const unmatched: api.Overlap = { known: 1, flag: false, xid: "other" };
+        const /*TS2322*/partial/*end*/: api.Overlap = { known: 1, flag: true, xid: "other" };
+        const exactId: api.PatternId = { known: 1, flag: true, xid: 1n };
+        const plainId: api.PatternId = { known: 1, flag: false, xid: 1 };
+        const /*TS2322*/wrongId/*end*/: api.PatternId = { known: 1, flag: true, xid: 1 };
         const wide: api.Wide = { known: 1, flag: 1n, label: "ok" };
         const other: api.Wide = { known: 1, flag: 0n };
         const /*TS2322*/missingWide/*end*/: api.Wide = { known: 1, flag: 1n };
