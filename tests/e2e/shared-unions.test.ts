@@ -78,9 +78,11 @@ describe("Repeated inline unions", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
-  it.each(["items", "items and patterns"])(
+  it.each(["items", "items and patterns", "a bounded prefix and patterns"])(
     "accepts reversed allOf with recursion through %s",
     async (mode) => {
+      const bounded = mode === "a bounded prefix and patterns";
+
       function tree(
         name: string,
         reverse: boolean,
@@ -92,10 +94,11 @@ describe("Repeated inline unions", () => {
         const choice = { $ref: `#/components/schemas/${branch}` };
         const parts = [{ $ref, properties: { x: { const: 1 } } }, choice];
         const pattern = constraint ?? (mode === "items" ? undefined : choice);
+        const item = { $ref: `#/components/schemas/${name}` };
 
         return {
           [node]: {
-            items: { $ref: `#/components/schemas/${name}` },
+            ...(bounded ? { prefixItems: [item] } : { items: item }),
             ...(pattern && { patternProperties: { "^x": pattern } }),
           },
           [branch]: {
@@ -103,7 +106,13 @@ describe("Repeated inline unions", () => {
             if: { required: ["n"] },
             else: { required: ["x"] },
           },
-          [name]: { allOf: reverse ? parts.toReversed() : parts },
+          [name]: {
+            allOf: reverse ? parts.toReversed() : parts,
+            ...(bounded && {
+              unevaluatedItems: false,
+              unevaluatedProperties: { type: "integer" },
+            }),
+          },
         };
       }
 
@@ -122,7 +131,8 @@ describe("Repeated inline unions", () => {
           declare const a: api.Forward, b: api.Reversed;
           const forward: api.Forward = b;
           const reversed: api.Reversed = a;
-          const ok: api.Forward = [[{ x: 1 }, { n: "ok" }]];
+          const ok: api.Forward = [[{ x: 1 }]];
+          const ${bounded ? "/*TS2322*/pair/*end*/" : "pair"}: api.Forward = [[{ x: 1 }, { n: "ok" }]];
           const branch: api.ForwardBranch = { x: 2 };
           const converted: api.Converted = { x: 1n };
           const one: { x: 1 } = { x: 1 };
