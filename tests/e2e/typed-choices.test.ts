@@ -92,6 +92,141 @@ const source = doc({
 });
 
 describe.each(fetchModes)("Unevaluated object properties (%s)", (mode) => {
+  it("uses the fallback for every key when branches only test presence or non-objects", async () => {
+    const remaining = { unevaluatedProperties: count };
+    const prefix = { prefixItems: [name] };
+    const presence = [{ required: ["n"] }, { required: ["x"] }];
+    const allOf = [{ $ref: "#/components/schemas/Guard" }];
+    const anyOf = [prefix, { prefixItems: [count] }];
+
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/some": save("some", "Some"),
+        "/all": save("all", "All"),
+        "/one": save("one", "One"),
+        "/mixed": save("mixed", "Mixed"),
+      },
+      components: {
+        schemas: {
+          Guard: { minimum: 1 },
+          All: { ...remaining, allOf },
+          Some: { ...remaining, anyOf },
+          One: { type: "object", ...remaining, anyOf: presence },
+          Mixed: { ...remaining, anyOf: presence },
+          Wide: {
+            anyOf,
+            unevaluatedProperties: { ...count, format: "int64" },
+          },
+          Open: { ...remaining, allOf: [{ additionalProperties: true }] },
+          Inner: { ...remaining, allOf: [{ unevaluatedProperties: name }] },
+          Present: {
+            type: "object",
+            ...remaining,
+            allOf: [{ required: ["x"] }],
+          },
+          Conditional: {
+            type: "object",
+            ...remaining,
+            if: { type: "string" },
+            else: { required: ["x"] },
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+        declare const items: api.Client["items"];
+        const bad = { x: "a" };
+        const data = { x: 1, y: 2 };
+        const all: api.All = false;
+        const some: api.Some = ["a"];
+        const valid: api.All & api.Some & api.One = data;
+        const big: api.Wide = { id: 2n };
+        const open: api.Open & api.Inner = bad;
+        const /*TS2322*/wrong/*end*/: api.All = bad;
+        const /*TS2322*/extra/*end*/: api.Some = bad;
+        const /*TS2322*/required/*end*/: api.One = bad;
+        const /*TS2322*/missing/*end*/: api.One = {};
+        const /*TS2322*/ordinary/*end*/: api.Wide = data;
+        declare const one: api.One;
+        const selected: number | undefined = one.x;
+        interface Row { x: number }
+        declare const row: Row;
+        const requiredRow: api.Present & api.Conditional = row;
+        const /*TS2322*/present/*end*/: api.Present = bad;
+        const /*TS2322*/conditional/*end*/: api.Conditional = bad;
+        items.one({ body: row });
+        items.some({ body: [1] });
+        items.mixed({ body: ["a"] });
+        items.all({ body: null });
+        items.all({ /*TS2322*/body/*end*/: bad });
+        items.some({ /*TS2322*/body/*end*/: bad });
+        items.one({ /*TS2322*/body/*end*/: bad });
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks extra request values without constraining evaluated fields", async () => {
+    const remaining = { type: "object", unevaluatedProperties: count };
+    const label = { properties: { label: name } };
+
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/label": save("label", "Labelled"),
+        "/value": save("value", "Value"),
+        "/branch": save("branch", "Branch"),
+      },
+      components: {
+        schemas: {
+          Name: label,
+          Guard: { minimum: 1 },
+          Value: {
+            ...label,
+            allOf: [{ $ref: "#/components/schemas/Guard" }],
+            unevaluatedProperties: count,
+          },
+          Labelled: {
+            ...remaining,
+            allOf: [{ $ref: "#/components/schemas/Name" }],
+          },
+          Branch: {
+            ...remaining,
+            anyOf: [label, { patternProperties: { "^tag": name } }],
+          },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+        declare const items: api.Client["items"];
+        interface Named { label: string; n: number }
+        declare const row: Named;
+        const named: api.Labelled = row;
+        items.label({ body: row });
+        items.value({ body: false });
+        items.value({ body: null });
+        function forward<T extends api.Labelled>(body: T) { items.label({ body }); }
+        function bad<T extends { label: string; x: string }>(body: T) {
+          items.label(/*TS2345*/{ body }/*end*/);
+        }
+        items.branch({ body: { label: "a", tag0: "b", x: 1 } });
+        const wrong = { body: { label: "a", x: "bad" } };
+        items.label(/*TS2345*/wrong/*end*/);
+        items.branch(/*TS2345*/wrong/*end*/);
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("keeps non-objects when no branch can evaluate a property", async () => {
     const closed = { unevaluatedProperties: false };
     const arms = [{ $ref: "#/components/schemas/Rows" }, { minimum: 1 }];
