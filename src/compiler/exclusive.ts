@@ -3,7 +3,7 @@ import { evaluateSchema, kindAnalysis } from "../dialects/predicate.ts";
 import type { Predicate } from "../dialects/predicate.ts";
 import { isNumber, isRecord, isString, strings } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
-import { conjuncts, hidden } from "./composition.ts";
+import { closedObjectOverlap, conjuncts, hidden } from "./composition.ts";
 import type { TranslationContext } from "./containers.ts";
 import { untypedNumber } from "./containers.ts";
 import { constraintTarget } from "./limits.ts";
@@ -289,17 +289,8 @@ function winnerDomains(
   });
 }
 
-export function exclusiveDomains(
-  context: TranslationContext,
-  scopes: { branch: NodeRef }[]
-): TypeExpr[] | undefined {
+function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
   const { graph, rules } = context;
-
-  if (!graph.dialect.jsonSchema2020 || scopes.length ** 2 > typeProductLimit) {
-    return undefined;
-  }
-
-  const branches = scopes.map(({ branch }) => branch);
 
   const layers = [
     ...schemaLayers(graph, branches, "predicates", constraintTarget),
@@ -375,4 +366,23 @@ export function exclusiveDomains(
   }
 
   return overlap ? winnerDomains(context, domains, kinds) : undefined;
+}
+
+export function exclusiveDomains(
+  context: TranslationContext,
+  scopes: { branch: NodeRef }[]
+): TypeExpr[] | undefined {
+  const { dialect } = context.graph;
+
+  if (dialect.swagger || scopes.length ** 2 > typeProductLimit) {
+    return undefined;
+  }
+
+  const branches = scopes.map(({ branch }) => branch);
+
+  if (closedObjectOverlap(context, branches)) {
+    return branches.map(() => "never");
+  }
+
+  return dialect.jsonSchema2020 ? overlapDomains(context, branches) : undefined;
 }

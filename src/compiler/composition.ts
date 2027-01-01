@@ -123,6 +123,60 @@ function closedKeys(schema: Raw) {
   return names.every(isString) ? [...propertyNames(schema), ...names] : null;
 }
 
+// An open arm cannot fail if it only tests optional keys forbidden by
+// the parent. Count occurrences, even when two references share a target.
+export function closedObjectOverlap(
+  { graph, schema }: TranslationContext,
+  branches: NodeRef[]
+) {
+  if (schema["type"] !== "object" || legacyNullable(graph, schema)) {
+    return false;
+  }
+
+  const keys = closedKeys(schema);
+
+  if (!keys) {
+    return false;
+  }
+
+  const allowed = new Set(keys);
+  const known = new Map<string, boolean>();
+
+  function covers(value: JsonValue | undefined) {
+    if (!isRecord(value)) {
+      return value === true && graph.dialect.jsonSchema2020;
+    }
+
+    const { type, additionalProperties } = value;
+
+    if (type !== undefined && type !== "object") {
+      return false;
+    }
+
+    return (
+      (additionalProperties === undefined || additionalProperties === true) &&
+      onlyKeywords(value, ["type", "properties", "additionalProperties"]) &&
+      propertyNames(value).every((name) => !allowed.has(name))
+    );
+  }
+
+  let found = false;
+
+  for (const branch of branches) {
+    const { id, value } = constraintTarget(graph, branch);
+    const match = known.get(id) ?? covers(value);
+    known.set(id, match);
+
+    if (match && found) {
+      return true;
+    }
+
+    found ||= match;
+  }
+
+  return false;
+}
+
 export function parameterObjects(graph: Graph) {
   const objects = kindAnalysis(graph, "object");
   const results = new Map<string, boolean | null>();

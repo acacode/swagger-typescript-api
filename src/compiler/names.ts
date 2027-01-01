@@ -307,6 +307,14 @@ export function typeProjection(expr: TypeExpr): TypeExpr {
     current = current.projection ?? current.type;
   }
 
+  if (
+    !isString(current) &&
+    current.kind === "oneOf" &&
+    current.domains?.every((domain) => domain === "never") === true
+  ) {
+    return "never";
+  }
+
   return !isString(current) && current.kind === "object"
     ? objectProjection(current)
     : current;
