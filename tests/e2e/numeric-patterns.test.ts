@@ -119,6 +119,18 @@ const source = doc({
       UntypedResult: literalSibling(
         conditional(conditional({ maximum: 1 }), guardedChoice(exact, {}))
       ),
+      NumericResult: literalSibling(
+        conditional(
+          conditional({ maximum: 1 }),
+          guardedChoice(exact, { type: "number" })
+        )
+      ),
+      TouchingResult: literalSibling(
+        conditional(
+          { minimum: 1 },
+          guardedChoice({ ...exact, maximum: 1 }, integer)
+        )
+      ),
       DisjointResult: literalSibling(
         conditional(
           { minimum: 2 },
@@ -218,6 +230,8 @@ const source = doc({
     "/splitResult": save("splitResult", "SplitResult"),
     "/guardedResult": save("guardedResult", "GuardedResult"),
     "/untypedResult": save("untypedResult", "UntypedResult"),
+    "/numericResult": save("numericResult", "NumericResult"),
+    "/touchingResult": save("touchingResult", "TouchingResult"),
     "/disjointResult": save("disjointResult", "DisjointResult"),
     "/sharedResult": save("sharedResult", "SharedResult"),
     "/guardedInteger": save("guardedInteger", "GuardedInteger"),
@@ -276,6 +290,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         type GuardedResult = Assert<Equal<api.GuardedResult["xb"], number | bigint | undefined>>;
         const guardedResult: api.GuardedResult = {xb: 1n};
         type UntypedResult = Assert<Equal<api.UntypedResult["xb"], number | undefined>>;
+        type NumericResult = Assert<Equal<api.NumericResult["xb"], number | bigint | undefined>>;
+        type TouchingResult = Assert<Equal<api.TouchingResult["xb"], number | bigint | undefined>>;
         type DisjointResult = Assert<Equal<api.DisjointResult["xb"], number | undefined>>;
         const sharedResult: api.SharedResult = {xb: 1n};
         const selectedInteger: api.GuardedInteger = {xb: 1n};
@@ -311,6 +327,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         items.splitResult({body: {/*TS2322*/xb/*end*/: 1n}});
         items.guardedResult({body: {xb: 1}});
         items.guardedResult({body: {/*TS2322*/xb/*end*/: 1n}});
+        items.numericResult({body: {/*TS2322*/xb/*end*/: 1n}});
+        items.touchingResult({body: {/*TS2322*/xb/*end*/: 1n}});
         items.guardedInteger({body: {xb: 1n}});
         items.disjoint({body: {/*TS2322*/xb/*end*/: 1n}});
         items.format({body: {xb: 1}});
@@ -353,6 +371,7 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         const body = { xb: 2 };
         assert.equal((await items.guard({body})).body.data.xb, 2);
         assert.equal((await items.disjointResult({body})).body.data.xb, 2);
+        assert.equal((await items.touchingResult({body})).body.data.xb, 2);
         assert.equal((await items.split({body})).body.data.xb, ${mode === "zod" ? "2" : "2n"});
         assert.equal((await items.range({body})).body.data.xb, 2n);
         assert.equal((await items.convert({body})).body.data.xb, 2n);
@@ -372,6 +391,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         assert.equal((await items.splitResult({body})).body.data.xb, 1);
         assert.equal((await items.guardedResult({body})).body.data.xb, ${mode === "zod" ? "1" : "1n"});
         assert.equal((await items.untypedResult({body})).body.data.xb, 1);
+        assert.equal((await items.numericResult({body})).body.data.xb, ${mode === "zod" ? "1" : "1n"});
+        assert.equal((await items.touchingResult({body})).body.data.xb, ${mode === "zod" ? "1" : "1n"});
         assert.equal((await items.disjointResult({body})).body.data.xb, 1);
         assert.equal((await items.sharedResult({body})).body.data.xb, ${mode === "zod" ? "1" : "1n"});
         assert.equal((await items.guardedInteger({body: {xb: 1n}})).body.data.xb, ${mode === "zod" ? "1n" : "1"});
@@ -379,6 +400,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
           await assert.rejects(items.disjoint({body: {xb: 1n}}));
           await assert.rejects(items.splitResult({body: {xb: 1n}}));
           await assert.rejects(items.guardedResult({body: {xb: 1n}}));
+          await assert.rejects(items.numericResult({body: {xb: 1n}}));
+          await assert.rejects(items.touchingResult({body: {xb: 1n}}));
         }
         wire = '{"xb":9223372036854775808}';
         assert.equal((await items.range({body})).body.data.xb, 2 ** 63);
