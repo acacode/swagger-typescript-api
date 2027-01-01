@@ -41,6 +41,16 @@ const source = schemaDocument("3.1.2", {
     ],
   },
   Entries: { ...pair, properties: { left: labels, right: flags } },
+  Checked: {
+    ...pair,
+    properties: {
+      left: {
+        type: "object",
+        patternProperties: { "^label-": { ...text, minLength: 1 } },
+      },
+      right: labels,
+    },
+  },
   Choices: { anyOf: [labels, flags] },
   Mixed: { type: "object", anyOf: [labels, left] },
   Numeric: {
@@ -85,6 +95,8 @@ describe("Pattern dictionaries in index signatures", () => {
         const label: string | undefined = entries.left["label-key"];
         const ready: boolean | undefined = entries.right["a-ready"];
         const invalid: api.Entries = {left: {/*TS2322*/"label-a"/*end*/: 1}, right: {}};
+        const checked: api.Checked = {left: {"label-a": "ok"}, right: {}};
+        const wrongLabel: api.Checked = {left: {/*TS2322*/"label-a"/*end*/: 1}, right: {}};
         const choice: api.Choices = {"label-a": true, "a-ready": true, constructor: 1};
         const intersected: api.Intersected = {constructor: 1, toString: 2};
         const mixed: api.Mixed = {"label-a": "ok", toString: 1};
