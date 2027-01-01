@@ -881,6 +881,7 @@ function taggedIntegerProjections({ node, rules }: TranslationContext) {
 interface RemainingFields {
   known: Map<string, TypeExpr>;
   split?: RemainingKeys;
+  recursive?: string;
 }
 
 function absentDictionary(name: string, additional: Scalar): ObjectTypeExpr {
@@ -890,6 +891,21 @@ function absentDictionary(name: string, additional: Scalar): ObjectTypeExpr {
     index: additional,
     additional,
   };
+}
+
+// A declaration on the same object already checks the recursive value.
+// Repeating its union on this required key expands recursive intersections.
+function presentProperty(name: string): ObjectTypeExpr {
+  const type = union([
+    literal(null),
+    "boolean",
+    "string",
+    "number",
+    "int64",
+    { kind: "mapped", wire: "unknown", projection: "object" },
+  ]);
+
+  return { kind: "object", fields: [{ name, required: true, type }] };
 }
 
 // Without the only exceptional name every entry uses the fallback.
@@ -918,13 +934,12 @@ function remainingDictionary(
     return mixed;
   }
 
-  const dictionary = union([
-    absentDictionary(name, additional),
-    {
-      ...mixed,
-      fields: [{ name, type: index, required: true }],
-    },
-  ]);
+  const present: TypeExpr =
+    bounds.recursive === name
+      ? intersect([{ ...mixed, fields: [] }, presentProperty(name)])
+      : { ...mixed, fields: [{ name, type: index, required: true }] };
+
+  const dictionary = union([absentDictionary(name, additional), present]);
 
   return fields.length
     ? intersect([dictionary, { kind: "object", fields }])
@@ -1448,6 +1463,44 @@ function remainingArms(
   );
 }
 
+function dictionarySplit(
+  { graph, schema }: WireContext,
+  roots: NodeRef[],
+  fields: Field[],
+  required: Set<string>,
+  split: RemainingKeys
+) {
+  const recursive = fields.find(
+    (field) => !isString(field.type) && field.type.kind === "ref"
+  );
+
+  if (!recursive) {
+    return !required.size &&
+      (schema["anyOf"] === undefined ||
+        roots.some(
+          ({ value }) => isRecord(value) && !Object.keys(value).length
+        ))
+      ? { split }
+      : {};
+  }
+
+  const { name } = recursive;
+
+  const declares = (root: NodeRef) =>
+    conjuncts(graph, root).some(
+      ({ schema: { properties } }) =>
+        isRecord(properties) && Object.hasOwn(properties, name)
+    );
+
+  const common =
+    split.possible.length === 1 &&
+    (schema["allOf"] === undefined
+      ? roots.every(declares)
+      : roots.some(declares));
+
+  return { split, ...(common && { recursive: name }) };
+}
+
 // A successful arm can evaluate a key instead of the fallback. Bound
 // dictionary values by both possibilities without adding more JSON kinds.
 function remainingChoice(
@@ -1499,19 +1552,12 @@ function remainingChoice(
   if (!closed) {
     const known = remainingFields(fields, required, additional, index);
 
-    const split =
-      fields.some(
-        (field) => !isString(field.type) && field.type.kind === "ref"
-      ) ||
-      (!required.size &&
-        (schema["anyOf"] === undefined ||
-          roots.some(
-            ({ value }) => isRecord(value) && !Object.keys(value).length
-          )));
-
     const projection =
       presenceAlternative(schema, fields, required, additional, index) ??
-      projectRemaining(type, index, { known, ...(split && { split: bounds }) });
+      projectRemaining(type, index, {
+        known,
+        ...dictionarySplit(context, roots, fields, required, bounds),
+      });
 
     return { keys: bounds, projection };
   }
