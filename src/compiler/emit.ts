@@ -3366,6 +3366,7 @@ type Projection = ReturnType<typeof projection> & {
   closedObject: () => ts.TypeNode;
   patternBranches: () => ReturnType<typeof patternBranches>;
   budgets: ReturnType<typeof typeProducts>["budgets"];
+  origins: ReturnType<typeof typeProducts>["origins"];
   declaredKeys: (keys: string[], guarded: boolean) => ts.TypeNode;
 };
 
@@ -3514,6 +3515,10 @@ interface SharedType {
   bind: (type: ts.TypeNode) => void;
 }
 
+function runtimeCheck(type: TypeExpr) {
+  return type === "integer" || (!isString(type) && type.kind === "checked");
+}
+
 function typeEmitter(
   context: Projection,
   node: NodeRef,
@@ -3561,8 +3566,27 @@ function typeEmitter(
       return render(item, true);
     }
 
+    // The projection can erase a constraint or turn oneOf into a union.
+    // Keep that distinction when inferring keys from a satisfied anyOf.
+    function project() {
+      const result = expressionType(member, context, emit, repeated);
+
+      if (
+        runtimeCheck(expr) ||
+        (!isString(expr) &&
+          expr.kind === "intersection" &&
+          expr.members.some(runtimeCheck))
+      ) {
+        context.origins.set(result, "checked");
+      } else if (!isString(expr) && expr.kind === "anyOf") {
+        context.origins.set(result, "anyOf");
+      }
+
+      return result;
+    }
+
     if (!share && (isString(member) || member.kind !== "intersection")) {
-      return expressionType(member, context, emit, repeated);
+      return project();
     }
 
     if (items.has(member)) {
@@ -3570,7 +3594,7 @@ function typeEmitter(
     }
 
     items.set(member, undefined);
-    const body = expressionType(member, context, emit, repeated);
+    const body = project();
 
     if (ts.isIntersectionTypeNode(body)) {
       context.budgets.set(body, count);
@@ -3792,6 +3816,7 @@ export function emitDeclarations(
     closedObject,
     declaredKeys,
     budgets: products.budgets,
+    origins: products.origins,
     patternBranches: () =>
       (branches ??= patternBranches(
         [...env.types.values(), ...inlineTypes],

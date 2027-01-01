@@ -543,6 +543,7 @@ function overflow(source: NodeRef) {
 export function typeProducts(unique: (name: string) => string) {
   const aliases = new Map<string, { type: ts.TypeNode; source: NodeRef }>();
   const widths = new Map<ts.TypeNode, number>();
+  const origins = new WeakMap<ts.Node, "anyOf" | "checked">();
   const budgets = new Map<ts.IntersectionTypeNode, (amount: number) => void>();
 
   const nativeEnums = new Map<
@@ -816,6 +817,62 @@ export function typeProducts(unique: (name: string) => string) {
     return create(factory.createUnionTypeNode(records));
   }
 
+  function emittedTerms(type: ts.IntersectionTypeNode | ts.UnionTypeNode) {
+    return ts.isIntersectionTypeNode(type)
+      ? (reduced.get(type) ?? type.types)
+      : type.types;
+  }
+
+  function constrained(type: ts.TypeNode) {
+    return (
+      type.kind === ts.SyntaxKind.UnknownKeyword ||
+      walk(type).some((node) => origins.get(node) === "checked")
+    );
+  }
+
+  // A satisfied anyOf still contributes names for fresh literals. The
+  // surviving factors own any constraints on those names, including indexes.
+  function impliedFields(
+    parts: ts.TypeNode[],
+    dropped: Map<ts.TypeNode, ts.TypeNode>,
+    count: (amount: number) => void
+  ) {
+    const collect = projectionGroups(resolve, emittedTerms);
+    const kept = parts.map((part) => dropped.get(part) ?? part);
+    const { direct, groups: known } = collect(asUses(kept), true);
+
+    if (known.has(indexSignature) || direct.keys().some(constrained)) {
+      return null;
+    }
+
+    const removed = collect(asUses([...dropped.keys()]), true).groups;
+    const members = [];
+
+    for (const name of removed.keys()) {
+      if (name !== indexSignature && !known.has(name)) {
+        count(1);
+        members.push(
+          factory.createPropertySignature(
+            undefined,
+            factory.createStringLiteral(name),
+            factory.createToken(ts.SyntaxKind.QuestionToken),
+            factory.createKeywordTypeNode(ts.SyntaxKind.UnknownKeyword)
+          )
+        );
+      }
+    }
+
+    if (!members.length) {
+      return null;
+    }
+
+    count(1);
+    const extra = factory.createTypeLiteralNode(members);
+    generatedTerm(extra);
+
+    return extra;
+  }
+
   function reduceOverflow(
     type: ts.IntersectionTypeNode,
     count: (amount: number) => void,
@@ -867,13 +924,13 @@ export function typeProducts(unique: (name: string) => string) {
       }
     }
 
-    const implied = new Map<ts.TypeNode, boolean>();
+    const implied = new Map<ts.TypeNode, ts.TypeNode | null>();
 
-    function included(arm: ts.TypeNode): boolean {
+    function included(arm: ts.TypeNode): ts.TypeNode | null {
       const target = resolve(arm);
 
       if (seen.has(target)) {
-        return true;
+        return target;
       }
 
       const known = implied.get(target);
@@ -882,17 +939,24 @@ export function typeProducts(unique: (name: string) => string) {
         return known;
       }
 
-      let covered: boolean;
+      let covered: ts.TypeNode | null = null;
 
       if (ts.isUnionTypeNode(target)) {
-        covered = !nativeEnums.has(target) && target.types.some(included);
+        const match = nativeEnums.has(target)
+          ? undefined
+          : target.types.find(included);
+
+        if (match) {
+          covered = origins.get(target) === "anyOf" ? included(match) : target;
+        }
       } else if (ts.isIntersectionTypeNode(target)) {
-        covered = target.types.every(included);
-      } else {
-        covered =
-          ts.isTypeLiteralNode(target) &&
-          target.members.length > 0 &&
-          target.members.every((field) => required.has(factors.key(field)));
+        covered = target.types.every(included) ? target : null;
+      } else if (
+        ts.isTypeLiteralNode(target) &&
+        target.members.length > 0 &&
+        target.members.every((field) => required.has(factors.key(field)))
+      ) {
+        covered = target;
       }
 
       implied.set(target, covered);
@@ -900,14 +964,26 @@ export function typeProducts(unique: (name: string) => string) {
       return covered;
     }
 
-    const candidates = [...owners.keys()].filter((part) => {
+    const dropped = new Map<ts.TypeNode, ts.TypeNode>();
+    const original = [...owners.keys()];
+
+    const candidates = original.filter((part) => {
       const target = resolve(part);
 
-      return (
-        !ts.isUnionTypeNode(target) ||
-        nativeEnums.has(target) ||
-        !factors.choices(target).terms.values().some(included)
-      );
+      const witness =
+        ts.isUnionTypeNode(target) && !nativeEnums.has(target)
+          ? factors
+              .choices(target)
+              .terms.values()
+              .map(included)
+              .find((arm) => arm !== null)
+          : undefined;
+
+      if (witness && origins.get(target) === "anyOf") {
+        dropped.set(part, witness);
+      }
+
+      return !witness;
     });
 
     const joined = taggedProduct(
@@ -928,6 +1004,12 @@ export function typeProducts(unique: (name: string) => string) {
 
       return owner && owner !== part ? armReference(owner, part) : part;
     });
+
+    const extra = dropped.size ? impliedFields(original, dropped, count) : null;
+
+    if (extra) {
+      parts.push(extra);
+    }
 
     if (joined || candidates.length !== owners.size) {
       const size = retry(parts);
@@ -1096,12 +1178,6 @@ export function typeProducts(unique: (name: string) => string) {
     widths.set(type, count);
 
     return count;
-  }
-
-  function emittedTerms(type: ts.IntersectionTypeNode | ts.UnionTypeNode) {
-    return ts.isIntersectionTypeNode(type)
-      ? (reduced.get(type) ?? type.types)
-      : type.types;
   }
 
   function fieldReference({ owner, value }: FieldUse) {
@@ -1770,5 +1846,13 @@ export function typeProducts(unique: (name: string) => string) {
     ];
   }
 
-  return { register, checkDeclarations, check, simplify, budgets, widths };
+  return {
+    register,
+    checkDeclarations,
+    check,
+    simplify,
+    budgets,
+    widths,
+    origins,
+  };
 }
