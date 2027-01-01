@@ -89,7 +89,15 @@ function recordArm(type: ts.TypeNode) {
     return null;
   }
 
-  return ts.isTypeLiteralNode(object) ? { guard, object } : null;
+  if (!ts.isTypeLiteralNode(object)) {
+    return null;
+  }
+
+  const last = object.members.at(-1);
+  const index = last && ts.isIndexSignatureDeclaration(last) ? last : undefined;
+  const members = index ? object.members.slice(0, -1) : object.members;
+
+  return { guard, members, index };
 }
 
 function projectedChoices(
@@ -362,22 +370,30 @@ function projectedChoices(
 
     const fields: Column[] = [];
     let guard: ts.TypeNode | undefined;
+    let index: ts.IndexSignatureDeclaration | undefined;
 
     for (const { record, owner } of recordArms(group, part, count)) {
-      if (!record || !record.object.members.length) {
+      if (!record || !record.members.length) {
         return null;
       }
 
-      const { members } = record.object;
+      const { members } = record;
+
+      const sameIndex =
+        index && record.index
+          ? key(index) === key(record.index)
+          : index === record.index;
 
       if (
         fields.length &&
-        (!!record.guard !== !!guard || fields.length !== members.length)
+        (!!record.guard !== !!guard ||
+          fields.length !== members.length ||
+          !sameIndex)
       ) {
         return null;
       }
 
-      ({ guard } = record);
+      ({ guard, index } = record);
 
       for (const [i, field] of members.entries()) {
         if (
@@ -407,7 +423,7 @@ function projectedChoices(
     }
 
     return fields.filter(({ values }) => values.size > 1).length === 1
-      ? { fields, guard }
+      ? { fields, guard, index }
       : null;
   }
 
@@ -564,9 +580,13 @@ export function typeProducts(unique: (name: string) => string) {
         return part;
       }
 
-      const object = create(
-        factory.createTypeLiteralNode(record.fields.map(property))
-      );
+      const members: ts.TypeElement[] = record.fields.map(property);
+
+      if (record.index) {
+        members.push(record.index);
+      }
+
+      const object = create(factory.createTypeLiteralNode(members));
 
       return record.guard
         ? create(factory.createIntersectionTypeNode([record.guard, object]))

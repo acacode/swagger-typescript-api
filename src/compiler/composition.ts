@@ -76,10 +76,27 @@ export function patternKey(
   };
 }
 
-export function literalPatternName(source: string) {
+function literalPatternName(source: string) {
   const key = patternKey(source);
 
   return key && !key.prefix && !key.suffix ? key.name : undefined;
+}
+
+export function groupPatterns<T extends { key: string; pattern: RegExp }>(
+  patterns: T[]
+) {
+  const groups = Map.groupBy(patterns, ({ key }) => literalPatternName(key));
+  const others = groups.get(undefined) ?? [];
+  const names = new Set(groups.keys().filter(isString));
+
+  function matching(name: string) {
+    return [
+      ...(groups.get(name) ?? []),
+      ...others.filter(({ pattern }) => pattern.test(name)),
+    ];
+  }
+
+  return { names, others, matching };
 }
 
 function patternNames(schema: Raw) {
@@ -283,6 +300,7 @@ export interface Composition {
   arrayBranches?: Map<string, Composition | undefined>;
   projectKeys: boolean;
   dictionaryFields: Map<string, boolean> | null;
+  int64Index: Set<string> | "all" | undefined;
   container: "array" | "object" | "mixed" | undefined;
   declared: Set<string>;
   keys: ObjectKeys | undefined;
@@ -503,7 +521,8 @@ function groupProperties(
 
   for (const { node, schema } of layers) {
     const patterns = propertyPatterns(graph, node).flatMap(
-      ({ pattern, child }) => (pattern === null ? [] : [{ pattern, child }])
+      ({ key, pattern, child }) =>
+        pattern === null ? [] : [{ key, pattern, child }]
     );
 
     const keyword = fallbackKeyword(schema);
@@ -522,21 +541,23 @@ function groupProperties(
       }
     }
 
-    if (extra || patterns.length > 0) {
-      dictionaries += 1;
-      const local = fields(graph.child(node, "properties"));
+    if (!extra && !patterns.length) {
+      continue;
+    }
 
-      for (const [name, group] of properties) {
-        const matches = patterns.flatMap(({ pattern, child }) =>
-          pattern.test(name) ? [child] : []
-        );
+    dictionaries += 1;
 
-        if (extra && !matches.length && !Object.hasOwn(local, name)) {
-          matches.push(extra);
-        }
+    const local = fields(graph.child(node, "properties"));
+    const { matching } = groupPatterns(patterns);
 
-        group.push(...matches);
+    for (const [name, group] of properties) {
+      const matches = matching(name).map(({ child }) => child);
+
+      if (extra && !matches.length && !Object.hasOwn(local, name)) {
+        matches.push(extra);
       }
+
+      group.push(...matches);
     }
   }
 
@@ -738,6 +759,118 @@ function branchDictionaries(
       selected.set(child, matches);
     }
   }
+}
+
+function int64Index(graph: Graph, layers: Layer[]): Composition["int64Index"] {
+  if (!layers.some(({ schema }) => hasPatterns(schema))) {
+    return undefined;
+  }
+
+  let exceptions: Set<string> | undefined;
+
+  for (const { node, schema } of layers) {
+    const values =
+      isRecord(schema["additionalProperties"]) && !hasPatterns(schema)
+        ? [...conjuncts(graph, graph.child(node, "additionalProperties"))]
+        : [];
+
+    if (!int64Type(values)) {
+      continue;
+    }
+
+    const names = new Set(propertyNames(schema));
+
+    if (
+      !names.size &&
+      values.some(
+        (part) =>
+          part.schema["type"] === "integer" &&
+          !legacyNullable(graph, part.schema)
+      )
+    ) {
+      return "all";
+    }
+
+    exceptions = exceptions?.intersection(names) ?? names;
+  }
+
+  return exceptions;
+}
+
+function selectedFormat(
+  graph: Graph,
+  siblings: NodeRef[],
+  selected?: NodeRef[]
+) {
+  if (!selected || !selected.length) {
+    return false;
+  }
+
+  const { integer, format } = integerDeclaration(
+    schemaLayers(graph, selected, "allOf", constraintTarget)
+  );
+
+  return (
+    (integer || format) &&
+    int64Type(schemaLayers(graph, siblings, "allOf", constraintTarget))
+  );
+}
+
+function selectedDictionaryKeys(
+  graph: Graph,
+  layers: Layer[],
+  forced: Set<string> | null,
+  names: Set<string>
+) {
+  const selected = new Map<string, NodeRef[]>();
+
+  if (names.size && forced && forced.size > 0) {
+    const roots = layers.flatMap(({ node }) =>
+      forced.has(node.id) ? [node] : []
+    );
+
+    const active = [...schemaLayers(graph, roots, "allOf", constraintTarget)];
+
+    for (const name of names) {
+      selected.set(name, []);
+    }
+
+    groupProperties(graph, active, selected);
+  }
+
+  return selected;
+}
+
+// Optional literal patterns have names in the generated types but are not
+// runtime declarations. A selected arm can supply an integer or its format.
+function projectedProperties(
+  graph: Graph,
+  layers: Layer[],
+  properties: Map<string, NodeRef[]>,
+  indexed: Map<string, boolean> | null,
+  forced: Set<string> | null
+) {
+  const names = new Set<string>();
+
+  if (indexed) {
+    for (const { schema } of layers) {
+      for (const name of patternNames(schema).filter(isString)) {
+        if (indexed.has(name) && !properties.has(name)) {
+          names.add(name);
+          properties.set(name, []);
+        }
+      }
+    }
+  }
+
+  const selected = selectedDictionaryKeys(graph, layers, forced, names);
+
+  return (position: Position, siblings: NodeRef[]): "pattern" | undefined =>
+    isString(position) &&
+    names.has(position) &&
+    !selectedFormat(graph, siblings, selected.get(position))
+      ? "pattern"
+      : undefined;
 }
 
 function* childGroups(
@@ -2866,6 +2999,7 @@ function collect(
   roots: NodeRef[],
   conditional: NodeRef[],
   minimum: number,
+  forced: Set<string> | null,
   visibility?: BranchVisibility
 ) {
   const properties = new Map<string, NodeRef[]>();
@@ -2971,7 +3105,16 @@ function collect(
   const { selected, prefixLength } = positions;
   conditionalFields(graph, roots, properties, positions);
 
+  const projection = projectedProperties(
+    graph,
+    layers,
+    properties,
+    indexes,
+    forced
+  );
+
   return {
+    implicit: projection,
     deferred: branchContext(graph, layers),
     projectInteger,
     selected,
@@ -2984,6 +3127,7 @@ function collect(
         : integerChoice(graph, layers, conditional),
       projectKeys: projectKeys || branchKeys || !!indexes,
       dictionaryFields: indexes,
+      int64Index: int64Index(graph, layers),
       container: containerScope(graph, layers, roots),
       declared: projectedNames,
       prefixLength,
@@ -3681,6 +3825,23 @@ export function sharedScope(
   let contextual = false;
   let dynamic = false;
 
+  // A bare format can refine a declared field in the same object. At a
+  // pattern-only key the value must itself declare an int64 conversion.
+  const conversions = new Map<NodeRef, boolean>();
+
+  function exactPattern(node: NodeRef) {
+    let exact = conversions.get(node);
+
+    if (exact === undefined) {
+      exact = int64Type(
+        schemaLayers(graph, node, "projectedDeclarations", constraintTarget)
+      );
+      conversions.set(node, exact);
+    }
+
+    return exact;
+  }
+
   function sharedLayers(nodes: NodeRef[]) {
     const layers = new Map<string, Layer>();
 
@@ -3704,6 +3865,7 @@ export function sharedScope(
     layers: Map<string, Layer>,
     conditional: NodeRef[],
     selectedBranch: boolean,
+    implicit: boolean,
     prefix?: number,
     itemTypes?: string[]
   ) {
@@ -3717,7 +3879,11 @@ export function sharedScope(
       ? [shared, ...conditional.map((node) => node.id).toSorted()]
       : shared;
 
-    return JSON.stringify(selectedBranch ? [prefix, itemTypes, parts] : parts);
+    const key = JSON.stringify(
+      selectedBranch ? [prefix, itemTypes, parts] : parts
+    );
+
+    return implicit ? `pattern\0${key}` : key;
   }
 
   function retain(
@@ -3894,7 +4060,8 @@ export function sharedScope(
     selectedBranch: boolean,
     depth = 0,
     at?: Position | NodeRef[],
-    itemTypes?: string[]
+    itemTypes?: string[],
+    projection?: "pattern"
   ): Composition {
     if (nodes[0]) {
       checkSchemaDepth(nodes[0], depth);
@@ -3910,6 +4077,7 @@ export function sharedScope(
       layers,
       conditional,
       selectedBranch,
+      projection === "pattern",
       branch ? prefix : undefined,
       itemTypes
     );
@@ -3940,13 +4108,21 @@ export function sharedScope(
 
     const inputs = projectionInputs(parts, nodes, conditional, matches);
 
-    const { rules, groups, deferred, selected, projectInteger } = collect(
+    const {
+      rules,
+      groups,
+      deferred,
+      selected,
+      projectInteger,
+      implicit: projected,
+    } = collect(
       graph,
       inputs.layers,
       direction,
       nodes,
       inputs.alternatives,
       prefix,
+      forcedBranches,
       nodes === roots ? visibility : undefined
     );
 
@@ -4002,7 +4178,7 @@ export function sharedScope(
       numeric.add(result);
     }
 
-    for (const [position, siblings] of groups) {
+    function projectChild(position: Position, siblings: NodeRef[]) {
       const choices = selected.get(position) ?? [];
 
       const alternatives =
@@ -4011,11 +4187,25 @@ export function sharedScope(
           : choices;
 
       if (!sharedPosition(branch, siblings, alternatives, nodes)) {
-        continue;
+        return null;
+      }
+
+      const pattern = projection ?? projected(position, siblings);
+
+      if (pattern && !siblings.some(exactPattern)) {
+        return null;
       }
 
       const child = projectedItem(
-        project(siblings, alternatives, selectedBranch, depth + 1, position),
+        project(
+          siblings,
+          alternatives,
+          selectedBranch,
+          depth + 1,
+          position,
+          undefined,
+          pattern
+        ),
         position,
         alternatives,
         branch,
@@ -4024,6 +4214,16 @@ export function sharedScope(
       );
 
       projectInteger?.(result, position, alternatives, child);
+
+      return child;
+    }
+
+    for (const [position, siblings] of groups) {
+      const child = projectChild(position, siblings);
+
+      if (!child) {
+        continue;
+      }
 
       const links = parents.get(child) ?? [];
       links.push({ parent: result, position });

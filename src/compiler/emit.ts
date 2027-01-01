@@ -236,6 +236,7 @@ type Lookup = (id: string, mode?: "constraints") => TypeExpr | undefined;
 
 type ObjectExpr = Extract<TypeExpr, { kind: "object" }> & {
   guard?: "excludeIterables" | "open" | "closed" | "methods";
+  emittedFields?: Field[];
 };
 
 function isScalarArm(type: TypeExpr): boolean {
@@ -901,18 +902,96 @@ function objectChoices(type: TypeExpr) {
     : [type];
 }
 
-function acceptsNonObjects(type: Extract<TypeExpr, { kind: "untyped" }>) {
-  return (
-    type.text === "string" &&
+function untypedObject(type: TypeExpr): TypeExpr | undefined {
+  if (isString(type) || type.kind !== "untyped" || type.object === "unknown") {
+    return undefined;
+  }
+
+  return type.text === "string" &&
     type.number === "number" &&
     type.array === "unknown"
-  );
+    ? type.object
+    : undefined;
+}
+
+function patternMayNarrow(
+  patterns: NonNullable<ObjectExpr["patterns"]>,
+  fields: Field[]
+) {
+  if (patterns.length * fields.length > typeProductLimit) {
+    return true;
+  }
+
+  return patterns.some(({ source, type }) => {
+    if (!isString(source)) {
+      return true;
+    }
+
+    if (type === "unknown" || fields.every((field) => field.type === type)) {
+      return false;
+    }
+
+    const pattern = new RegExp(source, "u");
+
+    return fields.some(
+      (field) => field.type !== type && pattern.test(field.name)
+    );
+  });
+}
+
+// A string index admits surplus fresh keys and excludes interfaces.
+// Keep its value constraint on each key the closed sibling allows.
+function closedDictionaryFields(
+  object: ObjectExpr,
+  closed: ObjectExpr
+): Field[] | undefined {
+  const { additional, fields, index, patterns, conditionalNames } =
+    objectProjection(object);
+
+  if (
+    index === undefined ||
+    index === "never" ||
+    conditionalNames !== undefined
+  ) {
+    return undefined;
+  }
+
+  if (additional === undefined && !patterns) {
+    return undefined;
+  }
+
+  const implied =
+    additional === undefined ||
+    additional === "unknown" ||
+    closed.fields.every(({ type }) => type === additional);
+
+  if (!implied || patterns) {
+    const declared = new Set(fields.map(({ name }) => name));
+
+    const missing = closed.fields.filter(
+      ({ name, type }) => type !== "never" && !declared.has(name)
+    );
+
+    if (!implied && missing.some(({ type }) => type !== additional)) {
+      return undefined;
+    }
+
+    if (patterns && missing.length && patternMayNarrow(patterns, missing)) {
+      return undefined;
+    }
+  }
+
+  return implied &&
+    fields.every(({ fromIndex, required }) => fromIndex === true && !required)
+    ? []
+    : fields;
 }
 
 function presenceBranch(
   member: TypeExpr,
   lookup: Lookup,
-  allowOptional = false
+  allowOptional = false,
+  parent?: ObjectExpr
 ):
   | {
       object: ObjectExpr;
@@ -925,17 +1004,27 @@ function presenceBranch(
   const untyped =
     !isString(source) && source.kind === "untyped" ? source : undefined;
 
-  if (untyped && !acceptsNonObjects(untyped)) {
+  const branch = untyped ? untypedObject(untyped) : source;
+
+  if (branch === undefined) {
     return undefined;
   }
 
-  const object = untyped
-    ? resolveReference(untyped.object, lookupConstraints)
-    : source;
+  const sourceObject = resolveReference(branch, lookupConstraints);
 
-  if (!isContainer(object) || object.kind !== "object") {
+  if (!isContainer(sourceObject) || sourceObject.kind !== "object") {
     return undefined;
   }
+
+  const fields =
+    parent?.additional === "never"
+      ? closedDictionaryFields(sourceObject, parent)
+      : undefined;
+
+  const object: ObjectExpr =
+    fields?.every(({ required }) => required) === true
+      ? { kind: "object", fields }
+      : sourceObject;
 
   if (
     object.additional !== undefined ||
@@ -1007,7 +1096,12 @@ function projectPresence(
   }
 
   for (const member of choice.members) {
-    const arm = presenceBranch(member, lookup, allowOptional(member));
+    const arm = presenceBranch(
+      member,
+      lookup,
+      allowOptional(member),
+      objectOnly ? object : undefined
+    );
 
     if (!arm) {
       return undefined;
@@ -1488,40 +1582,6 @@ export function inputDictionary(
   return object;
 }
 
-// A string index admits surplus fresh keys and excludes interfaces.
-// Keep its value constraint on each key the closed sibling allows.
-function closedDictionaryFields(
-  object: ObjectExpr,
-  closed: ObjectExpr
-): Field[] | undefined {
-  const { additional, fields, index } = object;
-
-  if (
-    index === undefined ||
-    index === "never" ||
-    additional === undefined ||
-    object.patterns
-  ) {
-    return undefined;
-  }
-
-  if (
-    additional === "unknown" ||
-    closed.fields.every(({ type }) => type === additional)
-  ) {
-    return fields.every(({ fromIndex }) => fromIndex) ? [] : fields;
-  }
-
-  const declared = new Set(fields.map(({ name }) => name));
-
-  return closed.fields.every(
-    ({ name, type }) =>
-      type === "never" || type === additional || declared.has(name)
-  )
-    ? fields
-    : undefined;
-}
-
 function objectArms(member: TypeExpr, lookup: Lookup) {
   const source = resolveReference(member, lookup);
 
@@ -1745,13 +1805,48 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   });
 }
 
-// Each object-only constraint leaves the same non-object values untouched.
-// Keep them outside the intersection, including across named recursive types.
+function untypedObjectChoices(
+  choice: Extract<TypeExpr, { members: TypeExpr[] }>,
+  lookup: Lookup
+): TypeExpr | undefined {
+  if (choice.members.length < 2) {
+    return undefined;
+  }
+
+  const objects: TypeExpr[] = [];
+  const constraints = (id: string) => lookup(id, "constraints");
+
+  for (const member of choice.members) {
+    const part = resolveReference(member, lookup);
+    const object = untypedObject(part);
+
+    // Resolving an alias or removing a forbidden object arm can hide a
+    // predicate that changes how many branches match a non-object.
+    if (
+      object === undefined ||
+      object === "never" ||
+      (part !== member &&
+        untypedObject(resolveReference(member, constraints)) === undefined)
+    ) {
+      return undefined;
+    }
+
+    objects.push(object);
+  }
+
+  return choice.kind === "oneOf"
+    ? (projectPresence(choice, lookup)?.type ?? union(objects))
+    : union(objects);
+}
+
+// A non-object matches every untyped arm, so anyOf keeps it and oneOf
+// excludes it. Intersect only the objects, including across recursive aliases.
 function sharedNonObjects(
   members: TypeExpr[],
   lookup: Lookup
 ): TypeExpr | undefined {
   const objects: TypeExpr[] = [];
+  let objectOnly = false;
 
   for (const member of intersectionMembers(members, lookup)) {
     if (checkedArrayBounds(member)) {
@@ -1764,37 +1859,39 @@ function sharedNonObjects(
       continue;
     }
 
-    if (
-      isString(part) ||
-      part.kind !== "untyped" ||
-      !acceptsNonObjects(part) ||
-      part.object === "unknown"
-    ) {
+    const choice =
+      !isString(part) && (part.kind === "oneOf" || part.kind === "anyOf");
+
+    const object = choice
+      ? untypedObjectChoices(part, lookup)
+      : untypedObject(part);
+
+    if (object === undefined) {
       return undefined;
     }
 
-    objects.push(part.object);
+    objects.push(object);
+    objectOnly ||= choice && part.kind === "oneOf";
   }
 
-  return objects.length > 1
-    ? {
+  if (objects.length < 2) {
+    return undefined;
+  }
+
+  const object = intersect(objects);
+
+  return objectOnly
+    ? object
+    : {
         kind: "untyped",
         text: "string",
         number: "number",
         array: "unknown",
-        object: intersect(objects),
-      }
-    : undefined;
+        object,
+      };
 }
 
-function projectContainers(original: TypeExpr[], lookup: Lookup): TypeExpr[] {
-  const combined = sharedNonObjects(original, lookup);
-
-  if (combined !== undefined) {
-    return [combined];
-  }
-
-  const objects = projectClosedChoices(original, lookup);
+function projectContainers(objects: TypeExpr[], lookup: Lookup): TypeExpr[] {
   const members = projectArrayChoices(objects, lookup);
   const { parts, limit, rest, groups } = containerConstraints(members, lookup);
 
@@ -2077,6 +2174,51 @@ function optionalObjectIntersection(
   return [closed.member, ...open];
 }
 
+// Dictionaries project the same sibling keys for indexed reads. Emit each
+// constraint once, but keep the full fields for guards and index signatures.
+function distinctDictionaryFields(members: TypeExpr[]) {
+  const binding = typeKeys("binding");
+  const seen = new Set<string>();
+
+  return members.map((member) => {
+    if (isString(member) || member.kind !== "object" || member.sharedFields) {
+      return member;
+    }
+
+    const object = objectProjection(member);
+
+    // patternBranches suppresses nested pattern signatures under complex indexes.
+    const unrefined = object.index !== undefined && !isString(object.index);
+
+    const emittedFields = object.fields.filter((field) => {
+      if (object.index === undefined && !field.fromIndex) {
+        return true;
+      }
+
+      const id = JSON.stringify([
+        field.name,
+        field.required,
+        binding(field.type),
+        field.docs ?? "",
+        field.trigger,
+        unrefined,
+      ]);
+
+      if (seen.has(id)) {
+        return false;
+      }
+
+      seen.add(id);
+
+      return true;
+    });
+
+    return emittedFields.length === object.fields.length
+      ? member
+      : { ...object, emittedFields };
+  });
+}
+
 function intersectionType(
   expr: TypeExpr,
   emit: (member: TypeExpr) => ts.TypeNode,
@@ -2142,10 +2284,19 @@ function intersectionType(
     return emit(lengths);
   }
 
-  const members = projectContainers(type.members, context.lookup);
+  const narrowed = projectClosedChoices(type.members, context.lookup);
+  const combined = sharedNonObjects(narrowed, context.lookup);
+
+  if (combined !== undefined) {
+    return emit(combined);
+  }
+
+  const members = projectContainers(narrowed, context.lookup);
   const objects = optionalObjectIntersection(members, context.lookup);
 
-  return f.createIntersectionTypeNode((objects ?? members).map(emit));
+  return f.createIntersectionTypeNode(
+    distinctDictionaryFields(objects ?? members).map(emit)
+  );
 }
 
 // An empty type literal also accepts primitives. An index signature excludes interfaces.
@@ -2298,7 +2449,9 @@ function objectType(
   const emit = (type: TypeExpr) =>
     expr.sharedFields || type === indexValue ? repeated(type) : ordinary(type);
 
-  const fields: ts.TypeElement[] = expr.fields.map((field) =>
+  const declarations = expr.emittedFields ?? expr.fields;
+
+  const fields: ts.TypeElement[] = declarations.map((field) =>
     documented(
       f.createPropertySignature(
         undefined,
@@ -2353,6 +2506,7 @@ function objectType(
     // Optional properties implicitly include undefined for some consumers.
     // Keep that detail out of the index signature for other keys.
     if (
+      declarations.length &&
       expr.index !== "unknown" &&
       expr.fields.some((field) => !field.required)
     ) {
@@ -2702,7 +2856,11 @@ function exclusiveChoice(
   choice: Extract<TypeExpr, { members: TypeExpr[] }>,
   lookup: Lookup
 ) {
-  return projectPresence(choice, lookup)?.type ?? union(choice.members);
+  return (
+    untypedObjectChoices(choice, lookup) ??
+    projectPresence(choice, lookup)?.type ??
+    union(choice.members)
+  );
 }
 
 function expressionType(

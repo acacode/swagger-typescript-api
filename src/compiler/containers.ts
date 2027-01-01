@@ -25,7 +25,7 @@ import {
   conjuncts,
   hasChoice,
   hidden,
-  literalPatternName,
+  groupPatterns,
   matchingProperties,
   matchingScope,
   otherProperties,
@@ -570,8 +570,10 @@ function compilePatterns({
 
   const patterns = expressions.map(({ key, type }) => ({ source: key, type }));
 
+  const { names, others, matching } = groupPatterns(expressions);
+
   const matches = (name: string) =>
-    expressions.some(({ pattern }) => pattern.test(name));
+    names.has(name) || others.some(({ pattern }) => pattern.test(name));
 
   const types = (
     name: string,
@@ -592,7 +594,11 @@ function compilePatterns({
     );
   };
 
-  const index = (extra: TypeExpr, fallback: string) => {
+  const index = (
+    extra: TypeExpr,
+    fallback: string,
+    projected: Field[] = []
+  ) => {
     const values = [extra, ...patterns.map(({ type }) => type)];
     const scope = rules?.children.get(matchingProperties);
 
@@ -609,6 +615,12 @@ function compilePatterns({
       values.push(translate(graph.child(node, fallback), "Value", scope));
     }
 
+    for (const field of projected) {
+      if (rules?.children.has(field.name) === true) {
+        values.push(field.type);
+      }
+    }
+
     const indexKey = typeKeys("index");
 
     return union([
@@ -620,24 +632,13 @@ function compilePatterns({
     const declared = new Set(fields.map(({ name }) => name));
     const projected = [...fields];
 
-    const groups = Map.groupBy(expressions, ({ key }) =>
-      literalPatternName(key)
-    );
-
-    const others = groups.get(undefined) ?? [];
-
-    const names = new Set(groups.keys().filter(isString));
-
     const candidates =
       others.length && rules?.dictionaryFields
         ? names.union(rules.dictionaryFields)
         : names;
 
     for (const name of candidates.difference(declared)) {
-      const matched = [
-        ...(groups.get(name) ?? []),
-        ...others.filter(({ pattern }) => pattern.test(name)),
-      ];
+      const matched = matching(name);
 
       if (matched.length) {
         projected.push({
@@ -652,6 +653,30 @@ function compilePatterns({
       projected,
       complete: others.length === 0 && expressions.length === children.length,
     };
+  }
+
+  // Template indexes hide a narrower string index on reads. A dictionary
+  // requiring int64 at every key already enforces the numeric pattern.
+  function indexPatterns(exact: Composition["int64Index"]): typeof patterns {
+    if (exact === undefined || !others.length) {
+      return patterns;
+    }
+
+    return expressions.flatMap(({ key, pattern, type }): typeof patterns => {
+      const numeric =
+        type === "number" || type === "integer" || type === "int64";
+
+      if (numeric && exact === "all") {
+        return [];
+      }
+
+      const converted =
+        numeric &&
+        exact !== "all" &&
+        !exact.values().some((name) => pattern.test(name));
+
+      return [{ source: key, type: converted ? "int64" : type }];
+    });
   }
 
   function signature(fields: Field[], extra: TypeExpr, fallback: string) {
@@ -671,9 +696,15 @@ function compilePatterns({
       };
     }
 
-    const values = objectIndex(fields, index(extra, fallback), warn);
+    const values = objectIndex(
+      fields,
+      index(extra, fallback, projected.slice(fields.length)),
+      warn
+    );
 
-    if (fields.length === projected.length) {
+    const indexes = indexPatterns(rules?.int64Index);
+
+    if (fields.length === projected.length && indexes === patterns) {
       return { index: values };
     }
 
@@ -681,7 +712,8 @@ function compilePatterns({
       kind: "object",
       fields: projected,
       index: values,
-      patterns,
+      patterns: indexes,
+      ...(sharedNumbers(rules) && { sharedNumbers: true }),
       ...(schema[fallback] !== undefined && { additional: extra }),
     };
 
@@ -1488,7 +1520,7 @@ const sharedNumbers = (rules: Composition | undefined) =>
 function projectDictionary(
   object: ObjectTypeExpr,
   { fallback, matches, properties }: ReturnType<typeof objectKeys>,
-  rules?: Composition
+  { graph, node, translate, rules }: TranslationContext
 ): ObjectTypeExpr {
   const projection = objectProjection(object);
   const extra = projection.index === "never" ? "never" : projection.additional;
@@ -1505,6 +1537,42 @@ function projectDictionary(
   const fields = new Map(projection.fields.map((field) => [field.name, field]));
   let changed = false;
 
+  const projectedType = (name: string, field?: Field) => {
+    const scope = rules.children.get(name);
+
+    if (
+      !scope ||
+      extra === "never" ||
+      !rules.children.has(matchingProperties)
+    ) {
+      return extra;
+    }
+
+    const value = graph.child(node, fallback);
+
+    // A required key can be present without a value declaration. A bare
+    // format on its pattern then leaves the fallback's representation intact.
+    if (
+      field &&
+      scope.int64 &&
+      !scope.roots.some(
+        (source) =>
+          source.id !== value.id &&
+          conjuncts(graph, source).some(
+            ({ schema }) =>
+              schema["type"] !== undefined ||
+              schema["const"] !== undefined ||
+              schema["enum"] !== undefined ||
+              hasChoice(schema)
+          )
+      )
+    ) {
+      return extra;
+    }
+
+    return translate(value, "Value", scope);
+  };
+
   for (const [name, required] of rules.dictionaryFields) {
     if (Object.hasOwn(properties, name) || matches(name)) {
       continue;
@@ -1516,7 +1584,7 @@ function projectDictionary(
       fields.set(name, {
         ...field,
         name,
-        type: extra,
+        type: projectedType(name, field),
         required: required || field?.required === true,
         fromIndex: true,
       });
@@ -1564,7 +1632,7 @@ export const objectType = (context: TranslationContext): TypeExpr => {
         ? { kind: "object", fields, additional: "never" }
         : { fields, kind: "object", index: "never", additional: "never" },
       keys,
-      rules
+      context
     );
   }
 
@@ -1593,5 +1661,5 @@ export const objectType = (context: TranslationContext): TypeExpr => {
     ...(additional !== undefined && { additional: extra }),
   };
 
-  return projectDictionary(object, keys, rules);
+  return projectDictionary(object, keys, context);
 };
