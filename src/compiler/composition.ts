@@ -1228,7 +1228,7 @@ function wrappedChoice(graph: Graph, root: NodeRef) {
 
 // Several successful branches can evaluate keys together. Bound their
 // union without treating a presence test as a property annotation.
-export function annotationKeys(graph: Graph, scope: NodeRef | NodeRef[]) {
+export function propertyAnnotations(graph: Graph, scope: NodeRef | NodeRef[]) {
   const names = new Set<string>();
   const patterns = new Set<string>();
   let choice: "presence" | "conditional" | undefined;
@@ -1269,9 +1269,19 @@ export function annotationKeys(graph: Graph, scope: NodeRef | NodeRef[]) {
 
   const matches = [...patterns].toSorted().map(patternKey);
 
-  return matches.every((key) => key !== undefined)
+  const keys = matches.every((key) => key !== undefined)
     ? { possible: [...names].toSorted(), patterns: matches, choice }
     : null;
+
+  return { names, patterns, keys };
+}
+
+export function annotationKeys(graph: Graph, scope: NodeRef | NodeRef[]) {
+  return propertyAnnotations(graph, scope)?.keys ?? null;
+}
+
+export function scalarFallback(type: TypeExpr | undefined) {
+  return isString(type) && !["never", "unknown", "Blob"].includes(type);
 }
 
 function finiteAnnotations(keys: AnnotationKeys | null) {

@@ -26,7 +26,6 @@ import type {
   PatternNumber,
 } from "./composition.ts";
 import {
-  annotationKeys,
   branchPaths,
   branchScope,
   conditionalAnnotations,
@@ -42,16 +41,20 @@ import {
   otherProperties,
   patternNumbers,
   presenceName,
+  propertyAnnotations,
   propertyPatterns,
   remainingItems,
+  scalarFallback,
   selectors,
   sharedScope,
   singleReference,
+  unicodePattern,
 } from "./composition.ts";
 import { constraintTarget } from "./limits.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries, typeProjection } from "./names.ts";
 import { checkPatternBounds, integerDeclaration } from "./numbers.ts";
+import { objectMethods } from "./property-choices.ts";
 import type { WireContext } from "./scalars.ts";
 import { conditionTags } from "./tagged-alternatives.ts";
 import type {
@@ -957,11 +960,33 @@ export function objectOnlyChoice(type: TypeExpr) {
   );
 }
 
+function withKnownFields(fields: Field[], bounds?: RemainingFields) {
+  const names = new Set(fields.map(({ name }) => name));
+  const result = [...fields];
+
+  for (const [name, type] of bounds?.known ?? []) {
+    if (!names.has(name)) {
+      result.push({ name, required: false, type });
+    }
+  }
+
+  return result;
+}
+
+function openProjection(value: ObjectTypeExpr) {
+  return (
+    value.index === "unknown" ||
+    (value.index === undefined &&
+      value.additional === undefined &&
+      !value.fields.length)
+  );
+}
+
 // A presence test does not evaluate the property's value. Keep the existing
 // JSON alternatives and refine only the object that carries the fallback.
 function projectRemaining(
   type: TypeExpr,
-  extra: TypeExpr,
+  extra: TypeExpr | undefined,
   bounds?: RemainingFields
 ): TypeExpr {
   const value = typeProjection(type);
@@ -1019,13 +1044,13 @@ function projectRemaining(
       return { name: field.name, required: field.required, type: extra };
     }
 
-    return field.type === "unknown"
+    return field.type === "unknown" && extra !== undefined
       ? { ...field, type: bounds?.known.get(field.name) ?? extra }
       : field;
   }
 
   if (value.kind === "oneOf") {
-    if (!value.domains || !bounds) {
+    if (!value.domains || !bounds || extra === undefined) {
       return type;
     }
 
@@ -1050,20 +1075,23 @@ function projectRemaining(
     return type;
   }
 
+  if (extra === undefined) {
+    return openProjection(value)
+      ? { ...value, fields: withKnownFields(value.fields, bounds) }
+      : type;
+  }
+
   const fields = value.fields.map((field) =>
     field.evaluated === false ? bounded(field) : field
   );
 
   if (value.index === "unknown") {
-    const names = new Set(fields.map(({ name }) => name));
-
-    for (const [name, allowed] of bounds?.known ?? []) {
-      if (!names.has(name)) {
-        fields.push({ name, required: false, type: allowed });
-      }
-    }
-
-    return remainingDictionary(value, fields, extra, bounds);
+    return remainingDictionary(
+      value,
+      withKnownFields(fields, bounds),
+      extra,
+      bounds
+    );
   }
 
   return fields.some((field, i) => field !== value.fields[i])
@@ -1506,7 +1534,8 @@ function dictionarySplit(
 function remainingChoice(
   context: WireContext,
   type: TypeExpr,
-  extra: TypeExpr
+  extra: TypeExpr,
+  methods: Map<string, TypeExpr>
 ): RemainingProjection | undefined {
   const { native, schema } = context;
 
@@ -1550,7 +1579,10 @@ function remainingChoice(
   const bounds = remainingKeys(fields, additional, index, closed);
 
   if (!closed) {
-    const known = remainingFields(fields, required, additional, index);
+    const known = new Map([
+      ...remainingFields(fields, required, additional, index),
+      ...methods,
+    ]);
 
     const projection =
       presenceAlternative(schema, fields, required, additional, index) ??
@@ -1565,6 +1597,74 @@ function remainingChoice(
   return {
     keys: bounds,
     projection: closedAlternative(schema, fields, additional, index),
+  };
+}
+
+function unmatchedMethods(
+  annotations: ReturnType<typeof propertyAnnotations>,
+  extra: TypeExpr
+) {
+  const methods = new Map<string, TypeExpr>();
+
+  if (!annotations || !scalarFallback(extra)) {
+    return methods;
+  }
+
+  const { names, patterns } = annotations;
+  const matches = [...patterns].map(unicodePattern);
+
+  if (!matches.every((pattern) => pattern !== null)) {
+    return methods;
+  }
+
+  for (const name of objectMethods.difference(names)) {
+    if (!matches.some((pattern) => pattern.test(name))) {
+      methods.set(name, extra);
+    }
+  }
+
+  return methods;
+}
+
+function remainingProjection(
+  context: WireContext,
+  type: TypeExpr,
+  child: NodeRef
+) {
+  const annotations =
+    context.wire === "json" && isRecord(child.value)
+      ? propertyAnnotations(context.graph, context.node)
+      : null;
+
+  const keys = annotations?.keys ?? null;
+  const uniform = keys?.possible.length === 0 && !keys.patterns.length;
+
+  // A required field and the index can repeat the same child at every level.
+  const extra = context.translate(
+    child,
+    "Remaining",
+    uniform ? "dictionary" : undefined
+  );
+
+  if (uniform && typeProjection(extra) !== "unknown") {
+    return { extra, keys, projection: projectRemaining(type, extra) };
+  }
+
+  const methods = unmatchedMethods(annotations, extra);
+  const choice = remainingChoice(context, type, extra, methods);
+
+  if (choice) {
+    return { extra, ...choice };
+  }
+
+  const projection = methods.size
+    ? projectRemaining(type, undefined, { known: methods })
+    : type;
+
+  return {
+    extra,
+    keys,
+    projection: projection === type ? undefined : projection,
   };
 }
 
@@ -1603,31 +1703,16 @@ export function remainingProperties(
   const child = graph.child(node, "unevaluatedProperties");
   const id = branches?.get(child.id);
 
-  const keys =
-    context.wire === "json" && isRecord(child.value)
-      ? annotationKeys(graph, node)
-      : null;
-
-  const uniform = keys?.possible.length === 0 && !keys.patterns.length;
-
-  // A required field and the index can repeat the same child at every level.
-  const extra = context.translate(
-    child,
-    "Remaining",
-    uniform ? "dictionary" : undefined
-  );
-
-  const choice =
-    uniform && typeProjection(extra) !== "unknown"
-      ? { keys, projection: projectRemaining(type, extra) }
-      : remainingChoice(context, type, extra);
-
-  const bounds = choice?.keys ?? keys;
+  const {
+    extra,
+    keys: bounds,
+    projection,
+  } = remainingProjection(context, type, child);
 
   return {
     kind: "checked",
     type,
-    ...(choice && { projection: choice.projection }),
+    ...(projection !== undefined && { projection }),
     constraint: {
       kind: "unevaluatedProperties",
       schema: extra,

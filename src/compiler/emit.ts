@@ -18,7 +18,7 @@ import type {
 } from "../runtime/representations.ts";
 import * as compilerApi from "../typescript.ts";
 import type { ClosedBound } from "./composition.ts";
-import { patternKey } from "./composition.ts";
+import { patternKey, scalarFallback } from "./composition.ts";
 import type { TypeBinding, TypeEnvironment } from "./names.ts";
 import { allocate, enumKey, sortedEntries, typeProjection } from "./names.ts";
 import { canOverlap } from "./numbers.ts";
@@ -4703,13 +4703,20 @@ function integerVariants(part: PatternScalar): TypeExpr[] {
 // consults inherited methods first, even for a matching own JSON key.
 function objectDeclarations(expr: ObjectExpr, context: Projection) {
   const fields = expr.emittedFields ?? expr.fields;
-  const { patterns } = expr;
+  const { patterns, additional } = expr;
 
-  if (
-    !patterns ||
-    (expr.index !== "unknown" &&
-      (!expr.sharedFields || context.patternBranches().has(patterns)))
-  ) {
+  if (!patterns) {
+    return fields;
+  }
+
+  const branch = context.patternBranches().has(patterns);
+
+  const fallback =
+    branch && scalarFallback(additional) ? additional : undefined;
+
+  const scalarsOnly = expr.index !== "unknown" && fallback === undefined;
+
+  if (scalarsOnly && (!expr.sharedFields || branch)) {
     return fields;
   }
 
@@ -4734,10 +4741,7 @@ function objectDeclarations(expr: ObjectExpr, context: Projection) {
   for (const name of objectMethods.difference(declared)) {
     const matching = rules.filter(({ pattern }) => pattern.test(name));
 
-    if (
-      !matching.length ||
-      (expr.index !== "unknown" && matching.some(({ type }) => !isString(type)))
-    ) {
+    if (scalarsOnly && matching.some(({ type }) => !isString(type))) {
       continue;
     }
 
@@ -4753,7 +4757,11 @@ function objectDeclarations(expr: ObjectExpr, context: Projection) {
         : type;
     });
 
-    result.push({ name, required: false, type: intersect(types) });
+    const type = types.length ? intersect(types) : fallback;
+
+    if (type !== undefined) {
+      result.push({ name, required: false, type });
+    }
   }
 
   return result;
@@ -4767,9 +4775,7 @@ function separateIndex(expr: ObjectExpr, declarations: Field[]) {
   // Optional properties implicitly include undefined for some consumers.
   // Keep that detail out of the index signature for other keys.
   return (
-    declarations.length > 0 &&
-    expr.index !== "unknown" &&
-    expr.fields.some((field) => !field.required)
+    expr.index !== "unknown" && declarations.some((field) => !field.required)
   );
 }
 
@@ -4828,7 +4834,13 @@ function objectType(
     ]);
   }
 
-  for (const name of expr.conditionalNames ?? []) {
+  const conditionalNames = expr.conditionalNames
+    ? new Set(expr.conditionalNames).difference(
+        new Set(declarations.map(({ name }) => name))
+      )
+    : [];
+
+  for (const name of conditionalNames) {
     fields.push(
       f.createPropertySignature(
         undefined,
