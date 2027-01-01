@@ -1238,13 +1238,28 @@ type NestedRequestFields<T> = T extends TextScalar
         : ObjectBase<T> & NestedRequestMembers<T>
     : T;
 
+// A nested model can lose the extra names of an open object after its
+// declared fields pass. Keep the names only for a checked JSON submission.
+type ImplicitJsonFields<T, S, Extra = Exclude<MemberKeys<S>, keyof T>> = [
+  Extra,
+] extends [never]
+  ? unknown
+  : [
+        JsonChild<S, "toJSON">,
+        S,
+        Extract<JsonChild<S, keyof T>, Transport>,
+      ] extends [ProjectedMember, DictionaryChildren<T, S>, never]
+    ? DictionaryFields<Extra, never, unknown>
+    : unknown;
+
 type CheckedNestedJson<
   T,
   S,
   K,
+  Mode,
   Model = PresentJsonFields<T, S, K & keyof T>,
 > = [S] extends [Model]
-  ? T
+  ? T & (Mode extends { implicit: true } ? ImplicitJsonFields<T, S> : unknown)
   : (Extract<S, T | JsonAlternative<T, S>> & Model) | PresentJsonModel<T>;
 
 // A callable with attached metadata can also match a non-callable object.
@@ -1282,9 +1297,9 @@ type CheckedJsonFields<
 }
   ? true extends Recursive
     ? [Source] extends [infer Submitted]
-      ? CheckedNestedJson<NestedRequestFields<T>, Submitted, K>
+      ? CheckedNestedJson<NestedRequestFields<T>, Submitted, K, Mode>
       : never
-    : CheckedNestedJson<NestedRequestFields<T>, Source, K>
+    : CheckedNestedJson<NestedRequestFields<T>, Source, K, Mode>
   : [K] extends [never]
     ? T
     : [OmittedMethods<Source, K & keyof Prototype>] extends [never]

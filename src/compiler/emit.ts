@@ -1650,7 +1650,7 @@ function checkAlternatives(
   return undefined;
 }
 
-function openRow(type?: TypeExpr): type is ObjectExpr {
+export function openRow(type?: TypeExpr): type is ObjectExpr {
   if (type === undefined || isString(type) || type.kind !== "object") {
     return false;
   }

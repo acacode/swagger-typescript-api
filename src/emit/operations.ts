@@ -13,6 +13,7 @@ import {
   inputIntegers,
   integerValues,
   isScalarChoice,
+  openRow,
   resolveReference,
 } from "../compiler/emit.ts";
 import type { SchemaCollector, EmittedSchemas } from "../compiler/index.ts";
@@ -1327,6 +1328,7 @@ type PatternRule = Extract<RuntimeDictionaryRule, { declared: unknown }>;
 
 type DictionaryRule =
   | RuntimeDictionaryRule
+  | { implicit: true }
   | (Omit<PatternRule, "declared"> & {
       declared: FiniteFields | Record<string, boolean>;
     });
@@ -1924,6 +1926,30 @@ function remainingRule(
   };
 }
 
+// Only the immediate children of a submitted dictionary are checked for
+// projected values. Keep deeper constraints and closed children intact.
+function implicitJsonObject(expr: TypeExpr, schemas: EmittedSchemas) {
+  const input = (id: string) => schemas.inputType(id, "constraints");
+  const root = resolveReference(expr, input);
+
+  if (!openRow(root)) {
+    return false;
+  }
+
+  return root.fields.every(({ type }) => {
+    const child = resolveReference(type, input);
+
+    return (
+      isString(child) ||
+      (openRow(child) &&
+        child.fields.every(
+          ({ type: value }) =>
+            isString(value) && value !== "integer" && value !== "int64"
+        ))
+    );
+  });
+}
+
 function dictionaryInput(
   schemas: EmittedSchemas,
   inferred: string[],
@@ -1955,11 +1981,18 @@ function dictionaryInput(
     return model;
   }
 
-  if (
-    !dictionary ||
-    (!dictionary.choice && dictionary.index === undefined) ||
-    dictionary.index === "never"
-  ) {
+  if (!dictionary || dictionary.index === "never") {
+    return model;
+  }
+
+  if (!dictionary.choice && dictionary.index === undefined) {
+    if (
+      schemas.nestedJson.has(media) &&
+      implicitJsonObject(use.expr, schemas)
+    ) {
+      dictionaries.set(media.type, { implicit: true });
+    }
+
     return model;
   }
 
@@ -2038,7 +2071,10 @@ function requestModes(
   ranged: boolean,
   checkPresence: boolean
 ) {
-  const exact = dictionaries.values().some((rule) => rule !== "dictionary");
+  const exact = dictionaries
+    .values()
+    .some((rule) => rule !== "dictionary" && !("implicit" in rule));
+
   const inferKeys = closed.size > 0 || exact;
 
   const literals = exact || integers.size > 0;
