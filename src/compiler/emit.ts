@@ -32,6 +32,7 @@ import { typeProductLimit, typeProducts } from "./type-products.ts";
 import type {
   ArrayBounds,
   ArrayTypeExpr,
+  Constraint,
   Enumeration,
   Field,
   LiteralInt64,
@@ -240,7 +241,13 @@ const isContainer = (
 type Lookup = (id: string, mode?: "constraints") => TypeExpr | undefined;
 
 type ObjectExpr = Extract<TypeExpr, { kind: "object" }> & {
-  guard?: "excludeIterables" | "excludeArrays" | "open" | "closed" | "methods";
+  guard?:
+    | "excludeIterables"
+    | "excludeArrays"
+    | "open"
+    | "closed"
+    | "methods"
+    | "empty";
   emittedFields?: Field[];
 };
 
@@ -1546,6 +1553,179 @@ function optionalPatternChoice(
   return projected && { type: intersect([choice, projected.type]) };
 }
 
+function keyGuard(present?: string, absent?: string): ObjectExpr {
+  const fields: Field[] = [];
+
+  if (present !== undefined) {
+    fields.push({ name: present, required: true, type: "unknown" });
+  }
+
+  if (absent !== undefined) {
+    fields.push({ name: absent, required: false, type: "never" });
+  }
+
+  return {
+    kind: "object",
+    fields,
+    ...(present !== undefined && { conditionalNames: "dynamic" }),
+  };
+}
+
+function checkAlternatives(
+  check: Constraint
+): { pass: TypeExpr; fail: TypeExpr } | undefined {
+  if (check.kind === "not") {
+    const row = untypedObject(check.schema) ?? check.schema;
+
+    if (isString(row) || row.kind !== "object" || !implicitIndex(row)) {
+      return undefined;
+    }
+
+    const [field, other] = row.fields;
+
+    if (field?.required !== true || other || field.type !== "unknown") {
+      return undefined;
+    }
+
+    return Object.hasOwn(Object.prototype, field.name)
+      ? undefined
+      : { pass: keyGuard(undefined, field.name), fail: keyGuard(field.name) };
+  }
+
+  if (check.kind === "propertyNames") {
+    const { item, min, max } = check.schema;
+
+    if (min === 1 && max === undefined && item === "unknown") {
+      // The other arm can fail only on a present key.
+      const empty: ObjectExpr = { kind: "object", fields: [], guard: "empty" };
+
+      return { pass: "unknown", fail: empty };
+    }
+  }
+
+  if (check.kind === "dependentRequired") {
+    const [first, other] = check.required;
+    const { name } = check;
+
+    if (
+      first !== undefined &&
+      other === undefined &&
+      ![first, name].some((item) => Object.hasOwn(Object.prototype, item))
+    ) {
+      return {
+        pass: union([keyGuard(undefined, name), keyGuard(first)]),
+        fail: first === name ? "never" : keyGuard(name, first),
+      };
+    }
+  }
+
+  return undefined;
+}
+
+function openRow(type?: TypeExpr): type is ObjectExpr {
+  if (type === undefined || isString(type) || type.kind !== "object") {
+    return false;
+  }
+
+  return (
+    !type.patterns &&
+    !type.projection &&
+    type.index === undefined &&
+    type.additional === undefined
+  );
+}
+
+function checkedRow(
+  member?: TypeExpr
+): { row: TypeExpr | undefined; check: Constraint } | undefined {
+  if (member === undefined || isString(member)) {
+    return undefined;
+  }
+
+  if (member.kind === "checked") {
+    return { row: member.type, check: member.constraint };
+  }
+
+  if (member.kind !== "intersection" || member.members.length !== 2) {
+    return undefined;
+  }
+
+  const [row, part] = member.members;
+
+  if (part === undefined || isString(part)) {
+    return undefined;
+  }
+
+  return part.kind === "checked" && part.type === "unknown"
+    ? { row, check: part.constraint }
+    : undefined;
+}
+
+// The parent already enforces matching optional fields. A rival constrained
+// only by those fields can lose only through its extra check.
+function openChoice(
+  choice: Extract<TypeExpr, { kind: "oneOf" }>,
+  parent?: TypeExpr
+): PropertyProjection | undefined {
+  if (!openRow(parent) || !choice.domains) {
+    return undefined;
+  }
+
+  const index = choice.members.findIndex(openRow);
+  const plain = choice.members[index];
+  const other = checkedRow(choice.members[1 - index]);
+
+  if (!openRow(plain) || !other || !openRow(other.row)) {
+    return undefined;
+  }
+
+  const { row, check } = other;
+  const known = patternFields(parent);
+  const implied = (field: Field) => known.get(field.name) === field.type;
+  const fields = [...row.fields, ...plain.fields];
+
+  if (
+    !row.fields.every(implied) ||
+    fields.some(
+      (field) =>
+        field.required ||
+        field.trigger === true ||
+        !plainValues.has(field.type) ||
+        Object.hasOwn(Object.prototype, field.name)
+    )
+  ) {
+    return undefined;
+  }
+
+  const [field, next] = plain.fields.filter((item) => !implied(item));
+  const guards = checkAlternatives(check);
+
+  if (!guards || next || (field && known.has(field.name))) {
+    return undefined;
+  }
+
+  const arms = projectedAlternatives(choice);
+  const plainWinner = intersect([arms[index] ?? "never", guards.fail]);
+
+  if (!field) {
+    return { type: intersect([parent, plainWinner]) };
+  }
+
+  const type = union([
+    ...plainValues.difference(new Set([field.type])),
+    literal(null),
+    { kind: "mapped", wire: "unknown", projection: "object" },
+  ]);
+
+  const checkedWinner = intersect([
+    arms[1 - index] ?? "never",
+    guards.pass,
+    { kind: "object", fields: [{ name: field.name, required: true, type }] },
+  ]);
+
+  return { type: intersect([parent, union([plainWinner, checkedWinner])]) };
+}
+
 function projectKeyChoices(
   members: TypeExpr[],
   lookup: Lookup,
@@ -1571,7 +1751,7 @@ function projectKeyChoices(
 
       return closedPattern(parent)
         ? optionalPatternChoice(choice, parent, lookup, request)
-        : undefined;
+        : openChoice(choice, parent);
     }
   }
 
@@ -4001,6 +4181,11 @@ function objectType(
   repeated: (expr: TypeExpr) => ts.TypeNode,
   context: Projection
 ) {
+  // A bare never index also rejects named interfaces with no fields.
+  if (expr.guard === "empty") {
+    return f.createTypeReferenceNode("Partial", [literalType({})]);
+  }
+
   const indexValue = expr.fields.find((field) => field.fromIndex)?.type;
 
   const emit = (type: TypeExpr) =>
