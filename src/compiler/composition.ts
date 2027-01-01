@@ -1100,8 +1100,8 @@ export const hasChoice = (schema: Raw) =>
   schema["if"] !== undefined || hasAlternatives(schema);
 
 // JSON Schema Core §11.3 collects properties across references and allOf.
-// Several alternatives may evaluate keys together, but the request guard
-// checks one alternative at a time. Leave those scopes to validation.
+// A required test checks presence without evaluating a property. Other
+// alternatives can contribute names only when their branch succeeds.
 export function evaluatedKeys(graph: Graph, root: NodeRef) {
   const bound = constraintTarget(graph, root);
 
@@ -1110,23 +1110,50 @@ export function evaluatedKeys(graph: Graph, root: NodeRef) {
   }
 
   const names = new Set<string>();
+  let patterned = false;
+  let presence = false;
 
   for (const { node, schema } of conjuncts(graph, bound)) {
+    const patterns = patternNames(schema);
+
     const catchall =
-      hasPatterns(schema) ||
+      !patterns.every(isString) ||
       schema["additionalProperties"] !== undefined ||
       (node.id !== bound.id && schema["unevaluatedProperties"] !== undefined);
 
-    if (catchall || hasChoice(schema) || schema["$dynamicRef"] !== undefined) {
+    if (
+      catchall ||
+      schema["if"] !== undefined ||
+      schema["dependentSchemas"] !== undefined ||
+      schema["$dynamicRef"] !== undefined
+    ) {
       return "open";
     }
+
+    for (const keyword of ["oneOf", "anyOf"]) {
+      for (const arm of list(schema[keyword])) {
+        if (!isRecord(arm) || !onlyKeywords(arm, ["required"])) {
+          return "open";
+        }
+
+        presence = true;
+      }
+    }
+
+    patterned ||= patterns.length > 0;
 
     for (const name of propertyNames(schema)) {
       names.add(name);
     }
   }
 
-  return [...names].toSorted();
+  const properties = [...names].toSorted();
+
+  if (patterned) {
+    return { patternFields: properties };
+  }
+
+  return presence ? "open" : properties;
 }
 
 const introducesKeys = (schema: Raw) =>

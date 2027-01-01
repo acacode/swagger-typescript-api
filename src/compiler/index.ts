@@ -54,7 +54,9 @@ export interface SchemaCollector {
   readonly client: boolean;
   readonly forms: Forms;
   parameterObject: ReturnType<typeof parameterObjects>;
-  inferBody: (media: Media) => ClosedBound | "open" | null;
+  inferBody: (
+    media: Media
+  ) => ClosedBound | ReturnType<typeof evaluatedKeys> | null;
   usesText: (media: Media, direction: Direction) => boolean;
   checkText: (site: Media | Parameter, omitNull?: boolean) => void;
   type: (

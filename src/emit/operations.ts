@@ -1414,7 +1414,8 @@ function requestPattern(source: string) {
 
 function patternRule(
   entry: InputDictionary,
-  schemas: EmittedSchemas
+  schemas: EmittedSchemas,
+  evaluated?: string[]
 ): DictionaryRule | undefined {
   const additional = patternValue(entry.additional ?? "unknown", schemas);
 
@@ -1435,18 +1436,22 @@ function patternRule(
     patterns.push({ ...key, value });
   }
 
+  const declared = new Map(
+    entry.fields.map(({ name, type }) => [
+      name,
+      integerValues(typeProjection(resolveReference(type, schemas.inputType))),
+    ])
+  );
+
   return {
     patterns,
     integerItems: entry.integerItems ?? false,
     declared: Object.fromEntries(
-      entry.fields.map(({ name, type }) => [
-        name,
-        integerValues(
-          typeProjection(resolveReference(type, schemas.inputType))
-        ),
-      ])
+      evaluated
+        ? evaluated.map((name) => [name, declared.get(name) ?? false])
+        : declared
     ),
-    additional,
+    additional: evaluated ? ["never"] : additional,
   };
 }
 
@@ -1472,7 +1477,8 @@ function dictionaryInput(
   inferred: string[],
   dictionaries: Map<string, DictionaryRule>,
   use: TypeUse,
-  media: Media
+  media: Media,
+  evaluated?: string[]
 ) {
   const model = schemas.inline(use);
 
@@ -1484,7 +1490,9 @@ function dictionaryInput(
 
   const rule =
     entry.choice ??
-    (entry.patterns ? patternRule(entry, schemas) : dictionaryRule(entry));
+    (entry.patterns
+      ? patternRule(entry, schemas, evaluated)
+      : dictionaryRule(entry));
 
   if (rule === undefined) {
     return model;
@@ -1695,6 +1703,7 @@ export function compileOperation(
   const ranged = choices.some(({ type }) => mediaSpecificity(type) < 2);
 
   const closed = new Map<string, ClosedBound>();
+  const patternFields = new Map<string, string[]>();
   let checked = false;
 
   if (compiler.client) {
@@ -1702,7 +1711,13 @@ export function compileOperation(
       const mode = compiler.inferBody(choice);
       checked ||= mode !== null;
 
-      if (mode !== null && mode !== "open") {
+      if (mode === null || mode === "open") {
+        continue;
+      }
+
+      if (!isString(mode) && "patternFields" in mode) {
+        patternFields.set(choice.type, mode.patternFields);
+      } else {
         closed.set(choice.type, mode);
       }
     }
@@ -1784,7 +1799,14 @@ export function compileOperation(
           }
 
           if (!closed.has(media.type)) {
-            return dictionaryInput(schemas, inferred, dictionaries, use, media);
+            return dictionaryInput(
+              schemas,
+              inferred,
+              dictionaries,
+              use,
+              media,
+              patternFields.get(media.type)
+            );
           }
 
           if (
