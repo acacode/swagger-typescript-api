@@ -118,6 +118,80 @@ describe("Typed fallbacks in anyOf", () => {
     }
   );
 
+  it.each(fetchModes)(
+    "checks the whole dictionary when an extra key forces that arm in %s",
+    async (mode) => {
+      const id = { properties: { id: count } };
+      const tags = { properties: { label: text } };
+
+      const source = schemaDocument("3.1.2", {
+        ...schemas,
+        Typed: {
+          anyOf: [id, dictionary],
+          unevaluatedProperties: false,
+        },
+        Mixed: {
+          type: "object",
+          anyOf: [{}, { allOf: [flag, tags] }],
+          unevaluatedProperties: count,
+        },
+        Numeric: {
+          anyOf: [{ additionalProperties: count }, tags],
+          unevaluatedProperties: false,
+        },
+        Numbered: {
+          type: "object",
+          anyOf: [dictionary, { properties: { "0": count } }],
+          unevaluatedProperties: false,
+        },
+      });
+
+      source.value.paths = {
+        "/strings": save("strings", "Strings"),
+        "/typed": save("typed", "Typed"),
+        "/mixed": save("mixed", "Mixed"),
+        "/numbered": save("numbered", "Numbered"),
+        "/numeric": save("numeric", "Numeric"),
+      };
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        declare const items: api.Client["items"];
+        interface Row { x: 1; y: string }
+        declare const row: Row, saved: { body: Row };
+        declare const omitted: { x: 1; y?: never };
+        declare const choice: { x: 1 } | { x: string; y: string };
+        declare const symbolic: { x: 1; [Symbol.hasInstance]: boolean };
+        items.strings({ body: omitted });
+        items.strings({ body: choice });
+        items.strings({ body: symbolic });
+        items.strings({ body: { x: "open", y: "ok" } });
+        items.strings({ /*TS2322*/body/*end*/: row });
+        items.strings(/*TS2345*/saved/*end*/);
+        items.strings({ /*TS2322*/body/*end*/: { x: 1, y: "ok" } });
+        items.strings({ /*TS2322*/body/*end*/: { x: 1, propertyIsEnumerable: "own" } });
+        items.typed({ body: { id: 2 } });
+        items.typed({ body: { id: "open", more: "ok" } });
+        items.typed({ /*TS2322*/body/*end*/: { id: 1.5 } });
+        items.typed({ /*TS2322*/body/*end*/: { id: 2, more: "ok" } });
+        items.numbered({ body: { 0: 1 } });
+        items.numeric({ body: { label: "ok" } });
+        items.numeric({ body: { label: 2, y: 3 } });
+        items.numeric({ /*TS2322*/body/*end*/: { label: 1.5 } });
+        items.mixed({ body: { x: 2, y: 3 } });
+        items.mixed({ body: { x: 1, label: "ok", y: 3 } });
+        items.mixed({ /*TS2322*/body/*end*/: { x: 1.5 } });
+        items.mixed({ /*TS2322*/body/*end*/: { x: "oops" } });
+        items.mixed({ /*TS2322*/body/*end*/: { label: 1.5 } });
+        function relay<T extends api.Strings>(body: T) { items.strings({ body }); }
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
   it("applies a fallback only to keys left by successful branches", async () => {
     const accepts = await validators("3.1.2", schemas);
 
