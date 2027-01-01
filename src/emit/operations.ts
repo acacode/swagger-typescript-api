@@ -1358,7 +1358,8 @@ function guardType(value: GuardValue): string {
 
 function patternValue(
   expr: TypeExpr,
-  schemas: EmittedSchemas
+  schemas: EmittedSchemas,
+  checkOnly = false
 ): PatternValue | undefined {
   const scalars = schemas.inputPattern(expr);
 
@@ -1380,6 +1381,11 @@ function patternValue(
     } else if (scalars.exclusive) {
       return undefined;
     } else if ("identifier" in value) {
+      // Siblings may share a native enum member absent from this pattern.
+      if (checkOnly && value.native) {
+        return undefined;
+      }
+
       values.push(new EnumReference(value.identifier));
     } else if (value.int64 === undefined) {
       values.push({ literal: value.literal });
@@ -1427,18 +1433,9 @@ function patternRule(
 
   for (const { source, type } of entry.patterns) {
     const key = isString(source) ? requestPattern(source) : undefined;
-    const value = patternValue(type, schemas);
+    const value = patternValue(type, schemas, entry.checkOnly);
 
     if (!key || !value) {
-      return undefined;
-    }
-
-    // Sibling dictionaries can share a native enum member that this
-    // pattern alone does not expose.
-    if (
-      entry.checkOnly &&
-      value.some((item) => item instanceof EnumReference)
-    ) {
       return undefined;
     }
 

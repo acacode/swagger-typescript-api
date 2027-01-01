@@ -2137,11 +2137,14 @@ export type CheckedRequest<
           Original,
           "json"
         > & {
+          // Let the model report an invalid field at its original key.
           body?: string extends keyof Fields
             ? unknown
-            : [InvalidDictionaryValues<Fields, Mode>] extends [never]
-              ? unknown
-              : never;
+            : [Fields] extends [FieldAt<Input, "body">]
+              ? [InvalidDictionaryValues<Fields, Mode>] extends [never]
+                ? unknown
+                : never
+              : unknown;
         }
       : CheckedRequestFields<
           Input,
