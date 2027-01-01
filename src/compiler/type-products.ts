@@ -706,15 +706,11 @@ export function typeProducts(unique: (name: string) => string) {
     );
   }
 
-  // Pick one index throughout, or mix choices and satisfy both indexes.
-  // Every declared literal must therefore fit both index value types.
-  function compactIndexed(
-    parts: ts.TypeNode[],
-    count: (amount: number) => void
-  ) {
+  function indexedPairs(parts: ts.TypeNode[]) {
     const fields = new Set<number>();
     const indexes = new Set<number>();
     const pairs = [];
+    let fixedIndex = false;
 
     for (const part of parts) {
       // A separate open index interferes with literal own method keys.
@@ -744,19 +740,16 @@ export function typeProducts(unique: (name: string) => string) {
       const first = factors.key(a.index);
       const second = factors.key(b.index);
 
-      if (
-        fields.has(name) ||
-        name !== factors.key(b.field.name) ||
-        first === second
-      ) {
+      if (fields.has(name) || name !== factors.key(b.field.name)) {
         return null;
       }
 
       fields.add(name);
       indexes.add(first).add(second);
+      fixedIndex ||= first === second;
 
       if (
-        indexes.size > 2 ||
+        indexes.size > (fixedIndex ? 1 : 2) ||
         ![a.domain, b.domain].every(
           (index) =>
             coversLiteral(index, a.value) && coversLiteral(index, b.value)
@@ -772,9 +765,22 @@ export function typeProducts(unique: (name: string) => string) {
 
     const [pair] = pairs;
 
-    if (!pair) {
+    return pair ? { pairs, ...pair, fixedIndex } : null;
+  }
+
+  // Pick one index throughout, or mix choices and satisfy both indexes.
+  // Every declared literal must therefore fit both index value types.
+  function compactIndexed(
+    parts: ts.TypeNode[],
+    count: (amount: number) => void
+  ) {
+    const indexed = indexedPairs(parts);
+
+    if (!indexed || indexed.fixedIndex) {
       return null;
     }
+
+    const { pairs } = indexed;
 
     function create<T extends ts.Node>(node: T) {
       count(1);
@@ -799,7 +805,7 @@ export function typeProducts(unique: (name: string) => string) {
       return field;
     });
 
-    const { left, right } = pair;
+    const { left, right } = indexed;
 
     const both = create(
       factory.createIntersectionTypeNode([left.domain, right.domain])
@@ -1053,6 +1059,7 @@ export function typeProducts(unique: (name: string) => string) {
     const seen = new Set<ts.TypeNode>();
     const shared = factors.sharedFactors(members);
     const parts: ts.TypeNode[] = [];
+    const budget = members === type.types ? budgets.get(type) : undefined;
     let product = 1;
     let scalars = 0;
 
@@ -1129,8 +1136,6 @@ export function typeProducts(unique: (name: string) => string) {
       collect(member);
 
       if (size() > typeProductLimit) {
-        const budget = members === type.types ? budgets.get(type) : undefined;
-
         return budget
           ? reduceOverflow(type, budget, (retry) =>
               reduceProduct(type, measure, retry)
@@ -1141,6 +1146,20 @@ export function typeProducts(unique: (name: string) => string) {
 
     if (type.types.some((part, index) => part !== parts[index])) {
       reduced.set(type, parts);
+    } else if (
+      budget &&
+      size() * parts.length <= typeProductLimit &&
+      indexedPairs(parts)
+    ) {
+      // Required preserves these discriminants and checks own method keys
+      // against the index. TypeScript maps each field in each combination.
+      budget(2);
+      const intersection = factory.createIntersectionTypeNode(parts);
+      generated.add(intersection);
+      factors.updates.set(
+        type,
+        factory.createTypeReferenceNode("Required", [intersection])
+      );
     }
 
     return size();
