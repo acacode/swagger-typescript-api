@@ -610,7 +610,11 @@ export function annotationGroups<T>(
 
 // Even when anyOf always succeeds, a key introduced by a branch needs
 // a successful declaration. Keep siblings together for that test.
-function coveredChoice(parent: ObjectExpr, arms: ObjectExpr[]): TypeExpr {
+function coveredChoice(
+  parent: ObjectExpr,
+  arms: ObjectExpr[],
+  needsTest: (field: Field) => boolean
+): TypeExpr {
   const names = new Set(
     parent.fields.flatMap((field) =>
       field.evaluated === false ? [field.name] : []
@@ -627,8 +631,10 @@ function coveredChoice(parent: ObjectExpr, arms: ObjectExpr[]): TypeExpr {
     )
   );
 
-  const linked = groups.filter(({ owners }) =>
-    owners.some((arm) => arm.fields.length > 1)
+  const linked = groups.filter(
+    ({ owners }) =>
+      owners.some((arm) => arm.fields.length > 1) &&
+      owners.every((arm) => arm.fields.some(needsTest))
   );
 
   let cost = parent.fields.length;
@@ -654,6 +660,17 @@ function coveredChoice(parent: ObjectExpr, arms: ObjectExpr[]): TypeExpr {
   return intersect([parent, ...guards]);
 }
 
+function sameFieldType(left: TypeExpr, right: TypeExpr) {
+  if (isString(left) || isString(right)) {
+    return left === right;
+  }
+
+  return (
+    left === right ||
+    (left.kind === "ref" && right.kind === "ref" && left.id === right.id)
+  );
+}
+
 function closedChoice(
   arms: ObjectExpr[],
   exclusive: boolean,
@@ -666,7 +683,8 @@ function closedChoice(
     const allowed = value(name);
 
     const implied =
-      type === allowed || (type === "number" && allowed === "integer");
+      sameFieldType(type, allowed) ||
+      (type === "number" && allowed === "integer");
 
     return required || (allowed !== "never" && type !== "unknown" && !implied);
   }
@@ -691,7 +709,9 @@ function closedChoice(
       );
     });
 
-    return covered ? { type: coveredChoice(parent, arms) } : undefined;
+    return covered
+      ? { type: coveredChoice(parent, arms, needsTest) }
+      : undefined;
   }
 
   if (parent.index === "never") {
@@ -781,8 +801,13 @@ function choiceFields(arms: ObjectExpr[], parent?: ObjectExpr) {
       return field;
     }
 
-    const docs = values[0]?.docs;
-    const type = union(values.map((value) => value.type));
+    const [first] = values;
+    const docs = first?.docs;
+
+    const type =
+      first && values.every((value) => sameFieldType(value.type, first.type))
+        ? first.type
+        : union(values.map((value) => value.type));
 
     return docs === undefined ? { ...field, type } : { ...field, type, docs };
   });

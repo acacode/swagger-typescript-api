@@ -2412,7 +2412,16 @@ function evaluatedObject(
   { graph, node, schema }: TranslationContext,
   fields: Field[]
 ): ObjectTypeExpr | undefined {
-  const keys = evaluatedKeys(graph, node);
+  const evaluated = evaluatedKeys(graph, node);
+
+  const inherited =
+    schema["type"] === undefined && schema["allOf"] !== undefined;
+
+  const keys =
+    inherited && Array.isArray(evaluated)
+      ? { possible: evaluated, patterns: [], direct: true }
+      : evaluated;
+
   const object: ObjectTypeExpr = { kind: "object", fields };
 
   if (Array.isArray(keys)) {

@@ -3,7 +3,12 @@ import { evaluateSchema, kindAnalysis } from "../dialects/predicate.ts";
 import type { Predicate } from "../dialects/predicate.ts";
 import { isNumber, isRecord, isString, strings } from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
-import { closedObjectOverlap, conjuncts, hidden } from "./composition.ts";
+import {
+  annotationKeys,
+  closedObjectOverlap,
+  conjuncts,
+  hidden,
+} from "./composition.ts";
 import type { TranslationContext } from "./containers.ts";
 import { untypedNumber } from "./containers.ts";
 import { constraintTarget } from "./limits.ts";
@@ -124,7 +129,7 @@ type Evaluate = (local: Predicate<Raw>) => boolean | null;
 type Failure = (
   evaluate: Evaluate,
   local: Predicate<Raw>,
-  winner: Evaluate
+  branch: NodeRef
 ) => TypeExpr | undefined;
 
 function objectDomain(fields: Field[]): TypeExpr {
@@ -137,7 +142,8 @@ function objectFailure(
   names: Set<string>,
   evaluate: Evaluate,
   local: Predicate<Raw>,
-  winner: Evaluate
+  winner: Evaluate,
+  allowed?: Set<string>
 ): TypeExpr | undefined {
   const fields: Field[] = [];
 
@@ -159,7 +165,7 @@ function objectFailure(
       strings(required).every((key) => key === name) ? local(rest) : null
     );
 
-    if (absent === true && present === true) {
+    if (absent === true && (present === true || allowed?.has(name) === false)) {
       return "never";
     }
 
@@ -189,7 +195,19 @@ function objectFailure(
     return "never";
   }
 
-  return fields.length ? objectDomain(fields) : undefined;
+  if (!allowed || !fields.length) {
+    return fields.length ? objectDomain(fields) : undefined;
+  }
+
+  return allowed.isSubsetOf(missing)
+    ? {
+        kind: "object",
+        fields,
+        index: "never",
+        additional: "never",
+        guard: "empty",
+      }
+    : { kind: "object", fields };
 }
 
 function arrayFailure(
@@ -220,7 +238,8 @@ function arrayFailure(
 // prohibition in one alternative while another still requires the key.
 function objectKeys(
   { graph, rules, direction }: TranslationContext,
-  layers: { node: NodeRef; schema: Raw }[]
+  layers: { node: NodeRef; schema: Raw }[],
+  finite: boolean
 ): Set<string> | undefined {
   const keys = rules?.keys;
 
@@ -258,7 +277,7 @@ function objectKeys(
 
   // A projected condition on an untyped sibling already selects its keys.
   if (
-    keys?.directional?.object === false ||
+    (!finite && keys?.directional?.object === false) ||
     names.size * size > typeProductLimit
   ) {
     names.clear();
@@ -297,15 +316,33 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
   ];
 
   const wide = layers.some(({ schema }) => schema["format"] === "int64");
-  const names = objectKeys(context, layers);
+
+  const finite =
+    context.schema["unevaluatedProperties"] === false &&
+    annotationKeys(graph, context.node)?.patterns.length === 0;
+
+  const names = objectKeys(context, layers, finite);
   const evaluate = sharedAssertions(graph, branches, names === undefined);
 
   const failures = new Map<string, Failure>([["array", arrayFailure]]);
 
   if (names) {
-    failures.set("object", (test, local, winner) =>
-      objectFailure(names, test, local, winner)
-    );
+    // Only the winning branch and its siblings can evaluate a required key.
+    const { oneOf, ...value } = context.schema;
+    const common = { ...context.node, value };
+
+    failures.set("object", (test, local, branch) => {
+      const keys = finite ? annotationKeys(graph, [common, branch]) : null;
+      const allowed = keys ? new Set(keys.possible) : undefined;
+
+      return objectFailure(
+        names,
+        test,
+        local,
+        (predicate) => evaluateSchema(graph, branch, predicate),
+        allowed
+      );
+    });
   }
 
   const kinds: [string, TypeExpr][] = [
@@ -353,12 +390,7 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
         others === 1 ? possible.find((branch) => branch !== winner) : undefined;
 
       const guard =
-        rival &&
-        failure?.(
-          (test) => evaluate(test)(rival),
-          local,
-          (test) => evaluateSchema(graph, winner, test)
-        );
+        rival && failure?.((test) => evaluate(test)(rival), local, winner);
 
       overlap ||= guard !== undefined;
       domain.push(guard ?? type);

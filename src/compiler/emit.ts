@@ -241,13 +241,6 @@ const isContainer = (
 type Lookup = (id: string, mode?: "constraints") => TypeExpr | undefined;
 
 type ObjectExpr = Extract<TypeExpr, { kind: "object" }> & {
-  guard?:
-    | "excludeIterables"
-    | "excludeArrays"
-    | "open"
-    | "closed"
-    | "methods"
-    | "empty";
   emittedFields?: Field[];
 };
 
@@ -353,6 +346,28 @@ function objectAlternative(member: TypeExpr, array: TypeExpr, lookup: Lookup) {
     if (type.index === undefined) {
       return intersect([member, arrayOrOther(array).object]);
     }
+  }
+
+  // A named intersection already carries its closed keys. An implicit
+  // string index would admit fresh keys and reject named interfaces.
+  if (
+    type !== undefined &&
+    !isString(type) &&
+    type.kind === "intersection" &&
+    type.members.some(
+      (row) =>
+        isContainer(row) &&
+        row.kind === "object" &&
+        row.projection?.additional === "never"
+    )
+  ) {
+    const guard: ObjectExpr = {
+      kind: "object",
+      fields: [],
+      guard: "excludeIterables",
+    };
+
+    return intersect([member, guard]);
   }
 
   return intersect([member, anyObject]);
@@ -1743,63 +1758,134 @@ function openChoice(
   return { type: intersect([parent, union([plainWinner, checkedWinner])]) };
 }
 
+function unrestrictedObject(type: TypeExpr) {
+  if (openRow(type) && !type.fields.length) {
+    return type.conditionalNames === "dynamic";
+  }
+
+  return !isString(type) && type.kind === "union"
+    ? type.members.some(implicitDictionary)
+    : implicitDictionary(type);
+}
+
+// With no then branch, a presence test succeeds if either its predicate or
+// its alternative succeeds. Neither required keyword evaluates a property.
+function presenceTests(check: Constraint, lookup: Lookup) {
+  if (check.kind !== "if" || check.consequent !== undefined) {
+    return null;
+  }
+
+  const tests = [];
+
+  for (const branch of [check.condition, check.alternative]) {
+    const arm = presenceBranch(branch, lookup);
+
+    if (
+      !arm?.untyped ||
+      arm.object.fields.some((field) => field.evaluated !== false)
+    ) {
+      return null;
+    }
+
+    tests.push(arm.object.fields);
+  }
+
+  return tests;
+}
+
+function annotatedRows(
+  parts: Untyped[],
+  tests: Field[][] | null,
+  lookup: Lookup
+) {
+  const fields = new Map<string, Field>();
+
+  for (const row of intersectionMembers(
+    parts.map((part) => part.object),
+    (id) => lookup(id, "constraints")
+  )) {
+    if (row === "unknown" || unrestrictedObject(row)) {
+      continue;
+    }
+
+    const object: TypeExpr =
+      tests && openRow(row) && Array.isArray(row.conditionalNames)
+        ? { kind: "object", fields: row.fields }
+        : row;
+
+    const arm = presenceBranch(object, lookup, true);
+
+    if (!arm || arm.object.projection || arm.untyped) {
+      return null;
+    }
+
+    for (const field of arm.object.fields) {
+      if (fields.has(field.name)) {
+        return null;
+      }
+
+      fields.set(field.name, field);
+    }
+  }
+
+  return (tests ?? [[]]).map<ObjectExpr>((required) => {
+    const merged = new Map(fields);
+
+    for (const field of required) {
+      merged.set(field.name, {
+        ...(fields.get(field.name) ?? field),
+        required: true,
+      });
+    }
+
+    return { kind: "object", fields: [...merged.values()] };
+  });
+}
+
 // An array or scalar rule can be vacuous on objects without being vacuous
 // on the other JSON kinds. Preserve the named array projection separately.
-function annotatedArm(
-  member: TypeExpr,
-  lookup: Lookup
-): { object: ObjectExpr; array: TypeExpr } | undefined {
-  const fields: Field[] = [];
-  const arrays: TypeExpr[] = [];
+function annotatedArm(member: TypeExpr, lookup: Lookup) {
+  const parts: Untyped[] = [];
+  let tests: Field[][] | null = null;
 
   for (const part of intersectionMembers([member], lookup)) {
     const check =
-      !isString(part) && part.kind === "checked"
-        ? part.constraint.kind
-        : undefined;
+      !isString(part) && part.kind === "checked" ? part.constraint : undefined;
+
+    const type = typeProjection(part);
 
     if (
-      typeProjection(part) === "unknown" &&
-      (part === "unknown" || check === "number" || check === "string")
+      type === "unknown" &&
+      (part === "unknown" ||
+        check?.kind === "number" ||
+        check?.kind === "string")
     ) {
       continue;
     }
 
-    if (
-      isString(part) ||
-      part.kind !== "untyped" ||
-      part.text !== "string" ||
-      part.number !== "number"
-    ) {
-      return undefined;
-    }
+    if (!isString(type) && type.kind === "untyped") {
+      parts.push(type);
+    } else if (check && !tests) {
+      tests = presenceTests(check, lookup);
 
-    arrays.push(part.array);
-
-    for (const row of intersectionMembers([part.object], (id) =>
-      lookup(id, "constraints")
-    )) {
-      if (row === "unknown") {
-        continue;
+      if (!tests) {
+        return null;
       }
-
-      const arm = presenceBranch(row, lookup, true);
-
-      if (!arm || arm.object.projection || arm.untyped) {
-        return undefined;
-      }
-
-      fields.push(...arm.object.fields);
+    } else {
+      return null;
     }
   }
 
-  if (new Set(fields.map(({ name }) => name)).size !== fields.length) {
-    return undefined;
-  }
+  const objects = annotatedRows(parts, tests, lookup);
 
-  const object: ObjectExpr = { kind: "object", fields };
-
-  return { object, array: intersect(arrays) };
+  return (
+    objects && {
+      objects,
+      array: intersect(parts.map((part) => part.array)),
+      number: intersect(parts.map((part) => part.number)),
+      text: intersect(parts.map((part) => part.text)),
+    }
+  );
 }
 
 function annotatedChoice(
@@ -1819,6 +1905,9 @@ function annotatedChoice(
   const arms: ObjectExpr[] = [];
   const binding = typeKeys("binding");
   const arrays = new Map<number, TypeExpr>();
+  const allowed = new Set(object.fields.map(({ name }) => name));
+  const text = new Set<TypeExpr>();
+  const numbers = new Set<TypeExpr>();
 
   for (const member of members) {
     const arm = annotatedArm(member, lookup);
@@ -1827,7 +1916,16 @@ function annotatedChoice(
       return undefined;
     }
 
-    arms.push(arm.object);
+    for (const row of arm.objects) {
+      if (
+        !row.fields.some(({ name, required }) => required && !allowed.has(name))
+      ) {
+        arms.push(row);
+      }
+    }
+
+    text.add(arm.text);
+    numbers.add(arm.number);
 
     const array = resolveReference(arm.array, lookup);
     const signature = binding(array);
@@ -1855,7 +1953,15 @@ function annotatedChoice(
 
   return (
     projected && {
-      type: union(alternatives({ ...parent, array, object: projected.type })),
+      type: union(
+        alternatives({
+          ...parent,
+          text: intersect([parent.text, union([...text])]),
+          number: intersect([parent.number, union([...numbers])]),
+          array,
+          object: projected.type,
+        })
+      ),
     }
   );
 }
@@ -3628,7 +3734,7 @@ function optionalObjectIntersection(
   for (const member of members) {
     const part = resolveReference(member, lookup);
 
-    if (implicitDictionary(part)) {
+    if (unrestrictedObject(part)) {
       continue;
     }
 

@@ -221,6 +221,13 @@ export interface ObjectTypeExpr {
   patterns?: PropertyPattern[];
   sharedNumbers?: true;
   sharedFields?: true;
+  guard?:
+    | "excludeIterables"
+    | "excludeArrays"
+    | "open"
+    | "closed"
+    | "methods"
+    | "empty";
   projection?: ObjectTypeExpr;
 }
 
