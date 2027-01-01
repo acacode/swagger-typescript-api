@@ -17,7 +17,12 @@ import {
 } from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
 import type { PartSelector } from "../runtime/types.ts";
-import type { Composition, HiddenArm, IntegerFallback } from "./composition.ts";
+import type {
+  Composition,
+  HiddenArm,
+  IntegerFallback,
+  PatternNumber,
+} from "./composition.ts";
 import {
   branchPaths,
   branchScope,
@@ -29,6 +34,7 @@ import {
   matchingProperties,
   matchingScope,
   otherProperties,
+  patternNumbers,
   presenceName,
   propertyPatterns,
   remainingItems,
@@ -38,7 +44,7 @@ import {
 } from "./composition.ts";
 import { constraintTarget } from "./limits.ts";
 import { finite } from "./literals.ts";
-import { modelName, sortedEntries } from "./names.ts";
+import { modelName, sortedEntries, typeProjection } from "./names.ts";
 import { checkPatternBounds, integerDeclaration } from "./numbers.ts";
 import { conditionTags } from "./tagged-alternatives.ts";
 import type {
@@ -541,6 +547,18 @@ function splitIntegerProjection({
   );
 }
 
+function projectPatternNumber(type: TypeExpr, number: PatternNumber): TypeExpr {
+  const scalar = typeProjection(type);
+
+  if (scalar === "integer" && number === "int64") {
+    return number;
+  }
+
+  return number !== "integer" && (scalar === "integer" || scalar === "number")
+    ? union([type, "int64"])
+    : type;
+}
+
 function compilePatterns({
   graph,
   node,
@@ -651,6 +669,7 @@ function compilePatterns({
   };
 
   function projectPatternFields(fields: Field[]) {
+    const localNumbers = patternNumbers(graph);
     const declared = new Set(fields.map(({ name }) => name));
     const projected = [...fields];
 
@@ -663,9 +682,20 @@ function compilePatterns({
       const matched = matching(name);
 
       if (matched.length) {
+        const local =
+          matched.length > 1 && rules?.dictionaryFields?.has(name) !== true;
+
+        const number =
+          rules?.patternNumbers?.get(name) ??
+          (local ? localNumbers(matched.map(({ child }) => child)) : undefined);
+
+        const values = number
+          ? matched.map(({ type }) => projectPatternNumber(type, number))
+          : types(name, matched);
+
         projected.push({
           name,
-          type: intersect(types(name, matched)),
+          type: intersect(values),
           required: false,
         });
       }
@@ -1560,6 +1590,12 @@ function projectDictionary(
   let changed = false;
 
   const projectedType = (name: string, field?: Field) => {
+    const number = rules.patternNumbers?.get(name);
+
+    if (number) {
+      return projectPatternNumber(extra, number);
+    }
+
     const scope = rules.children.get(name);
 
     if (

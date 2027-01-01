@@ -12,6 +12,7 @@ import {
   evaluateSchema,
   kindAnalysis,
   legacyNullable,
+  scalarChecks,
   typesOf,
 } from "../dialects/predicate.ts";
 import type { Predicate } from "../dialects/predicate.ts";
@@ -304,6 +305,7 @@ export interface Composition {
   dictionaryExceptions: Set<string> | null;
   int64Index: Set<string> | "all" | undefined;
   plainPatterns?: Set<string>;
+  patternNumbers?: Map<string, PatternNumber>;
   container: "array" | "object" | "mixed" | undefined;
   declared: Set<string>;
   keys: ObjectKeys | undefined;
@@ -4009,6 +4011,103 @@ function retainChild(
   }
 }
 
+export type PatternNumber = "integer" | "int64" | "conditional";
+
+// A pattern-only key is probed before its constraints are merged. A
+// selected guard can supply a conversion. Two matching arms cannot.
+function patternNumber(
+  graph: Graph,
+  choice: NodeRef
+): PatternNumber | undefined {
+  const layers = [...conjuncts(graph, choice)];
+  const [group, other] = branchGroups(graph, layers);
+
+  if (
+    !group ||
+    other ||
+    int64Type(layers) ||
+    !hasInt64Format(graph, [choice])
+  ) {
+    return undefined;
+  }
+
+  const integer = kindAnalysis(graph, "integer").evaluate;
+
+  const matches = (node: NodeRef) => {
+    const value = fields(node);
+
+    const formatOnly =
+      value["format"] === "int64" && onlyKeywords(value, ["format"]);
+
+    return formatOnly || integer(node) === true;
+  };
+
+  if (Array.isArray(group)) {
+    if (group.filter(matches).length > 1) {
+      return "integer";
+    }
+
+    const options = group.filter((node) => integer(node) !== false);
+
+    const uncertain =
+      options.length > 1 || options.some((node) => hasChoice(fields(node)));
+
+    return uncertain &&
+      int64Type(schemaLayers(graph, choice, "alternatives", constraintTarget))
+      ? "conditional"
+      : undefined;
+  }
+
+  if (!group.positive || group.negative) {
+    return undefined;
+  }
+
+  if (integer(group.condition) === false) {
+    return "integer";
+  }
+
+  const active = [choice, group.condition, group.positive];
+
+  if (int64Type(schemaLayers(graph, active, "allOf", constraintTarget))) {
+    return matches(group.condition) ? "int64" : "conditional";
+  }
+
+  return int64Type(
+    schemaLayers(graph, active, "alternatives", constraintTarget)
+  )
+    ? "conditional"
+    : undefined;
+}
+
+export function patternNumbers(graph: Graph) {
+  const cached = new Map<NodeRef, PatternNumber | undefined>();
+
+  return function projectedPatternNumber(
+    siblings: NodeRef[]
+  ): PatternNumber | undefined {
+    const choices = siblings.filter((node) => {
+      const schema = fields(node);
+
+      const numeric =
+        schema["type"] === "integer" || schema["type"] === "number";
+
+      return !numeric || !onlyKeywords(schema, ["type", ...scalarChecks]);
+    });
+
+    const [choice] = choices;
+
+    if (!choice || choices.length !== 1 || siblings.length === 1) {
+      return undefined;
+    }
+
+    if (!cached.has(choice)) {
+      cached.set(choice, patternNumber(graph, choice));
+    }
+
+    return cached.get(choice);
+  };
+}
+
 export function sharedScope(
   graph: Graph,
   roots: NodeRef[],
@@ -4037,6 +4136,7 @@ export function sharedScope(
   // A bare format can refine a declared field in the same object. At a
   // pattern-only key the value must itself declare an int64 conversion.
   const conversions = new Map<NodeRef, boolean>();
+  const projectedPatternNumber = patternNumbers(graph);
 
   function exactPattern(node: NodeRef) {
     let exact = conversions.get(node);
@@ -4401,6 +4501,20 @@ export function sharedScope(
       }
 
       const pattern = projection ?? projected(position, siblings);
+
+      if (
+        pattern &&
+        !projection &&
+        isString(position) &&
+        !alternatives.length
+      ) {
+        const number = projectedPatternNumber(siblings);
+
+        if (number) {
+          result.patternNumbers ??= new Map();
+          result.patternNumbers.set(position, number);
+        }
+      }
 
       if (pattern && !siblings.some(exactPattern)) {
         return null;
