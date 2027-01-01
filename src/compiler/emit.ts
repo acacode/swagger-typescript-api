@@ -4296,6 +4296,20 @@ function objectDeclarations(expr: ObjectExpr, context: Projection) {
   return result;
 }
 
+function separateIndex(expr: ObjectExpr, declarations: Field[]) {
+  if (expr.sharedFields && expr.patterns) {
+    return true;
+  }
+
+  // Optional properties implicitly include undefined for some consumers.
+  // Keep that detail out of the index signature for other keys.
+  return (
+    declarations.length > 0 &&
+    expr.index !== "unknown" &&
+    expr.fields.some((field) => !field.required)
+  );
+}
+
 function objectType(
   expr: ObjectExpr,
   ordinary: (expr: TypeExpr) => ts.TypeNode,
@@ -4365,16 +4379,8 @@ function objectType(
   if (expr.index !== undefined) {
     const signature = indexSignature(emit(expr.index));
     const indexes = patternIndexes(expr, context, emit);
-    const patternedChoice = expr.sharedFields && expr.patterns;
 
-    // Optional properties implicitly include undefined for some consumers.
-    // Keep that detail out of the index signature for other keys.
-    if (
-      patternedChoice ||
-      (declarations.length &&
-        expr.index !== "unknown" &&
-        expr.fields.some((field) => !field.required))
-    ) {
+    if (separateIndex(expr, declarations)) {
       indexes.unshift(f.createTypeLiteralNode([signature]));
     } else {
       fields.push(...requiredPatternIndexes(expr, context, emit), signature);

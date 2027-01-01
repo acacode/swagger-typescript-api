@@ -267,6 +267,17 @@ function objectKeys(
   return names;
 }
 
+function winnerDomains(
+  { rules, node }: TranslationContext,
+  domains: TypeExpr[][]
+) {
+  const winner = rules?.oneOfWinner;
+
+  return domains.map((domain, index) =>
+    winner?.id === node.id && winner.index !== index ? "never" : union(domain)
+  );
+}
+
 export function exclusiveDomains(
   context: TranslationContext,
   scopes: { branch: NodeRef }[]
@@ -352,15 +363,5 @@ export function exclusiveDomains(
     }
   }
 
-  if (!overlap) {
-    return undefined;
-  }
-
-  const winner = rules?.oneOfWinner;
-
-  return domains.map((domain, index) =>
-    winner?.id === context.node.id && winner.index !== index
-      ? "never"
-      : union(domain)
-  );
+  return overlap ? winnerDomains(context, domains) : undefined;
 }
