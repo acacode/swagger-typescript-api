@@ -5,7 +5,7 @@ import { matchOnly, requireBranchFields } from "./containers.ts";
 import type { TypeEnvironment } from "./names.ts";
 import { childInt64 } from "./types.ts";
 import type { ArrayTypeExpr, Enumeration, TypeExpr } from "./types.ts";
-import { numericLiteralGuards, RuntimeRef } from "./validators.ts";
+import { binaryGuard, numericLiteralGuards, RuntimeRef } from "./validators.ts";
 import type { ValidationRoot, ValidationSite } from "./validators.ts";
 
 type Expression = TypeExpr | Enumeration;
@@ -106,7 +106,7 @@ const scalarPlans: Record<Extract<TypeExpr, string>, IntegerPlan> = {
   boolean: { kind: "boolean" },
   string: { kind: "string" },
   never: { allowed: [] },
-  Blob: {},
+  Blob: { kind: "blob" },
   unknown: {},
 };
 
@@ -213,14 +213,21 @@ function checkedPlan(
     case "unevaluatedItems": {
       return {
         ...guard("guardRemaining", constraint.kind),
+        ...("id" in constraint && { branch: constraint.id }),
         collect: true,
         apply: child(constraint.schema),
       };
     }
 
-    case "binary":
-    case "shareRequiredInt64":
     case "formBranch": {
+      return { alternatives, branch: constraint.id };
+    }
+
+    case "binary": {
+      return { alternatives, guard: { source: binaryGuard(constraint.max) } };
+    }
+
+    case "shareRequiredInt64": {
       return { alternatives };
     }
 
@@ -495,10 +502,14 @@ function conversionPlan(plan: Plan, needed: Set<number>): Plan {
 function decoderTable(
   plans: Plan[],
   outputs: Iterable<number>,
-  text: Iterable<number>
+  text: Iterable<number>,
+  forms: Iterable<number>
 ) {
   const { needed, guards, matching, choices } = integerPaths(plans, outputs);
   const checks = new Map<number, Plan>();
+
+  includeChecks(checks, new Set(forms), (index) => plans[index] ?? {});
+  const formInt64 = checks.values().some((plan) => plan.integer !== undefined);
 
   includeChecks(checks, guards, (index) => plans[index] ?? {});
   includeChecks(checks, new Set(text), (index) => {
@@ -536,7 +547,7 @@ function decoderTable(
     return `integerDecoder(${table}, ${index}${match}${choose})`;
   }
 
-  return { data, needed, decoder, type };
+  return { data, needed, decoder, type, formInt64 };
 }
 
 function combineSequenceSchemas(
@@ -564,76 +575,113 @@ function combineSequenceSchemas(
   }
 }
 
-export function emitDecoders(
+function compilePlans(
   roots: ValidationRoot[],
   env: TypeEnvironment,
-  unique: (name: string) => string,
-  textMatchers: ReadonlyMap<ValidationSite, RuntimeRef>
+  direction: Direction,
+  plans: Plan[]
 ) {
+  const sites = new Map<ValidationSite, number>();
+
+  if (!roots.length) {
+    return sites;
+  }
+
   const models = new Map(
-    env.models.map(({ identifier, declaration }) => [
-      identifier,
-      declaration.output,
+    env.models.map(({ declaration }) => [
+      declaration.id,
+      declaration[direction],
     ])
   );
 
   const resolve = (id: string) => {
-    const name = env.identifiers.output.get(id);
-    const model = name === undefined ? undefined : models.get(name);
+    const model = models.get(id);
 
     if (model === undefined) {
-      throw new Error("Unbound response type");
+      throw new Error("Unbound schema type");
     }
 
     return model;
   };
 
   const entries = new Map<Expression, number>();
+  const start = plans.length;
 
   const register = (expr: Expression) => {
-    const index = entries.get(expr) ?? entries.size;
+    const index = entries.get(expr) ?? start + entries.size;
     entries.set(expr, index);
 
     return index;
   };
 
-  const outputs = new Map<ValidationSite, number>();
-  const text = new Map<RuntimeRef, number>();
-
-  for (const { direction, site, expr } of roots) {
-    if (direction === "output") {
-      const index = register(expr);
-      outputs.set(site, index);
-      const matcher = textMatchers.get(site);
-
-      if (matcher) {
-        text.set(matcher, index);
-      }
-    }
+  for (const { site, expr } of roots) {
+    sites.set(site, register(expr));
   }
-
-  const plans: Plan[] = [];
 
   for (const expr of entries.keys()) {
     plans.push(integerPlan(expr, register, resolve));
   }
 
+  return sites;
+}
+
+export function emitDecoders(
+  roots: ValidationRoot[],
+  env: TypeEnvironment,
+  unique: (name: string) => string,
+  textMatchers: ReadonlyMap<ValidationSite, RuntimeRef>,
+  formSites: ReadonlySet<ValidationSite>
+) {
+  const plans: Plan[] = [];
+
+  const outputs = compilePlans(
+    roots.filter((root) => root.direction === "output"),
+    env,
+    "output",
+    plans
+  );
+
+  const forms = compilePlans(
+    roots.filter(
+      (root) => root.direction === "input" && formSites.has(root.site)
+    ),
+    env,
+    "input",
+    plans
+  );
+
+  const text = new Map<RuntimeRef, number>();
+
+  for (const [site, index] of outputs) {
+    const matcher = textMatchers.get(site);
+
+    if (matcher) {
+      text.set(matcher, index);
+    }
+  }
+
   combineSequenceSchemas(plans, outputs);
 
-  const { data, needed, decoder, type } = decoderTable(
+  const { data, needed, decoder, type, formInt64 } = decoderTable(
     plans,
     outputs.values(),
-    text.values()
+    text.values(),
+    forms.values()
   );
 
   const refs = new Map<ValidationSite, RuntimeRef>();
+  const selectors = new Map<ValidationSite, RuntimeRef>();
   const declarations: string[] = [];
 
-  if (needed.size || text.size) {
+  if (needed.size || text.size || forms.size) {
     const table = unique("integerFields");
 
     if (needed.size) {
       declarations.push("validation.int64 = true;");
+    }
+
+    if (formInt64) {
+      declarations.push("validation.formInt64 = true;");
     }
 
     declarations.push(
@@ -644,6 +692,14 @@ export function emitDecoders(
       declarations.push(
         `export const ${matcher.name} = (text: string) => branchMatcher(${table})(${index}, text);`
       );
+    }
+
+    for (const [site, index] of forms) {
+      const ref = new RuntimeRef(unique("selectForm"));
+      declarations.push(
+        `export const ${ref.name} = formSelector(${table}, ${index});`
+      );
+      selectors.set(site, ref);
     }
 
     const decoders = new Map<number, RuntimeRef>();
@@ -669,7 +725,7 @@ export function emitDecoders(
 
   return {
     lookup: (site: ValidationSite, direction: Direction) =>
-      direction === "output" ? refs.get(site) : undefined,
+      direction === "output" ? refs.get(site) : selectors.get(site),
     imports: [],
     source: declarations.join("\n"),
     named: new Map<string, string>(),

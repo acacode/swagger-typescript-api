@@ -571,20 +571,17 @@ export function wireNumber(value: number, source: string) {
 }
 
 function reviveNumber(
-  _key: string,
   value: DecodedBody["data"],
-  context?: { source?: string }
+  source: string | undefined,
+  int64: boolean
 ) {
-  const source = context?.source;
-
   if (!isNumber(value) || source === undefined) {
     return value;
   }
 
-  const unsafe = validation.int64 && !Number.isSafeInteger(value);
+  const unsafe = int64 && !Number.isSafeInteger(value);
 
-  const decimal =
-    (validation.int64 || validation.decimals) && /[.Ee]/u.test(source);
+  const decimal = (int64 || validation.decimals) && /[.Ee]/u.test(source);
 
   return Number.isInteger(value) && (unsafe || decimal)
     ? new JsonNumber(value, source)
@@ -615,12 +612,24 @@ function checkJsonDepth(text: string) {
   }
 }
 
-function readJson(text: string, revive: boolean) {
+export function readJson(
+  text: string,
+  revive: boolean,
+  int64 = validation.int64
+) {
   if (revive && text.length > 1024) {
     checkJsonDepth(text);
   }
 
-  const data: unknown = JSON.parse(text, revive ? reviveNumber : undefined);
+  function readNumber(
+    _key: string,
+    value: DecodedBody["data"],
+    context?: { source?: string }
+  ) {
+    return reviveNumber(value, context?.source, int64);
+  }
+
+  const data: unknown = JSON.parse(text, revive ? readNumber : undefined);
 
   return data;
 }
@@ -682,7 +691,7 @@ export async function parseYaml(text: string): Promise<DecodedBody["data"]> {
       ? String(value)
       : (node.source ?? String(number));
 
-    node.value = reviveNumber("", number, { source });
+    node.value = reviveNumber(number, source, validation.int64);
   });
 
   return document.toJS({ maxAliasCount: 0 });
@@ -780,6 +789,14 @@ function mergedIndices(
   return matched;
 }
 
+export function objectEvaluation(
+  data: ObjectEvaluation["data"],
+  keys: Set<string>,
+  branches?: EvaluatedBranches
+): ObjectEvaluation {
+  return { data, [evaluated]: keys, ...(branches && { branches }) };
+}
+
 function mergeEvaluations(
   data: DecodedBody["data"],
   projections: DecodedBody["data"][]
@@ -811,7 +828,7 @@ function mergeEvaluations(
     }
   }
 
-  return { data, [evaluated]: keys, ...(branches && { branches }) };
+  return objectEvaluation(data, keys, branches);
 }
 
 // Keep the successful branches as a conjunction or disjunction until the

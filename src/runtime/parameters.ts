@@ -189,7 +189,7 @@ function checkStyleValues(
 }
 
 export function parameterFields(
-  field: WireField,
+  field: WireField & { members?: WireField[] },
   encoding: ParameterStyle | Part | "text" | undefined,
   location: ParameterDescriptor["in"] | "formData",
   flat = false
@@ -198,9 +198,8 @@ export function parameterFields(
   const styled = isRecord(encoding);
   const isObject = styled && isRecord(value);
 
-  const entries: WireField[] = isObject
-    ? Object.entries(value)
-    : expandField(field);
+  const entries: WireField[] =
+    field.members ?? (isObject ? Object.entries(value) : expandField(field));
 
   const itemStyles = styled ? encoding.itemStyles : undefined;
   const raw = location !== "query" && location !== "path";

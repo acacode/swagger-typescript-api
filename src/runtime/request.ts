@@ -76,19 +76,30 @@ function matchesFile(type: string, types?: readonly string[]) {
   );
 }
 
-function multipartFile([name, value]: WireField, types?: readonly string[]) {
+export function multipartFile(
+  field: MultipartField,
+  types?: readonly string[],
+  name = field[0]
+) {
+  let { file } = field;
+  const value = file ?? field[1];
+
   if (!(value instanceof Blob)) {
     throw new TypeError(`Expected a file for ${name}`);
   }
 
   const fallback = types?.length === 1 ? types[0] : undefined;
   const type = value.type || (fallback ?? "");
-  const filename = value instanceof File ? value.name : "blob";
 
-  // File can inherit an overridden size from a Blob. Capture its bytes
-  // through the native slice so validation sees the length Fetch sends.
-  const bytes = Blob.prototype.slice.call(value);
-  const file = new File([bytes], filename, { type });
+  if (!file || file.type !== type) {
+    const filename = value instanceof File ? value.name : "blob";
+
+    // Slice the caller's Blob once, even if a branch supplies the type later.
+    // Its size getter can disagree with the bytes Fetch sends.
+    const bytes = file ?? Blob.prototype.slice.call(value);
+    file = new File([bytes], filename, { type });
+  }
+
   const accepted = type !== "" && matchesFile(file.type, types);
 
   if (types && !accepted) {
@@ -495,15 +506,37 @@ function quoteDisposition(value: string, mode: "html" | "mime") {
   return text.replaceAll('"', "%22");
 }
 
+export type MultipartField = WireField & {
+  file?: File;
+  json?: ReturnType<typeof jsonField>;
+  members?: MultipartField[];
+};
+
+export function multipartJson(field: MultipartField, label?: string) {
+  field.json ??= jsonField(field[1], label);
+
+  return field.json;
+}
+
+export function multipartMembers(field: MultipartField) {
+  const [, value] = field;
+  field.members ??= isJsonObject(value)
+    ? Object.entries(value)
+    : expandField(field);
+
+  return field.members;
+}
+
 function appendValue(
   form: Pick<FormData, "append">,
-  [name, value]: WireField,
+  field: MultipartField,
   part?: Part
 ): PartValue {
+  const [name, value] = field;
   const kind = wireKind(part, value);
 
   if (kind === "binary") {
-    const file = multipartFile([name, value], part?.contentTypes);
+    const file = multipartFile(field, part?.contentTypes);
 
     if (form instanceof FormData) {
       quoteDisposition(file.name, "html");
@@ -523,7 +556,7 @@ function appendValue(
 
   if (kind === "json") {
     const type = part?.contentTypes?.[0] ?? jsonMedia;
-    const json = jsonField(value);
+    const json = multipartJson(field);
     form.append(name, new Blob([json.text], { type }), "");
 
     return { value: json.value, wire: json.value };
@@ -582,14 +615,14 @@ interface FramedMessage {
 
 type MessageWriter = (
   descriptor: MultipartDescriptor | MultipartSequence,
-  value: WireField[1],
+  field: MultipartField,
   type: string
 ) => FramedMessage;
 
 function multipartBody<T extends Pick<FormData, "append">>(
   form: T,
   descriptor: MultipartDescriptor,
-  fields: WireField[],
+  fields: MultipartField[],
   active: EvaluatedBranches | undefined,
   nestedBody: MessageWriter
 ) {
@@ -640,8 +673,8 @@ function multipartBody<T extends Pick<FormData, "append">>(
     normalised?.push([key, wire]);
   };
 
-  function append(field: WireField, part?: Part): PartValue {
-    const [name, value] = field;
+  function append(field: MultipartField, part?: Part): PartValue {
+    const [name] = field;
 
     if (part?.itemStyle) {
       const item = namedItem(field, "formData", part.itemStyle);
@@ -653,7 +686,7 @@ function multipartBody<T extends Pick<FormData, "append">>(
     if (part?.nested) {
       const encoded = nestedBody(
         part.nested,
-        value,
+        field,
         part.contentTypes?.[0] ?? multipart
       );
 
@@ -684,9 +717,9 @@ function multipartBody<T extends Pick<FormData, "append">>(
         });
       }
     } else if (part?.repeated === true) {
-      const items = expandField(field);
+      const items = Array.isArray(value) ? multipartMembers(field) : [];
 
-      if (!Array.isArray(value) || !items.length) {
+      if (!items.length) {
         throw new TypeError(
           `Expected at least one multipart value for ${name}`
         );
@@ -807,17 +840,35 @@ function validatedBranches(
   return hasEvaluation(result?.data) ? result.data.branches : undefined;
 }
 
+export interface FormCapture {
+  captureForm?(fields: MultipartField[], form: MultipartDescriptor): object;
+}
+
+function validatedForm(
+  fields: MultipartField[],
+  form: MultipartDescriptor,
+  validator?: RuntimeValidator & FormCapture
+) {
+  const input = validator?.captureForm?.(fields, form);
+
+  const active = validatedBranches(
+    validator?.safeParse(input ?? Object.fromEntries(fields), jsonErrors)
+  );
+
+  return { fields, active };
+}
+
 export function validateBody(
   body: RequestInput["body"],
   { form, validator }: ReturnType<typeof selectMedia>["media"]
 ) {
-  // Validate and encode the same multipart values, including getters.
-  const fields = form && isJsonObject(body) ? Object.entries(body) : undefined;
+  if (form && isJsonObject(body)) {
+    return validatedForm(Object.entries(body), form, validator);
+  }
 
-  const input = fields ? Object.fromEntries(fields) : body;
-  const active = validatedBranches(validator?.safeParse(input, jsonErrors));
+  const active = validatedBranches(validator?.safeParse(body, jsonErrors));
 
-  return { fields, active };
+  return { fields: null, active };
 }
 
 const isFormStyle = (style?: ParameterStyle) =>
@@ -1195,12 +1246,12 @@ function checkedForm<T>(
 
 function nestedForm(
   descriptor: MultipartDescriptor,
-  value: WireField[1],
+  field: MultipartField,
   type: string,
   nestedBody: MessageWriter,
   validators: FormValidators
 ) {
-  if (!isJsonObject(value)) {
+  if (!isJsonObject(field[1])) {
     throw new TypeError("Expected a nested form object");
   }
 
@@ -1221,11 +1272,12 @@ function nestedForm(
     }
   }
 
-  const fields = Object.entries(value);
   const validator = formValidator(descriptor, validators);
 
-  const active = validatedBranches(
-    validator?.safeParse(Object.fromEntries(fields), jsonErrors)
+  const { fields, active } = validatedForm(
+    multipartMembers(field),
+    descriptor,
+    validator
   );
 
   const form = multipartBody(
@@ -1246,11 +1298,12 @@ function nestedForm(
   };
 }
 
-function mimeValue(part: Part, value: WireField[1], label: string) {
+function mimeValue(part: Part, field: MultipartField, label: string) {
+  const [, value] = field;
   const type = part.contentTypes?.[0];
 
   if (part.kind === "binary") {
-    const file = multipartFile([label, value], part.contentTypes);
+    const file = multipartFile(field, part.contentTypes, label);
 
     return {
       body: file,
@@ -1260,7 +1313,7 @@ function mimeValue(part: Part, value: WireField[1], label: string) {
   }
 
   if (part.kind === "json") {
-    const json = jsonField(value, label);
+    const json = multipartJson(field, label);
 
     return {
       body: json.text,
@@ -1282,9 +1335,20 @@ function mimeValue(part: Part, value: WireField[1], label: string) {
   };
 }
 
+export function orderedMembers(
+  field: MultipartField,
+  validator?: RuntimeValidator
+) {
+  field.members ??= sequenceInput(field[1], validator).map(
+    (item, index): MultipartField => [`request body item ${index}`, item]
+  );
+
+  return field.members;
+}
+
 function writeSequence(
   descriptor: MultipartSequence,
-  body: RequestInput["body"],
+  field: MultipartField,
   type: string,
   nestedBody: MessageWriter,
   {
@@ -1292,21 +1356,19 @@ function writeSequence(
     itemValidator,
   }: Pick<SelectedMedia["media"], "validator" | "itemValidator"> = {}
 ): FramedMessage {
-  const items = sequenceInput(body, validator);
+  const items = orderedMembers(field, validator);
   const message = mimeMessage(type);
   const projected = sequenceBuffer(validator, itemValidator);
 
-  for (const [index, item] of items.entries()) {
+  for (const [index, member] of items.entries()) {
     const part = orderedPart(descriptor, index);
-    const label = `request body item ${index}`;
+    const [label, item] = member;
     validateInput(itemValidator?.safeParse(item, jsonErrors), label);
-    let value: WireField[1] = item;
+    let target = member;
     const { name } = part;
 
     if (name !== undefined) {
-      const entries: WireField[] = isJsonObject(item)
-        ? Object.entries(item)
-        : [];
+      const entries = isJsonObject(item) ? multipartMembers(member) : [];
 
       const [entry] = entries;
 
@@ -1314,15 +1376,15 @@ function writeSequence(
         throw new TypeError(`Expected only ${name} for ${label}`);
       }
 
-      [, value] = entry;
+      target = entry;
     }
 
     const encoded = part.nested
-      ? nestedBody(part.nested, value, part.contentTypes?.[0] ?? multipart)
-      : mimeValue(part, value, label);
+      ? nestedBody(part.nested, target, part.contentTypes?.[0] ?? multipart)
+      : mimeValue(part, target, label);
 
     const file =
-      value instanceof File && encoded.value instanceof File
+      target[1] instanceof File && encoded.value instanceof File
         ? encoded.value
         : undefined;
 
@@ -1345,12 +1407,12 @@ function writeSequence(
 }
 
 function nestedWriter({ formValidators }: SelectedMedia["media"]) {
-  const write: MessageWriter = (descriptor, body, type) => {
+  const write: MessageWriter = (descriptor, field, type) => {
     if (isOrdered(descriptor)) {
-      return writeSequence(descriptor, body, type, write);
+      return writeSequence(descriptor, field, type, write);
     }
 
-    return nestedForm(descriptor, body, type, write, formValidators);
+    return nestedForm(descriptor, field, type, write, formValidators);
   };
 
   return write;
@@ -1375,7 +1437,7 @@ export function orderedRequest(
 
   return writeSequence(
     ordered,
-    body,
+    [requestBodyLabel, body],
     selected.type,
     nestedWriter(selected.media),
     selected.media

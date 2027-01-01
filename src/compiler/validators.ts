@@ -356,6 +356,11 @@ function exclusion(expr: TypeExpr) {
   }
 }
 
+// Read the intrinsic size even when a Blob subclass overrides the getter.
+export function binaryGuard(max: number) {
+  return `(value: unknown) => !(value instanceof Blob) || globalThis.Reflect.get(Blob.prototype, "size", value) <= ${max}`;
+}
+
 function conditionalValidator(
   constraint: Extract<Constraint, { kind: "if" }>,
   projection: TypeExpr | undefined,
@@ -437,8 +442,7 @@ function checked(
   }
 
   if (constraint.kind === "binary") {
-    // Read the intrinsic size even when a Blob subclass overrides the getter.
-    return `${emit(type)}.check(z.refine((value: unknown) => !(value instanceof Blob) || globalThis.Reflect.get(Blob.prototype, "size", value) <= ${constraint.max}))`;
+    return `${emit(type)}.check(z.refine(${binaryGuard(constraint.max)}))`;
   }
 
   if (constraint.kind === "array") {

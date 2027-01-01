@@ -1,7 +1,19 @@
 import { IntegerBranch } from "./integer-choices.ts";
 import type { IntegerPath } from "./integer-choices.ts";
-import { propertyPattern } from "./media.ts";
-import type { DecodedBody, PatternSource } from "./types.ts";
+import { isOrdered, matchingParts, propertyPattern } from "./media.ts";
+import {
+  multipartFile,
+  multipartJson,
+  multipartMembers,
+  orderedMembers,
+} from "./request.ts";
+import type { FormCapture, MultipartField } from "./request.ts";
+import type {
+  DecodedBody,
+  MultipartDescriptor,
+  Part,
+  PatternSource,
+} from "./types.ts";
 import {
   decimalInteger,
   duplicateItem,
@@ -15,7 +27,9 @@ import {
   isRecord,
   isString,
   jsonDecimalRatio,
+  objectEvaluation,
   ownValue,
+  readJson,
   wireNumber,
 } from "./validation.ts";
 
@@ -25,7 +39,11 @@ import {
 export const jsonErrors: Parameters<RuntimeValidator["safeParse"]>[1] = null;
 
 /** @public */
-export const validation = { int64: false, decimals: false };
+export const validation = { int64: false, decimals: false, formInt64: false };
+
+/** @public */
+export const parseRequestJson = (text: string) =>
+  readJson(text, validation.formInt64, true);
 
 /** @public */
 export class JsonNumber {
@@ -49,6 +67,7 @@ export interface IntegerPlan {
     | "integer"
     | "number"
     | "boolean"
+    | "blob"
     | "string";
   integer?: true | readonly number[];
   allowed?: readonly TagValue[];
@@ -73,6 +92,7 @@ export interface BranchPlan<Guard = BranchGuard> extends IntegerPlan {
   guard?: Guard;
   exclusive?: true;
   collect?: true;
+  branch?: string;
   ignored?: true | readonly string[];
 }
 
@@ -103,7 +123,8 @@ type Plans = Readonly<Record<number, IntegerPlan>>;
 type Match = (
   index: number,
   value: DecodedBody["data"],
-  selected?: Set<string>
+  selected?: Set<string>,
+  evaluated?: Set<string>
 ) => boolean;
 
 function matchesNumber(
@@ -179,7 +200,11 @@ function matchesPlan(plan: IntegerPlan, value: DecodedBody["data"]) {
   }
 
   if (plan.kind === "object") {
-    return isRecord(value) && !(value instanceof JsonNumber);
+    return isJsonObject(value);
+  }
+
+  if (plan.kind === "blob") {
+    return value instanceof Blob;
   }
 
   if (plan.kind === "number" || plan.kind === "integer") {
@@ -538,8 +563,8 @@ export function branchMatcher(
     return includeKeys(evaluated, entry);
   }
 
-  return (index, value, selected) => {
-    const checks = [check(index, value, undefined, selected)];
+  return (index, value, selected, evaluated) => {
+    const checks = [check(index, value, evaluated, selected)];
     let result = false;
 
     for (let top = checks.at(-1); top; top = checks.at(-1)) {
@@ -575,6 +600,170 @@ function matchingMembers(
   }
 
   return members.filter((child) => matches(child, value));
+}
+
+const repeats = (part: Part) =>
+  part.repeated === true || part.repeated === "optional";
+
+const submittedFields = (fields: MultipartField[]) =>
+  Object.fromEntries(fields.filter(([, value]) => value !== undefined));
+
+function captureForm(
+  fields: MultipartField[],
+  ...forms: MultipartDescriptor[]
+) {
+  const descriptors = forms.flatMap((form) => [form, ...(form.branches ?? [])]);
+
+  function projectPart(
+    field: MultipartField,
+    parts: Part[]
+  ): MultipartField[1] {
+    const [, value] = field;
+
+    if (value instanceof Blob) {
+      field.file ??= multipartFile(field);
+
+      return field.file;
+    }
+
+    if (!isJsonObject(value) && !Array.isArray(value)) {
+      return value;
+    }
+
+    const nested = parts.flatMap((part) => part.nested ?? []);
+
+    if (nested.length) {
+      if (Array.isArray(value)) {
+        const ordered = nested.filter(isOrdered);
+
+        return orderedMembers(field).map((member, index) => {
+          const positions = ordered.flatMap(
+            (plan) => plan.prefix[index] ?? plan.tail ?? []
+          );
+
+          if (positions[0]?.name !== undefined && isJsonObject(member[1])) {
+            const [child] = multipartMembers(member);
+
+            if (child) {
+              const [name] = child;
+              const matching = positions.filter((part) => part.name === name);
+
+              return { [name]: projectPart(child, matching) };
+            }
+          }
+
+          return projectPart(member, positions);
+        });
+      }
+
+      const named = nested.filter((plan) => !isOrdered(plan));
+
+      return { ...captureForm(multipartMembers(field), ...named) };
+    }
+
+    const styled = parts.some(
+      ({ style, itemStyle, itemStyles }) =>
+        (style ?? itemStyle ?? itemStyles) !== undefined
+    );
+
+    if (styled) {
+      const members = multipartMembers(field);
+
+      return Array.isArray(value)
+        ? members.map(([, member]) => member)
+        : submittedFields(members);
+    }
+
+    return parts.some((part) => part.kind === "json" || part.kind === "choice")
+      ? multipartJson(field).value
+      : value;
+  }
+
+  function read(field: MultipartField) {
+    const [name, value] = field;
+
+    const parts = descriptors.flatMap((descriptor) => [
+      ...(ownValue(descriptor.overrides, name) ??
+        matchingParts(descriptor, name)),
+    ]);
+
+    const repeated = Array.isArray(value) ? parts.filter(repeats) : [];
+
+    return repeated.length
+      ? multipartMembers(field).map((member) => projectPart(member, repeated))
+      : projectPart(field, parts);
+  }
+
+  const input = submittedFields(fields);
+
+  const structured = fields.filter(([, value]) => isContainer(value));
+
+  // Read only as far as the branch needs, in submission order. An earlier
+  // part's toJSON can affect a later getter. The writer reuses the same bytes.
+  const observed: unknown[] = [];
+
+  for (const [index, [name]] of structured.entries()) {
+    Object.defineProperty(input, name, {
+      enumerable: true,
+      get() {
+        while (observed.length <= index) {
+          const next = structured[observed.length];
+          observed.push(next && read(next));
+        }
+
+        return observed[index];
+      },
+    });
+  }
+
+  return input;
+}
+
+/** @public */
+export function formSelector(
+  plans: Readonly<Record<number, BranchPlan>>,
+  root: number
+): RuntimeValidator & FormCapture {
+  function parse(data: DecodedBody["data"]) {
+    if (!isJsonObject(data)) {
+      return data;
+    }
+
+    const matches = branchMatcher(plans);
+    const branches = new Map<string, Set<string>>();
+    const seen = new Set([root]);
+
+    for (const index of seen) {
+      const plan = plans[index] ?? {};
+
+      if (plan.branch !== undefined) {
+        const keys = new Set<string>();
+
+        const selected = plan.collect ? keys : undefined;
+        const evaluated = plan.collect ? undefined : keys;
+
+        if (!matches(index, data, selected, evaluated)) {
+          continue;
+        }
+
+        branches.set(plan.branch, keys);
+      }
+
+      for (const child of matchingMembers(plan, data, matches)) {
+        seen.add(child);
+      }
+    }
+
+    return objectEvaluation(data, new Set(Object.keys(data)), branches);
+  }
+
+  return {
+    captureForm,
+    parse,
+    safeParse(value) {
+      return { success: true, data: parse(value) };
+    },
+  };
 }
 
 // Flatten references at the same location before descending to a child.

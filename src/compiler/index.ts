@@ -345,6 +345,18 @@ export function bindSchemas(
   };
 }
 
+function branchForms({ multipartDescriptors, nestedForms }: Forms) {
+  const sites = new Set<Media>([...nestedForms.values()].flat());
+
+  for (const [media, descriptor] of multipartDescriptors) {
+    if ("branches" in descriptor) {
+      sites.add(media);
+    }
+  }
+
+  return sites;
+}
+
 export function emitSchemas({
   env,
   options,
@@ -390,7 +402,7 @@ export function emitSchemas({
     validators:
       options.validation === "zod"
         ? emitValidators(roots, env, options.client, reserved)
-        : emitDecoders(roots, env, unique, textMatchers),
+        : emitDecoders(roots, env, unique, textMatchers, branchForms(forms)),
     imports: emitImports(env),
     forms,
     usesMultipartParser,
