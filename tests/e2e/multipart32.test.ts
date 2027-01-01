@@ -563,6 +563,9 @@ describe.each(fetchModes)("Multipart responses (%s)", (mode) => {
     await expect(read(header)).resolves.toMatchObject({
       body: { kind: "decoded", data: ["x"] },
     });
+    await expect(
+      read("MULTIPART/MIXED; BOUNDARY=inner", "Text/Plain")
+    ).resolves.toMatchObject({ body: { kind: "decoded", data: ["x"] } });
     await expect(read(header, "text/plain;")).resolves.toMatchObject({
       body: { kind: "invalid" },
     });
