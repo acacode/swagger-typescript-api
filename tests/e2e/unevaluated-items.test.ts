@@ -80,7 +80,8 @@ describe("Unevaluated items", () => {
         `
         const empty: api.Empty = [];
         const text: api.Either = "x";
-        const item: api.Either = [false];
+        declare const unannotated: [false];
+        const /*TS2322*/item/*end*/: api.Either = unannotated;
         const row: api.Exclusive = { a: 1 };
         const both = { a: 1, b: 2 };
         const /*TS2322*/overlap/*end*/: api.Exclusive = both;
@@ -89,7 +90,8 @@ describe("Unevaluated items", () => {
         const /*TS2322*/extra/*end*/: api.Empty = [1];
         const /*TS2322*/flag/*end*/: api.Either | api.Empty = false;
         const /*TS2322*/none/*end*/: api.Either | api.Empty = null;
-        const /*TS2322*/pair/*end*/: api.Either = [false, true];
+        declare const flags: [false, true];
+        const /*TS2322*/pair/*end*/: api.Either = flags;
       `
       );
 
