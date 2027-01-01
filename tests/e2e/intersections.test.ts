@@ -631,6 +631,107 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  it("retains indexed and optional reads across 512 integer dictionaries", async () => {
+    const integer = { type: "integer" };
+
+    const allOf = Array.from({ length: 512 }, (_, i) => ({
+      ...dictionary(integer),
+      properties: { [`x${i}`]: integer },
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const empty: api.Row = {};
+      const valid: api.Row = { x0: 1, x511: 2, other: 3 };
+      type Last = Assert<Equal<api.Row["x511"], number | undefined>>;
+      type Index = Assert<Equal<api.Row[string], number>>;
+      const /*TS2322*/wrong/*end*/: api.Row["x0"] = "x";
+      const /*TS2322*/extra/*end*/: api.Row[string] = 1n;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it.each([
+    { choice: "anyOf", count: 17, nullable: false },
+    { choice: "oneOf", count: 65, nullable: true },
+  ])(
+    "keeps independent $choice literals under a shared string index",
+    async ({ choice, count, nullable }) => {
+      const index = dictionary({
+        type: nullable ? ["string", "null"] : "string",
+      });
+
+      const keys = Array.from({ length: count }, (_, i) => `x${i}`);
+
+      const allOf = keys.map((name) => ({
+        [choice]: ["a", "b"].map((value) => ({
+          ...index,
+          ...requiredRow({ [name]: { const: value } }),
+        })),
+      }));
+
+      const source = schemaDocument("3.1.2", {
+        Row: { type: "object", allOf },
+      });
+
+      const diagnostics = await consumerDiagnostics(
+        await generateForMode(source, "standalone"),
+        `
+      declare const fields: Record<${keys.map((name) => `"${name}"`).join(" | ")}, "a">;
+      const valid: api.Row = { ...fields, x0: "b", other: "text" };
+      type Last = Assert<Equal<api.Row["x${count - 1}"], "a" | "b">>;
+      type Index = Assert<Equal<api.Row[string], ${nullable ? "string | null" : "string"}>>;
+      const /*TS2322*/wrong/*end*/: api.Row["x0"] = "text";
+      const /*TS2322*/missing/*end*/: api.Row = { x0: "a" };
+      const /*TS2322*/extra/*end*/: api.Row[string] = false;
+      `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
+  it("retains dictionary constraints when a plugin changes a scalar", async () => {
+    const text = { type: "string" };
+
+    const allOf = ["x", "y"].map((name) => ({
+      ...dictionary(text),
+      properties: { [name]: text },
+    }));
+
+    const source = schemaDocument("3.1.2", { Row: { allOf } });
+
+    const result = await pets({
+      source,
+      client: false,
+      plugins: [
+        {
+          name: "counter",
+          mapScalar: ({ source: location }) =>
+            location.pointer.endsWith("/0/additionalProperties")
+              ? "number"
+              : undefined,
+        },
+      ],
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Own = Assert<Equal<api.Row["x"], string | undefined>>;
+      type Other = Assert<Equal<api.Row["y"], undefined>>;
+      const /*TS2322*/invalid/*end*/: api.Row["y"] = "text";
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("keeps distinct field constraints across many dictionaries", async () => {
     const integer = { type: "integer" };
 
