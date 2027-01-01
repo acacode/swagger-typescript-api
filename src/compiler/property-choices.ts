@@ -598,10 +598,10 @@ function closedChoice(
   function needsTest({ required, name, type }: Field) {
     const allowed = value(name);
 
-    return (
-      required ||
-      (allowed !== "never" && type !== "unknown" && type !== allowed)
-    );
+    const implied =
+      type === allowed || (type === "number" && allowed === "integer");
+
+    return required || (allowed !== "never" && type !== "unknown" && !implied);
   }
 
   if (!exclusive) {
