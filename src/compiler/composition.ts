@@ -27,6 +27,7 @@ import {
 } from "../input/values.ts";
 import type { Direction, Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import type { TranslationContext } from "./containers.ts";
+import { emptyObjectWitness } from "./discriminator.ts";
 import { checkSchemaDepth, constraintTarget } from "./limits.ts";
 import {
   canOverlap,
@@ -265,6 +266,7 @@ interface ObjectKeys {
   declared: Set<string>;
   required: Set<string>;
   hidden: Set<string>;
+  exclusive: { id: string; name: string; required: boolean } | undefined;
   conditions: NodeRef[];
   forcedBranches: Set<string> | null;
   directional: {
@@ -2236,6 +2238,100 @@ function selectorScope(
   return { siblings, project, shared, integerBudget: conditional ? budget : 0 };
 }
 
+// Keep the empty-object check local to the arms and simple presence tests.
+function optionalObject(arm: Raw) {
+  if (arm["type"] !== "object" || list(arm["required"]).length) {
+    return false;
+  }
+
+  return (
+    !choiceKeys.some((key) => arm[key] !== undefined) &&
+    ["not", "if", "then", "else"].every((key) => {
+      const child = arm[key];
+
+      return !isRecord(child) || onlyKeywords(child, ["required"]);
+    })
+  );
+}
+
+function exclusiveKey(
+  graph: Graph,
+  layers: Layer[],
+  selection: ReturnType<typeof selectorFields>,
+  required: Set<string>,
+  hiddenKeys: Set<string>,
+  inherited?: BranchVisibility
+): ObjectKeys["exclusive"] {
+  if (inherited || required.size || hiddenKeys.size) {
+    return undefined;
+  }
+
+  if (
+    !graph.dialect.jsonSchema2020 ||
+    selection.alternatives.size ||
+    selection.local.size !== 2
+  ) {
+    return undefined;
+  }
+
+  const choice = layers.find(
+    ({ schema }) =>
+      list(schema["oneOf"]).length === 2 &&
+      (schema["type"] === undefined || schema["type"] === "object") &&
+      onlyKeywords(schema, ["type", "oneOf"])
+  );
+
+  if (!choice) {
+    return undefined;
+  }
+
+  const arms = list(choice.schema["oneOf"]);
+  const plain = ["type", "properties"];
+
+  if (
+    !arms.every(isRecord) ||
+    !arms.every(optionalObject) ||
+    arms.every((arm) => onlyKeywords(arm, plain))
+  ) {
+    return undefined;
+  }
+
+  for (const { node, schema } of layers) {
+    const keys = closedKeys(schema);
+
+    const name =
+      keys?.length === 1 && schema["type"] === "object" ? keys[0] : undefined;
+
+    if (name === undefined || Object.hasOwn(Object.prototype, name)) {
+      continue;
+    }
+
+    // If the choice rejects {}, the only possible key must be present.
+    const empty = evaluateSchema(graph, choice.node, emptyObjectWitness);
+
+    if (empty === false) {
+      return { id: node.id, name, required: true };
+    }
+
+    // With no test on the key, a count of one can satisfy both arms.
+    const acceptsOne = (arm: Raw) => {
+      const minimum = arm["minProperties"] ?? 0;
+
+      return (
+        onlyKeywords(arm, [...plain, "minProperties"]) &&
+        !propertyNames(arm).includes(name) &&
+        (minimum === 0 || minimum === 1)
+      );
+    };
+
+    return empty === true && arms.every(acceptsOne)
+      ? { id: node.id, name, required: false }
+      : undefined;
+  }
+
+  return undefined;
+}
+
 function branchRequirements(
   graph: Graph,
   layers: Layer[],
@@ -2251,6 +2347,15 @@ function branchRequirements(
 
   const selection = selectorFields(graph, layers, direction, required);
   const { alternatives, local } = selection;
+
+  const exclusive = exclusiveKey(
+    graph,
+    layers,
+    selection,
+    required,
+    hiddenKeys,
+    inherited
+  );
 
   for (const [name, arms] of inherited?.fields ?? []) {
     if (arms.length) {
@@ -2306,6 +2411,7 @@ function branchRequirements(
 
   return {
     directional,
+    exclusive,
     projectKeys,
     projectInteger:
       !conditional.length && scope.integerBudget
@@ -3355,6 +3461,7 @@ function collect(
 
   const {
     directional,
+    exclusive,
     projectKeys: branchKeys,
     projectInteger,
   } = branchRequirements(
@@ -3445,6 +3552,7 @@ function collect(
       prefixLength,
       keys: {
         declared,
+        exclusive,
         required: visible,
         hidden: excluded,
         conditions,
@@ -4816,6 +4924,7 @@ export function sharedScope(
     } else if (
       integer ||
       result.projectKeys ||
+      result.keys?.exclusive ||
       result.container !== undefined
     ) {
       needed.add(result);

@@ -1589,14 +1589,41 @@ function objectConstraint(context: TranslationContext): TypeExpr | undefined {
 const sharedNumbers = (rules: Composition | undefined) =>
   rules?.children.get(matchingProperties)?.int64 === true;
 
+// The original oneOf still decides validity and evaluated keys on the wire.
+function projectExclusiveKey(
+  object: ObjectTypeExpr,
+  { node, rules }: TranslationContext
+) {
+  const key = rules?.keys?.exclusive;
+
+  if (key?.id !== node.id) {
+    return object;
+  }
+
+  const projection = objectProjection(object);
+
+  const fields = projection.fields.map((field): Field => {
+    if (field.name !== key.name) {
+      return field;
+    }
+
+    return key.required
+      ? { ...field, required: true }
+      : { ...field, type: "never" };
+  });
+
+  return { ...object, projection: { ...projection, fields } };
+}
+
 // A named property hides the index signature of another intersection member
 // on indexed access. Give that dictionary the same key in its type only.
 function projectDictionary(
-  object: ObjectTypeExpr,
+  base: ObjectTypeExpr,
   { fallback, matches, properties }: ReturnType<typeof objectKeys>,
   context: TranslationContext
 ): ObjectTypeExpr {
   const { graph, node, translate, rules } = context;
+  const object = projectExclusiveKey(base, context);
   const projection = objectProjection(object);
   const extra = projection.index === "never" ? "never" : projection.additional;
 

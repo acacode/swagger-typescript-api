@@ -119,7 +119,7 @@ function invalid(source: NodeRef, message: string): never {
   throw new GenerationError("INPUT_DISCRIMINATOR", message, source.location);
 }
 
-function emptyObjectWitness(schema: Raw): boolean | null {
+export function emptyObjectWitness(schema: Raw): boolean | null {
   if (schema["enum"] !== undefined || schema["const"] !== undefined) {
     return null;
   }
