@@ -401,6 +401,49 @@ describe("Single-field intersection choices", () => {
     );
   });
 
+  it("checks independent aliases of the same intersection on indexed reads", async () => {
+    const integer = { type: "integer" };
+    const pair = { allOf: [ref("A"), ref("B")] };
+    const last = ref("Last");
+
+    const column = (prefix: string) => ({
+      anyOf: Array.from({ length: 18 }, (_, index) =>
+        requiredRow({ [prefix + index]: integer })
+      ),
+    });
+
+    const row = (first: Raw) => ({
+      allOf: [first, last].map((value, index) => ({
+        anyOf: [0, 1].map((tag) =>
+          requiredRow({ child: value, [`tag${index}`]: { const: tag } })
+        ),
+      })),
+    });
+
+    const source = schemaDocument("3.1.2", {
+      A: column("a"),
+      B: column("b"),
+      First: pair,
+      Last: pair,
+      Named: row(ref("First")),
+      Mixed: row(pair),
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const named: api.Named["child"] = { a0: 1, b0: 2 };
+      const mixed: api.Mixed["child"] = { a0: 1, b0: 2 };
+      const /*TS2322*/missing/*end*/: api.Named["child"] = { a0: 1 };
+      const /*TS2322*/wrong/*end*/: api.Mixed["child"] = { b0: 1 };
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("shares repeated inline choices inside overlapping fields", async () => {
     const source = schemaDocument("3.1.2", {
       Row: {
@@ -2587,6 +2630,100 @@ describe.each(schemaVersions)("OpenAPI %s intersection products", (openapi) => {
     expect(failure(await Sta.generate({ source }))).toMatchObject(
       expansion("/components/schemas/Filter")
     );
+  });
+
+  it("shares recursive intersections of a property and its pattern", async () => {
+    const source = schemaDocument(openapi, {
+      Root: {
+        anyOf: [ref("Left"), ref("Right")],
+        unevaluatedProperties: false,
+      },
+      Left: { ...ref("Shared"), properties: { x: { const: 1 } } },
+      Right: { allOf: [ref("Shared"), { minimum: 1 }] },
+      Shared: {
+        properties: { n: ref("Root"), x: true },
+        patternProperties: { "^n": ref("Left"), e$: ref("Right") },
+      },
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const root: api.Root = { x: 2 };
+      const nested: api.Root = { n: { n: { x: 1 } } };
+      const invalid = { n: { n: { x: 2 } } };
+      const /*TS2322*/wrong/*end*/: api.Root = invalid;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it.each([{ prefixItems: [ref("Root")] }, { items: ref("Root") }])(
+    "keeps recursive tuple positions in separate alternatives with %j",
+    async (shared) => {
+      const source = schemaDocument(openapi, {
+        Root: {
+          anyOf: [ref("Left"), ref("Right")],
+          unevaluatedProperties: false,
+        },
+        Left: { ...ref("Shared"), prefixItems: [{ type: "integer" }] },
+        Right: {
+          allOf: [
+            ref("Shared"),
+            { if: { required: ["n"] }, else: { required: ["x"] } },
+          ],
+        },
+        Shared: shared,
+      });
+
+      const result = await generateForMode(source, "standalone");
+
+      const diagnostics = await consumerDiagnostics(
+        result,
+        `
+        const nested: api.Left = [1, [2, [3]]];
+        const other: api.Root = ["first"];
+        const text: [string] = ["first"];
+        const /*TS2322*/wrong/*end*/: api.Left = text;
+      `
+      );
+
+      expect(diagnostics).toStrictEqual([]);
+    }
+  );
+
+  it("keeps the pattern on a recursive oneOf with a conditional sibling", async () => {
+    const source = schemaDocument(openapi, {
+      Root: { oneOf: [ref("Left"), ref("Right")] },
+      Left: { ...ref("Shared"), properties: { x: { const: 1 } } },
+      Right: {
+        allOf: [
+          ref("Shared"),
+          { if: { required: ["n"] }, else: { required: ["x"] } },
+        ],
+      },
+      Shared: {
+        properties: { n: ref("Root") },
+        patternProperties: { "^n": ref("Left"), e$: ref("Right") },
+      },
+    });
+
+    const result = await generateForMode(source, "standalone");
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      const left: api.Root = {};
+      const right: api.Root = { n: {}, x: 2 };
+      const invalid = { n: { x: 2 }, x: 2 };
+      const /*TS2322*/wrong/*end*/: api.Root = invalid;
+    `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
   });
 
   it("keeps overlapping recursive properties in the projected intersection", async () => {
