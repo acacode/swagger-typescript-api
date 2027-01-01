@@ -329,12 +329,14 @@ function parameterContent(
     );
   }
 
+  const encoding = isJsonMediaType(type) ? "json" : "text";
   const cookie = isParameterStyle(graph, location, "cookie");
+  const cookieStyle = encoding === "json" ? "form" : "cookie";
 
   return {
-    ...namedLocation(location, required, cookie ? "cookie" : undefined),
+    ...namedLocation(location, required, cookie ? cookieStyle : undefined),
     schema,
-    encoding: isJsonMediaType(type) ? "json" : "text",
+    encoding,
   } as const;
 }
 
