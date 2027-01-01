@@ -26,6 +26,7 @@ describe("Closed allOf projections", () => {
     "keeps optional closed keys across allOf siblings (%s)",
     async (mode) => {
       const open = { type: "object", additionalProperties: true };
+      const object = { type: "object" };
       const optional = { ...closed, properties: { name } };
       const pattern = { ...closed, patternProperties: { "^name$": name } };
       const mixed = { type: ["object", "array"], properties: { name } };
@@ -39,6 +40,7 @@ describe("Closed allOf projections", () => {
             Pattern: pattern,
             Mixed: mixed,
             Indexed: { allOf: [open, ref("Pattern")] },
+            Repeated: { allOf: [pattern, { anyOf: [object, object] }] },
             Arrays: { allOf: [ref("Pattern"), ref("Mixed")] },
             Strings: {
               allOf: [{ ...mixed, type: ["string", "object"] }, optional],
@@ -87,6 +89,7 @@ describe("Closed allOf projections", () => {
         },
         paths: {
           "/arrays": save("arrays", ref("Arrays")),
+          "/repeated": save("repeated", ref("Repeated")),
           "/indexed": save("indexed", ref("Indexed")),
         },
       });
@@ -98,6 +101,8 @@ describe("Closed allOf projections", () => {
         interface Identified { id: number }
         declare const named: Named, idOnly: Identified;
         const valid: api.Indexed = named;
+        const repeated: api.Repeated = named;
+        const surplusKey: api.Repeated = {name:"yes", /*TS2353*/extra/*end*/: 1};
         const arrayObject: api.Arrays = named;
         const empty: api.Strings = {};
         const nullable: api.Nullable = named;
@@ -124,6 +129,10 @@ describe("Closed allOf projections", () => {
           declare const items: api.Client["items"];
           items.arrays({body:named});
           items.indexed({body:named});
+          items.repeated({body:named});
+          interface WithExtra extends Named { extra: number }
+          declare const withExtra: WithExtra;
+          items.repeated({/*TS2322*/body/*end*/:withExtra});
           items.arrays({/*TS2322*/body/*end*/:[]});
           items.arrays({/*TS2322*/body/*end*/:["bad"]});
           items.indexed({body:{/*TS2322*/extra/*end*/:1}});
