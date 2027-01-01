@@ -2443,7 +2443,7 @@ function untypedIntersectionObject(
 }
 
 function untypedObjectChoices(
-  choice: Extract<TypeExpr, { members: TypeExpr[] }>,
+  choice: Extract<TypeExpr, { kind: "oneOf" }>,
   lookup: Lookup
 ): TypeExpr | undefined {
   if (choice.members.length < 2) {
@@ -2457,11 +2457,7 @@ function untypedObjectChoices(
     const source = resolveReference(member, constraints);
     let object = untypedObject(source);
 
-    if (
-      choice.kind === "oneOf" &&
-      !isString(source) &&
-      source.kind === "intersection"
-    ) {
+    if (!isString(source) && source.kind === "intersection") {
       object = untypedIntersectionObject(source.members, constraints);
     } else if (object !== undefined && source !== member) {
       object = untypedObject(resolveReference(member, lookup));
@@ -2474,75 +2470,196 @@ function untypedObjectChoices(
     objects.push(object);
   }
 
-  if (choice.kind !== "oneOf") {
-    return union(objects);
-  }
-
   const possible = projectedAlternatives({ ...choice, members: objects });
 
   return projectPresence(choice, lookup)?.type ?? union(possible);
 }
 
-// A non-object matches every untyped arm, so anyOf keeps it and oneOf
-// excludes it. Intersect only the objects, including across recursive aliases.
+type Untyped = Extract<TypeExpr, { kind: "untyped" }>;
+
+function untypedChoice(
+  members: TypeExpr[],
+  lookup: Lookup
+): Untyped | undefined {
+  const arms: Untyped[] = [];
+
+  for (const member of members) {
+    const parts: TypeExpr[] = [];
+    const objects: TypeExpr[] = [];
+
+    for (const part of intersectionMembers([member], lookup)) {
+      if (checkedArrayBounds(part)) {
+        return undefined;
+      }
+
+      if (checksObjectsOnly(part)) {
+        objects.push(objectCases(part));
+      } else {
+        parts.push(typeProjection(part));
+      }
+    }
+
+    const type = intersect(parts);
+
+    if (isString(type) || type.kind !== "untyped") {
+      return undefined;
+    }
+
+    arms.push({ ...type, object: intersect([type.object, ...objects]) });
+  }
+
+  function alternativesOf(kind: keyof Omit<Untyped, "kind">) {
+    return union([...new Set(arms.map((arm) => arm[kind]))]);
+  }
+
+  return {
+    kind: "untyped",
+    text: alternativesOf("text"),
+    number: alternativesOf("number"),
+    array: alternativesOf("array"),
+    object: alternativesOf("object"),
+  };
+}
+
+function plainLiteralField({ name, type, trigger }: Field) {
+  if (trigger || arrayProperty(name) || Object.hasOwn(Object.prototype, name)) {
+    return false;
+  }
+
+  return (
+    !isString(type) &&
+    type.kind === "literal" &&
+    type.int64 === undefined &&
+    isScalarArm(type)
+  );
+}
+
+function literalFields(objects: TypeExpr[], lookup: Lookup) {
+  return intersectionMembers(objects, lookup)
+    .filter(isContainer)
+    .flatMap((part) =>
+      part.kind === "object" ? objectProjection(part).fields : []
+    )
+    .filter(plainLiteralField);
+}
+
+// With exact optional properties, { x: unknown } & { x?: 1 } reads as
+// 1 | undefined. A branch requiring the key also requires the sibling literal.
+function requiredLiterals(
+  checks: TypeExpr[],
+  groups: Untyped[],
+  lookup: Lookup
+) {
+  if (!checks.length) {
+    return checks;
+  }
+
+  const fields = literalFields(
+    groups.map((part) => part.object),
+    lookup
+  );
+
+  const literals = new Map(fields.map(({ name, type }) => [name, type]));
+
+  function requireField(field: Field) {
+    const type =
+      field.required && field.type === "unknown" && !field.trigger
+        ? literals.get(field.name)
+        : undefined;
+
+    return type === undefined ? field : { ...field, type };
+  }
+
+  function narrow(type: TypeExpr): TypeExpr {
+    if (isString(type)) {
+      return type;
+    }
+
+    if (type.kind === "union" || type.kind === "intersection") {
+      return { ...type, members: type.members.map(narrow) };
+    }
+
+    if (type.kind === "untyped") {
+      return { ...type, object: narrow(type.object) };
+    }
+
+    return type.kind === "object"
+      ? { ...type, fields: type.fields.map(requireField) }
+      : type;
+  }
+
+  return literals.size ? checks.map(narrow) : checks;
+}
+
+// Keep each JSON kind separate across choices, bounds and named intersections.
+// A non-object matches every object-only oneOf arm, so it cannot match oneOf.
 function sharedNonObjects(
   members: TypeExpr[],
   lookup: Lookup
 ): TypeExpr | undefined {
+  const groups: Untyped[] = [];
   const objects: TypeExpr[] = [];
-  const arrays: TypeExpr[] = [];
-  let objectOnly = false;
 
-  for (const member of intersectionMembers(members, lookup)) {
-    if (checkedArrayBounds(member)) {
-      return undefined;
-    }
+  const { parts, limit } = arrayRequirements(
+    intersectionMembers(members, lookup).toArray(),
+    lookup
+  );
 
-    const part = typeProjection(member);
+  // Keep conditional unions outside the object intersection. Moving them
+  // inside makes TypeScript reject equivalent recursive tuples.
+  const factors = Map.groupBy(
+    parts.map(typeProjection).filter((part) => part !== "unknown"),
+    (part) => !isString(part) && part.kind === "union"
+  );
 
-    if (part === "unknown") {
-      continue;
-    }
+  const terms = factors.get(false) ?? [];
 
-    // A sibling tuple bound applies to the whole choice. Keep it out
-    // of the test for object-only constraints within the alternatives.
-    const bounded =
-      !isString(part) && part.kind === "untyped" && isArrayLimit(part.array);
-
-    if (bounded) {
-      arrays.push(part.array);
-    }
-
-    const choice =
-      !isString(part) && (part.kind === "oneOf" || part.kind === "anyOf");
-
-    const object = choice
-      ? untypedObjectChoices(part, lookup)
-      : untypedObject(bounded ? { ...part, array: "unknown" } : part);
-
-    if (object === undefined) {
-      return undefined;
-    }
-
-    objects.push(object);
-    objectOnly ||= choice && part.kind === "oneOf";
-  }
-
-  if (objects.length < 2) {
+  if (terms.length < (limit === "unknown" ? 2 : 1)) {
     return undefined;
   }
 
-  const object = intersect(objects);
+  for (const part of terms) {
+    if (isString(part)) {
+      return undefined;
+    }
 
-  return objectOnly
-    ? object
-    : {
-        kind: "untyped",
-        text: "string",
-        number: "number",
-        array: intersect(arrays),
-        object,
-      };
+    if (part.kind === "oneOf") {
+      const object = untypedObjectChoices(part, lookup);
+
+      if (object === undefined) {
+        return undefined;
+      }
+
+      objects.push(object);
+      continue;
+    }
+
+    const group =
+      part.kind === "anyOf" ? untypedChoice(part.members, lookup) : part;
+
+    if (group?.kind !== "untyped") {
+      return undefined;
+    }
+
+    groups.push(group);
+  }
+
+  const checks = requiredLiterals(factors.get(true) ?? [], groups, lookup);
+
+  if (objects.length) {
+    return intersect([
+      ...checks,
+      ...objects,
+      ...groups.map((part) => part.object),
+    ]);
+  }
+
+  const type = intersect(groups);
+
+  return intersect([
+    ...checks,
+    limit === "unknown" ? type : applyArrayLimit(type, limit, lookup),
+  ]);
 }
 
 function exclusiveChoice(
@@ -2917,19 +3034,6 @@ function optionalObjectIntersection(
   return [closed.member, ...open];
 }
 
-function plainLiteralField({ name, type, trigger }: Field) {
-  if (trigger || arrayProperty(name) || Object.hasOwn(Object.prototype, name)) {
-    return false;
-  }
-
-  return (
-    !isString(type) &&
-    type.kind === "literal" &&
-    type.int64 === undefined &&
-    isScalarArm(type)
-  );
-}
-
 function acceptsScalars(part: TypeExpr) {
   return !isString(part) && part.kind === "untyped"
     ? part.number === "number" && part.text === "string"
@@ -2953,15 +3057,7 @@ function projectLiteralPatterns(
     );
   });
 
-  const keys = new Set(
-    intersectionMembers(objects, lookup)
-      .filter(isContainer)
-      .flatMap((part) =>
-        part.kind === "object" ? objectProjection(part).fields : []
-      )
-      .filter(plainLiteralField)
-      .map(({ name }) => name)
-  );
+  const keys = new Set(literalFields(objects, lookup).map(({ name }) => name));
 
   if (!keys.size) {
     return undefined;
