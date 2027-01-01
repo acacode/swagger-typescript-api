@@ -4118,7 +4118,17 @@ function retainChild(
   }
 }
 
-export type PatternNumber = "integer" | "int64" | "conditional" | "response";
+const isGuard = (entry: Guard | NodeRef[]): entry is Guard =>
+  !Array.isArray(entry);
+
+// A default-only conversion widens the response. A converted integer
+// accepts either input but always decodes to bigint.
+export type PatternNumber =
+  | "integer"
+  | "int64"
+  | "conditional"
+  | "response"
+  | "converted";
 
 // A pattern-only key is probed before its constraints are merged. A
 // selected guard can supply a conversion. Two matching arms cannot.
@@ -4127,10 +4137,16 @@ function patternNumber(
   choice: NodeRef
 ): PatternNumber | undefined {
   const layers = [...conjuncts(graph, choice)];
-  const [group, other] = branchGroups(graph, layers);
+  const groups = [...branchGroups(graph, layers)];
+
+  const branches = groups.filter((entry): entry is NodeRef[] =>
+    Array.isArray(entry)
+  );
+
+  const [guard, other] = groups.filter(isGuard);
 
   if (
-    !group ||
+    !groups.length ||
     other ||
     int64Type(layers) ||
     !hasInt64Format(graph, [choice])
@@ -4138,7 +4154,56 @@ function patternNumber(
     return undefined;
   }
 
-  const integer = kindAnalysis(graph, "integer").evaluate;
+  const { evaluate: integer, local } = kindAnalysis(graph, "integer");
+
+  function signedIntegers(value?: number) {
+    const evaluated = new Map<string, boolean | null>();
+
+    return (node: NodeRef) =>
+      evaluateSchema(
+        graph,
+        node,
+        (schema) => {
+          const part = { ...schema };
+
+          if (part["format"] === "int64") {
+            delete part["format"];
+          }
+
+          if (value !== undefined) {
+            const { minimum, maximum } = part;
+
+            if (isNumber(minimum) && Number.isSafeInteger(minimum)) {
+              if (value < minimum) {
+                return false;
+              }
+
+              delete part["minimum"];
+            }
+
+            if (isNumber(maximum) && Number.isSafeInteger(maximum)) {
+              if (value > maximum) {
+                return false;
+              }
+
+              delete part["maximum"];
+            }
+          }
+
+          return local(part);
+        },
+        evaluated
+      );
+  }
+
+  // Two arms of oneOf can both cover the signed range while larger
+  // integers still satisfy exactly one arm.
+  const inRange = signedIntegers();
+
+  const alternatives = (
+    nodes: NodeRef | NodeRef[],
+    include?: Predicate<NodeRef>
+  ) => schemaLayers(graph, nodes, "alternatives", constraintTarget, include);
 
   const matches = (node: NodeRef) => {
     const value = fields(node);
@@ -4149,27 +4214,77 @@ function patternNumber(
     return formatOnly || integer(node) === true;
   };
 
-  if (Array.isArray(group)) {
+  function nestedGuard(arm: NodeRef) {
+    const [test, ...siblings] = branchGroups(
+      graph,
+      conjuncts(graph, arm)
+    ).filter(isGuard);
+
+    if (
+      !test?.positive ||
+      inRange(test.condition) === false ||
+      inRange(test.positive) === false
+    ) {
+      return null;
+    }
+
+    const condition = [...conjuncts(graph, test.condition)];
+    const result = [...conjuncts(graph, test.positive)];
+
+    return {
+      condition,
+      result,
+      test: test.condition,
+      positive: test.positive,
+      siblings,
+      exact: int64Type([...condition, ...result]),
+    };
+  }
+
+  function converts(arm: NodeRef) {
+    return nestedGuard(arm)?.exact === true;
+  }
+
+  function decodedGuard(arm: NodeRef) {
+    const scope = nestedGuard(arm);
+
+    if (!scope) {
+      return false;
+    }
+
+    const result = integerDeclaration(alternatives(scope.positive, inRange));
+    const nested = nestedGuard(scope.test);
+
+    const format =
+      integerDeclaration(alternatives(scope.test)).format ||
+      (nested?.exact === true && integerDeclaration(nested.result).format);
+
+    const paired = integerDeclaration(scope.condition).integer && result.format;
+
+    return paired || (format && result.integer) || converts(scope.positive);
+  }
+
+  function branchProjection(): PatternNumber | undefined {
+    const [group, second] = branches;
+
+    if (!group || second) {
+      return undefined;
+    }
+
     if (group.filter(matches).length > 1) {
-      // Default Fetch may still choose an int64 response. Its type and
-      // format must occur together or come from the enclosing constraints.
       const common = integerDeclaration(layers);
 
-      const decoded =
-        layers.some(({ schema }) => schema["anyOf"] !== undefined) &&
-        schemaLayers(
-          graph,
-          group,
-          "alternatives",
-          constraintTarget,
-          integer
-        ).some(
-          ({ schema }) =>
-            (common.format || schema["format"] === "int64") &&
-            (common.integer || typesOf(schema).includes("integer"))
-        );
+      const decoded = alternatives(group, integer).some(
+        ({ schema }) =>
+          (common.format || schema["format"] === "int64") &&
+          (common.integer || typesOf(schema).includes("integer"))
+      );
 
-      return decoded ? "response" : "integer";
+      const anyOf = layers.some(({ schema }) => schema["anyOf"] !== undefined);
+
+      return anyOf && (decoded || group.some(decodedGuard))
+        ? "response"
+        : "integer";
     }
 
     const options = group.filter((node) => integer(node) !== false);
@@ -4177,36 +4292,212 @@ function patternNumber(
     const uncertain =
       options.length > 1 || options.some((node) => hasChoice(fields(node)));
 
-    return uncertain &&
-      int64Type(schemaLayers(graph, choice, "alternatives", constraintTarget))
+    return uncertain && int64Type(alternatives(choice))
       ? "conditional"
       : undefined;
   }
 
-  if (!group.positive || group.negative) {
+  if (!guard) {
+    return branchProjection();
+  }
+
+  const { condition: test, positive, negative } = guard;
+
+  if (!positive || negative) {
     return undefined;
   }
 
-  if (
-    [group.condition, group.positive].some((node) => integer(node) === false)
-  ) {
+  function requiredFormats(options: NodeRef[][]) {
+    const roots = options.flatMap((arms) => (arms.length === 1 ? arms : []));
+
+    return schemaLayers(graph, roots, "allOf", constraintTarget).filter(
+      ({ schema }) => schema["format"] === "int64"
+    );
+  }
+
+  const options = [...matchingBranches(branches, integer)];
+  const condition = [...conjuncts(graph, test)];
+  const predicate = [...layers, ...requiredFormats(options), ...condition];
+  const consequent = [...conjuncts(graph, positive)];
+  const active = [...predicate, ...consequent];
+  const nested = nestedGuard(test);
+  const result = nestedGuard(positive);
+
+  const conditionChoices = [
+    ...matchingBranches(
+      branchGroups(graph, condition).filter(Array.isArray),
+      integer
+    ),
+  ];
+
+  // An int64 check in the predicate can fail outside its range. A nested
+  // guard may also inherit the format from the only compatible sibling.
+  function alwaysSelected() {
+    const inherited = integerDeclaration(predicate);
+
+    if (inherited.integer && inherited.format) {
+      return false;
+    }
+
+    if (nested?.exact === true) {
+      return (
+        inRange(test) === true && int64Type([...predicate, ...nested.condition])
+      );
+    }
+
+    const accepts =
+      matches(test) ||
+      (inRange(test) === true &&
+        !integerDeclaration(alternatives(test, inRange)).integer);
+
+    function unrestricted(arm: NodeRef) {
+      if (inRange(arm) !== true || converts(arm)) {
+        return false;
+      }
+
+      const own = integerDeclaration(conjuncts(graph, arm));
+
+      return (
+        !(own.integer || inherited.integer) || !(own.format || inherited.format)
+      );
+    }
+
+    return accepts && conditionChoices.every((arms) => arms.some(unrestricted));
+  }
+
+  function requiredInt64() {
+    if (int64Type(active)) {
+      return true;
+    }
+
+    // Untyped containers also check scalars. A sibling choice can require
+    // every matching arm to supply the integer for that check.
+    if (
+      branches.length &&
+      consequent.some(({ schema }) => hasUntypedContainer(schema)) &&
+      sharedInt64(graph, active)
+    ) {
+      return true;
+    }
+
+    if (result?.exact !== true || !matches(result.test)) {
+      return false;
+    }
+
+    if (
+      result.siblings.some(
+        (sibling) =>
+          sibling.positive !== undefined &&
+          inRange(sibling.condition) !== false &&
+          integerDeclaration(conjuncts(graph, sibling.positive)).format
+      )
+    ) {
+      return false;
+    }
+
+    return !int64Type([
+      ...active,
+      ...requiredFormats(conditionChoices),
+      ...result.condition,
+    ]);
+  }
+
+  const forced = alwaysSelected() && requiredInt64();
+
+  function requiresInteger(arm: NodeRef) {
+    if (integerDeclaration(conjuncts(graph, arm)).integer) {
+      return true;
+    }
+
+    const scope = nestedGuard(arm);
+
+    return scope?.exact === true && integerDeclaration(scope.result).integer;
+  }
+
+  // A successful guard runs on a fresh numeric token. Only the guard or
+  // an independently selected consequent can convert it for a request.
+  function checked(choices: Layer[]) {
+    if (nested?.exact === true || result?.exact === true || int64Type(active)) {
+      return true;
+    }
+
+    const guards = [...alternatives(test, inRange)];
+
+    const formats =
+      integerDeclaration(choices).format ||
+      integerDeclaration(condition).format;
+
+    const shared =
+      formats &&
+      numericTypes(guards) !== undefined &&
+      int64Type([...choices, ...guards]);
+
+    return shared || guards.some((layer) => int64Type([layer]));
+  }
+
+  function siblingProjection(then: NodeRef): PatternNumber | undefined {
+    if (inRange(choice) === false) {
+      return "integer";
+    }
+
+    const applicable = inRange(test) !== false && inRange(then) !== false;
+
+    const exact =
+      integerDeclaration(consequent).format || result?.exact === true;
+
+    if (
+      applicable &&
+      exact &&
+      options.some((arms) => arms.every(requiresInteger))
+    ) {
+      return undefined;
+    }
+
+    if (applicable && forced) {
+      return "converted";
+    }
+
+    const choices = [...alternatives(branches.flat(), inRange)];
+
+    if (
+      choices.some((layer) => int64Type([layer])) ||
+      (applicable && checked(choices))
+    ) {
+      return "conditional";
+    }
+
+    const results = [...alternatives(then, inRange)];
+
+    if (
+      !int64Type([...layers, ...choices, ...alternatives(test), ...results])
+    ) {
+      return "integer";
+    }
+
+    const declared = integerDeclaration(results);
+    const decoded = applicable && (declared.format || declared.integer);
+
+    return decoded || branches.some((arms) => arms.some(converts))
+      ? "response"
+      : "integer";
+  }
+
+  if (branches.length) {
+    return siblingProjection(positive);
+  }
+
+  if (inRange(test) === false || inRange(positive) === false) {
     return "integer";
   }
 
-  const condition = [...conjuncts(graph, group.condition)];
-  const predicate = [...layers, ...condition];
-  const consequent = [...conjuncts(graph, group.positive)];
-  const active = [...predicate, ...consequent];
-
-  if (int64Type(active)) {
-    // A guard that already checks int64 fails for larger integers.
-    return !int64Type(predicate) && matches(group.condition)
-      ? "int64"
-      : "conditional";
+  if (forced) {
+    return int64Type(active) && matches(test) ? "int64" : "converted";
   }
 
-  // A bare format in then cannot turn independent arms of if into one
-  // int64 declaration. Shared scalar constraints can bind them together.
+  if (int64Type(active)) {
+    return "conditional";
+  }
+
   function independentGuard() {
     const [arms, more] = branchGroups(graph, condition);
 
@@ -4225,8 +4516,7 @@ function patternNumber(
     if (
       literal ||
       integerDeclaration(predicate).format ||
-      numericTypes(active) !== undefined ||
-      active.some(({ schema }) => hasUntypedContainer(schema))
+      numericTypes(active) !== undefined
     ) {
       return false;
     }
@@ -4235,21 +4525,78 @@ function patternNumber(
 
     return targets
       .values()
-      .every(
-        (arm) =>
-          !int64Type(schemaLayers(graph, arm, "validation", constraintTarget))
-      );
+      .every((arm) => !int64Type(alternatives(arm, inRange)));
   }
 
-  if (independentGuard()) {
-    return "integer";
+  // An integer declared by the predicate can inherit its nested format.
+  // Require a common witness for both guards and both consequents.
+  function inheritedConversion() {
+    if (
+      !nested ||
+      !integerDeclaration(condition).integer ||
+      !integerDeclaration(nested.result).format
+    ) {
+      return false;
+    }
+
+    let lower = Number.MIN_SAFE_INTEGER;
+    let upper = Number.MAX_SAFE_INTEGER;
+
+    for (const { schema } of [
+      ...active,
+      ...nested.condition,
+      ...nested.result,
+    ]) {
+      const { minimum, maximum } = schema;
+
+      if (isNumber(minimum) && Number.isSafeInteger(minimum)) {
+        lower = Math.max(lower, minimum);
+      }
+
+      if (isNumber(maximum) && Number.isSafeInteger(maximum)) {
+        upper = Math.min(upper, maximum);
+      }
+    }
+
+    const roots = [choice, test, nested.test];
+
+    return [lower, upper].some((value) => {
+      const accepts = signedIntegers(value);
+
+      return roots.every((node) => accepts(node) === true);
+    });
   }
 
-  const roots = [choice, group.condition, group.positive];
+  function guardProjection(then: NodeRef): PatternNumber | undefined {
+    if (independentGuard()) {
+      return "integer";
+    }
 
-  return int64Type(schemaLayers(graph, roots, "alternatives", constraintTarget))
-    ? "conditional"
-    : undefined;
+    const roots = [choice, test, then];
+
+    if (int64Type(alternatives(roots)) || inheritedConversion()) {
+      return "conditional";
+    }
+
+    if (!int64Type(alternatives(roots, inRange))) {
+      return "integer";
+    }
+
+    if (
+      result?.exact === true ||
+      alternatives(test, inRange).some(
+        ({ node, schema }) => schema["if"] !== undefined && converts(node)
+      )
+    ) {
+      return "conditional";
+    }
+
+    return conditionChoices.some((arms) => arms.length > 1)
+      ? "response"
+      : undefined;
+  }
+
+  return guardProjection(positive);
 }
 
 export function patternNumbers(graph: Graph) {

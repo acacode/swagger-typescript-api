@@ -571,8 +571,11 @@ function projectPatternNumber(
 
   const scalar = typeProjection(type);
 
-  if (scalar === "integer" && number === "int64") {
-    return number;
+  if (
+    scalar === "integer" &&
+    (number === "int64" || (number === "converted" && direction === "output"))
+  ) {
+    return "int64";
   }
 
   return number !== "integer" && (scalar === "integer" || scalar === "number")
