@@ -19,6 +19,8 @@ The Fetch client and [standalone contracts](/cli#choose-the-output) share the sa
 
 The same rules apply inside objects and arrays. An array of `int64` integers has type `bigint[]`. An optional property may be omitted. Pass `null` only when the schema allows it.
 
+TypeScript uses `number` for both integers and fractions. When the client can infer a literal such as `1.5` for an integer field or array item, it can reject the call. A variable typed as `number` has lost that information. Use [Zod validation](/requests#handle-invalid-input) to check values at runtime.
+
 If a response omits a property such as `constructor` or `toString`, reading it can return a method inherited from `Object.prototype`. For an optional string field, check `typeof order.constructor === "string"` before using it as a string.
 
 If a model requires `toString` with type `unknown`, the source type must declare that field. Both `{}` and a variable of type `{ other: number }` fail the assignment. The generator uses a union for fields that could otherwise match an inherited method. To extend such a model, use an intersection like `type Extended = Order & { id: number }`. If TypeScript cannot check a generic field with many alternatives, give the source a type such as `{ toString: unknown }` before assigning it to the model.
@@ -37,7 +39,14 @@ For Swagger 2.0 parameters outside the request body, `items` takes a single [Ite
 
 An open object model with only optional fields accepts an existing object even if none of its keys match the declared fields. TypeScript still checks the spelling of keys in a fresh object literal.
 
-A string index signature covers every key, including named properties. If `name` is a string and `additionalProperties` requires numbers, the generated index allows `string | number` and the compiler reports `SCHEMA_APPROXIMATION`.
+A string index signature covers every key, including named properties. If `name` is a string and `additionalProperties` requires numbers, the generated index allows `string | number` and the compiler reports `SCHEMA_APPROXIMATION`. For a JSON body, the client can check extra keys that are still visible at the call site. In this example, TypeScript rejects the call because `maths` is a string.
+
+```ts
+const scores = { name: "Ada", maths: "ten" }
+client.results.save({ body: scores })
+```
+
+If the schema gives a key more than one constraint, they all apply to that key. For example, a dictionary of numbers combined through `allOf` with a `patternProperties` rule for `^score$` allowing strings or numbers still requires a number for `score`. The generated type for `Row["score"]` also includes `undefined` if the key is optional.
 
 For a JSON body with `additionalProperties: false`, both Fetch clients check the top-level keys TypeScript can infer at the call site. For example, if the body requires `constructor` and allows no other keys, a variable of type `{ other: number }` fails the check even though it inherits `constructor`.
 
@@ -58,6 +67,8 @@ Some object shapes also match arrays or strings in TypeScript. For example, a st
 In OpenAPI 3.0, 3.1 and 3.2, `allOf` requires every branch to match, `anyOf` requires at least one, and `oneOf` requires exactly one. `not` rejects values matching its subschema. These rules also apply inside arrays, object properties and referenced schemas.
 
 For example, if the two branches allow `["red", "amber"]` and `["amber", "green"]`, the generated `oneOf` type accepts `"red" | "green"`. The `anyOf` type also accepts `"amber"`. The compiler can remove finite exclusions such as `not: { enum: [amber] }` and exclude entire primitive types from typed alternatives.
+
+For an object whose `oneOf` branches each require a different key, the generated type can rule out a value that supplies both. For example, if the alternatives only require `id` or `slug`, supply exactly one of them. Repeating a branch still counts as a second match.
 
 TypeScript cannot express every exclusion. For example, a `number` that must pass `not: { type: integer }` still has type `number`. Overlapping object shapes can also match more than one branch. Check `SCHEMA_APPROXIMATION` diagnostics and use [generated validators](/cli#validate-a-model) to enforce these constraints at runtime.
 

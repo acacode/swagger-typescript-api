@@ -906,7 +906,8 @@ function acceptsNonObjects(type: Extract<TypeExpr, { kind: "untyped" }>) {
 
 function presenceBranch(
   member: TypeExpr,
-  lookup: Lookup
+  lookup: Lookup,
+  sibling?: ObjectExpr
 ):
   | {
       object: ObjectExpr;
@@ -942,9 +943,16 @@ function presenceBranch(
     return undefined;
   }
 
+  const allowOptional = sibling?.additional === "never";
+
   if (
-    !object.fields.length ||
-    object.fields.some((field) => !field.required || matchesBuiltIn(field))
+    (!allowOptional && !object.fields.length) ||
+    object.fields.some(
+      (field) =>
+        matchesBuiltIn(field) ||
+        (!field.required &&
+          (!allowOptional || Object.hasOwn(Object.prototype, field.name)))
+    )
   ) {
     return undefined;
   }
@@ -980,9 +988,15 @@ function projectPresence(
 
   const arms: ObjectExpr[] = [];
   const untyped = [];
+  const exclusive = choice.kind === "oneOf";
+
+  const objectOnly =
+    parent !== undefined && !isString(parent) && parent.kind === "object";
+
+  const sibling = exclusive && objectOnly ? object : undefined;
 
   for (const member of choice.members) {
-    const arm = presenceBranch(member, lookup);
+    const arm = presenceBranch(member, lookup, sibling);
 
     if (!arm) {
       return undefined;
@@ -995,7 +1009,6 @@ function projectPresence(
     arms.push(arm.object);
   }
 
-  const exclusive = choice.kind === "oneOf";
   const projected = propertyChoices(arms, exclusive, object);
 
   if (projected === undefined) {
@@ -1005,10 +1018,7 @@ function projectPresence(
   // A non-object satisfies every bare required keyword, including duplicates.
   const matches = exclusive ? untyped.length === 1 : untyped.length > 0;
 
-  if (
-    !matches ||
-    (parent !== undefined && !isString(parent) && parent.kind === "object")
-  ) {
+  if (!matches || objectOnly) {
     return projected;
   }
 

@@ -295,7 +295,10 @@ function compactChoice(
   const count = keys.length;
   const unique = new Set(keys).size;
 
-  if (exclusive && (count !== branches.length || unique !== count)) {
+  if (
+    exclusive &&
+    (unique !== count || branches.some(({ names }) => names.size !== 1))
+  ) {
     return undefined;
   }
 
@@ -351,7 +354,7 @@ function compactChoice(
   return { type };
 }
 
-export function propertyChoices(
+function requiredChoices(
   arms: ObjectExpr[],
   exclusive: boolean,
   parent?: ObjectExpr
@@ -418,4 +421,123 @@ export function propertyChoices(
   }
 
   return { type: union(variants) };
+}
+
+// If all arms have the same scalar test on a key, that key cannot
+// distinguish them. Keep predicates such as patterns and references opaque.
+function distinguishingKeys(arms: ObjectExpr[]) {
+  const tests = new Map<string, { type: TypeExpr; count: number }>();
+
+  for (const arm of arms) {
+    for (const { name, type } of arm.fields) {
+      const test = tests.get(name);
+
+      if (!test) {
+        tests.set(name, { type, count: 1 });
+      } else if (isString(type) && test.type === type) {
+        test.count += 1;
+      }
+    }
+  }
+
+  return [...tests].flatMap(([name, test]) =>
+    test.count === arms.length ? [] : [name]
+  );
+}
+
+function closedChoice(
+  arms: ObjectExpr[],
+  parent: ObjectExpr
+): PropertyProjection | undefined {
+  if (parent.index === "never") {
+    const matches = arms.filter(
+      (arm) => !arm.fields.some((field) => field.required)
+    );
+
+    return { type: matches.length === 1 ? parent : "never" };
+  }
+
+  const declared = new Map(parent.fields.map((field) => [field.name, field]));
+  const value = (name: string) => declared.get(name)?.type ?? "never";
+
+  // Forbidden keys are absent. Other optional tests only matter if the
+  // parent permits a value that could fail the test.
+  const possible = arms.filter(
+    (arm) =>
+      !arm.fields.some(
+        ({ required, name }) => required && value(name) === "never"
+      )
+  );
+
+  if (possible.length === 1) {
+    return undefined;
+  }
+
+  const branches = possible.map<ObjectExpr>((arm) => ({
+    ...arm,
+    sharedFields: true,
+    fields: arm.fields.filter(
+      ({ required, name, type }) =>
+        required ||
+        (value(name) !== "never" && type !== "unknown" && type !== value(name))
+    ),
+  }));
+
+  const unconditional = branches.filter((arm) => !arm.fields.length);
+
+  if (unconditional.length > 1) {
+    return { type: "never" };
+  }
+
+  if (branches.every((arm) => arm.fields.every((field) => field.required))) {
+    return requiredChoices(branches, true, parent);
+  }
+
+  if (branches.some((arm) => arm.fields.some((field) => field.required))) {
+    return undefined;
+  }
+
+  // Without a distinguishing key all arms match, or none do.
+  const keys = distinguishingKeys(branches);
+
+  const positive = unconditional.some((arm) => arm.index === undefined)
+    ? "unknown"
+    : union(branches);
+
+  // An unconditional winner must defeat every other arm. If each tests
+  // just one key, every one of those keys must be present.
+  if (unconditional.length && branches.every((arm) => arm.fields.length <= 1)) {
+    return { type: intersect([parent, positive, keyTest(keys, declared)]) };
+  }
+
+  if (
+    keys.length * branches.length > typeProductLimit ||
+    keys.some((name) => declared.get(name)?.required === true)
+  ) {
+    return undefined;
+  }
+
+  const needed = union(keys.map((name) => keyTest([name], declared)));
+
+  return { type: intersect([parent, positive, needed]) };
+}
+
+export function propertyChoices(
+  arms: ObjectExpr[],
+  exclusive: boolean,
+  parent?: ObjectExpr
+): PropertyProjection | undefined {
+  if (
+    exclusive &&
+    parent?.additional === "never" &&
+    arms.some(
+      (arm) => !arm.fields.length || arm.fields.some((field) => !field.required)
+    )
+  ) {
+    const size = arms.reduce((n, arm) => n + arm.fields.length + 1, 0);
+
+    return size > typeProductLimit ? undefined : closedChoice(arms, parent);
+  }
+
+  return requiredChoices(arms, exclusive, parent);
 }

@@ -768,7 +768,7 @@ function compose(
     } else {
       if (key === "oneOf" && !finiteDomain) {
         warn(
-          "oneOf is represented by a union. TypeScript cannot enforce exclusive membership."
+          "TypeScript cannot always enforce exactly one matching branch of oneOf."
         );
       }
 
@@ -1497,7 +1497,10 @@ export class TypeTranslator {
     );
 
     if (unsupported.length > 0) {
-      this.warn(node, `TypeScript cannot enforce ${unsupported.join(", ")}.`);
+      this.warn(
+        node,
+        `TypeScript cannot enforce every constraint in ${unsupported.join(", ")}.`
+      );
     }
   }
 

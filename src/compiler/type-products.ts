@@ -336,7 +336,33 @@ function projectedChoices(
     }
   }
 
-  function columns(part: ts.TypeNode) {
+  // A dictionary index can contain both an inline union and an alias for
+  // the same choices. Inspect each union once and keep its fields' owner.
+  function* recordArms(
+    group: ts.UnionTypeNode,
+    part: ts.TypeNode,
+    count: (amount: number) => void
+  ) {
+    const groups = new Map([[group, part]]);
+
+    for (const [union, parent] of groups) {
+      for (const arm of choices(union).terms.values()) {
+        const target = resolve(arm);
+        const owner = ts.isTypeReferenceNode(arm) ? arm : parent;
+
+        if (ts.isUnionTypeNode(target) && !native(target)) {
+          if (!groups.has(target)) {
+            count(choices(target).terms.size);
+            groups.set(target, owner);
+          }
+        } else {
+          yield { record: recordArm(target), owner };
+        }
+      }
+    }
+  }
+
+  function columns(part: ts.TypeNode, count: (amount: number) => void) {
     const group = resolve(part);
 
     if (!ts.isUnionTypeNode(group)) {
@@ -346,9 +372,7 @@ function projectedChoices(
     const fields: Column[] = [];
     let guard: ts.TypeNode | undefined;
 
-    for (const arm of choices(group).terms.values()) {
-      const record = recordArm(resolve(arm));
-
+    for (const { record, owner } of recordArms(group, part, count)) {
       if (!record || !record.object.members.length) {
         return null;
       }
@@ -363,7 +387,6 @@ function projectedChoices(
       }
 
       ({ guard } = record);
-      const owner = ts.isTypeReferenceNode(arm) ? arm : part;
 
       for (const [i, field] of members.entries()) {
         if (
@@ -548,7 +571,7 @@ export function typeProducts(unique: (name: string) => string) {
     }
 
     return parts.map((part) => {
-      const record = factors.columns(part);
+      const record = factors.columns(part, count);
 
       if (!record) {
         return part;
@@ -968,7 +991,10 @@ export function typeProducts(unique: (name: string) => string) {
       uses: FieldUse[],
       descend: (parts: FieldUse[]) => ts.TypeNode[] | undefined
     ) {
-      const targets = [...new Set(uses.map(({ value }) => resolve(value)))];
+      // Unconstrained sibling keys share the same dictionary product.
+      const targets = [
+        ...new Set(uses.map(({ value }) => resolve(value))),
+      ].filter((target) => target.kind !== ts.SyntaxKind.UnknownKeyword);
 
       if (targets.length < 2 || targets.every(primitive)) {
         return null;
@@ -1061,7 +1087,8 @@ export function typeProducts(unique: (name: string) => string) {
       if (
         !indexes.some(
           ({ value }) =>
-            changed.has(resolve(value)) && factors.columns(value) !== null
+            changed.has(resolve(value)) &&
+            factors.columns(value, count) !== null
         )
       ) {
         return null;
@@ -1261,6 +1288,16 @@ export function typeProducts(unique: (name: string) => string) {
     }
 
     function compare(left: Position, right: Position) {
+      // The index and a named field can independently compact to the same
+      // union. Its enum alternatives never need to intersect one another.
+      if (
+        ts.isUnionTypeNode(left.type) &&
+        ts.isUnionTypeNode(right.type) &&
+        factors.key(left.type) === factors.key(right.type)
+      ) {
+        return;
+      }
+
       const previous = seen.get(left) ?? new Set<Position>();
 
       if (left.type !== right.type && !previous.has(right)) {
