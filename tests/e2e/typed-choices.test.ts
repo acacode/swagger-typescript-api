@@ -403,6 +403,82 @@ const nestedSource = doc({
 });
 
 describe.each(fetchModes)("Nested JSON properties (%s)", (mode) => {
+  it("checks competing keys and pattern values alongside nested JSON", async () => {
+    const parent = { type: "object", properties: { label: name, child } };
+    const named = { required: ["label"], properties: { label: name } };
+    const options = [named, counted];
+
+    const patterned = {
+      ...parent,
+      patternProperties: { "^count": count },
+      additionalProperties: true,
+    };
+
+    const required = [{ required: ["label"] }, { required: ["count"] }];
+
+    const choices = doc({
+      openapi: "3.1.2",
+      paths: {
+        "/implicit": save("implicit", "Implicit"),
+        "/typed": save("typed", "Typed"),
+        "/either": save("either", "Either"),
+        "/both": save("both", "Both"),
+        "/closed": save("closed", "Closed"),
+      },
+      components: {
+        schemas: {
+          Implicit: { ...parent, oneOf: options },
+          Typed: { ...patterned, oneOf: options },
+          Either: { ...patterned, oneOf: required },
+          Both: { ...patterned, anyOf: required },
+          Closed: { ...parent, oneOf: options, additionalProperties: false },
+        },
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(choices, mode),
+      `
+      declare const items: api.Client["items"];
+      const conflict = { body: { label: "tea", count: 1, child: { value: null } } } as const;
+      const omitted = { label: "tea", child: { value: undefined } };
+      items.implicit({ body: { label: "tea", count: "invalid" } });
+      items.implicit({ body: { label: "tea", count: 1.5 } });
+      items.implicit({ body: { count: 1, child: { value: null } } });
+      items.implicit(/*TS2345*/conflict/*end*/);
+      items.implicit({ /*TS2322*/body/*end*/: { label: "tea", count: 1 } });
+      items.implicit({ /*TS2322*/body/*end*/: { count: 1.5 } });
+      items.implicit({ /*TS2322*/body/*end*/: omitted });
+      declare const typed: api.TypedInput;
+      const submit: (input: api.TypedInput) => unknown = items.typed;
+      items.typed(typed);
+      items.typed({ body: { label: "tea", countOther: 2 } });
+      items.typed({ /*TS2322*/body/*end*/: { label: "tea", count: 1 } });
+      items.typed({ /*TS2322*/body/*end*/: { label: "tea", count: 1.5 } });
+      items.typed({ /*TS2322*/body/*end*/: omitted });
+      interface Counted { count: 1; child: { value: null } }
+      declare const counted: Counted;
+      items.either({ body: counted });
+      items.either({ body: { count: 1 } });
+      items.either({ /*TS2322*/body/*end*/: { label: "tea", count: 1 } });
+      items.either({ /*TS2322*/body/*end*/: { count: 1.5 } });
+      items.both(conflict);
+      items.both({ /*TS2322*/body/*end*/: { count: 1.5 } });
+      items.both({ /*TS2322*/body/*end*/: { label: "tea", countOther: 1.5 } });
+      items.both({ /*TS2322*/body/*end*/: omitted });
+      items.closed({ body: { label: "tea" } });
+      items.closed({ body: { label: "tea", /*TS2322*/count/*end*/: 1 } });
+      function named<T extends { label: string }>(body: T) { return items.implicit({ body }); }
+      function relay<T extends api.ImplicitInput>(request: T) { return items.implicit(request); }
+      function forward<T extends { count: 1 }>(body: T) { return items.typed({ body }); }
+      function either<T extends { label: string }>(body: T) { return items.either({ body }); }
+      function both<T extends { count: 1 }>(body: T) { return items.both({ body }); }
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks the root and child together for single, mixed and wildcard bodies", async () => {
     const issues = await consumerDiagnostics(
       await generateForMode(nestedSource, mode),
