@@ -12,6 +12,17 @@ const parent = {
   additionalProperties: false,
 };
 
+const prefix = {
+  type: "object",
+  patternProperties: { "^a": { type: "string" } },
+  additionalProperties: false,
+};
+
+const optional = (name: string, type: string) => ({
+  type: "object",
+  properties: { [name]: { type } },
+});
+
 const alternatives = [{ required: ["x"] }, { required: ["t"] }];
 
 const source = doc({
@@ -19,6 +30,43 @@ const source = doc({
   info: { title: "Pattern choices", version: "1" },
   components: {
     schemas: {
+      Joined: {
+        allOf: [{ type: "object", additionalProperties: true }, prefix],
+      },
+      Selected: {
+        allOf: [
+          prefix,
+          { oneOf: [optional("a", "string"), optional("a", "number")] },
+        ],
+      },
+      Ambiguous: {
+        allOf: [
+          { oneOf: [optional("b", "string"), optional("c", "number")] },
+          prefix,
+        ],
+      },
+      Overlapping: {
+        allOf: [
+          { oneOf: [optional("a", "string"), optional("ab", "number")] },
+          { ...prefix, patternProperties: { "^a": true } },
+        ],
+      },
+      Count: {
+        allOf: [
+          {
+            ...prefix,
+            properties: { a: integer },
+            patternProperties: { "^a": { type: "number" } },
+          },
+          { type: "object", additionalProperties: true },
+        ],
+      },
+      Refined: {
+        allOf: [
+          { anyOf: [optional("a", "integer"), optional("a", "boolean")] },
+          { ...prefix, patternProperties: { "^a": { type: "number" } } },
+        ],
+      },
       Either: { ...parent, oneOf: alternatives },
       Some: { ...parent, anyOf: alternatives },
       Unknown: {
@@ -38,7 +86,15 @@ const source = doc({
     },
   },
   paths: Object.fromEntries(
-    ["Either", "Numbers"].map((name) => [
+    [
+      "Either",
+      "Numbers",
+      "Joined",
+      "Selected",
+      "Overlapping",
+      "Refined",
+      "Count",
+    ].map((name) => [
       `/${name}`,
       {
         post: {
@@ -60,6 +116,40 @@ const source = doc({
 });
 
 describe.each(fetchModes)("Pattern choices (%s)", (mode) => {
+  it("retains closed patterns and counts optional alternatives in allOf", async () => {
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+        declare const items: api.Client["items"];
+        interface Entry { a: string }
+        declare const entry: Entry, saved: {body: Entry};
+        items.saveJoined({body: entry});
+        items.saveJoined(saved);
+        items.saveJoined({body: {apple: "ok"}});
+        items.saveJoined({/*TS2322*/body/*end*/: {b: "no"}});
+        items.saveJoined({/*TS2322*/body/*end*/: {a: 1}});
+        const extra = {body: {a: "ok", b: "no"}};
+        items.saveJoined(/*TS2345*/extra/*end*/);
+        items.saveSelected({body: entry});
+        items.saveSelected({/*TS2322*/body/*end*/: {apple: "no"}});
+        items.saveSelected({/*TS2322*/body/*end*/: {a: "ok", b: "no"}});
+        const valid: api.Selected = {a: "ok", apple: "ok"};
+        const /*TS2322*/missing/*end*/: api.Selected = {};
+        type Neither = Assert<Equal<api.Ambiguous, never>>;
+        items.saveOverlapping({body: {a: 1}});
+        items.saveOverlapping({/*TS2322*/body/*end*/: entry});
+        interface Fraction { a: 1.5 }
+        declare const fraction: Fraction;
+        items.saveCount({body: {a: 1, ab: 1.5}});
+        items.saveCount({/*TS2322*/body/*end*/: fraction});
+        items.saveRefined({body: {a: 1}});
+        items.saveRefined({/*TS2322*/body/*end*/: fraction});
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks required alternatives together with pattern values and extras", async () => {
     const issues = await consumerDiagnostics(
       await generateForMode(source, mode),
