@@ -24,6 +24,10 @@ const conditional = (
   [branch]: result,
 });
 
+const guardedChoice = (test: Raw, result: Raw) => ({
+  anyOf: [integer, conditional(test, result)],
+});
+
 const literalSibling = (schema: Raw) => ({
   allOf: [
     counts,
@@ -108,6 +112,18 @@ const source = doc({
       ),
       SplitResult: literalSibling(
         conditional(conditional({ maximum: 1 }), splitGuard)
+      ),
+      GuardedResult: literalSibling(
+        conditional(conditional({ maximum: 1 }), guardedChoice(exact, integer))
+      ),
+      UntypedResult: literalSibling(
+        conditional(conditional({ maximum: 1 }), guardedChoice(exact, {}))
+      ),
+      DisjointResult: literalSibling(
+        conditional(
+          { minimum: 2 },
+          guardedChoice({ ...exact, maximum: 1 }, integer)
+        )
       ),
       SharedResult: literalSibling(conditional(conditional({}), splitGuard)),
       GuardedInteger: literalSibling(
@@ -200,6 +216,9 @@ const source = doc({
     "/bounded": save("bounded", "BoundedGuard"),
     "/predicate": save("predicate", "ExactPredicate"),
     "/splitResult": save("splitResult", "SplitResult"),
+    "/guardedResult": save("guardedResult", "GuardedResult"),
+    "/untypedResult": save("untypedResult", "UntypedResult"),
+    "/disjointResult": save("disjointResult", "DisjointResult"),
     "/sharedResult": save("sharedResult", "SharedResult"),
     "/guardedInteger": save("guardedInteger", "GuardedInteger"),
     "/disjoint": save("disjoint", "DisjointInteger"),
@@ -254,6 +273,10 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         const aboveMinimum: api.BoundedGuard = {xb: 2n};
         type Predicate = Assert<Equal<api.ExactPredicate["xb"], bigint | undefined>>;
         type SplitResult = Assert<Equal<api.SplitResult["xb"], number | undefined>>;
+        type GuardedResult = Assert<Equal<api.GuardedResult["xb"], number | bigint | undefined>>;
+        const guardedResult: api.GuardedResult = {xb: 1n};
+        type UntypedResult = Assert<Equal<api.UntypedResult["xb"], number | undefined>>;
+        type DisjointResult = Assert<Equal<api.DisjointResult["xb"], number | undefined>>;
         const sharedResult: api.SharedResult = {xb: 1n};
         const selectedInteger: api.GuardedInteger = {xb: 1n};
         const rejectedInteger: api.DisjointInteger = {/*TS2322*/xb/*end*/: 1n};
@@ -286,6 +309,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         items.predicate({body: {/*TS2322*/xb/*end*/: "2"}});
         items.splitResult({body: {xb: 1}});
         items.splitResult({body: {/*TS2322*/xb/*end*/: 1n}});
+        items.guardedResult({body: {xb: 1}});
+        items.guardedResult({body: {/*TS2322*/xb/*end*/: 1n}});
         items.guardedInteger({body: {xb: 1n}});
         items.disjoint({body: {/*TS2322*/xb/*end*/: 1n}});
         items.format({body: {xb: 1}});
@@ -327,6 +352,7 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
 
         const body = { xb: 2 };
         assert.equal((await items.guard({body})).body.data.xb, 2);
+        assert.equal((await items.disjointResult({body})).body.data.xb, 2);
         assert.equal((await items.split({body})).body.data.xb, ${mode === "zod" ? "2" : "2n"});
         assert.equal((await items.range({body})).body.data.xb, 2n);
         assert.equal((await items.convert({body})).body.data.xb, 2n);
@@ -344,11 +370,15 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         assert.equal((await items.bounded({body})).body.data.xb, 0);
         wire = '{"xb":1}';
         assert.equal((await items.splitResult({body})).body.data.xb, 1);
+        assert.equal((await items.guardedResult({body})).body.data.xb, ${mode === "zod" ? "1" : "1n"});
+        assert.equal((await items.untypedResult({body})).body.data.xb, 1);
+        assert.equal((await items.disjointResult({body})).body.data.xb, 1);
         assert.equal((await items.sharedResult({body})).body.data.xb, ${mode === "zod" ? "1" : "1n"});
         assert.equal((await items.guardedInteger({body: {xb: 1n}})).body.data.xb, ${mode === "zod" ? "1n" : "1"});
         if (${mode === "zod"}) {
           await assert.rejects(items.disjoint({body: {xb: 1n}}));
           await assert.rejects(items.splitResult({body: {xb: 1n}}));
+          await assert.rejects(items.guardedResult({body: {xb: 1n}}));
         }
         wire = '{"xb":9223372036854775808}';
         assert.equal((await items.range({body})).body.data.xb, 2 ** 63);
