@@ -199,7 +199,8 @@ function tagPredicate(
 
 export function conditionTags(
   context: TranslationContext,
-  condition: NodeRef
+  condition: NodeRef,
+  closed?: Raw
 ): { positive: TypeExpr; negative: TypeExpr } | null {
   const { graph, rules } = context;
 
@@ -219,10 +220,12 @@ export function conditionTags(
 
   // With an independent key bound, an extra branch can reintroduce a
   // forbidden name or an open index. Keep the existing string selectors.
-  const restricted = scopes.some((scope) => scope.keys?.restricted === true);
+  const restricted =
+    !closed && scopes.some((scope) => scope.keys?.restricted === true);
+
   const test = tagPredicate(context, condition, restricted);
 
-  if (!test) {
+  if (!test || (closed && !Object.hasOwn(closed, test.name))) {
     return null;
   }
 
@@ -240,7 +243,7 @@ export function conditionTags(
 
   // A single properties check succeeds when its field is absent.
   if (!tags) {
-    return missing !== true || always
+    return closed || missing !== true || always
       ? null
       : {
           positive: "unknown",

@@ -91,7 +91,7 @@ import {
 import { modelName, typeProjection } from "./names.ts";
 import { mapScalar, schemaMapper } from "./scalars.ts";
 import type { WireContext } from "./scalars.ts";
-import { taggedAlternatives } from "./tagged-alternatives.ts";
+import { conditionTags, taggedAlternatives } from "./tagged-alternatives.ts";
 import { typeProductLimit } from "./type-products.ts";
 import type {
   TypeDeclaration,
@@ -1020,6 +1020,78 @@ function conditionalProjection(
   return union([positive, alternative]);
 }
 
+// A bare required branch can carry an implicit string index. The enclosing
+// object already fixes the permitted names, so project just its fields.
+function closedArm(arm: TypeExpr, properties: Raw): TypeExpr | undefined {
+  const type = typeProjection(arm);
+
+  if (type === "unknown" || type === "never") {
+    return type;
+  }
+
+  const body =
+    !isString(type) && type.kind === "untyped"
+      ? typeProjection(type.object)
+      : type;
+
+  if (isString(body) || body.kind !== "object" || !body.fields.length) {
+    return undefined;
+  }
+
+  if (body.patterns || body.conditionalNames !== undefined || body.guard) {
+    return undefined;
+  }
+
+  if (body.index !== undefined && body.index !== "unknown") {
+    return undefined;
+  }
+
+  const { fields } = body;
+
+  return fields.every(({ name }) => Object.hasOwn(properties, name))
+    ? { kind: "object", fields }
+    : undefined;
+}
+
+function closedSelection(
+  context: WireContext,
+  predicate: NodeRef,
+  consequent: TypeExpr,
+  fallback: TypeExpr
+) {
+  const { schema, rules } = context;
+  const { properties } = schema;
+
+  if (
+    schema["type"] !== "object" ||
+    schema["additionalProperties"] !== false ||
+    !isRecord(properties)
+  ) {
+    return null;
+  }
+
+  const otherBounds = ["propertyNames", "patternProperties", "allOf", "$ref"];
+
+  if (
+    otherBounds.some((key) => schema[key] !== undefined) ||
+    rules?.roots.length !== 1 ||
+    rules.keys?.directional?.parent !== undefined
+  ) {
+    return null;
+  }
+
+  const positive = closedArm(consequent, properties);
+  const alternative = closedArm(fallback, properties);
+
+  if (positive === undefined || alternative === undefined) {
+    return null;
+  }
+
+  const selection = conditionTags(context, predicate, properties);
+
+  return selection ? { selection, positive, alternative } : null;
+}
+
 function conditional(context: WireContext): TypeExpr {
   const { schema, graph, node } = context;
   const guard = schema["if"];
@@ -1067,18 +1139,30 @@ function conditional(context: WireContext): TypeExpr {
 
   const direct = requiresFields("then") || requiresFields("else");
 
-  const selection =
-    direct || projectCondition(context, predicate)
-      ? guardProjection(context, predicate)
-      : null;
-
   const positive = consequent ?? "unknown";
+  const project = direct || projectCondition(context, predicate);
+
+  const narrow = project
+    ? closedSelection(context, predicate, positive, alternative)
+    : null;
+
+  const projected = narrow ?? {
+    positive,
+    alternative,
+    selection: project ? guardProjection(context, predicate) : null,
+  };
 
   return {
     kind: "checked",
     type: "unknown",
     projection: intersect([
-      conditionalProjection(context, test, positive, alternative, selection),
+      conditionalProjection(
+        context,
+        test,
+        projected.positive,
+        projected.alternative,
+        projected.selection
+      ),
       inactiveIntegers(context.rules, predicate),
     ]),
     constraint: {
