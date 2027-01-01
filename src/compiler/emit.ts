@@ -240,7 +240,7 @@ const isContainer = (
 type Lookup = (id: string, mode?: "constraints") => TypeExpr | undefined;
 
 type ObjectExpr = Extract<TypeExpr, { kind: "object" }> & {
-  guard?: "excludeIterables" | "open" | "closed" | "methods";
+  guard?: "excludeIterables" | "excludeArrays" | "open" | "closed" | "methods";
   emittedFields?: Field[];
 };
 
@@ -316,7 +316,7 @@ function objectGuard(expr: ObjectExpr) {
 function guardExcludesIterables(object: ObjectExpr) {
   const guard = objectGuard(object);
 
-  return guard !== null && guard !== "methods";
+  return guard !== null && guard !== "methods" && guard !== "excludeArrays";
 }
 
 function isArrayLimit(type: TypeExpr) {
@@ -2362,6 +2362,22 @@ function closedDomain(domain: TypeExpr): TypeExpr {
   return "never";
 }
 
+// A union's array arm can satisfy an all-optional closed sibling. Keep
+// iterable objects assignable while excluding the array prototype.
+function guardClosedChoice(members: TypeExpr[], boundary?: ObjectExpr) {
+  if (!boundary || guardExcludesIterables(boundary)) {
+    return members;
+  }
+
+  const guard: ObjectExpr = {
+    kind: "object",
+    fields: [],
+    guard: "excludeArrays",
+  };
+
+  return [...members, guard];
+}
+
 function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
   const projectedKeys = projectKeyChoices(members, lookup);
 
@@ -2495,7 +2511,9 @@ function projectClosedChoices(members: TypeExpr[], lookup: Lookup) {
     };
   };
 
-  return candidates.flatMap<TypeExpr>((member) => {
+  const guarded = guardClosedChoice(candidates, closed ? undefined : boundary);
+
+  return guarded.flatMap<TypeExpr>((member) => {
     const choice = resolveReference(member, lookup);
 
     if (
@@ -4011,7 +4029,7 @@ function objectType(
         !required || arrayProperty(name) || context.acceptsMethod(type)
     );
 
-  if (methods) {
+  if (methods || guard === "excludeArrays") {
     // Arrays have unscopables. An iterable can still have its own JSON fields.
     fields.push(forbidSymbol("unscopables"));
   } else if (guard === "open" || guard === "excludeIterables") {
