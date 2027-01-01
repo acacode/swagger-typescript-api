@@ -179,6 +179,14 @@ function requiredRow(properties: Raw) {
   return { type: "object", properties, required: Object.keys(properties) };
 }
 
+function nestedChoices(fixed: Raw, arm: Raw, ...others: Raw[]) {
+  const groups = choices.map((_, i) => ({
+    anyOf: [arm, requiredRow({ [`b${i}`]: { type: "number" } })],
+  }));
+
+  return { allOf: [fixed, ...groups, ...others].map(child) };
+}
+
 describe("Single-field intersection choices", () => {
   const colours = Array.from({ length: 64 }, (_, index) => ({
     anyOf: ["red", "blue"].map((colour) => ({
@@ -1767,6 +1775,169 @@ describe("Single-field intersection choices", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  it.each([
+    [7, 5],
+    [2, 257],
+  ])("keeps the keys of %i implied %i-way choices", async (count, width) => {
+    const base = requiredRow({ kind: { const: "k" } });
+
+    const groups = Array.from({ length: count }, (_, i) => ({
+      anyOf: [
+        base,
+        ...Array.from({ length: width - 1 }, (_arm, j) =>
+          requiredRow({
+            ...(j > 0 && { kind: { const: j } }),
+            [`b${i}`]: { type: "number" },
+          })
+        ),
+      ],
+    }));
+
+    const source = schemaDocument("3.1.2", {
+      Row: { allOf: [base, ...groups].map(child) },
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const minimal: api.Row = { child: { kind: "k" } };
+      const fresh: api.Row = { child: { kind: "k", b0: 3 } };
+      const stored = { child: { kind: "k", b0: false } } as const;
+      const saved: api.Row = stored;
+      type Extra = Assert<Equal<api.Row["child"]["b${count - 1}"], unknown>>;
+      const /*TS2322*/unsafe/*end*/: number = fresh.child.b0;
+      const typo: api.Row = { child: { kind: "k", /*TS2353*/typo/*end*/: 1 } };
+      const bad: api.Row = { child: { /*TS2322*/kind/*end*/: 1, b0: 3 } };
+      const wrong = { child: { kind: 1, b0: 3 } } as const;
+      const /*TS2322*/invalid/*end*/: api.Row = wrong;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps named and optional keys without weakening surviving choices", async () => {
+    const base = requiredRow({ kind: { const: "k" } });
+
+    const groups = choices.map((_, i) => ({
+      anyOf: [ref("Base"), requiredRow({ [`b${i}`]: { type: "string" } })],
+    }));
+
+    const live = {
+      anyOf: [
+        requiredRow({ b0: { type: "number" } }),
+        requiredRow({ text: { type: "string" } }),
+      ],
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Base: base,
+      Colour: { enum: ["blue", "red"] },
+      Other: {
+        type: "object",
+        properties: {
+          "extra-key": { type: "number" },
+          colour: { type: "string" },
+        },
+      },
+      Inner: { anyOf: [ref("Base"), ref("Other")] },
+      Named: {
+        anyOf: [ref("Inner"), requiredRow({ outer: { type: "string" } })],
+      },
+      Row: {
+        allOf: [
+          base,
+          ...groups,
+          ref("Named"),
+          live,
+          { type: "object", properties: { colour: ref("Colour") } },
+        ].map(child),
+      },
+    });
+
+    const result = await pets({ source, client: false, enumStyle: "enum" });
+
+    const diagnostics = await consumerDiagnostics(
+      result,
+      `
+      type Row = api.Row["child"];
+      const fresh: Row = { kind: "k", b0: 2, "extra-key": true, colour: api.Colour.Red };
+      const other: Row = { kind: "k", text: "ok", b1: false, outer: 3 };
+      declare const row: Row;
+      if ("b0" in row) { const value: number = row.b0; }
+      type Optional = Assert<Equal<Row["colour"], api.Colour | undefined>>;
+      const /*TS2322*/raw/*end*/: Row["colour"] = "red";
+      const /*TS2322*/missing/*end*/: Row = { kind: "k", b1: "s" };
+      const wrong = { kind: "k", b0: "s" } as const;
+      const /*TS2322*/bad/*end*/: Row = wrong;
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("respects closed, indexed and exclusive constraints on implied choices", async () => {
+    const base = requiredRow({ kind: { const: "k" } });
+
+    const source = schemaDocument("3.1.2", {
+      Closed: nestedChoices({ ...base, additionalProperties: false }, base),
+      Indexed: nestedChoices(
+        { ...base, additionalProperties: { type: "number" } },
+        base
+      ),
+      Exclusive: nestedChoices(base, base, {
+        oneOf: [base, requiredRow({ b0: { type: "number" } })],
+      }),
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const valid: api.Closed & api.Exclusive = { child: { kind: "k" } };
+      const good: api.Indexed = { child: { kind: "k", b0: 3 } };
+      type Indexed = Assert<Equal<api.Indexed["child"]["b0"], number | undefined>>;
+      const /*TS2322*/closed/*end*/: api.Closed = good;
+      const bad: api.Indexed = { child: { kind: "k", /*TS2322*/b0/*end*/: false } };
+      const overlap: api.Exclusive = { child: { kind: "k", /*TS2353*/b0/*end*/: 3 } };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("requires more than a projected type match for constrained choices", async () => {
+    const base = requiredRow({ kind: { const: "k" } });
+
+    const source = schemaDocument("3.1.2", {
+      Limited: nestedChoices({ ...base, maxProperties: 1 }, base),
+      Conditional: nestedChoices(base, base, {
+        if: { properties: { kind: { const: "other" } } },
+        else: { properties: { b0: { type: "number" } } },
+      }),
+      Pattern: nestedChoices(
+        requiredRow({ kind: { type: "string" } }),
+        requiredRow({ kind: { type: "string", pattern: "^k$" } })
+      ),
+      Count: nestedChoices(
+        requiredRow({ kind: { type: "number" } }),
+        requiredRow({ kind: { type: "integer" } })
+      ),
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      const valid: api.Limited & api.Conditional & api.Pattern = { child: { kind: "k" } };
+      const tooMany: api.Limited = { child: { kind: "k", /*TS2353*/b0/*end*/: 1 } };
+      const bad: api.Conditional = { child: { kind: "k", /*TS2353*/b0/*end*/: false } };
+      const wrong: api.Pattern = { child: { kind: "j", /*TS2353*/b0/*end*/: 2 } };
+      const fraction: api.Count = { child: { kind: 0.5, /*TS2353*/b0/*end*/: 2 } };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("retains distinct value constraints on overlapping object alternatives", async () => {
     const object = requiredRow({
       id: { type: "number" },
@@ -2469,6 +2640,20 @@ describe("Tagged projection limits", () => {
       ).toMatchObject(expansion("/components/schemas/Rows"));
     }
   );
+
+  it("charges optional keys of implied choices to the owning projection", async () => {
+    // The tuple leaves 225 expressions for the product and its projected fields.
+    const padding = tuple(tuple(tuple({ type: "integer" }, 105), 44), 14);
+    const base = requiredRow({ kind: { const: "k" } });
+
+    const source = schemaDocument("3.1.2", {
+      Row: requiredRow({ padding, nested: nestedChoices(base, base) }),
+    });
+
+    expect(
+      failure(await Sta.generate({ source, client: false }))
+    ).toMatchObject(expansion("/components/schemas/Row"));
+  });
 
   it("charges unions of repeated arms to the owning projection", async () => {
     // The 65,350 tuple expressions leave room for the candidates and
