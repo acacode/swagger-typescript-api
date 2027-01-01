@@ -242,10 +242,28 @@ describe("Single-field intersection choices", () => {
       })),
     }));
 
-    const source = schemaDocument("3.1.2", { Row: { allOf } });
-    expect(failure(await Sta.generate({ source }))).toMatchObject(
-      expansion("/components/schemas/Row")
+    const schemas = { Row: { allOf } };
+    const source = schemaDocument("3.1.2", schemas);
+    const blue = Object.fromEntries(allOf.map((_, i) => [`x${i + 1}`, "blue"]));
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "default"),
+      `
+      const blue = ${JSON.stringify(blue)} as const;
+      const open: api.Row = { ...blue, extra: 1 };
+      const mixed: api.Row = { ...blue, x1: "red", extra: "text" };
+      const stored = { ...blue, x17: "red", extra: 1 } as const;
+      const /*TS2322*/invalid/*end*/: api.Row = stored;
+      const /*TS2322*/other/*end*/: api.Row = { ...blue, x1: "red", extra: 1 };
+      type Extra = Assert<Equal<api.Row[string], unknown>>;
+      `
     );
+
+    expect(diagnostics).toStrictEqual([]);
+
+    const accepts = await validators("3.1.2", schemas);
+    expect(accepts("Row", { ...blue, extra: 1 })).toBeTruthy();
+    expect(accepts("Row", { ...blue, x17: "red", extra: 1 })).toBeFalsy();
   });
 
   it("shares non-object cases only where the choice accepts them", async () => {
