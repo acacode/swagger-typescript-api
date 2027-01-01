@@ -157,6 +157,7 @@ describe("Mutual TLS", () => {
       await assert.rejects(connect(key).submit(), missing);
       await assert.rejects(connect({...certificate, Key: {}, Token: {}}).submit(), missing);
       await connect({...key, Token: {headers: {Authorization: "fallback"}}}).submit();
+      for (const request of sent) assert.equal(request.redirect, "error");
       console.log(JSON.stringify(sent.map(r => [r.method, r.url, [...r.headers]])));
     `
       );
@@ -475,6 +476,81 @@ describe("OpenAPI 3.2 security metadata", () => {
           },
         ],
       });
+    }
+  );
+
+  it.each(fetchModes)(
+    "keeps anonymous access and API keys when another endpoint requires HTTPS (%s)",
+    async (mode) => {
+      const source = doc({
+        openapi,
+        components: {
+          securitySchemes: {
+            Auth: { ...oauth, oauth2MetadataUrl: "/metadata" },
+            Discovery: { type: "openIdConnect", openIdConnectUrl: "/config" },
+            Partner: { type: "http", scheme: "bearer" },
+            Key: { type: "apiKey", name: "X-Key", in: "header" },
+          },
+        },
+        paths: {
+          "/items": {
+            get: {
+              operationId: "list",
+              security: [{ Auth: [] }, {}],
+              responses,
+            },
+            post: {
+              operationId: "add",
+              security: [{}, { Discovery: [] }],
+              responses,
+            },
+            put: {
+              operationId: "save",
+              security: [{ Auth: [], Partner: [] }, { Key: [] }],
+              responses,
+            },
+          },
+        },
+      });
+
+      const directory = await writeClient(await generateForMode(source, mode));
+
+      const { stdout } = await runExample(
+        directory,
+        `
+        import { createClient } from "./index.ts";
+        const calls = [];
+        const connect = authorize => createClient({
+          baseUrl: "http://api.example.test",
+          authorize,
+          async fetch(request) {
+            calls.push([request.method, [...request.headers], request.redirect]);
+            return new Response(null, {status: 204});
+          }
+        }).items;
+        await connect().list();
+        const client = connect(({security, securitySchemes}) => {
+          calls.push([security, Object.keys(securitySchemes)]);
+          if (!securitySchemes.Key) return {};
+          return {
+            Auth: {headers: {Authorization: "unused"}},
+            Partner: {headers: {"X-Partner": "unused"}},
+            Key: {headers: {"X-Key": "one"}}
+          };
+        });
+        await client.add();
+        await client.save();
+        console.log(JSON.stringify(calls));
+      `
+      );
+
+      expect(JSON.parse(stdout)).toStrictEqual([
+        ["GET", [], "follow"],
+        [[{}], []],
+        ["POST", [], "follow"],
+        [[{ Key: [] }], ["Key"]],
+        ["PUT", [["x-key", "one"]], "error"],
+      ]);
     }
   );
 

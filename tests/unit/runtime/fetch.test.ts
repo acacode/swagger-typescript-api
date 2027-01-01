@@ -121,6 +121,7 @@ describe("Fetch client", () => {
       });
 
       expect(message.headers.get("cookie")).toBe("locale=ja");
+      expect(message.redirect).toBe("error");
     }
   );
 
@@ -1267,21 +1268,79 @@ describe("Fetch client", () => {
     ).rejects.toThrow(/applyCookies/u);
   });
 
-  it("allows anonymous alternatives and leaves operations without security alone", async () => {
-    const message = await capture({ security: [{ api: [] }, {}] }, {});
-    expect(message.headers.has("authorization")).toBeFalsy();
-
-    const open = await capture(
-      { security: [] },
+  it.each([
+    { headers: { "X-Key": "value" } },
+    { query: { key: "value" } },
+    { cookies: { key: "value" } },
+  ])("disables redirects for selected credentials %j", async (credentials) => {
+    const message = await capture(
+      { security: [{}, { api: [] }] },
       {},
       {
-        authorize: () => {
-          throw new Error("unexpected authorization");
-        },
+        authorize: () => ({ api: credentials }),
+        applyCookies: vi.fn<NonNullable<ClientOptions["applyCookies"]>>(),
       }
     );
 
-    expect(open.url).toBe(message.url);
+    expect(message.redirect).toBe("error");
+  });
+
+  it("rejects nonempty credentials for an unavailable scheme on an optional operation", async () => {
+    const descriptor: OperationDescriptor = {
+      ...operation,
+      server: "http://example.test",
+      security: [{ Auth: [] }, {}],
+      securitySchemes: {
+        Auth: {
+          type: "oauth2",
+          deprecated: false,
+          flows: { clientCredentials: { tokenUrl: "token", scopes: {} } },
+        },
+      },
+    };
+
+    const fetch = vi.fn<typeof globalThis.fetch>();
+
+    const authorize = vi.fn<NonNullable<ClientOptions["authorize"]>>(() => ({
+      Auth: { headers: { Authorization: "one" } },
+    }));
+
+    await expect(request({ fetch, authorize }, descriptor, {})).rejects.toThrow(
+      /HTTPS/u
+    );
+    expect(authorize).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+
+    const anonymous = await capture(
+      descriptor,
+      {},
+      {
+        authorize: () => ({ Auth: {} }),
+      }
+    );
+
+    expect(anonymous.redirect).toBe("follow");
+  });
+
+  it("allows anonymous alternatives and leaves operations without security alone", async () => {
+    const message = await capture({ security: [{ api: [] }, {}] }, {});
+    expect(message.headers.has("authorization")).toBeFalsy();
+    expect(message.redirect).toBe("follow");
+
+    for (const security of [[], [{}]]) {
+      const open = await capture(
+        { security },
+        {},
+        {
+          authorize: () => {
+            throw new Error("unexpected authorization");
+          },
+        }
+      );
+
+      expect(open.url).toBe(message.url);
+      expect(open.redirect).toBe("follow");
+    }
   });
 
   it("propagates transport errors and aborts before, during and after sending", async () => {
