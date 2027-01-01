@@ -37,6 +37,7 @@ import {
   hasUncertainBounds,
   int64Type,
   integerDeclaration,
+  numericChecks,
   unsafeInteger,
 } from "./numbers.ts";
 import type { PatternScope } from "./numbers.ts";
@@ -4238,11 +4239,69 @@ export type PatternNumber =
   | "response"
   | "converted";
 
+const signedRange = { minimum: -(2n ** 63n), maximum: 2n ** 63n - 1n };
+
+interface IntegerRange {
+  minimum: number | bigint;
+  maximum: number | bigint;
+}
+
+function rangeChecks({ schema }: Layer) {
+  const checks = numericChecks(schema);
+  const negative = schema["not"];
+
+  if (isRecord(negative) && Object.keys(negative).length === 1) {
+    const [bound] = numericChecks(negative);
+
+    if (bound && bound.kind !== "multipleOf") {
+      const inverse = { gt: "lte", gte: "lt", lt: "gte", lte: "gt" } as const;
+      checks.push({ ...bound, kind: inverse[bound.kind] });
+    }
+  }
+
+  return checks;
+}
+
+// Only bounds outside int64 distinguish unconverted integers. All tighter
+// bounds share the signed endpoint, including literal constraints.
+function outerRange(parts: Layer[], inherited?: IntegerRange): IntegerRange {
+  if (parts.some(declaresLiteral)) {
+    return signedRange;
+  }
+
+  let minimum = inherited?.minimum ?? -Infinity;
+  let maximum = inherited?.maximum ?? Infinity;
+
+  for (const { kind, value, exact } of parts.flatMap(rangeChecks)) {
+    const bound = exact === undefined ? value : BigInt(exact);
+
+    if ((kind === "gte" || kind === "gt") && bound >= minimum) {
+      minimum =
+        kind === "gt" && bound < signedRange.minimum
+          ? BigInt(bound) + 1n
+          : bound;
+    }
+
+    if ((kind === "lte" || kind === "lt") && bound <= maximum) {
+      maximum =
+        kind === "lt" && bound > signedRange.maximum
+          ? BigInt(bound) - 1n
+          : bound;
+    }
+  }
+
+  return {
+    minimum: minimum < signedRange.minimum ? minimum : signedRange.minimum,
+    maximum: maximum > signedRange.maximum ? maximum : signedRange.maximum,
+  };
+}
+
 // A pattern-only key is probed before its constraints are merged. A
 // selected guard can supply a conversion. Two matching arms cannot.
 function patternNumber(
   graph: Graph,
-  choice: NodeRef
+  choice: NodeRef,
+  range: IntegerRange
 ): PatternNumber | undefined {
   const layers = [...conjuncts(graph, choice)];
   const groups = [...branchGroups(graph, layers)];
@@ -4446,6 +4505,18 @@ function patternNumber(
     ),
   ];
 
+  function outsideRange(scope: Layer[], fallback?: NodeRef) {
+    const allowed = outerRange(scope, range);
+
+    const covered = fallback
+      ? outerRange([...conjuncts(graph, fallback)])
+      : signedRange;
+
+    return (
+      allowed.minimum < covered.minimum || allowed.maximum > covered.maximum
+    );
+  }
+
   // An int64 check in the predicate can fail outside its range. A nested
   // guard may also inherit the format from the only compatible sibling.
   function alwaysSelected() {
@@ -4461,7 +4532,8 @@ function patternNumber(
       if (
         fallback &&
         (integer(fallback) === false ||
-          int64Type([...predicate, ...conjuncts(graph, fallback)]))
+          int64Type([...predicate, ...conjuncts(graph, fallback)]) ||
+          outsideRange(layers, fallback))
       ) {
         return false;
       }
@@ -4493,7 +4565,22 @@ function patternNumber(
 
   function requiredInt64() {
     if (int64Type(active)) {
-      return true;
+      // A number with its own format retains its ordinary number arm when
+      // only the guard supplies the integer. A bare format does not.
+      const numericResult =
+        integerDeclaration(condition).integer &&
+        !integerDeclaration(layers).integer &&
+        consequent.every(({ schema }) => {
+          const types = typesOf(schema);
+
+          return (
+            !hasChoice(schema) &&
+            (types.includes("number") ||
+              (!types.includes("integer") && schema["format"] !== "int64"))
+          );
+        });
+
+      return !numericResult || !outsideRange(active);
     }
 
     // Untyped containers also check scalars. A sibling choice can require
@@ -4772,7 +4859,7 @@ function patternNumber(
 }
 
 export function patternNumbers(graph: Graph) {
-  const cached = new Map<NodeRef, PatternNumber | undefined>();
+  const cached = new Map<string, PatternNumber | undefined>();
 
   return function projectedPatternNumber(
     siblings: NodeRef[]
@@ -4792,11 +4879,17 @@ export function patternNumbers(graph: Graph) {
       return undefined;
     }
 
-    if (!cached.has(choice)) {
-      cached.set(choice, patternNumber(graph, choice));
+    const range = outerRange(
+      siblings.map((node) => ({ node, schema: fields(node) }))
+    );
+
+    const key = `${range.minimum},${range.maximum}\0${choice.id}`;
+
+    if (!cached.has(key)) {
+      cached.set(key, patternNumber(graph, choice, range));
     }
 
-    return cached.get(choice);
+    return cached.get(key);
   };
 }
 
