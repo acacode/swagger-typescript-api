@@ -23,6 +23,8 @@ const optional = (name: string, type: string) => ({
   properties: { [name]: { type } },
 });
 
+const numeric = [optional("a", "integer"), optional("a", "number")];
+
 const alternatives = [{ required: ["x"] }, { required: ["t"] }];
 
 const keyed = {
@@ -110,6 +112,35 @@ const source = doc({
           { type: "object", additionalProperties: true },
         ],
       },
+      Integral: {
+        allOf: [
+          { oneOf: numeric },
+          {
+            ...prefix,
+            patternProperties: { "^a": integer, "^con": { type: "number" } },
+          },
+        ],
+      },
+      Decimal: {
+        allOf: [
+          { ...prefix, patternProperties: { "^a": { type: "number" } } },
+          { oneOf: numeric },
+        ],
+      },
+      Restricted: {
+        allOf: [
+          { ...prefix, patternProperties: { "^a": integer } },
+          {
+            oneOf: [
+              optional("a", "integer"),
+              {
+                type: "object",
+                properties: { a: { type: "number", minimum: 2 } },
+              },
+            ],
+          },
+        ],
+      },
       Codes: {
         allOf: [
           {
@@ -172,6 +203,9 @@ const source = doc({
       "Joined",
       "Selected",
       "Overlapping",
+      "Integral",
+      "Decimal",
+      "Restricted",
       "Codes",
       "Digits",
       "Refined",
@@ -301,6 +335,14 @@ describe.each(fetchModes)("Pattern choices (%s)", (mode) => {
         declare const fraction: Fraction;
         items.saveCount({body: {a: 1, ab: 1.5}});
         items.saveCount({/*TS2322*/body/*end*/: fraction});
+        type Overlap = Assert<Equal<api.Integral, never>>;
+        items.saveIntegral({/*TS2322*/body/*end*/: {constructor: 1, a: 1}});
+        items.saveIntegral({/*TS2322*/body/*end*/: {}});
+        items.saveDecimal({body: {a: 1.5}});
+        items.saveRestricted({body: {a: 1}});
+        function forward<T extends api.Decimal>(body: T) {
+          return items.saveDecimal({body});
+        }
         items.saveRefined({body: {a: 1}});
         items.saveRefined({/*TS2322*/body/*end*/: fraction});
       `
