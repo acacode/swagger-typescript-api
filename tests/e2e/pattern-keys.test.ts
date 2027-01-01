@@ -393,6 +393,137 @@ describe.each(fetchModes)("Open pattern keys (%s)", (mode) => {
   });
 });
 
+function savePaths(names: string[]) {
+  return Object.fromEntries(
+    names.map((name) => [
+      `/${name}`,
+      {
+        post: {
+          operationId: `save${name}`,
+          tags: ["items"],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: `#/components/schemas/${name}` },
+              },
+            },
+          },
+          responses: { 204: { description: "Done" } },
+        },
+      },
+    ])
+  );
+}
+
+describe.each(fetchModes)("Intersected request fields (%s)", (mode) => {
+  it("keeps integer and dictionary checks alongside nested fields", async () => {
+    const child = {
+      type: "object",
+      properties: { value: true },
+      required: ["value"],
+    };
+
+    const base = {
+      type: "object",
+      properties: { label: text, child },
+      allOf: [{ type: "object", properties: { x: integer } }],
+    };
+
+    const exact = {
+      patternProperties: { "^x$": integer },
+      unevaluatedProperties: false,
+    };
+
+    const own = {
+      type: "object",
+      properties: { child, constructor: true },
+      required: ["constructor"],
+    };
+
+    const prefix = {
+      patternProperties: { "^x": integer },
+      additionalProperties: true,
+    };
+
+    const schemas = {
+      Combined: {
+        type: "object",
+        ...exact,
+        patternProperties: {
+          ...exact.patternProperties,
+          "^measure$": { type: "number" },
+        },
+        properties: {
+          child,
+          x: { anyOf: [child, integer] },
+          measure: { anyOf: [integer, { type: "number" }] },
+          id: { ...integer, format: "int64" },
+        },
+      },
+      Exact: { ...base, ...exact },
+      Counts: { ...base, additionalProperties: integer },
+      Labels: { ...base, additionalProperties: text },
+      Open: { ...base, additionalProperties: true },
+      Prefix: { ...base, ...prefix },
+      NamedCounts: { ...own, additionalProperties: integer },
+      NamedPrefix: { ...own, ...prefix },
+    };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: { schemas },
+      paths: savePaths(Object.keys(schemas)),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+        declare const items: api.Client["items"];
+        interface Row { child: { value: null } }
+        interface Extra extends Row { x: 2; more: 1 }
+        interface Fraction { x: 1.5 }
+        interface Missing { child: { value: undefined } }
+        interface Coerced { child: string & { value: 1 } }
+        interface Dropped { child: { value: 1, toJSON(): {} } }
+        interface Projected<X> extends Row { toJSON(): { x: X } }
+        interface Optional extends Row { toJSON?(): { child: {} } }
+        interface Own { constructor: number }
+        interface Hidden extends Own { toJSON(): {} }
+        declare const row: Row, extra: { body: Extra }, missing: Missing;
+        declare const fraction: Fraction, coerced: Coerced, dropped: Dropped;
+        declare const own: Own, saved: {body: Own}, hidden: Hidden;
+        declare const whole: Projected<1>, partial: Projected<1.5>, optional: Optional;
+        items.saveCombined({body: {x: 2, measure: 1.5, id: 3n}});
+        items.saveCombined({/*TS2322*/body/*end*/: fraction});
+        items.saveCombined({/*TS2322*/body/*end*/: {x: 1.5}});
+        items.saveExact({body: row});
+        items.saveExact(/*TS2345*/extra/*end*/);
+        items.saveExact({/*TS2322*/body/*end*/: {x: 1, more: 2}});
+        items.saveCounts(extra);
+        items.saveCounts({/*TS2322*/body/*end*/: {more: 1.5}});
+        items.saveCounts({/*TS2322*/body/*end*/: missing});
+        items.saveCounts({/*TS2322*/body/*end*/: coerced});
+        items.saveLabels({body: row});
+        items.saveOpen(extra);
+        items.saveOpen({body: whole});
+        items.saveOpen({/*TS2322*/body/*end*/: partial});
+        items.savePrefix({/*TS2322*/body/*end*/: optional});
+        items.saveOpen({/*TS2322*/body/*end*/: missing});
+        items.savePrefix({body: row});
+        items.savePrefix({/*TS2322*/body/*end*/: {"x-more": 1.5}});
+        items.savePrefix({/*TS2322*/body/*end*/: dropped});
+        items.saveNamedCounts({body: own});
+        items.saveNamedCounts({/*TS2322*/body/*end*/: row});
+        items.saveNamedPrefix(saved);
+        items.saveNamedPrefix({/*TS2322*/body/*end*/: hidden});
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+});
+
 const patterns = doc({
   openapi: "3.1.2",
   info: { title: "Patterns", version: "1" },
@@ -455,26 +586,7 @@ const patterns = doc({
       },
     },
   },
-  paths: Object.fromEntries(
-    ["Labels", "Closed", "Lines", "Signals", "NamedSignal"].map((name) => [
-      `/${name}`,
-      {
-        post: {
-          operationId: `save${name}`,
-          tags: ["items"],
-          requestBody: {
-            required: true,
-            content: {
-              "application/json": {
-                schema: { $ref: `#/components/schemas/${name}` },
-              },
-            },
-          },
-          responses: { 204: { description: "Done" } },
-        },
-      },
-    ])
-  ),
+  paths: savePaths(["Labels", "Closed", "Lines", "Signals", "NamedSignal"]),
 });
 
 describe.each(fetchModes)("Scalar pattern values (%s)", (mode) => {
