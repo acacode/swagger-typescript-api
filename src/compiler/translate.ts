@@ -105,6 +105,7 @@ import {
   getString,
   intersect,
   literal,
+  projectedAlternatives,
   union,
   untypedArrayBounds,
 } from "./types.ts";
@@ -476,7 +477,7 @@ function projectNegation(
         part.kind === "oneOf" ||
         part.kind === "anyOf"
       ) {
-        return union(part.members.map(keep));
+        return union(projectedAlternatives(part).map(keep));
       }
 
       if (part.kind === "intersection") {
@@ -715,11 +716,74 @@ function allowBigIntFromSibling(scope: Composition | undefined) {
   };
 }
 
+// A value matching either arm must satisfy every conjunct common to both.
+// A kind can select an arm only if the other arm can fail for that kind.
+function exclusiveDomains(
+  { graph, rules }: TranslationContext,
+  scopes: { branch: NodeRef }[]
+): [TypeExpr, TypeExpr] | undefined {
+  const left = scopes[0]?.branch;
+  const right = scopes[1]?.branch;
+
+  if (!graph.dialect.jsonSchema2020 || !left || !right || scopes.length !== 2) {
+    return undefined;
+  }
+
+  const ids = (branch: NodeRef) =>
+    new Set(conjuncts(graph, branch).map(({ node }) => node.id));
+
+  const common = ids(left).intersection(ids(right));
+
+  const wide = schemaLayers(
+    graph,
+    [left, right],
+    "predicates",
+    constraintTarget
+  ).some(({ schema }) => schema["format"] === "int64");
+
+  const kinds: [string, TypeExpr][] = [
+    ["null", literal(null)],
+    ["boolean", "boolean"],
+    ["string", "string"],
+    ["number", wide ? union(["number", "int64"]) : untypedNumber(rules)],
+    ["array", { kind: "array", prefix: [], item: "unknown", min: 0 }],
+    ["object", { kind: "object", fields: [], conditionalNames: "dynamic" }],
+  ];
+
+  let overlap = false;
+  const first: TypeExpr[] = [];
+  const second: TypeExpr[] = [];
+
+  for (const [kind, type] of kinds) {
+    const { local } = kindAnalysis(graph, kind);
+
+    const results = new Map<string, boolean | null>(
+      common.values().map((id) => [id, true])
+    );
+
+    const a = evaluateSchema(graph, left, local, results);
+    const b = evaluateSchema(graph, right, local, results);
+
+    overlap ||= a === true && b === true;
+
+    if (a !== false && b !== true) {
+      first.push(type);
+    }
+
+    if (b !== false && a !== true) {
+      second.push(type);
+    }
+  }
+
+  return overlap ? [union(first), union(second)] : undefined;
+}
+
 function compose(
   context: TranslationContext,
   base: boolean,
   integer?: (scope: Composition | undefined) => TypeExpr,
-  finiteDomain = false
+  finiteDomain = false,
+  native = false
 ) {
   const { graph, node, schema, translate, warn } = context;
   const parts: TypeExpr[] = [];
@@ -771,13 +835,15 @@ function compose(
       parts.push(intersect(members));
     } else if (members.length < 2) {
       parts.push(members[0] ?? "never");
-    } else {
-      if (key === "oneOf" && !finiteDomain) {
-        warn(
-          "TypeScript cannot always enforce exactly one matching branch of oneOf."
-        );
-      }
+    } else if (key === "oneOf" && !finiteDomain) {
+      warn(
+        "TypeScript cannot always enforce exactly one matching branch of oneOf."
+      );
 
+      const domains = native ? exclusiveDomains(context, scopes) : undefined;
+
+      parts.push({ kind: key, members, ...(domains && { domains }) });
+    } else {
       parts.push({ kind: key, members });
     }
   }
@@ -1414,7 +1480,8 @@ export class TypeTranslator {
       choice && !members
         ? (rules) => this.scalarTypes({ ...context, rules }, choice, context)
         : undefined,
-      members !== undefined
+      members !== undefined,
+      nativeJsonScalars(context.wire, this.options)
     );
 
     if (!members) {

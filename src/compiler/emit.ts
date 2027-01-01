@@ -51,6 +51,7 @@ import {
   literal,
   objectProjection,
   patternBranches,
+  projectedAlternatives,
   tupleLength,
   typeKeys,
   union,
@@ -406,7 +407,11 @@ function projectedIntersection(expr: TypeExpr): TypeExpr {
   return intersect(
     terms.map((part) =>
       !isString(part) && "members" in part
-        ? union(part.members.filter((arm) => !isContainer(typeProjection(arm))))
+        ? union(
+            projectedAlternatives(part).filter(
+              (arm) => !isContainer(typeProjection(arm))
+            )
+          )
         : part
     )
   );
@@ -1514,7 +1519,7 @@ function typedDictionary(
 }
 
 export function* inputProperties(expr: TypeExpr, lookup: Lookup) {
-  function project(member: TypeExpr) {
+  function project(member: TypeExpr): TypeExpr {
     const value = typeProjection(member);
 
     if (
@@ -2419,9 +2424,15 @@ function untypedObjectChoices(
     objects.push(object);
   }
 
-  return choice.kind === "oneOf"
-    ? (projectPresence(choice, lookup)?.type ?? union(objects))
-    : union(objects);
+  if (choice.kind !== "oneOf") {
+    return union(objects);
+  }
+
+  const possible = objects.filter(
+    (_, index) => choice.domains?.[index] !== "never"
+  );
+
+  return projectPresence(choice, lookup)?.type ?? union(possible);
 }
 
 // A non-object matches every untyped arm, so anyOf keeps it and oneOf
@@ -3867,13 +3878,13 @@ function arrayTypeNode(
 }
 
 function exclusiveChoice(
-  choice: Extract<TypeExpr, { members: TypeExpr[] }>,
+  choice: Extract<TypeExpr, { kind: "oneOf" }>,
   lookup: Lookup
 ) {
   return (
     untypedObjectChoices(choice, lookup) ??
     projectPresence(choice, lookup)?.type ??
-    union(choice.members)
+    union(projectedAlternatives(choice))
   );
 }
 

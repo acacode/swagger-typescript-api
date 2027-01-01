@@ -231,7 +231,8 @@ export type TypeExpr =
   | Untyped
   | ArrayTypeExpr
   | ObjectTypeExpr
-  | { kind: "union" | "intersection" | "anyOf" | "oneOf"; members: TypeExpr[] };
+  | { kind: "union" | "intersection" | "anyOf"; members: TypeExpr[] }
+  | { kind: "oneOf"; members: TypeExpr[]; domains?: [TypeExpr, TypeExpr] };
 
 export const isEnumeration = (
   expr: TypeExpr | Enumeration
@@ -399,6 +400,30 @@ export const intersect = (expressions: TypeExpr[]): TypeExpr => {
 
   return { kind: "intersection", members };
 };
+
+export function projectedAlternatives(
+  choice: Extract<TypeExpr, { members: TypeExpr[] }>
+) {
+  if (choice.kind !== "oneOf" || !choice.domains) {
+    return choice.members;
+  }
+
+  const { domains } = choice;
+
+  return choice.members.map((member, index) => {
+    const domain = domains[index] ?? "unknown";
+
+    const container =
+      !isString(member) &&
+      (member.kind === "object" || member.kind === "array");
+
+    if (container && !isString(domain) && member.kind === domain.kind) {
+      return member;
+    }
+
+    return intersect([member, domain]);
+  });
+}
 
 type Traversal = "all" | "sameValueOccurrences" | "types";
 
