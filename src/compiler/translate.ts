@@ -1073,8 +1073,15 @@ function closedArm(arm: TypeExpr, properties: Raw): TypeExpr | undefined {
 
   const { fields } = body;
 
-  return fields.every(({ name }) => Object.hasOwn(properties, name)) &&
-    coversPatterns(body, properties)
+  const excluded = fields.filter(
+    ({ name }) => !Object.hasOwn(properties, name)
+  );
+
+  if (excluded.length) {
+    return excluded.some(({ required }) => required) ? "never" : undefined;
+  }
+
+  return coversPatterns(body, properties)
     ? { kind: "object", fields }
     : undefined;
 }
