@@ -2048,7 +2048,7 @@ function parseInput(
   input: RequestInput["body"],
   context: z.core.ParsePayload
 ) {
-  if (!validation.conditionalIntegers || !isContainer(input)) {
+  if (!validation.conditionalIntegers) {
     return parseValue(schema, input, context);
   }
 

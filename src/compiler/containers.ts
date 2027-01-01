@@ -5,6 +5,7 @@ import {
   declarationGroups,
   fallbackKeyword,
   fields as schemaFields,
+  schemaLayers,
 } from "../dialects/positions.ts";
 import { typesOf } from "../dialects/predicate.ts";
 import {
@@ -33,6 +34,7 @@ import {
   sharedScope,
   singleReference,
 } from "./composition.ts";
+import { constraintTarget } from "./limits.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
 import { checkPatternBounds, integerDeclaration } from "./numbers.ts";
@@ -169,7 +171,7 @@ const absent = (names: string[]): TypeExpr => ({
   fields: names.map((name) => ({ name, required: false, type: "never" })),
 });
 
-const numberProjection = (number: "number" | "int64"): TypeExpr => ({
+const numberProjection = (number: TypeExpr): TypeExpr => ({
   kind: "untyped",
   number,
   text: "string",
@@ -177,15 +179,27 @@ const numberProjection = (number: "number" | "int64"): TypeExpr => ({
   object: "unknown",
 });
 
-const ordinaryNumber = (schema: Raw) =>
-  typesOf(schema).includes("number") ||
-  ["anyOf", "oneOf"].some((key) =>
-    list(schema[key]).some(
-      (branch) =>
-        isRecord(branch) &&
-        typesOf(branch).some((type) => type === "integer" || type === "number")
-    )
+interface NumberLayer {
+  schema: Raw;
+  node?: NodeRef;
+}
+
+function ordinaryNumber(graph: Graph, { schema, node }: NumberLayer) {
+  const numeric = typesOf(schema).includes("number");
+
+  if (!node || numeric) {
+    return numeric;
+  }
+
+  const branches = ["anyOf", "oneOf"].flatMap((key) =>
+    list(schema[key]).map((_, index) => graph.child(node, key, index))
   );
+
+  return schemaLayers(graph, branches, "alternatives", constraintTarget).some(
+    ({ schema: branch }) =>
+      typesOf(branch).some((type) => type === "integer" || type === "number")
+  );
+}
 
 function keyDeclarations(graph: Graph, node: NodeRef, arm?: HiddenArm) {
   const integers: PartSelector[] = [];
@@ -193,7 +207,7 @@ function keyDeclarations(graph: Graph, node: NodeRef, arm?: HiddenArm) {
   const exact: PartSelector[] = [];
   const numbers: PartSelector[] = [];
 
-  function add(selector: PartSelector, source: Iterable<{ schema: Raw }>) {
+  function add(selector: PartSelector, source: Iterable<NumberLayer>) {
     const layers = [...source];
     const { integer, format } = integerDeclaration(layers);
 
@@ -201,7 +215,7 @@ function keyDeclarations(graph: Graph, node: NodeRef, arm?: HiddenArm) {
       (integer ? exact : formats).push(selector);
     } else if (integer) {
       integers.push(selector);
-    } else if (layers.some(({ schema }) => ordinaryNumber(schema))) {
+    } else if (layers.some((layer) => ordinaryNumber(graph, layer))) {
       numbers.push(selector);
     }
   }
@@ -211,10 +225,13 @@ function keyDeclarations(graph: Graph, node: NodeRef, arm?: HiddenArm) {
 
     for (const [property, value] of Object.entries(names)) {
       if (isRecord(value)) {
-        const layers =
-          value["$ref"] !== undefined || value["allOf"] !== undefined
-            ? conjuncts(graph, graph.child(owner, "properties", property))
-            : [{ schema: value }];
+        const composed = ["$ref", "allOf", "anyOf", "oneOf"].some(
+          (key) => value[key] !== undefined
+        );
+
+        const layers = composed
+          ? conjuncts(graph, graph.child(owner, "properties", property))
+          : [{ schema: value }];
 
         add({ property }, layers);
       }
@@ -240,6 +257,24 @@ function keyDeclarations(graph: Graph, node: NodeRef, arm?: HiddenArm) {
   }
 
   return { integers, formats, exact, numeric: [...integers, ...numbers], arm };
+}
+
+export function matchOnly(
+  condition: TypeExpr,
+  projection?: TypeExpr
+): TypeExpr {
+  return {
+    kind: "checked",
+    type: "unknown",
+    ...(projection !== undefined && { projection }),
+    constraint: { kind: "if", condition, alternative: "never" },
+  };
+}
+
+function conditionalNumber(ordinary: TypeExpr, exact: TypeExpr) {
+  const allowed = union([ordinary, exact]);
+
+  return matchOnly(allowed, allowed);
 }
 
 function selectedIntegerKeys(
@@ -298,6 +333,74 @@ function overlappingKeys(
   }
 
   return matches;
+}
+
+function splitScalarProjection({
+  graph,
+  node,
+  rules,
+  translate,
+}: TranslationContext): TypeExpr {
+  if (rules?.roots[0]?.id !== node.id || rules.int64) {
+    return "unknown";
+  }
+
+  const guards = rules.keys?.conditions.filter(
+    (owner) => schemaFields(owner)["if"] !== undefined
+  );
+
+  if (!guards || guards.length < 2) {
+    return "unknown";
+  }
+
+  interface Guard {
+    condition: NodeRef;
+    negative: boolean;
+  }
+
+  const integers: Guard[] = [];
+  const formats: Guard[] = [];
+
+  for (const owner of guards) {
+    const condition = graph.child(owner, "if");
+
+    for (const key of ["then", "else"]) {
+      const arm = graph.child(owner, key);
+      const { integer, format } = integerDeclaration(conjuncts(graph, arm));
+
+      if (integer !== format) {
+        (integer ? integers : formats).push({
+          condition,
+          negative: key === "else",
+        });
+      }
+    }
+  }
+
+  if (!integers.length || !formats.length) {
+    return "unknown";
+  }
+
+  function active(parts: Guard[]) {
+    return union(
+      parts.map(({ condition, negative }) => {
+        const test = translate(condition, "If");
+
+        return negative ? selectedIntegerKeys(test, "never") : test;
+      })
+    );
+  }
+
+  return selectedIntegerKeys(
+    "integer",
+    intersect([
+      conditionalNumber("integer", "int64"),
+      selectedIntegerKeys(
+        intersect([active(integers), active(formats)]),
+        "int64"
+      ),
+    ])
+  );
 }
 
 function splitIntegerProjection({
@@ -391,13 +494,16 @@ function splitIntegerProjection({
     return "unknown";
   }
 
+  const perKeyIntegerChoice = numberProjection(
+    conditionalNumber("number", "int64")
+  );
+
   for (const { numeric: integers, arm } of ordinary) {
     projections.push(
       guarded(arm, {
         kind: "object",
         fields: [],
-        sharedNumbers: true,
-        patterns: [{ source: { integers }, type: numberProjection("number") }],
+        patterns: [{ source: { integers }, type: perKeyIntegerChoice }],
       })
     );
   }
@@ -541,6 +647,7 @@ export function remainingProperties(
   const projected = intersect([
     base,
     split,
+    splitScalarProjection(context),
     ...taggedIntegerProjections(context),
   ]);
 
@@ -575,18 +682,6 @@ export function remainingProperties(
   };
 }
 
-export function matchOnly(
-  condition: TypeExpr,
-  projection?: TypeExpr
-): TypeExpr {
-  return {
-    kind: "checked",
-    type: "unknown",
-    ...(projection !== undefined && { projection }),
-    constraint: { kind: "if", condition, alternative: "never" },
-  };
-}
-
 export function untypedNumber(
   rules: Composition | undefined,
   checked: (type: "number" | "int64") => TypeExpr = (type) => type
@@ -596,9 +691,7 @@ export function untypedNumber(
   }
 
   if (rules?.integerChoice?.canEmitBigInt === true) {
-    const allowed = union([checked("number"), checked("int64")]);
-
-    return matchOnly(allowed, allowed);
+    return conditionalNumber(checked("number"), checked("int64"));
   }
 
   return checked("number");

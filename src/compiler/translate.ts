@@ -1026,10 +1026,17 @@ function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
   return withBinaryLimit(type, binaryMaxLength(context));
 }
 
-const projectsFields = (rules: Composition) =>
-  rules.projectKeys ||
-  rules.dictionaries !== undefined ||
-  rules.children.size > 0;
+function projectsFields(rules: Composition) {
+  const projectsBranches =
+    rules.objectBranches !== null || rules.arrayBranches !== undefined;
+
+  return (
+    rules.projectKeys ||
+    rules.dictionaries !== undefined ||
+    rules.children.size > 0 ||
+    projectsBranches
+  );
+}
 
 export class TypeTranslator {
   readonly imports = new Map<string, TypeImport>();
