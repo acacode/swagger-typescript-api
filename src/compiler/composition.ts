@@ -288,6 +288,7 @@ interface ObjectKeys {
 type DictionaryAssignments = Map<string, Map<string, boolean>>;
 
 export interface Composition {
+  oneOfWinner?: { id: string; index: number };
   key: string;
   roots: NodeRef[];
   sharedTargets: Set<string>;

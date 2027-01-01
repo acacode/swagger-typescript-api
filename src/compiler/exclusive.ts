@@ -352,5 +352,15 @@ export function exclusiveDomains(
     }
   }
 
-  return overlap ? domains.map(union) : undefined;
+  if (!overlap) {
+    return undefined;
+  }
+
+  const winner = rules?.oneOfWinner;
+
+  return domains.map((domain, index) =>
+    winner?.id === context.node.id && winner.index !== index
+      ? "never"
+      : union(domain)
+  );
 }

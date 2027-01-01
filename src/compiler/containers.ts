@@ -589,6 +589,42 @@ function projectPatternNumber(
     : type;
 }
 
+// A declared property and every pattern matching its name check the same
+// value. A dynamic index does not guarantee that the patterns overlap.
+function propertyChoiceScope(
+  { graph, native }: TranslationContext,
+  child: NodeRef,
+  patterns: { child: NodeRef }[],
+  scope: Composition | undefined
+) {
+  if (!native || !scope || !patterns.length || !graph.dialect.jsonSchema2020) {
+    return scope;
+  }
+
+  const choice = constraintTarget(graph, child);
+  const branches = schemaFields(choice)["oneOf"];
+
+  if (!Array.isArray(branches)) {
+    return scope;
+  }
+
+  const required = new Set(
+    patterns.map((entry) => constraintTarget(graph, entry.child).id)
+  );
+
+  const index = branches.findIndex((_, i) =>
+    required.has(constraintTarget(graph, graph.child(choice, "oneOf", i)).id)
+  );
+
+  return index === -1
+    ? scope
+    : {
+        ...scope,
+        key: JSON.stringify([scope.key, choice.id, index]),
+        oneOfWinner: { id: choice.id, index },
+      };
+}
+
 function compilePatterns(context: TranslationContext) {
   const { graph, node, schema, rules, translate, warn, direction } = context;
   const children = propertyPatterns(graph, node);
@@ -638,10 +674,7 @@ function compilePatterns(context: TranslationContext) {
   const matches = (name: string) =>
     names.has(name) || others.some(({ pattern }) => pattern.test(name));
 
-  const types = (
-    name: string,
-    matched = expressions.filter(({ pattern }) => pattern.test(name))
-  ) => {
+  const types = (name: string, matched: typeof expressions) => {
     const scope =
       rules?.children.get(name) ??
       (matched.length > 1
@@ -656,6 +689,24 @@ function compilePatterns(context: TranslationContext) {
       scope ? translate(child, suffix, scope) : type
     );
   };
+
+  function propertyTypes(name: string, child: NodeRef) {
+    const matched = expressions.filter(({ pattern }) => pattern.test(name));
+    const values = types(name, matched);
+
+    if (child.value !== undefined) {
+      const scope = propertyChoiceScope(
+        context,
+        child,
+        matched,
+        rules?.children.get(name)
+      );
+
+      values.unshift(translate(child, modelName(name), scope));
+    }
+
+    return values;
+  }
 
   const index = (
     extra: TypeExpr,
@@ -797,7 +848,7 @@ function compilePatterns(context: TranslationContext) {
     return { index: values, projection };
   }
 
-  return { patterns, matches, types, signature };
+  return { patterns, matches, types: propertyTypes, signature };
 }
 
 function taggedIntegerProjections({ node, rules }: TranslationContext) {
@@ -1553,7 +1604,7 @@ const propertyFields = (
   keys: ReturnType<typeof objectKeys>,
   extra: TypeExpr
 ): Field[] | undefined => {
-  const { graph, node, direction, translate, rules } = context;
+  const { graph, node, direction, rules } = context;
   const { properties, required, allowed, additional } = keys;
   const fields: Field[] = [];
 
@@ -1581,13 +1632,7 @@ const propertyFields = (
       continue;
     }
 
-    const matched = keys.types(name);
-
-    if (child.value !== undefined) {
-      matched.unshift(
-        translate(child, modelName(name), rules?.children.get(name))
-      );
-    }
+    const matched = keys.types(name, child);
 
     const type = matched.length ? intersect(matched) : extra;
 
