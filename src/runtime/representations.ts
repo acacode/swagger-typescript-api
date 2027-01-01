@@ -2577,10 +2577,48 @@ type FractionalChild<S, Path, Mode> = Path extends [
         : never)
   : never;
 
+// A projected integer field can also allow strings, booleans or null.
+// Compare each returned field with its own declaration.
+type IntegerChildProjection<
+  T,
+  S,
+  Names extends string,
+  Result = IntegerFieldResult<S, never>,
+  Invalid = {
+    [K in Names]: unknown extends JsonChild<Result, K>
+      ? never
+      : Exclude<
+          Extract<
+            IntegerFieldResult<JsonChild<DeclaredMembers<Result>, K>>,
+            string | boolean | null
+          >,
+          JsonChild<T, K>
+        >;
+  }[Names],
+> = ObjectProjection<
+  T,
+  S,
+  [Result] extends [NonObject | null | OmittedJsonField] ? Result : Invalid
+>;
+
 type InferredJsonBody<Input, Submitted, Original, Mode> =
-  BaseMode<Mode> extends { integerChildren: infer Paths extends unknown[] }
+  BaseMode<Mode> extends {
+    integerChildren: infer Paths extends [string, string][];
+  }
     ? [FractionalChild<Submitted, Paths[number], Mode>] extends [never]
-      ? unknown
+      ? [
+          Extract<JsonChild<Submitted, Paths[number][0]>, { toJSON: Callable }>,
+        ] extends [never]
+        ? unknown
+        : {
+            body?: {
+              [K in Paths[number][0]]?: IntegerChildProjection<
+                JsonChild<FieldAt<Input, "body">, K>,
+                JsonChild<Exclude<Submitted, { toJSON: Callable }>, K>,
+                Extract<Paths[number], [K, string]>[1]
+              >;
+            };
+          }
       : { body: never }
     : BaseMode<Mode> extends { nested: unknown }
       ? unknown
