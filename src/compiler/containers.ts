@@ -168,7 +168,15 @@ const objectIndex = (
   const members =
     !isString(extra) && extra.kind === "union" ? extra.members : [extra];
 
-  const scalars = new Set(members.filter((member) => isString(member)));
+  const scalars = new Set<string>();
+
+  for (const member of members) {
+    if (isString(member)) {
+      scalars.add(member);
+    } else if (member.kind === "literal" && member.value === null) {
+      scalars.add("null");
+    }
+  }
 
   for (const { type } of fields) {
     if (
