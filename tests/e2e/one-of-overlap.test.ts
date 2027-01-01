@@ -14,6 +14,26 @@ const local = (type: string) => ({
   $ref: "#/$defs/Value",
 });
 
+function recursiveChoice(name: string, reverse: boolean) {
+  const node = ref(`${name}Node`);
+  const left = ref(`${name}Left`);
+  const arms = [left, ref(`${name}Right`)];
+
+  return {
+    [name]: { oneOf: reverse ? arms.toReversed() : arms },
+    [`${name}Left`]: { ...node, properties: { x: { const: 1 } } },
+    [`${name}Right`]: {
+      ...node,
+      if: { required: ["n"] },
+      else: { required: ["x"] },
+    },
+    [`${name}Node`]: {
+      properties: { n: ref(name) },
+      patternProperties: { "^n": left },
+    },
+  };
+}
+
 describe("Overlapping oneOf alternatives", () => {
   it("excludes kinds that always agree through a shared recursive schema", async () => {
     const arms = [ref("Left"), ref("Right")];
@@ -63,6 +83,28 @@ describe("Overlapping oneOf alternatives", () => {
       expect(accepts(name, 1)).toBeFalsy();
       expect(accepts(name, { n: 0 })).toBeFalsy();
     }
+  });
+
+  it("accepts reversed recursive choices with a pattern on the child", async () => {
+    const source = schemaDocument("3.1.2", {
+      ...recursiveChoice("Forward", false),
+      ...recursiveChoice("Reversed", true),
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+      declare const a: api.Forward, b: api.Reversed;
+      const forward: api.Forward = b;
+      const reversed: api.Reversed = a;
+      const valid: api.Forward = { x: 2, n: {} };
+      const /*TS2322*/scalar/*end*/: api.Reversed = 1;
+      const wrong: api.Forward = { /*TS2322*/n/*end*/: { x: 2 } };
+      const /*TS2322*/missing/*end*/: api.ReversedRight = {};
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
   });
 
   it("retains every kind on which sibling assertions can disagree", async () => {
