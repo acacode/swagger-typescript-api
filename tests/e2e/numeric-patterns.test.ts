@@ -110,6 +110,16 @@ const source = doc({
       ExactPredicate: literalSibling(
         conditional({ ...integer, ...conditional(exact, integer) })
       ),
+      SignedPredicate: literalSibling(
+        conditional({ ...integer, ...conditional(exact, integer), else: false })
+      ),
+      SignedFallback: literalSibling(
+        conditional({
+          ...integer,
+          ...conditional({ ...exact, minimum: 0 }, integer),
+          else: exact,
+        })
+      ),
       SplitResult: literalSibling(
         conditional(conditional({ maximum: 1 }), splitGuard)
       ),
@@ -227,6 +237,9 @@ const source = doc({
     "/convert": save("convert", "NestedGuard"),
     "/bounded": save("bounded", "BoundedGuard"),
     "/predicate": save("predicate", "ExactPredicate"),
+    "/conditionalKey": save("conditionalKey", "ConditionalKey"),
+    "/signedPredicate": save("signedPredicate", "SignedPredicate"),
+    "/signedFallback": save("signedFallback", "SignedFallback"),
     "/splitResult": save("splitResult", "SplitResult"),
     "/guardedResult": save("guardedResult", "GuardedResult"),
     "/untypedResult": save("untypedResult", "UntypedResult"),
@@ -286,6 +299,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         const belowMinimum: api.BoundedGuard = {xb: 0};
         const aboveMinimum: api.BoundedGuard = {xb: 2n};
         type Predicate = Assert<Equal<api.ExactPredicate["xb"], bigint | undefined>>;
+        type SignedPredicate = Assert<Equal<api.SignedPredicate["xb"], number | bigint | undefined>>;
+        type SignedFallback = Assert<Equal<api.SignedFallback["xb"], number | bigint | undefined>>;
         type SplitResult = Assert<Equal<api.SplitResult["xb"], number | undefined>>;
         type GuardedResult = Assert<Equal<api.GuardedResult["xb"], number | bigint | undefined>>;
         const guardedResult: api.GuardedResult = {xb: 1n};
@@ -323,6 +338,9 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         items.predicate({body: {xb: 2}});
         items.predicate({body: {xb: 2n}});
         items.predicate({body: {/*TS2322*/xb/*end*/: "2"}});
+        items.conditionalKey({body: {xb: 2}});
+        items.conditionalKey({body: {xb: 2n}});
+        items.conditionalKey({body: {/*TS2322*/xb/*end*/: "2"}});
         items.splitResult({body: {xb: 1}});
         items.splitResult({body: {/*TS2322*/xb/*end*/: 1n}});
         items.guardedResult({body: {xb: 1}});
@@ -384,6 +402,10 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         }
         assert.equal((await items.bounded({body})).body.data.xb, 2n);
         assert.equal((await items.predicate({body})).body.data.xb, 2n);
+        assert.equal((await items.conditionalKey({body})).body.data.xb, 2n);
+        assert.equal((await items.conditionalKey({body: {xb: 2n}})).body.data.xb, 2n);
+        assert.equal((await items.signedPredicate({body})).body.data.xb, 2n);
+        assert.equal((await items.signedFallback({body})).body.data.xb, 2n);
         assert.equal((await items.predicate({body: {xb: 2n}})).body.data.xb, 2n);
         wire = '{"xb":0}';
         assert.equal((await items.bounded({body})).body.data.xb, 0);
@@ -405,6 +427,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         }
         wire = '{"xb":9223372036854775808}';
         assert.equal((await items.range({body})).body.data.xb, 2 ** 63);
+        assert.equal((await items.signedPredicate({body})).body.data.xb, 2 ** 63);
+        assert.equal((await items.signedFallback({body})).body.data.xb, 2 ** 63);
         const large = {xb: 2 ** 63};
         assert.equal((await items.siblings({body: large})).body.data.xb, 2 ** 63);
         assert.equal((await items.exclusive({body: large})).body.data.xb, 2 ** 63);
