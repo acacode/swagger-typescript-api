@@ -2348,11 +2348,45 @@ type ArrayMethods =
   | keyof Prototype
   | Exclude<keyof unknown[], number | "length">;
 
+// An array or spread can fill every remaining optional slot and the rest.
+// TypeScript compares its element only with the first of those slots.
+type VariableItem<
+  T extends readonly unknown[],
+  S,
+  Prefix extends unknown[] = [],
+> = "0" extends keyof T
+  ? T extends readonly [(infer Head)?, ...infer Tail]
+    ? `${Prefix["length"]}` extends keyof S
+      ? VariableItem<Tail, S, [...Prefix, unknown]>
+      : [S] extends [[...Partial<Prefix>, ...Head[]]]
+        ? VariableItem<Tail, S, Prefix>
+        : never
+    : never
+  : T[number];
+
+// An array intersection blocks implicit string indices on open object
+// elements. Check each JSON slot separately, retaining the tuple's bounds.
+type ArraySlots<T, S> = T extends readonly unknown[]
+  ? {
+      [K in keyof T]: T[K] &
+        NestedJson<T[K], JsonChild<S, K>> &
+        (K extends keyof S
+          ? unknown
+          : number extends JsonChild<S, "length">
+            ? VariableItem<T, S>
+            : unknown);
+    }
+  : T;
+
 // A conflicting method such as toString: undefined reduces an array
 // intersection to never. TypeScript preserves its elements when the
 // conflicting property is explicitly declared as never.
+type RecoveredArray<T> = T & Record<ArrayMethods, never>;
+
 type ArrayMatch<Actual, Allowed> = Actual extends Allowed
-  ? [Actual & Record<ArrayMethods, never>] extends [Allowed]
+  ? [RecoveredArray<Actual>] extends [
+      ArraySlots<Allowed, RecoveredArray<Actual>>,
+    ]
     ? unknown[]
     : object
   : unknown[];
@@ -2383,10 +2417,7 @@ type ArrayItemMatches<Body extends readonly unknown[], Rule> = {
 type SubmittedItems<T, Rules> = T extends { body: infer Body }
   ? Body extends readonly unknown[]
     ? [Body] extends [never]
-      ? IntegerItemMatch<
-          (Body & Record<ArrayMethods, never>)[number],
-          ArrayItemRule<T, Rules>
-        >
+      ? IntegerItemMatch<RecoveredArray<Body>[number], ArrayItemRule<T, Rules>>
       : ArrayItemMatches<Body, ArrayItemRule<T, Rules>>
     : unknown[]
   : unknown[];
