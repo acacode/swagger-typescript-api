@@ -8,6 +8,7 @@ import {
   list,
 } from "../input/values.ts";
 import type { Direction, JsonValue, NodeRef, Raw } from "../ir.ts";
+import type { PatternSource } from "../runtime/types.ts";
 
 export interface Field {
   name: string;
@@ -18,7 +19,7 @@ export interface Field {
 }
 
 interface PropertyPattern {
-  source: string;
+  source: PatternSource;
   type: TypeExpr;
 }
 
@@ -218,6 +219,7 @@ export type TypeExpr =
       index?: TypeExpr;
       additional?: TypeExpr;
       patterns?: PropertyPattern[];
+      sharedNumbers?: true;
     }
   | { kind: "union" | "intersection" | "anyOf" | "oneOf"; members: TypeExpr[] };
 

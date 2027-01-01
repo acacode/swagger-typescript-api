@@ -209,7 +209,7 @@ function literalPrefix(pattern: RegExp, limit: number) {
   return /^[?*{]/u.test(rest) ? start.slice(1, -1) : start.slice(1);
 }
 
-function canOverlap(a: RegExp | undefined, b: RegExp | undefined) {
+export function canOverlap(a: RegExp | undefined, b: RegExp | undefined) {
   if (!a || !b) {
     return true;
   }

@@ -396,6 +396,10 @@ const alternatives = positions.schemas.filter(([key]) =>
 
 const allOf = positions.schemas.filter(([key]) => key === "allOf");
 
+const propertyPositions = positions.schemas.filter(
+  ([key]) => key === "properties" || key === "patternProperties"
+);
+
 const schemaPositions = {
   allOf,
   unconditional: allOf,
@@ -477,17 +481,32 @@ function* conditionalProjections(
   }
 }
 
+type LayerMode = keyof typeof schemaPositions | "projectedDeclarations";
+
+function layerTraversal(graph: Graph, mode: LayerMode) {
+  const nested = mode === "projectedDeclarations";
+  const traversal = nested ? "declarations" : mode;
+
+  const scope =
+    traversal === "declarations" && !graph.dialect.jsonSchema2020
+      ? "alternatives"
+      : traversal;
+
+  const slots = nested
+    ? [...schemaPositions[scope], ...propertyPositions]
+    : schemaPositions[scope];
+
+  return { scope, slots, traversal, nested };
+}
+
 export function* schemaLayers(
   graph: Graph,
   root: NodeRef | NodeRef[],
-  mode: keyof typeof schemaPositions,
+  mode: LayerMode,
   target?: (graph: Graph, node: NodeRef) => NodeRef,
   include?: Predicate<NodeRef>
 ) {
-  const scope =
-    mode === "declarations" && !graph.dialect.jsonSchema2020
-      ? "alternatives"
-      : mode;
+  const { scope, slots, traversal, nested } = layerTraversal(graph, mode);
 
   const required = scope === "unconditional" && graph.dialect.jsonSchema2020;
 
@@ -511,15 +530,11 @@ export function* schemaLayers(
   }
 
   function enqueueChildren(node: NodeRef, schema: Raw) {
-    for (const child of children(
-      graph,
-      { node, kind: "schemas" },
-      schemaPositions[scope]
-    )) {
+    for (const child of children(graph, { node, kind: "schemas" }, slots)) {
       queue.push({ node: child.node, parent: node });
     }
 
-    if (scope === "projection") {
+    if (scope === "projection" || nested) {
       const { prefix, count } = arrayPrefix(graph, schema);
 
       for (let index = 0; index < count; index += 1) {
@@ -576,7 +591,7 @@ export function* schemaLayers(
 
       enqueueChildren(node, schema);
     } else if (
-      mode === "declarations" &&
+      traversal === "declarations" &&
       graph.dialect.swagger &&
       schema["x-nullable"] === true
     ) {

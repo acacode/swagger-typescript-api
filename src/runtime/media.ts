@@ -5,12 +5,13 @@ import type {
   MultipartSequence,
   Part,
   PartSelector,
+  PatternSource,
   ResponseMedia,
   ParsedEvent,
   ServerEvent,
   RuntimeValidator,
 } from "./types.ts";
-import { decodedData, ownValue, parseJson } from "./validation.ts";
+import { decodedData, isString, ownValue, parseJson } from "./validation.ts";
 
 export const mediaType = (type: string) =>
   type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
@@ -267,9 +268,24 @@ export function matchMedia<T extends { type: string }>(
 export function matchesPart(selector: PartSelector, name: string) {
   const matches = (source: string) => new RegExp(source, "u").test(name);
 
+  if ("property" in selector) {
+    return selector.property === name;
+  }
+
   return "pattern" in selector
     ? matches(selector.pattern)
-    : !selector.except.some(matches);
+    : selector.names?.includes(name) !== true && !selector.except.some(matches);
+}
+
+export function propertyPattern(source: PatternSource) {
+  return isString(source)
+    ? new RegExp(source, "u")
+    : {
+        test: (key: string) =>
+          source.formats?.some((selector) => matchesPart(selector, key)) !==
+            false &&
+          source.integers.some((selector) => matchesPart(selector, key)),
+      };
 }
 
 export function commonPart(name: string, part: Part | undefined, other: Part) {

@@ -100,7 +100,14 @@ export type Part = Readonly<
   }
 >;
 
-export type PartSelector = { pattern: string } | { except: readonly string[] };
+export type PartSelector =
+  | { property: string }
+  | { pattern: string }
+  | { except: readonly string[]; names?: readonly string[] };
+
+export type PatternSource =
+  | string
+  | { formats?: readonly PartSelector[]; integers: readonly PartSelector[] };
 
 export type MultipartFields = Readonly<{
   prefix?: never;

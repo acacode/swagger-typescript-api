@@ -6,31 +6,43 @@ import {
   fallbackKeyword,
   fields as schemaFields,
 } from "../dialects/positions.ts";
-import { isBoolean, isRecord, isString, strings } from "../input/values.ts";
+import { typesOf } from "../dialects/predicate.ts";
+import {
+  isBoolean,
+  isRecord,
+  isString,
+  list,
+  strings,
+} from "../input/values.ts";
 import type { Direction, Graph, NodeRef, Raw } from "../ir.ts";
+import type { PartSelector } from "../runtime/types.ts";
 import type { Composition, HiddenArm } from "./composition.ts";
 import {
   branchPaths,
   branchScope,
   conditionRoots,
   conjuncts,
+  hasChoice,
   hidden,
   matchingProperties,
   matchingScope,
   otherProperties,
   propertyPatterns,
   remainingItems,
+  selectors,
   sharedScope,
   singleReference,
 } from "./composition.ts";
 import { finite } from "./literals.ts";
 import { modelName, sortedEntries } from "./names.ts";
-import { checkPatternBounds } from "./numbers.ts";
+import { checkPatternBounds, integerDeclaration } from "./numbers.ts";
 import { conditionTags } from "./tagged-alternatives.ts";
 import type { ArrayTypeExpr, TypeExpr, Field } from "./types.ts";
 import {
   annotation,
+  anyObject,
   intersect,
+  literal,
   tupleLength,
   union,
   typeKeys,
@@ -152,6 +164,255 @@ const objectIndex = (
   return union([...types.values()]);
 };
 
+const absent = (names: string[]): TypeExpr => ({
+  kind: "object",
+  fields: names.map((name) => ({ name, required: false, type: "never" })),
+});
+
+const numberProjection = (number: "number" | "int64"): TypeExpr => ({
+  kind: "untyped",
+  number,
+  text: "string",
+  array: "unknown",
+  object: "unknown",
+});
+
+const ordinaryNumber = (schema: Raw) =>
+  typesOf(schema).includes("number") ||
+  ["anyOf", "oneOf"].some((key) =>
+    list(schema[key]).some(
+      (branch) =>
+        isRecord(branch) &&
+        typesOf(branch).some((type) => type === "integer" || type === "number")
+    )
+  );
+
+function keyDeclarations(graph: Graph, node: NodeRef, arm?: HiddenArm) {
+  const integers: PartSelector[] = [];
+  const formats: PartSelector[] = [];
+  const exact: PartSelector[] = [];
+  const numbers: PartSelector[] = [];
+
+  function add(selector: PartSelector, source: Iterable<{ schema: Raw }>) {
+    const layers = [...source];
+    const { integer, format } = integerDeclaration(layers);
+
+    if (format) {
+      (integer ? exact : formats).push(selector);
+    } else if (integer) {
+      integers.push(selector);
+    } else if (layers.some(({ schema }) => ordinaryNumber(schema))) {
+      numbers.push(selector);
+    }
+  }
+
+  for (const { node: owner, schema } of conjuncts(graph, node)) {
+    const names = isRecord(schema["properties"]) ? schema["properties"] : {};
+
+    for (const [property, value] of Object.entries(names)) {
+      if (isRecord(value)) {
+        const layers =
+          value["$ref"] !== undefined || value["allOf"] !== undefined
+            ? conjuncts(graph, graph.child(owner, "properties", property))
+            : [{ schema: value }];
+
+        add({ property }, layers);
+      }
+    }
+
+    const except: string[] = [];
+
+    for (const { pattern, child } of propertyPatterns(graph, owner)) {
+      if (pattern) {
+        except.push(pattern.source);
+        add({ pattern: pattern.source }, conjuncts(graph, child));
+      }
+    }
+
+    const key = fallbackKeyword(schema);
+
+    if (isRecord(schema[key])) {
+      add(
+        { except, names: Object.keys(names) },
+        conjuncts(graph, graph.child(owner, key))
+      );
+    }
+  }
+
+  return { integers, formats, exact, numeric: [...integers, ...numbers], arm };
+}
+
+function selectedIntegerKeys(
+  condition: TypeExpr,
+  result: TypeExpr,
+  negative = false
+): TypeExpr {
+  return {
+    kind: "checked",
+    type: "unknown",
+    constraint: {
+      kind: "if",
+      condition,
+      consequent: negative ? "unknown" : result,
+      alternative: negative ? result : "unknown",
+    },
+  };
+}
+
+const dynamicSelector = (selector: PartSelector) => !("property" in selector);
+
+type KeyDeclarations = ReturnType<typeof keyDeclarations>;
+
+function overlappingKeys(
+  { formats, exact, arm }: KeyDeclarations,
+  { integers, numeric, arm: other }: KeyDeclarations
+) {
+  const alternatives =
+    arm?.group && arm !== other && arm.group === other?.group;
+
+  if ((!arm && !other) || alternatives === true) {
+    return [];
+  }
+
+  const matches = [];
+
+  const dynamic =
+    formats.some(dynamicSelector) || integers.some(dynamicSelector);
+
+  const independent = arm !== undefined && other !== undefined;
+
+  const splitInt64 =
+    formats.length > 0 && integers.length > 0 && (independent || dynamic);
+
+  if (splitInt64) {
+    matches.push({ formats, integers });
+  }
+
+  const completeInt64 =
+    !other &&
+    exact.length > 0 &&
+    (numeric.some(dynamicSelector) || exact.some(dynamicSelector));
+
+  if (completeInt64) {
+    matches.push({ integers: exact });
+  }
+
+  return matches;
+}
+
+function splitIntegerProjection({
+  graph,
+  node,
+  rules,
+  translate,
+  schema,
+}: TranslationContext): TypeExpr {
+  if (rules ? rules.roots[0]?.id !== node.id : !hasChoice(schema)) {
+    return "unknown";
+  }
+
+  const arms = [...selectors(graph, [...conjuncts(graph, node)])].filter(
+    ({ branch }) => isRecord(branch.value)
+  );
+
+  if (!arms.length) {
+    return "unknown";
+  }
+
+  const groups = [
+    keyDeclarations(graph, node),
+    ...arms.map((arm) => keyDeclarations(graph, arm.branch, arm)),
+  ];
+
+  const guards = new Map<NodeRef, TypeExpr>();
+  const groupsRequiringOneMatch = new Set<NodeRef[]>();
+
+  function predicate(root: NodeRef) {
+    const test = guards.get(root) ?? translate(root, "Selector");
+    guards.set(root, test);
+
+    return test;
+  }
+
+  function guarded(arm: HiddenArm | undefined, type: TypeExpr): TypeExpr {
+    if (!arm) {
+      return type;
+    }
+
+    if (arm.trigger !== undefined) {
+      return selectedIntegerKeys(absent([arm.trigger]), type, true);
+    }
+
+    if (arm.group && !arm.condition) {
+      groupsRequiringOneMatch.add(arm.group);
+    }
+
+    const test = predicate(arm.condition ?? arm.branch);
+
+    return selectedIntegerKeys(test, type, arm.negative);
+  }
+
+  const projections: TypeExpr[] = [];
+  const ordinary = new Set<KeyDeclarations>();
+  const typed = groups.filter(({ numeric }) => numeric.length);
+
+  const formatted = groups.filter(
+    ({ formats, exact }) => formats.length || exact.length
+  );
+
+  for (const format of formatted) {
+    for (const group of typed) {
+      const matches = overlappingKeys(format, group);
+
+      if (!matches.length) {
+        continue;
+      }
+
+      ordinary.add(group);
+      const { arm } = format;
+      const other = group.arm;
+
+      const projection: TypeExpr = {
+        kind: "object",
+        fields: [],
+        patterns: matches.map((source) => ({
+          source,
+          type: numberProjection("int64"),
+        })),
+      };
+
+      projections.push(
+        guarded(arm, arm === other ? projection : guarded(other, projection))
+      );
+    }
+  }
+
+  if (!ordinary.size) {
+    return "unknown";
+  }
+
+  for (const { numeric: integers, arm } of ordinary) {
+    projections.push(
+      guarded(arm, {
+        kind: "object",
+        fields: [],
+        sharedNumbers: true,
+        patterns: [{ source: { integers }, type: numberProjection("number") }],
+      })
+    );
+  }
+
+  const uniqueMatches = [...groupsRequiringOneMatch].map((group): TypeExpr => ({
+    kind: "oneOf",
+    members: group.map(predicate),
+  }));
+
+  return selectedIntegerKeys(
+    intersect([anyObject, ...uniqueMatches]),
+    intersect(projections)
+  );
+}
+
 function compilePatterns({
   graph,
   node,
@@ -176,7 +437,11 @@ function compilePatterns({
         {
           pattern,
           child,
-          type: translate(child, suffix, "dictionary"),
+          type: translate(
+            child,
+            suffix,
+            rules?.dictionaries?.get(child.id) ?? "dictionary"
+          ),
           suffix,
         },
       ];
@@ -240,21 +505,53 @@ function compilePatterns({
   return { patterns, matches, types, index };
 }
 
+function taggedIntegerProjections({ node, rules }: TranslationContext) {
+  if (!rules?.taggedIntegers || rules.roots.at(-1)?.id !== node.id) {
+    return [];
+  }
+
+  return rules.taggedIntegers.map(({ tag, values, names }) =>
+    selectedIntegerKeys(
+      {
+        kind: "object",
+        fields: [
+          { name: tag, required: true, type: union([...values].map(literal)) },
+        ],
+      },
+      {
+        kind: "object",
+        fields: names.map((name) => ({
+          name,
+          required: false,
+          type: numberProjection("int64"),
+        })),
+      }
+    )
+  );
+}
+
 export function remainingProperties(
   base: TypeExpr,
   context: TranslationContext,
   branches?: ReadonlyMap<string, string>
 ): TypeExpr {
   const { schema, graph, node } = context;
+  const split = splitIntegerProjection(context);
+
+  const projected = intersect([
+    base,
+    split,
+    ...taggedIntegerProjections(context),
+  ]);
 
   const type: TypeExpr =
-    context.rules?.sharedInt64Root === node.id
+    split !== "unknown" || context.rules?.sharedInt64Root === node.id
       ? {
           kind: "checked",
-          type: base,
+          type: projected,
           constraint: { kind: "shareRequiredInt64" },
         }
-      : base;
+      : projected;
 
   if (
     schema["unevaluatedProperties"] === undefined ||
@@ -329,11 +626,6 @@ export function requireBranchFields(
     },
   };
 }
-
-const absent = (names: string[]): TypeExpr => ({
-  kind: "object",
-  fields: names.map((name) => ({ name, required: false, type: "never" })),
-});
 
 // Non-objects satisfy both properties and required. Only the positive arm
 // admits them, even if the object cases are fully partitioned by a tag.
@@ -846,9 +1138,14 @@ const propertyFields = (
   return fields;
 };
 
-function dictionaryScope(fallback: string, rules?: Composition) {
+function dictionaryScope(
+  child: NodeRef,
+  fallback: string,
+  rules?: Composition
+) {
   // An extracted dictionary is only reusable when it has no local projection.
-  const shared = rules?.children.get(otherProperties);
+  const shared =
+    rules?.dictionaries?.get(child.id) ?? rules?.children.get(otherProperties);
 
   return (
     shared ?? (fallback === "unevaluatedProperties" ? "dictionary" : undefined)
@@ -942,6 +1239,9 @@ function objectConstraint(context: TranslationContext): TypeExpr | undefined {
     : { kind: "object", fields: [], conditionalNames };
 }
 
+const sharedNumbers = (rules: Composition | undefined) =>
+  rules?.children.get(matchingProperties)?.int64 === true;
+
 export const objectType = (context: TranslationContext): TypeExpr => {
   const { graph, node, translate, warn, rules } = context;
   const keys = objectKeys(context);
@@ -951,13 +1251,15 @@ export const objectType = (context: TranslationContext): TypeExpr => {
     return "never";
   }
 
+  const fallback = graph.child(node, keys.fallback);
+
   const extra =
     additional === false
       ? "never"
       : translate(
-          graph.child(node, keys.fallback),
+          fallback,
           "Value",
-          dictionaryScope(keys.fallback, rules)
+          dictionaryScope(fallback, keys.fallback, rules)
         );
 
   const fields = propertyFields(context, keys, extra);
@@ -991,6 +1293,9 @@ export const objectType = (context: TranslationContext): TypeExpr => {
       ? "never"
       : objectIndex(fields, keys.index(extra, keys.fallback), warn),
     ...(patterns.length && { patterns }),
+    ...(sharedNumbers(rules) && {
+      sharedNumbers: true as const,
+    }),
     ...(additional !== undefined && { additional: extra }),
   };
 };

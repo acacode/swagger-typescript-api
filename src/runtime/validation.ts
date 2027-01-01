@@ -79,6 +79,7 @@ const validation = {
   collectItems: false,
   collectProperties: false,
   sharedInt64: false,
+  conditionalIntegers: false,
 };
 
 const validationLimit = Symbol("Validation limit");
@@ -1300,7 +1301,17 @@ function mergeData(
       return wireNumber(data.value, data.source);
     }
 
-    return mode === "share" ? data : data.value;
+    if (mode === "share") {
+      return data;
+    }
+
+    const tokens = activeIntegers?.tokens;
+
+    return tokens
+      ? (projections.find(
+          (item) => item instanceof JsonNumber && tokens.has(item)
+        ) ?? data.value)
+      : data.value;
   }
 
   if (!isContainer(data)) {
@@ -1390,7 +1401,8 @@ export function integerLiteral(value: number) {
 export function conditionalSchema(
   condition: z.ZodMiniType,
   then: z.ZodMiniType | undefined,
-  otherwise: z.ZodMiniType
+  otherwise: z.ZodMiniType,
+  checksConditionalInteger = false
 ) {
   return z.transform((value, context) => {
     // A condition tests the original numeric value before choosing which
@@ -1402,6 +1414,17 @@ export function conditionalSchema(
     }
 
     if (then === undefined) {
+      if (checksConditionalInteger && activeIntegers && isNumber(match.data)) {
+        if (isBigInt(value)) {
+          activeIntegers.required = true;
+        } else if (activeIntegers.tokens && value instanceof JsonNumber) {
+          const ordinary = new JsonNumber(value.value, value.source);
+          activeIntegers.tokens.add(ordinary);
+
+          return ordinary;
+        }
+      }
+
       return mergeEvaluations(value, [match.data]);
     }
 
@@ -1788,7 +1811,11 @@ function inspectInput(value: DecodedBody["data"], mode: "input" | "snapshot") {
   let fields = 0;
 
   function inspect(source: DecodedBody["data"], depth: number): number | false {
-    if (!isContainer(source) || source instanceof Blob) {
+    if (
+      !isContainer(source) ||
+      source instanceof Blob ||
+      source instanceof JsonNumber
+    ) {
       return -1;
     }
 
@@ -1873,7 +1900,11 @@ function modelSnapshot(value: DecodedBody["data"]) {
     depth = 0,
     deferred = false
   ): DecodedBody["data"] {
-    if (!isContainer(source) || source instanceof Blob) {
+    if (
+      !isContainer(source) ||
+      source instanceof Blob ||
+      source instanceof JsonNumber
+    ) {
       return source;
     }
 
@@ -1933,14 +1964,106 @@ function modelSnapshot(value: DecodedBody["data"]) {
   return { input, finish };
 }
 
+interface ConditionalIntegerCheck {
+  required: boolean;
+  tokens?: WeakSet<JsonNumber>;
+}
+
+let activeIntegers: ConditionalIntegerCheck | undefined;
+
+function unprojectedInteger(
+  input: DecodedBody["data"],
+  output: DecodedBody["data"],
+  tokens: WeakSet<JsonNumber>,
+  depth = 0
+): boolean {
+  if (input instanceof JsonNumber) {
+    return output instanceof JsonNumber && tokens.has(output);
+  }
+
+  const projected = projectedFields(output);
+
+  if (!isContainer(input) || !projected || input === projected) {
+    return false;
+  }
+
+  checkValidation(depth);
+
+  return Object.keys(projected).some(
+    (key) =>
+      !deferredField(input, key) &&
+      unprojectedInteger(
+        ownValue(input, key),
+        ownValue(projected, key),
+        tokens,
+        depth + 1
+      )
+  );
+}
+
+function checkIntegerProjections(
+  schema: z.ZodMiniType,
+  input: RequestInput["body"],
+  context: z.core.ParsePayload,
+  integers: ConditionalIntegerCheck
+) {
+  const probe = JsonNumber.token(input);
+
+  if (probe === input) {
+    return;
+  }
+
+  const tokens = new WeakSet<JsonNumber>();
+  integers.tokens = tokens;
+  const projected = parseValue(schema, probe, context);
+
+  if (!context.issues.length && unprojectedInteger(probe, projected, tokens)) {
+    context.issues.push({
+      code: "custom",
+      input,
+      message: "A bigint requires an active int64 field.",
+    });
+  }
+}
+
+function parseInput(
+  schema: z.ZodMiniType,
+  input: RequestInput["body"],
+  context: z.core.ParsePayload
+) {
+  if (!validation.conditionalIntegers || !isContainer(input)) {
+    return parseValue(schema, input, context);
+  }
+
+  const previous = activeIntegers;
+  activeIntegers = { required: false };
+
+  try {
+    const parsed = parseValue(schema, input, context);
+
+    if (activeIntegers.required && !context.issues.length) {
+      checkIntegerProjections(schema, input, context, activeIntegers);
+    }
+
+    return parsed;
+  } finally {
+    activeIntegers = previous;
+  }
+}
+
 function parseModel(
   schema: z.ZodMiniType,
   value: DecodedBody["data"],
-  context: z.core.ParsePayload
+  context: z.core.ParsePayload,
+  publicModel: boolean
 ) {
+  if (!publicModel && !validation.conditionalIntegers) {
+    return parseValue(schema, value, context);
+  }
+
   const snapshot = inspectInput(value, "input") ? null : modelSnapshot(value);
   const input = snapshot?.input ?? value;
-  const parsed = parseValue(schema, input, context);
+  const parsed = parseInput(schema, input, context);
 
   if (context.issues.length) {
     return z.NEVER;
@@ -1948,21 +2071,22 @@ function parseModel(
 
   snapshot?.finish();
 
-  return mergeData(input, [parsed]);
+  return publicModel ? mergeData(input, [parsed]) : parsed;
 }
 
 /** @public */
 export function boundedSchema(
   schema: z.ZodMiniType,
   depth: number,
-  cachedValidator: z.ZodMiniType | null,
+  target: z.ZodMiniType | "request" | null,
   offsets?: ReadonlyMap<z.ZodMiniType, number>
 ) {
-  const publicModel = cachedValidator === null;
+  const publicModel = target === null;
+  const cachedValidator = target === "request" ? null : target;
 
   return z.transform((value, context) => {
     const root = activeDepth === 0;
-    const boundary = root || publicModel;
+    const boundary = root || cachedValidator === null;
 
     if (root) {
       checks = 0;
@@ -1977,7 +2101,7 @@ export function boundedSchema(
 
     const saved = scalarResults;
 
-    if (publicModel) {
+    if (cachedValidator === null) {
       scalarResults = null;
     }
 
@@ -1985,7 +2109,9 @@ export function boundedSchema(
       const scalar = isScalar(value) && !z.config().customError;
 
       const previous =
-        !publicModel && scalar ? previousScalar(cachedValidator, value) : null;
+        cachedValidator && scalar
+          ? previousScalar(cachedValidator, value)
+          : null;
 
       if (previous) {
         return previous.output;
@@ -1993,8 +2119,8 @@ export function boundedSchema(
 
       checkValidation(activeDepth);
 
-      if (publicModel) {
-        return parseModel(schema, value, context);
+      if (boundary) {
+        return parseModel(schema, value, context, publicModel);
       }
 
       const start = checks;
@@ -2236,7 +2362,7 @@ export function objectSchema(schema: z.ZodMiniType) {
 /** @public */
 export function patternProperties(
   declared: z.ZodMiniType,
-  patterns: [RegExp, z.ZodMiniType][],
+  patterns: [Pick<RegExp, "test">, z.ZodMiniType][],
   additional?: z.ZodMiniType
 ) {
   return z.transform((value, context) => {

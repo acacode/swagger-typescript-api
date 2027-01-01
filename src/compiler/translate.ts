@@ -1026,6 +1026,11 @@ function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
   return withBinaryLimit(type, binaryMaxLength(context));
 }
 
+const projectsFields = (rules: Composition) =>
+  rules.projectKeys ||
+  rules.dictionaries !== undefined ||
+  rules.children.size > 0;
+
 export class TypeTranslator {
   readonly imports = new Map<string, TypeImport>();
   private readonly arrays: ReturnType<typeof kindAnalysis>;
@@ -1201,10 +1206,7 @@ export class TypeTranslator {
     const specificContainer = container === "object" || container === "array";
 
     const onlyContainerNarrowing =
-      specificContainer &&
-      !rules.int64 &&
-      !rules.projectKeys &&
-      !rules.children.size;
+      specificContainer && !rules.int64 && !projectsFields(rules);
 
     if (onlyContainerNarrowing && !rules.literals) {
       if (!isRecord(target.value) || target.value["type"] !== undefined) {

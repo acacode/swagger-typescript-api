@@ -170,8 +170,8 @@ const faults = [
   [
     projections,
     "src/compiler/containers.ts",
-    "const shared = rules?.children.get(otherProperties);",
-    'const shared = fallback === "unevaluatedProperties" ? undefined : rules?.children.get(otherProperties);',
+    'shared ?? (fallback === "unevaluatedProperties" ? "dictionary" : undefined)',
+    'fallback === "unevaluatedProperties" ? "dictionary" : shared',
     "Equivalent integer schemas > keeps the shared integer type in an unevaluated dictionary inside a choice in 3.2.1",
     "TS2322 in const exact: api.Choice",
   ],
@@ -348,7 +348,7 @@ const faults = [
     "return selected ? selected.data : value;",
     "return value;",
     "OpenAPI 3.2.1 literal projection > shares conversions only at the positions covered by both constraints",
-    "AssertionError: RequiredPattern",
+    "AssertionError: PatternChoice: expected undefined to deeply equal { n: 9007199254740993n",
   ],
   [
     "conformance/parameters",

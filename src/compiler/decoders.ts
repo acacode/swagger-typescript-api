@@ -1,7 +1,7 @@
 import { isNumber, isRecord, isString } from "../input/values.ts";
 import type { Direction, JsonValue } from "../ir.ts";
 import type { BranchPlan, IntegerPlan } from "../runtime/decoding.ts";
-import { requireBranchFields } from "./containers.ts";
+import { matchOnly, requireBranchFields } from "./containers.ts";
 import type { TypeEnvironment } from "./names.ts";
 import { childInt64 } from "./types.ts";
 import type { ArrayTypeExpr, Enumeration, TypeExpr } from "./types.ts";
@@ -58,15 +58,36 @@ function objectPlan(
     .filter((field) => field.evaluated === false)
     .map((field) => field.name);
 
+  const dictionary = (type: TypeExpr) => {
+    let scalar = type;
+
+    if (!isString(type)) {
+      if (type.kind === "untyped") {
+        scalar = type.number;
+      } else if (type.kind === "checked") {
+        scalar = type.type;
+      }
+    }
+
+    const sharedNumber =
+      expr.sharedNumbers === true &&
+      (scalar === "integer" || scalar === "number");
+
+    return child(sharedNumber ? matchOnly(type) : type);
+  };
+
   return {
     kind: "object",
     fields: expr.fields.map(({ name, type, required }) =>
       required ? [name, child(type), true] : [name, child(type)]
     ),
     ...(ignored.length && { ignored }),
-    ...(expr.additional !== undefined && { item: child(expr.additional) }),
+    ...(expr.additional !== undefined && { item: dictionary(expr.additional) }),
     ...(expr.patterns && {
-      patterns: expr.patterns.map(({ source, type }) => [source, child(type)]),
+      patterns: expr.patterns.map(({ source, type }) => [
+        source,
+        dictionary(type),
+      ]),
     }),
   };
 }

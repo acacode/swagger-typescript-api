@@ -1,6 +1,7 @@
 import { IntegerBranch } from "./integer-choices.ts";
 import type { IntegerPath } from "./integer-choices.ts";
-import type { DecodedBody } from "./types.ts";
+import { propertyPattern } from "./media.ts";
+import type { DecodedBody, PatternSource } from "./types.ts";
 import {
   decimalInteger,
   duplicateItem,
@@ -59,7 +60,7 @@ export interface IntegerPlan {
     number | string,
   ])[];
   fields?: readonly (readonly [name: string, child: number, required?: true])[];
-  patterns?: readonly (readonly [string, number])[];
+  patterns?: readonly (readonly [PatternSource, number])[];
   min?: number;
   max?: number;
   item?: number;
@@ -212,7 +213,7 @@ function childPlans(selected: IntegerPlan[], key: string) {
     let matched = false;
 
     for (const [pattern, child] of plan.patterns ?? []) {
-      if (new RegExp(pattern, "u").test(key)) {
+      if (propertyPattern(pattern).test(key)) {
         matched = true;
         children.add(child);
       }
@@ -650,8 +651,24 @@ type ChooseIntegers = (
   matches: Match
 ) => DecodedBody["data"];
 
-const convertsInteger = ({ integer }: IntegerPlan, number: number) =>
-  integer === true || integer?.includes(number) === true;
+const incompatibleIntegers =
+  "No compatible integer representation for this response.";
+
+function integerRepresentation(plan: IntegerPlan, number: number) {
+  if (plan.integer === true || plan.integer?.includes(number) === true) {
+    return "bigint";
+  }
+
+  if (
+    plan.kind === "integer" ||
+    plan.kind === "number" ||
+    plan.allowed?.includes(number) === true
+  ) {
+    return "number";
+  }
+
+  return null;
+}
 
 function requireNumbers(
   target: IntegerBranch,
@@ -662,17 +679,15 @@ function requireNumbers(
   const number = isNumber(data) ? data : data.value;
 
   for (const plan of local) {
-    if (convertsInteger(plan, number)) {
+    const representation = integerRepresentation(plan, number);
+
+    if (representation === "bigint") {
       const exact = integerValue(data);
 
       if (isBigInt(exact)) {
         target.requireBigInt(path, exact);
       }
-    } else if (
-      plan.kind === "integer" ||
-      plan.kind === "number" ||
-      plan.allowed?.includes(number) === true
-    ) {
+    } else if (representation === "number") {
       target.requireNumber(path, number);
     }
   }
@@ -743,7 +758,11 @@ export function chooseIntegers(
           const member = integerPlans(data, plans, [index], matches, true);
 
           if (isNumber(number)) {
-            if (member.some((part) => convertsInteger(part, number))) {
+            if (
+              member.some(
+                (part) => integerRepresentation(part, number) === "bigint"
+              )
+            ) {
               exact ??= position;
             } else if (isLiteral(plan, index)) {
               literal ??= position;
@@ -792,9 +811,7 @@ export function chooseIntegers(
   const projection = branch.solve(root, charge, (result) => result);
 
   if (projection === null) {
-    throw new TypeError(
-      "No compatible integer representation for this response."
-    );
+    throw new TypeError(incompatibleIntegers);
   }
 
   return applyIntegers(value, projection);
@@ -826,7 +843,16 @@ function projectIntegers(
   if (isNumber(value) || value instanceof JsonNumber) {
     const number = isNumber(value) ? value : value.value;
 
-    const wide = selected.some((plan) => convertsInteger(plan, number));
+    const wide = selected.some(
+      (plan) => integerRepresentation(plan, number) === "bigint"
+    );
+
+    if (
+      wide &&
+      selected.some((plan) => integerRepresentation(plan, number) === "number")
+    ) {
+      throw new TypeError(incompatibleIntegers);
+    }
 
     return wide ? integerValue(value) : value;
   }

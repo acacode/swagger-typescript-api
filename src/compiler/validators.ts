@@ -232,7 +232,7 @@ function objectValidator(
 
     const patterns = expr.patterns.map(
       ({ source, type }) =>
-        `[new RegExp(${JSON.stringify(source)}, "u"), ${reference(type)}]`
+        `[propertyPattern(${JSON.stringify(source)}), ${reference(type)}]`
     );
 
     const fallback =
@@ -356,11 +356,31 @@ function exclusion(expr: TypeExpr) {
   }
 }
 
+function conditionalValidator(
+  constraint: Extract<Constraint, { kind: "if" }>,
+  projection: TypeExpr | undefined,
+  { reference, conditionalInteger }: ValidatorContext
+) {
+  const { condition, consequent, alternative } = constraint;
+
+  const checksConditionalInteger =
+    projection === condition &&
+    !isString(condition) &&
+    condition.kind === "union";
+
+  if (checksConditionalInteger) {
+    conditionalInteger();
+  }
+
+  return `conditionalSchema(${reference(condition)}, ${selectedBranch(consequent, reference)}, ${selectedBranch(alternative, reference)}${checksConditionalInteger ? ", true" : ""})`;
+}
+
 function checked(
   expr: Extract<TypeExpr, { kind: "checked" }>,
   emit: (expr: TypeExpr) => string,
-  { reference, features }: ValidatorContext
+  context: ValidatorContext
 ) {
+  const { reference, features } = context;
   const { constraint, type } = expr;
 
   if (constraint.kind === "shareRequiredInt64") {
@@ -398,7 +418,7 @@ function checked(
   }
 
   if (constraint.kind === "if") {
-    return `conditionalSchema(${reference(constraint.condition)}, ${selectedBranch(constraint.consequent, reference)}, ${selectedBranch(constraint.alternative, reference)})`;
+    return conditionalValidator(constraint, expr.projection, context);
   }
 
   if (constraint.kind === "formBranch") {
@@ -448,7 +468,14 @@ interface ValidatorContext {
     preferred: string;
   };
   int64: Int64Validator;
-  features: Set<"int64" | "collectProperties" | "collectItems" | "sharedInt64">;
+  conditionalInteger: () => void;
+  features: Set<
+    | "int64"
+    | "collectProperties"
+    | "collectItems"
+    | "sharedInt64"
+    | "conditionalIntegers"
+  >;
 }
 
 function referenceOffsets({ depth, paths }: ValidatorContext) {
@@ -763,6 +790,77 @@ export function numericLiteralGuards(
     : undefined;
 }
 
+interface ValidatorSource {
+  ref: RuntimeRef;
+  code: string;
+  depth: number;
+  offsets: string;
+}
+
+function requestValidators(
+  inputs: Map<ValidationSite, RuntimeRef>,
+  conditional: Set<RuntimeRef>,
+  parents: Map<RuntimeRef, Set<RuntimeRef>>,
+  unique: ReturnType<typeof allocate>
+) {
+  for (const ref of conditional) {
+    for (const parent of parents.get(ref) ?? []) {
+      conditional.add(parent);
+    }
+  }
+
+  const requests = new Map<RuntimeRef, RuntimeRef>();
+
+  for (const [site, ref] of inputs) {
+    if (!conditional.has(ref)) {
+      continue;
+    }
+
+    const request =
+      requests.get(ref) ?? new RuntimeRef(unique(`${ref.name}Request`));
+
+    requests.set(ref, request);
+    inputs.set(site, request);
+  }
+
+  return requests;
+}
+
+function validatorDeclarations(
+  validators: ValidatorSource[],
+  exposed: Set<RuntimeRef>,
+  requests: Map<RuntimeRef, RuntimeRef>,
+  unique: ReturnType<typeof allocate>
+) {
+  const declarations: string[] = [];
+
+  for (const { ref, code, depth, offsets } of validators) {
+    const request = requests.get(ref);
+
+    if (request) {
+      const shared = unique(`${ref.name}Schema`);
+      const create = unique(`${ref.name}Validator`);
+      declarations.push(
+        `let ${shared}: z.ZodMiniType | undefined;`,
+        `function ${create}(target: z.ZodMiniType | "request"): z.ZodMiniType {
+          ${shared} ??= ${code};
+          return boundedSchema(${shared}, ${depth}, target${offsets});
+        }`,
+        `export const ${ref.name} = /* @__PURE__ */ z.lazy((): z.ZodMiniType => ${create}(${ref.name}));`,
+        `export const ${request.name} = /* @__PURE__ */ z.lazy(() => ${create}("request"));`
+      );
+      continue;
+    }
+
+    const prefix = exposed.has(ref) ? "export " : "";
+    declarations.push(
+      `${prefix}const ${ref.name} = /* @__PURE__ */ z.lazy((): z.ZodMiniType => boundedSchema(${code}, ${depth}, ${ref.name}${offsets}));`
+    );
+  }
+
+  return declarations;
+}
+
 export function emitValidators(
   roots: ValidationRoot[],
   env: TypeEnvironment,
@@ -913,7 +1011,9 @@ export function emitValidators(
   }
 
   const exposed = new Set([...refs.input.values(), ...refs.output.values()]);
-  const declarations: string[] = [];
+  const validators: ValidatorSource[] = [];
+  const conditional = new Set<RuntimeRef>();
+  const parents = new Map<RuntimeRef, Set<RuntimeRef>>();
   const features: ValidatorContext["features"] = new Set();
 
   const int64: Int64Validator = (validator) => {
@@ -924,8 +1024,14 @@ export function emitValidators(
 
   // Direct references let bundlers drop unrelated schemas. Lazy callbacks defer cycles.
   for (const [target, { ref, direction }] of entries) {
-    const reference = (part: TypeExpr) =>
-      register(resolve(part, direction), direction).name;
+    const reference = (part: TypeExpr) => {
+      const child = register(resolve(part, direction), direction);
+      const users = parents.get(child) ?? new Set<RuntimeRef>();
+      users.add(ref);
+      parents.set(child, users);
+
+      return child.name;
+    };
 
     const context = {
       depth: 4,
@@ -933,6 +1039,10 @@ export function emitValidators(
       reference,
       int64,
       features,
+      conditionalInteger() {
+        conditional.add(ref);
+        features.add("conditionalIntegers");
+      },
       inclusive: (members: TypeExpr[]) =>
         inclusiveBranches(members, direction, reference),
     };
@@ -949,12 +1059,22 @@ export function emitValidators(
       code = schema(target, context);
     }
 
-    const offsets = referenceOffsets(context);
-    const prefix = exposed.has(ref) ? "export " : "";
-    declarations.push(
-      `${prefix}const ${ref.name} = /* @__PURE__ */ z.lazy((): z.ZodMiniType => boundedSchema(${code}, ${context.depth}, ${ref.name}${offsets}));`
-    );
+    validators.push({
+      ref,
+      code,
+      depth: context.depth,
+      offsets: referenceOffsets(context),
+    });
   }
+
+  const requests = requestValidators(refs.input, conditional, parents, unique);
+
+  const declarations = validatorDeclarations(
+    validators,
+    exposed,
+    requests,
+    unique
+  );
 
   if (env.models.some(({ declaration }) => declaration.discriminator)) {
     declarations.unshift(discriminatorHelper(helper));
