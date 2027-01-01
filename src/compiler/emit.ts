@@ -3793,6 +3793,15 @@ function itemRequirements(type: Exclude<TypeExpr, string>, lookup: Lookup) {
   return "members" in type ? type.members : [];
 }
 
+interface SharedType {
+  reference: ts.TypeReferenceNode;
+  bind: (type: ts.TypeNode) => void;
+}
+
+function sharedTypes() {
+  return new Map<TypeExpr | number, SharedType | undefined>();
+}
+
 function projection(env: TypeEnvironment, direction: Direction) {
   const names = env.identifiers[direction];
 
@@ -3855,6 +3864,8 @@ function projection(env: TypeEnvironment, direction: Direction) {
     impossibleItem,
     acceptsMethod: methodMatcher(lookup),
     expanding: new Set<ArrayTypeExpr>(),
+    binding: typeKeys("binding"),
+    referenceProducts: sharedTypes(),
   };
 }
 
@@ -4011,11 +4022,6 @@ function expressionType(
   }
 }
 
-interface SharedType {
-  reference: ts.TypeReferenceNode;
-  bind: (type: ts.TypeNode) => void;
-}
-
 function runtimeCheck(type: TypeExpr) {
   return type === "integer" || (!isString(type) && type.kind === "checked");
 }
@@ -4026,7 +4032,7 @@ function typeEmitter(
   reserveType: (source: NodeRef) => SharedType
 ) {
   let remaining = 65_536;
-  const items = new Map<TypeExpr, SharedType | undefined>();
+  const local = sharedTypes();
 
   function count(amount = 1) {
     remaining -= amount;
@@ -4038,13 +4044,6 @@ function typeEmitter(
         node.location
       );
     }
-  }
-
-  function sharedType(type: TypeExpr) {
-    const item = items.get(type) ?? reserveType(node);
-    items.set(type, item);
-
-    return item;
   }
 
   function render(expr: TypeExpr, repeat: boolean): ts.TypeNode {
@@ -4088,21 +4087,38 @@ function typeEmitter(
       return emitWithOrigin();
     }
 
-    if (items.has(member)) {
-      return sharedType(member).reference;
+    // A recursive field can project the same references in several models.
+    // Give that intersection one alias per direction, even across fresh nodes.
+    const product =
+      !isString(member) &&
+      member.kind === "intersection" &&
+      member.members.every((part) => !isString(part) && part.kind === "ref");
+
+    const items = product ? context.referenceProducts : local;
+    const id = product ? context.binding(member) : member;
+
+    function sharedType() {
+      const item = items.get(id) ?? reserveType(node);
+      items.set(id, item);
+
+      return item;
     }
 
-    items.set(member, undefined);
+    if (items.has(id)) {
+      return sharedType().reference;
+    }
+
+    items.set(id, undefined);
     const body = emitWithOrigin();
 
     if (ts.isIntersectionTypeNode(body)) {
       context.budgets.set(body, count);
     }
 
-    const item = share ? sharedType(member) : items.get(member);
+    const item = share ? sharedType() : items.get(id);
 
     if (!item) {
-      items.delete(member);
+      items.delete(id);
 
       return body;
     }
