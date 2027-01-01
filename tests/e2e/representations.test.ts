@@ -2141,6 +2141,42 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("checks submitted children of recursive pattern alternatives", async () => {
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          Node: {
+            anyOf: [ref("Left"), ref("Right")],
+            unevaluatedProperties: number,
+            unevaluatedItems: false,
+          },
+          Left: { ...ref("Shared"), properties: { x: { const: 1 } } },
+          Right: { allOf: [ref("Shared"), { required: ["x"] }] },
+          Shared: {
+            properties: { n: ref("Node") },
+            patternProperties: { "^n": ref("Left"), e$: ref("Right") },
+          },
+        },
+      },
+      paths: {
+        "/nodes": send("nodes", { [json]: { schema: ref("Node") } }),
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"];
+      items.nodes({body:{n:0}});
+      items.nodes({body:{n:{n:0}}});
+      items.nodes({/*TS2322*/body/*end*/:{n:[0]}});
+    `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it("checks required JSON fields through recursive lists and tuples", async () => {
     const entry = requiredField("n");
 

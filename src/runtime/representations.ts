@@ -1006,11 +1006,14 @@ type PresentJsonFields<
   Keys extends keyof T,
   Omitted = OmittedJsonKeys<DeclaredMembers<S>>,
 > = {
+  // Bind the child union once before expanding recursive alternatives.
   readonly [K in keyof T]: K extends Keys
     ? `${K & (string | number)}` extends Omitted
       ? PresentJsonValue
       : T[K]
-    : NestedJson<T[K], JsonChild<S, K>>;
+    : [JsonChild<S, K>] extends [infer Child]
+      ? NestedJson<T[K], Child>
+      : never;
 };
 
 // A dictionary can have finite submitted keys. A tuple slot can instead
