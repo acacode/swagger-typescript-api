@@ -1,47 +1,39 @@
-// Walk only original, fully observed steps. A mutation cannot contribute a
-// pre-state to its own proof. Cross-check completeness against exact BFS.
-use std::collections::BTreeMap;
-use std::env;
+use std::{collections::BTreeMap, env};
 
-use spock_engine::{Report, trace::Session};
-use spock_ir::{Event, Program, Seen, Value};
+use spock_engine::{GraphOptions, Report, explore_graph};
+use spock_ir::{Program, Temporal, Value};
 
 pub fn export(p: &Program, report: &Report) {
-    let mut session = Session::open(p, &Default::default()).unwrap();
-    assert!(!session.has_hidden() && p.model.symmetry.is_empty());
-    let limit = usize::try_from(report.generated).unwrap() + 1;
-    let initial = session.initial_states(limit).unwrap();
-    let mut states = BTreeMap::new();
-    let mut stack = vec![(initial.into_iter(), None)];
-    while let Some((remaining, _)) = stack.last_mut() {
-        let Some(state) = remaining.next() else {
-            if let Some(mark) = stack.pop().unwrap().1 {
-                session.rewind(mark);
-            }
-            continue;
-        };
-        let key = serde_json::to_vec(&state.fields).unwrap();
-        if states.contains_key(&key) {
-            continue;
-        }
-        let before = session.mark();
-        session
-            .push(&Event {
-                action: state
-                    .action
-                    .map(|a| (a, state.args.into_iter().map(Seen::Is).collect())),
-                state: Seen::Fields(state.fields.iter().cloned().map(Seen::Is).collect()),
-                line: (session.matched() + 1).try_into().unwrap(),
-            })
-            .unwrap();
-        states.insert(key, Value::Struct(p.state, state.fields));
-        assert!(states.len() as u64 <= report.distinct);
-        let steps = session.enabled_steps(limit).unwrap();
-        assert!(steps.len() < limit);
-        let next: Vec<_> = steps.into_iter().map(|s| s.next_state).collect();
-        stack.push((next.into_iter(), Some(before)));
+    assert!(p.model.symmetry.is_empty() && p.model.view.is_none());
+    for property in &p.model.properties {
+        let formula = &property.formula;
+        assert!(!matches!(formula, Temporal::Branch(_)));
+        assert!(!formula.contains_past() && !formula.contains_temporal_ext());
     }
-    assert_eq!(states.len() as u64, report.distinct);
+
+    let options = GraphOptions {
+        max_states: report.distinct,
+        ..Default::default()
+    };
+    let graph = explore_graph(p, &options).unwrap();
+    assert!(!graph.truncated, "{:?}", graph.truncation_reason);
+    assert_eq!(graph.complete_depth, graph.depth);
+    assert_eq!(graph.state_count() as u64, report.distinct);
+    assert_eq!(graph.generated, report.generated);
+    assert_eq!(graph.depth, report.depth);
+    assert!(graph.assumptions_failed.is_empty());
+    assert!(graph.type_violations.is_empty());
+    assert!(graph.invariant_violations.is_empty());
+    assert!(graph.step_property_violations.is_empty());
+    assert!(!p.model.deadlock || graph.deadlocks == 0);
+
+    let mut states = BTreeMap::new();
+    for id in 0..graph.state_count() {
+        let fields = graph.decode_state(id);
+        assert_eq!(fields.len(), p.state_fields().len());
+        let key = serde_json::to_vec(&fields).unwrap();
+        assert!(states.insert(key, Value::Struct(p.state, fields)).is_none());
+    }
     let states: Vec<_> = states.into_values().collect();
     let names: Vec<_> = env::var("WRITE_GOALS")
         .unwrap()
