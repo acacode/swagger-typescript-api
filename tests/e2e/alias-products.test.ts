@@ -51,6 +51,36 @@ describe("Intersections of equivalent aliases", () => {
     expect(issues).toStrictEqual([]);
   });
 
+  it("requires a literal only in the branch that requires its key", async () => {
+    const fields = {
+      properties: {
+        x: { const: 1 },
+        n: { type: "string" },
+        id: { const: 2, readOnly: true },
+        secret: { const: 3, writeOnly: true },
+      },
+    };
+
+    const source = schemaDocument("3.1.2", {
+      Forward: { allOf: [condition, fields] },
+      Reversed: { allOf: [fields, condition] },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `${assignments}
+        declare const input: api.ReversedInput;
+        const both: api.ForwardInput & api.ReversedInput = input;
+        const read: api.Forward = { n: "ok", id: 2 };
+        const write: api.ForwardInput = { x: 1, secret: 3 };
+        const /*TS2322*/hiddenInput/*end*/: api.ForwardInput = { x: 1, id: 2 };
+        const /*TS2322*/hiddenOutput/*end*/: api.Forward = { x: 1, secret: 3 };
+      `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
   it.each([
     {
       name: "required field",
