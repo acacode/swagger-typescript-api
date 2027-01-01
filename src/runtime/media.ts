@@ -268,13 +268,17 @@ export function matchMedia<T extends { type: string }>(
 export function matchesPart(selector: PartSelector, name: string) {
   const matches = (source: string) => new RegExp(source, "u").test(name);
 
-  if ("property" in selector) {
+  if (selector.property !== undefined) {
     return selector.property === name;
   }
 
-  return "pattern" in selector
-    ? matches(selector.pattern)
-    : selector.names?.includes(name) !== true && !selector.except.some(matches);
+  if (selector.pattern !== undefined) {
+    return matches(selector.pattern);
+  }
+
+  return (
+    selector.names?.includes(name) !== true && !selector.except.some(matches)
+  );
 }
 
 export function propertyPattern(source: PatternSource) {

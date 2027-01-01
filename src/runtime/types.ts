@@ -100,10 +100,11 @@ export type Part = Readonly<
   }
 >;
 
-export type PartSelector =
+export type PartSelector = ExclusiveFields<
   | { property: string }
   | { pattern: string }
-  | { except: readonly string[]; names?: readonly string[] };
+  | { except: readonly string[]; names?: readonly string[] }
+>;
 
 export type PatternSource =
   | string

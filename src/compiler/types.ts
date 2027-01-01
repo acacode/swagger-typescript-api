@@ -437,7 +437,13 @@ export function typeKeys(mode: "binding" | "index") {
       if (
         omitted ||
         (index &&
-          ["docs", "additional", "patterns", "itemsDeclared"].includes(name))
+          [
+            "docs",
+            "additional",
+            "patterns",
+            "sharedNumbers",
+            "itemsDeclared",
+          ].includes(name))
       ) {
         continue;
       }
