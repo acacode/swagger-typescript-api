@@ -2613,13 +2613,14 @@ function integerArrayBranches(
       }
 
       for (const arm of group) {
-        const kind = firstKind(conjuncts(graph, arm), arm);
+        const armLayers = [...conjuncts(graph, arm)];
+        const kind = firstKind(armLayers, arm);
 
         if (kind === "object") {
           objects = true;
         } else if (
           kind === undefined &&
-          hasAlternatives(fields(constraintTarget(graph, arm)))
+          armLayers.some(({ schema }) => hasAlternatives(schema))
         ) {
           continue;
         } else if (
