@@ -1586,6 +1586,8 @@ type DictionaryMember<
     : never
   : never;
 
+// A bare choice has no index. Preserve its extra fields when the submitted
+// object satisfies the model directly and toJSON cannot replace the body.
 type DictionaryArgument<
   T,
   Values,
@@ -1595,7 +1597,9 @@ type DictionaryArgument<
   ? [Extract<S, NonJsonObject>] extends [never]
     ? { [P in keyof S]: S[P] } extends DictionaryMember<T, S, Rule>
       ? S & JsonObjectBody
-      : never
+      : [Rule, S, JsonChecks<T, Rule>] extends [PropertyChoice, T, never]
+        ? Exclude<S, { toJSON: Callable }>
+        : never
     : never
   : never;
 
@@ -1617,6 +1621,31 @@ export interface PropertyChoice {
 type IntegerNames<Arm, Value = "integer"> = {
   [K in keyof Arm]: Arm[K] extends Value ? K : never;
 }[keyof Arm];
+
+type ChoiceIntegerNames<
+  Rule,
+  Mode = Rule extends [string, infer Bound] ? BaseMode<Bound> : BaseMode<Rule>,
+  Arm = Mode extends PropertyChoice ? Mode["alternatives"][number] : never,
+> = Arm extends PropertyArm ? IntegerNames<Arm> : never;
+
+// Keep a literal return type for an inline toJSON before checking its
+// integer alternative. Other fields still use the submitted object.
+type ChoiceProjections<
+  Rule,
+  Keys extends PropertyKey,
+  Names = ChoiceIntegerNames<Rule>,
+  Fields = Record<Keys & Names, number>,
+> = [Names] extends [never]
+  ? unknown
+  : | object
+    | {
+        body?: {
+          [K in keyof Fields]?:
+            | Fields[K]
+            | OmittedJsonField
+            | { toJSON(key: string): Fields[K] };
+        };
+      };
 
 // A widened number may match. Only a literal can prove or exclude an integer.
 type CheckArm<
@@ -2198,11 +2227,12 @@ export type CheckedRequest<
   Keys extends PropertyKey = never,
   Original = unknown,
   Mode = BaseMode<Rule>,
-> = ([Keys, Original] extends [never, { body: never }]
-  ? Mode extends [RequiredJsonMethods<FieldAt<Input, "body">>]
-    ? never
-    : unknown
-  : unknown) &
+> = ChoiceProjections<Mode, Keys> &
+  ([Keys, Original] extends [never, { body: never }]
+    ? Mode extends [RequiredJsonMethods<FieldAt<Input, "body">>]
+      ? never
+      : unknown
+    : unknown) &
   // Inspecting a method has no submitted values. Expanding every transport
   // check here can exhaust the checker on an open object with optional fields.
   (unknown extends (
@@ -2735,8 +2765,8 @@ export type CheckedMediaRequest<
   Closed = unknown,
   Keys extends PropertyKey = never,
   Original = unknown,
-> =
-  unknown extends RequestView<Supplied, Original>
+> = ChoiceProjections<Closed[keyof Closed], Keys> &
+  (unknown extends RequestView<Supplied, Original>
     ? InferRequestFields<
         Supplied,
         Extract<Closed[keyof Closed], KeyedMode>,
@@ -2758,7 +2788,7 @@ export type CheckedMediaRequest<
           Keys,
           SubmittedBody<Original, Name>
         >
-      : Input;
+      : Input);
 
 type CommonIntegerFields<Rule> = keyof (Rule extends [
   string,
@@ -2785,8 +2815,8 @@ export type CheckedRangeRequest<
   Original = unknown,
   Numeric = unknown,
   Selected = Exclude<FieldAt<Input, "contentType">, undefined>,
-> =
-  unknown extends RequestView<Supplied, Original>
+> = ChoiceProjections<Rules[number][1], Keys> &
+  (unknown extends RequestView<Supplied, Original>
     ? RangeIntegerFields<Rules[number][1], Numeric> &
         InferRequestFields<
           Supplied,
@@ -2806,7 +2836,7 @@ export type CheckedRangeRequest<
           SubmittedBody<Original, Name>,
           [Selected] extends [Name] ? Numeric : unknown
         >
-      : Input;
+      : Input);
 
 type RangeBody<Mime extends string, Body, Binary> = Mime extends JsonMedia
   ? Body
