@@ -2177,6 +2177,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       }
       items.matrix({body:[[{n:0}]]});
       items.tuple({body:{n:0}});
+      items.tuple({body:[{n:0}]});
       items.list({body:{n:0}});
       items.list({body:[[{n:null}]]});
       items.list(input);
@@ -2186,6 +2187,70 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       items.tuple({body:[/*TS2322*/{}/*end*/]});
       items.matrix({/*TS2322*/body/*end*/:[[{n:undefined}]]});
     `
+    );
+
+    expect(issues).toStrictEqual([]);
+  });
+
+  it("checks open object prefixes and tuple tails when an array method conflicts", async () => {
+    const entry = { type: "object", required: ["n"] };
+    const prefix = { type: "array", prefixItems: [entry] };
+
+    const source = doc({
+      openapi: "3.1.2",
+      components: {
+        schemas: {
+          Tree: {
+            anyOf: [entry, { type: "array", prefixItems: [ref("Tree")] }],
+          },
+        },
+      },
+      paths: {
+        "/tree": send("tree", { [json]: { schema: ref("Tree") } }),
+        "/tail": send("tail", {
+          [json]: { schema: { anyOf: [entry, { ...prefix, items: text }] } },
+        }),
+        "/spread": send("spread", {
+          [json]: {
+            schema: { ...prefix, prefixItems: [entry, text], items: number },
+          },
+        }),
+        "/fixed": send("fixed", {
+          [json]: { schema: { ...prefix, items: false } },
+        }),
+      },
+    });
+
+    const issues = await consumerDiagnostics(
+      await generateForMode(source, mode),
+      `
+      declare const items: api.Client["items"];
+      const fields = {toString:undefined};
+      const first: [{n:number}] = [{n:0}];
+      const pair: [{n:number},string] = [{n:0},"x"];
+      const duplicate: [{n:number},{n:number}] = [{n:0},{n:1}];
+      const words: [{n:number},...string[]] = [{n:0},"x","y"];
+      const missing: [{n:undefined}] = [{n:undefined}];
+      const nodes: {n:number}[] = [{n:0}];
+      function forward<T extends typeof pair>(body:T) { return items.tail({body}); }
+      items.tree({body:[{n:0}]});
+      items.tree({body:[[{n:0}]]});
+      items.tree({body:nodes});
+      items.tree({body:Object.assign(first,fields)});
+      items.tail({body:pair});
+      items.tail({body:Object.assign(pair,fields)});
+      items.tail({body:words});
+      items.spread({body:[{n:0},"x",1]});
+      items.tree({/*TS2322*/body/*end*/:[{n:undefined}]});
+      /*TS2345*/items.tree({body:Object.assign(missing,fields)})/*end*/;
+      /*TS2345*/items.tail({body:Object.assign(duplicate,fields)})/*end*/;
+      /*TS2345*/items.tail({body:Object.assign(["x"],fields)})/*end*/;
+      /*TS2345*/items.tail({body:nodes})/*end*/;
+      /*TS2345*/items.tail({body:Object.assign(nodes,fields)})/*end*/;
+      /*TS2345*/items.spread({body:words})/*end*/;
+      /*TS2345*/items.spread({body:Object.assign(words,fields)})/*end*/;
+      /*TS2345*/items.fixed({body:Object.assign(pair,fields)})/*end*/;
+      `
     );
 
     expect(issues).toStrictEqual([]);
