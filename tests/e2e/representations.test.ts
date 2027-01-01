@@ -3195,6 +3195,94 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ).toStrictEqual(["3", "4", "plain"]);
   });
 
+  it.each([
+    ["3.1.2", ["single=1,2"], ["many=3,4"]],
+    ["3.2.1", ["single=1", "single=2"], ["many=3,4", "many=5"]],
+  ] as const)(
+    "applies multipart styles independently of inactive declarations in %s",
+    async (openapi, single, many) => {
+      const rows = openapi === "3.2.1";
+
+      const schema = {
+        type: "object",
+        properties: { tag: text },
+        if: { properties: { tag: { const: "open\n" } } },
+        else: {
+          properties: {
+            single: number,
+            many: rows ? { ...list, items: list } : list,
+          },
+        },
+      };
+
+      const packed = { style: "form", explode: false };
+      const encoding = { single: packed, many: packed };
+
+      const source = doc({
+        openapi,
+        paths: {
+          "/submit": send("submit", {
+            "multipart/form-data": { schema, encoding },
+          }),
+        },
+      });
+
+      const sent = await exercise(
+        source,
+        `
+          const many = ${rows ? "[[3,4],[5]]" : "[3,4]"};
+          await items.submit({body:{single:[1,2],many}});
+          await items.submit({body:{tag:"typed",single:1,many}});
+          await items.submit({body:{tag:"open\\n",single:1,many}});
+        `,
+        mode
+      );
+
+      const fields = await Promise.all(sent.map(formParts));
+
+      expect(
+        fields.map((parts) => parts.map((part) => `${part.name}=${part.text}`))
+      ).toStrictEqual([
+        [...single, ...many],
+        ["tag=typed", "single=1", ...many],
+        ["tag=open\r\n", "single=1", ...many],
+      ]);
+    }
+  );
+
+  it("serialises each unrestricted multipart JSON item once", async () => {
+    const schema = {
+      type: "object",
+      if: { properties: { info: { type: "array" } } },
+      else: { properties: { info: { type: "object" } } },
+    };
+
+    const encoding = { info: { contentType: json } };
+
+    const source = document({
+      "/submit": send("submit", {
+        "multipart/form-data": { schema, encoding },
+      }),
+    });
+
+    const [request] = await exercise(
+      source,
+      `
+        let id = 0;
+        const row = { toJSON() { return { id: ++id }; } };
+        await items.submit({body:{info:[row,row]}});
+      `,
+      mode
+    );
+
+    assert.isDefined(request);
+    const fields = await formParts(request);
+    expect(fields.map((part) => [part.name, part.text])).toStrictEqual([
+      ["info", '{"id":1}'],
+      ["info", '{"id":2}'],
+    ]);
+  });
+
   it("reads multipart JSON getters in serialization order", async () => {
     const schema = {
       type: "object",
