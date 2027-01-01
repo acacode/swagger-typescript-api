@@ -2473,6 +2473,7 @@ function collect(
 interface ArrayMatch {
   parentConstraints?: NodeRef[];
   nested?: true;
+  itemsOnly?: { inlineScalars: NodeRef[] };
   itemTypes?: string[];
   items?: NodeRef[];
   reuse?: boolean;
@@ -2486,6 +2487,25 @@ function withoutExpandedChoices({ node, schema }: Layer) {
   inheritIntegerDigits(schema, value);
 
   return Object.keys(value).length ? [{ ...node, value }] : [];
+}
+
+const choiceKeys = ["$ref", "allOf", "anyOf", "oneOf"];
+const arrayKeys = ["type", "items", "minItems", "maxItems", "uniqueItems"];
+
+const onlyKeywords = (schema: Raw, keys: string[]) =>
+  Object.keys(schema).every(
+    (key) => keys.includes(key) || aliasMetadata.has(key)
+  );
+
+function isInlineScalarArray(arm: NodeRef) {
+  const schema = fields(arm);
+  const { items } = schema;
+
+  return (
+    isRecord(items) &&
+    onlyKeywords(schema, arrayKeys) &&
+    onlyKeywords(items, ["type", "minLength", "maxLength", "pattern"])
+  );
 }
 
 function integerArrayBranches(
@@ -2519,8 +2539,12 @@ function integerArrayBranches(
     .values()
     .some(({ schema }) => arrayPrefix(graph, schema).count > 0);
 
+  let onlyArrayAndChoiceKeywords =
+    !single &&
+    layers.values().every(({ schema }) => onlyKeywords(schema, choiceKeys));
+
   const firstItems = new Map<NodeRef, NodeRef | undefined>();
-  let nestedObjects = false;
+  let nestedObjects = 0;
 
   function itemKind(first: NodeRef[], parent: boolean): string | undefined {
     const possible = kinds.filter(({ evaluate }) =>
@@ -2571,6 +2595,8 @@ function integerArrayBranches(
     let array = single || parentArray;
 
     for (const { node, schema } of parts) {
+      onlyArrayAndChoiceKeywords &&=
+        onlyKeywords(schema, choiceKeys) || onlyKeywords(schema, arrayKeys);
       const types = typesOf(schema);
 
       if (types.length && !types.includes("array")) {
@@ -2639,7 +2665,7 @@ function integerArrayBranches(
     const kind = firstKind(conjuncts(graph, branch), branch);
 
     if (kind === undefined && nestedObjectChoice(branch)) {
-      nestedObjects = true;
+      nestedObjects += 1;
 
       return "object";
     }
@@ -2854,12 +2880,25 @@ function integerArrayBranches(
     const matched: ArrayMatch[] = [];
 
     if (!index) {
+      const scalars = choices.flatMap((choice) =>
+        ["string", "boolean", "null"].flatMap((kind) => choice.get(kind) ?? [])
+      );
+
+      const projectItemsOnly =
+        onlyArrayAndChoiceKeywords &&
+        !prefixed &&
+        nestedObjects === shared.length &&
+        scalars.length + shared.length === groups.flat().length;
+
       return [
         {
           parentConstraints,
           branches: shared,
           required: shared,
           nested: true,
+          ...(projectItemsOnly && {
+            itemsOnly: { inlineScalars: scalars.filter(isInlineScalarArray) },
+          }),
           alternatives: [],
         },
       ];
@@ -3241,6 +3280,37 @@ export function sharedScope(
     return item;
   }
 
+  function projectionInputs(
+    parts: Layer[],
+    nodes: NodeRef[],
+    conditional: NodeRef[],
+    matches: ArrayMatch[]
+  ) {
+    const itemsOnly =
+      matches.length === 1 && !conditional.length && !visibility
+        ? matches[0]?.itemsOnly
+        : undefined;
+
+    if (itemsOnly) {
+      return {
+        layers: parts.filter(({ schema }) => Array.isArray(schema["allOf"])),
+        alternatives: [],
+        literals: [],
+        inlineScalars: itemsOnly.inlineScalars,
+      };
+    }
+
+    return {
+      layers: parts,
+      alternatives: [
+        ...conditional,
+        ...matches.flatMap(({ branches, items }) => (items ? [] : branches)),
+      ],
+      literals: parts.length > 1 ? nodes : [],
+      inlineScalars: [],
+    };
+  }
+
   function project(
     nodes: NodeRef[],
     conditional: NodeRef[],
@@ -3291,27 +3361,21 @@ export function sharedScope(
       ? []
       : integerArrayBranches(graph, layers, direction);
 
+    const inputs = projectionInputs(parts, nodes, conditional, matches);
+
     const { rules, groups, deferred, selected } = collect(
       graph,
-      parts,
+      inputs.layers,
       direction,
       nodes,
-      [
-        ...conditional,
-        ...matches.flatMap(({ branches, items }) => (items ? [] : branches)),
-      ],
+      inputs.alternatives,
       prefix,
       nodes === roots ? visibility : undefined
     );
 
     const result: Composition = {
       ...rules,
-      ...literalScope(
-        graph,
-        layers.size > 1 ? nodes : [],
-        rules,
-        nodes === branchRoot
-      ),
+      ...literalScope(graph, inputs.literals, rules, nodes === branchRoot),
       keys: { ...rules.keys, forcedBranches },
       branch: mode === "branch",
       selectedInteger:
@@ -3346,7 +3410,10 @@ export function sharedScope(
                   match.itemTypes
                 );
 
-          return branches.map(({ id }) => [id, sibling] as const);
+          return [
+            ...branches.map(({ id }) => [id, sibling] as const),
+            ...inputs.inlineScalars.map(({ id }) => [id, undefined] as const),
+          ];
         })
       );
       needed.add(result);
