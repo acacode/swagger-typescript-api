@@ -11,6 +11,12 @@ const exact = { ...integer, ...format };
 const formattedNumber = { type: "number", ...format };
 const capped = { maximum: 0 };
 const counts = { type: "object", patternProperties: { "^x": integer } };
+
+const smallCounts = {
+  type: "object",
+  patternProperties: { "^x": { ...integer, minimum: -1, maximum: 1 } },
+};
+
 const ids = { type: "object", patternProperties: { "^y": exact } };
 const splitGuard = { anyOf: [integer, format] };
 const splitKey = { allOf: [splitGuard, format] };
@@ -43,6 +49,9 @@ const boundedFallback = conditional({
   ...conditional(exact, integer),
   else: capped,
 });
+
+const signedPredicate = (test: Raw) =>
+  conditional({ ...integer, ...conditional(test, integer), else: false });
 
 const nested = (sub: typeof mixed | typeof overlap) => ({
   type: "object",
@@ -123,8 +132,11 @@ const source = doc({
       ExactPredicate: literalSibling(
         conditional({ ...integer, ...conditional(exact, integer) })
       ),
-      SignedPredicate: literalSibling(
-        conditional({ ...integer, ...conditional(exact, integer), else: false })
+      SignedPredicate: literalSibling(signedPredicate(exact)),
+      SmallPredicate: literalSibling(signedPredicate(exact), smallCounts),
+      PartialPredicate: literalSibling(
+        signedPredicate({ ...exact, enum: [0, 1] }),
+        smallCounts
       ),
       BoundedFallback: literalSibling(boundedFallback),
       NegatedFallback: literalSibling(
@@ -271,6 +283,8 @@ const source = doc({
     "/numberResult": save("numberResult", "NumberResult"),
     "/boundedFallback": save("boundedFallback", "BoundedFallback"),
     "/signedPredicate": save("signedPredicate", "SignedPredicate"),
+    "/smallPredicate": save("smallPredicate", "SmallPredicate"),
+    "/partialPredicate": save("partialPredicate", "PartialPredicate"),
     "/signedFallback": save("signedFallback", "SignedFallback"),
     "/splitResult": save("splitResult", "SplitResult"),
     "/guardedResult": save("guardedResult", "GuardedResult"),
@@ -332,6 +346,9 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         const aboveMinimum: api.BoundedGuard = {xb: 2n};
         type Predicate = Assert<Equal<api.ExactPredicate["xb"], bigint | undefined>>;
         type SignedPredicate = Assert<Equal<api.SignedPredicate["xb"], number | bigint | undefined>>;
+        type SmallPredicate = Assert<Equal<api.SmallPredicate["xb"], bigint | undefined>>;
+        const unconverted: api.SmallPredicate = {/*TS2322*/xb/*end*/: -1};
+        const partial: api.PartialPredicate = {xb: -1};
         type BoundedFallback = Assert<Equal<api.BoundedFallback["xb"], number | bigint | undefined>>;
         type NegatedFallback = Assert<Equal<api.NegatedFallback["xb"], number | bigint | undefined>>;
         type CappedFallback = Assert<Equal<api.CappedFallback["xb"], bigint | undefined>>;
@@ -381,6 +398,8 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         items.conditionalKey({body: {xb: 2}});
         items.conditionalKey({body: {xb: 2n}});
         items.conditionalKey({body: {/*TS2322*/xb/*end*/: "2"}});
+        items.smallPredicate({body: {xb: -1}});
+        items.smallPredicate({body: {xb: -1n}});
         items.requiredResult({body: {xb: 2n}});
         items.requiredResult({body: {/*TS2322*/xb/*end*/: 2}});
         items.numberResult({body: {xb: 2 ** 63}});
@@ -454,6 +473,9 @@ describe.each(fetchModes)("Numeric patterns (%s)", (mode) => {
         assert.equal((await items.boundedFallback({body})).body.data.xb, 2n);
         assert.equal((await items.signedFallback({body})).body.data.xb, 2n);
         assert.equal((await items.predicate({body: {xb: 2n}})).body.data.xb, 2n);
+        wire = '{"xb":-1}';
+        assert.equal((await items.smallPredicate({body: {xb: -1}})).body.data.xb, -1n);
+        assert.equal((await items.partialPredicate({body: {xb: -1}})).body.data.xb, -1);
         wire = '{"xb":0}';
         assert.equal((await items.bounded({body})).body.data.xb, 0);
         wire = '{"xb":1}';
