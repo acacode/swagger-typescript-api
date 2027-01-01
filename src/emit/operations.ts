@@ -1445,6 +1445,7 @@ function patternRule(
 
   return {
     patterns,
+    ...(entry.finite && { finite: true }),
     integerItems: entry.integerItems ?? false,
     declared: Object.fromEntries(
       evaluated
@@ -1482,7 +1483,11 @@ function dictionaryInput(
 ) {
   const model = schemas.inline(use);
 
-  const entry = inputDictionary(use.expr, schemas.inputType);
+  const entry = inputDictionary(
+    use.expr,
+    schemas.inputType,
+    evaluated !== undefined && mediaSpecificity(media.type) === 2
+  );
 
   if (!entry || entry.index === undefined || entry.index === "never") {
     return model;

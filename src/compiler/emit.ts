@@ -1310,6 +1310,7 @@ function projectKeyChoices(
 
 export type InputDictionary = ObjectExpr & {
   choice?: PropertyChoice;
+  finite?: true;
   integerItems?: IntegerItems;
 };
 
@@ -1806,9 +1807,61 @@ function checkedDictionary(entry: ObjectExpr | undefined, lookup: Lookup) {
   return { ...entry, fields };
 }
 
+// Only a single pattern index can check the whole intersection. Keep
+// required unknown fields on the model so JSON presence checks still run.
+function evaluatedPattern(
+  members: TypeExpr[],
+  lookup: Lookup
+): InputDictionary | undefined {
+  let entry: ObjectExpr | undefined;
+
+  for (const part of intersectionMembers(members, lookup)) {
+    if (
+      !isContainer(part) ||
+      part.kind !== "object" ||
+      part.conditionalNames !== undefined
+    ) {
+      return undefined;
+    }
+
+    if (
+      part.additional !== undefined ||
+      (part.index !== undefined && part.index !== "unknown")
+    ) {
+      return undefined;
+    }
+
+    if (
+      part.fields.some(
+        ({ name, type, required }) =>
+          !isString(type) ||
+          type === "int64" ||
+          (required && name in Object.prototype)
+      )
+    ) {
+      return undefined;
+    }
+
+    if (part.patterns) {
+      if (
+        entry ||
+        part.sharedNumbers ||
+        part.patterns.some(({ type }) => !isString(type) || type === "int64")
+      ) {
+        return undefined;
+      }
+
+      entry = part;
+    }
+  }
+
+  return entry && { ...entry, finite: true };
+}
+
 export function inputDictionary(
   expr: TypeExpr,
-  lookup: Lookup
+  lookup: Lookup,
+  evaluated: boolean
 ): InputDictionary | undefined {
   const root = resolveReference(expr, lookup);
 
@@ -1818,11 +1871,15 @@ export function inputDictionary(
 
   if (root.kind === "intersection") {
     if (projectKeyChoices(root.members, lookup, true) === undefined) {
-      return (
+      const entry =
         typedDictionary(root.members, lookup) ??
         mixedDictionary(root.members, lookup) ??
         patternCatchall(root.members) ??
-        checkedDictionary(patternDictionary(root.members, lookup), lookup)
+        checkedDictionary(patternDictionary(root.members, lookup), lookup);
+
+      return (
+        entry ??
+        (evaluated ? evaluatedPattern(root.members, lookup) : undefined)
       );
     }
 

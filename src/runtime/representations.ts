@@ -1494,8 +1494,8 @@ export interface PropertyChoice {
   exclusive: boolean;
 }
 
-type IntegerNames<Arm> = {
-  [K in keyof Arm]: Arm[K] extends "integer" ? K : never;
+type IntegerNames<Arm, Value = "integer"> = {
+  [K in keyof Arm]: Arm[K] extends Value ? K : never;
 }[keyof Arm];
 
 // A widened number may match. Only a literal can prove or exclude an integer.
@@ -1590,6 +1590,7 @@ export interface KeyPattern {
 }
 
 interface PatternRule {
+  finite?: true;
   patterns: KeyPattern[];
   integerItems: IntegerItems;
   declared: Record<string, boolean>;
@@ -1827,6 +1828,24 @@ type NativeBodyCheck<Model, Supplied, Invalid, Mode, Keys> =
         : never
       : never);
 
+// A generic body can have known keys while a mapped check of all its
+// entries stays unresolved. The model already checks these scalar fields.
+type InvalidSubmitted<
+  S,
+  Rule extends CheckedDictionary,
+  Keys,
+> = Rule extends PatternRule & { finite: true }
+  ? | Exclude<
+        `${Keys & (string | number)}`,
+        keyof Rule["declared"] | Rule["patterns"][number]["name"]
+      >
+    | FractionalFields<
+        S,
+        | Extract<Rule["patterns"][number], { value: ["integer"] }>["name"]
+        | (IntegerNames<Rule["declared"], true> & string)
+      >
+  : InvalidDictionaryValues<S, Rule>;
+
 type CheckedBody<
   Model,
   Fields,
@@ -1883,7 +1902,7 @@ type CheckedBody<
           ? string extends Keys
             ? unknown
             : [
-                  InvalidDictionaryValues<FieldAt<Original, "body">, Mode>,
+                  InvalidSubmitted<FieldAt<Original, "body">, Mode, Keys>,
                 ] extends [never]
               ? unknown
               : never
