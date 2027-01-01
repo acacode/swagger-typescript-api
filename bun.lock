@@ -28,8 +28,8 @@
         "oxlint": "1.100.0",
         "oxlint-tsgolint": "7.1.2000",
         "publint": "0.3.25",
-        "spock-cli": "0.21.0",
-        "tear-spock": "0.21.0",
+        "spock-cli": "0.22.0",
+        "tear-spock": "0.22.0",
         "ultracite": "8.4.2",
         "vitest": "5.1.2",
       },
@@ -1714,7 +1714,7 @@
 
     "speakingurl": ["speakingurl@14.0.1", "", {}, "sha512-1POYv7uv2gXoyGFpBCmpDVSNV74IfsWlDW216UPjbWufNf+bSU6GdbDsxdcxtfwb4xlI3yxzOTKClUosxARYrQ=="],
 
-    "spock-cli": ["spock-cli@0.21.0", "", { "bin": { "spock": "bin/spock", "spock-pin": "bin/spock-pin.mjs" } }, "sha512-pdFz3VzzfI3lR8hAI5y7lTStteWeG5AtOCKwDB8eRT+ki3hQh1wHykLKFrWDzXQd0D903O5RnwcwLxub/u6t9Q=="],
+    "spock-cli": ["spock-cli@0.22.0", "", { "bin": { "spock": "bin/spock", "spock-pin": "bin/spock-pin.mjs" } }, "sha512-fE9Zcyziwmfv83/jETJO6+rd4+n+sCKxglI892brflqxqSpYAD5OzEuo7UcNExWDm1PJf4ExrtICnDxZm/BAcA=="],
 
     "srvx": ["srvx@1.0.11", "", { "bin": { "srvx": "./bin/srvx.mjs" } }, "sha512-EiQ9BorpHby+cp3qjYhQ/zIV4TYW7MrFqj20c64nkpScOpSC5Vx66kvmonm61q4oWm3dlk94KpWFntbo9sLVmg=="],
 
@@ -1760,7 +1760,7 @@
 
     "tar": ["tar@7.5.24", "", { "dependencies": { "@isaacs/fs-minipass": "^4.0.0", "chownr": "^3.0.0", "minipass": "^7.1.2", "minizlib": "^3.1.0", "yallist": "^5.0.0" } }, "sha512-to/OxuCk5DeVONcjjODT7aeoRq5NIPPlfPc0tNML+wLlnf6u5BcJz97Uukv3pT3jzorkFhUevylkAiBr+ZmV2w=="],
 
-    "tear-spock": ["tear-spock@0.21.0", "", { "peerDependencies": { "@anomaly/tear": ">=0.3.0" }, "optionalPeers": ["@anomaly/tear"] }, "sha512-Usp8nST84vGQ9t9FnWC4QJ5VTzKX8rfw7GW+CQMdYQfexxF81YM9Swa5POWXlPvwaWBLcC9kPgbJGNYFWpIbYQ=="],
+    "tear-spock": ["tear-spock@0.22.0", "", { "peerDependencies": { "@anomaly/tear": ">=0.3.0" }, "optionalPeers": ["@anomaly/tear"] }, "sha512-G/CNSidHUhaIcwQFukbf/YLw8HKjVZgMcatl2tcAhEsEQOEJiWTGVmqqMoV1R10La+eZYT/yl1F58K3V9umFQw=="],
 
     "thenify": ["thenify@3.3.1", "", { "dependencies": { "any-promise": "^1.0.0" } }, "sha512-RVZSIV5IG10Hk3enotrhvz0T9em6cyHBLkH/YAZuKqd8hRkKhSfCGIcP2KUY0EPxndzANBmNllzWPwak+bheSw=="],
 
