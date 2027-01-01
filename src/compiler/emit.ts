@@ -3121,10 +3121,16 @@ function sharedNonObjects(
   const groups: Untyped[] = [];
   const objects: TypeExpr[] = [];
 
-  const { parts, limit } = arrayRequirements(
+  const { parts, limit, requirements } = arrayRequirements(
     intersectionMembers(members, lookup).toArray(),
     lookup
   );
+
+  // A typed tuple can rule out item alternatives once its minimum length
+  // is known. Keep them separate until their required slots are compared.
+  if (requirements) {
+    return undefined;
+  }
 
   // Keep conditional unions outside the object intersection. Moving them
   // inside makes TypeScript reject equivalent recursive tuples.
