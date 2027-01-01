@@ -1372,6 +1372,7 @@ function projectKeyChoices(
 export type InputDictionary = ObjectExpr & {
   choice?: PropertyChoice;
   finite?: true;
+  checkOnly?: true;
   integerPrefix?: string;
   integerItems?: IntegerItems;
 };
@@ -2014,13 +2015,24 @@ export function inputDictionary(
     const projected = projectKeyChoices(root.members, lookup, true);
 
     if (projected === undefined) {
-      const entry =
+      const dictionary =
         typedDictionary(root.members, lookup) ??
-        mixedDictionary(root.members, lookup) ??
+        mixedDictionary(root.members, lookup);
+      const entry =
+        dictionary ??
         patternCatchall(root.members) ??
-        checkedDictionary(patternDictionary(root.members, lookup), lookup);
+        checkedDictionary(patternDictionary(root.members, lookup), lookup) ??
+        objectDictionary(root.members, lookup, evaluated);
 
-      return entry ?? objectDictionary(root.members, lookup, evaluated);
+      if (entry || evaluated) {
+        return entry;
+      }
+
+      // The sibling may need the full model to distinguish its alternatives.
+      // A closed pattern still applies to every submitted key.
+      const closed = root.members.find(closedPattern);
+
+      return closed && { ...closed, checkOnly: true };
     }
 
     const entry =

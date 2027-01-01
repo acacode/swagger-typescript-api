@@ -1433,6 +1433,15 @@ function patternRule(
       return undefined;
     }
 
+    // Sibling dictionaries can share a native enum member that this
+    // pattern alone does not expose.
+    if (
+      entry.checkOnly &&
+      value.some((item) => item instanceof EnumReference)
+    ) {
+      return undefined;
+    }
+
     patterns.push({ ...key, value });
   }
 
@@ -1445,6 +1454,7 @@ function patternRule(
 
   return {
     patterns,
+    ...(entry.checkOnly && { checkOnly: true }),
     ...(entry.finite && { finite: true }),
     ...(entry.integerPrefix !== undefined && {
       integerPrefix: entry.integerPrefix,
@@ -1482,6 +1492,7 @@ function dictionaryInput(
   dictionaries: Map<string, DictionaryRule>,
   use: TypeUse,
   media: Media,
+  direct: boolean,
   evaluated?: string[]
 ) {
   const model = schemas.inline(use);
@@ -1506,7 +1517,7 @@ function dictionaryInput(
       ? patternRule(entry, schemas, evaluated)
       : dictionaryRule(entry));
 
-  if (rule === undefined) {
+  if (rule === undefined || (entry.checkOnly && !direct)) {
     return model;
   }
 
@@ -1810,6 +1821,9 @@ export function compileOperation(
             integers.set(media.type, names);
           }
 
+          const direct =
+            !ranged && choices.length === 1 && !schemas.nestedJson.has(media);
+
           if (!closed.has(media.type)) {
             return dictionaryInput(
               schemas,
@@ -1817,16 +1831,12 @@ export function compileOperation(
               dictionaries,
               use,
               media,
+              direct,
               patternFields.get(media.type)
             );
           }
 
-          if (
-            !ranged &&
-            choices.length === 1 &&
-            !schemas.nestedJson.has(media) &&
-            isScalarChoice(use.expr, schemas.inputType)
-          ) {
+          if (direct && isScalarChoice(use.expr, schemas.inputType)) {
             choiceGuard = {
               name: "CheckedChoiceRequest",
               args: [JSON.stringify([...names])],

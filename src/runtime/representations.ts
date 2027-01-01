@@ -1619,6 +1619,7 @@ export interface KeyPattern {
 
 interface PatternRule {
   finite?: true;
+  checkOnly?: true;
   patterns: KeyPattern[];
   integerItems: IntegerItems;
   declared: Record<string, boolean>;
@@ -2121,27 +2122,47 @@ export type CheckedRequest<
     ? Original &
         (Mode extends { integerPrefix: string }
           ? Input | NoInfer<Input>
-          : Input) & { body?: Fields }
-    : CheckedRequestFields<
-        Input,
-        Mode extends [infer K extends keyof Prototype]
-          ? "contentType" extends keyof Input
+          : Input) & {
+          // Infer the known fields of a generic body independently of the model.
+          body?: Mode extends { checkOnly: true }
+            ? { [K in keyof Fields]: Fields[K] }
+            : Fields;
+        }
+    : Mode extends PatternRule & { checkOnly: true }
+      ? CheckedRequestFields<
+          Input,
+          FieldAt<Original, "body">,
+          Rule,
+          never,
+          Original,
+          "json"
+        > & {
+          body?: string extends keyof Fields
+            ? unknown
+            : [InvalidDictionaryValues<Fields, Mode>] extends [never]
+              ? unknown
+              : never;
+        }
+      : CheckedRequestFields<
+          Input,
+          Mode extends [infer K extends keyof Prototype]
+            ? "contentType" extends keyof Input
+              ? Fields
+              : K extends RequiredJsonMethods<FieldAt<Input, "body">>
+                ? FieldAt<Original, "body">
+                : Fields
+            : Fields,
+          Rule,
+          Keys,
+          Original,
+          Mode,
+          Mode extends [RequiredJsonMethods<FieldAt<Input, "body">>]
             ? Fields
-            : K extends RequiredJsonMethods<FieldAt<Input, "body">>
-              ? FieldAt<Original, "body">
-              : Fields
-          : Fields,
-        Rule,
-        Keys,
-        Original,
-        Mode,
-        Mode extends [RequiredJsonMethods<FieldAt<Input, "body">>]
-          ? Fields
-          : never,
-        // Parameters retains every possible key. Media requests already
-        // capture the original input before selecting each body.
-        PropertyKey extends Keys ? Original & Input : unknown
-      >);
+            : never,
+          // Parameters retains every possible key. Media requests already
+          // capture the original input before selecting each body.
+          PropertyKey extends Keys ? Original & Input : unknown
+        >);
 
 type WithoutUndefined<S> = {
   [
