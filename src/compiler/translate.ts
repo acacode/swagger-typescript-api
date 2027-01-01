@@ -1076,6 +1076,60 @@ function excludesAll({ schema, graph, node }: TranslationContext) {
   );
 }
 
+// Prefixes overlap at index zero. A successful tail or contains can
+// evaluate an index beyond every prefix.
+function evaluatedItemLimit(graph: Graph, node: NodeRef): number | undefined {
+  const arrays = kindAnalysis(graph, "array");
+
+  const layers = schemaLayers(
+    graph,
+    node,
+    "itemAnnotations",
+    constraintTarget,
+    arrays.evaluate
+  );
+
+  let max: number | undefined;
+
+  for (const { schema } of layers) {
+    if (
+      ["items", "contains", "unevaluatedItems"].some(
+        (key) => schema[key] !== undefined && schema[key] !== false
+      )
+    ) {
+      return undefined;
+    }
+
+    max = Math.max(max ?? 0, list(schema["prefixItems"]).length);
+  }
+
+  return max;
+}
+
+function projectItemLimit(type: TypeExpr, max: number) {
+  const projected = typeProjection(type);
+
+  const parts =
+    !isString(projected) && projected.kind === "intersection"
+      ? projected.members
+      : [projected];
+
+  // Reuse the existing union of JSON kinds. A second union multiplies
+  // the alternatives in each intersection that refers to this type.
+  for (const [index, part] of parts.entries()) {
+    if (!isString(part) && part.kind === "untyped") {
+      const array = intersect([
+        part.array,
+        { kind: "array", min: 0, max, prefix: [], item: "unknown" },
+      ]);
+
+      return intersect(parts.with(index, { ...part, array }));
+    }
+  }
+
+  return intersect([type, untypedArrayBounds(0, max)]);
+}
+
 function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
   const branches =
     !isString(context.wire) &&
@@ -1093,9 +1147,15 @@ function wireConstraints(base: TypeExpr, context: WireContext): TypeExpr {
     schema["items"] === undefined &&
     itemsKeyword(schema) === "items"
   ) {
+    const max =
+      context.wire === "json" && schema["unevaluatedItems"] === false
+        ? evaluatedItemLimit(graph, node)
+        : undefined;
+
     type = {
       kind: "checked",
       type,
+      ...(max !== undefined && { projection: projectItemLimit(type, max) }),
       constraint: {
         kind: "unevaluatedItems",
         schema: context.translate(

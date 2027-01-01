@@ -319,17 +319,36 @@ function guardExcludesIterables(object: ObjectExpr) {
   return guard !== null && guard !== "methods";
 }
 
-function objectAlternative(member: TypeExpr, lookup: Lookup) {
+function isArrayLimit(type: TypeExpr) {
+  if (isString(type) || type.kind !== "array" || type.itemsDeclared) {
+    return false;
+  }
+
+  return (
+    type.max !== undefined &&
+    type.min === 0 &&
+    !type.prefix.length &&
+    type.item === "unknown"
+  );
+}
+
+function objectAlternative(member: TypeExpr, array: TypeExpr, lookup: Lookup) {
   const arm = typeProjection(member);
   const type = !isString(arm) && arm.kind === "ref" ? lookup(arm.id) : arm;
 
-  const guarded =
-    type !== undefined &&
-    !isString(type) &&
-    type.kind === "object" &&
-    guardExcludesIterables(type);
+  if (type !== undefined && !isString(type) && type.kind === "object") {
+    if (guardExcludesIterables(type)) {
+      return member;
+    }
 
-  return guarded ? member : intersect([member, anyObject]);
+    // A tuple limit must exclude arrays carrying extra fields without
+    // requiring a string index on the original object interface.
+    if (type.index === undefined && isArrayLimit(array)) {
+      return intersect([member, arrayOrOther(array).object]);
+    }
+  }
+
+  return intersect([member, anyObject]);
 }
 
 type Constraints = Pick<
@@ -2442,6 +2461,7 @@ function sharedNonObjects(
   lookup: Lookup
 ): TypeExpr | undefined {
   const objects: TypeExpr[] = [];
+  const arrays: TypeExpr[] = [];
   let objectOnly = false;
 
   for (const member of intersectionMembers(members, lookup)) {
@@ -2455,12 +2475,21 @@ function sharedNonObjects(
       continue;
     }
 
+    // A sibling tuple bound applies to the whole choice. Keep it out
+    // of the test for object-only constraints within the alternatives.
+    const bounded =
+      !isString(part) && part.kind === "untyped" && isArrayLimit(part.array);
+
+    if (bounded) {
+      arrays.push(part.array);
+    }
+
     const choice =
       !isString(part) && (part.kind === "oneOf" || part.kind === "anyOf");
 
     const object = choice
       ? untypedObjectChoices(part, lookup)
-      : untypedObject(part);
+      : untypedObject(bounded ? { ...part, array: "unknown" } : part);
 
     if (object === undefined) {
       return undefined;
@@ -2482,7 +2511,7 @@ function sharedNonObjects(
         kind: "untyped",
         text: "string",
         number: "number",
-        array: "unknown",
+        array: intersect(arrays),
         object,
       };
 }
@@ -3936,7 +3965,11 @@ function expressionType(
       const object =
         expr.array === "unknown" || expr.object === "unknown"
           ? expr.object
-          : objectAlternative(expr.object, lookup);
+          : objectAlternative(
+              expr.object,
+              resolveReference(expr.array, lookup),
+              lookup
+            );
 
       return f.createUnionTypeNode(alternatives({ ...expr, object }).map(emit));
     }

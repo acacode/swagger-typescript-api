@@ -409,6 +409,10 @@ const schemaPositions = {
     ["allOf", "properties", "patternProperties"].includes(key)
   ),
   alternatives,
+  itemAnnotations: [
+    ...alternatives,
+    ...positions.schemas.filter(([key]) => key === "if"),
+  ],
   predicates: [
     ...alternatives,
     ...positions.schemas.filter(([key]) =>
@@ -511,7 +515,8 @@ export function* schemaLayers(
   const required = scope === "unconditional" && graph.dialect.jsonSchema2020;
 
   const conditions =
-    scope === "declarations" || scope === "predicates" || required
+    required ||
+    ["declarations", "predicates", "itemAnnotations"].includes(scope)
       ? new Map<string, boolean | null>()
       : null;
 
