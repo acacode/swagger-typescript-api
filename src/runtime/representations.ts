@@ -2528,12 +2528,23 @@ export type CheckedChoiceRequest<
     : Input[K];
 };
 
+type FractionalChild<S, Path> = Path extends [
+  infer Child,
+  infer Name extends string,
+]
+  ? FractionalFields<JsonField<JsonChild<JsonField<S>, Child>>, Name>
+  : never;
+
 type InferredJsonBody<Input, Submitted, Original, Mode> =
-  BaseMode<Mode> extends { nested: unknown }
-    ? unknown
-    : unknown extends Original
-      ? { body?: Submitted | FieldAt<Input, "body"> }
-      : unknown;
+  BaseMode<Mode> extends { integerChildren: infer Paths extends unknown[] }
+    ? [FractionalChild<Submitted, Paths[number]>] extends [never]
+      ? unknown
+      : { body: never }
+    : BaseMode<Mode> extends { nested: unknown }
+      ? unknown
+      : unknown extends Original
+        ? { body?: Submitted | FieldAt<Input, "body"> }
+        : unknown;
 
 /** @public */
 export type CheckedJsonRequest<

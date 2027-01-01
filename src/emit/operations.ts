@@ -2061,9 +2061,36 @@ function arrayRules(
   ]);
 }
 
+interface NestedJson {
+  type: string;
+  integerChildren: [string, string][];
+}
+
+function childIntegers(
+  expr: TypeExpr | undefined,
+  { inputType }: EmittedSchemas
+) {
+  const root = resolveReference(expr ?? "unknown", inputType);
+
+  if (!openRow(root)) {
+    return [];
+  }
+
+  return root.fields.flatMap(({ name, type }) => {
+    const child = resolveReference(type, inputType);
+
+    return openRow(child)
+      ? Array.from(
+          inputIntegers(child, inputType).names,
+          (field): [string, string] => [name, field]
+        )
+      : [];
+  });
+}
+
 function requestModes(
   closed: Map<string, ClosedBound>,
-  nested: string[],
+  nested: NestedJson[],
   dictionaries: Map<string, DictionaryRule>,
   integers: Map<string, InputIntegers>,
   ranged: boolean,
@@ -2088,11 +2115,12 @@ function requestModes(
 
   const modes = new Map<string, Mode>([...closed, ...dictionaries]);
 
-  for (const type of nested) {
+  for (const { type, integerChildren } of nested) {
     const dictionary = dictionaries.get(type);
 
     modes.set(type, {
       nested: closed.get(type) ?? "json",
+      ...(integerChildren.length && { integerChildren }),
       ...(dictionary === "dictionary" ? { dictionary: true } : dictionary),
     });
   }
@@ -2126,7 +2154,7 @@ function requestGuard(
   ranged: boolean,
   fields: FormArguments,
   closed: Map<string, ClosedBound>,
-  nested: string[],
+  nested: NestedJson[],
   checkPresence: boolean,
   dictionaries: Map<string, DictionaryRule>,
   integers: Map<string, InputIntegers>
@@ -2358,9 +2386,15 @@ export function compileOperation(
         compiler.client ? descriptor.body?.media : undefined
       );
 
-      const nested = choices.flatMap((choice) =>
-        schemas.nestedJson.has(choice) ? [choice.type] : []
-      );
+      const nested = choices
+        .filter((choice) => schemas.nestedJson.has(choice))
+        .map(({ type, schema }) => ({
+          type,
+          integerChildren:
+            !ranged && choices.length === 1 && schema
+              ? childIntegers(inputs.get(schema), schemas)
+              : [],
+        }));
 
       const checkPresence =
         nested.length > 0 ||
