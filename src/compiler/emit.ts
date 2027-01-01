@@ -1457,28 +1457,44 @@ function typedDictionary(
 }
 
 export function* inputProperties(expr: TypeExpr, lookup: Lookup) {
-  const project = (type: TypeExpr) =>
-    typeProjection(resolveReference(type, lookup));
+  function project(member: TypeExpr) {
+    const value = typeProjection(member);
 
-  for (const part of intersectionMembers([expr], lookup)) {
+    if (
+      isString(value) ||
+      !("members" in value) ||
+      value.kind === "intersection"
+    ) {
+      return value;
+    }
+
+    return {
+      ...value,
+      members: value.members.map((type) =>
+        typeProjection(resolveReference(type, lookup))
+      ),
+    };
+  }
+
+  const parts = intersectionMembers([expr], lookup).toArray();
+  const pattern = parts.length === 2 ? parts.find(closedPattern) : undefined;
+  const projected = pattern?.projection && patternFields(pattern);
+
+  for (const part of parts) {
     const parent = presenceObject(
       !isString(part) && part.kind === "untyped"
         ? resolveReference(part.object, lookup)
         : part
     );
 
+    const matching = parent?.additional === "never" ? projected : undefined;
+
     for (const { name, type } of parent?.fields ?? []) {
-      for (const member of intersectionMembers([type], lookup)) {
-        const value = typeProjection(member);
+      const constraint = type === "number" ? matching?.get(name) : undefined;
+      const terms = constraint === undefined ? [type] : [type, constraint];
 
-        const field =
-          !isString(value) &&
-          "members" in value &&
-          value.kind !== "intersection"
-            ? { ...value, members: value.members.map(project) }
-            : value;
-
-        yield { name, type: field };
+      for (const member of intersectionMembers(terms, lookup)) {
+        yield { name, type: project(member) };
       }
     }
   }
