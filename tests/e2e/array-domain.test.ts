@@ -83,8 +83,38 @@ const mixedChoice = { oneOf: [nonempty, { type: ["array", "object"] }] };
 const namedKeys = { propertyNames: { pattern: "^to" } };
 const noConstructor = { not: { required: ["constructor"] } };
 
+const optionalDictionary = {
+  anyOf: [{ additionalProperties: { type: "string" } }, { required: ["x"] }],
+};
+
 const lengths = {
   MixedChoice: mixedChoice,
+  AlternativeDictionary: {
+    oneOf: [nonempty, optionalDictionary],
+    required: ["constructor"],
+  },
+  SiblingDictionary: { oneOf: [nonempty, {}], ...optionalDictionary },
+  OnlyDictionary: {
+    oneOf: [nonempty, { anyOf: [array, typedRow] }],
+    required: ["constructor"],
+  },
+  MethodDictionary: {
+    oneOf: [nonempty, { required: ["constructor"] }],
+    properties: { x: integer },
+    additionalProperties: { type: "string" },
+  },
+  ArrayChoice: { oneOf: [nonempty, {}] },
+  ExclusiveDictionary: {
+    allOf: [
+      ref("ArrayChoice"),
+      { oneOf: [{ additionalProperties: integer }, {}] },
+    ],
+  },
+  MixedDictionary: {
+    oneOf: [nonempty, {}],
+    anyOf: [typedRow, { required: ["x"] }],
+    required: ["constructor"],
+  },
   BoundChoice: { oneOf: [array, { minItems: 1 }] },
   Limited: { ...ref("BoundChoice"), maxProperties: 1 },
   ConditionalKeys: {
@@ -462,6 +492,25 @@ describe("Exclusive array lengths", () => {
     }
   });
 
+  it("requires a dictionary only when every object alternative needs it", async () => {
+    const accepts = await validators("3.1.2", lengths);
+
+    for (const name of ["AlternativeDictionary", "SiblingDictionary"]) {
+      expect(accepts(name, { x: 1, constructor: 1 })).toBeTruthy();
+      expect(accepts(name, { constructor: 1 })).toBeFalsy();
+    }
+
+    expect(accepts("OnlyDictionary", { x: 1, constructor: 1 })).toBeFalsy();
+    expect(
+      accepts("ExclusiveDictionary", { x: 1, constructor: 1 })
+    ).toBeFalsy();
+    expect(accepts("ExclusiveDictionary", { x: 1, other: "ok" })).toBeTruthy();
+
+    for (const name of ["MethodDictionary", "MixedDictionary"]) {
+      expect(accepts(name, { constructor: "a", toString: 1 })).toBeFalsy();
+    }
+  });
+
   it("validates the original alternatives", async () => {
     const accepts = await validators("3.1.2", lengths);
     expect(accepts("OnlyEmpty", [])).toBeTruthy();
@@ -529,6 +578,19 @@ describe("Exclusive array lengths", () => {
         const name: api.Names = { /*TS2322*/constructor/*end*/: 1 };
         const /*TS2322*/parentName/*end*/: api.ParentNames = { constructor: 1 };
         const mixedKey: api.MixedChoice = { constructor: 1 };
+        const withX = { x: 1, constructor: 1 };
+        const nestedKeys: api.AlternativeDictionary = withX;
+        const nestedLiteral: api.AlternativeDictionary = { x: 1, constructor: 1 };
+        const siblingKeys: api.SiblingDictionary = withX;
+        const siblingLiteral: api.SiblingDictionary = { x: 1, constructor: 1 };
+        const /*TS2322*/nestedMissing/*end*/: api.AlternativeDictionary = { constructor: 1 };
+        const /*TS2322*/siblingMissing/*end*/: api.SiblingDictionary = { constructor: 1 };
+        const /*TS2322*/onlyDictionary/*end*/: api.OnlyDictionary = withX;
+        const dictionaryKeys: api.MethodDictionary = { constructor: "a", toString: "b" };
+        const /*TS2322*/wrongMethod/*end*/: api.MethodDictionary = { constructor: "a", toString: 1 };
+        const matchedOnce: api.ExclusiveDictionary = { x: 1, other: "ok" };
+        const matchedTwice: api.ExclusiveDictionary = { /*TS2322*/constructor/*end*/: 1, x: 1 };
+        const /*TS2322*/wrongChoice/*end*/: api.MixedDictionary = { constructor: "a", toString: 1 };
         const ordinary: api.ConditionalKeys = { other: 1 };
         const /*TS2322*/tooMany/*end*/: api.Limited = { constructor: 1, x: 1 };
         const /*TS2322*/requiredMethod/*end*/: api.RequiredMethod = { constructor: 1, toString: "ok" };
