@@ -156,7 +156,7 @@ export function untypedArrayBounds(min: number, max: number): TypeExpr {
       };
 }
 
-const tupleLimit = 128;
+export const tupleLimit = 128;
 
 export function arrayLengthChoices(
   starts: ReadonlySet<number>,

@@ -1,4 +1,4 @@
-import { schemaLayers } from "../dialects/positions.ts";
+import { arrayBounds, schemaLayers } from "../dialects/positions.ts";
 import { evaluateSchema, kindAnalysis } from "../dialects/predicate.ts";
 import type { Predicate } from "../dialects/predicate.ts";
 import { isNumber, isRecord, isString, strings } from "../input/values.ts";
@@ -8,13 +8,20 @@ import {
   closedObjectOverlap,
   conjuncts,
   hidden,
+  parameterObjects,
 } from "./composition.ts";
 import type { TranslationContext } from "./containers.ts";
 import { untypedNumber } from "./containers.ts";
 import { constraintTarget } from "./limits.ts";
 import { typeProductLimit } from "./type-products.ts";
 import type { Field, TypeExpr } from "./types.ts";
-import { literal, union } from "./types.ts";
+import {
+  arrayLengthChoices,
+  intersect,
+  literal,
+  tupleLimit,
+  union,
+} from "./types.ts";
 
 function assertionKey(
   graph: Graph,
@@ -124,12 +131,6 @@ function sharedAssertions(
 
 type Evaluate = (local: Predicate<Raw>) => boolean | null;
 
-type Failure = (
-  evaluate: Evaluate,
-  local: Predicate<Raw>,
-  branch: NodeRef
-) => TypeExpr | undefined;
-
 function objectDomain(fields: Field[]): TypeExpr {
   return { kind: "object", fields, conditionalNames: "dynamic" };
 }
@@ -204,28 +205,133 @@ function objectFailure(
     : { kind: "object", fields };
 }
 
-function arrayFailure(
-  evaluate: Evaluate,
-  local: Predicate<Raw>
-): TypeExpr | undefined {
-  const empty = evaluate((schema) => {
-    if (schema["enum"] !== undefined || schema["const"] !== undefined) {
+const emptyArray = (entry: JsonValue) => Array.isArray(entry) && !entry.length;
+
+function acceptsEmpty(schema: Raw, local: Predicate<Raw>) {
+  const { contains, minContains, type, const: value, enum: options } = schema;
+
+  if (contains !== undefined && minContains !== 0) {
+    return false;
+  }
+
+  if (value !== undefined && !emptyArray(value)) {
+    return false;
+  }
+
+  return (
+    (!Array.isArray(options) || options.some(emptyArray)) &&
+    local({ type: type ?? "array" })
+  );
+}
+
+function atLength(
+  local: Predicate<Raw>,
+  lower: number,
+  upper: number
+): Predicate<Raw> {
+  return (schema) => {
+    const { min, max } = arrayBounds(schema);
+
+    if (max < lower || min > upper) {
+      return false;
+    }
+
+    if (!lower) {
+      return acceptsEmpty(schema, local);
+    }
+
+    const { minItems, maxItems, items, ...rest } = schema;
+
+    if (min > lower || max < upper) {
       return null;
     }
 
-    const contains =
-      schema["contains"] !== undefined && schema["minContains"] !== 0;
+    if (
+      items !== undefined &&
+      items !== true &&
+      !(isRecord(items) && Object.keys(items).length === 0)
+    ) {
+      return null;
+    }
 
-    return (
-      !contains &&
-      (schema["minItems"] ?? 0) === 0 &&
-      local({ type: schema["type"] ?? "array" })
+    return local(rest);
+  };
+}
+
+function arrayPartitions(layers: { schema: Raw }[], branches: number) {
+  const starts = new Set([0, 1, Infinity]);
+
+  for (const { schema } of layers) {
+    const { min, max } = arrayBounds(schema);
+
+    if (min <= tupleLimit) {
+      starts.add(min);
+    }
+
+    if (max < tupleLimit) {
+      starts.add(max + 1);
+    }
+
+    if (starts.size * layers.length > typeProductLimit) {
+      return new Set([0, 1, Infinity]);
+    }
+  }
+
+  let width = 0;
+
+  for (const start of starts) {
+    if (start !== Infinity) {
+      width += start;
+    }
+  }
+
+  return width * branches > typeProductLimit
+    ? new Set([0, 1, Infinity])
+    : starts;
+}
+
+function arrayFailures(
+  possible: NodeRef[],
+  evaluate: ReturnType<typeof sharedAssertions>,
+  local: Predicate<Raw>,
+  layers: { schema: Raw }[]
+) {
+  const starts = arrayPartitions(layers, possible.length);
+  const points = [...starts].toSorted((a, b) => a - b);
+  const covered = new Map<number, Set<NodeRef>>();
+
+  for (const [i, lower] of points.entries()) {
+    const upper = points[i + 1];
+
+    if (upper === undefined) {
+      break;
+    }
+
+    const matches = evaluate(atLength(local, lower, upper - 1));
+    covered.set(
+      lower,
+      new Set(possible.filter((branch) => matches(branch) === true))
     );
-  });
+  }
 
-  return empty === true
-    ? { kind: "array", prefix: [], item: "unknown", min: 1 }
-    : undefined;
+  return (winner: NodeRef): TypeExpr | undefined => {
+    const choices = arrayLengthChoices(starts, (length) => {
+      const matches = covered.get(length);
+
+      return (
+        matches !== undefined && matches.size > Number(matches.has(winner))
+      );
+    });
+
+    if (!choices || choices.includes("unknown")) {
+      return undefined;
+    }
+
+    return intersect([
+      { kind: "array", item: "unknown", min: 0, prefix: [] },
+      union(choices),
+    ]);
+  };
 }
 
 function objectKeys(
@@ -297,6 +403,20 @@ function winnerDomains(
   });
 }
 
+function closedBranches(
+  { graph, rules, schema }: TranslationContext,
+  finite: boolean
+) {
+  const keys = parameterObjects(graph);
+
+  const restricted =
+    finite ||
+    rules?.keys?.restricted === true ||
+    schema["additionalProperties"] === false;
+
+  return (branch: NodeRef) => restricted || keys(branch) !== "open";
+}
+
 function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
   const { graph, rules } = context;
 
@@ -311,27 +431,45 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
     annotationKeys(graph, context.node)?.patterns.length === 0;
 
   const names = objectKeys(context, layers, finite);
+  const closedObject = closedBranches(context, finite);
   const evaluate = sharedAssertions(graph, branches, names === undefined);
 
-  const failures = new Map<string, Failure>([["array", arrayFailure]]);
+  function failure(
+    kind: string,
+    possible: NodeRef[],
+    local: Predicate<Raw>,
+    certain: number
+  ): ((branch: NodeRef) => TypeExpr | undefined) | undefined {
+    if (kind === "array" && possible.length) {
+      return arrayFailures(possible, evaluate, local, layers);
+    }
 
-  if (names) {
+    if (kind !== "object" || !names || possible.length !== (certain ? 1 : 2)) {
+      return undefined;
+    }
+
     // Only the winning branch and its siblings can evaluate a required key.
     const { oneOf, ...value } = context.schema;
     const common = { ...context.node, value };
 
-    failures.set("object", (test, local, branch) => {
+    return (branch: NodeRef): TypeExpr | undefined => {
+      const rival = possible.find((other) => other !== branch);
+
+      if (!rival) {
+        return undefined;
+      }
+
       const keys = finite ? annotationKeys(graph, [common, branch]) : null;
       const allowed = keys ? new Set(keys.possible) : undefined;
 
       return objectFailure(
         names,
-        test,
+        (test) => evaluate(test)(rival),
         local,
         (predicate) => evaluateSchema(graph, branch, predicate),
         allowed
       );
-    });
+    };
   }
 
   const kinds: [string, TypeExpr][] = [
@@ -363,7 +501,7 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
     }
 
     const possible = branches.filter((_, index) => results[index] === null);
-    const failure = failures.get(kind);
+    const restrict = failure(kind, possible, local, certain);
 
     for (const [index, domain] of domains.entries()) {
       const result = results[index];
@@ -373,16 +511,15 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
         continue;
       }
 
-      const others = possible.length - Number(result === null);
-
-      const rival =
-        others === 1 ? possible.find((branch) => branch !== winner) : undefined;
-
-      const guard =
-        rival && failure?.((test) => evaluate(test)(rival), local, winner);
-
+      const guard = restrict?.(winner);
       overlap ||= guard !== undefined;
-      domain.push(guard ?? type);
+
+      const fallback: TypeExpr =
+        kind === "object" && closedObject(winner)
+          ? { kind: "object", fields: [], guard: "open" }
+          : type;
+
+      domain.push(guard ?? fallback);
     }
   }
 

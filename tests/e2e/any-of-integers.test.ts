@@ -1775,7 +1775,7 @@ describe.each(fetchModes)("%s integer projections", (mode) => {
       const short: api.SaveInput["body"] = { typed: [1], split: [1], exclusive: [-1] };
       const /*TS2322*/wrong/*end*/: api.Row["typed"] = [1, 2];
       const /*TS2322*/mixed/*end*/: api.Row["split"] = [1, 2n];
-      const /*TS2322*/plain/*end*/: api.Row["exclusive"] = [1, 2];
+      const plain: api.Row["exclusive"] = [1, /*TS2322*/2/*end*/];
     `
     );
 

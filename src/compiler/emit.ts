@@ -4006,6 +4006,20 @@ function indexedPatternChoice(
   return indexed ? choice : undefined;
 }
 
+function ownObjectMethods(value: ts.TypeNode) {
+  const keys = f.createTypeOperatorNode(
+    ts.SyntaxKind.KeyOfKeyword,
+    f.createTypeReferenceNode("Object")
+  );
+
+  const methods = f.createTypeReferenceNode("Record", [keys, value]);
+
+  return f.createIntersectionTypeNode([
+    objectTypeNode([]),
+    f.createTypeReferenceNode("Partial", [methods]),
+  ]);
+}
+
 // A conditional union makes a fresh literal check Object's inherited
 // methods before the string index. Offer the own JSON values separately
 // so spreading the parent does not copy method signatures into its index.
@@ -4033,20 +4047,10 @@ function conditionalMethods(
     return [];
   }
 
-  const keys = f.createTypeOperatorNode(
-    ts.SyntaxKind.KeyOfKeyword,
-    f.createTypeReferenceNode("Object")
-  );
-
-  const methods = f.createTypeReferenceNode("Record", [keys, emit(additional)]);
-
   return [
     f.createUnionTypeNode([
       objectTypeNode([]),
-      f.createIntersectionTypeNode([
-        objectTypeNode([]),
-        f.createTypeReferenceNode("Partial", [methods]),
-      ]),
+      ownObjectMethods(emit(additional)),
     ]),
   ];
 }
@@ -5071,7 +5075,11 @@ function* objectType(
   if (expr.conditionalNames === "dynamic") {
     return f.createIntersectionTypeNode([
       objectTypeNode(fields),
-      f.createUnionTypeNode([objectTypeNode([]), emit(anyObject)]),
+      f.createUnionTypeNode([
+        objectTypeNode([]),
+        ...(expr.fields.length ? [] : [ownObjectMethods(emit("unknown"))]),
+        emit(anyObject),
+      ]),
     ]);
   }
 
