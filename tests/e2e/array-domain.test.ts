@@ -11,12 +11,54 @@ const numeric = { type: "array", items: integer };
 const array = { type: "array" };
 const nonempty = { ...array, minItems: 1 };
 
+const unrestricted = { ...array, items: {} };
+const nonemptyItems = { ...unrestricted, minItems: 1 };
+
 const mixed = {
   type: ["array", "object"],
   properties: { x: integer },
 };
 
 const closed = { ...mixed, required: ["x"], additionalProperties: false };
+
+const objectOrArray = {
+  anyOf: [{ ...unrestricted, nullable: true }, ref("Row")],
+};
+
+const open = { type: "object", additionalProperties: true };
+const openRow = { ...open, properties: { x: integer } };
+const typedRow = { ...openRow, additionalProperties: { type: "string" } };
+
+const legacyLengths = {
+  Nonempty: nonemptyItems,
+  OnlyEmpty: { oneOf: [unrestricted, nonemptyItems] },
+  Parent: { ...unrestricted, oneOf: [{}, { minItems: 1 }] },
+  ParentWithKeys: {
+    ...unrestricted,
+    oneOf: [{}, { minItems: 1, minProperties: 1 }],
+  },
+  Closed: { ...closed, type: "object" },
+  Mixed: { oneOf: [nonemptyItems, { anyOf: [unrestricted, ref("Closed")] }] },
+  Row: { type: "object", required: ["x"], properties: { x: integer } },
+  Repeated: { oneOf: [objectOrArray, objectOrArray] },
+  Any: { oneOf: [unrestricted, {}] },
+  Minimum: { oneOf: [unrestricted, { minItems: 1, minProperties: 1 }] },
+  Open: { oneOf: [nonemptyItems, { anyOf: [unrestricted, open] }] },
+  OpenRow: { oneOf: [nonemptyItems, { anyOf: [unrestricted, openRow] }] },
+  TypedRow: { oneOf: [unrestricted, { anyOf: [unrestricted, typedRow] }] },
+  Implicit: { oneOf: [{ minItems: 1 }, { required: ["x"] }] },
+  Extended: {
+    oneOf: [{ "x-nullable": true, allOf: [unrestricted] }, nonemptyItems],
+  },
+  Nullable: {
+    oneOf: [
+      { ...unrestricted, nullable: true },
+      { ...ref("Nonempty"), maxItems: 0 },
+      { type: "string" },
+    ],
+  },
+  NonNumeric: { oneOf: [unrestricted, { ...numeric, minItems: 1 }] },
+};
 
 const lengths = {
   OnlyEmpty: { oneOf: [array, nonempty] },
@@ -51,6 +93,76 @@ const lengths = {
 };
 
 describe("Exclusive array lengths", () => {
+  it.each([...fetchModes, "standalone"] as const)(
+    "excludes overlapping array lengths in OpenAPI 3.0 in %s",
+    async (mode) => {
+      const source = schemaDocument("3.0.4", legacyLengths);
+
+      const issues = await consumerDiagnostics(
+        await generateForMode(source, mode),
+        `
+        const empty: api.OnlyEmpty = [];
+        empty.push(/*TS2345*/1/*end*/);
+        const /*TS2322*/both/*end*/: api.OnlyEmpty = [1];
+        const parent: api.Parent = [];
+        parent.push(/*TS2345*/1/*end*/);
+        const /*TS2322*/common/*end*/: api.Parent = [1];
+        const /*TS2322*/withKeys/*end*/: api.ParentWithKeys = [1];
+        const mixed: api.Mixed[] = [[], { x: 1 }];
+        const overlap: api.Mixed = [/*TS2322*/1/*end*/];
+        const extra: api.Mixed = { x: 1, /*TS2353*/y/*end*/: 2 };
+        const repeated: api.Repeated = { x: 1, /*TS2353*/y/*end*/: 2 };
+        const open: api.Open = { x: 1, y: 2 };
+        const row: api.OpenRow = { constructor: 1 };
+        const typed: api.TypedRow = { extra: "text" };
+        const invalid: api.TypedRow = { /*TS2322*/constructor/*end*/: 1 };
+        const implicit: api.Implicit = { toString: 1 };
+        const other: api.Minimum & api.Any = { id: "x" };
+        const nullable: api.Nullable[] = [null, [], "text"];
+        const extended: api.Extended[] = [null, []];
+        const linked: api.Nullable = [/*TS2322*/1/*end*/];
+        const partial: api.NonNumeric = ["x"];
+        `
+      );
+
+      expect(issues).toStrictEqual([]);
+    }
+  );
+
+  it("counts the original OpenAPI 3.0 array matches", async () => {
+    const accepts = await validators("3.0.4", legacyLengths);
+
+    const names = [
+      "OnlyEmpty",
+      "Nullable",
+      "Parent",
+      "ParentWithKeys",
+      "Mixed",
+      "Extended",
+    ];
+
+    for (const name of names) {
+      expect(accepts(name, [])).toBeTruthy();
+      expect(accepts(name, [1])).toBeFalsy();
+    }
+
+    for (const name of ["Nullable", "Extended"]) {
+      expect(accepts(name, null)).toBeTruthy();
+    }
+
+    expect(accepts("NonNumeric", ["x"])).toBeTruthy();
+    expect(accepts("NonNumeric", [1])).toBeFalsy();
+  });
+
+  it("respects OpenAPI 3.0 object keys in mixed choices", async () => {
+    const accepts = await validators("3.0.4", legacyLengths);
+
+    expect(accepts("OpenRow", { constructor: 1 })).toBeTruthy();
+    expect(accepts("TypedRow", { extra: "text" })).toBeTruthy();
+    expect(accepts("TypedRow", { constructor: 1 })).toBeFalsy();
+    expect(accepts("Implicit", { toString: 1 })).toBeTruthy();
+  });
+
   it("keeps many disjoint tuple bounds within the projection budget", async () => {
     const sizes = Array.from({ length: 32 }, (_, i) => 64 + 2 * i);
 
