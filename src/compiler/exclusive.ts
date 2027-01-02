@@ -490,7 +490,9 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
     const { local } = analysis;
 
     const check =
-      kind === "object" && !names ? analysis.evaluate : evaluate(local);
+      !graph.dialect.jsonSchema2020 || (kind === "object" && !names)
+        ? analysis.evaluate
+        : evaluate(local);
 
     const results = branches.map(check);
     const certain = results.filter((value) => value === true).length;
@@ -542,5 +544,28 @@ export function exclusiveDomains(
     return branches.map(() => "never");
   }
 
-  return dialect.jsonSchema2020 ? overlapDomains(context, branches) : undefined;
+  if (!dialect.jsonSchema2020) {
+    const { graph, node, schema } = context;
+    const arrays = kindAnalysis(graph, "array");
+    const matches = branches.map(arrays.evaluate);
+
+    if (
+      arrays.local(schema) === false ||
+      !matches.includes(null) ||
+      matches.filter((value) => value !== false).length < 2
+    ) {
+      return undefined;
+    }
+
+    // Intersecting an open object with a broad domain can change the
+    // keys accepted by the original union.
+    if (
+      kindAnalysis(graph, "object").evaluate(node) === null &&
+      parameterObjects(graph)(node) === "open"
+    ) {
+      return undefined;
+    }
+  }
+
+  return overlapDomains(context, branches);
 }
