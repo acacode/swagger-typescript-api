@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as z from "zod/mini";
 
 import * as Sta from "../../src/index.ts";
@@ -79,8 +79,13 @@ const enumSource = doc({
 });
 
 describe("client validation", () => {
+  let createClient: CreateClient;
+
+  beforeEach(async () => {
+    createClient ??= await generate();
+  });
+
   it("checks the original digits of integer responses without an int64 schema", async () => {
-    const createClient = await generate();
     const fetch = vi.fn<typeof globalThis.fetch>();
     const client = createClient({ ...options, fetch });
 
@@ -106,7 +111,6 @@ describe("client validation", () => {
   });
 
   it("decodes the original JSON response without cloning it (#1827)", async () => {
-    const createClient = await generate();
     const data = [{ id: 1, name: "A" }];
     const response = Response.json(data);
     const clone = vi.spyOn(response, "clone");
@@ -147,7 +151,6 @@ describe("client validation", () => {
     },
     { path, body: { name: "A", secret: "s", friend: { name: "B" } } },
   ])("rejects %j before authorisation or fetch", async (input) => {
-    const createClient = await generate();
     const authorize = vi.fn<typeof options.authorize>(options.authorize);
 
     const fetch = vi
@@ -165,8 +168,6 @@ describe("client validation", () => {
   it.each([200, 404])(
     "keeps HTTP metadata for invalid JSON values on %i",
     async (status) => {
-      const createClient = await generate();
-
       const client = createClient({
         ...options,
         fetch: vi.fn<typeof globalThis.fetch>().mockResolvedValue(
@@ -191,7 +192,6 @@ describe("client validation", () => {
   );
 
   it("keeps extra properties and applies required fields by direction", async () => {
-    const createClient = await generate();
     const body = { name: "A", secret: "s", extra: true };
     const data = { id: 1, name: "A", extra: true };
 
@@ -207,7 +207,9 @@ describe("client validation", () => {
     const reply = await client.pets.updatePet({ path, body });
     expect(reply.body).toMatchObject({ kind: "decoded", data });
   });
+});
 
+describe("custom validation schemas", () => {
   it.each([undefined, true, false])(
     "rejects fields in the wrong direction with additionalProperties = %s",
     async (additionalProperties) => {
