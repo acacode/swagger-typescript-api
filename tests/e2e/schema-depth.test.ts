@@ -545,10 +545,13 @@ describe("schema depth", () => {
     };
 
     for (let i = 0; i < 600; i += 1) {
+      const value = { minItems: Math.floor(i / 5), maxItems: 124 + (i % 5) };
+
       schemas[`Row${i}`] = {
         type: "object",
         properties: {
-          value: { minItems: Math.floor(i / 5), maxItems: 124 + (i % 5) },
+          value,
+          batch: boundedArray(40)(value),
           ...(i > 0 && { prev: ref(`Row${i - 1}`) }),
         },
       };
@@ -559,6 +562,7 @@ describe("schema depth", () => {
       `
         const input: api.ChoiceInput = { row: { value: [${"0,".repeat(119)}] } };
         const output: api.Choice = { id: 1, row: input.row };
+        const batch: api.ChoiceInput = { row: { batch: [/*TS2322*/[]/*end*/] } };
         const short: api.ChoiceInput = { row: { prev: { /*TS2322*/value/*end*/: [] } } };
         const long: api.Choice["row"] = { /*TS2322*/value/*end*/: [${"0,".repeat(129)}] };
       `
