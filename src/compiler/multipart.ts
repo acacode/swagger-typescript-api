@@ -154,7 +154,6 @@ function legacyFileWire(graph: Graph, values: NodeRef[]) {
   if (root && binaryString(graph, root)) {
     const strings = root.filter(({ schema }) => schema["type"] === "string");
 
-    // A directly formatted string already projects to Blob.
     if (
       !strings.length ||
       strings.some(({ schema }) => !binaryFormat(schema["format"]))
@@ -190,14 +189,14 @@ export function childWire(
   const file = wire === "binary" || wire === "file" || mixedWire(wire);
 
   if (wire === "mixed") {
-    if (path === "/if" || path === "/not") {
-      return "predicate";
-    }
+    const predicate = ["/if", "/not"].includes(path);
 
-    if (/^\/(?:anyOf|oneOf|then|else)\b/u.test(path)) {
-      return graph.dialect.jsonSchema2020
-        ? binaryUpload(graph, child)
-        : legacyFileWire(graph, [child]);
+    if (predicate || /^\/(?:anyOf|oneOf|then|else)\b/u.test(path)) {
+      if (!graph.dialect.jsonSchema2020) {
+        return legacyFileWire(graph, [child]);
+      }
+
+      return predicate ? "predicate" : binaryUpload(graph, child);
     }
   }
 

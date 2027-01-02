@@ -6590,6 +6590,7 @@ describe("Fetch representation types", () => {
     const format = { format: "binary" };
     const binary = { ...text, ...format };
     const oneOf = [binary, text];
+
     const schema = requiredObject({
       value: { oneOf, not: { ...text, pattern: "^bad" } },
       direct: { oneOf, not: binary },
@@ -6622,10 +6623,17 @@ describe("Fetch representation types", () => {
     );
 
     expect(sent).toHaveLength(2);
-    const file = (await sent[0]?.formData())?.get("value");
+    const upload = await sent[0]?.formData();
+    const fields = await sent[1]?.formData();
+    const file = upload?.get("value");
     assert.instanceOf(file, Blob);
     await expect(file.text()).resolves.toBe("good");
-    expect((await sent[1]?.formData())?.get("value")).toBe("ok");
+    assert.isDefined(fields);
+    expect(Object.fromEntries(fields)).toStrictEqual({
+      value: "ok",
+      direct: "a",
+      split: "b",
+    });
   });
 
   it("applies string guards and byte limits to encoded alternatives", async () => {
