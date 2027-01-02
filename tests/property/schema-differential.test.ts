@@ -380,8 +380,10 @@ describe.each(schemaVersions)(
     it.runIf(useJsonSchemaRs)(
       "preserves successful annotations across inline, shared and repeated references",
       { timeout: 60_000 },
-      async () => {
+      async ({ signal }) => {
         await new Hegel(async (tc) => {
+          // If we throw, Hegel can replay this case during a later test.
+          tc.assume(!signal.aborted);
           const rule = tc.draw(annotations);
 
           const closure = {
@@ -404,6 +406,7 @@ describe.each(schemaVersions)(
             validateBatch({ base: version }, [value])
           ).resolves.toStrictEqual([true]);
 
+          tc.assume(!signal.aborted);
           const extra = tc.draw(values);
 
           const inputs: JsonValue[] = [
@@ -433,7 +436,19 @@ describe.each(schemaVersions)(
             inputs
           );
 
-          const accepts = await validators(openapi, schemas);
+          tc.assume(!signal.aborted);
+
+          let accepts;
+
+          try {
+            accepts = await validators(openapi, schemas, signal);
+          } catch (error) {
+            if (signal.aborted && error === signal.reason) {
+              tc.reject();
+            }
+
+            throw error;
+          }
 
           for (const name of ["Inline", "Sibling", "Repeated"]) {
             const actual = inputs.map((input) => accepts(name, input));

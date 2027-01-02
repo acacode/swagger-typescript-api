@@ -27,15 +27,25 @@ export async function importSchemas(directory: string) {
   );
 }
 
-export async function modelSchemas(openapi: string, schemas: Raw) {
+export async function modelSchemas(
+  openapi: string,
+  schemas: Raw,
+  signal?: AbortSignal
+) {
   const source = schemaDocument(openapi, schemas);
-  const directory = await writeClient(await pets({ source }));
+  const generated = await pets({ source });
+  signal?.throwIfAborted();
+  const directory = await writeClient(generated);
 
   return await importSchemas(directory);
 }
 
-export async function validators(openapi: string, schemas: Raw) {
-  const client = await modelSchemas(openapi, schemas);
+export async function validators(
+  openapi: string,
+  schemas: Raw,
+  signal?: AbortSignal
+) {
+  const client = await modelSchemas(openapi, schemas, signal);
 
   return (name: string, value: JsonValue) => {
     const schema = client[`${name}Schema`];
