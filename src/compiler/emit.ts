@@ -5433,7 +5433,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
   }
 
   function sameReferences(expr: TypeExpr) {
-    return references(expr, "types").every(
+    return references(expr, "binding").every(
       (id) => env.identifiers.input.get(id) === env.identifiers.output.get(id)
     );
   }

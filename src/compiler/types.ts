@@ -577,10 +577,12 @@ function checkedReferences(
   return "schema" in constraint ? [constraint.schema] : [];
 }
 
-function dependencies(
-  expr: Exclude<TypeExpr | Enumeration, string | { kind: "ref" | "mapped" }>,
-  traversal: Traversal
-): TypeExpr[] {
+type Traversable = Exclude<
+  TypeExpr | Enumeration,
+  string | { kind: "ref" | "mapped" }
+>;
+
+function dependencies(expr: Traversable, traversal: Traversal): TypeExpr[] {
   switch (expr.kind) {
     case "checked": {
       return traversal === "types"
@@ -856,9 +858,25 @@ export function nestedJsonFields(
   return { arrays, nested, required };
 }
 
+function bindingDependencies(expr: Traversable): TypeExpr[] {
+  const raw = dependencies(expr, "all");
+
+  if (expr.kind === "object") {
+    return [...raw, expr.index ?? "never", expr.projection ?? "never"];
+  }
+
+  if (expr.kind === "checked" && expr.projection !== undefined) {
+    return [...raw, expr.projection];
+  }
+
+  return expr.kind === "oneOf" && expr.domains
+    ? [...raw, ...expr.domains]
+    : raw;
+}
+
 export function references(
   expr: TypeExpr | Enumeration,
-  traversal: Traversal = "all"
+  traversal: Traversal | "binding" = "all"
 ): string[] {
   const pending = [expr];
   const seen = new Set<TypeExpr | Enumeration>();
@@ -882,7 +900,12 @@ export function references(
         ids.push(current.id);
       }
     } else {
-      for (const child of dependencies(current, traversal).toReversed()) {
+      const children =
+        traversal === "binding"
+          ? bindingDependencies(current)
+          : dependencies(current, traversal);
+
+      for (const child of children.toReversed()) {
         pending.push(child);
       }
     }
