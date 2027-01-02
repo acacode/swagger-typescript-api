@@ -468,6 +468,64 @@ describe("schema depth", () => {
     }
   );
 
+  it("keeps item bounds in a union of referenced tuples", async () => {
+    const rows = Object.fromEntries(
+      [125, 126, 127, 128].map((minItems) => [
+        `Row${minItems}`,
+        { type: "array", minItems: 128, items: { minItems } },
+      ])
+    );
+
+    const Tagged = { anyOf: Object.keys(rows).map(ref) };
+    const source = sourceOf({ ...rows, Tagged });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+        const item: api.Tagged[number] = [${"0,".repeat(125)}];
+        const /*TS2322*/short/*end*/: api.Tagged[number] = [${"0,".repeat(124)}];
+        const /*TS2322*/empty/*end*/: api.Tagged = [];
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps distinct array bounds across linked object alternatives", async () => {
+    const schemas: Raw = {
+      Choice: {
+        type: "object",
+        required: ["id", "row"],
+        properties: {
+          id: { type: "integer", readOnly: true },
+          row: { oneOf: [ref("Row599"), { type: "null" }] },
+        },
+      },
+    };
+
+    for (let i = 0; i < 600; i += 1) {
+      schemas[`Row${i}`] = {
+        type: "object",
+        properties: {
+          value: { minItems: Math.floor(i / 5), maxItems: 124 + (i % 5) },
+          ...(i > 0 && { prev: ref(`Row${i - 1}`) }),
+        },
+      };
+    }
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(sourceOf(schemas), "standalone"),
+      `
+        const input: api.ChoiceInput = { row: { value: [${"0,".repeat(119)}] } };
+        const output: api.Choice = { id: 1, row: input.row };
+        const short: api.ChoiceInput = { row: { prev: { /*TS2322*/value/*end*/: [] } } };
+        const long: api.Choice["row"] = { /*TS2322*/value/*end*/: [${"0,".repeat(129)}] };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("shares nested record types across bounded tuple positions", async () => {
     const Config = nested(3, { type: "string" }, (items) => ({
       type: "array",
