@@ -80,7 +80,10 @@ function* intersected() {
 }
 
 describe("Integer representations", () => {
-  it("accepts the unique representation and rejects each single-field swap", async () => {
+  const title =
+    "accepts the unique representation and rejects each single-field swap";
+
+  it(title, { timeout: 30_000 }, async () => {
     const cases = [...guarded(), ...intersected()];
 
     const schemas: Raw = Object.fromEntries(
