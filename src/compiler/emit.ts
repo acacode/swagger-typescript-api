@@ -55,7 +55,6 @@ import {
   objectProjection,
   patternBranches,
   projectedAlternatives,
-  references,
   tupleLength,
   typeKeys,
   typeParents,
@@ -5349,6 +5348,8 @@ interface SharedType {
   bind: (type: ts.TypeNode) => void;
 }
 
+type BindAlias = (target: TypeExpr, alias: SharedType) => void;
+
 function sharedTypes() {
   return new Map<TypeExpr | number, SharedType | undefined>();
 }
@@ -5419,12 +5420,6 @@ function projection(env: TypeEnvironment, direction: Direction) {
     guarded ??= boundContainers(env.types.values(), lookup);
 
     return guarded.has(expr);
-  }
-
-  function sameReferences(expr: TypeExpr) {
-    return references(expr, "types").every(
-      (id) => env.identifiers.input.get(id) === env.identifiers.output.get(id)
-    );
   }
 
   function sharedTarget(
@@ -5503,11 +5498,11 @@ function projection(env: TypeEnvironment, direction: Direction) {
     names,
     lookup,
     sharedTarget,
-    sameReferences,
     impossibleItem,
     acceptsMethod: methodMatcher(lookup),
     expanding: new Set<ArrayTypeExpr>(),
     referenceProducts: sharedTypes(),
+    owners: new Map<TypeExpr, BindAlias>(),
   };
 }
 
@@ -5697,11 +5692,10 @@ function typeEmitter(
   context: Projection,
   node: NodeRef,
   reserveType: (source: NodeRef) => SharedType,
-  bindAfterModels?: Set<() => void>
+  enqueue: BindAlias
 ) {
   let remaining = 65_536;
   const local = sharedTypes();
-  const pending = new Map<TypeExpr, SharedType>();
 
   function sharedAlias(
     target: TypeExpr,
@@ -5713,7 +5707,7 @@ function typeEmitter(
     if (!alias) {
       alias = reserveType(node);
       products.set(id, alias);
-      pending.set(target, alias);
+      enqueue(target, alias);
     }
 
     return alias.reference;
@@ -5762,11 +5756,7 @@ function typeEmitter(
     const target = context.sharedTarget(expr, composed, parent);
 
     if (target !== undefined) {
-      const products = context.sameReferences(target)
-        ? context.boundProducts
-        : context.referenceProducts;
-
-      return sharedAlias(target, products);
+      return sharedAlias(target, context.referenceProducts);
     }
 
     const bounds = composed ? checkedArrayBounds(expr) : standaloneBound(expr);
@@ -5848,26 +5838,12 @@ function typeEmitter(
     return item.reference;
   }
 
-  function bindAliases() {
-    for (const [target, alias] of pending) {
-      count();
-      alias.bind(typeNode(render(target, false, true)));
-    }
-
-    pending.clear();
+  function bind(target: TypeExpr, alias: SharedType) {
+    count();
+    alias.bind(typeNode(render(target, false, true)));
   }
 
-  return (member: TypeExpr) => {
-    const result = typeNode(render(member, false));
-
-    if (bindAfterModels && pending.size) {
-      bindAfterModels.add(bindAliases);
-    } else {
-      bindAliases();
-    }
-
-    return result;
-  };
+  return { emit: (member: TypeExpr) => typeNode(render(member, false)), bind };
 }
 
 const nativeEnum = (style: TypeBinding["enumStyle"]) =>
@@ -6160,7 +6136,28 @@ export function emitDeclarations(
     return { reference: f.createTypeReferenceNode(name), bind };
   }
 
-  const bindAfterModels = new Set<() => void>();
+  const pending: (() => void)[] = [];
+
+  function emitter(direction: Direction, node: NodeRef) {
+    const context = projections[direction];
+
+    const model = typeEmitter(context, node, reserveType, (target, alias) => {
+      pending.push(() => {
+        const owner = context.owners.get(target) ?? model.bind;
+        owner(target, alias);
+      });
+    });
+
+    return model;
+  }
+
+  function bindAliases() {
+    for (const bind of pending) {
+      bind();
+    }
+
+    pending.length = 0;
+  }
 
   const statements = env.models.flatMap<ts.Statement>((binding) => {
     const { identifier, declaration, direction, containers } = binding;
@@ -6173,19 +6170,28 @@ export function emitDeclarations(
       return nodes;
     }
 
-    const emit = typeEmitter(
-      projections[direction],
-      declaration.node,
-      reserveType,
-      bindAfterModels
-    );
+    const { emit, bind } = emitter(direction, declaration.node);
+
+    function modelType(name: string, type: TypeExpr) {
+      const target = env.types.get(name);
+
+      if (target !== undefined && isContainer(target)) {
+        for (const context of [input, output]) {
+          if (context.names.get(declaration.id) === identifier) {
+            context.owners.set(target, bind);
+          }
+        }
+      }
+
+      return emit(type);
+    }
 
     const aliases = containers.map(({ name, type }) =>
       f.createTypeAliasDeclaration(
         undefined,
         f.createIdentifier(name),
         undefined,
-        emit(type)
+        modelType(name, type)
       )
     );
 
@@ -6193,7 +6199,7 @@ export function emitDeclarations(
       [exported()],
       f.createIdentifier(identifier),
       undefined,
-      emit(env.types.get(identifier) ?? expr)
+      modelType(identifier, env.types.get(identifier) ?? expr)
     );
 
     const declarations = [
@@ -6208,14 +6214,11 @@ export function emitDeclarations(
     return declarations;
   });
 
-  for (const bind of bindAfterModels) {
-    bind();
-  }
-
-  bindAfterModels.clear();
+  bindAliases();
 
   function inline({ expr, direction, node }: TypeUse) {
-    const type = typeEmitter(projections[direction], node, reserveType)(expr);
+    const type = emitter(direction, node).emit(expr);
+    bindAliases();
     products.check(type, node);
 
     return type;
