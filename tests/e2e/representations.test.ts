@@ -4591,6 +4591,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
           Text: text,
           Data: { allOf: [format, ref("Text")] },
           Alias: ref("Data"),
+          Choices: { type: "array", items: choice },
           Form: ref("Upload"),
           Upload: requiredObject({
             file: { allOf: [text, format] },
@@ -4624,17 +4625,27 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
         "/encoded": send("encoded", {
           "multipart/form-data": {
             schema: requiredObject({
-              files: { type: "array", items: choice },
+              files: ref("Choices"),
+              attachments: ref("Choices"),
               raw: choice,
             }),
             encoding: {
               files: { contentType: plain },
+              attachments: {
+                contentType: "image/png, application/octet-stream",
+              },
               raw: { contentType: "application/octet-stream" },
             },
           },
         }),
         "/choose": send("choose", {
           "multipart/form-data": { schema: choices },
+        }),
+        "/encodedChoice": send("encodedChoice", {
+          "multipart/form-data": {
+            schema: choices,
+            encoding: { file: { contentType: "application/octet-stream" } },
+          },
         }),
         "/dictionary": send("dictionary", {
           "multipart/form-data": { schema: dictionaries },
@@ -4662,7 +4673,10 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       const file = new Blob([Uint8Array.of(255, 0)]);
       await items.upload({body:{file, files:[file, file], caption:"ok"}});
       await items.json({body:{file:"text", files:["text"], caption:"ok"}});
-      await items.encoded({body:{files:["plain",file], raw:file}});
+      const image = new Blob(["x"], {type:"image/png"});
+      const body: api.EncodedInput["body"] = {files:["plain",file], attachments:[image], raw:file};
+      await items.encoded({body});
+      await items.encodedChoice({body:{file}});
       await items.pick({body:{file}});
       await items.pick({body:{file:"plain"}});
       await items.wrapped({body:{file}});
@@ -4675,11 +4689,13 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
       await items.dictionary({body:{file:"plain"}});
       await items.required({body:{file}});
       await items.formats({body:{file}});
-      const image = new Blob(["x"], {type:"image/png"});
       for (const submit of [
         ...(${mode === "zod"} ? [() => items.wrapped({body:{file:"xyz"}})] : []),
-        () => items.encoded({body:{files:[file], raw:"plain"}}),
-        () => items.encoded({body:{files:[image], raw:file}}),
+        () => items.encoded({body:{...body, /*TS2322*/raw/*end*/:"plain"}}),
+        () => items.encoded({body:{...body, attachments:[/*TS2322*/"plain"/*end*/]}}),
+        () => items.encoded({body:{...body, attachments:[file]}}),
+        () => items.encoded({body:{...body, files:[image]}}),
+        () => items.encodedChoice({body:{/*TS2322*/file/*end*/:"plain"}}),
         () => items.required({body:{/*TS2322*/file/*end*/:"plain"}}),
         () => items.formats({body:{/*TS2322*/file/*end*/:"plain"}}),
       ]) {
@@ -4717,6 +4733,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     ).toStrictEqual([
       ["files", undefined, new TextEncoder().encode("plain")],
       ["files", plain, bytes],
+      ["attachments", "image/png", new TextEncoder().encode("x")],
       ["raw", "application/octet-stream", bytes],
     ]);
 
@@ -4733,6 +4750,7 @@ describe.each(fetchModes)("Request representations (%s)", (mode) => {
     );
 
     expect(values).toStrictEqual([
+      ["/encodedChoice", bytes],
       ["/pick", bytes],
       ["/pick", "plain"],
       ["/wrapped", bytes],
