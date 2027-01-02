@@ -5,7 +5,13 @@ import {
 } from "../dialects/positions.ts";
 import { evaluateSchema, kindAnalysis } from "../dialects/predicate.ts";
 import type { Predicate } from "../dialects/predicate.ts";
-import { isNumber, isRecord, isString, strings } from "../input/values.ts";
+import {
+  isNumber,
+  isRecord,
+  isString,
+  list,
+  strings,
+} from "../input/values.ts";
 import type { Graph, JsonValue, NodeRef, Raw } from "../ir.ts";
 import {
   annotationKeys,
@@ -17,6 +23,7 @@ import {
 import type { TranslationContext } from "./containers.ts";
 import { annotationValue, untypedNumber } from "./containers.ts";
 import { constraintTarget } from "./limits.ts";
+import { objectMethods } from "./property-choices.ts";
 import { binaryFormat } from "./scalars.ts";
 import { typeProductLimit } from "./type-products.ts";
 import type { Field, ObjectTypeExpr, TypeExpr } from "./types.ts";
@@ -428,38 +435,100 @@ function closedBranches(
 
 const prototypeKey = (name: string) => name in Object.prototype;
 
-// A fresh literal in the object guard checks inherited methods before
-// its string index. An own method key needs the winning dictionary's type.
-function objectFallback(
-  { graph, node, rules }: TranslationContext,
-  branches: NodeRef[]
-): ObjectTypeExpr | undefined {
-  const { evaluate, local } = kindAnalysis(graph, "object");
+// References and allOf apply to every matching object. A choice does too
+// when only one of its alternatives can match an object.
+function objectGuardLayers(
+  { graph, node: current, rules }: TranslationContext,
+  evaluate: Predicate<NodeRef>
+) {
+  const roots = [current, ...(rules?.roots ?? [])];
+  const ids = new Set<string>();
+  const pending = [...roots];
 
-  const [winner, rival] = branches.filter(
-    (branch) => evaluate(branch) !== false
-  );
+  for (const root of pending) {
+    const layers = schemaLayers(
+      graph,
+      root,
+      "allOf",
+      constraintTarget,
+      (layer) => !ids.has(layer.id)
+    );
 
-  if (!winner || evaluate(node) === false) {
-    return objectDomain([]);
+    for (const { node, schema } of layers) {
+      ids.add(node.id);
+
+      for (const key of ["oneOf", "anyOf"]) {
+        const [first, second] = list(schema[key])
+          .map((_, index) => graph.child(node, key, index))
+          .filter((branch) => evaluate(branch) !== false);
+
+        // A shared fallback cannot express which competing object must fail.
+        if (key === "oneOf" && second) {
+          return null;
+        }
+
+        if (first && !second) {
+          pending.push(first);
+        }
+      }
+    }
   }
 
-  if (rival) {
-    return undefined;
-  }
-
-  const layers = schemaLayers(
+  return schemaLayers(
     graph,
-    [node, ...(rules?.roots ?? [])],
+    roots,
     "alternatives",
     constraintTarget,
     evaluate
-  );
+  ).map(({ node: layer, schema }) => ({ schema, shared: ids.has(layer.id) }));
+}
+
+function constrainedMethods(
+  { properties, minProperties, additionalProperties }: Raw,
+  shared: boolean
+) {
+  // An own method supplies one property. More can depend on other keys.
+  if (isNumber(minProperties) && minProperties > 1) {
+    return true;
+  }
+
+  const names = isRecord(properties) ? Object.keys(properties) : [];
+
+  // A dictionary with declared fields has a wider index signature.
+  // Only its own alternative can say which keys use the fallback.
+  if (
+    !shared &&
+    names.length &&
+    isRecord(additionalProperties) &&
+    Object.keys(additionalProperties).length
+  ) {
+    return true;
+  }
+
+  return names.some(prototypeKey);
+}
+
+// A fresh literal in the object guard checks inherited methods before
+// its string index. An own method key needs the winning dictionary's type.
+function objectFallback(
+  context: TranslationContext
+): ObjectTypeExpr | undefined {
+  const { evaluate, local } = kindAnalysis(context.graph, "object");
+
+  if (evaluate(context.node) === false) {
+    return objectDomain([]);
+  }
+
+  const layers = objectGuardLayers(context, evaluate);
+
+  if (!layers) {
+    return undefined;
+  }
 
   const methods = new Set<string>();
   let additional: TypeExpr = "unknown";
 
-  for (const { schema } of layers) {
+  for (const { schema, shared } of layers) {
     const {
       properties,
       required,
@@ -468,24 +537,16 @@ function objectFallback(
       ...rest
     } = schema;
 
-    if (schema[fallbackKeyword(schema)] === false) {
+    if (shared && schema[fallbackKeyword(schema)] === false) {
       return objectDomain([]);
     }
 
-    // An own method supplies one property. Other object constraints
-    // can depend on which keys occur together.
-    const moreRequired = isNumber(minProperties) && minProperties > 1;
-
     if (
       local(rest) !== true ||
-      moreRequired ||
+      constrainedMethods(schema, shared) ||
       rest["not"] !== undefined ||
       rest["if"] !== undefined
     ) {
-      return undefined;
-    }
-
-    if (isRecord(properties) && Object.keys(properties).some(prototypeKey)) {
       return undefined;
     }
 
@@ -493,7 +554,7 @@ function objectFallback(
       methods.add(name);
     }
 
-    if (isRecord(extra) && Object.keys(extra).length) {
+    if (shared && isRecord(extra) && Object.keys(extra).length) {
       const value = annotationValue(extra);
 
       if (value === undefined || additional !== "unknown") {
@@ -504,9 +565,14 @@ function objectFallback(
     }
   }
 
-  // A sibling can require a method without declaring its type. Preserve
-  // the dictionary value here and leave presence to that sibling.
-  const fields = [...methods].map((name) => ({
+  // Once a sibling requires one method, the widened index can admit
+  // unrelated values for the others. Leave presence to that sibling.
+  const names =
+    methods.size && additional !== "unknown"
+      ? methods.union(objectMethods)
+      : methods;
+
+  const fields = [...names].map((name) => ({
     name,
     type: additional,
     required: false,
@@ -535,7 +601,7 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
     context.schema["unevaluatedProperties"] === false &&
     annotationKeys(graph, context.node)?.patterns.length === 0;
 
-  const object = objectFallback(context, branches);
+  const object = objectFallback(context);
   const names = objectKeys(context, layers, finite);
   const closedObject = closedBranches(context, finite);
   const evaluate = sharedAssertions(graph, branches, names === undefined);

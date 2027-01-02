@@ -1763,7 +1763,11 @@ function branchContext(graph: Graph, layers: Layer[]) {
       object.local(schema) === null
   );
 
-  return constrained && mixedArrayChoice(graph, roots)
+  const competing = choices.filter(({ schema }) =>
+    Array.isArray(schema["oneOf"])
+  );
+
+  return (competing.length > 1 || constrained) && mixedArrayChoice(graph, roots)
     ? "objectGuard"
     : "local";
 }
