@@ -5411,6 +5411,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
 type Projection = ReturnType<typeof projection> & {
   enums: Map<string, PatternEnum>;
   closedObject: () => ts.TypeNode;
+  nonEmptyArray: (item: ts.TypeNode) => ts.TypeNode;
   patternBranches: () => ReturnType<typeof patternBranches>;
   patternValue: typeof requiredPatternValue;
   budgets: ReturnType<typeof typeProducts>["budgets"];
@@ -5420,7 +5421,7 @@ type Projection = ReturnType<typeof projection> & {
 
 function* arrayTypeNode(
   expr: ArrayTypeExpr,
-  impossibleItem: Projection["impossibleItem"],
+  { impossibleItem, nonEmptyArray }: Projection,
   emit: Emit,
   repeated: Emit
 ): Emission {
@@ -5453,6 +5454,17 @@ function* arrayTypeNode(
   }
 
   if (rest) {
+    const first =
+      items.length === 1 && !expr.prefix.length ? items[0] : undefined;
+
+    if (
+      first &&
+      ts.isTypeLiteralNode(first) &&
+      !compilerApi.walk(first).some(ts.isTypeReferenceNode)
+    ) {
+      return nonEmptyArray(first);
+    }
+
     items.push(
       f.createRestTypeNode(f.createArrayTypeNode(yield item(expr.item)))
     );
@@ -5477,7 +5489,7 @@ function* expressionType(
   emit: Emit,
   repeated: Emit
 ): Emission {
-  const { names, lookup, impossibleItem } = context;
+  const { names, lookup } = context;
   const expr = literalPropertyChoice(source);
 
   if (isString(expr)) {
@@ -5549,7 +5561,7 @@ function* expressionType(
     }
 
     case "array": {
-      return yield* arrayTypeNode(expr, impossibleItem, emit, repeated);
+      return yield* arrayTypeNode(expr, context, emit, repeated);
     }
 
     case "object": {
@@ -5796,6 +5808,33 @@ export function emitDeclarations(
   const products = typeProducts(unique);
   const helpers: ts.Statement[] = [];
   let closedName: string | undefined;
+  let nonEmptyName: string | undefined;
+
+  function nonEmptyArray(item: ts.TypeNode) {
+    if (nonEmptyName === undefined) {
+      nonEmptyName = unique("NonEmptyArray");
+      const element = f.createTypeReferenceNode("T");
+
+      helpers.push(
+        f.createTypeAliasDeclaration(
+          undefined,
+          f.createIdentifier(nonEmptyName),
+          [
+            f.createTypeParameterDeclaration(
+              undefined,
+              f.createIdentifier("T")
+            ),
+          ],
+          f.createTupleTypeNode([
+            element,
+            f.createRestTypeNode(f.createArrayTypeNode(element)),
+          ])
+        )
+      );
+    }
+
+    return f.createTypeReferenceNode(nonEmptyName, [item]);
+  }
 
   // Intersecting with object directly disables TypeScript's weak type check.
   // A non-generic interface keeps it while excluding primitives and iterables.
@@ -5900,6 +5939,7 @@ export function emitDeclarations(
   const shared = {
     enums,
     closedObject,
+    nonEmptyArray,
     declaredKeys,
     patternValue,
     budgets: products.budgets,
