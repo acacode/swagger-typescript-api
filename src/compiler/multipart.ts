@@ -1234,6 +1234,25 @@ function compileNamedForm(
     return result;
   }
 
+  // An array schema may also serve a text field. Scope its file projection
+  // to the named property and leave catch-all declarations alone.
+  function encodedFileWire(wire: FormWire, name: string) {
+    const files = formWire(wire.projected);
+    files.kind = "part";
+
+    for (const { node } of declarations) {
+      const property = graph.child(node, "properties", name);
+
+      if (property.value !== undefined) {
+        wire.children.set(property.id, files);
+      }
+    }
+
+    wire.inherited.push(JSON.stringify([name, "binary"]));
+
+    return files;
+  }
+
   function legacyFilePart(
     wire: FormWire,
     roots: NodeRef[],
@@ -1253,27 +1272,34 @@ function compileNamedForm(
     }
 
     const targets = multiple ? [root] : roots;
+    const mixed = request && !requiresBinary(graph, targets, steps);
 
     const textEncoding =
-      request &&
+      mixed &&
       (!part.contentTypes ||
         multipartContentKind(part.contentTypes) === "string");
+
+    const files =
+      mixed && !textEncoding && name !== undefined
+        ? encodedFileWire(wire, name)
+        : undefined;
 
     let text = false;
 
     for (const values of legacyValues(graph, targets, steps)) {
       const mode = legacyFileWire(graph, values);
 
-      if (mode !== "json") {
+      if (files) {
+        const required = mode === "json" ? "file" : "legacyFile";
+        projectFiles(files, values, layers, required);
+      } else if (mode !== "json") {
         projectFiles(wire, values, layers, mode);
       }
 
       text ||= textEncoding && allowsLegacyText(graph, values);
     }
 
-    return text && !requiresBinary(graph, targets, steps)
-      ? { ...part, kind: "binaryOrText" }
-      : part;
+    return text ? { ...part, kind: "binaryOrText" } : part;
   }
 
   function checkBinaryField(
