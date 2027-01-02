@@ -108,12 +108,25 @@ describe.each(fetchModes)("Finite property annotations (%s)", (mode) => {
       components: { schemas: { Group: group } },
     });
 
+    const groups = sets.map((active) =>
+      Object.fromEntries(
+        [...active].flatMap((name) => [
+          [`on${name}`, "on"],
+          [name, "ok"],
+        ])
+      )
+    );
+
     const issues = await consumerDiagnostics(
       await generateForMode(spec, mode),
       `
-        const empty: api.Group = {};
+        const combinations: api.Group[] = ${JSON.stringify(groups)};
         const valid: api.Group = { ona: "on", a: "ok", ab: "both" };
-        const /*TS2322*/missing/*end*/: api.Group = { ona: "on" };
+        const shared: api.Group = { onb: "on", ond: "on", b: "ok", d: "ok", bd: "both" };
+        const /*TS2322*/missingA/*end*/: api.Group = { ona: "on" };
+        const /*TS2322*/missingB/*end*/: api.Group = { onb: "on", ond: "on", d: "ok", bd: "both" };
+        const /*TS2322*/missingC/*end*/: api.Group = { onc: "on", bc: "both" };
+        const /*TS2322*/missingD/*end*/: api.Group = { ond: "on" };
       `
     );
 

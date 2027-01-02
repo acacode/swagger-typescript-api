@@ -775,6 +775,9 @@ describe.each(fetchModes)("Open object alternatives (%s)", (mode) => {
       items.counts({ body: { total: 1.234e21, estimate: branded } });
       items.counts({ /*TS2322*/body/*end*/: { total: Amount.Half } });
       items.single({ body: { name: "x", count: Amount.Half } });
+      items.tagged({ body: { label: "one", name: "x", count: "extra" } });
+      items.tagged({ /*TS2322*/body/*end*/: { label: "one", name: "x", count: 1 } });
+      items.tagged({ body: { /*TS2322*/label/*end*/: "other", name: "x" } });
       items.extra({ body: { extra, count: 1 } });
       items.extra({ body: { extra: undefined, count: 1 } });
       items.extra({ /*TS2322*/body/*end*/: { extra: null, count: 1 } });

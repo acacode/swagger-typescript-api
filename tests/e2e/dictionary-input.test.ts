@@ -625,7 +625,8 @@ describe.each(fetchModes)("JSON dictionary inputs (%s)", (mode) => {
       const model: api.NumericInput["body"] = labels;
       const /*TS2322*/invalidModel/*end*/: api.NumericInput["body"] = broad;
       const invalidKey: api.NumericInput["body"] = {/*TS2322*/"1"/*end*/:1};
-      declare const indices: Record<number,string|number>;
+      const indices: Record<2, number> = {2:2};
+      const wrongIndex: Record<1, number> = {1:1};
       declare const union: {1:string} | {1:string,2:string};
       declare const uncertain: Record<string,unknown>;
       items.numeric({/*TS2322*/body/*end*/:broad});
@@ -636,6 +637,7 @@ describe.each(fetchModes)("JSON dictionary inputs (%s)", (mode) => {
       items.numeric({/*TS2322*/body/*end*/:{...model,1:1}});
       items.numeric({/*TS2322*/body/*end*/:{...model,2:"bad"}});
       items.numeric({body:indices});
+      items.numeric({/*TS2322*/body/*end*/:wrongIndex});
       items.numeric({/*TS2322*/body/*end*/:union});
       function submit(body: typeof labels) { return items.numeric({body}); }
       function relay<T extends api.NumericInput>(input:T) { return items.numeric(input); }

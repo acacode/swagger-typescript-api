@@ -45,6 +45,7 @@ describe.each([...fetchModes, "standalone"] as const)(
         await generateForMode(source, mode),
         `
       declare const row: api.Row;
+      type Nullable = Assert<Equal<Extract<api.Row, null>, null>>;
       if (row !== null) {
         row.at(0) satisfies number | undefined;
         row.push(/*TS2345*/false/*end*/);
