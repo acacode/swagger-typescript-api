@@ -1146,7 +1146,9 @@ function projectRemaining(
     : type;
 }
 
-function annotationValue(raw: JsonValue | undefined): TypeExpr | undefined {
+export function annotationValue(
+  raw: JsonValue | undefined
+): TypeExpr | undefined {
   if (!isRecord(raw) || Object.keys(raw).length !== 1) {
     return undefined;
   }

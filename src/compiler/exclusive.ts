@@ -11,10 +11,10 @@ import {
   parameterObjects,
 } from "./composition.ts";
 import type { TranslationContext } from "./containers.ts";
-import { untypedNumber } from "./containers.ts";
+import { annotationValue, untypedNumber } from "./containers.ts";
 import { constraintTarget } from "./limits.ts";
 import { typeProductLimit } from "./type-products.ts";
-import type { Field, TypeExpr } from "./types.ts";
+import type { Field, ObjectTypeExpr, TypeExpr } from "./types.ts";
 import {
   arrayLengthChoices,
   intersect,
@@ -131,7 +131,7 @@ function sharedAssertions(
 
 type Evaluate = (local: Predicate<Raw>) => boolean | null;
 
-function objectDomain(fields: Field[]): TypeExpr {
+function objectDomain(fields: Field[]): ObjectTypeExpr {
   return { kind: "object", fields, conditionalNames: "dynamic" };
 }
 
@@ -294,7 +294,8 @@ function arrayFailures(
   possible: NodeRef[],
   evaluate: ReturnType<typeof sharedAssertions>,
   local: Predicate<Raw>,
-  layers: { schema: Raw }[]
+  layers: { schema: Raw }[],
+  preserveObjectUnion: boolean
 ) {
   const starts = arrayPartitions(layers, possible.length);
   const points = [...starts].toSorted((a, b) => a - b);
@@ -303,7 +304,10 @@ function arrayFailures(
   for (const [i, lower] of points.entries()) {
     const upper = points[i + 1];
 
-    if (upper === undefined) {
+    if (
+      upper === undefined ||
+      (lower && preserveObjectUnion && covered.get(0)?.size === 0)
+    ) {
       break;
     }
 
@@ -417,6 +421,64 @@ function closedBranches(
   return (branch: NodeRef) => restricted || keys(branch) !== "open";
 }
 
+// A fresh literal in the object guard checks inherited methods before
+// its string index. An own method key needs the winning dictionary's type.
+function objectFallback(
+  { graph, node }: TranslationContext,
+  branches: NodeRef[]
+): ObjectTypeExpr | undefined {
+  const { evaluate } = kindAnalysis(graph, "object");
+
+  const [winner, rival] = branches.filter(
+    (branch) => evaluate(branch) !== false
+  );
+
+  if (!winner || evaluate(node) === false) {
+    return objectDomain([]);
+  }
+
+  if (rival) {
+    return undefined;
+  }
+
+  const layers = schemaLayers(
+    graph,
+    winner,
+    "alternatives",
+    constraintTarget,
+    evaluate
+  );
+
+  let additional: TypeExpr = "unknown";
+
+  for (const { schema } of layers) {
+    const { properties, additionalProperties: extra } = schema;
+
+    if (extra === false) {
+      return objectDomain([]);
+    }
+
+    if (
+      isRecord(properties) &&
+      Object.keys(properties).some((name) => name in Object.prototype)
+    ) {
+      return undefined;
+    }
+
+    if (isRecord(extra) && Object.keys(extra).length) {
+      const value = annotationValue(extra);
+
+      if (value === undefined || additional !== "unknown") {
+        return undefined;
+      }
+
+      additional = value;
+    }
+  }
+
+  return { ...objectDomain([]), additional };
+}
+
 function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
   const { graph, rules } = context;
 
@@ -430,9 +492,20 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
     context.schema["unevaluatedProperties"] === false &&
     annotationKeys(graph, context.node)?.patterns.length === 0;
 
+  const object = objectFallback(context, branches);
   const names = objectKeys(context, layers, finite);
   const closedObject = closedBranches(context, finite);
   const evaluate = sharedAssertions(graph, branches, names === undefined);
+
+  function assertionsFor(kind: string) {
+    const analysis = kindAnalysis(graph, kind);
+
+    if (!graph.dialect.jsonSchema2020 || (kind === "object" && !names)) {
+      return analysis;
+    }
+
+    return { local: analysis.local, evaluate: evaluate(analysis.local) };
+  }
 
   function failure(
     kind: string,
@@ -441,7 +514,13 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
     certain: number
   ): ((branch: NodeRef) => TypeExpr | undefined) | undefined {
     if (kind === "array" && possible.length) {
-      return arrayFailures(possible, evaluate, local, layers);
+      return arrayFailures(
+        possible,
+        evaluate,
+        local,
+        layers,
+        object === undefined && !overlap
+      );
     }
 
     if (kind !== "object" || !names || possible.length !== (certain ? 1 : 2)) {
@@ -478,22 +557,14 @@ function overlapDomains(context: TranslationContext, branches: NodeRef[]) {
     ["string", "string"],
     ["number", wide ? union(["number", "int64"]) : untypedNumber(rules)],
     ["array", { kind: "array", prefix: [], item: "unknown", min: 0 }],
-    ["object", objectDomain([])],
+    ["object", object ?? objectDomain([])],
   ];
 
   let overlap = false;
   const domains = branches.map(() => Array.of<TypeExpr>());
 
   for (const [kind, type] of kinds) {
-    const analysis = kindAnalysis(graph, kind);
-
-    const { local } = analysis;
-
-    const check =
-      !graph.dialect.jsonSchema2020 || (kind === "object" && !names)
-        ? analysis.evaluate
-        : evaluate(local);
-
+    const { local, evaluate: check } = assertionsFor(kind);
     const results = branches.map(check);
     const certain = results.filter((value) => value === true).length;
 

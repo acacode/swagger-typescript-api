@@ -5077,7 +5077,9 @@ function* objectType(
       objectTypeNode(fields),
       f.createUnionTypeNode([
         objectTypeNode([]),
-        ...(expr.fields.length ? [] : [ownObjectMethods(emit("unknown"))]),
+        ...(expr.additional === undefined
+          ? []
+          : [ownObjectMethods(emit(expr.additional))]),
         emit(anyObject),
       ]),
     ]);
