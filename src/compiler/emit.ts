@@ -5433,8 +5433,9 @@ function projection(env: TypeEnvironment, direction: Direction) {
       isContainer(parent) &&
       hasBound(parent)
     ) {
-      // A child with its own bound needs a different object arm in a composition.
-      return composed || !hasBound(expr) ? expr : undefined;
+      const needsStandaloneBound = !composed && hasBound(expr);
+
+      return needsStandaloneBound ? undefined : expr;
     }
 
     if (!composed || isString(expr) || expr.kind !== "ref") {
