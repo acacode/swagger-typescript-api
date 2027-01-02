@@ -34,6 +34,12 @@ function nested(depth: number, leaf: Raw, wrap: (value: Raw) => Raw) {
   return current;
 }
 
+const boundedArray = (maxItems: number) => (items: Raw) => ({
+  type: "array",
+  maxItems,
+  items,
+});
+
 const dictionary = (additionalProperties: Raw) => ({
   type: "object",
   additionalProperties,
@@ -485,6 +491,41 @@ describe("schema depth", () => {
         const item: api.Tagged[number] = [${"0,".repeat(125)}];
         const /*TS2322*/short/*end*/: api.Tagged[number] = [${"0,".repeat(124)}];
         const /*TS2322*/empty/*end*/: api.Tagged = [];
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
+  it("keeps sibling tables and nested item bounds in referenced rows", async () => {
+    const schemas: Raw = {};
+
+    for (const [i, type] of ["number", "string", "boolean"].entries()) {
+      schemas[`Row${i}`] = {
+        type: "object",
+        properties: {
+          table: nested(3, { type }, boundedArray(32)),
+          values: nested(2, { minItems: i + 1 }, boundedArray(90)),
+        },
+      };
+    }
+
+    schemas["Tagged"] = {
+      type: "object",
+      required: ["id", "row"],
+      properties: {
+        id: { type: "integer", readOnly: true },
+        row: { anyOf: Object.keys(schemas).map(ref) },
+      },
+    };
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(sourceOf(schemas), "standalone"),
+      `
+        const row: api.Tagged["row"] = { table: [[[1]]], values: [[[1]]] };
+        const own: api.Row0 = { values: [[{ constructor: 1 }]] };
+        const cell: api.TaggedInput["row"] = { table: [[[/*TS2322*/{}/*end*/]]] };
+        const short: api.Tagged["row"] = { values: [[/*TS2322*/[]/*end*/]] };
       `
     );
 

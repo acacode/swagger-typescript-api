@@ -6586,6 +6586,48 @@ describe("Fetch representation types", () => {
     ]);
   });
 
+  it("distinguishes text and file exclusions in OpenAPI 3.0 multipart choices", async () => {
+    const format = { format: "binary" };
+    const binary = { ...text, ...format };
+    const oneOf = [binary, text];
+    const schema = requiredObject({
+      value: { oneOf, not: { ...text, pattern: "^bad" } },
+      direct: { oneOf, not: binary },
+      split: { oneOf, not: { allOf: [text, format] } },
+    });
+
+    const source = doc({
+      openapi: "3.0.4",
+      paths: {
+        "/upload": send("upload", { "multipart/form-data": { schema } }),
+      },
+    });
+
+    const sent = await exercise(
+      source,
+      `
+      const file = new Blob(["good"]);
+      const body = {value:"ok", direct:"a", split:"b"};
+      await items.upload({body:{...body, value:file}});
+      await items.upload({body});
+      for (const change of [{value:"bad"}, {direct:file}, {split:file}]) {
+        try {
+          await items.upload({body:{...body, ...change}});
+          throw new Error("Excluded value reached Fetch");
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+        }
+      }
+    `
+    );
+
+    expect(sent).toHaveLength(2);
+    const file = (await sent[0]?.formData())?.get("value");
+    assert.instanceOf(file, Blob);
+    await expect(file.text()).resolves.toBe("good");
+    expect((await sent[1]?.formData())?.get("value")).toBe("ok");
+  });
+
   it("applies string guards and byte limits to encoded alternatives", async () => {
     const bytes = { contentEncoding: "binary", maxLength: 1 };
     const binary = { ...text, ...bytes };

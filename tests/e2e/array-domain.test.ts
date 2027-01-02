@@ -87,6 +87,14 @@ const optionalDictionary = {
   anyOf: [{ additionalProperties: { type: "string" } }, { required: ["x"] }],
 };
 
+const closedOrRequired = {
+  anyOf: [
+    { ...unrestricted, maxItems: 0 },
+    { ...openRow, additionalProperties: false },
+    { type: "object", properties: { x: integer }, required: ["x"] },
+  ],
+};
+
 const lengths = {
   MixedChoice: mixedChoice,
   AlternativeDictionary: {
@@ -94,6 +102,8 @@ const lengths = {
     required: ["constructor"],
   },
   SiblingDictionary: { oneOf: [nonempty, {}], ...optionalDictionary },
+  ClosedAlternative: { oneOf: [unrestricted, closedOrRequired] },
+  ClosedSibling: { allOf: [ref("ArrayChoice"), closedOrRequired] },
   OnlyDictionary: {
     oneOf: [nonempty, { anyOf: [array, typedRow] }],
     required: ["constructor"],
@@ -495,7 +505,12 @@ describe("Exclusive array lengths", () => {
   it("requires a dictionary only when every object alternative needs it", async () => {
     const accepts = await validators("3.1.2", lengths);
 
-    for (const name of ["AlternativeDictionary", "SiblingDictionary"]) {
+    for (const name of [
+      "AlternativeDictionary",
+      "SiblingDictionary",
+      "ClosedAlternative",
+      "ClosedSibling",
+    ]) {
       expect(accepts(name, { x: 1, constructor: 1 })).toBeTruthy();
       expect(accepts(name, { constructor: 1 })).toBeFalsy();
     }
@@ -583,6 +598,10 @@ describe("Exclusive array lengths", () => {
         const nestedLiteral: api.AlternativeDictionary = { x: 1, constructor: 1 };
         const siblingKeys: api.SiblingDictionary = withX;
         const siblingLiteral: api.SiblingDictionary = { x: 1, constructor: 1 };
+        const closedKey: api.ClosedAlternative = withX;
+        const closedSibling: api.ClosedSibling = withX;
+        const closedMissing: api.ClosedAlternative = { /*TS2322*/constructor/*end*/: 1 };
+        const siblingExtra: api.ClosedSibling = { /*TS2322*/constructor/*end*/: 1 };
         const /*TS2322*/nestedMissing/*end*/: api.AlternativeDictionary = { constructor: 1 };
         const /*TS2322*/siblingMissing/*end*/: api.SiblingDictionary = { constructor: 1 };
         const /*TS2322*/onlyDictionary/*end*/: api.OnlyDictionary = withX;
