@@ -2841,9 +2841,11 @@ function objectConstraint(
   properties: Raw
 ): TypeExpr | undefined {
   const { graph, rules, schema } = context;
+  const { keys, projectKeys } = rules ?? {};
 
   const constrained =
-    rules?.keys !== undefined ||
+    keys !== undefined ||
+    projectKeys === true ||
     Object.keys(properties).length > 0 ||
     schema["unevaluatedProperties"] === false;
 
@@ -2867,7 +2869,7 @@ function objectConstraint(
   }
 
   // A sibling can declare all the fields and still accept non-objects.
-  if ((rules?.keys?.directional?.parent?.declared.size ?? 0) > 0) {
+  if ((keys?.directional?.parent?.declared.size ?? 0) > 0) {
     return sharedObject;
   }
 
