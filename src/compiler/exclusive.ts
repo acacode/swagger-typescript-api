@@ -462,8 +462,9 @@ function objectGuardLayers(
           .map((_, index) => graph.child(node, key, index))
           .filter((branch) => evaluate(branch) !== false);
 
-        // A shared fallback cannot express which competing object must fail.
-        if (key === "oneOf" && second) {
+        const competingObjects = key === "oneOf" && second !== undefined;
+
+        if (competingObjects) {
           return null;
         }
 
@@ -494,14 +495,14 @@ function constrainedMethods(
 
   const names = isRecord(properties) ? Object.keys(properties) : [];
 
-  // A dictionary with declared fields has a wider index signature.
-  // Only its own alternative can say which keys use the fallback.
-  if (
-    !shared &&
-    names.length &&
-    isRecord(additionalProperties) &&
-    Object.keys(additionalProperties).length
-  ) {
+  // Only the matching alternative can say whether an undeclared key
+  // is allowed and which value type applies to it.
+  const restricted =
+    additionalProperties === false ||
+    (isRecord(additionalProperties) &&
+      Object.keys(additionalProperties).length > 0);
+
+  if (!shared && names.length && restricted) {
     return true;
   }
 

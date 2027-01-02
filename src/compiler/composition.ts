@@ -1763,9 +1763,19 @@ function branchContext(graph: Graph, layers: Layer[]) {
       object.local(schema) === null
   );
 
-  const competing = choices.filter(({ schema }) =>
-    Array.isArray(schema["oneOf"])
-  );
+  const competing = choices.filter(({ node, schema }) => {
+    if (Array.isArray(schema["oneOf"])) {
+      return true;
+    }
+
+    if (choices.length < 2 || !Array.isArray(schema["anyOf"])) {
+      return false;
+    }
+
+    return schemaLayers(graph, node, "alternatives", constraintTarget).some(
+      ({ schema: branch }) => (closedKeys(branch)?.length ?? 0) > 0
+    );
+  });
 
   return (competing.length > 1 || constrained) && mixedArrayChoice(graph, roots)
     ? "objectGuard"
