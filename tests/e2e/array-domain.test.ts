@@ -51,6 +51,10 @@ const legacyLengths = {
     oneOf: [unrestricted, nonemptyItems, { type: "string" }, ref("Upload")],
   },
   OnlyEmpty: { oneOf: [unrestricted, nonemptyItems] },
+  MaxOnly: { oneOf: [{ ...unrestricted, maxItems: 2 }, { maxProperties: 1 }] },
+  EmptyOnly: {
+    oneOf: [{ maxProperties: 1 }, { ...unrestricted, maxItems: 0 }],
+  },
   Parent: { ...unrestricted, oneOf: [{}, { minItems: 1 }] },
   ParentWithKeys: {
     ...unrestricted,
@@ -212,6 +216,12 @@ const lengths = {
   BoundedChoice: {
     oneOf: [{ ...nonempty, maxItems: 2 }, { maxProperties: 1 }],
   },
+  PairRange: { ...nonempty, maxItems: 2 },
+  RangeAlias: ref("PairRange"),
+  OneKey: { maxProperties: 1 },
+  LinkedRange: { oneOf: [ref("OneKey"), ref("RangeAlias")] },
+  UniquePair: { ...nonempty, maxItems: 2, uniqueItems: true },
+  CheckedRange: { oneOf: [ref("UniquePair"), { maxProperties: 1 }] },
   ItemLimit: { oneOf: [{ maxProperties: 1 }, { ...array, minItems: 2 }] },
   TypedLimit: { oneOf: [{ maxProperties: 1 }, { ...numeric, minItems: 1 }] },
   WithExtras: {
@@ -305,6 +315,11 @@ describe("Exclusive array lengths", () => {
         const empty: api.OnlyEmpty = [];
         empty.push(/*TS2345*/1/*end*/);
         const /*TS2322*/both/*end*/: api.OnlyEmpty = [1];
+        const aboveMax: api.MaxOnly[] = [[1, 2, 3], { constructor: 1 }, null];
+        const /*TS2322*/atZero/*end*/: api.MaxOnly = [];
+        const /*TS2322*/atMax/*end*/: api.MaxOnly = [1, 2];
+        const beyondEmpty: api.EmptyOnly = [1];
+        const /*TS2322*/onlyEmpty/*end*/: api.EmptyOnly = [];
         const parent: api.Parent = [];
         parent.push(/*TS2345*/1/*end*/);
         const /*TS2322*/common/*end*/: api.Parent = [1];
@@ -588,6 +603,9 @@ describe("Exclusive array lengths", () => {
         const outside: api.BoundedChoice[] = [[], [1, 2, 3], { constructor: 1 }];
         const /*TS2322*/lower/*end*/: api.BoundedChoice = [1];
         const /*TS2322*/upper/*end*/: api.BoundedChoice = [1, 2];
+        const linkedRange: api.LinkedRange[] = [[], [1, 2, 3], { constructor: 1 }];
+        const /*TS2322*/linkedOverlap/*end*/: api.LinkedRange = [1, 2];
+        const duplicates: api.CheckedRange = [1, 1];
         const itemLimit: api.ItemLimit[] = [[], [1], { constructor: 1 }];
         const /*TS2322*/overlapItemLimit/*end*/: api.ItemLimit = [1, 2];
         const typedLimit: api.TypedLimit = ["x"];
