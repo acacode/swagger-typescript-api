@@ -532,6 +532,47 @@ describe("schema depth", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  it("shares a nullable table while keeping directional intersections separate", async () => {
+    const value = { minItems: 1, maxItems: 2 };
+    const table = nested(3, { type: "number" }, boundedArray(32));
+
+    const source = sourceOf({
+      Shared: {
+        type: "object",
+        properties: { value, table: { anyOf: [table, { type: "null" }] } },
+      },
+      Person: {
+        type: "object",
+        required: ["id", "secret"],
+        properties: {
+          id: { type: "integer", readOnly: true },
+          secret: { type: "string", writeOnly: true },
+        },
+      },
+      Label: { type: "object", required: ["name"] },
+      Choice: {
+        type: "object",
+        properties: {
+          value,
+          view: { anyOf: [ref("Shared"), { type: "null" }] },
+          owner: { allOf: [ref("Person"), ref("Label")] },
+        },
+      },
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+        const input: api.ChoiceInput = { owner: { secret: "s", name: "A" }, view: { table: null } };
+        const output: api.Choice = { owner: { id: 1, name: "A" }, view: { table: [[[1]]], value: [1] } };
+        const cell: api.ChoiceInput = { view: { table: [[[/*TS2322*/"bad"/*end*/]]] } };
+        const wrong: api.Choice = { /*TS2322*/owner/*end*/: input.owner! };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("keeps distinct array bounds across linked object alternatives", async () => {
     const schemas: Raw = {
       Choice: {
