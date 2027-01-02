@@ -13,6 +13,7 @@ const nonempty = { ...array, minItems: 1 };
 
 const unrestricted = { ...array, items: {} };
 const nonemptyItems = { ...unrestricted, minItems: 1 };
+const binary = { type: "string", format: "binary" };
 
 const mixed = {
   type: ["array", "object"],
@@ -31,6 +32,24 @@ const typedRow = { ...openRow, additionalProperties: { type: "string" } };
 
 const legacyLengths = {
   Nonempty: nonemptyItems,
+  Upload: binary,
+  BinaryChoice: { oneOf: [unrestricted, nonemptyItems, binary] },
+  NamedUpload: {
+    oneOf: [unrestricted, nonemptyItems, { ...binary, enum: ["hello"] }],
+  },
+  ComposedUpload: {
+    oneOf: [
+      unrestricted,
+      nonemptyItems,
+      { enum: ["hello"], allOf: [ref("Upload")] },
+    ],
+  },
+  NestedUpload: {
+    oneOf: [nonemptyItems, { anyOf: [unrestricted, ref("Upload")] }],
+  },
+  TextOrUpload: {
+    oneOf: [unrestricted, nonemptyItems, { type: "string" }, ref("Upload")],
+  },
   OnlyEmpty: { oneOf: [unrestricted, nonemptyItems] },
   Parent: { ...unrestricted, oneOf: [{}, { minItems: 1 }] },
   ParentWithKeys: {
@@ -62,6 +81,7 @@ const legacyLengths = {
 
 const lengths = {
   OnlyEmpty: { oneOf: [array, nonempty] },
+  BinaryChoice: legacyLengths.BinaryChoice,
   Nonempty: { ...array, allOf: [true, { minItems: 1 }] },
   Nullable: { oneOf: [ref("Nonempty"), array, { type: "null" }] },
   Inverted: { oneOf: [array, { ...array, not: { maxItems: 0 } }] },
@@ -168,6 +188,13 @@ describe("Exclusive array lengths", () => {
         const implicit: api.Implicit = { toString: 1 };
         const other: api.Minimum & api.Any = { id: "x" };
         const nullable: api.Nullable[] = [null, [], "text"];
+        const upload: api.BinaryChoice & api.NestedUpload = new Blob(["x"]);
+        type Binary = Assert<Equal<api.BinaryChoice, [] | Blob>>;
+        type Nested = Assert<Equal<api.NestedUpload, [] | Blob>>;
+        type Text = Assert<Equal<api.Nullable, [] | string | null>>;
+        const either: api.TextOrUpload[] = [[], "text", new Blob()];
+        type Named = Assert<Equal<api.NamedUpload, [] | "hello">>;
+        type Composed = Assert<Equal<api.ComposedUpload, [] | "hello">>;
         const extended: api.Extended[] = [null, []];
         const linked: api.Nullable = [/*TS2322*/1/*end*/];
         const partial: api.NonNumeric = ["x"];
@@ -293,6 +320,7 @@ describe("Exclusive array lengths", () => {
         empty.push(/*TS2345*/1/*end*/);
         const /*TS2322*/both/*end*/: api.OnlyEmpty = [1];
         const nullable: api.Nullable[] = [null, []];
+        type Text = Assert<Equal<api.BinaryChoice, [] | string>>;
         const named: api.Nullable = [/*TS2322*/1/*end*/];
         const /*TS2322*/inverted/*end*/: api.Inverted = [1];
         const positive: api.Positive = [1];
