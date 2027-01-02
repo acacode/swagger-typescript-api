@@ -55,6 +55,7 @@ import {
   objectProjection,
   patternBranches,
   projectedAlternatives,
+  references,
   tupleLength,
   typeKeys,
   typeParents,
@@ -5404,6 +5405,15 @@ function boundContainers(roots: Iterable<TypeExpr>, lookup: Lookup) {
   return guarded;
 }
 
+function reusableChild(expr: TypeExpr) {
+  const type = typeProjection(expr);
+
+  return (
+    !isString(type) &&
+    (isContainer(type) || "members" in type || type.kind === "untyped")
+  );
+}
+
 function projection(env: TypeEnvironment, direction: Direction) {
   const names = env.identifiers[direction];
 
@@ -5422,6 +5432,12 @@ function projection(env: TypeEnvironment, direction: Direction) {
     return guarded.has(expr);
   }
 
+  function sameReferences(expr: TypeExpr) {
+    return references(expr, "types").every(
+      (id) => env.identifiers.input.get(id) === env.identifiers.output.get(id)
+    );
+  }
+
   function sharedTarget(
     expr: TypeExpr,
     composed: boolean,
@@ -5429,7 +5445,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
   ): TypeExpr | undefined {
     if (
       parent !== undefined &&
-      isContainer(expr) &&
+      reusableChild(expr) &&
       isContainer(parent) &&
       hasBound(parent)
     ) {
@@ -5499,10 +5515,12 @@ function projection(env: TypeEnvironment, direction: Direction) {
     names,
     lookup,
     sharedTarget,
+    sameReferences,
     impossibleItem,
     acceptsMethod: methodMatcher(lookup),
     expanding: new Set<ArrayTypeExpr>(),
     referenceProducts: sharedTypes(),
+    directionalAliases: sharedTypes(),
     owners: new Map<TypeExpr, BindAlias>(),
   };
 }
@@ -5510,7 +5528,7 @@ function projection(env: TypeEnvironment, direction: Direction) {
 type Projection = ReturnType<typeof projection> & {
   enums: Map<string, PatternEnum>;
   binding: ReturnType<typeof typeKeys>;
-  boundProducts: ReturnType<typeof sharedTypes>;
+  sharedAliases: ReturnType<typeof sharedTypes>;
   closedObject: () => ts.TypeNode;
   nonEmptyArray: (item: ts.TypeNode) => ts.TypeNode;
   patternBranches: () => ReturnType<typeof patternBranches>;
@@ -5731,8 +5749,8 @@ function typeEmitter(
     const other = arrayOrOther("never", composed ? undefined : "unknown");
 
     const parts = [
-      sharedAlias(other, context.boundProducts),
-      sharedAlias(arrayLimit(min, max), context.boundProducts),
+      sharedAlias(other, context.sharedAliases),
+      sharedAlias(arrayLimit(min, max), context.sharedAliases),
     ];
 
     count(parts.length);
@@ -5757,7 +5775,11 @@ function typeEmitter(
     const target = context.sharedTarget(expr, composed, parent);
 
     if (target !== undefined) {
-      return sharedAlias(target, context.referenceProducts);
+      const products = context.sameReferences(target)
+        ? context.sharedAliases
+        : context.directionalAliases;
+
+      return sharedAlias(target, products);
     }
 
     const bounds = composed ? checkedArrayBounds(expr) : standaloneBound(expr);
@@ -6096,7 +6118,7 @@ export function emitDeclarations(
 
   const shared = {
     binding: typeKeys("binding"),
-    boundProducts: sharedTypes(),
+    sharedAliases: sharedTypes(),
     enums,
     closedObject,
     nonEmptyArray,
