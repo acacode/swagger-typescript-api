@@ -573,6 +573,43 @@ describe("schema depth", () => {
     expect(diagnostics).toStrictEqual([]);
   });
 
+  it("keeps input and output requirements for pattern keys beside an array bound", async () => {
+    const users = { type: "object", patternProperties: { "^x": ref("User") } };
+
+    const source = sourceOf({
+      User: {
+        required: ["id", "secret"],
+        properties: {
+          id: { type: "integer", readOnly: true },
+          secret: { type: "string", writeOnly: true },
+        },
+      },
+      Choice: {
+        type: "object",
+        properties: {
+          value: { minItems: 1, maxItems: 2 },
+          id: { type: "integer", readOnly: true },
+          users,
+          optional: { anyOf: [users, { type: "null" }] },
+        },
+      },
+    });
+
+    const diagnostics = await consumerDiagnostics(
+      await generateForMode(source, "standalone"),
+      `
+        const writer = { x: { secret: "s" } };
+        const reader = { x: { id: 1 } };
+        const input: api.ChoiceInput = { users: writer, optional: writer };
+        const output: api.Choice = { users: reader, optional: reader };
+        const wrongInput: api.ChoiceInput = { /*TS2322*/users/*end*/: reader };
+        const wrongOutput: api.Choice = { /*TS2322*/optional/*end*/: writer };
+      `
+    );
+
+    expect(diagnostics).toStrictEqual([]);
+  });
+
   it("keeps distinct array bounds across linked object alternatives", async () => {
     const schemas: Raw = {
       Choice: {
