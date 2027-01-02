@@ -5356,7 +5356,10 @@ function sharedTypes() {
   return new Map<TypeExpr | number, SharedType | undefined>();
 }
 
-function standaloneBounds(type: TypeExpr): ArrayBounds[] | undefined {
+function standaloneBounds(
+  type: TypeExpr,
+  lookup: Lookup
+): ArrayBounds[] | undefined {
   if (isString(type)) {
     return undefined;
   }
@@ -5371,13 +5374,16 @@ function standaloneBounds(type: TypeExpr): ArrayBounds[] | undefined {
 
   // An object-only check accepts every array. Only lengths outside the
   // other branch's range survive when it accepts every item.
-  const array = type.members.find(isContainer);
+  const members = type.members.map((part) =>
+    resolveReference(part, (id) => lookup(id, "constraints"))
+  );
+
+  const array = members.find(isContainer);
 
   if (
     array?.kind !== "array" ||
-    !array.min ||
     array.prefix.length ||
-    array.item !== "unknown"
+    (array.max !== 0 && array.item !== "unknown")
   ) {
     return undefined;
   }
@@ -5386,7 +5392,7 @@ function standaloneBounds(type: TypeExpr): ArrayBounds[] | undefined {
     return undefined;
   }
 
-  const objectCheck = type.members.some(
+  const objectCheck = members.some(
     (part) => checksObjectsOnly(part) && typeProjection(part) === "unknown"
   );
 
@@ -5394,18 +5400,24 @@ function standaloneBounds(type: TypeExpr): ArrayBounds[] | undefined {
     return undefined;
   }
 
-  const shorter: ArrayBounds = { kind: "array", min: 0, max: array.min - 1 };
+  const ranges: ArrayBounds[] = [];
 
-  return array.max === undefined
-    ? [shorter]
-    : [shorter, { kind: "array", min: array.max + 1 }];
+  if (array.min > 0) {
+    ranges.push({ kind: "array", min: 0, max: array.min - 1 });
+  }
+
+  if (array.max !== undefined) {
+    ranges.push({ kind: "array", min: array.max + 1 });
+  }
+
+  return ranges.length ? ranges : undefined;
 }
 
 function boundContainers(roots: Iterable<TypeExpr>, lookup: Lookup) {
   const guarded = new Set<TypeExpr>();
 
   const parents = typeParents(roots, lookup, (type) => {
-    if (standaloneBounds(type)) {
+    if (standaloneBounds(type, lookup)) {
       guarded.add(type);
     }
 
@@ -5799,7 +5811,9 @@ function typeEmitter(
       return sharedAlias(target, products);
     }
 
-    const bounds = composed ? checkedArrayBounds(expr) : standaloneBounds(expr);
+    const bounds = composed
+      ? checkedArrayBounds(expr)
+      : standaloneBounds(expr, context.lookup);
 
     if (bounds) {
       return boundType(bounds, composed);
