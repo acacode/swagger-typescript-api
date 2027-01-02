@@ -5374,16 +5374,25 @@ function standaloneBounds(
 
   // An object-only check accepts every array. Only lengths outside the
   // other branch's range survive when it accepts every item.
-  const members = type.members.map((part) =>
-    resolveReference(part, (id) => lookup(id, "constraints"))
-  );
+  const constraints = (id: string) => lookup(id, "constraints");
 
-  const array = members.find(isContainer);
+  const arms = type.members
+    .map((part) => resolveReference(part, constraints))
+    .filter(
+      (part) => !checksObjectsOnly(part) || typeProjection(part) !== "unknown"
+    );
+
+  if (arms.length !== 1) {
+    return undefined;
+  }
+
+  const parts = intersectionMembers(arms, constraints).toArray();
+  const array = parts.find(isContainer);
 
   if (
     array?.kind !== "array" ||
     array.prefix.length ||
-    (array.max !== 0 && array.item !== "unknown")
+    (array.max !== 0 && resolveReference(array.item, constraints) !== "unknown")
   ) {
     return undefined;
   }
@@ -5392,11 +5401,19 @@ function standaloneBounds(
     return undefined;
   }
 
-  const objectCheck = members.some(
-    (part) => checksObjectsOnly(part) && typeProjection(part) === "unknown"
-  );
+  const lengthOnly = parts.every((part) => {
+    if (isString(part) || part.kind !== "checked") {
+      return part === array;
+    }
 
-  if (!objectCheck) {
+    return (
+      part.type === "unknown" &&
+      part.constraint.kind === "uniqueItems" &&
+      (array.max ?? Infinity) <= 1
+    );
+  });
+
+  if (!lengthOnly) {
     return undefined;
   }
 
