@@ -5480,13 +5480,14 @@ function projection(env: TypeEnvironment, direction: Direction) {
     impossibleItem,
     acceptsMethod: methodMatcher(lookup),
     expanding: new Set<ArrayTypeExpr>(),
-    binding: typeKeys("binding"),
     referenceProducts: sharedTypes(),
   };
 }
 
 type Projection = ReturnType<typeof projection> & {
   enums: Map<string, PatternEnum>;
+  binding: ReturnType<typeof typeKeys>;
+  boundProducts: ReturnType<typeof sharedTypes>;
   closedObject: () => ts.TypeNode;
   nonEmptyArray: (item: ts.TypeNode) => ts.TypeNode;
   patternBranches: () => ReturnType<typeof patternBranches>;
@@ -5595,13 +5596,7 @@ function* expressionType(
     }
 
     case "checked": {
-      const bounds = checkedArrayBounds(expr);
-
-      return yield emit(
-        bounds === undefined
-          ? (expr.projection ?? expr.type)
-          : arrayOrOther(arrayLimit(bounds.min, bounds.max))
-      );
+      return yield emit(expr.projection ?? expr.type);
     }
 
     case "untyped": {
@@ -5674,19 +5669,23 @@ function repeatedMember(expr: TypeExpr) {
 function typeEmitter(
   context: Projection,
   node: NodeRef,
-  reserveType: (source: NodeRef) => SharedType
+  reserveType: (source: NodeRef) => SharedType,
+  deferred?: Set<() => void>
 ) {
   let remaining = 65_536;
   const local = sharedTypes();
   const pending = new Map<TypeExpr, SharedType>();
 
-  function guardedAlias(target: TypeExpr) {
+  function sharedAlias(
+    target: TypeExpr,
+    products: ReturnType<typeof sharedTypes>
+  ) {
     const id = context.binding(target);
-    let alias = context.referenceProducts.get(id);
+    let alias = products.get(id);
 
     if (!alias) {
       alias = reserveType(node);
-      context.referenceProducts.set(id, alias);
+      products.set(id, alias);
       pending.set(target, alias);
     }
 
@@ -5705,25 +5704,46 @@ function typeEmitter(
     }
   }
 
+  function boundType({ min, max }: ArrayBounds, composed: boolean) {
+    // A sibling can constrain a key such as constructor on a non-array.
+    // The tuple itself is identical in both projections.
+    const other = arrayOrOther("never", composed ? undefined : "unknown");
+
+    const parts = [
+      sharedAlias(other, context.boundProducts),
+      sharedAlias(arrayLimit(min, max), context.boundProducts),
+    ];
+
+    count(parts.length);
+
+    const type = f.createUnionTypeNode(parts);
+
+    if (composed) {
+      context.origins.set(type, "checked");
+    }
+
+    return type;
+  }
+
   function* render(
-    source: TypeExpr,
+    expr: TypeExpr,
     repeat: boolean,
     composed = false
   ): Emission {
     count();
 
     // Siblings can constrain objects inside a referenced field or array item.
-    const guarded = composed ? context.guardedReference(source) : undefined;
+    const guarded = composed ? context.guardedReference(expr) : undefined;
 
     if (guarded !== undefined) {
-      return guardedAlias(guarded);
+      return sharedAlias(guarded, context.referenceProducts);
     }
 
-    const bounds = composed ? undefined : standaloneBound(source);
+    const bounds = composed ? checkedArrayBounds(expr) : standaloneBound(expr);
 
-    const expr = bounds
-      ? arrayOrOther(arrayLimit(bounds.min, bounds.max), "unknown")
-      : source;
+    if (bounds) {
+      return boundType(bounds, composed);
+    }
 
     const shared = repeat ? repeatedMember(expr) : undefined;
     const member = shared ?? expr;
@@ -5798,15 +5818,23 @@ function typeEmitter(
     return item.reference;
   }
 
-  return (member: TypeExpr) => {
-    const result = typeNode(render(member, false));
-
+  function bindAliases() {
     for (const [target, alias] of pending) {
       count();
       alias.bind(typeNode(render(target, false, true)));
     }
 
     pending.clear();
+  }
+
+  return (member: TypeExpr) => {
+    const result = typeNode(render(member, false));
+
+    if (deferred && pending.size) {
+      deferred.add(bindAliases);
+    } else {
+      bindAliases();
+    }
 
     return result;
   };
@@ -6060,6 +6088,8 @@ export function emitDeclarations(
   let branches: ReturnType<typeof patternBranches> | undefined;
 
   const shared = {
+    binding: typeKeys("binding"),
+    boundProducts: sharedTypes(),
     enums,
     closedObject,
     nonEmptyArray,
@@ -6100,6 +6130,8 @@ export function emitDeclarations(
     return { reference: f.createTypeReferenceNode(name), bind };
   }
 
+  const deferred = new Set<() => void>();
+
   const statements = env.models.flatMap<ts.Statement>((binding) => {
     const { identifier, declaration, direction, containers } = binding;
     const expr = declaration[direction];
@@ -6114,7 +6146,8 @@ export function emitDeclarations(
     const emit = typeEmitter(
       projections[direction],
       declaration.node,
-      reserveType
+      reserveType,
+      deferred
     );
 
     const aliases = containers.map(({ name, type }) =>
@@ -6144,6 +6177,14 @@ export function emitDeclarations(
 
     return declarations;
   });
+
+  // Reserve each model's tuple aliases before a composition can expand
+  // them, even if the composition sorts first.
+  for (const bind of deferred) {
+    bind();
+  }
+
+  deferred.clear();
 
   function inline({ expr, direction, node }: TypeUse) {
     const type = typeEmitter(projections[direction], node, reserveType)(expr);
