@@ -1,2 +1,4 @@
-custom: ["https://boosty.to/js2me/donate", "https://boosty.to/js2me/purchase/4229066?ssource=DIRECT&share=subscription_link"]
+custom:
+  - "https://boosty.to/js2me/donate"
+  - "https://boosty.to/js2me/purchase/4229066?ssource=DIRECT&share=subscription_link"
 github: smorimoto

@@ -1,0 +1,186 @@
+type Amount =
+    | Minimum
+    | Maximum
+    | Overflow
+
+type Revision =
+    | First
+    | Second
+
+type Branch =
+    | Status200
+    | Status2XX
+    | Statusdefault
+
+type Body =
+    | decoded(Amount)
+    | invalid
+
+type Outcome =
+    | Pending
+    | TypeError
+    | Reply(Result)
+
+struct Wire {
+    sent: Amount,
+    json: Bool,
+    authenticated: Bool,
+    status: Int,
+    revision: Revision,
+    value: Amount,
+}
+
+struct Result {
+    status: Int,
+    ok: Bool,
+    branch: Branch,
+    revision: Revision,
+    body: Body,
+}
+
+struct State {
+    input: Option<Amount>,
+    credentials: Option<Bool>,
+    cookies: Option<Bool>,
+    wire: Option<Wire>,
+    outcome: Outcome,
+}
+
+impl State {
+    action init() -> State {
+        State { input: None, credentials: None, cookies: None, wire: None, outcome: Pending }
+    }
+
+    action submit(self, input: Amount) -> State {
+        require self.input == None || self.outcome != Pending;
+        let idle = State::init();
+        Self {
+            ..idle,
+            input: Some(input),
+        }
+    }
+
+    action authorize(self, present: Bool) -> State {
+        require let Some(input) = self.input;
+        require input != Overflow && self.credentials == None;
+        Self {
+            ..self,
+            credentials: Some(present),
+        }
+    }
+
+    action applyCookies(self) -> State {
+        require self.credentials == Some(true) && self.cookies == None;
+        Self {
+            ..self,
+            cookies: Some(true),
+        }
+    }
+
+    action fetch(self, status: Int, revision: Revision, value: Amount) -> State {
+        require let Some(sent) = self.input;
+        require self.cookies == Some(true) && self.wire == None;
+        let wire = Wire { sent, json: true, authenticated: true, status, revision, value };
+        Self {
+            ..self,
+            wire: Some(wire),
+        }
+    }
+
+    action reject(self) -> State {
+        require self.input == Some(Overflow) || self.credentials == Some(false);
+        Self {
+            ..self,
+            outcome: TypeError,
+        }
+    }
+
+    action resolve(self) -> State {
+        require let Some(wire) = self.wire;
+        let status = wire.status;
+        let ok = status >= 200 && status < 300;
+        let branch = if status == 200 { Status200 } else if ok { Status2XX } else { Statusdefault };
+        let accepts = match branch {
+            Status200 => wire.value != Overflow,
+            Status2XX => wire.value == Maximum,
+            Statusdefault => wire.value == Minimum,
+        };
+        let body = if accepts { decoded(wire.value) } else { invalid };
+        let result = Result { status, ok, branch, revision: wire.revision, body };
+        Self {
+            ..self,
+            outcome: Reply(result),
+        }
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Amount {
+                self.submit(input)
+            },
+            {
+                require self.outcome == Pending;
+                any {
+                    any present: Bool {
+                        self.authorize(present)
+                    },
+                    self.applyCookies(),
+                    any status in {200, 201, 299, 300, 404},
+                    revision: Revision,
+                    value: Amount {
+                        self.fetch(status, revision, value)
+                    },
+                    self.reject(),
+                    self.resolve(),
+                }
+            },
+        }
+    }
+
+    fn validate_before_hooks(self) -> Bool {
+        (self.credentials != None ==> self.input != None && self.input != Some(Overflow))
+        && (self.cookies != None ==> self.credentials == Some(true))
+        && (self.wire != None ==> self.cookies == Some(true))
+    }
+
+    fn exact_request(self) -> Bool {
+        match self.wire {
+            None => true,
+            Some(w) => w.authenticated && w.json && Some(w.sent) == self.input,
+        }
+    }
+
+    fn response_contract(self) -> Bool {
+        match self.outcome {
+            Pending => true,
+            TypeError => self.wire == None
+            && (self.input == Some(Overflow) || self.credentials == Some(false)),
+            Reply(r) => match self.wire {
+                None => false,
+                Some(w) => {
+                    let success = w.status / 100 == 2;
+                    let valid = (w.value == Minimum && (w.status == 200 || !success))
+                    || (w.value == Maximum && success);
+                    r.status == w.status
+                    && r.ok == success
+                    && r.revision == w.revision
+                    && (r.branch == Status200) == (w.status == 200)
+                    && (r.branch == Status2XX) == (success && w.status != 200)
+                    && (r.branch == Statusdefault) == !success
+                    && r.body == (if valid { decoded(w.value) } else { invalid })
+                },
+            },
+        }
+    }
+}
+
+model exchange {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::validate_before_hooks,
+        State::exact_request,
+        State::response_contract,
+    ];
+    deadlock = false;
+}

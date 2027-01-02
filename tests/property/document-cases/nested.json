@@ -1,0 +1,43 @@
+{
+  "version": "3.2.1",
+  "operations": [
+    {
+      "method": "put",
+      "field": "user.id",
+      "kind": "integer",
+      "layers": ["array", "object"],
+      "bound": 2,
+      "query": "repeated",
+      "token": "a/b 水&+?#%",
+      "media": "application/vnd.example+json",
+      "status": 201,
+      "list": true,
+      "secured": true
+    },
+    {
+      "method": "get",
+      "field": "item-key",
+      "kind": "enum",
+      "layers": ["object", "array"],
+      "bound": 1,
+      "query": "optional",
+      "token": "",
+      "media": "application/json",
+      "status": 200,
+      "secured": false
+    },
+    {
+      "method": "patch",
+      "field": "value",
+      "kind": "string",
+      "layers": [],
+      "bound": 3,
+      "query": "required",
+      "token": "é=",
+      "optionalBody": true,
+      "media": "application/json",
+      "status": 202,
+      "secured": false
+    }
+  ]
+}

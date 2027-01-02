@@ -1,0 +1,97 @@
+// OAS 3.2.1 §4.14.4 separates a complete response from its items.
+// WHATWG Streams §§4.4 and 4.9.3 distinguish cancelling a source from
+// reading its stored error. A pending read must not block caller return.
+type Phase =
+    | Unread
+    | Pending
+    | Collecting
+
+type Stop =
+    | Return
+    | Abort
+    | Disconnect
+    | Malformed
+
+type Result =
+    | Idle
+    | Done
+    | Aborted
+    | Transport
+    | Invalid
+    | Thrown
+
+struct Input {
+    phase: Phase,
+    stop: Stop,
+}
+
+struct State {
+    input: Option<Input>,
+    result: Result,
+    cancelled: Bool,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, result: Idle, cancelled: false }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action finish(self, input: Input) -> State {
+        require self.input == None;
+        require input.phase != Collecting || input.stop != Return;
+        require input.phase != Unread || input.stop in {Return, Abort};
+        let result = match input.stop {
+            Return => Done,
+            Abort => Aborted,
+            Disconnect => Transport,
+            Malformed => if input.phase == Collecting { Invalid } else { Thrown },
+        };
+        State { input: Some(input), result, cancelled: input.stop != Disconnect }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.finish(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn termination(self) -> Bool {
+        match self.input {
+            None => self == State::initial(),
+            Some(i) => match self.result {
+                Idle => false,
+                Done => i.stop == Return && i.phase != Collecting,
+                Aborted => i.stop == Abort,
+                Transport => i.stop == Disconnect,
+                Invalid => i.stop == Malformed && i.phase == Collecting,
+                Thrown => i.stop == Malformed && i.phase == Pending,
+            },
+        }
+    }
+
+    fn disposal(self) -> Bool {
+        self.cancelled == !(self.result in {Idle, Transport})
+    }
+}
+
+model streams {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::termination,
+        State::disposal,
+    ];
+    deadlock = false;
+}

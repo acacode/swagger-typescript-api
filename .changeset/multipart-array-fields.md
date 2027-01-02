@@ -2,4 +2,4 @@
 "swagger-typescript-api": patch
 ---
 
-Serialise multipart array fields as repeated entries in generated Fetch clients, preserving uploaded files and matching the Axios client.
+Use declared multipart field names, media types and array shapes for requests and responses. Pass files as top-level fields. Clients with typed multipart responses need `@remix-run/multipart-parser`.

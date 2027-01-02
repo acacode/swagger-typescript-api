@@ -1,0 +1,159 @@
+// Fetch extracts FormData using HTML §4.10.22.8. Only string parts
+// convert lone CR and LF to CRLF. JSON parts and files use Blob bytes.
+// The URL-encoded control uses the URL Standard form serializer.
+type Target =
+    | Scalar
+    | First
+    | Last
+    | Json
+    | UrlEncoded
+    | File
+
+type Bound =
+    | Open
+    | AtMost3
+    | AtLeast4
+
+// Plain samples cover both sides of each bound. The others put the
+// indicated line break between "a" and "b".
+type Value =
+    | Two
+    | Three
+    | Four
+    | Five
+    | Cr
+    | Lf
+    | CrLf
+
+type Hooks =
+    | Idle
+    | Rejected
+    | Sent
+
+struct Input {
+    target: Target,
+    bound: Bound,
+    supplied: Value,
+    captured: Value,
+}
+
+// JSON Schema Validation 2020-12 §§6.3.1–2. In these ASCII samples each
+// character is one octet. Raw files use only maxLength (OAS §4.4.2).
+fn accepts(bound: Bound, value: Value) -> Bool {
+    let length = match value {
+        Two => 2,
+        Three | Cr | Lf => 3,
+        Four | CrLf => 4,
+        Five => 5,
+    };
+    match bound {
+        Open => true,
+        AtMost3 => length <= 3,
+        AtLeast4 => length >= 4,
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    hooks: Hooks,
+    values: Seq<Value>,
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, hooks: Idle, values: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action submit(self, input: Input) -> State {
+        require self.hooks == Idle;
+        require input.target != File || input.bound != AtLeast4;
+        // An array getter can change between validation and item expansion.
+        require input.supplied == input.captured || input.target in {First, Last};
+        let text = input.target in {Scalar, First, Last};
+        let projected = if text && input.captured in {Cr, Lf} { CrLf } else { input.captured };
+        // Line break conversion must not rescue an invalid captured item.
+        let valid = accepts(input.bound, input.supplied)
+        && accepts(input.bound, input.captured)
+        && accepts(input.bound, projected);
+        let sibling = if input.bound == AtLeast4 { Four } else { Three };
+        let values = if !valid {
+            []
+        } else {
+            match input.target {
+                First => [projected, sibling],
+                Last => [sibling, projected],
+                _ => [projected],
+            }
+        };
+        State { input: Some(input), hooks: if valid { Sent } else { Rejected }, values }
+    }
+
+    action reset(self) -> State {
+        require self.hooks != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.submit(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn validation(self) -> Bool {
+        match self.input {
+            None => self.hooks == Idle && self.values == [],
+            Some(i) => {
+                let preserved = i.target in {Json, UrlEncoded, File};
+                let allowed = match i.bound {
+                    Open => true,
+                    AtMost3 => i.supplied in {Two, Three, Cr, Lf}
+                    && (i.captured in {Two, Three} || (preserved && i.captured in {Cr, Lf})),
+                    AtLeast4 => i.supplied in {Four, Five, CrLf}
+                    && i.captured in {Four, Five, CrLf},
+                };
+                self.hooks == (if allowed { Sent } else { Rejected })
+                && (self.values != []) == allowed
+            },
+        }
+    }
+
+    fn wire(self) -> Bool {
+        match self.input {
+            None => self.values == [],
+            Some(i) => {
+                let repeated = i.target in {First, Last};
+                let index = if i.target == Last { 1 } else { 0 };
+                self.hooks == Sent
+                ==> self.values.len() == (if repeated { 2 } else { 1 })
+                && (
+                    repeated
+                    ==> self.values[1 - index] == (if i.bound == AtLeast4 { Four } else { Three })
+                )
+                && match i.target {
+                    Json | UrlEncoded | File => self.values[index] == i.captured,
+                    _ => match i.captured {
+                        Cr | Lf => self.values[index] == CrLf,
+                        _ => self.values[index] == i.captured,
+                    },
+                }
+            },
+        }
+    }
+}
+
+model linebreaks {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::validation,
+        State::wire,
+    ];
+    deadlock = false;
+}

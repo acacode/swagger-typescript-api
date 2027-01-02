@@ -1,0 +1,26 @@
+openapi: 3.0.2
+info:
+  title: Local repository graph
+  version: 1.0.0
+paths:
+  /repos/{username}/{slug}:
+    $ref: "./paths/repro.yaml#/hello"
+    parameters:
+      - name: username
+        in: path
+        required: true
+        schema: { type: string }
+      - name: slug
+        in: path
+        required: true
+        schema: { type: string }
+components:
+  schemas:
+    BridgeViaRepro:
+      $ref: "./paths/repro.yaml#/components/schemas/ThirdBridgeAlias"
+    UserViaRepro:
+      $ref: "./paths/repro.yaml#/components/schemas/ThirdRootPathUserAlias"
+    RepositoryViaRepro:
+      $ref: "./paths/repro.yaml#/components/schemas/ThirdRootPathRepositoryAlias"
+    ReproCrossUnionRoot:
+      $ref: "./paths/repro.yaml#/components/schemas/ReproCrossUnion"

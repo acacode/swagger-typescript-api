@@ -1,0 +1,81 @@
+name: Deploy docs to Pages
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  published:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.release.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the stable npm release
+        id: release
+        shell: bash
+        run: |
+          version=$(node --print 'require("./package.json").version')
+          ready=false
+          if [[ $version =~ ^([1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] && (( BASH_REMATCH[1] >= 14 )); then
+            # The registry can still serve the old dist-tag just after publish.
+            for attempt in {1..6}; do
+              if (( attempt > 1 )); then
+                sleep 10
+              fi
+              if latest=$(npm view swagger-typescript-api@latest version --prefer-online --fetch-retries=0 --fetch-timeout=10000 --registry=https://registry.npmjs.org); then
+                if [[ "$version" == "$latest" ]]; then
+                  ready=true
+                  break
+                fi
+              elif (( attempt == 6 )); then
+                echo "::error::Could not verify the npm latest dist-tag."
+                exit 1
+              fi
+            done
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [[ "$ready" != true ]]; then
+            echo "Keeping the current Pages site. Version $version needs a stable v14 or later release on npm latest." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  build:
+    needs: published
+    if: needs.published.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+        with:
+          cache: false
+      - run: bun install --frozen-lockfile
+      - run: bun run docs:build
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: pages/.vitepress/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deployment

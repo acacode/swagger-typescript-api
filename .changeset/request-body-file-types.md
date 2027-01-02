@@ -2,4 +2,4 @@
 "swagger-typescript-api": patch
 ---
 
-Keep JSON request bodies with types such as `FileInfo` as JSON. Match complete configured file types when inferring multipart requests, including parenthesised file arrays and unions.
+Keep JSON bodies such as `FileInfo` in JSON. Use the declared media type and field schemas to identify multipart uploads.

@@ -1,0 +1,278 @@
+// OAS 3.2.1 Parameter Object and Path Templating. Named queries and the
+// whole query are exclusive after applying operation-level overrides.
+type Scope =
+    | PathItem
+    | Operation
+    | Across
+
+type Pair =
+    | Same
+    | Different
+    | NamedFirst
+    | NamedLast
+
+type Declaration =
+    | Schema
+    | Both
+    | NoMedia
+    | TwoMedia
+    | Binary
+    | Charset
+    | Style
+    | Explode
+    | Reserved
+    | AllowEmpty
+    | OldQuery
+    | OldPath
+
+type Media =
+    | Text
+    | Json
+    | Form
+
+type Sample =
+    | Absent
+    | Empty
+    | Value
+    | Invalid
+    | Surrogate
+
+type Structured =
+    | JsonObject
+    | FormObject
+
+type Conflict =
+    | BaseEmpty
+    | BaseValue
+    | Credentials
+    | Mutation
+
+type Presence =
+    | Omitted
+    | Marker
+    | Content
+
+type Segment =
+    | Delimiters
+    | Dot
+    | EncodedDot
+    | Broken
+    | Wrong
+
+type Input =
+    | Lists(Scope, Pair)
+    | Declare(Declaration)
+    | Encode(Media, Sample)
+    | Required(Media)
+    | Project(Structured, Bool)
+    | Unsupported(Bool)
+    | Existing(Conflict, Presence)
+    | Path(Bool, Segment)
+
+type Field =
+    | Parameter
+    | PathSecond
+    | Second
+    | Location
+    | Image
+    | Encoding
+    | StyleKey
+    | ExplodeKey
+    | ReservedKey
+    | PathReservedKey
+    | EmptyKey
+
+type Wire =
+    | NoQuery
+    | Question
+    | Quoted
+    | Plain
+    | JsonString
+    | JsonEscape
+    | Pairs
+    | JsonTags
+    | FormTags
+    | Simple
+    | Expanded
+    | LiteralDot
+
+type Failure =
+    | Missing
+    | Validation
+    | Unicode
+    | NeedText
+    | NeedObject
+    | ExistingQuery
+    | QueryAuth
+    | Changed
+    | Traversal
+
+type Result =
+    | Idle
+    | Override
+    | Diagnostic(Field)
+    | Sent(Wire)
+    | Rejected(Failure)
+
+type Hook =
+    | Authorize
+    | Fetch
+
+struct State {
+    input: Option<Input>,
+    result: Result,
+    hooks: Seq<Hook>,
+}
+
+impl Input {
+    fn outcome(self) -> Result {
+        match self {
+            Lists(scope, pair) => match scope {
+                Across => if pair == Same { Override } else { Diagnostic(Parameter) },
+                PathItem => Diagnostic(PathSecond),
+                Operation => Diagnostic(Second),
+            },
+            Declare(rule) => Diagnostic(
+                match rule {
+                    Schema | Both | NoMedia | TwoMedia => Parameter,
+                    Binary => Image,
+                    Charset => Encoding,
+                    Style => StyleKey,
+                    Explode => ExplodeKey,
+                    Reserved => ReservedKey,
+                    OldPath => PathReservedKey,
+                    AllowEmpty => EmptyKey,
+                    OldQuery => Location,
+                }
+            ),
+            Encode(media, sample) => match sample {
+                Absent => Sent(NoQuery),
+                Empty => Sent(if media == Json { Quoted } else { Question }),
+                Value => Sent(
+                    match media {
+                        Text => Plain,
+                        Json => JsonString,
+                        Form => Pairs
+                    }
+                ),
+                Invalid => Rejected(Validation),
+                // A lone surrogate has a JSON escape, but no UTF-8 encoding.
+                Surrogate => if media == Json { Sent(JsonEscape) } else { Rejected(Unicode) },
+            },
+            Required(_) => Rejected(Missing),
+            Project(kind, valid) => if valid {
+                Sent(if kind == JsonObject { JsonTags } else { FormTags })
+            } else {
+                Rejected(Validation)
+            },
+            Unsupported(form) => Rejected(if form { NeedObject } else { NeedText }),
+            // Client policy protects the entire query, including its absence.
+            Existing(source, _) => Rejected(
+                match source {
+                    BaseEmpty | BaseValue => ExistingQuery,
+                    Credentials => QueryAuth,
+                    Mutation => Changed,
+                }
+            ),
+            Path(reserved, segment) => match segment {
+                Delimiters => Sent(if reserved { Expanded } else { Simple }),
+                Dot => Rejected(Traversal),
+                EncodedDot => if reserved { Rejected(Traversal) } else { Sent(LiteralDot) },
+                Broken => Rejected(Unicode),
+                Wrong => Rejected(Validation),
+            },
+        }
+    }
+}
+
+impl State {
+    fn initial() -> State {
+        State { input: None, result: Idle, hooks: [] }
+    }
+
+    action init() -> State {
+        State::initial()
+    }
+
+    action run(self, input: Input) -> State {
+        require self.result == Idle;
+        let result = input.outcome();
+        let hooks = match result {
+            Sent(_) => [Authorize, Fetch],
+            Rejected(QueryAuth) | Rejected(Changed) => [Authorize],
+            _ => [],
+        };
+        State { input: Some(input), result, hooks }
+    }
+
+    action reset(self) -> State {
+        require self.result != Idle;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any input: Input {
+                self.run(input)
+            },
+            self.reset(),
+        }
+    }
+
+    fn exclusive(self) -> Bool {
+        match self.input {
+            None => self.result == Idle,
+            Some(i) => match i {
+                Lists(scope, pair) => match self.result {
+                    Override => scope == Across && pair == Same,
+                    Diagnostic(field) => match scope {
+                        Across => pair != Same && field == Parameter,
+                        PathItem => field == PathSecond,
+                        Operation => field == Second,
+                    },
+                    _ => false,
+                },
+                Existing(source, _) => match self.result {
+                    Rejected(ExistingQuery) => source in {BaseEmpty, BaseValue} && self.hooks == [],
+                    Rejected(Changed) | Rejected(QueryAuth) => source in {Mutation, Credentials}
+                    && self.hooks == [Authorize],
+                    _ => false,
+                },
+                Encode(media, sample) => (self.result == Sent(NoQuery)) == (sample == Absent)
+                && (self.result == Sent(Question)) == (sample == Empty && media != Json),
+                _ => true,
+            },
+        }
+    }
+
+    fn representation(self) -> Bool {
+        match self.input {
+            None => self.hooks == [],
+            Some(i) => {
+                let permitted = match i {
+                    Encode(media, sample) => sample in {Absent, Empty, Value}
+                    || (media == Json && sample == Surrogate),
+                    Project(_, valid) => valid,
+                    Path(reserved, segment) => segment == Delimiters
+                    || (!reserved && segment == EncodedDot),
+                    _ => false,
+                };
+                let sent = match self.result {
+                    Sent(_) => true,
+                    _ => false
+                };
+                permitted == sent && (self.hooks == [Authorize, Fetch]) == sent
+            },
+        }
+    }
+}
+
+model wholequery {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::exclusive,
+        State::representation,
+    ];
+    deadlock = false;
+}

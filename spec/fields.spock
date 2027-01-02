@@ -1,0 +1,182 @@
+// JSON Schema Core 2020-12 §§10.3.2.1–3, 11.3. Both pq (Twice) and pn
+// (NamedMatch) match ^p, requiring id >= 1. The q$ pattern also requires
+// id <= 2, and the named pn declaration requires an even id. Each record
+// sample fails exactly one of these three constraints. A second id is 2.
+type Key =
+    | Named
+    | Numeric
+    | Upload
+    | Structured
+    | Twice
+    | NamedMatch
+    | Other
+
+type Scope =
+    | Local
+    | Remaining
+    | Referenced
+
+type Sample =
+    | Integer
+    | Record0
+    | Record1
+    | Record4
+    | File
+    | Text
+
+// OAS 3.1.2, Encoding Object, default content types and Encoding multipart
+// Media Types. Fetch omits Content-Type for a plain FormData string.
+// The client requires a Blob for raw fields and validates before authorisation.
+type Header =
+    | Plain
+    | Json
+    | Octets
+
+type Payload =
+    | Zero
+    | Negative
+    | Id0
+    | Id1
+    | Id2
+    | Id4
+    | FirstFile
+    | SecondFile
+    | FirstText
+    | SecondText
+
+struct Input {
+    scope: Scope,
+    key: Key,
+    repeated: Bool,
+    sample: Sample,
+    pair: Bool,
+}
+
+impl Input {
+    fn accepts(self) -> Bool {
+        let record = self.sample in {Record0, Record1, Record4};
+        let prefix = record && self.sample != Record0;
+        let suffix = record && self.sample != Record4;
+        let named = record && self.sample != Record1;
+        match self.key {
+            Named | Numeric => self.sample == Integer,
+            Upload => self.sample == File,
+            Structured => prefix,
+            Twice => prefix && suffix,
+            NamedMatch => named && prefix,
+            Other => match self.scope {
+                Local => self.sample == Integer,
+                Remaining => self.sample == File,
+                Referenced => record,
+            },
+        }
+    }
+}
+
+struct State {
+    input: Option<Input>,
+    auth: Bool,
+    sent: Bool,
+    parts: Seq<(Key, Payload, Header)>,
+}
+
+impl State {
+    action init() -> State {
+        State::initial()
+    }
+
+    fn initial() -> State {
+        State { input: None, auth: false, sent: false, parts: [] }
+    }
+
+    action run(self, input: Input) -> State {
+        require self.input == None;
+        let valid = input.accepts() && input.repeated == input.pair;
+        let (first, second, header) = match input.sample {
+            Integer => (Zero, Negative, Plain),
+            Record0 => (Id0, Id2, Json),
+            Record1 => (Id1, Id2, Json),
+            Record4 => (Id4, Id2, Json),
+            File => (FirstFile, SecondFile, Octets),
+            Text => (FirstText, SecondText, Plain),
+        };
+        let parts = if !valid {
+            []
+        } else if input.pair {
+            [(input.key, first, header), (input.key, second, header)]
+        } else {
+            [(input.key, first, header)]
+        };
+        State { input: Some(input), auth: valid, sent: valid, parts }
+    }
+
+    action reset(self) -> State {
+        require self.input != None;
+        State::initial()
+    }
+
+    action next(self) -> State {
+        any {
+            any scope: Scope,
+            key: Key,
+            repeated: Bool,
+            sample: Sample,
+            pair: Bool {
+                self.run(Input { scope, key, repeated, sample, pair })
+            },
+            self.reset(),
+        }
+    }
+
+    fn authorisation(self) -> Bool {
+        self.auth == self.sent
+        && match self.input {
+            None => !self.auth,
+            Some(i) => {
+                let fallback = i.key == Other;
+                let accepted = match i.sample {
+                    Text => false,
+                    File => i.key == Upload || (fallback && i.scope == Remaining),
+                    Integer => i.key in {Named, Numeric} || (fallback && i.scope == Local),
+                    Record0 => fallback && i.scope == Referenced,
+                    Record1 => i.key in {Structured, Twice} || (fallback && i.scope == Referenced),
+                    Record4 => i.key in {Structured, NamedMatch}
+                    || (fallback && i.scope == Referenced),
+                };
+                self.auth == (i.repeated == i.pair && accepted)
+            },
+        }
+    }
+
+    fn parts_in_order(self) -> Bool {
+        (!self.sent ==> self.parts.len() == 0)
+        && match self.input {
+            None => true,
+            Some(i) => self.sent
+            ==> (
+                self.parts.len() == (if i.repeated { 2 } else { 1 })
+                && all j in 0..self.parts.len() {
+                    let (name, bytes, header) = self.parts[j];
+                    name == i.key
+                    && (header == Octets) == (i.sample == File)
+                    && (header == Json) == (i.sample in {Record0, Record1, Record4})
+                    && (bytes in {FirstFile, Id0, Id1, Id4, Zero}) == (j == 0)
+                    && (bytes == Id0) == (j == 0 && i.sample == Record0)
+                    && (bytes == Id1) == (j == 0 && i.sample == Record1)
+                    && (bytes == Id4) == (j == 0 && i.sample == Record4)
+                    && (bytes == Id2) == (j == 1 && header == Json)
+                }
+            ),
+        }
+    }
+}
+
+model fields {
+    init = State::init;
+    next = State::next;
+    invariants = [
+        State::authorisation,
+        State::parts_in_order,
+    ];
+    deadlock = false;
+}

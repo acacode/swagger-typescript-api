@@ -1,0 +1,43 @@
+struct State {
+    flag: Bool,
+    locked: Bool,
+}
+
+impl State {
+    action init() -> State {
+        State { flag: false, locked: false }
+    }
+
+    action update(self, pick: Bool) -> State {
+        let blank: Seq<Bool> = [];
+        let part = if pick { [true] } else { [] };
+        let stable = if pick { true } else { !false };
+        let gap = if blank == [] { true } else { blank[0] };
+        let edge = if part == [] { true } else { part[0] };
+        let varied = if pick { true } else { false };
+        let skipped = if pick && !pick { if pick { false } else { true } } else { true };
+        Self {
+            ..self,
+            flag: stable && gap && edge && varied && skipped,
+        }
+    }
+
+    // The guard excludes denied calls. Only a mutant can reach locked.
+    action guard(self, denied: Bool) -> State {
+        require !denied;
+        Self {
+            ..self,
+            locked: if self.locked || denied { true } else { false },
+        }
+    }
+
+    action next(self) -> State {
+        any pick: Bool { self.update(pick), self.guard(pick) }
+    }
+}
+
+model controls {
+    init = State::init;
+    next = State::next;
+    deadlock = false;
+}
