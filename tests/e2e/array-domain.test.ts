@@ -209,6 +209,9 @@ const lengths = {
   Parent: { oneOf: [nonempty, mixed], unevaluatedProperties: false },
   Count: { oneOf: [nonempty, { type: ["array", "object"], minProperties: 1 }] },
   KeyLimit: { oneOf: [nonempty, { maxProperties: 1 }] },
+  BoundedChoice: {
+    oneOf: [{ ...nonempty, maxItems: 2 }, { maxProperties: 1 }],
+  },
   ItemLimit: { oneOf: [{ maxProperties: 1 }, { ...array, minItems: 2 }] },
   TypedLimit: { oneOf: [{ maxProperties: 1 }, { ...numeric, minItems: 1 }] },
   WithExtras: {
@@ -582,6 +585,9 @@ describe("Exclusive array lengths", () => {
         const counted: api.Count = { x: 1 };
         const keyLimit: api.KeyLimit[] = [[], { constructor: 1 }, { toString: 2 }];
         const /*TS2322*/overlapKeyLimit/*end*/: api.KeyLimit = [1];
+        const outside: api.BoundedChoice[] = [[], [1, 2, 3], { constructor: 1 }];
+        const /*TS2322*/lower/*end*/: api.BoundedChoice = [1];
+        const /*TS2322*/upper/*end*/: api.BoundedChoice = [1, 2];
         const itemLimit: api.ItemLimit[] = [[], [1], { constructor: 1 }];
         const /*TS2322*/overlapItemLimit/*end*/: api.ItemLimit = [1, 2];
         const typedLimit: api.TypedLimit = ["x"];
